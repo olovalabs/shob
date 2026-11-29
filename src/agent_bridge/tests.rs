@@ -38,6 +38,7 @@ fn browser_mentions_choose_native_or_installed_fallback_and_enrich_context() {
             Some(format!("Prior conversation\n{prompt}")),
             Some(installed),
             false,
+            None,
         )
         .unwrap();
         assert!(prepared.starts_with(prompt));
@@ -50,6 +51,7 @@ fn browser_mentions_choose_native_or_installed_fallback_and_enrich_context() {
             Some(format!("Prior conversation\n{prompt}")),
             None,
             true,
+            None,
         )
         .unwrap();
         assert!(prepared.starts_with(prompt));
@@ -57,6 +59,18 @@ fn browser_mentions_choose_native_or_installed_fallback_and_enrich_context() {
         assert!(!prepared.contains("Settings"));
         assert_eq!(context.unwrap(), format!("Prior conversation\n{prepared}"));
     }
+    let skill = "<skill>Use @browser.</skill>";
+    let (prepared, context) = super::prepare_prompt(
+        "/skill:review",
+        Some(format!("Prior conversation\n{skill}")),
+        None,
+        false,
+        Some(skill),
+    )
+    .unwrap();
+    assert_eq!(prepared, skill);
+    assert_eq!(context.unwrap(), format!("Prior conversation\n{skill}"));
+
     for prompt in [
         "hello",
         "user@browser.com",

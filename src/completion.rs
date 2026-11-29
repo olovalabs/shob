@@ -19,6 +19,7 @@ const MAX_ITEMS: usize = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompletionKind {
     Command,
+    Skill,
     Directory,
     File,
     Branch,
@@ -29,6 +30,7 @@ impl CompletionKind {
     pub fn label(self) -> &'static str {
         match self {
             CompletionKind::Command => "command",
+            CompletionKind::Skill => "skill",
             CompletionKind::Directory => "dir",
             CompletionKind::File => "file",
             CompletionKind::Branch => "branch",

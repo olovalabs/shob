@@ -102,9 +102,14 @@ impl AppState {
             .map(Path::to_path_buf);
         #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
         let browser_access = uses_browser.then(|| self.start_browser_access(pane_id, cx));
-        let system_prompt_suffix = self
-            .bot_for_pane(pane_id)
-            .map(|bot| Arc::clone(&bot.system_prompt));
+        let bot_prompt = self.bot_for_pane(pane_id).map(|bot| Arc::clone(&bot.system_prompt));
+        let generate_title = bot_prompt.is_none();
+        let system_prompt_suffix = self.skills.catalog.system_suffix(bot_prompt);
+        let skill_input = if mode != agent_bridge::TurnMode::ImplementPlan {
+            self.skills.catalog.expand(&prompt)
+        } else {
+            None
+        };
         let Some(pane) = self.pane_mut(pane_id) else {
             return false;
         };
@@ -183,7 +188,7 @@ impl AppState {
             crate::stream_timing::turn_sent(trace, warm);
         }
         let context = if pane.chat.bridge_needs_context {
-            pane.chat.context_prompt(&prompt)
+            pane.chat.context_prompt(skill_input.as_deref().unwrap_or(&prompt))
         } else {
             None
         };
@@ -201,13 +206,14 @@ impl AppState {
         let submitted_at = chat_timestamp_ms();
         let turn = agent_bridge::TurnPrompt {
             text: &prompt,
+            skill_input: skill_input.as_deref(),
             resume,
             context,
             browser: browser.as_deref(),
             system_prompt_suffix,
             mode,
         };
-        let sent = if needs_title && mode == agent_bridge::TurnMode::Chat && turn.system_prompt_suffix.is_none() {
+        let sent = if needs_title && generate_title && mode == agent_bridge::TurnMode::Chat {
             bridge.send_first_prompt(
                 turn,
                 pane.chat.cwd.as_deref().unwrap(),

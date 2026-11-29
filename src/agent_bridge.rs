@@ -79,14 +79,20 @@ fn prepare_prompt<'a>(
     context: Option<String>,
     browser: Option<&Path>,
     native: bool,
+    skill_input: Option<&'a str>,
 ) -> Result<(Cow<'a, str>, Option<String>), String> {
+    // Installed instructions must not grant browser access on the user's behalf.
     let enriched = browser_prompt(prompt, browser, native)?;
+    let browser_suffix = &enriched[prompt.len()..];
     let context = context.map(|mut context| {
-        if let Cow::Owned(enriched) = &enriched {
-            context.push_str(&enriched[prompt.len()..]);
-        }
+        context.push_str(browser_suffix);
         context
     });
+    let enriched = match skill_input {
+        Some(input) if browser_suffix.is_empty() => Cow::Borrowed(input),
+        Some(input) => Cow::Owned(format!("{input}{browser_suffix}")),
+        None => enriched,
+    };
     Ok((enriched, context))
 }
 
@@ -240,6 +246,7 @@ pub(crate) enum TurnMode {
 
 pub(crate) struct TurnPrompt<'a> {
     pub(crate) text: &'a str,
+    pub(crate) skill_input: Option<&'a str>,
     pub(crate) resume: Option<&'a str>,
     pub(crate) context: Option<String>,
     pub(crate) browser: Option<&'a Path>,
@@ -421,6 +428,7 @@ impl AgentBridge {
             turn.context,
             turn.browser,
             browser_automation::SUPPORTED,
+            turn.skill_input,
         )?;
         let Ok(title) = embedded::SessionTitleRequest::spawn(cwd, selector, turn.text, signal_wake)
         else {
@@ -454,6 +462,7 @@ impl AgentBridge {
     ) -> Result<(), String> {
         self.send_turn(TurnPrompt {
             text: prompt,
+            skill_input: None,
             resume,
             context,
             browser,
@@ -469,7 +478,7 @@ impl AgentBridge {
                 |suffix| Arc::from(format!("{suffix}\n\n{}", agent_plan::INSTRUCTIONS)),
             );
             return self.send_prepared_prompt(
-                turn.text,
+                turn.skill_input.unwrap_or(turn.text),
                 turn.resume,
                 turn.context,
                 Some(suffix),
@@ -490,6 +499,7 @@ impl AgentBridge {
             turn.context,
             turn.browser,
             browser_automation::SUPPORTED,
+            turn.skill_input,
         )?;
         self.send_prepared_prompt(
             &prompt,

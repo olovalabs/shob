@@ -91,6 +91,7 @@ mod settings;
 mod shell_history;
 #[path = "blocks/shell_integration.rs"]
 mod shell_integration;
+mod skills;
 mod sound;
 mod status;
 #[cfg(unix)]
