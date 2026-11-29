@@ -100,6 +100,8 @@ fn full_workspace_roundtrips() {
                         queued_messages: vec!["First".into(), "Second".into()],
                         command_history: vec!["cargo test".into()],
                         chat_active: true,
+                        context_tab_open: true,
+                        context_tab_selected: true,
                         chat: SavedChat {
                             fast_mode: false,
                             thinking_override: Some("max".into()),
@@ -115,6 +117,7 @@ fn full_workspace_roundtrips() {
                             prompt_title: None,
                             shob_session_id: Some("session-1".into()),
                             conversation_key: None,
+                            created_at: Some(1_700_000_000_000),
                             workspace_override: None,
                             models: vec![SavedModelChat {
                                 model: Some(AgentModel {

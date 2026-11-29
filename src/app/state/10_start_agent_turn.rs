@@ -211,6 +211,7 @@ impl AppState {
                 let mut message = ChatMessage::new(ChatRole::User, prompt);
                 message.source_timestamp = submitted_at;
                 pane.chat.messages.push(Arc::new(message));
+                pane.chat.context_counts();
                 pane.chat.checklist = AgentChecklist::default();
                 pane.chat.running = true;
                 pane.chat.status = SessionStatus::Working;

@@ -701,6 +701,13 @@ impl AppState {
                 "D",
                 Self::open_project_diff,
             ),
+            (
+                "tool-panel-choose-context",
+                "Context",
+                Some(session_context::CONTEXT_ICON),
+                "C",
+                Self::show_context_tab,
+            ),
             #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
             (
                 "tool-panel-choose-browser",
@@ -788,11 +795,12 @@ impl AppState {
         &self,
         owner: &TerminalPane,
         active: Option<usize>,
+        context_selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tokens = self.tokens(cx);
         let owner_id = owner.id;
-        let has_tabs = self.tool_panel_panes(owner_id).next().is_some();
+        let has_tabs = owner.context_tab_open || self.tool_panel_panes(owner_id).next().is_some();
         let tabs = div()
             .id(("tool-panel-tabs", owner_id))
             .debug_selector(|| "tool-panel-tabs".into())
@@ -803,6 +811,38 @@ impl AppState {
             .when_some(owner.tool_panel_scroll.as_ref(), |row, handle| {
                 row.track_scroll(handle)
             })
+            .when(owner.context_tab_open, |tabs| tabs.child(
+                div()
+                    .id(("tool-panel-context-tab", owner_id))
+                    .debug_selector(|| "tool-panel-context-tab".into())
+                    .h(px(28.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .rounded(px(6.0))
+                    .pl(px(9.0))
+                    .pr(px(4.0))
+                    .text_size(px(13.0))
+                    .text_color(tokens.text_secondary)
+                    .cursor_pointer()
+                    .when(context_selected, |tab| tab.bg(tokens.card_hover))
+                    .hover(|tab| tab.bg(tokens.card_hover))
+                    .child(Self::context_ring(owner, tokens.text_secondary))
+                    .child("Context")
+                    .child(sidebar_icon_button(
+                        ("close-context-tab", owner_id),
+                        "icons/x.svg",
+                        11.0,
+                        &tokens,
+                        cx.listener(move |this, _, window, cx| this.close_context_tab(owner_id, window, cx)),
+                    ).debug_selector(|| "close-context-tab".into()).tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Close tab").build(window, cx)
+                    }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                        this.show_context_tab(owner_id, window, cx);
+                    })),
+            ))
             .children(self.tool_panel_panes(owner_id).map(|pane| {
                 let id = pane.id;
                 let selected = Some(id) == active;
@@ -864,12 +904,12 @@ impl AppState {
             }));
 
         div()
-            .h(px(36.0))
+            .h(px(if context_selected { 48.0 } else { 36.0 }))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .px(px(7.0))
+            .px(px(if context_selected { 12.0 } else { 7.0 }))
             .when(has_tabs, |bar| {
                 bar.border_b_1().border_color(tokens.border_subtle)
             })

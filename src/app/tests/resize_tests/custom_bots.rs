@@ -153,7 +153,6 @@ fn custom_bot_can_be_created_opened_and_edited_after_restore() {
                 workspace,
                 scrollbacks: HashMap::new(),
                 transcripts: HashMap::new(),
-                usage: HashMap::new(),
             },
             cx,
         );

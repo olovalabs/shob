@@ -601,7 +601,7 @@ impl AppState {
 
         let show_usage = in_pill_footer
             && pane.chat.worker_view.is_none()
-            && pane.chat.usage.is_some_and(|usage| {
+            && pane.chat.usage.as_ref().is_some_and(|usage| {
                 usage.input != 0
                     || usage.output != 0
                     || usage.cache_read != 0

@@ -22,9 +22,10 @@ impl AppState {
             .then_some(pane)
     }
 
-    fn conversation_header_title(&self, session: &Session) -> SharedString {
-        if self.sidebar_session_has_title(session) && !session.title.trim().is_empty() {
-            session.title.clone()
+    pub(super) fn conversation_header_title(&self, session: &Session) -> SharedString {
+        let title = self.sidebar_thread_title(session);
+        if self.sidebar_session_has_title(session) && !title.trim().is_empty() {
+            title.clone()
         } else {
             "New code session".into()
         }
@@ -55,6 +56,7 @@ impl AppState {
             .text_color(tokens.text_muted)
             .child(self.render_conversation_breadcrumb(tokens, cx))
             .child(div().flex_1())
+            .child(self.context_button(pane_id, tokens, cx))
             .child(self.conversation_info_button(pane_id, wide, info_visible, tokens, cx))
     }
 

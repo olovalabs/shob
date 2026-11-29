@@ -54,7 +54,6 @@ fn an_empty_project_remains_selected_after_workspace_restore() {
                 workspace,
                 scrollbacks: HashMap::new(),
                 transcripts: HashMap::new(),
-                usage: HashMap::new(),
             },
             cx,
         );
@@ -176,7 +175,6 @@ fn restored_panes_use_the_global_model() {
                 workspace: workspace.clone(),
                 scrollbacks: HashMap::new(),
                 transcripts,
-                usage: HashMap::new(),
             },
             cx,
         );
@@ -258,7 +256,6 @@ fn restored_pane_adopts_the_global_model() {
                 workspace,
                 scrollbacks: HashMap::new(),
                 transcripts: HashMap::new(),
-                usage: HashMap::new(),
             },
             cx,
         );

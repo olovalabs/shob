@@ -8672,6 +8672,7 @@ dependencies = [
  "async-process",
  "base64 0.22.1",
  "base64-simd",
+ "chrono",
  "cli",
  "directories",
  "embedded",

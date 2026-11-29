@@ -103,20 +103,20 @@ impl PaneChat {
         self.usage = Some(usage);
     }
 
+    #[cfg(test)]
     fn observe_status(&mut self, event: &agent_bridge::AgentEvent) {
+        self.observe_status_at(event, None);
+    }
+
+    fn observe_status_at(&mut self, event: &agent_bridge::AgentEvent, at_ms: Option<u64>) {
         use agent_bridge::AgentEvent;
         self.invalidate_event_rows(event);
         match event {
             AgentEvent::Usage(usage) => {
-                let mut total = self.usage.unwrap_or(*usage);
-                if self.usage.is_some() {
-                    total.input = total.input.saturating_add(usage.input);
-                    total.output = total.output.saturating_add(usage.output);
-                    total.cache_read = total.cache_read.saturating_add(usage.cache_read);
-                    total.cache_write = total.cache_write.saturating_add(usage.cache_write);
-                    total.cost = total.cost.zip(usage.cost).map(|(a, b)| a + b);
+                self.context_usage.record(usage, at_ms);
+                if let Some(total) = self.context_usage.total.clone() {
+                    self.set_usage(total);
                 }
-                self.set_usage(total);
             }
             AgentEvent::Error(_) => self.status = SessionStatus::Error,
             AgentEvent::Done => {
@@ -295,6 +295,13 @@ impl PaneChat {
 
     fn set_agent_title(&mut self, title: String) {
         self.agent_title = Some(title);
+    }
+
+    fn context_counts(&self) -> session_context::MessageCounts {
+        let mut counts = self.context_counts.get();
+        counts.update(&self.messages);
+        self.context_counts.set(counts);
+        counts
     }
 
     fn visible_messages(&self) -> &[Arc<ChatMessage>] {
@@ -690,6 +697,8 @@ pub struct TerminalPane {
     tool_panel: bool,
     tool_panel_tab: Option<usize>,
     tool_panel_hidden: bool,
+    context_tab_open: bool,
+    context_tab_selected: bool,
     tool_panel_chooser: Option<gpui::FocusHandle>,
     tool_panel_file_restore: Option<PathBuf>,
     tool_panel_scroll: Option<gpui::ScrollHandle>,
@@ -881,6 +890,8 @@ impl TerminalPane {
             tool_panel: false,
             tool_panel_tab: None,
             tool_panel_hidden: false,
+            context_tab_open: false,
+            context_tab_selected: false,
             tool_panel_chooser: None,
             tool_panel_file_restore: None,
             tool_panel_scroll: None,
@@ -904,7 +915,10 @@ impl TerminalPane {
             app: None,
             is_agent: false,
             sub_agents: HashMap::new(),
-            chat: PaneChat::default(),
+            chat: PaneChat {
+                created_at: chat_timestamp_ms(),
+                ..PaneChat::default()
+            },
             input_state: None,
             restore_draft: None,
             input_subscription: None,

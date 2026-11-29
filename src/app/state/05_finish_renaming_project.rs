@@ -774,11 +774,14 @@ impl AppState {
 
     fn tool_panel_is_open(&self, owner: &TerminalPane) -> bool {
         !owner.tool_panel_hidden
-            && (owner.tool_panel_chooser.is_some() || self.selected_tool_panel(owner).is_some())
+            && (owner.tool_panel_chooser.is_some()
+                || owner.context_tab_open
+                || self.selected_tool_panel(owner).is_some())
     }
 
     fn active_tool_panel(&self, owner: &TerminalPane) -> Option<&TerminalPane> {
         if owner.tool_panel_hidden
+            || owner.context_tab_selected
             || owner.tool_panel_chooser.is_some()
             || !owner.chat.active
             || owner.diff_preview.is_some()
@@ -814,13 +817,14 @@ impl AppState {
             .and_then(|pane| pane.tool_panel_chat_ratio);
         if let Some(pane) = self.pane_mut(owner) {
             pane.tool_panel_tab = Some(id);
+            pane.context_tab_selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
             pane.tool_panel_chat_ratio = pane.tool_panel_chat_ratio.or(legacy_ratio);
             if let Some(position) = position {
                 pane.tool_panel_scroll
                     .get_or_insert_with(gpui::ScrollHandle::new)
-                    .scroll_to_item(position);
+                    .scroll_to_item(position + usize::from(pane.context_tab_open));
             }
         }
     }
@@ -873,6 +877,11 @@ impl AppState {
     }
 
     fn open_tool_panel(&mut self, owner: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open
+            && (pane.context_tab_selected || self.selected_tool_panel(pane).is_none())) {
+            self.show_context_tab(owner, window, cx);
+            return;
+        }
         let existing = self
             .pane_ref(owner)
             .filter(|pane| pane.tool_panel_chooser.is_none())
@@ -909,6 +918,11 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open
+            && (pane.context_tab_selected || self.selected_tool_panel(pane).is_none())) {
+            self.show_context_tab(owner, window, cx);
+            return;
+        }
         if let Some(id) = self
             .pane_ref(owner)
             .and_then(|pane| self.selected_tool_panel(pane))

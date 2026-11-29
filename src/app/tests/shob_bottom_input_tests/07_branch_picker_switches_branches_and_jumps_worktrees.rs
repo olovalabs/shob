@@ -363,7 +363,6 @@ fn sidebar_new_projectless_sessions_use_separate_workspaces_and_restore() {
                 workspace,
                 scrollbacks: HashMap::new(),
                 transcripts: HashMap::new(),
-                usage: HashMap::new(),
             },
             cx,
         );

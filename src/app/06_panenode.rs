@@ -629,7 +629,6 @@ struct RestoreData {
     workspace: workspace_state::SavedWorkspace,
     scrollbacks: HashMap<String, String>,
     transcripts: HashMap<String, conversations::RestoredConversation>,
-    usage: HashMap<String, embedded::AgentUsage>,
 }
 
 fn transcript_key(uid: &str, key: &str) -> String {

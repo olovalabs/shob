@@ -411,7 +411,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         },
         AgentEvent::Error(text) => AgentEvent::Error(capped(text, MAX_ENTRY_BYTES)),
         AgentEvent::Title(text) => AgentEvent::Title(capped(text, 200)),
-        AgentEvent::Usage(usage) => AgentEvent::Usage(*usage),
+        AgentEvent::Usage(usage) => AgentEvent::Usage(usage.clone()),
         AgentEvent::Done => AgentEvent::Done,
         AgentEvent::Closed => AgentEvent::Closed,
     }
@@ -470,6 +470,8 @@ fn sanitize(value: &str) -> String {
 pub(crate) struct RestoredConversation {
     pub messages: Vec<Arc<ChatMessage>>,
     pub checklist: Option<embedded::task_list::TaskList>,
+    pub usage: crate::session_context::ContextUsage,
+    pub counts: crate::session_context::MessageCounts,
 }
 
 #[cfg(test)]
@@ -503,6 +505,7 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
                 messages.push(std::sync::Arc::new(ChatMessage::new(role, text)))
             }
             Entry::Event { event, at_ms } => match event {
+                AgentEvent::Usage(usage) => restored.usage.record(&usage, at_ms),
                 AgentEvent::Done | AgentEvent::Closed => {
                     crate::finish_worked_turn(messages, at_ms);
                 }
@@ -517,33 +520,13 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
         }
     }
     normalize_replay(messages);
+    restored.counts.update(messages);
     restored
 }
 
-/// Restore cumulative usage from the same bounded history as the transcript.
-/// Missing usage or files yield `None`; any unknown message cost stays unknown.
-pub fn load_usage(path: &Path) -> Option<embedded::AgentUsage> {
-    let text = read_bounded(path)?;
-    let mut total: Option<embedded::AgentUsage> = None;
-    for line in text.lines() {
-        let Ok(Entry::Event {
-            event: AgentEvent::Usage(usage),
-            ..
-        }) = serde_json::from_str::<Entry>(line.trim())
-        else {
-            continue;
-        };
-        if let Some(total) = total.as_mut() {
-            total.input = total.input.saturating_add(usage.input);
-            total.output = total.output.saturating_add(usage.output);
-            total.cache_read = total.cache_read.saturating_add(usage.cache_read);
-            total.cache_write = total.cache_write.saturating_add(usage.cache_write);
-            total.cost = total.cost.zip(usage.cost).map(|(total, cost)| total + cost);
-        } else {
-            total = Some(usage);
-        }
-    }
-    total
+#[cfg(test)]
+fn load_usage(path: &Path) -> Option<embedded::AgentUsage> {
+    restore(path).usage.total
 }
 
 /// Search the persisted user and assistant text without building chat rows,

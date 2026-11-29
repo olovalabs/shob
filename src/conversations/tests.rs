@@ -124,6 +124,7 @@ fn usage_replays_multiple_finalized_messages() {
         cache_read: 40,
         cache_write: 10,
         cost: Some(0.125),
+        ..Default::default()
     }));
     log.append_event(&AgentEvent::Done);
     log.append_user("second");
@@ -134,6 +135,7 @@ fn usage_replays_multiple_finalized_messages() {
         cache_read: 80,
         cache_write: 15,
         cost: Some(0.25),
+        ..Default::default()
     }));
     log.append_event(&AgentEvent::Done);
     log.flush();
@@ -146,6 +148,7 @@ fn usage_replays_multiple_finalized_messages() {
             cache_read: 120,
             cache_write: 25,
             cost: Some(0.375),
+            ..Default::default()
         })
     );
     let messages = load(log.path());
@@ -162,6 +165,7 @@ fn usage_replays_multiple_finalized_messages() {
             cache_read: 120,
             cache_write: 25,
             cost: Some(0.375),
+            ..Default::default()
         })
     );
 
@@ -181,6 +185,7 @@ fn usage_replay_preserves_unknown_cost() {
                 cache_read: 3,
                 cache_write: 4,
                 cost,
+                ..Default::default()
             }));
         }
         log.flush();
@@ -192,6 +197,7 @@ fn usage_replay_preserves_unknown_cost() {
                 cache_read: 9,
                 cache_write: 12,
                 cost: None,
+                ..Default::default()
             })
         );
         let path = log.path().to_path_buf();
@@ -214,6 +220,7 @@ fn usage_replay_skips_corrupt_lines_and_absent_usage() {
         cache_read: 2,
         cache_write: 1,
         cost: Some(0.0),
+        ..Default::default()
     };
     let entry = serde_json::to_string(&Entry::Event {
         at_ms: None,
@@ -233,6 +240,7 @@ fn usage_replay_skips_corrupt_lines_and_absent_usage() {
             cache_read: 4,
             cache_write: 2,
             cost: Some(0.0),
+            ..Default::default()
         })
     );
     assert!(load(log.path()).is_empty());
@@ -262,10 +270,11 @@ fn usage_replay_uses_the_transcript_read_bound() {
         cache_read: 3,
         cache_write: 4,
         cost: Some(0.125),
+        ..Default::default()
     };
     let entry = serde_json::to_string(&Entry::Event {
         at_ms: None,
-        event: AgentEvent::Usage(usage),
+        event: AgentEvent::Usage(usage.clone()),
     })
     .unwrap();
     let mut file = File::create(log.path()).unwrap();

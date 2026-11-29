@@ -11,6 +11,9 @@ impl AppState {
         let mut ready_follow_ups = Vec::new();
         let mut removed_providers = Vec::new();
         let save_history = self.settings.restore.agent_history;
+        let context_owner = self.focused_conversation_pane().filter(|pane| {
+            pane.context_tab_selected && !pane.tool_panel_hidden && pane.tool_panel_chooser.is_none()
+        }).map(|pane| pane.id);
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
@@ -131,6 +134,7 @@ impl AppState {
                                 pane.chat.activity_dirty.set(true);
                             }
                         }
+                        let previous_messages = pane.chat.messages.len();
                         for event in drained {
                             let event_at = chat_timestamp_ms();
                             if is_task_list_event(&event) {
@@ -187,7 +191,7 @@ impl AppState {
                                 }
                                 _ => {}
                             }
-                            pane.chat.observe_status(&event);
+                            pane.chat.observe_status_at(&event, event_at);
                             if save_history
                                 && !startup_error
                                 && let Some(log) = pane.chat.conversation.as_mut()
@@ -236,7 +240,7 @@ impl AppState {
                                     titled_panes.push(pane.id);
                                     session_changed = true;
                                 }
-                                other => push_chat_event(&mut pane.chat.messages, other),
+                                other => push_chat_event_at(&mut pane.chat.messages, other, event_at),
                             }
                             if let Some(kind) = delta_kind {
                                 crate::stream_timing::turn_delta_applied(trace, kind);
@@ -247,6 +251,9 @@ impl AppState {
                             crate::stream_timing::record_since("ui.apply", apply_start);
                         }
                         if content_changed {
+                            pane.chat.context_counts();
+                            changed |= context_owner == Some(pane.id)
+                                && pane.chat.messages.len() != previous_messages;
                             pane.chat.notify_content(cx);
                             pane.chat.notify_worker_view(cx);
                         }
