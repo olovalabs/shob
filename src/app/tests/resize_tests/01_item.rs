@@ -318,6 +318,11 @@ fn gradient_ascii_colors_provider_and_model_dialog_inputs() {
         s.theme_preference = ThemePreference::Dark;
         s.settings.theme_colors =
             theme::ThemeColors::complete_defaults(PaletteScheme::MidnightGarden);
+        s.settings
+            .theme_colors
+            .dark
+            .style
+            .insert("card.bg".into(), "#15385c".into());
         s.apply_theme_preference(Some(window), cx);
         s.open_agent_auth(1, AgentDialogPage::Auth, window, cx);
         let auth = s.pane_mut(1).unwrap().chat.auth.as_mut().unwrap();
@@ -334,8 +339,11 @@ fn gradient_ascii_colors_provider_and_model_dialog_inputs() {
         *image.get_pixel(x, y)
     });
     assert!(
-        pixel[2] > pixel[0] + 20 && pixel[2] > pixel[1],
-        "the provider search should have the blue theme background: {pixel:?}"
+        pixel.0[..3]
+            .iter()
+            .zip([0x15, 0x38, 0x5c])
+            .all(|(actual, expected)| actual.abs_diff(expected) <= 1),
+        "the provider search should use the card background override: {pixel:?}"
     );
     cx.simulate_input("openai");
     cx.draw_frame().unwrap();
