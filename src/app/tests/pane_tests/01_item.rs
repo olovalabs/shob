@@ -304,7 +304,6 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
                 workspace,
                 scrollbacks: HashMap::new(),
                 transcripts: HashMap::new(),
-                usage: HashMap::new(),
             },
             cx,
         );
@@ -350,6 +349,64 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         let browser = AppState::mount_browser(pane, window, cx).unwrap();
         assert_eq!(browser.view.read(cx).snapshot(), expected);
     });
+    let capture = std::env::var_os("SHOB_CONTEXT_SCREENSHOT_DIR").map(PathBuf::from);
+    if let Some(dir) = &capture {
+        cx.simulate_resize(gpui::size(px(1880.), px(1000.)));
+        cx.update_window_entity(&app_state, |state, window, cx| {
+            use agent_bridge::AgentEvent;
+            state.theme_preference = ThemePreference::Dark;
+            state.apply_theme_preference(Some(window), cx);
+            state.projects[0].sessions[0].title = "Greeting".into();
+            let chat = &mut state.pane_mut(owner).unwrap().chat;
+            chat.set_agent_title("Greeting".into());
+            let created_at = Some(1_795_939_140_000);
+            chat.created_at = created_at;
+            let mut prompt = ChatMessage::new(ChatRole::User, "Hello!".into());
+            prompt.source_timestamp = created_at;
+            chat.visible_messages_mut().push(Arc::new(prompt));
+            push_chat_event_at(chat.visible_messages_mut(), AgentEvent::Text("Hello! How can I help?".into()), created_at);
+            chat.observe_status_at(&AgentEvent::Usage(embedded::AgentUsage {
+                input: 161,
+                output: 136,
+                cache_read: 5888,
+                reasoning: Some(0),
+                cost: Some(0.0),
+                response: Some(Box::new(embedded::ResponseContext {
+                    provider: "deepseek".into(),
+                    model: "deepseek-v4-flash".into(),
+                    model_name: Some("DeepSeek V4 Flash".into()),
+                    context_limit: Some(200_000),
+                    created_at,
+                })),
+                ..Default::default()
+            }), created_at);
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("before.png")).unwrap());
+    }
+    click(&mut cx, "agent-context-toggle");
+    cx.draw_frame().unwrap();
+    if let Some(dir) = &capture {
+        cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("after.png")).unwrap());
+    }
+    assert!(cx.debug_bounds("tool-panel-context-tab").is_some());
+    assert!(cx.debug_bounds("agent-context-surface").is_some());
+    assert!(cx.debug_bounds("files-workspace").is_none());
+    app_state.read_with(&cx, |state, cx| {
+        let saved = state.saved_workspace(cx);
+        let pane = saved.projects[0].sessions[0].panes.iter().find(|pane| pane.id == owner).unwrap();
+        assert!(pane.context_tab_open && pane.context_tab_selected);
+        assert_eq!(pane.tool_panel_tab, Some(files));
+    });
+    click(&mut cx, "hide-tool-panel");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-context-surface").is_none());
+    click(&mut cx, "open-tool-panel");
+    click(&mut cx, "close-context-tab");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-context-surface").is_none());
+    assert!(cx.debug_bounds("files-workspace").is_some());
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.select_tool_panel_tab(owner, second, window, cx);
         state.open_project_diff(second, window, cx);

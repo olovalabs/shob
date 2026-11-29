@@ -77,6 +77,8 @@ impl AppState {
                                             .is_some_and(|view| !view.file_only),
                                     tool_panel_tab: pane.tool_panel_tab,
                                     tool_panel_hidden: pane.tool_panel_hidden,
+                                    context_tab_open: pane.context_tab_open,
+                                    context_tab_selected: pane.context_tab_selected,
                                     tool_panel_chooser_open: pane.tool_panel_chooser.is_some(),
                                     tool_panel_file: if pane.tool_panel {
                                         pane.markdown_preview
@@ -131,6 +133,7 @@ impl AppState {
                                         conversation_key: (self.settings.restore.agent_history
                                             || pane.chat.conversation_key != "default")
                                             .then(|| pane.chat.conversation_key.clone()),
+                                        created_at: pane.chat.created_at,
                                         workspace_override: pane.chat.workspace_override.clone(),
                                         models: pane.chat.legacy_models.clone(),
                                     },
@@ -415,7 +418,6 @@ impl AppState {
             workspace,
             mut scrollbacks,
             transcripts,
-            usage,
         } = restored;
         self.next_id = self.next_id.max(workspace.max_id().saturating_add(1));
         let active_project_path = workspace.active_project.clone();
@@ -534,6 +536,8 @@ impl AppState {
                     pane.tool_panel = saved_pane.tool_panel_owner.is_some();
                     pane.tool_panel_tab = saved_pane.tool_panel_tab;
                     pane.tool_panel_hidden = saved_pane.tool_panel_hidden;
+                    pane.context_tab_open = saved_pane.context_tab_open;
+                    pane.context_tab_selected = saved_pane.context_tab_open && saved_pane.context_tab_selected;
                     pane.tool_panel_chooser = saved_pane
                         .tool_panel_chooser_open
                         .then(|| cx.focus_handle());
@@ -601,6 +605,7 @@ impl AppState {
                     pane.chat.follow_ups_paused = !pane.chat.follow_ups.is_empty();
 
                     let saved = &saved_pane.chat;
+                    pane.chat.created_at = saved.created_at;
                     pane.chat.legacy_models = saved.models.clone();
                     if let Some(key) = saved.valid_conversation_key() {
                         pane.chat.conversation_key = key.to_owned();
@@ -625,9 +630,11 @@ impl AppState {
                         if let Some(restored) = transcripts.get(&transcript_key(&pane.uid, key)) {
                             pane.chat.messages = restored.messages.clone();
                             pane.chat.checklist.list = restored.checklist.clone();
-                        }
-                        if let Some(total) = usage.get(&transcript_key(&pane.uid, key)) {
-                            pane.chat.set_usage(*total);
+                            pane.chat.context_counts.set(restored.counts);
+                            pane.chat.context_usage = restored.usage.clone();
+                            if let Some(total) = restored.usage.total.clone() {
+                                pane.chat.set_usage(total);
+                            }
                         }
                     }
                     if !pane.one_mode && !pane.tool_panel {
@@ -654,7 +661,7 @@ impl AppState {
                         .position(|pane| pane.id == tab)
                     {
                         let scroll = gpui::ScrollHandle::new();
-                        scroll.scroll_to_item(position);
+                        scroll.scroll_to_item(if owner.context_tab_selected { 0 } else { position + usize::from(owner.context_tab_open) });
                         panes[owner_index].tool_panel_scroll = Some(scroll);
                     }
                 }

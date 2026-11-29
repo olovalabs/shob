@@ -80,6 +80,7 @@ mod integrations;
 mod logos;
 mod paths;
 mod project_diff;
+mod session_context;
 #[cfg(unix)]
 mod shob_compat;
 mod shob_storage;

@@ -264,6 +264,7 @@ impl RpcAgentBridge {
                 let mut line = String::new();
                 let started = std::time::Instant::now();
                 let mut first_record = true;
+                let mut response_model = None;
                 let failure = loop {
                     line.clear();
                     match reader.read_line(&mut line) {
@@ -292,6 +293,7 @@ impl RpcAgentBridge {
                         crate::stream_timing::record_since("engine.rpc.first_record", started);
                     }
                     if record["type"] == "response" && record["command"] == "get_state" {
+                        response_model = RpcResponseModel::from_state(&record["data"]);
                         if let Some(id) = record["data"]["sessionId"].as_str() {
                             *worker_session.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(id.to_owned());
@@ -334,7 +336,7 @@ impl RpcAgentBridge {
                         handle_extension_ui(&record, &reply_writer, &reader_events, &request_tx);
                     } else {
                         let project_start = std::time::Instant::now();
-                        let decoded = decode_event(&record);
+                        let decoded = decode_event_with_model(&record, response_model.as_ref());
                         crate::stream_timing::record_since("bridge.rpc.project", project_start);
                         for event in decoded {
                             match &event {
@@ -815,7 +817,80 @@ fn handle_extension_ui(
     }
 }
 
+struct RpcResponseModel {
+    provider: String,
+    id: String,
+    name: Option<String>,
+    context_limit: Option<u64>,
+    has_pricing: bool,
+}
+
+impl RpcResponseModel {
+    fn from_state(data: &Value) -> Option<Self> {
+        Some(Self {
+            provider: data["provider"].as_str()?.to_owned(),
+            id: data["modelId"].as_str()?.to_owned(),
+            name: data["modelName"].as_str().map(str::to_owned),
+            context_limit: data["context"]["window"]
+                .as_u64()
+                .filter(|window| *window > 0),
+            has_pricing: data["modelHasPricing"].as_bool().unwrap_or_default(),
+        })
+    }
+}
+
+#[cfg(test)]
+pub(super) fn decode_usage(message: &Value) -> Option<embedded::AgentUsage> {
+    decode_usage_with_model(message, None)
+}
+
+fn decode_usage_with_model(
+    message: &Value,
+    model: Option<&RpcResponseModel>,
+) -> Option<embedded::AgentUsage> {
+    let usage = message["usage"].as_object()?;
+    let count = |key: &str| usage.get(key).and_then(Value::as_i64);
+    let identity = message["provider"].as_str().zip(message["model"].as_str());
+    let model =
+        model.filter(|active| identity == Some((active.provider.as_str(), active.id.as_str())));
+    let response = identity.map(|(provider, id)| {
+        Box::new(embedded::ResponseContext {
+            provider: provider.to_owned(),
+            model: id.to_owned(),
+            model_name: model.and_then(|model| model.name.clone()),
+            context_limit: model.and_then(|model| model.context_limit),
+            created_at: message["timestamp"].as_u64().filter(|time| *time > 0),
+        })
+    });
+    let reported_tokens = ["input", "output", "cacheRead", "cacheWrite"]
+        .iter()
+        .any(|key| count(key).is_some_and(|count| count > 0));
+    Some(embedded::AgentUsage {
+        input: count("input").unwrap_or_default(),
+        output: count("output").unwrap_or_default(),
+        cache_read: count("cacheRead").unwrap_or_default(),
+        cache_write: count("cacheWrite").unwrap_or_default(),
+        reasoning: count("reasoning"),
+        response,
+        cost: usage
+            .get("cost")
+            .and_then(|cost| cost["total"].as_f64())
+            .filter(|cost| {
+                cost.is_finite()
+                    && (*cost > 0.0
+                        || *cost == 0.0
+                            && reported_tokens
+                            && model.is_some_and(|model| model.has_pricing))
+            }),
+    })
+}
+
+#[cfg(test)]
 fn decode_event(record: &Value) -> Vec<AgentEvent> {
+    decode_event_with_model(record, None)
+}
+
+fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> Vec<AgentEvent> {
     let mut events = Vec::new();
     match record["type"].as_str().unwrap_or("") {
         "response" => {
@@ -838,20 +913,9 @@ fn decode_event(record: &Value) -> Vec<AgentEvent> {
         "message_end" => {
             let message = &record["message"];
             if message["role"] == "assistant"
-                && let Some(usage) = message["usage"].as_object()
+                && let Some(usage) = decode_usage_with_model(message, model)
             {
-                let count = |key: &str| usage.get(key).and_then(Value::as_i64).unwrap_or(0);
-                let cost = usage
-                    .get("cost")
-                    .and_then(|cost| cost["total"].as_f64())
-                    .filter(|cost| cost.is_finite() && *cost > 0.0);
-                events.push(AgentEvent::Usage(embedded::AgentUsage {
-                    input: count("input"),
-                    output: count("output"),
-                    cache_read: count("cacheRead"),
-                    cache_write: count("cacheWrite"),
-                    cost,
-                }));
+                events.push(AgentEvent::Usage(usage));
             }
             if message["role"] == "assistant" && message["stopReason"] == "error" {
                 let error = message["errorMessage"]
@@ -933,6 +997,26 @@ mod tests {
             "message": {"role": "assistant", "usage": {"input": 2, "cost": {"total": 0.0}}}
         }));
         assert!(matches!(&events[..], [AgentEvent::Usage(usage)] if usage.cost.is_none()));
+
+        let model = RpcResponseModel::from_state(&json!({
+            "provider": "test", "modelId": "free", "modelName": "Free", "modelHasPricing": true,
+            "context": {"window": 200_000}
+        }))
+        .unwrap();
+        let mut message = json!({
+            "provider": "test", "model": "free", "timestamp": 123,
+            "usage": {"input": 2, "output": 4, "reasoning": 1, "cost": {"total": 0.0}}
+        });
+        let usage = decode_usage_with_model(&message, Some(&model)).unwrap();
+        assert_eq!(usage.reasoning, Some(1));
+        assert_eq!(usage.cost, Some(0.0));
+        let response = usage.response.unwrap();
+        assert_eq!(response.context_limit, Some(200_000));
+        assert_eq!(response.created_at, Some(123));
+        message["model"] = json!("other");
+        let usage = decode_usage_with_model(&message, Some(&model)).unwrap();
+        assert_eq!(usage.cost, None);
+        assert_eq!(usage.response.unwrap().context_limit, None);
     }
     #[test]
     fn rpc_tool_rejection_keeps_call_id_and_error_output() {

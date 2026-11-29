@@ -913,6 +913,8 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         "usage is hidden before a response"
     );
     let empty_bar_height = cx.debug_bounds("shob-input-bar").unwrap().size.height;
+    assert!(cx.debug_bounds("agent-context-toggle").is_some());
+    assert!(cx.debug_bounds("agent-context-usage").is_none());
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
         chat.observe_status(&AgentEvent::Usage(embedded::AgentUsage::default()));
@@ -927,34 +929,51 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
         // Start a fresh total so the test below can verify known cost accumulation.
         chat.usage = None;
+        chat.context_usage = Default::default();
+        chat.running = true;
         chat.observe_status(&AgentEvent::Usage(embedded::AgentUsage {
             input: 1200,
             output: 80,
             cache_read: 8000,
             cache_write: 500,
             cost: Some(0.012),
+            ..Default::default()
         }));
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let no_limit = cx.debug_bounds("agent-context-usage").expect("context shown before Done");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.projects[0].sessions[0].panes[0].chat;
         chat.observe_status(&AgentEvent::Usage(embedded::AgentUsage {
             input: 300,
             output: 20,
             cache_read: 1000,
             cache_write: 0,
             cost: Some(0.003),
+            response: Some(Box::new(embedded::ResponseContext {
+                context_limit: Some(200_000),
+                ..Default::default()
+            })),
+            ..Default::default()
         }));
-        chat.observe_status(&AgentEvent::Done);
+        assert!(chat.running);
         assert_eq!(
-            chat.usage.unwrap(),
+            chat.usage.as_ref().unwrap().clone(),
             embedded::AgentUsage {
                 input: 1500,
                 output: 100,
                 cache_read: 9000,
                 cache_write: 500,
                 cost: Some(0.015),
+                ..Default::default()
             }
         );
         cx.notify();
     });
     cx.draw_frame().expect("render usage footer");
+    let known_limit = cx.debug_bounds("agent-context-usage").unwrap();
+    assert!(known_limit.size.width > no_limit.size.width, "the reported limit updates the header before Done");
     let footer = cx.debug_bounds("agent-usage").expect("agent usage visible");
     let editor = cx.debug_bounds("agent-composer-input").unwrap();
     let bar = cx.debug_bounds("shob-input-bar").unwrap();
@@ -973,12 +992,13 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
             output: 1,
             ..Default::default()
         }));
-        assert_eq!(chat.usage.unwrap().input, 1505);
+        assert_eq!(chat.usage.as_ref().unwrap().input, 1505);
         assert_eq!(
-            chat.usage.unwrap().cost,
+            chat.usage.as_ref().unwrap().cost,
             None,
             "partial pricing must not understate cost"
         );
+        chat.observe_status(&AgentEvent::Done);
         chat.active = false;
         cx.notify();
     });
@@ -1048,7 +1068,6 @@ fn split_view_keeps_legacy_chat_and_shell_drafts_separate() {
                 workspace,
                 scrollbacks: HashMap::new(),
                 transcripts: HashMap::new(),
-                usage: HashMap::new(),
             },
             cx,
         );

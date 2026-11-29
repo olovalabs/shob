@@ -182,7 +182,7 @@ impl QueuedEvent for AgentEvent {
             | Self::ToolEnd {
                 id, name, output, ..
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
-            Self::Usage(_) => std::mem::size_of::<embedded::AgentUsage>(),
+            Self::Usage(usage) => usage.retained_bytes(),
             Self::Subagents { tool_id, workers } => {
                 tool_id.len()
                     + workers
@@ -1103,18 +1103,10 @@ fn decode_event(record: &Value) -> Vec<AgentEvent> {
         }
         "message_end" => {
             let message = &record["message"];
-            if message["role"] == "assistant" && message["usage"].is_object() {
-                let usage = &message["usage"];
-                let cost = usage["cost"]["total"]
-                    .as_f64()
-                    .filter(|cost| cost.is_finite() && *cost > 0.0);
-                events.push(AgentEvent::Usage(embedded::AgentUsage {
-                    input: usage["input"].as_i64().unwrap_or_default(),
-                    output: usage["output"].as_i64().unwrap_or_default(),
-                    cache_read: usage["cacheRead"].as_i64().unwrap_or_default(),
-                    cache_write: usage["cacheWrite"].as_i64().unwrap_or_default(),
-                    cost,
-                }));
+            if message["role"] == "assistant"
+                && let Some(usage) = agent_bridge_rpc::decode_usage(message)
+            {
+                events.push(AgentEvent::Usage(usage));
             }
             if message["role"] == "assistant" && message["stopReason"] == "error" {
                 let error = message["errorMessage"]

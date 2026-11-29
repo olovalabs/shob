@@ -115,6 +115,8 @@ pub struct SavedChat {
     pub prompt_title: Option<String>,
     pub shob_session_id: Option<String>,
     pub conversation_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
     #[serde(default)]
     pub workspace_override: Option<PathBuf>,
     pub models: Vec<SavedModelChat>,
@@ -144,6 +146,7 @@ impl Default for SavedChat {
             prompt_title: None,
             shob_session_id: None,
             conversation_key: None,
+            created_at: None,
             workspace_override: None,
             models: Vec::new(),
         }
@@ -178,6 +181,8 @@ pub struct SavedPane {
     pub tool_panel_changes: bool,
     pub tool_panel_tab: Option<usize>,
     pub tool_panel_hidden: bool,
+    pub context_tab_open: bool,
+    pub context_tab_selected: bool,
     pub tool_panel_chooser_open: bool,
     pub tool_panel_file: Option<PathBuf>,
     pub tool_panel_chat_ratio: Option<f32>,

@@ -479,7 +479,6 @@ fn run_gui() -> Result<()> {
                                         workspace: workspace_state::SavedWorkspace::default(),
                                         scrollbacks: HashMap::new(),
                                         transcripts: HashMap::new(),
-                                        usage: HashMap::new(),
                                     };
                                 };
                                 if let Err(error) = workspace_state::retry_pending_deletions(&path) {
@@ -502,7 +501,6 @@ fn run_gui() -> Result<()> {
                                 AppState::prepare_bot_workspaces(&workspace);
                                 let mut scrollbacks = HashMap::new();
                                 let mut transcripts = HashMap::new();
-                                let mut usage = HashMap::new();
                                 let mut live_uids = HashSet::new();
                                 for project in &workspace.projects {
                                     for session in &project.sessions {
@@ -531,10 +529,7 @@ fn run_gui() -> Result<()> {
                                                         .join(&pane.uid)
                                                         .join(format!("{key}.jsonl"));
                                                     let restored = conversations::restore(&conversation_path);
-                                                    if let Some(total) = conversations::load_usage(&conversation_path) {
-                                                        usage.insert(transcript_key(&pane.uid, &key), total);
-                                                    }
-                                                    if !restored.messages.is_empty() || restored.checklist.is_some() {
+                                                    if !restored.messages.is_empty() || restored.checklist.is_some() || restored.usage.total.is_some() {
                                                         transcripts.insert(
                                                             transcript_key(&pane.uid, &key),
                                                             restored,
@@ -554,7 +549,6 @@ fn run_gui() -> Result<()> {
                                     workspace,
                                     scrollbacks,
                                     transcripts,
-                                    usage,
                                 }
                             })
                             .await;

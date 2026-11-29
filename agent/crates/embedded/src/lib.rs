@@ -391,13 +391,46 @@ pub fn set_tool_output_hook(hook: fn(&str)) {
 }
 
 /// Usage delta for one finalized assistant message. Unknown pricing is not free.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentUsage {
     pub input: i64,
     pub output: i64,
     pub cache_read: i64,
     pub cache_write: i64,
     pub cost: Option<f64>,
+    /// Already included in output by the provider adapters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<Box<ResponseContext>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ResponseContext {
+    pub provider: String,
+    pub model: String,
+    pub model_name: Option<String>,
+    pub context_limit: Option<u64>,
+    pub created_at: Option<u64>,
+}
+
+impl AgentUsage {
+    pub fn token_count(&self) -> i64 {
+        self.input
+            .saturating_add(self.output)
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.response.as_ref().map_or(0, |response| {
+                std::mem::size_of::<ResponseContext>()
+                    + response.provider.len()
+                    + response.model.len()
+                    + response.model_name.as_ref().map_or(0, String::len)
+            })
+    }
 }
 
 /// Events delivered to the host. This mirrors Shob's existing chat event
@@ -755,7 +788,7 @@ impl QueuedEvent for SessionEvent {
                 id, name, output, ..
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
             Self::ToolDetails { id, name, details } => id.len() + name.len() + json_bytes(details),
-            Self::Usage(_) => std::mem::size_of::<AgentUsage>(),
+            Self::Usage(usage) => usage.retained_bytes(),
             Self::Done | Self::Closed => 0,
         }
     }
@@ -908,12 +941,13 @@ impl PendingEvent {
 struct HostEmitter {
     pending: Arc<EventQueue<PendingEvent>>,
     delta_arrival: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    model: ai::Model,
 }
 
 impl agent::AgentEmitter for HostEmitter {
     fn emit(&self, event: ShobEvent) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let pending = Arc::clone(&self.pending);
-        let usage = finalized_usage(&event);
+        let usage = finalized_usage(&event, Some(&self.model));
         let event = pending_event(event);
         if let (Some(hook), Some(PendingEvent::Ready(event))) = (&self.delta_arrival, &event) {
             match event {
@@ -1551,9 +1585,15 @@ async fn run_session(
     // per-run durable/settling wrappers still wrap this host emitter.
     drop(broadcast_rx);
     let pending = Arc::new(EventQueue::timed(phase_hook.as_ref(), true));
+    let active_model = harness
+        .lane("main")
+        .get_model()
+        .await
+        .unwrap_or_else(|_| resolved.model.clone());
     let emitter = Arc::new(HostEmitter {
         pending: Arc::clone(&pending),
         delta_arrival: delta_arrival_hook,
+        model: active_model,
     });
     if let Err(error) = harness.set_agent_emitter(Some(emitter)).await {
         send_fatal(
@@ -1819,7 +1859,7 @@ async fn send_fatal(events: &EventQueue<SessionEvent>, wake: &Wake, message: Str
     }
 }
 
-fn finalized_usage(event: &ShobEvent) -> Option<AgentUsage> {
+fn finalized_usage(event: &ShobEvent, model: Option<&ai::Model>) -> Option<AgentUsage> {
     let ShobEvent::MessageEnd {
         message: AgentMessage::Assistant(assistant),
         ..
@@ -1828,12 +1868,29 @@ fn finalized_usage(event: &ShobEvent) -> Option<AgentUsage> {
         return None;
     };
     let usage = &assistant.usage;
+    let model = model.filter(|m| m.provider == assistant.provider && m.id == assistant.model);
+    let reported_tokens =
+        usage.input > 0 || usage.output > 0 || usage.cache_read > 0 || usage.cache_write > 0;
+    let cost = usage.cost.total;
     Some(AgentUsage {
         input: usage.input,
         output: usage.output,
         cache_read: usage.cache_read,
         cache_write: usage.cache_write,
-        cost: (usage.cost.total.is_finite() && usage.cost.total > 0.0).then_some(usage.cost.total),
+        cost: (cost.is_finite()
+            && (cost > 0.0
+                || cost == 0.0 && reported_tokens && model.is_some_and(ai::Model::has_pricing)))
+        .then_some(cost),
+        reasoning: usage.reasoning,
+        response: Some(Box::new(ResponseContext {
+            provider: assistant.provider.clone(),
+            model: assistant.model.clone(),
+            model_name: model.map(|m| m.name.clone()),
+            context_limit: model.map(|m| m.context_window).filter(|window| *window > 0),
+            created_at: u64::try_from(assistant.timestamp)
+                .ok()
+                .filter(|time| *time > 0),
+        })),
     })
 }
 
@@ -1935,7 +1992,7 @@ fn tool_output_arrived(id: &str, result: &agent::AgentToolResult) {
 
 #[cfg(test)]
 async fn forward_event(event: ShobEvent, events: &EventQueue<SessionEvent>) -> bool {
-    let sent_usage = if let Some(usage) = finalized_usage(&event) {
+    let sent_usage = if let Some(usage) = finalized_usage(&event, None) {
         if events.send(SessionEvent::Usage(usage)).await.is_err() {
             return false;
         }
@@ -2561,9 +2618,12 @@ mod tests {
     #[tokio::test]
     async fn finalized_usage_is_emitted_once_with_partial_failures_and_unknown_prices() {
         let pending = Arc::new(EventQueue::default());
+        let mut model = ai::Model::new("m", "Test Model", ai::Api::Faux, "faux", "");
+        model.context_window = 200_000;
         let emitter = HostEmitter {
             pending: Arc::clone(&pending),
             delta_arrival: None,
+            model,
         };
         for (stop_reason, cost) in [
             (StopReason::Stop, 0.25),
@@ -2572,6 +2632,7 @@ mod tests {
         ] {
             let mut assistant = ai::AssistantMessage::empty(ai::Api::Faux, "faux", "m", 0);
             assistant.usage.input = 9_007_199_254_740_993;
+            assistant.usage.reasoning = Some(7);
             assistant.usage.output = 12;
             assistant.usage.cache_read = 34;
             assistant.usage.cache_write = 56;
@@ -2612,6 +2673,14 @@ mod tests {
                     cache_read: 34,
                     cache_write: 56,
                     cost: (cost > 0.0).then_some(cost),
+                    reasoning: Some(7),
+                    response: Some(Box::new(ResponseContext {
+                        provider: "faux".into(),
+                        model: "m".into(),
+                        model_name: Some("Test Model".into()),
+                        context_limit: Some(200_000),
+                        created_at: None,
+                    })),
                 })
             );
             if stop_reason == StopReason::Error {
@@ -2968,6 +3037,7 @@ mod tests {
         let emitter = HostEmitter {
             pending: Arc::clone(&pending),
             delta_arrival: None,
+            model: ai::Model::new("m", "m", ai::Api::Faux, "faux", ""),
         };
         emitter
             .emit(ShobEvent::ToolExecutionStart {

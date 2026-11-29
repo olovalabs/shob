@@ -171,7 +171,7 @@ impl AppState {
                         && pane.diff_preview.is_none()
                         && pane.markdown_preview.is_none()
                     {
-                        let usage = pane.chat.usage.filter(|usage| {
+                        let usage = pane.chat.usage.as_ref().filter(|usage| {
                             usage.input != 0
                                 || usage.output != 0
                                 || usage.cache_read != 0
@@ -329,6 +329,8 @@ impl AppState {
                             .into_any_element();
                         if self.tool_panel_is_open(pane) {
                             let panel = self.active_tool_panel(pane);
+                            let context_selected = pane.context_tab_open
+                                && pane.tool_panel_chooser.is_none() && panel.is_none();
                             let panel_owner = pane.id;
                             let width = (workspace_width - px(8.0)).max(px(200.0));
                             let ratio = pane
@@ -357,9 +359,11 @@ impl AppState {
                                                 .flex()
                                                 .flex_col()
                                                 .overflow_hidden()
+                                                .when(context_selected, |view| view.rounded(px(10.0)).border_1().border_color(tokens.border_subtle))
                                                 .child(self.render_tool_panel_tabs(
                                                     pane,
                                                     panel.map(|tab| tab.id),
+                                                    context_selected,
                                                     cx,
                                                 ))
                                                 .child(
@@ -379,6 +383,11 @@ impl AppState {
                                                                     )
                                                                     .into_any_element(),
                                                                 )
+                                                            } else if context_selected {
+                                                                Some(self.render_context_surface(
+                                                                    pane, self.conversation_header_title(session),
+                                                                    width * (1.0 - ratio) >= px(512.0), _window, cx,
+                                                                ))
                                                             } else {
                                                                 panel.map(|tab| {
                                                                     self.render_tool_panel_surface(tab, _window, cx)
@@ -399,6 +408,9 @@ impl AppState {
                                             panel.tool_panel_chat_ratio = Some(ratio);
                                         }
                                         this.schedule_workspace_save(cx);
+                                        if context_selected {
+                                            cx.notify();
+                                        }
                                     });
                                 })
                                 .into_any_element()

@@ -1561,6 +1561,8 @@ async fn rpc_get_state(lane: &Arc<dyn AgentLane>, harness: &AgentHarness) -> ser
     serde_json::json!({
         "modelId": model.as_ref().map(|model| model.id.clone()),
         "model": model.as_ref().map(|model| model.id.clone()),
+        "modelName": model.as_ref().map(|model| model.name.as_str()),
+        "modelHasPricing": model.as_ref().map(ai::Model::has_pricing),
         "provider": model.as_ref().map(|model| model.provider.clone()),
         "thinkingLevel": thinking,
         "activeTools": active_tools,
