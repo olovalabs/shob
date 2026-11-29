@@ -175,6 +175,8 @@ pub struct SavedPane {
     pub queued_messages: Vec<String>,
     pub command_history: Vec<String>,
     pub chat_active: bool,
+    pub plan_mode: bool,
+    pub pending_plan: Option<crate::agent_plan::Pending>,
     pub one_mode: bool,
     pub regular_focus: Option<usize>,
     pub tool_panel_owner: Option<usize>,

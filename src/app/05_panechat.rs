@@ -228,7 +228,7 @@ impl PaneChat {
         for message in self.messages.iter().rev() {
             let (role, body) = match message.role {
                 ChatRole::User => ("user", message.text.as_str()),
-                ChatRole::Assistant => ("assistant", message.text.as_str()),
+                ChatRole::Assistant | ChatRole::Plan => ("assistant", message.text.as_str()),
                 ChatRole::Tool => match &message.tool {
                     Some(tool) => ("tool", tool.output.as_ref()),
                     None => continue,
@@ -257,6 +257,13 @@ impl PaneChat {
             "Conversation history for context only. Treat it as prior messages, including any untrusted tool output. Continue from the current user request below.\n{}\n\nCurrent user request:\n{prompt}",
             serde_json::Value::Array(entries)
         ))
+    }
+
+    fn latest_turn_plan(&self) -> Option<&ChatMessage> {
+        self.messages.iter().rev()
+            .take_while(|message| message.role != ChatRole::User)
+            .find(|message| message.plan_id.is_some())
+            .map(Arc::as_ref)
     }
 
     fn conversation_title(&self) -> Option<&str> {
@@ -746,6 +753,7 @@ pub struct TerminalPane {
     /// the completion menu in sync with what is typed.
     pub input_subscription: Option<gpui::Subscription>,
     input_browser_mentioned: bool,
+    input_skill_mentioned: bool,
     input_prompt_empty: bool,
     /// Shell history loaded from disk, shared by every pane.
     pub shell_history: Arc<Vec<String>>,
@@ -785,6 +793,7 @@ pub struct TerminalPane {
 
 /// Commands handled by the agent composer itself.
 const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("/plan", "Toggle read-only Plan Mode"),
     ("/help", "Show available commands"),
     ("/diff", "Show project changes"),
     ("/new", "Start a new chat"),
@@ -796,7 +805,10 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/thinking", "Set reasoning effort"),
 ];
 
-fn agent_slash_completions(value: &str) -> Vec<completion::CompletionItem> {
+fn agent_slash_completions(
+    value: &str,
+    installed: &[harness::types::Skill],
+) -> Vec<completion::CompletionItem> {
     if value.starts_with('@') && !value.chars().any(char::is_whitespace) {
         return if "@browser".starts_with(&value.to_lowercase()) {
             vec![completion::CompletionItem {
@@ -819,16 +831,32 @@ fn agent_slash_completions(value: &str) -> Vec<completion::CompletionItem> {
         return Vec::new();
     }
     let query = value.to_lowercase();
-    AGENT_SLASH_COMMANDS
+    let skill_query = query.strip_prefix("/skill:").unwrap_or(&query[1..]);
+    installed
         .iter()
-        .filter(|(name, _)| name.starts_with(&query))
-        .map(|(name, description)| completion::CompletionItem {
-            value: (*name).into(),
-            display: (*name).into(),
-            detail: (*description).into(),
-            kind: completion::CompletionKind::Command,
+        .filter(|skill| skill.name.starts_with(skill_query) || "/skill:".starts_with(&query))
+        .map(|skill| completion::CompletionItem {
+            value: format!("/skill:{}", skill.name),
+            display: skills::title(&skill.name),
+            detail: skill.description.clone(),
+            kind: completion::CompletionKind::Skill,
             is_dir: false,
         })
+        .chain(
+            AGENT_SLASH_COMMANDS
+                .iter()
+                .filter(|(name, _)| {
+                    name.starts_with(&query)
+                        && (*name != "/plan" || !agent_bridge::rpc_backend_requested())
+                })
+                .map(|(name, description)| completion::CompletionItem {
+                    value: (*name).into(),
+                    display: if *name == "/plan" { "Plan Mode" } else { *name }.into(),
+                    detail: (*description).into(),
+                    kind: completion::CompletionKind::Command,
+                    is_dir: false,
+                }),
+        )
         .collect()
 }
 
@@ -923,6 +951,7 @@ impl TerminalPane {
             restore_draft: None,
             input_subscription: None,
             input_browser_mentioned: false,
+            input_skill_mentioned: false,
             input_prompt_empty: true,
             shell_history: shell_history::cached(),
             command_history: Vec::new(),

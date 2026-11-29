@@ -781,6 +781,9 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
+        if pane.chat.plan_mode {
+            return;
+        }
         if !pane.chat.running {
             let pane = self.pane_mut(pane_id).unwrap();
             if let Some(prompt) = pane.chat.follow_ups.remove(index) {

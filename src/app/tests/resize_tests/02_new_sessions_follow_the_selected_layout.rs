@@ -548,14 +548,65 @@ fn browser_agent_routes_to_the_visible_thread_without_taking_focus() {
 }
 
 #[test]
+fn skills_add_and_slash_completion_draft_without_sending() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [skills::CREATOR, "code-review"] {
+        skills::Change::InstallSystem(name.into()).apply(dir.path()).unwrap();
+    }
+    let catalog = skills::Catalog::scan(dir.path()).unwrap();
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(size(px(1120.0), px(760.0)));
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane_id = s.projects[0].sessions[0].panes[0].id;
+        s.set_chat_mode(pane_id, true, window, cx);
+        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        set_input_text(&input, "My existing draft".into(), window, cx);
+        s.set_skill_catalog(catalog, cx);
+        s.settings_section = SettingsSection::Skills;
+        s.open_settings(window, cx);
+    });
+    cx.draw_frame().unwrap();
+    let screenshot = std::env::var_os("SHOB_SKILLS_SCREENSHOT_DIR").map(PathBuf::from);
+    if let Some(dir) = &screenshot {
+        cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("settings.png")).unwrap());
+    }
+    let add = cx.debug_bounds("skills-add").unwrap();
+    cx.simulate_click(add.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    let pane_id = state.read_with(&cx, |s, cx| {
+        assert_eq!(s.active_view, ActiveView::Workspace);
+        let id = s.focused_pane_id.unwrap();
+        let pane = s.pane_ref(id).unwrap();
+        assert_eq!(pane.input_state.as_ref().unwrap().read(cx).value().as_str(),
+            "/skill:skill-creator Help me create a skill.\n\nMy existing draft");
+        assert!(pane.chat.messages.is_empty());
+        id
+    });
+    if let Some(dir) = &screenshot {
+        cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("creator-draft.png")).unwrap());
+    }
+    cx.update_window_entity(&state, |s, window, cx| {
+        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        set_input_text(&input, "/code".into(), window, cx);
+        s.on_pane_input_changed(pane_id, window, cx);
+        s.accept_completion_at(pane_id, 0, window, cx);
+        assert_eq!(input.read(cx).value().as_str(), "/skill:code-review ");
+        assert!(s.pane_ref(pane_id).unwrap().chat.messages.is_empty());
+    });
+}
+
+#[test]
 fn agent_slash_menu_filters_only_command_input() {
     let names = |input: &str| {
-        agent_slash_completions(input)
+        agent_slash_completions(input, &[])
             .into_iter()
             .map(|item| item.value)
             .collect::<Vec<_>>()
     };
-    assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len());
+    let embedded_backend = !agent_bridge::rpc_backend_requested();
+    assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len() - usize::from(!embedded_backend));
+    assert_eq!(names("/pl").contains(&"/plan".into()), embedded_backend);
     assert_eq!(names("/mo"), vec!["/model"]);
     assert_eq!(names("/TH"), vec!["/thinking"]);
     assert!(names("/thinking high").is_empty());

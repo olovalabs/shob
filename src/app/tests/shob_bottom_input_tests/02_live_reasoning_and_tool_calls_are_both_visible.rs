@@ -106,6 +106,93 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
 }
 
 #[test]
+fn plan_mode_card_opens_a_right_tab_and_skip_does_not_implement() {
+    if agent_bridge::rpc_backend_requested() {
+        return;
+    }
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let output = std::env::var_os("SHOB_CHAT_CAPTURE_DIR").map(PathBuf::from);
+    let capture = |cx: &mut gpui::VisualTestContext, name: &str| {
+        if let Some(output) = &output {
+            std::fs::create_dir_all(output).unwrap();
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.render_to_image().unwrap().save(output.join(name)).unwrap();
+                window.simulate_next_frame(cx);
+            });
+        }
+    };
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        if output.is_some() {
+            s.settings.agent_layout = true;
+            s.sidebar_visible = false;
+            s.theme_preference = ThemePreference::Dark;
+            s.apply_theme_preference(Some(window), cx);
+        }
+        s.set_chat_mode(id, true, window, cx);
+    });
+    capture(&mut cx, "plan-before.png");
+    cx.update_window_entity(&state, |s, window, cx| {
+        let input = s.pane_ref(id).unwrap().input_state.clone().unwrap();
+        set_input_text(&input, "/plan".into(), window, cx);
+        s.submit_agent_prompt(id, window, cx);
+        let pane = s.pane_ref(id).unwrap();
+        assert!(pane.chat.plan_mode);
+        assert!(!pane.chat.running);
+        assert!(pane.chat.messages.is_empty());
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("plan-mode-chip").is_some());
+    capture(&mut cx, "plan-composer.png");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let cwd = s.agent_working_directory(s.pane_ref(id).unwrap());
+        let pane = s.pane_mut(id).unwrap();
+        let proposal = agent_plan::Proposal {
+            id: "plan-2".into(),
+            markdown: "# Get started with Shob\n\n## Summary\nBuild Shob, try a native Agent chat in a scratch workspace, and verify workspace restore.\n\n## Steps\n1. Build with `cargo build --locked`.\n2. Run the focused workspace tests.\n3. Try an Agent chat in a scratch workspace.\n\n## Done when\nThe build and tests pass, and a native chat turn completes.".into(),
+        };
+        pane.chat.pending_plan = Some(agent_plan::Pending { id: proposal.id.clone(), cwd });
+        pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Make a plan to get started with Shob".into())));
+        pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, "Here’s a short plan for building and trying Shob.".into())));
+        push_chat_event(&mut pane.chat.messages, agent_bridge::AgentEvent::Plan(proposal));
+        AppState::update_plan_placeholder(pane, cx);
+        assert!(finish_worked_turn(&mut pane.chat.messages, None).is_none());
+        pane.chat.mark_active_dirty();
+        s.decide_plan(id, "plan-1", false, cx);
+        assert_eq!(s.pane_ref(id).unwrap().chat.pending_plan.as_ref().unwrap().id, "plan-2");
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("implement-plan").is_some());
+    capture(&mut cx, "plan-proposal.png");
+    let card = cx.debug_bounds("proposed-plan").unwrap();
+    cx.simulate_click(card.origin + point(px(32.0), px(16.0)), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("plan-tab").is_some());
+    assert!(cx.debug_bounds("plan-surface").is_some());
+    assert!(cx.debug_bounds("proposed-plan").unwrap().size.height < card.size.height);
+    capture(&mut cx, "plan-tab.png");
+    let close = cx.debug_bounds("close-plan-tab").unwrap().center();
+    cx.simulate_click(close, Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("plan-surface").is_none());
+    assert!(cx.debug_bounds("implement-plan").is_some());
+    let skip = cx.debug_bounds("skip-plan").unwrap().center();
+    cx.simulate_click(skip, Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("implement-plan").is_none());
+    state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        assert!(chat.plan_mode);
+        assert!(chat.pending_plan.is_none());
+        assert!(!chat.running);
+    });
+}
+
+#[test]
 fn reasoning_starts_folded_and_can_be_expanded_live_and_after_completion() {
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);

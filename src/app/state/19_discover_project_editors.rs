@@ -800,7 +800,8 @@ impl AppState {
     ) -> impl IntoElement {
         let tokens = self.tokens(cx);
         let owner_id = owner.id;
-        let has_tabs = owner.context_tab_open || self.tool_panel_panes(owner_id).next().is_some();
+        let plan_selected = owner.chat.plan_tab_selected && owner.tool_panel_chooser.is_none();
+        let has_tabs = owner.context_tab_open || owner.chat.plan_tab.is_some() || self.tool_panel_panes(owner_id).next().is_some();
         let tabs = div()
             .id(("tool-panel-tabs", owner_id))
             .debug_selector(|| "tool-panel-tabs".into())
@@ -843,6 +844,9 @@ impl AppState {
                         this.show_context_tab(owner_id, window, cx);
                     })),
             ))
+            .when(owner.chat.plan_tab.is_some(), |tabs| {
+                tabs.child(self.render_plan_tab(owner, plan_selected, tokens, cx))
+            })
             .children(self.tool_panel_panes(owner_id).map(|pane| {
                 let id = pane.id;
                 let selected = Some(id) == active;

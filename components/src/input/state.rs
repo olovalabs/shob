@@ -600,6 +600,10 @@ impl InputState {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_placeholder_text(placeholder, cx);
+    }
+
+    pub fn set_placeholder_text(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
         let placeholder = placeholder.into();
         if self.placeholder == placeholder {
             return;

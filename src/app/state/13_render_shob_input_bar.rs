@@ -8,6 +8,7 @@ impl AppState {
     ) -> gpui::Stateful<gpui::Div> {
         let pane_id = pane.id;
         let focused_composer = pane.chat.active;
+        let plan_decision = Self::pending_plan_decision(pane);
         let tokens = self.tokens(cx);
         let cwd = if pane.chat.active {
             Some(self.agent_working_directory_ref(pane))
@@ -100,6 +101,7 @@ impl AppState {
         };
         let input_element = if let Some(input_state) = &pane.input_state {
             let browser_mentioned = pane.chat.active && pane.input_browser_mentioned;
+            let skill_mentioned = pane.chat.active && pane.input_skill_mentioned;
             div()
                 .id(("shob-input-wrapper", pane_id))
                 .debug_selector(|| "agent-composer-input".to_string())
@@ -169,6 +171,12 @@ impl AppState {
                                         .flex()
                                         .items_center()
                                         .child(img("icons/browser-color.png").size(px(16.0))),
+                                )
+                            })
+                            .when(skill_mentioned && !browser_mentioned, |input| {
+                                input.prefix(
+                                    div().self_start().h(rems(1.25)).flex().items_center()
+                                        .child(svg().path("icons/sparkle.svg").size(px(15.0)).text_color(tokens.ring)),
                                 )
                             }),
                     ),
@@ -292,6 +300,11 @@ impl AppState {
                                 this.open_agent_auth(pane_id, AgentDialogPage::Models, window, cx);
                             }))
         });
+        let (model_selector, plan_model_selector) = if plan_decision.is_some() {
+            (None, model_selector)
+        } else {
+            (model_selector, None)
+        };
         let attachment_strip = self.render_attachment_strip(pane, &tokens, cx);
         let drop_hover_border: Hsla = tokens.ring;
         let drop_hover_bg: Hsla = if pane.chat.active {
@@ -365,6 +378,7 @@ impl AppState {
                 }),
             )
             .children(plus_menu)
+            .children(plan_decision.map(|revision| self.render_plan_decision(pane_id, revision, tokens, cx)))
             .child(
                 div().relative().w_full().h(px(0.0)).children(completion_menu.map(|menu| {
                     div().absolute().bottom(px(6.0)).left_0().w_full().child(menu)
@@ -374,7 +388,7 @@ impl AppState {
             .child(
                 div().flex().flex_col()
                     .when(pane.chat.active, |row| row.flex_col_reverse())
-                    .child(
+                    .children(plan_decision.is_none().then(||
                 div()
                     .flex()
                     .items_center()
@@ -396,6 +410,17 @@ impl AppState {
                     .when(pane.chat.active, |row| {
                         row.child(self.render_agent_permission(pane, false, window, cx))
                     })
+                    .when(pane.chat.active && pane.chat.plan_mode, |row| row.child(
+                        div().id(("plan-mode-chip", pane_id)).debug_selector(|| "plan-mode-chip".into())
+                            .flex().items_center().gap(px(4.0)).border_l_1().border_color(tokens.border_subtle)
+                            .pl(px(8.0)).text_size(px(13.0)).text_color(tokens.text_secondary)
+                            .cursor_pointer().child(Self::plan_icon(tokens.text_secondary))
+                            .child("Plan").tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Exit Plan Mode").build(window, cx))
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_plan_mode(pane_id, cx);
+                            }))
+                    ))
                     .when(pane.chat.active, |row| row.child(div().flex_1().min_w_0()))
                     .children(model_selector)
                     .when(pane.chat.active && pane.chat.visible_running(), |row| row.child(
@@ -483,17 +508,19 @@ impl AppState {
                                 ),
                         )
                     })
-            )
+            ))
             // Row 2: Staged image attachments
             .children(attachment_strip)
             // Row 3: Input Row
-            .child(
+            .child(if let Some(revision) = plan_decision {
+                self.render_plan_feedback(pane_id, revision, input_element, tokens, cx)
+            } else {
                 div()
                     .w_full()
                     .when(pane.chat.active, |input| input.mb(px(16.0)))
                     .when(!pane.chat.active, |input| input.mt(px(12.0)))
-                    .child(input_element),
-            ))
+                    .child(input_element)
+            }))
             .when(!pane.chat.active, |bar| {
                 bar.child(
                     div()
@@ -510,6 +537,7 @@ impl AppState {
                         ),
                 )
             }))
+            .children(plan_model_selector.map(|model| div().pt(px(4.0)).pl(px(8.0)).flex().child(model)))
             .when(show_welcome_context, |stack| {
                 stack.child(self.render_composer_context_strip(pane, &tokens, false, window, cx))
             })
@@ -558,11 +586,14 @@ impl AppState {
             rgba(0x0000000a).into()
         };
 
+        const VISIBLE_ROWS: usize = 9;
+        let first = menu.selected.saturating_sub(VISIBLE_ROWS - 1);
         let rows: Vec<gpui::AnyElement> = menu
             .items
             .iter()
             .enumerate()
-            .take(9)
+            .skip(first)
+            .take(VISIBLE_ROWS)
             .map(|(index, item)| {
                 let selected = index == menu.selected;
                 let kind_color: Hsla = match item.kind {
@@ -571,6 +602,7 @@ impl AppState {
                     completion::CompletionKind::Branch => rgba(0x9ecb7bff).into(),
                     completion::CompletionKind::History => rgba(0xd7ba7dff).into(),
                     completion::CompletionKind::Command => rgba(0xc5a3ffff).into(),
+                    completion::CompletionKind::Skill => tokens.ring,
                 };
                 div()
                     .id(("completion-item", pane_id * 1000 + index))
@@ -591,7 +623,8 @@ impl AppState {
                             .gap(px(7.0))
                             .min_w_0()
                             .when(pane.chat.active, |this| {
-                                let icon = match item.display.as_str() {
+                                let icon = match item.value.as_str() {
+                                    "/plan" => "icons/lightbulb.svg",
                                     "/help" => "icons/info.svg",
                                     "/diff" => "icons/git-branch.svg",
                                     "/new" => "icons/plus.svg",
@@ -600,6 +633,7 @@ impl AppState {
                                     "/auth" => "icons/settings.svg",
                                     "/model" => "icons/command.svg",
                                     "/fast" => "icons/sparkle.svg",
+                                    _ if item.kind == completion::CompletionKind::Skill => "icons/sparkle.svg",
                                     _ => "icons/settings.svg",
                                 };
                                 if item.value == "@browser" {

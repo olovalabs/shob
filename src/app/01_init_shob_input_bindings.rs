@@ -34,6 +34,7 @@ enum SettingsSection {
     Archive,
     Storage,
     Browser,
+    Skills,
     Updates,
 }
 
@@ -160,6 +161,7 @@ enum ChatRole {
     Status,
     Tool,
     Error,
+    Plan,
 }
 
 #[derive(Clone)]
@@ -167,6 +169,7 @@ struct ChatMessage {
     role: ChatRole,
     text: String,
     tool: Option<ChatTool>,
+    plan_id: Option<String>,
     expanded: bool,
     /// Settled Markdown keeps its render cache; oversized live blocks use a
     /// bounded plain preview until the complete message is finalized.
@@ -237,6 +240,7 @@ impl ChatMessage {
             role,
             text,
             tool: None,
+            plan_id: None,
             expanded: role != ChatRole::Thinking,
             streaming: false,
             stream: None,

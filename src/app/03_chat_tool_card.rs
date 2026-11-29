@@ -41,9 +41,6 @@ fn chat_tool_card(
         return calls;
     }
     let mut card = div()
-        .when(matches!(tool.name.as_str(), "edit" | "write" | "apply_patch" | "str_replace_editor"), |card| {
-            card.bg(tokens.card_bg).border_1().border_color(tokens.card_border).rounded(px(8.)).p(px(8.))
-        })
         .w_full()
         .min_w_0()
         .flex()
@@ -262,6 +259,7 @@ fn update_chat_tool(
         messages.push(Arc::new(ChatMessage {
             role: ChatRole::Tool,
             text: String::new(),
+            plan_id: None,
             tool: Some(ChatTool {
                 workers,
                 web_sources: if state == ToolState::Completed {
@@ -531,7 +529,11 @@ fn chat_timestamp_ms() -> Option<u64> {
 fn finish_worked_turn(messages: &mut [Arc<ChatMessage>], completed_at: Option<u64>) -> Option<usize> {
     let user = messages.iter().rposition(|message| message.role == ChatRole::User)?;
     let first = user + 1;
-    if first == messages.len() || messages[first].worked_end != 0 { return None; }
+    if first == messages.len() || messages[first].worked_end != 0
+        || messages[first..].iter().any(|message| message.role == ChatRole::Plan)
+    {
+        return None;
+    }
     let elapsed = completed_at.zip(messages[user].source_timestamp).and_then(|(end, start)| end.checked_sub(start));
     let answer = messages[first..].iter().rposition(|message| matches!(message.role, ChatRole::Assistant | ChatRole::Error) && !message.text.is_empty()).map(|index| first + index);
     let end = messages.len();
@@ -622,6 +624,13 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         return;
     }
     let (role, text) = match event {
+        agent_bridge::AgentEvent::Plan(plan) => {
+            finish_chat_streaming(messages);
+            let mut message = ChatMessage::new(ChatRole::Plan, plan.markdown);
+            message.plan_id = Some(plan.id);
+            messages.push(Arc::new(message));
+            return;
+        }
         agent_bridge::AgentEvent::ToolStart { id, name, input } => {
             if let Some(id) = id.as_deref() {
                 crate::stream_timing::tool_applied(id);
@@ -647,6 +656,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             messages.push(Arc::new(ChatMessage {
                 role: ChatRole::Tool,
                 text: String::new(),
+                plan_id: None,
                 tool: Some(ChatTool {
                     workers: Vec::new(),
                     web_sources: Vec::new(),

@@ -665,7 +665,11 @@ impl AppState {
                 pane.tool_panel_tab = next;
             }
             if agent_layout && closing_selected_tab && next.is_none() {
-                self.show_tool_panel_chooser(owner, window, cx);
+                if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab.is_some()) {
+                    self.select_plan_tab(owner, window, cx);
+                } else {
+                    self.show_tool_panel_chooser(owner, window, cx);
+                }
             } else if self.focused_pane_id == Some(pane_id) {
                 if agent_layout
                     && let Some(next) = next
@@ -860,10 +864,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let (input, subscription) = build_pane_input(pane_id, window, cx);
-        if self.pane_ref(pane_id).is_some_and(|pane| pane.chat.active) {
+        if let Some(pane) = self.pane_ref(pane_id).filter(|pane| pane.chat.active) {
+            let placeholder = Self::plan_placeholder(pane);
             input.update(cx, |state, cx| {
                 state.clear_highlighter(cx);
-                state.set_placeholder("Message the agent…", window, cx);
+                state.set_placeholder(placeholder, window, cx);
             });
         }
         let restore = self

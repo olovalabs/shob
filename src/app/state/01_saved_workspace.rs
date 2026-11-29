@@ -54,6 +54,8 @@ impl AppState {
                                     cwd: pane.cwd.clone().or_else(|| self.pane_cwd_path(pane)),
                                     draft,
                                     agent_draft,
+                                    plan_mode: pane.chat.plan_mode,
+                                    pending_plan: if self.settings.restore.agent_history { pane.chat.pending_plan.clone() } else { None },
                                     queued_messages: pane.chat.follow_ups.iter().cloned().collect(),
                                     command_history: pane
                                         .command_history
@@ -596,6 +598,10 @@ impl AppState {
                     }
                     pane.chat.terminal_draft = saved_pane.draft.clone();
                     pane.chat.agent_draft = saved_pane.agent_draft.clone();
+                    pane.chat.plan_mode = saved_pane.plan_mode && !agent_bridge::rpc_backend_requested();
+                    if pane.chat.plan_mode && self.settings.restore.agent_history {
+                        pane.chat.pending_plan = saved_pane.pending_plan.clone();
+                    }
                     pane.chat.follow_ups = saved_pane
                         .queued_messages
                         .iter()
@@ -636,6 +642,11 @@ impl AppState {
                                 pane.chat.set_usage(total);
                             }
                         }
+                    }
+                    if let Some(pending) = &pane.chat.pending_plan
+                        && pane.chat.latest_turn_plan().and_then(|message| message.plan_id.as_deref()) != Some(&pending.id)
+                    {
+                        pane.chat.pending_plan = None;
                     }
                     if !pane.one_mode && !pane.tool_panel {
                         pane.legacy_chat |= !pane.chat.agent_draft.is_empty()

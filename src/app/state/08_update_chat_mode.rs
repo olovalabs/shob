@@ -21,6 +21,7 @@ impl AppState {
         };
         pane.chat.active = active;
         pane.input_browser_mentioned = active && agent_bridge::has_browser_mention(&draft);
+        pane.input_skill_mentioned = active && skills::mention(&draft);
         pane.input_prompt_empty = draft.trim().is_empty();
         pane.chat.worker_view = None;
         pane.completion_menu = None;
@@ -34,7 +35,7 @@ impl AppState {
             }
             state.set_placeholder(
                 if active {
-                    "Message the agent…"
+                    Self::plan_placeholder(pane)
                 } else {
                     "Run commands"
                 },

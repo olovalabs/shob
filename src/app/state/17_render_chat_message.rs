@@ -49,6 +49,10 @@ impl AppState {
             }
         }
         let inner: AnyElement = match message.role {
+            ChatRole::Plan => Self::render_plan_card(
+                message, pane_id, conversation, index, host,
+                ChatRenderContext { tokens, window, cx, measurement_ready },
+            ),
             ChatRole::User => {
                 let text = message
                     .literal

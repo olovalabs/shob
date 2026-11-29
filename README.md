@@ -239,6 +239,16 @@ Tool-result details include observed duration and displayed bytes, not estimated
 
 In native Agent chat with the embedded backend, the agent can delegate independent tasks to subagents in parallel. Open a worker to see its live preview and saved transcript. The parent receives each worker’s report and a transcript path for detailed output; if a worker stops without a report, the parent sees why and receives recent partial text when available. Workers inherit the parent’s tools and approval rules.
 
+### Skills
+
+Open **Settings → Skills** to install a system skill, import a local folder containing `SKILL.md`, or uninstall a skill. **Add** opens Agent chat with a Skill Creator draft; nothing is sent until you submit it. In the composer, type `/` and choose an installed skill, or type `/skill:<name>` before your request.
+
+Installed skills live at `<Shob data directory>/skills/<name>/SKILL.md` (`~/.local/share/shob/skills/` on Linux, or `$SHOB_DATA_DIR/skills/` with an override). Any agent can create a skill there and Shob discovers it automatically. The folder name must match the `name` in the skill’s YAML frontmatter, and the frontmatter must include a `description`. Uninstall removes that directory, not the original folder you imported. Only install skills you trust: their instructions can guide the agent, but they do not change tool permissions. The desktop catalog does not install skills into other agents’ own skill directories.
+
+### Plan Mode
+
+In native Agent chat, choose **Plan Mode** from the `/` menu before describing the task. The agent can read and search files and ask questions, but it cannot edit files or run shell commands while planning. Open the resulting **Plan** card to read the full proposal in the right panel. **Yes, implement this plan** starts a new turn with your normal permissions; submitting feedback stays in Plan Mode, and **Skip** dismisses the approval without running anything. Plans are restored with agent history. Terminal-based agents and the legacy RPC backend do not use Shob’s Plan Mode.
+
 ### Agent Permissions
 
 Native Agent chat remembers your last selected model and approval mode across tabs and restarts, even when session restore is off. They stay selected until you change them. Disconnecting a provider keeps the model selected; reconnect the provider or pick another model to use it again.

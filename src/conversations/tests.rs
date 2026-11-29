@@ -90,10 +90,15 @@ fn transcript_replays_user_and_agent_messages() {
         failed: false,
     });
     log.append_local(ChatRole::Status, "/fast on");
+    let plan = crate::agent_plan::Proposal {
+        id: "plan-1".into(),
+        markdown: "# Fix\nRun the focused tests.".into(),
+    };
+    log.append_event(&AgentEvent::Plan(plan.clone()));
     log.flush();
     let messages = load(log.path());
 
-    assert_eq!(messages.len(), 4);
+    assert_eq!(messages.len(), 5);
     assert_eq!(messages[0].role, ChatRole::User);
     assert_eq!(messages[0].text, "fix the bug");
     // Consecutive text deltas coalesce into one assistant message.
@@ -107,6 +112,13 @@ fn transcript_replays_user_and_agent_messages() {
     assert_eq!(tool.output, "ok");
     assert_eq!(messages[3].role, ChatRole::Status);
     assert_eq!(messages[3].text, "/fast on");
+    assert_eq!(messages[4].role, ChatRole::Plan);
+    assert_eq!(messages[4].plan_id.as_ref(), Some(&plan.id));
+    assert_eq!(messages[4].text, plan.markdown);
+    assert_eq!(
+        messages[1].worked_end, 0,
+        "a completed planning turn keeps its artifact visible"
+    );
 
     let path = log.path().to_path_buf();
     drop(log);

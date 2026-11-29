@@ -7,7 +7,7 @@ struct SettingsPage {
 
 impl SettingsSection {
     const GROUPS: [(&str, &[Self]); 3] = [
-        ("Personal", &[Self::Appearance, Self::Themes]),
+        ("Personal", &[Self::Appearance, Self::Themes, Self::Skills]),
         ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
         ("Application", &[Self::Browser, Self::Updates]),
     ];
@@ -54,6 +54,12 @@ impl SettingsSection {
                 },
                 "icons/monitor.svg",
             ),
+            Self::Skills => (
+                "settings-nav-skills",
+                "Skills",
+                "Extend Agent chat with reusable instructions for specific tasks.",
+                "icons/sparkle.svg",
+            ),
             Self::Updates => (
                 "settings-nav-updates",
                 "Updates",
@@ -81,6 +87,9 @@ impl AppState {
         self.clear_data_confirm = false;
         self.active_view = ActiveView::Settings;
         self.settings_focus.focus(window, cx);
+        if self.settings_section == SettingsSection::Skills {
+            self.enter_skills_settings(window, cx);
+        }
         cx.notify();
     }
 
@@ -110,6 +119,7 @@ impl AppState {
             SettingsSection::Archive => self.render_archive_section(cx),
             SettingsSection::Storage => self.render_storage_section(cx),
             SettingsSection::Browser => self.render_browser_section(cx),
+            SettingsSection::Skills => self.render_skills_section(narrow_content, cx),
             SettingsSection::Updates => self.render_updates(cx),
         };
         let titlebar = self
@@ -373,9 +383,12 @@ impl AppState {
                     )
                 },
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.settings_section = section;
                 this.clear_data_confirm = false;
+                if section == SettingsSection::Skills {
+                    this.enter_skills_settings(window, cx);
+                }
                 cx.notify();
             }))
     }

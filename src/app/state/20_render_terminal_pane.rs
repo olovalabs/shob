@@ -308,11 +308,7 @@ impl AppState {
                     .iter()
                     .find(|p| p.id == *pane_id && !p.tool_panel && !p.one_mode)
                 {
-                    div()
-                        .size_full()
-                        .p(px(4.0))
-                        .child(self.render_terminal_pane(pane, is_maximized, window, cx))
-                        .into_any_element()
+                    self.render_regular_pane(pane, is_maximized, window, cx)
                 } else {
                     div().into_any_element()
                 }

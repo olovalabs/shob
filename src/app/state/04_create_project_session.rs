@@ -29,6 +29,16 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.create_projectless_session_with_draft(agent_chat, None, window, cx);
+    }
+
+    fn create_projectless_session_with_draft(
+        &mut self,
+        agent_chat: bool,
+        draft: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let uid = paths::uid("s");
         let project = self.projectless_group();
         let dir = self.projectless_root(project).join(&uid);
@@ -50,7 +60,11 @@ impl AppState {
                     return;
                 }
                 let project_idx = this.projectless_group();
+                let id = this.next_id;
                 this.spawn_project_session(project_idx, uid, Some(dir), agent_chat, window, cx);
+                if let Some(draft) = draft && this.focused_pane_id == Some(id) {
+                    this.insert_skill_draft(id, draft, window, cx);
+                }
             });
         })
         .detach();
