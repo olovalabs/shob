@@ -41,9 +41,6 @@ fn chat_tool_card(
         return calls;
     }
     let mut card = div()
-        .when(matches!(tool.name.as_str(), "edit" | "write" | "apply_patch" | "str_replace_editor"), |card| {
-            card.bg(tokens.card_bg).border_1().border_color(tokens.card_border).rounded(px(8.)).p(px(8.))
-        })
         .w_full()
         .min_w_0()
         .flex()
