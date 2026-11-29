@@ -297,7 +297,7 @@ impl AppState {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
-        if pane.input_submitting {
+        if pane.input_submitting || pane.clipboard_image_pending {
             return;
         }
         let Some(input) = pane.input_state.clone() else {

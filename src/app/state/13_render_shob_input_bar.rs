@@ -118,6 +118,13 @@ impl AppState {
                 })
                 .text_size(px(14.0))
                 .key_context(SHOB_INPUT_CONTEXT)
+                .capture_action(cx.listener(
+                    move |this, _: &gpui_component::input::Paste, _, cx| {
+                        if this.paste_composer_image(pane_id, cx) {
+                            cx.stop_propagation();
+                        }
+                    },
+                ))
                 .on_action(cx.listener(move |this, _: &CompleteCommand, window, cx| {
                     cx.stop_propagation();
                     if !this.pane_ref(pane_id).is_some_and(|pane| pane.chat.active) {

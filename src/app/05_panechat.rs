@@ -781,6 +781,7 @@ pub struct TerminalPane {
     /// Files staged in the input bar; dropped, pasted, or picked. They are
     /// sent to the agent as file paths when the prompt is submitted.
     pub attachments: Vec<attachments::AttachedFile>,
+    clipboard_image_pending: bool,
     /// True while the shell reports a command owns the terminal.
     pub command_running: bool,
     /// Keeps the terminal's `ShellEvent` subscription alive for this pane.
@@ -973,6 +974,7 @@ impl TerminalPane {
             project_menu_open: false,
             project_toggle_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
             attachments: Vec::new(),
+            clipboard_image_pending: false,
             command_running: false,
             terminal_subscription: None,
             idle_resources_released: false,

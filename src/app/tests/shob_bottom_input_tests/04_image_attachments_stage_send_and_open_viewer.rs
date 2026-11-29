@@ -59,6 +59,58 @@ fn image_attachments_stage_send_and_open_viewer() {
 }
 
 #[test]
+fn composer_paste_attaches_clipboard_image_without_editing_draft() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(4, 3)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let image = gpui::Image {
+        format: gpui::ImageFormat::Png,
+        bytes: png.into_inner(),
+        id: 1,
+    };
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+
+    for chat in [false, true] {
+        cx.update_window_entity(&state, |s, window, cx| {
+            let pane = &mut s.projects[0].sessions[0].panes[0];
+            pane.chat.active = chat;
+            pane.input_state.as_ref().unwrap().update(cx, |input, cx| {
+                input.set_value("draft", window, cx);
+                input.focus(window, cx);
+            });
+            cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        cx.simulate_keystrokes(paste);
+        cx.run_until_parked();
+        cx.update_window_entity(&state, |s, _, cx| {
+            let pane = &mut s.projects[0].sessions[0].panes[0];
+            assert_eq!(pane.attachments.len(), 1);
+            assert_eq!(pane.attachments[0].dimensions(), Some((4, 3)));
+            let input = pane.input_state.as_ref().unwrap().read(cx);
+            assert_eq!(input.value().as_str(), "draft");
+            std::fs::remove_file(&pane.attachments.pop().unwrap().path).unwrap();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(" text".into()));
+        });
+        cx.simulate_keystrokes(paste);
+        state.read_with(&cx, |s, cx| {
+            let pane = &s.projects[0].sessions[0].panes[0];
+            assert!(pane.attachments.is_empty());
+            let input = pane.input_state.as_ref().unwrap().read(cx);
+            assert_eq!(input.value().as_str(), "draft text");
+        });
+    }
+}
+
+#[test]
 fn copied_image_path_attaches_only_inside_an_agent() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);

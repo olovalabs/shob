@@ -138,6 +138,43 @@ impl AppState {
         true
     }
 
+    fn paste_composer_image(&mut self, pane_id: usize, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = self.pane_mut(pane_id) else {
+            return false;
+        };
+        let Some(image) = cx.read_from_clipboard().and_then(|item| {
+            item.into_entries().find_map(|entry| match entry {
+                ClipboardEntry::Image(image) => Some(image),
+                ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
+            })
+        }) else {
+            return false;
+        };
+        if !pane.clipboard_image_pending {
+            pane.clipboard_image_pending = true;
+            let generation = pane.generation.clone();
+            let prepare = cx.background_executor().spawn(async move {
+                attachments::from_clipboard_image(&image).filter(|file| file.is_image)
+            });
+            cx.spawn(async move |this, cx| {
+                let attachment = prepare.await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(pane) = this.pane_mut(pane_id)
+                        && pane.generation == generation
+                    {
+                        pane.clipboard_image_pending = false;
+                        if let Some(attachment) = attachment {
+                            attachments::push_unique(&mut pane.attachments, attachment);
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        true
+    }
+
     /// Ctrl/Cmd+V with an image on the clipboard attaches it. Returns false
     /// when the clipboard holds no image so the editor's normal text paste
     /// can run.

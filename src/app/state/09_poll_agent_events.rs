@@ -634,7 +634,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        if pane.chat.worker_view.is_some() {
+        if pane.chat.worker_view.is_some() || pane.clipboard_image_pending {
             return;
         }
         let cwd = self.agent_working_directory(pane);

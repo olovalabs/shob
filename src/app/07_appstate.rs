@@ -758,11 +758,8 @@ impl AppState {
                     return;
                 }
 
-                // Intercept paste anywhere in the workspace — the input bar
-                // and the terminal grid — so clipboard images (or copied
-                // image paths) attach instead of pasting text. Ctrl+V,
-                // Cmd+V and Ctrl+Shift+V all count; plain text falls
-                // through to the focused editor's own paste handler.
+                // Handle paste shortcuts that weren't consumed by a bound action,
+                // such as paste in the terminal grid.
                 let key = keystroke.key.as_str();
                 let is_paste = ((key == "v" || key == "V")
                     && (keystroke.modifiers.control || keystroke.modifiers.platform)

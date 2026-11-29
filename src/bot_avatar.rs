@@ -375,7 +375,14 @@ impl Default for Pose {
     }
 }
 
-fn paint_art(bounds: Bounds<Pixels>, layers: Layers, eye_y: f32, pose: Pose, window: &mut Window) {
+fn paint_art(
+    bounds: Bounds<Pixels>,
+    layers: Layers,
+    eye_y: f32,
+    pose: Pose,
+    grayscale: bool,
+    window: &mut Window,
+) {
     let unit = bounds.size.width.min(bounds.size.height) / VIEWBOX_SIZE;
     let body_center = bounds.center() + point(unit * pose.body_shift[0], unit * pose.body_shift[1]);
     let ux = unit * pose.body_scale[0];
@@ -389,7 +396,7 @@ fn paint_art(bounds: Bounds<Pixels>, layers: Layers, eye_y: f32, pose: Pose, win
         ),
     );
     for (bounds, image) in [(body, layers.body), (face, layers.face)] {
-        let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+        let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, grayscale);
     }
 }
 
@@ -663,6 +670,7 @@ impl Render for AvatarPreview {
             .images
             .get_or_insert_with(|| layers(self.config, Resolution::Preview, cx));
         AvatarArt {
+            grayscale: false,
             config: self.config,
             width: Self::SIZE,
             source: ArtSource::Preview {
@@ -685,6 +693,7 @@ enum ArtSource {
 }
 
 struct AvatarArt {
+    grayscale: bool,
     config: AvatarConfig,
     width: Pixels,
     source: ArtSource,
@@ -769,7 +778,14 @@ impl Element for AvatarArt {
         _: &mut App,
     ) {
         if let Some((images, pose, animate)) = frame.take() {
-            paint_art(bounds, images, self.config.shape.geometry().1, pose, window);
+            paint_art(
+                bounds,
+                images,
+                self.config.shape.geometry().1,
+                pose,
+                self.grayscale,
+                window,
+            );
             if animate {
                 window.request_animation_frame();
             }
@@ -781,8 +797,16 @@ pub(crate) fn avatar(config: AvatarConfig, width: Pixels) -> impl IntoElement {
     thumbnail(config, width, Pose::default(), false)
 }
 
+pub(crate) fn grayscale_avatar(config: AvatarConfig, width: Pixels) -> impl IntoElement {
+    AvatarArt {
+        grayscale: true,
+        ..thumbnail(config, width, Pose::default(), false)
+    }
+}
+
 fn thumbnail(config: AvatarConfig, width: Pixels, pose: Pose, animate: bool) -> AvatarArt {
     AvatarArt {
+        grayscale: false,
         config,
         width,
         source: ArtSource::Thumbnail { pose, animate },
