@@ -981,7 +981,7 @@ impl WorkerRowSnapshot {
 /// One virtualized transcript unit. Settled history stays measured and is not
 /// rebuilt when the active reply grows.
 enum ChatRow {
-    Worked { start: usize, elapsed_ms: Option<u64>, open: bool, has_details: bool },
+    Worked { start: usize, elapsed_ms: Option<u64>, open: bool, has_details: bool, calls: usize, failed: usize },
     Subagents {
         start: usize,
         rows: Vec<WorkerRowSnapshot>,
@@ -1073,6 +1073,7 @@ impl ChatRowCache {
 /// Row storage is shared with list callbacks; invalidation drops mutable
 /// message handles before the next event, avoiding copy-on-write of live text.
 struct ChatSnapshot {
+    work_started_at: Option<u64>,
     focused_layout: bool,
     pane_id: usize,
     conversation: SharedString,

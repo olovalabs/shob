@@ -8,7 +8,8 @@ use serde_json::Value;
 
 use crate::{
     ChatTool, ThemeTokens, ToolState, UiHost, chat_copy_button, chat_output_expander,
-    chat_tool_output_block, clip_tool_text, first_line, tool_view,
+    chat_tool_output_block, clip_tool_text, first_line, grep_count_label, grep_text_match_count,
+    tool_output_fields, tool_view,
 };
 
 pub fn is_batch(name: &str) -> bool {
@@ -26,6 +27,10 @@ pub struct BatchCalls {
 struct Call {
     title: SharedString,
     subtitle: SharedString,
+    query: Option<SharedString>,
+    arguments: SharedString,
+    arguments_preview: SharedString,
+    arguments_truncated: bool,
 }
 
 pub fn calls(input: Option<&Value>) -> BatchCalls {
@@ -40,16 +45,22 @@ pub fn calls(input: Option<&Value>) -> BatchCalls {
         .take(MAX_BATCH_CALLS)
         .map(|call| {
             let name = call.get("tool").and_then(Value::as_str).unwrap_or("tool");
-            let mut view = tool_view(name, "", Some(call));
-            for arg in &view.args {
-                if !view.subtitle.is_empty() {
-                    view.subtitle.push_str(" · ");
-                }
-                view.subtitle.push_str(arg);
-            }
+            let view = tool_view(name, "", Some(call));
+            let arguments = call.as_object().map(|object| {
+                object
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != "tool")
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            });
+            let (arguments, arguments_preview, arguments_truncated) =
+                tool_output_fields(serde_json::to_string_pretty(&arguments).unwrap_or_default());
             Call {
                 title: view.title.into(),
-                subtitle: clip_tool_text(first_line(&view.subtitle), 160).0.into(),
+                subtitle: view.subtitle.into(),
+                query: view.query,
+                arguments,
+                arguments_preview,
+                arguments_truncated,
             }
         })
         .collect();
@@ -92,6 +103,8 @@ pub fn failure_preview(output: &str) -> Option<String> {
 struct ResultContent {
     #[serde(default)]
     content: Vec<TextBlock>,
+    #[serde(default)]
+    details: Value,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +134,7 @@ struct BatchItem {
     output: SharedString,
     preview: SharedString,
     omitted_bytes: usize,
+    match_count: Option<u64>,
 }
 
 impl BatchResult {
@@ -156,6 +170,16 @@ impl BatchResult {
             if slot.is_some() {
                 return None;
             }
+            let details = item.result.as_ref().map(|result| &result.details);
+            let match_count = match details.and_then(|details| details.get("totals_exact")) {
+                Some(Value::Bool(true)) if !item.is_error && crate::is_grep_tool(&item.tool) => {
+                    details
+                        .and_then(|details| details.get("returned_matches"))
+                        .and_then(Value::as_u64)
+                }
+                _ => None,
+            };
+            let text_fallback = !item.is_error && details.is_none_or(Value::is_null);
             let output = item.error.unwrap_or_else(|| {
                 item.result
                     .into_iter()
@@ -163,6 +187,11 @@ impl BatchResult {
                     .filter_map(|block| block.text)
                     .collect::<Vec<_>>()
                     .join("\n")
+            });
+            let match_count = match_count.or_else(|| {
+                text_fallback
+                    .then(|| grep_text_match_count(&item.tool, &output))
+                    .flatten()
             });
             let char_end = output
                 .char_indices()
@@ -185,6 +214,7 @@ impl BatchResult {
                 output,
                 preview,
                 omitted_bytes,
+                match_count,
             });
             remaining = remaining[stream.byte_offset()..].trim_start();
             if remaining == "]" {
@@ -266,10 +296,19 @@ pub fn activity_details(tool: &ChatTool) -> String {
     (0..known_count(tool).unwrap_or(0).min(MAX_BATCH_CALLS))
         .map(|index| {
             let (title, target) = call_label(tool, index);
+            let query = tool
+                .display
+                .batch_calls
+                .views
+                .get(index)
+                .and_then(|call| call.query.as_deref());
             if target.is_empty() {
                 title.to_owned()
             } else {
-                format!("{title} · {target}")
+                match query {
+                    Some(query) => format!("{title} · {target} · {query}"),
+                    None => format!("{title} · {target}"),
+                }
             }
         })
         .collect::<Vec<_>>()
@@ -315,6 +354,7 @@ pub fn details(
             None if tool.state == ToolState::Failed => Some("Not run"),
             None => Some("No result"),
         };
+        let match_count = item.and_then(|item| item.match_count);
         let header = div()
             .id(SharedString::from(format!(
                 "tool-call-{pane_id}-{message_index}-{index}"
@@ -370,6 +410,27 @@ pub fn details(
                     )
                 },
             )
+            .when_some(
+                call.and_then(|call| call.query.clone())
+                    .filter(|_| match_count.is_none()),
+                |row, query| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(tokens.text_muted)
+                            .child(query),
+                    )
+                },
+            )
+            .when_some(match_count, |row, count| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(tokens.text_muted)
+                        .child(grep_count_label(count)),
+                )
+            })
             .child(div().flex_1())
             .when_some(status, |row, status| {
                 row.child(
@@ -400,6 +461,46 @@ pub fn details(
             );
         let mut row = div().w_full().min_w_0().flex().flex_col().child(header);
         if expanded {
+            if let Some(call) =
+                call.filter(|call| !matches!(call.arguments.as_str(), "{}" | "null"))
+            {
+                row = row.child(
+                    div()
+                        .pl(px(20.0))
+                        .py(px(6.0))
+                        .debug_selector(move || {
+                            format!("tool-call-arguments-{message_index}-{index}")
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(11.0))
+                                .text_color(tokens.text_muted)
+                                .child("Arguments")
+                                .child(chat_copy_button(
+                                    format!(
+                                        "call-arguments-copy-{pane_id}-{message_index}-{index}"
+                                    )
+                                    .into(),
+                                    call.arguments.clone(),
+                                    "Copy arguments".into(),
+                                    tokens,
+                                )),
+                        )
+                        .child(chat_tool_output_block(
+                            format!("call-arguments-{pane_id}-{message_index}-{index}").into(),
+                            if tool.show_full {
+                                call.arguments.clone()
+                            } else {
+                                call.arguments_preview.clone()
+                            },
+                            false,
+                            tokens,
+                        )),
+                );
+            }
             if let Some(item) = item.filter(|item| !item.output.is_empty()) {
                 row = row.child(
                     div()
@@ -415,19 +516,7 @@ pub fn details(
                             },
                             item.failed,
                             tokens,
-                        ))
-                        .when(item.omitted_bytes > 0, |body| {
-                            body.child(chat_output_expander(
-                                format!("call-more-{pane_id}-{message_index}-{index}").into(),
-                                item.omitted_bytes,
-                                tool.show_full,
-                                tokens,
-                                host.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_chat_tool_show_full(pane_id, message_index, cx);
-                                }),
-                            ))
-                        }),
+                        )),
                 );
             } else if item.is_some() {
                 row = row.child(
@@ -438,6 +527,26 @@ pub fn details(
                         .text_color(tokens.text_muted)
                         .child("No output"),
                 );
+            }
+            let hidden_bytes = call
+                .filter(|call| call.arguments_truncated)
+                .map_or(0, |call| {
+                    call.arguments
+                        .len()
+                        .saturating_sub(call.arguments_preview.len())
+                })
+                + item.map_or(0, |item| item.omitted_bytes);
+            if hidden_bytes > 0 {
+                row = row.child(chat_output_expander(
+                    format!("call-more-{pane_id}-{message_index}-{index}").into(),
+                    hidden_bytes,
+                    tool.show_full,
+                    tokens,
+                    host.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_chat_tool_show_full(pane_id, message_index, cx);
+                    }),
+                ));
             }
         }
         body = body.child(row);
@@ -505,6 +614,38 @@ mod tests {
                 Some("This batch exceeded the 4-call limit. Split the calls into smaller batches.")
             );
         }
+    }
+
+    #[test]
+    fn batch_search_counts_require_exact_metadata() {
+        let result = BatchResult::parse(r#"[
+            {"index":0,"tool":"grep","is_error":false,"result":{"details":{"totals_exact":true,"returned_matches":12}}},
+            {"index":1,"tool":"grep","is_error":false,"result":{"details":{"totals_exact":false,"returned_matches":3}}},
+            {"index":2,"tool":"grep","is_error":false,"result":{"content":[{"text":"No matches found"}]}},
+            {"index":3,"tool":"read","is_error":false,"result":{"details":{"totals_exact":true,"returned_matches":7}}},
+            {"index":4,"tool":"grep","is_error":true,"result":{"details":{"totals_exact":true,"returned_matches":7}}}
+        ]"#).unwrap();
+        assert_eq!(
+            result.items[..5]
+                .iter()
+                .map(|item| item.as_ref().unwrap().match_count)
+                .collect::<Vec<_>>(),
+            [Some(12), None, Some(0), None, None]
+        );
+    }
+
+    #[test]
+    fn batch_call_keeps_arguments_separate_from_its_target() {
+        let input =
+            serde_json::json!({"calls":[{"tool":"read","path":"src/deep/main.rs","offset":10}]});
+        let batch = calls(Some(&input));
+        let call = &batch.views[0];
+        assert_eq!(call.subtitle.as_str(), "src/deep/main.rs");
+        let arguments: Value = serde_json::from_str(&call.arguments).unwrap();
+        assert_eq!(
+            arguments,
+            serde_json::json!({"path":"src/deep/main.rs","offset":10})
+        );
     }
 
     #[test]

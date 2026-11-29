@@ -371,51 +371,6 @@ fn clip_tool_text(text: &str, limit: usize) -> (String, bool) {
     (shown, truncated)
 }
 
-fn format_tool_summary(_name: &str, input: &str) -> String {
-    let input = input.trim();
-    if input.is_empty() {
-        return String::new();
-    }
-    let clip = |text: &str| clip_tool_text(text, 60).0;
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(input)
-        && let Some(map) = value.as_object()
-    {
-        if let Some(cmd) = map.get("command").and_then(|v| v.as_str()) {
-            let first_line = cmd.lines().next().unwrap_or("").trim();
-            return format!("$ {}", clip(first_line));
-        }
-        if let Some(path) = map.get("path").and_then(|v| v.as_str()) {
-            if let Some(pattern) = map.get("pattern").and_then(|v| v.as_str()) {
-                return format!("{path} · {pattern}");
-            }
-            return path.to_string();
-        }
-        if let Some(pattern) = map.get("pattern").and_then(|v| v.as_str()) {
-            return format!("/{pattern}/");
-        }
-        if let Some(query) = map.get("query").and_then(|v| v.as_str()) {
-            return format!("\"{query}\"");
-        }
-        if let Some(url) = map.get("url").and_then(|v| v.as_str()) {
-            return url.to_string();
-        }
-        let mut parts = Vec::new();
-        for (k, v) in map.iter().take(2) {
-            let val_str = match v {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Number(n) => n.to_string(),
-                serde_json::Value::Bool(b) => b.to_string(),
-                _ => serde_json::to_string(v).unwrap_or_default(),
-            };
-            parts.push(format!("{k}: {val_str}"));
-        }
-        if !parts.is_empty() {
-            return clip(&parts.join(", "));
-        }
-    }
-    clip(input.lines().next().unwrap_or("").trim())
-}
-
 /// Shared assistant/reasoning typography; prompts and tool output stay literal.
 enum ChatMarkdown {
     Text(SharedString),
@@ -631,7 +586,7 @@ fn tool_title(name: &str) -> String {
         "read" | "read_file" => "Read".into(),
         "list" | "ls" | "list_dir" => "List".into(),
         "find" | "glob" => "Glob".into(),
-        "grep" | "rg" => "Ripgrep".into(),
+        "grep" | "rg" => "rg".into(),
         "ast_grep" | "search" => "Search".into(),
         "webfetch" | "web_fetch" | "fetch" => "Webfetch".into(),
         "websearch" | "web_search" | "search_web" => "Web Search".into(),
@@ -663,7 +618,7 @@ fn file_name(path: &str) -> &str {
 struct ToolView {
     title: String,
     subtitle: String,
-    args: Vec<SharedString>,
+    query: Option<SharedString>,
 }
 
 /// Parsed, render-ready tool fields. Built once per tool call so a stream of
@@ -715,15 +670,7 @@ impl ToolDisplay {
             }
             None => (None, None, false),
         };
-        let show_raw_input = content_body.is_none()
-            && shell_command
-                .as_ref()
-                .is_none_or(|command| command.is_empty())
-            && (view.subtitle.is_empty()
-                || !matches!(
-                    view.title.as_str(),
-                    "Read" | "List" | "Glob" | "Ripgrep" | "Search" | "Webfetch" | "Web Search"
-                ));
+        let show_raw_input = content_body.is_none() && shell_command.is_none();
         Self {
             view,
             batch_calls: if chat_batch::is_batch(name) {
@@ -753,7 +700,7 @@ impl ToolDisplay {
 }
 
 /// Parse the compact tool summary and its expanded arguments.
-fn tool_view(name: &str, input: &str, parsed: Option<&serde_json::Value>) -> ToolView {
+fn tool_view(name: &str, _input: &str, parsed: Option<&serde_json::Value>) -> ToolView {
     let object = parsed.and_then(|value| value.as_object());
     let field = |key: &str| {
         object
@@ -765,7 +712,7 @@ fn tool_view(name: &str, input: &str, parsed: Option<&serde_json::Value>) -> Too
     let lower = name.to_ascii_lowercase();
     let mut title = tool_title(name);
     let mut subtitle = String::new();
-    let mut args = Vec::new();
+    let mut query = None;
 
     if is_agent_tool(name) {
         if let Some(agent) = field("agent")
@@ -793,7 +740,7 @@ fn tool_view(name: &str, input: &str, parsed: Option<&serde_json::Value>) -> Too
             .filter(|text| !text.trim().is_empty())
             .map(first_line)
             .map(str::to_owned)
-            .unwrap_or_else(|| first_line(&shell_command(input, parsed)).to_owned());
+            .unwrap_or_default();
     } else {
         match lower.as_str() {
             "read" | "read_file" => {
@@ -801,13 +748,7 @@ fn tool_view(name: &str, input: &str, parsed: Option<&serde_json::Value>) -> Too
                     .or_else(|| field("file_path"))
                     .or_else(|| field("filePath"))
                 {
-                    subtitle = file_name(path).to_string();
-                }
-                if let Some(offset) = object.and_then(|map| map.get("offset")) {
-                    args.push(format!("offset={offset}"));
-                }
-                if let Some(limit) = object.and_then(|map| map.get("limit")) {
-                    args.push(format!("limit={limit}"));
+                    subtitle = path.to_owned();
                 }
             }
             "list" | "ls" | "list_dir" => {
@@ -815,14 +756,10 @@ fn tool_view(name: &str, input: &str, parsed: Option<&serde_json::Value>) -> Too
             }
             "find" | "glob" | "grep" | "ast_grep" | "search" | "rg" => {
                 subtitle = field("path").unwrap_or(".").to_owned();
-                for key in ["pattern", "include"] {
-                    if let Some(value) = object.and_then(|map| map.get(key)) {
-                        let value = value
-                            .as_str()
-                            .map_or_else(|| value.to_string(), str::to_owned);
-                        args.push(format!("{key}={value}"));
-                    }
-                }
+                query = field("pattern")
+                    .map(first_line)
+                    .filter(|pattern| !pattern.is_empty())
+                    .map(|pattern| SharedString::from(format!("/{}/", clip(pattern, 80))));
             }
             "webfetch" | "web_fetch" | "fetch" => {
                 subtitle = field("url").unwrap_or_default().to_string();
@@ -836,12 +773,23 @@ fn tool_view(name: &str, input: &str, parsed: Option<&serde_json::Value>) -> Too
                     .or_else(|| field("file_path"))
                     .or_else(|| field("filePath"))
                 {
-                    subtitle = file_name(path).to_string();
+                    subtitle = path.to_owned();
                 }
             }
             "batch" => {}
             _ => {
-                subtitle = format_tool_summary(name, input);
+                subtitle = [
+                    "path",
+                    "file_path",
+                    "filePath",
+                    "url",
+                    "query",
+                    "description",
+                ]
+                .into_iter()
+                .find_map(field)
+                .unwrap_or_default()
+                .to_owned();
             }
         }
     }
@@ -849,10 +797,7 @@ fn tool_view(name: &str, input: &str, parsed: Option<&serde_json::Value>) -> Too
     ToolView {
         title,
         subtitle: clip(first_line(&subtitle), 300),
-        args: args
-            .into_iter()
-            .map(|arg| SharedString::from(clip(first_line(&arg), 300)))
-            .collect(),
+        query,
     }
 }
 
@@ -940,4 +885,29 @@ fn tool_output_fields(output: String) -> (SharedString, SharedString, bool) {
         full.clone()
     };
     (full, preview, truncated)
+}
+
+#[cfg(test)]
+mod compact_tool_tests {
+    #[test]
+    fn tool_labels_use_targets_instead_of_raw_arguments() {
+        use super::ToolDisplay;
+
+        let read = ToolDisplay::new(
+            "read",
+            r#"{"path":"src/deep/main.rs","offset":10,"limit":5}"#,
+        );
+        assert_eq!(read.view.subtitle, "src/deep/main.rs");
+        assert!(read.view.query.is_none());
+        assert!(read.show_raw_input);
+        assert!(read.input.contains("offset"));
+
+        let custom = ToolDisplay::new("custom", r#"{"payload":{"nested":"value"}}"#);
+        assert!(custom.view.subtitle.is_empty());
+        assert!(custom.show_raw_input);
+
+        let shell = ToolDisplay::new("bash", r#"{"command":"echo hidden"}"#);
+        assert!(shell.view.subtitle.is_empty());
+        assert_eq!(shell.shell_command.as_deref(), Some("echo hidden"));
+    }
 }

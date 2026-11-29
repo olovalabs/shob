@@ -1,3 +1,16 @@
+struct ChatWorkTimer {
+    started_at: u64,
+    color: Hsla,
+    _ticker: gpui::Task<()>,
+}
+
+impl Render for ChatWorkTimer {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let elapsed = chat_timestamp_ms().unwrap_or(self.started_at).saturating_sub(self.started_at);
+        div().text_size(px(12.)).text_color(self.color).child(agent_appearance::working_label(elapsed))
+    }
+}
+
 fn chat_needs_scroll_to_bottom(list: &ListState) -> bool {
     let at_end = list.is_scrolled_to_end();
     !list.is_following_tail() && at_end != Some(true)
@@ -97,11 +110,24 @@ impl AppState {
         let active_row = cached.state.active_row;
         crate::stream_timing::record_since("ui.render_rows", row_start);
 
-        let row_count = cached.list_item_count();
+        let activity = match rows.last() {
+            Some(ChatRow::Running { label, tooltip }) => Some((label.clone(), tooltip.clone())),
+            _ => None,
+        };
+        let row_count = if worker {
+            cached.list_item_count()
+        } else {
+            rows.len() - usize::from(activity.is_some())
+        };
+        let work_started_at = activity.as_ref().and_then(|_| {
+            cached.state.turn_start.checked_sub(1)
+                .and_then(|index| source.messages.get(index))
+                .and_then(|message| message.source_timestamp)
+        });
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(conversation, &mut hasher);
         source.sync_rows(row_count, std::hash::Hasher::finish(&hasher));
-        if activity_changed && row_count > 0 {
+        if worker && activity_changed && row_count > 0 {
             source.remeasure_row(row_count - 1);
         }
         for index in source.dirty_messages.take() {
@@ -136,6 +162,7 @@ impl AppState {
         drop(cached);
         let host = UiHost::new(cx.weak_entity());
         let snapshot = Rc::new(ChatSnapshot {
+            work_started_at,
             focused_layout: agent_layout,
             pane_id,
             conversation: conversation.into(),
@@ -168,14 +195,14 @@ impl AppState {
                         && !list.is_following_tail()
                         && list.is_scrolled_to_end() == Some(true)
                     {
-                        list.scroll_to_end();
+                        list.set_follow_mode(FollowMode::Tail);
                         cx.notify(view);
                     }
                 }
             })
             .child(
                 list(list_state.clone(), move |index, window, cx| {
-                    Self::render_chat_row(&snapshot, index, window, cx)
+                    Self::render_transcript_row(&snapshot, index, worker, window, cx)
                 })
                 .size_full(),
             );
@@ -194,16 +221,25 @@ impl AppState {
                     .debug_selector(|| "scroll-to-bottom-btn".to_string())
                     .absolute()
                     .bottom(px(if agent_layout { 8.0 } else { 16.0 }))
-                    .when(agent_layout, |button| {
+                    .when(worker && agent_layout, |button| {
                         button
                             .left(relative(0.5))
                             .ml(-px(16.0))
                             .size(px(32.0))
                             .justify_center()
                     })
-                    .when(!agent_layout, |button| {
-                        button.right(px(24.0)).gap(px(5.0)).px(px(10.0)).py(px(5.0))
+                    .when(!worker && agent_layout, |button| {
+                        button
+                            .left(relative(0.5))
+                            .ml(-px(64.0))
+                            .w(px(128.0))
+                            .justify_center()
                     })
+                    .when(!agent_layout, |button| button.right(px(24.0)))
+                    .when(!worker || !agent_layout, |button| {
+                        button.gap(px(5.0)).px(px(10.0)).py(px(5.0))
+                    })
+                    .tab_index(0)
                     .cursor(CursorStyle::PointingHand)
                     .flex()
                     .items_center()
@@ -223,14 +259,24 @@ impl AppState {
                             } else {
                                 "icons/chevron-down.svg"
                             })
-                            .size(px(if agent_layout { 16.0 } else { 11.0 }))
+                            .size(px(if worker && agent_layout { 16.0 } else { 11.0 }))
                             .text_color(tokens.text_primary),
                     )
-                    .when(!agent_layout, |button| {
-                        button.child("Scroll to bottom")
+                    .when(!worker || !agent_layout, |button| {
+                        button.child(if worker { "Scroll to bottom" } else { "Jump to latest" })
                     })
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Scroll to bottom").build(window, cx)
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(if worker { "Scroll to bottom" } else { "Jump to latest" }).build(window, cx)
+                    })
+                    .on_key_down({
+                        let list = list_state.clone();
+                        move |event, _, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                list.set_follow_mode(FollowMode::Tail);
+                                cx.notify(view);
+                            }
+                        }
                     })
                     .on_mouse_down(
                         MouseButton::Left,
@@ -267,10 +313,24 @@ impl AppState {
             div().absolute().inset_0().child(scrollbar)
         });
 
+        let status = activity.filter(|_| !worker).map(|(label, tooltip)| {
+            div()
+                .debug_selector(|| "agent-live-status".to_string())
+                .w_full()
+                .max_w(agent_appearance::COLUMN_WIDTH)
+                .px(agent_appearance::GUTTER)
+                .pb(px(6.0))
+                .flex_shrink_0()
+                .child(Self::render_chat_activity(
+                    pane_id, tokens, work_started_at, (&label, &tooltip), false, window, cx,
+                ))
+        });
         crate::stream_timing::record_since("ui.render_chat", render_start);
-        div()
+        let transcript = div()
             .relative()
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .child(chat_view)
             .child(
                 canvas(
@@ -296,7 +356,14 @@ impl AppState {
                 .size_full(),
             )
             .children(scrollbar)
-            .children(scroll_to_bottom_btn)
+            .children(scroll_to_bottom_btn);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(transcript)
+            .children(status)
             .into_any_element()
     }
 
@@ -402,12 +469,24 @@ impl AppState {
             if message.worked_end > cursor && worked.is_none_or(|range| range.start != cursor) {
                 let open = source.expanded_turns.get(source.conversation_key).is_some_and(|turns| turns.contains(&cursor));
                 checkpoints.push(checkpoint);
-                rows.push(ChatRow::Worked { start: cursor, elapsed_ms: message.worked_ms, open, has_details: message.worked_end - cursor > usize::from(message.worked_answer.is_some()) });
+                let details = &visible[cursor..message.worked_end];
+                let (mut calls, mut failed, mut has_details) = (0, 0, false);
+                for (offset, detail) in details.iter().enumerate() {
+                    has_details |= Some(cursor + offset) != message.worked_answer && detail.role != ChatRole::Plan;
+                    if let Some(tool) = &detail.tool {
+                        calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
+                        failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
+                            .max(usize::from(tool.state == ToolState::Failed));
+                    }
+                }
+                rows.push(ChatRow::Worked { start: cursor, elapsed_ms: message.worked_ms, open, has_details, calls, failed });
                 worked = Some(WorkedRange { start: cursor, end: message.worked_end, answer: message.worked_answer, open });
                 continue;
             }
-            if let Some(range) = worked.filter(|range| !range.open && range.answer != Some(cursor)) {
-                cursor = range.answer.filter(|answer| *answer > cursor).unwrap_or(range.end);
+            if let Some(range) = worked.filter(|range| !range.open && range.answer != Some(cursor) && message.role != ChatRole::Plan) {
+                while cursor < range.end && range.answer != Some(cursor) && visible[cursor].role != ChatRole::Plan {
+                    cursor += 1;
+                }
                 worker_index = workers.partition_point(|worker| worker.index < cursor);
                 continue;
             }
@@ -439,8 +518,8 @@ impl AppState {
                 }
                 continue;
             }
-            if message.role == ChatRole::Thinking || (message.role == ChatRole::Tool
-                && message.tool.as_ref().is_some_and(|tool| !chat_batch::is_batch(&tool.name)))
+            if worked.is_none() && (message.role == ChatRole::Thinking || (message.role == ChatRole::Tool
+                && message.tool.as_ref().is_some_and(|tool| !chat_batch::is_batch(&tool.name))))
             {
                 let start = cursor;
                 let mut has_running_call = false;
@@ -538,9 +617,20 @@ impl AppState {
         std::rc::Rc::clone(source.row_cache)
     }
 
+    #[cfg(test)]
     fn render_chat_row(
         snapshot: &ChatSnapshot,
         index: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        Self::render_transcript_row(snapshot, index, false, window, cx)
+    }
+
+    fn render_transcript_row(
+        snapshot: &ChatSnapshot,
+        index: usize,
+        worker: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -555,16 +645,23 @@ impl AppState {
         };
         let measurement_ready = Some(&measurement);
         let inner: AnyElement = match row {
-            ChatRow::Worked { start, elapsed_ms, open, has_details, .. } => {
+            ChatRow::Worked { start, elapsed_ms, open, has_details, calls, failed } => {
                 let start = *start;
                 let pane_id = snapshot.pane_id;
+                let mut label = elapsed_ms.map_or_else(|| "Worked".to_string(), agent_appearance::worked_label);
+                if *calls > 0 {
+                    label.push_str(&format!(" · {calls} tool {}", if *calls == 1 { "call" } else { "calls" }));
+                }
+                if *failed > 0 {
+                    label.push_str(&format!(" · {failed} failed"));
+                }
                 div().id(("worked-turn", start)).debug_selector(move || format!("worked-turn-{start}"))
                     .w_full().h(px(32.)).flex().items_center().gap(px(7.))
                     .border_b_1().border_color(tokens.border_subtle).text_size(px(14.)).text_color(tokens.text_muted)
                     .when(*has_details, |header| header.tab_index(0).cursor_pointer()
                         .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); this.toggle_worked_turn(pane_id, start, cx); }))
                         .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| { if matches!(event.keystroke.key.as_str(), "enter" | "space") { cx.stop_propagation(); this.toggle_worked_turn(pane_id, start, cx); } })))
-                    .child(elapsed_ms.map_or_else(|| "Worked".to_string(), agent_appearance::worked_label))
+                    .child(label)
                     .when(*has_details, |header| header.child(svg().path(if *open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(tokens.text_muted)))
                     .into_any_element()
             }
@@ -672,7 +769,7 @@ impl AppState {
                     );
                 }
                 if *open {
-                    group = group.children(messages.iter().enumerate().map(|(offset, message)| {
+                    let details = div().w_full().min_w_0().flex().flex_col().children(messages.iter().enumerate().map(|(offset, message)| {
                         Self::render_chat_message(
                             message,
                             ChatMessageOptions {
@@ -686,6 +783,17 @@ impl AppState {
                             ChatRenderContext { tokens, window, cx, measurement_ready },
                         )
                     }));
+                    if !*live && !cx.reduce_motion() {
+                        use gpui::{Animation, AnimationExt};
+                        group = group.child(div().id(("tool-details", start)).child(details.with_animation(
+                            "tool-details-reveal",
+                            Animation::new(std::time::Duration::from_millis(150))
+                                .with_easing(gpui::ease_out_quint()),
+                            |details, progress| details.opacity(0.55 + 0.45 * progress),
+                        )));
+                    } else {
+                        group = group.child(details);
+                    }
                 }
                 group.into_any_element()
             }
@@ -707,8 +815,10 @@ impl AppState {
                 ChatRenderContext { tokens, window, cx, measurement_ready },
             ),
             ChatRow::Running { label, tooltip } => {
-                Self::render_chat_activity(snapshot, label, tooltip, true, window, cx)
-                    .into_any_element()
+                Self::render_chat_activity(
+                    snapshot.pane_id, tokens, snapshot.work_started_at, (label, tooltip), true, window, cx,
+                )
+                .into_any_element()
             }
         };
         snapshot.unready_row.set((!measurement.ready.get()).then_some(index));
@@ -736,14 +846,14 @@ impl AppState {
             .text_color(tokens.chat().foreground)
             .when(focused_user, |row| row.pt(px(24.0)))
             .child(inner);
-        // A provisional Markdown height may differ from the retained list row's height.
-        // Keep the activity in the same layout so it follows the response on every frame.
-        if let Some(ChatRow::Running { label, tooltip }) = cached.rows.get(index + 1) {
+        // Standalone worker transcripts have no composer footer.
+        if worker && let Some(ChatRow::Running { label, tooltip }) = cached.rows.get(index + 1) {
             content = content.flex().flex_col().gap(px(row_gap)).pb(px(12.0)).child(
                 Self::render_chat_activity(
-                    snapshot,
-                    label,
-                    tooltip,
+                    snapshot.pane_id,
+                    tokens,
+                    snapshot.work_started_at,
+                    (label, tooltip),
                     !snapshot.preserve_anchor,
                     window,
                     cx,
@@ -764,15 +874,34 @@ impl AppState {
     }
 
     fn render_chat_activity(
-        snapshot: &ChatSnapshot,
-        label: &SharedString,
-        tooltip: &SharedString,
+        pane_id: usize,
+        tokens: ThemeTokens,
+        work_started_at: Option<u64>,
+        (label, tooltip): (&SharedString, &SharedString),
         animate: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        let tokens = snapshot.tokens;
-        let pane_id = snapshot.pane_id;
+        let timer = work_started_at.map(|started_at| {
+            let color = tokens.text_muted;
+            let timer = window.use_keyed_state(SharedString::from(format!("chat-work-timer-{pane_id}-{started_at}")), cx, |_, cx| {
+                let executor = cx.background_executor().clone();
+                let ticker = cx.spawn(async move |timer, cx| loop {
+                    executor.timer(std::time::Duration::from_secs(1)).await;
+                    if timer.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                });
+                ChatWorkTimer { started_at, color, _ticker: ticker }
+            });
+            if timer.read(cx).color != color {
+                timer.update(cx, |timer, cx| {
+                    timer.color = color;
+                    cx.notify();
+                });
+            }
+            timer.cached(StyleRefinement::default().flex_shrink_0())
+        });
         div()
             .flex()
             .items_center()
@@ -787,7 +916,7 @@ impl AppState {
                         .into()
                 }
             })
-            .when(animate, |status| {
+            .when(animate && !cx.reduce_motion(), |status| {
                 status.child(animated_agent_loader(
                     ("chat-activity-loader", pane_id),
                     tokens.text_muted,
@@ -795,17 +924,16 @@ impl AppState {
                     cx,
                 ))
             })
-            .when(!animate, |status| {
+            .when(!animate || cx.reduce_motion(), |status| {
                 status.child(sidebar_loader(0.0, tokens.text_muted).flex_shrink_0())
             })
-            .child(
-                div()
-                    .text_color(tokens.text_muted)
-                    .text_size(px(12.0))
-                    .min_w_0()
-                    .truncate()
-                    .child(label.clone()),
-            )
+            .children(timer)
+            .when(work_started_at.is_some() && label.as_str() != "Working…", |row| {
+                row.child(div().text_color(tokens.text_muted).text_size(px(12.)).child("·"))
+            })
+            .when(work_started_at.is_none() || label.as_str() != "Working…", |row| row.child(
+                div().text_color(tokens.text_muted).text_size(px(12.)).min_w_0().truncate().child(label.clone()),
+            ))
     }
 
     fn open_project_script_form(
