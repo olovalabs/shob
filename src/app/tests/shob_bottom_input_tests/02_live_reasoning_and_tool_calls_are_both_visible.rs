@@ -573,7 +573,7 @@ fn agent_dynamic_autoscroll_and_user_lock() {
 }
 
 #[test]
-fn streaming_activity_stays_below_growing_code_block() {
+fn live_status_stays_above_composer_while_reading_history() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
@@ -626,14 +626,26 @@ fn streaming_activity_stays_below_growing_code_block() {
     }
 
     cx.draw_commands();
-    let activity = cx.debug_bounds("agent-activity").expect("activity at the tail");
-    let message = cx.debug_bounds("chat-message-1").expect("streaming response");
-    assert!(activity.top() >= message.bottom());
+    let activity = cx.debug_bounds("agent-activity").expect("live status");
+    let composer = cx.debug_bounds("shob-input-bar").expect("composer");
+    assert!(activity.bottom() <= composer.top());
     state.read_with(&cx, |s, _| {
         let list = &s.pane_ref(id).unwrap().chat.list_state;
-        assert_eq!(list.item_count(), 2, "the response and activity share a list item");
+        assert_eq!(list.item_count(), 2, "the status is not a transcript row");
         assert!(list.is_following_tail());
     });
+
+    let transcript = cx.debug_bounds("agent-chat").expect("transcript");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: transcript.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(10000.0))),
+        modifiers: Default::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    cx.draw_commands();
+    assert_eq!(cx.debug_bounds("agent-activity"), Some(activity));
+    assert!(cx.debug_bounds("scroll-to-bottom-btn").is_some());
 
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.pane_mut(id).unwrap().chat;
@@ -975,14 +987,14 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
     cx.simulate_click(header.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("chat-message-1").is_some());
-    assert!(cx.debug_bounds("tool-group-2").is_some());
+    assert!(cx.debug_bounds("chat-message-2").is_some());
     assert!(cx.debug_bounds("chat-message-3").is_some());
     capture(&mut cx, "worked-expanded.png");
     let header = cx.debug_bounds("worked-turn-1").unwrap();
     cx.simulate_click(header.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("chat-message-1").is_none());
-    assert!(cx.debug_bounds("tool-group-2").is_none());
+    assert!(cx.debug_bounds("chat-message-2").is_none());
     assert!(cx.debug_bounds("chat-message-3").is_some());
 
     cx.update_window_entity(&state, |state, _, cx| {

@@ -54,7 +54,7 @@ mod chat_row_cache_tests {
         chat.messages.push(Arc::new(user));
         apply(&mut chat, AgentEvent::Text("progress".into()));
         apply(&mut chat, AgentEvent::ToolStart { id: Some("read".into()), name: "read".into(), input: "{}".into() });
-        apply(&mut chat, AgentEvent::ToolEnd { id: Some("read".into()), name: "read".into(), output: "contents".into(), failed: false });
+        apply(&mut chat, AgentEvent::ToolEnd { id: Some("read".into()), name: "read".into(), output: "contents".into(), failed: true });
         apply(&mut chat, AgentEvent::Text("final answer".into()));
         let cache = build(&chat);
         assert!(cache.borrow().rows.iter().any(|row| matches!(row, ChatRow::Message { message, .. } if message.text == "progress")));
@@ -62,14 +62,14 @@ mod chat_row_cache_tests {
         apply(&mut chat, AgentEvent::Done);
         build(&chat);
         assert_eq!(cache.borrow().rows.len(), 3);
-        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: false, has_details: true, elapsed_ms: Some(9_000), .. }));
+        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: false, has_details: true, elapsed_ms: Some(9_000), calls: 1, failed: 1, .. }));
         assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { index: 3, message, .. } if message.text == "final answer"));
         chat.expanded_turns.entry(chat.conversation_key.clone()).or_default().insert(1);
         chat.invalidate_message_row(1);
         build(&chat);
         assert_eq!(cache.borrow().rows.len(), 5);
         assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { message, .. } if message.text == "progress"));
-        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { .. }));
+        assert!(matches!(&cache.borrow().rows[3], ChatRow::Message { message, .. } if message.tool.is_some()));
         let built = cache.borrow().built_rows;
         build(&chat);
         assert_eq!(cache.borrow().built_rows, built);

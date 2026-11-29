@@ -257,11 +257,11 @@ fn batch_tool_row_stays_visible_after_completion() {
                     input: r#"{"calls":[{"tool":"read","path":"README.md"},{"tool":"grep","path":"src","pattern":"TODO"},{"tool":"read_file","path":"Cargo.toml"}]}"#.into(),
                 },
             );
-            assert_eq!(chat_activity(messages), "Read, Ripgrep · 3 calls…");
-            assert_eq!(chat_batch::counts(messages[0].tool.as_ref().unwrap()).as_str(), "Read 2 · Ripgrep 1");
+            assert_eq!(chat_activity(messages), "Read, rg · 3 calls…");
+            assert_eq!(chat_batch::counts(messages[0].tool.as_ref().unwrap()).as_str(), "Read 2 · rg 1");
             let activity = chat_activity_tooltip(messages);
             assert!(activity.contains("Read · README.md"));
-            assert!(activity.contains("Ripgrep · src"));
+            assert!(activity.contains("rg · src"));
             assert!(activity.contains("TODO"));
             cx.notify();
         });
@@ -314,7 +314,7 @@ fn batch_tool_row_stays_visible_after_completion() {
         .expect("Read stays visible");
     assert!(
         cx.debug_bounds("tool-call-0-1").is_some(),
-        "Ripgrep stays visible"
+        "rg stays visible"
     );
     assert!(cx.debug_bounds("tool-call-output-0-0").is_none());
     assert!(cx.debug_bounds("tool-call-output-0-1").is_none());
@@ -739,6 +739,7 @@ fn codex_markdown_reference_capture() {
                 let rows = AppState::build_chat_rows(&pane.chat, false);
                 let count = rows.borrow().rows.len();
                 let snapshot = ChatSnapshot {
+                    work_started_at: None,
                     focused_layout: true, pane_id: self.pane_id,
                     conversation: pane.chat.conversation_key.clone().into(), tokens, rows,
                     unready_row: Default::default(),

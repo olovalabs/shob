@@ -198,8 +198,6 @@ impl AppState {
                                 && !matches!(
                                     &event,
                                     agent_bridge::AgentEvent::Title(_)
-                                        | agent_bridge::AgentEvent::Done
-                                        | agent_bridge::AgentEvent::Closed
                                 )
                             {
                                 log.append_event_at(&event, event_at);

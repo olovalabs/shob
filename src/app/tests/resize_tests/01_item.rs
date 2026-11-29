@@ -774,7 +774,7 @@ fn focused_chat_scrolls_from_both_side_margins() {
     let button = cx
         .debug_bounds("scroll-to-bottom-btn")
         .expect("scroll to bottom button");
-    assert_eq!(button.size.width, px(32.0));
+    assert_eq!(button.size.width, px(128.0));
     assert_eq!(button.center().x, chat_bounds.center().x);
     cx.simulate_click(button.center(), Modifiers::none());
     cx.draw_frame().unwrap();

@@ -9,7 +9,7 @@ fn chat_output_expander(
         "Show less".to_string()
     } else {
         format!(
-            "Show all output ({} KiB hidden)",
+            "Show full details ({} KiB hidden)",
             hidden_bytes.div_ceil(1024).max(1)
         )
     };
@@ -415,7 +415,11 @@ fn chat_tool_content(
                 tool.display.input_preview.clone()
             };
             body = body
-                .child(section_header("Input", "input", tool.display.input.clone()))
+                .child(section_header(
+                    "Arguments",
+                    "input",
+                    tool.display.input.clone(),
+                ))
                 .child(chat_tool_output_block(
                     format!("tool-input-{pane_id}-{index}").into(),
                     input,
@@ -940,6 +944,20 @@ fn web_sources(name: &str, output: &str) -> Vec<String> {
     sources
 }
 
+fn grep_count_label(count: u64) -> String {
+    format!("{count} {}", if count == 1 { "match" } else { "matches" })
+}
+
+fn is_grep_tool(name: &str) -> bool {
+    name.eq_ignore_ascii_case("grep") || name.eq_ignore_ascii_case("rg")
+}
+
+fn grep_text_match_count(name: &str, output: &str) -> Option<u64> {
+    // Standalone results carry text only; don't count rows (they may include
+    // context or represent only a page). The native empty-result notice is exact.
+    (is_grep_tool(name) && output == "No matches found").then_some(0)
+}
+
 fn chat_tool_header(
     pane_id: usize,
     index: usize,
@@ -952,13 +970,16 @@ fn chat_tool_header(
     let view = &tool.display.view;
     let running = tool.state == ToolState::Running;
     let failed = tool.state == ToolState::Failed;
+    let match_count = (tool.state == ToolState::Completed)
+        .then(|| grep_text_match_count(&tool.name, &tool.output))
+        .flatten();
     let icon = match view.title.as_str() {
         "Batch" => IconName::GalleryVerticalEnd,
         "Shell" => IconName::SquareTerminal,
         "Read" => IconName::BookOpen,
         "List" => IconName::FolderClosed,
         "Web Search" | "Webfetch" | "Browser" => IconName::Globe,
-        "Ripgrep" | "Search" | "Glob" => IconName::Search,
+        "rg" | "Search" | "Glob" => IconName::Search,
         "Edit" | "Patch" => IconName::Replace,
         _ if is_agent_tool(&tool.name) => IconName::Bot,
         _ => IconName::File,
@@ -1028,34 +1049,42 @@ fn chat_tool_header(
                 )
             },
         )
-        .when(running, |row| {
+        .when(!view.subtitle.is_empty(), |row| {
             row.child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_color(tokens.text_muted)
-                    .child("· Running…"),
+                    .text_color(tokens.text_secondary)
+                    .child(view.subtitle.clone()),
             )
         })
-        .when(
-            !view.subtitle.is_empty() && !(view.title == "Shell" && tool.expanded),
-            |row| {
+        .when_some(
+            view.query.clone().filter(|_| match_count.is_none()),
+            |row, query| {
                 row.child(
                     div()
                         .min_w_0()
                         .truncate()
                         .text_color(tokens.text_muted)
-                        .child(view.subtitle.clone()),
+                        .child(query),
                 )
             },
         )
-        .children(view.args.iter().map(|arg| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(tokens.text_muted)
-                .child(arg.clone())
-        }))
+        .when_some(
+            if running {
+                Some("Running…".to_owned())
+            } else {
+                match_count.map(grep_count_label)
+            },
+            |row, result| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(tokens.text_muted)
+                        .child(result),
+                )
+            },
+        )
         .when(!tool.web_sources.is_empty(), |row| {
             let mut avatars = div().flex().items_center().flex_shrink_0();
             for (index, source) in tool.web_sources.iter().take(3).enumerate() {
