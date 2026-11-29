@@ -34,7 +34,7 @@ impl AppState {
             }
             state.set_placeholder(
                 if active {
-                    "Message the agent…"
+                    Self::plan_placeholder(pane)
                 } else {
                     "Run commands"
                 },

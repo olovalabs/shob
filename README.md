@@ -239,6 +239,10 @@ Tool-result details include observed duration and displayed bytes, not estimated
 
 In native Agent chat with the embedded backend, the agent can delegate independent tasks to subagents in parallel. Open a worker to see its live preview and saved transcript. The parent receives each worker’s report and a transcript path for detailed output; if a worker stops without a report, the parent sees why and receives recent partial text when available. Workers inherit the parent’s tools and approval rules.
 
+### Plan Mode
+
+In native Agent chat, choose **Plan Mode** from the `/` menu before describing the task. The agent can read and search files and ask questions, but it cannot edit files or run shell commands while planning. Open the resulting **Plan** card to read the full proposal in the right panel. **Yes, implement this plan** starts a new turn with your normal permissions; submitting feedback stays in Plan Mode, and **Skip** dismisses the approval without running anything. Plans are restored with agent history. Terminal-based agents and the legacy RPC backend do not use Shob’s Plan Mode.
+
 ### Agent Permissions
 
 Native Agent chat remembers your last selected model and approval mode across tabs and restarts, even when session restore is off. They stay selected until you change them. Disconnecting a provider keeps the model selected; reconnect the provider or pick another model to use it again.

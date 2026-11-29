@@ -53,6 +53,15 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         run_tools = any("Run two benchmark tools." in prompt for prompt in prompts)
         messages = body.get("messages", [])
         request_tools = run_tools and messages and messages[-1]["role"] != "tool"
+        plan_tools = None
+        if "Plan the fixture change." in prompts:
+            if messages[-1]["role"] == "tool":
+                plan_tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
+            else:
+                plan_tools = [("read", {"path": "fixture.txt"}),
+                              ("write", {"path": "plan-marker.txt", "content": "written"})]
+        elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts) and messages[-1]["role"] != "tool":
+            plan_tools = [("write", {"path": "plan-marker.txt", "content": "written"})]
         fail = any("Fail request." in prompt for prompt in prompts)
         if gemini and run_tools:
             fail = body.get("extra_body", {}).get("google", {}).get("thinking_config", {}).get("thinking_level") != "low"
@@ -107,11 +116,11 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             "model": body["model"],
             "choices": [{"index": 0, "delta": {"content": "x"}, "finish_reason": None}],
         }
-        if request_tools:
-            tools = [("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"})] if gemini else [
+        if request_tools or plan_tools:
+            tools = plan_tools or ([("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"})] if gemini else [
                 ("read", {"path": "fixture.txt"}),
                 ("bash", {"command": "printf ready"}),
-            ]
+            ])
             calls = [
                 {
                     "index": index,
@@ -204,6 +213,7 @@ def main():
     parser.add_argument("--cli", metavar="SHOB", type=lambda value: str(Path(value).resolve()))
     parser.add_argument("--rpc", action="store_true", help="use the subprocess RPC bridge")
     parser.add_argument("--settle", action="store_true", help="allow baseline completion to settle between turns")
+    parser.add_argument("--plan-mode", action="store_true", help="run only the embedded Plan Mode tool-policy fixture")
     args = parser.parse_args()
     if args.rpc and not args.cli:
         parser.error("--rpc requires --cli pointing to a built Shob binary")
@@ -244,6 +254,11 @@ def main():
                    SHOB_BENCH_CWD=str(cwd))
         for key in ("SHOB_AGENT_BACKEND", "SHOB_BENCH_SETTLE", "SHOB_STREAM_TIMINGS"):
             env.pop(key, None)
+        if args.plan_mode:
+            subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
+                            "--ignored", "--nocapture"], env=env, check=True, timeout=60)
+            assert len(server.requests) == 4, server.requests
+            return
         if args.settle:
             env["SHOB_BENCH_SETTLE"] = "1"
         if args.rpc:

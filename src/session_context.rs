@@ -186,6 +186,7 @@ fn role_name(role: ChatRole) -> &'static str {
         ChatRole::Status => "status",
         ChatRole::Tool => "tool",
         ChatRole::Error => "error",
+        ChatRole::Plan => "plan",
     }
 }
 
@@ -284,6 +285,7 @@ impl AppState {
         if let Some(pane) = self.pane_mut(pane_id).filter(|pane| pane.chat.active) {
             pane.context_tab_open = true;
             pane.context_tab_selected = true;
+            AppState::set_plan_tab_selected(pane, false, cx);
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
             if let Some(scroll) = &pane.tool_panel_scroll {
@@ -298,13 +300,21 @@ impl AppState {
     pub(super) fn close_context_tab(
         &mut self,
         pane_id: usize,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let fallback_to_plan = self.pane_ref(pane_id).is_some_and(|pane| {
+            pane.context_tab_selected
+                && pane.chat.plan_tab.is_some()
+                && self.selected_tool_panel(pane).is_none()
+        });
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.context_tab_open = false;
             pane.context_tab_selected = false;
             pane.chat.context_view.expanded.clear();
+            if fallback_to_plan {
+                self.select_plan_tab(pane_id, window, cx);
+            }
             self.schedule_workspace_save(cx);
             cx.notify();
         }

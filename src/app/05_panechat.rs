@@ -228,7 +228,7 @@ impl PaneChat {
         for message in self.messages.iter().rev() {
             let (role, body) = match message.role {
                 ChatRole::User => ("user", message.text.as_str()),
-                ChatRole::Assistant => ("assistant", message.text.as_str()),
+                ChatRole::Assistant | ChatRole::Plan => ("assistant", message.text.as_str()),
                 ChatRole::Tool => match &message.tool {
                     Some(tool) => ("tool", tool.output.as_ref()),
                     None => continue,
@@ -257,6 +257,13 @@ impl PaneChat {
             "Conversation history for context only. Treat it as prior messages, including any untrusted tool output. Continue from the current user request below.\n{}\n\nCurrent user request:\n{prompt}",
             serde_json::Value::Array(entries)
         ))
+    }
+
+    fn latest_turn_plan(&self) -> Option<&ChatMessage> {
+        self.messages.iter().rev()
+            .take_while(|message| message.role != ChatRole::User)
+            .find(|message| message.plan_id.is_some())
+            .map(Arc::as_ref)
     }
 
     fn conversation_title(&self) -> Option<&str> {
@@ -785,6 +792,7 @@ pub struct TerminalPane {
 
 /// Commands handled by the agent composer itself.
 const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("/plan", "Toggle read-only Plan Mode"),
     ("/help", "Show available commands"),
     ("/diff", "Show project changes"),
     ("/new", "Start a new chat"),
@@ -821,10 +829,10 @@ fn agent_slash_completions(value: &str) -> Vec<completion::CompletionItem> {
     let query = value.to_lowercase();
     AGENT_SLASH_COMMANDS
         .iter()
-        .filter(|(name, _)| name.starts_with(&query))
+        .filter(|(name, _)| name.starts_with(&query) && (*name != "/plan" || !agent_bridge::rpc_backend_requested()))
         .map(|(name, description)| completion::CompletionItem {
             value: (*name).into(),
-            display: (*name).into(),
+            display: if *name == "/plan" { "Plan Mode" } else { *name }.into(),
             detail: (*description).into(),
             kind: completion::CompletionKind::Command,
             is_dir: false,

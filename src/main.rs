@@ -38,6 +38,7 @@ mod agent_auth;
 mod agent_bridge;
 mod agent_composer;
 mod agent_interaction;
+mod agent_plan;
 mod agent_rules;
 mod agent_writer;
 mod ascii_glow;

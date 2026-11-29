@@ -715,6 +715,7 @@ include!("state/sidebar_presentation.rs");
 include!("state/settings_navigation.rs");
 include!("state/23_render_settings_page.rs");
 include!("state/24_toggle_restore_option.rs");
+include!("state/agent_plan.rs");
 
 /// Small square icon button used by the sidebar rows and the sidebar
 /// toolbar. `on_click` is a `cx.listener`; the button stops mouse propagation

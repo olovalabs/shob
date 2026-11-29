@@ -476,6 +476,43 @@ fn loopback_provider_switch_keeps_context() {
 }
 
 #[test]
+#[ignore = "run with scripts/bench-agent-stream.py --plan-mode"]
+fn loopback_plan_mode_blocks_writes_until_approval() {
+    use agent_bridge::{AgentBridge, AgentEvent, PermissionMode, TurnMode, TurnPrompt};
+    let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
+    let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
+    agent_bridge::set_wake(Arc::new(move || { let _ = wake_tx.try_send(()); }));
+    let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full).unwrap();
+    let mut run = |mode, text: &str| {
+        bridge.send_turn(TurnPrompt { text, resume: None, context: None, browser: None, system_prompt_suffix: None, mode }).unwrap();
+        let mut events = Vec::new();
+        loop {
+            wake_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert!(bridge.poll_requests().is_empty());
+            for event in bridge.poll() {
+                match event {
+                    AgentEvent::Done => return events,
+                    AgentEvent::Closed => panic!("session closed"),
+                    AgentEvent::Error(error) => panic!("{error}"),
+                    event => events.push(event),
+                }
+            }
+        }
+    };
+    let marker = cwd.join("plan-marker.txt");
+    let plan_events = run(TurnMode::Plan, "Plan the fixture change.");
+    assert!(!marker.exists());
+    assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: true, output, .. } if name == "write" && output.contains("Plan Mode"))));
+    assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, output, .. } if name == "read" && output.contains("benchmark fixture"))));
+    let plan = plan_events.iter().find_map(|event| match event {
+        AgentEvent::Plan(plan) => Some(plan),
+        _ => None,
+    }).expect("structured proposal received");
+    run(TurnMode::ImplementPlan, &plan.implementation_prompt());
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "written");
+}
+
+#[test]
 #[ignore = "requires the local streaming benchmark endpoint"]
 fn loopback_tool_latency_benchmark() {
     use crate::stream_timing as timing;

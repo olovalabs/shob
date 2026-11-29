@@ -214,6 +214,14 @@ impl AppState {
                                     }
                                     finish_chat_tools(&mut pane.chat.messages);
                                     finish_chat_streaming(&mut pane.chat.messages);
+                                    if pane.chat.plan_mode && pane.chat.status == SessionStatus::Done
+                                        && let Some(id) = pane.chat.latest_turn_plan().and_then(|message| message.plan_id.clone())
+                                        && let Some(cwd) = pane.chat.cwd.clone()
+                                    {
+                                        pane.chat.pending_plan = Some(agent_plan::Pending { id, cwd });
+                                        Self::update_plan_placeholder(pane, cx);
+                                        session_changed = true;
+                                    }
                                     done_panes.push(pane.id);
                                 }
                                 agent_bridge::AgentEvent::Closed => {
@@ -285,6 +293,7 @@ impl AppState {
                         changed = true;
                     }
                     if !pane.chat.running
+                        && !pane.chat.plan_mode
                         && !pane.chat.follow_ups_paused
                         && !pane.chat.follow_ups.is_empty()
                     {
@@ -628,6 +637,11 @@ impl AppState {
             return;
         }
         match command.as_str() {
+            "/plan" => {
+                input.update(cx, |state, cx| state.set_value("", window, cx));
+                self.toggle_plan_mode(pane_id, cx);
+                return;
+            }
             "/diff" => {
                 input.update(cx, |state, cx| state.set_value("", window, cx));
                 self.open_project_diff(pane_id, window, cx);
@@ -651,6 +665,7 @@ impl AppState {
                 let status = match command.as_str() {
                     "/help" => AGENT_SLASH_COMMANDS
                         .iter()
+                        .filter(|(name, _)| *name != "/plan" || !agent_bridge::rpc_backend_requested())
                         .map(|(name, description)| format!("{name} — {description}"))
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -774,13 +789,13 @@ impl AppState {
             cx.notify();
             return;
         }
-        if !browser_available && agent_bridge::has_browser_mention(trimmed) {
+        if !pane.chat.plan_mode && !browser_available && agent_bridge::has_browser_mention(trimmed) {
             self.settings_section = SettingsSection::Browser;
             self.open_settings(window, cx);
             return;
         }
         if pane.chat.visible_running() {
-            if pane.chat.follow_ups.len() >= 16 {
+            if pane.chat.plan_mode || pane.chat.follow_ups.len() >= 16 {
                 return;
             }
             pane.chat.follow_ups.push_back(prompt);

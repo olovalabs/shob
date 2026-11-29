@@ -729,7 +729,7 @@ impl AppState {
             let id = self
                 .ensure_tool_panel_browser(owner, cx)
                 .ok_or("This thread cannot open a Browser pane.")?;
-            self.show_tool_panel_tab(owner, id);
+            self.show_tool_panel_tab(owner, id, cx);
             self.schedule_workspace_save(cx);
             cx.notify();
             visible = Some(id);
@@ -776,12 +776,14 @@ impl AppState {
         !owner.tool_panel_hidden
             && (owner.tool_panel_chooser.is_some()
                 || owner.context_tab_open
+                || owner.chat.plan_tab.is_some()
                 || self.selected_tool_panel(owner).is_some())
     }
 
     fn active_tool_panel(&self, owner: &TerminalPane) -> Option<&TerminalPane> {
         if owner.tool_panel_hidden
             || owner.context_tab_selected
+            || owner.chat.plan_tab_selected
             || owner.tool_panel_chooser.is_some()
             || !owner.chat.active
             || owner.diff_preview.is_some()
@@ -809,7 +811,7 @@ impl AppState {
         Some(id)
     }
 
-    fn show_tool_panel_tab(&mut self, owner: usize, id: usize) {
+    fn show_tool_panel_tab(&mut self, owner: usize, id: usize, cx: &mut Context<Self>) {
         let position = self.tool_panel_panes(owner).position(|pane| pane.id == id);
         let legacy_ratio = self
             .tool_panel_panes(owner)
@@ -817,6 +819,7 @@ impl AppState {
             .and_then(|pane| pane.tool_panel_chat_ratio);
         if let Some(pane) = self.pane_mut(owner) {
             pane.tool_panel_tab = Some(id);
+            Self::set_plan_tab_selected(pane, false, cx);
             pane.context_tab_selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
@@ -824,7 +827,7 @@ impl AppState {
             if let Some(position) = position {
                 pane.tool_panel_scroll
                     .get_or_insert_with(gpui::ScrollHandle::new)
-                    .scroll_to_item(position + usize::from(pane.context_tab_open));
+                    .scroll_to_item(position + usize::from(pane.context_tab_open) + usize::from(pane.chat.plan_tab.is_some()));
             }
         }
     }
@@ -836,7 +839,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_tool_panel_tab(owner, id);
+        self.show_tool_panel_tab(owner, id, cx);
         self.focus_pane(id, window, cx);
         if let Some(view) = self
             .pane_ref(id)
@@ -877,6 +880,10 @@ impl AppState {
     }
 
     fn open_tool_panel(&mut self, owner: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab_selected) {
+            self.select_plan_tab(owner, window, cx);
+            return;
+        }
         if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open
             && (pane.context_tab_selected || self.selected_tool_panel(pane).is_none())) {
             self.show_context_tab(owner, window, cx);
@@ -907,6 +914,7 @@ impl AppState {
         pane.tool_panel_chooser
             .get_or_insert_with(|| cx.focus_handle())
             .focus(window, cx);
+        Self::set_plan_tab_selected(pane, pane.chat.plan_tab_selected, cx);
         self.focused_pane_id = Some(owner);
         self.schedule_workspace_save(cx);
         cx.notify();
@@ -918,6 +926,10 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab_selected) {
+            self.select_plan_tab(owner, window, cx);
+            return;
+        }
         if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open
             && (pane.context_tab_selected || self.selected_tool_panel(pane).is_none())) {
             self.show_context_tab(owner, window, cx);
@@ -937,6 +949,10 @@ impl AppState {
     fn hide_tool_panel(&mut self, owner: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.pane_mut(owner) {
             pane.tool_panel_hidden = true;
+            if let Some((row, _)) = &pane.chat.plan_tab {
+                pane.chat.invalidate_message_row(*row);
+                pane.chat.notify_content(cx);
+            }
         }
         self.focus_pane(owner, window, cx);
         self.schedule_workspace_save(cx);

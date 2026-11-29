@@ -329,8 +329,9 @@ impl AppState {
                             .into_any_element();
                         if self.tool_panel_is_open(pane) {
                             let panel = self.active_tool_panel(pane);
+                            let plan_selected = pane.chat.plan_tab_selected && pane.tool_panel_chooser.is_none();
                             let context_selected = pane.context_tab_open
-                                && pane.tool_panel_chooser.is_none() && panel.is_none();
+                                && !plan_selected && pane.tool_panel_chooser.is_none() && panel.is_none();
                             let panel_owner = pane.id;
                             let width = (workspace_width - px(8.0)).max(px(200.0));
                             let ratio = pane
@@ -383,6 +384,8 @@ impl AppState {
                                                                     )
                                                                     .into_any_element(),
                                                                 )
+                                                            } else if plan_selected {
+                                                                Some(self.render_plan_surface(pane, _window, cx))
                                                             } else if context_selected {
                                                                 Some(self.render_context_surface(
                                                                     pane, self.conversation_header_title(session),
@@ -436,11 +439,7 @@ impl AppState {
                     .iter()
                     .find(|p| p.id == max_pane_id && !p.tool_panel && !p.one_mode)
                 {
-                    div()
-                        .size_full()
-                        .p(px(4.0))
-                        .child(self.render_terminal_pane(pane, true, _window, cx))
-                        .into_any_element()
+                    self.render_regular_pane(pane, true, _window, cx)
                 } else if let Some(tree) = &session.pane_tree {
                     self.render_pane_node(tree, session, false, _window, cx)
                 } else {
@@ -449,11 +448,7 @@ impl AppState {
             } else if let Some(tree) = &session.pane_tree {
                 self.render_pane_node(tree, session, false, _window, cx)
             } else if let Some(pane) = session.panes.first() {
-                div()
-                    .size_full()
-                    .p(px(4.0))
-                    .child(self.render_terminal_pane(pane, false, _window, cx))
-                    .into_any_element()
+                self.render_regular_pane(pane, false, _window, cx)
             } else {
                 div().into_any_element()
             }

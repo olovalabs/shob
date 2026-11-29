@@ -555,7 +555,9 @@ fn agent_slash_menu_filters_only_command_input() {
             .map(|item| item.value)
             .collect::<Vec<_>>()
     };
-    assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len());
+    let embedded_backend = !agent_bridge::rpc_backend_requested();
+    assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len() - usize::from(!embedded_backend));
+    assert_eq!(names("/pl").contains(&"/plan".into()), embedded_backend);
     assert_eq!(names("/mo"), vec!["/model"]);
     assert_eq!(names("/TH"), vec!["/thinking"]);
     assert!(names("/thinking high").is_empty());

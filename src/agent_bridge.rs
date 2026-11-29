@@ -1,9 +1,10 @@
 use crate::agent_interaction::{self, Request, Response};
+use crate::agent_plan;
 use crate::browser_automation::{self, Call, Turn};
 use embedded::QueuedEvent;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -135,6 +136,7 @@ pub enum AgentEvent {
     Text(String),
     Thinking(String),
     Status(String),
+    Plan(agent_plan::Proposal),
     /// Usage delta for one finalized assistant message, retained in JSONL.
     Usage(embedded::AgentUsage),
     Tool(String),
@@ -182,6 +184,7 @@ impl QueuedEvent for AgentEvent {
             | Self::ToolEnd {
                 id, name, output, ..
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
+            Self::Plan(plan) => plan.id.len() + plan.markdown.len(),
             Self::Usage(usage) => usage.retained_bytes(),
             Self::Subagents { tool_id, workers } => {
                 tool_id.len()
@@ -228,12 +231,20 @@ enum FirstPrompt {
     Cancelled,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnMode {
+    Chat,
+    Plan,
+    ImplementPlan,
+}
+
 pub(crate) struct TurnPrompt<'a> {
     pub(crate) text: &'a str,
     pub(crate) resume: Option<&'a str>,
     pub(crate) context: Option<String>,
     pub(crate) browser: Option<&'a Path>,
     pub(crate) system_prompt_suffix: Option<Arc<str>>,
+    pub(crate) mode: TurnMode,
 }
 
 struct DeferredPrompt {
@@ -260,6 +271,7 @@ struct EmbeddedBridge {
     trace_id: u64,
     requests: smol::channel::Receiver<Request>,
     permission: Arc<AtomicU8>,
+    planning: Arc<AtomicBool>,
     /// `None` when the layer is disabled, so the usage path stays a single
     /// `Option` check.
     efficiency: Option<Arc<crate::token_efficiency::TokenEfficiency>>,
@@ -401,6 +413,9 @@ impl AgentBridge {
         cwd: &Path,
         selector: &str,
     ) -> Result<(), String> {
+        if turn.mode != TurnMode::Chat {
+            return self.send_turn(turn);
+        }
         let (enriched, context) = prepare_prompt(
             turn.text,
             turn.context,
@@ -414,6 +429,7 @@ impl AgentBridge {
                 turn.resume,
                 context,
                 turn.system_prompt_suffix,
+                false,
             );
         };
         self.first_prompt = Some(FirstPrompt::Waiting(
@@ -442,17 +458,46 @@ impl AgentBridge {
             context,
             browser,
             system_prompt_suffix: None,
+            mode: TurnMode::Chat,
         })
     }
 
     pub(crate) fn send_turn(&mut self, turn: TurnPrompt<'_>) -> Result<(), String> {
+        if turn.mode == TurnMode::Plan {
+            let suffix = turn.system_prompt_suffix.as_deref().map_or_else(
+                || Arc::from(agent_plan::INSTRUCTIONS),
+                |suffix| Arc::from(format!("{suffix}\n\n{}", agent_plan::INSTRUCTIONS)),
+            );
+            return self.send_prepared_prompt(
+                turn.text,
+                turn.resume,
+                turn.context,
+                Some(suffix),
+                true,
+            );
+        }
+        if turn.mode == TurnMode::ImplementPlan {
+            return self.send_prepared_prompt(
+                turn.text,
+                turn.resume,
+                turn.context,
+                turn.system_prompt_suffix,
+                false,
+            );
+        }
         let (prompt, context) = prepare_prompt(
             turn.text,
             turn.context,
             turn.browser,
             browser_automation::SUPPORTED,
         )?;
-        self.send_prepared_prompt(&prompt, turn.resume, context, turn.system_prompt_suffix)
+        self.send_prepared_prompt(
+            &prompt,
+            turn.resume,
+            context,
+            turn.system_prompt_suffix,
+            false,
+        )
     }
 
     fn send_prepared_prompt(
@@ -461,19 +506,26 @@ impl AgentBridge {
         resume: Option<&str>,
         context: Option<String>,
         system_prompt_suffix: Option<Arc<str>>,
+        planning: bool,
     ) -> Result<(), String> {
         match &mut self.backend {
             Backend::Embedded(bridge) => {
                 if bridge.closed {
                     return Err("The agent session has closed".into());
                 }
-                bridge.session.send_prompt_with_system_suffix(
+                let previous = bridge.planning.swap(planning, Ordering::SeqCst);
+                let sent = bridge.session.send_prompt_with_system_suffix(
                     prompt,
                     resume,
                     context,
                     system_prompt_suffix,
-                )
+                );
+                if sent.is_err() {
+                    bridge.planning.store(previous, Ordering::SeqCst);
+                }
+                sent
             }
+            Backend::Rpc(_) if planning => Err("Plan Mode requires the embedded backend.".into()),
             Backend::Rpc(bridge) => {
                 let prompt = if resume.is_some() {
                     prompt
@@ -572,6 +624,7 @@ impl AgentBridge {
             prompt.resume.as_deref(),
             prompt.context,
             prompt.system_prompt_suffix,
+            false,
         ) {
             self.set_browser_sender(None);
             events.push(AgentEvent::Error(error));
@@ -639,6 +692,8 @@ impl EmbeddedBridge {
         options.user_input = true;
         options.subagents = true;
         let permission = Arc::new(AtomicU8::new(PermissionMode::Ask.value()));
+        let planning = Arc::new(AtomicBool::new(false));
+        options.host_tools.push(agent_plan::tool());
         options.before_tool_call = Some(composer_tool_hook(
             request_tx,
             permission.clone(),
@@ -683,6 +738,41 @@ impl EmbeddedBridge {
             options.after_tool_call =
                 Some(crate::token_efficiency::after_tool_call(Arc::clone(layer)));
         }
+        let after_tool = options.after_tool_call.take();
+        options.after_tool_call = Some(Arc::new(move |context, cancel| {
+            if context.tool_call.name == agent_plan::TOOL && !context.is_error {
+                return Box::pin(async {
+                    Some(embedded::AfterToolCallResult {
+                        terminate: Some(true),
+                        ..Default::default()
+                    })
+                });
+            }
+            if let Some(hook) = &after_tool {
+                hook(context, cancel)
+            } else {
+                Box::pin(async { None })
+            }
+        }));
+        let policy = Arc::clone(&planning);
+        let tool_hook = options.before_tool_call.take().unwrap();
+        options.before_tool_call = Some(Arc::new(move |call, cancel| {
+            let planning = policy.load(Ordering::SeqCst);
+            if agent_plan::allowed(planning, &call.tool_call.name) {
+                if call.tool_call.name == agent_plan::TOOL {
+                    return Box::pin(async { None });
+                }
+                tool_hook(call, cancel)
+            } else {
+                Box::pin(async move {
+                    Some(block_tool(if planning {
+                        "Plan Mode only permits read-only exploration, questions, and plan proposals."
+                    } else {
+                        "Enable Plan Mode before proposing a plan."
+                    }))
+                })
+            }
+        }));
         let spawn_start = std::time::Instant::now();
         let mut session = EmbeddedSession::spawn(options).map_err(|error| {
             format!(
@@ -701,6 +791,7 @@ impl EmbeddedBridge {
             trace_id,
             requests,
             permission,
+            planning,
             efficiency,
             turn: 0,
         })
@@ -774,10 +865,14 @@ impl EmbeddedBridge {
                     events.push(AgentEvent::Usage(usage));
                 }
                 SessionEvent::ToolStart { id, name, input } => {
-                    events.push(AgentEvent::ToolStart { id, name, input })
+                    if name != agent_plan::TOOL {
+                        events.push(AgentEvent::ToolStart { id, name, input });
+                    }
                 }
                 SessionEvent::ToolUpdate { id, name, output } => {
-                    events.push(AgentEvent::ToolUpdate { id, name, output })
+                    if name != agent_plan::TOOL {
+                        events.push(AgentEvent::ToolUpdate { id, name, output });
+                    }
                 }
                 SessionEvent::ToolEnd {
                     id,
@@ -788,12 +883,20 @@ impl EmbeddedBridge {
                     if let Some(id) = id.as_deref() {
                         crate::stream_timing::turn_tool_finished(self.trace_id, id);
                     }
-                    events.push(AgentEvent::ToolEnd {
-                        id,
-                        name,
-                        output,
-                        failed,
-                    });
+                    if name == agent_plan::TOOL
+                        && !failed
+                        && self.planning.load(Ordering::SeqCst)
+                        && let Some(plan) = agent_plan::Proposal::from_tool_output(&output)
+                    {
+                        events.push(AgentEvent::Plan(plan));
+                    } else {
+                        events.push(AgentEvent::ToolEnd {
+                            id,
+                            name,
+                            output,
+                            failed,
+                        });
+                    }
                 }
                 SessionEvent::ToolDetails { id, name, details } => {
                     let workers = crate::subagent_chat::structured(&name, &details, None);

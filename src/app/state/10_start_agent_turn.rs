@@ -74,11 +74,27 @@ impl AppState {
         cwd: PathBuf,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.clear_data_running {
+        let mode = if self.pane_ref(pane_id).is_some_and(|pane| pane.chat.plan_mode) {
+            agent_bridge::TurnMode::Plan
+        } else {
+            agent_bridge::TurnMode::Chat
+        };
+        self.start_agent_turn_in_mode(pane_id, prompt, cwd, mode, cx)
+    }
+
+    fn start_agent_turn_in_mode(
+        &mut self,
+        pane_id: usize,
+        prompt: String,
+        cwd: PathBuf,
+        mode: agent_bridge::TurnMode,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| pane.chat.running) {
             return false;
         }
         let save_history = self.settings.restore.agent_history;
-        let uses_browser = agent_bridge::has_browser_mention(&prompt);
+        let uses_browser = mode == agent_bridge::TurnMode::Chat && agent_bridge::has_browser_mention(&prompt);
         let browser = self
             .browser_install
             .path()
@@ -92,7 +108,7 @@ impl AppState {
         let Some(pane) = self.pane_mut(pane_id) else {
             return false;
         };
-        pane.chat.retry_prompt = Some(prompt.clone());
+        pane.chat.retry_prompt = (mode != agent_bridge::TurnMode::ImplementPlan).then(|| prompt.clone());
         if uses_browser && !crate::browser_automation::SUPPORTED && browser.is_none() {
             pane.chat.startup_error = Some(browser::INSTALL_REQUIRED.into());
             cx.notify();
@@ -189,8 +205,9 @@ impl AppState {
             context,
             browser: browser.as_deref(),
             system_prompt_suffix,
+            mode,
         };
-        let sent = if needs_title && turn.system_prompt_suffix.is_none() {
+        let sent = if needs_title && mode == agent_bridge::TurnMode::Chat && turn.system_prompt_suffix.is_none() {
             bridge.send_first_prompt(
                 turn,
                 pane.chat.cwd.as_deref().unwrap(),
@@ -216,7 +233,13 @@ impl AppState {
                 pane.chat.running = true;
                 pane.chat.status = SessionStatus::Working;
                 pane.chat.recovery = None;
-                pane.chat.follow_ups_paused = false;
+                if mode == agent_bridge::TurnMode::Chat {
+                    pane.chat.follow_ups_paused = false;
+                }
+                if pane.chat.pending_plan.take().is_some() {
+                    Self::update_plan_placeholder(pane, cx);
+                    self.schedule_workspace_save(cx);
+                }
                 true
             }
             Err(error) => {
@@ -237,7 +260,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        if pane.chat.running {
+        if pane.chat.running || pane.chat.plan_mode {
             return;
         }
         let cwd = self.agent_working_directory(pane);
