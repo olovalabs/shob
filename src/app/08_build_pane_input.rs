@@ -374,6 +374,7 @@ fn run_gui() -> Result<()> {
                         mounted_chat_panes: std::cell::RefCell::new(Vec::new()),
                         project_change_counts: HashMap::new(),
                         git_snapshots: HashMap::new(),
+                        github_status: Default::default(),
                         conversation_header_branch: None,
                         conversation_header_menu_focus: cx.focus_handle(),
                         git_requests: HashMap::new(),
@@ -755,12 +756,14 @@ fn run_gui() -> Result<()> {
                                     let mut panes = session.panes.iter().filter(|p| p.chat.active && p.preview_owner.is_none());
                                     panes.clone().find(|p| Some(p.id) == state.focused_pane_id)
                                         .or_else(|| panes.next())
-                                        .map(|pane| state.agent_working_directory(pane))
+                                        .map(|pane| (pane.id, state.agent_working_directory(pane)))
                                 });
-                                if let Some(dir) = &agent_dir {
+                                if let Some((pane, dir)) = &agent_dir {
                                     state.schedule_git_refresh(dir.clone(), cx);
+                                    state.schedule_chat_pull_request_refresh(*pane, cx);
                                 }
-                                Some((header_dir, agent_dir))
+                                state.refresh_sidebar_pull_requests(cx);
+                                Some((header_dir, agent_dir.map(|(_, dir)| dir)))
                             }) else { break; };
                             if let Some((header_dir, agent_dir)) = directories
                                 && (header_dir.is_some() || agent_dir.is_some())
@@ -781,11 +784,11 @@ fn run_gui() -> Result<()> {
                                         state.conversation_header_branch = branch;
                                         cx.notify();
                                     }
-                                    if let Some((directory, summary)) = agent {
-                                        if state.project_change_counts.get(&directory) != Some(&summary) {
-                                            state.project_change_counts.insert(directory, summary);
-                                            cx.notify();
-                                        }
+                                    if let Some((directory, summary)) = agent
+                                        && state.project_change_counts.get(&directory) != Some(&summary)
+                                    {
+                                        state.project_change_counts.insert(directory, summary);
+                                        cx.notify();
                                     }
                                 }).is_err() { break; }
                             }

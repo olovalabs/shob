@@ -3,7 +3,10 @@
 //! All `git` subprocess calls set `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`
 //! and must be invoked off the GPUI main thread, as must `.git/HEAD` reads.
 
-use crate::paths;
+use crate::{
+    git_hosting::{GitHubBranch, GitHubRepo},
+    paths,
+};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,6 +41,8 @@ pub struct GitWorkspaceSnapshot {
     pub repo_root: Option<PathBuf>,
     pub current_branch: Option<String>,
     pub head_sha: Option<String>,
+    pub(crate) github: Option<GitHubBranch>,
+    pub(crate) github_base_branch: Option<String>,
     pub is_worktree: bool,
     pub main_worktree_path: Option<PathBuf>,
     pub worktrees: Vec<WorktreeInfo>,
@@ -45,6 +50,16 @@ pub struct GitWorkspaceSnapshot {
 }
 
 impl GitWorkspaceSnapshot {
+    pub(crate) fn pull_request_topic(&self) -> Option<&GitHubBranch> {
+        let branch = self.github.as_ref()?;
+        let is_base = branch.head == branch.base
+            && self.github_base_branch.as_deref().map_or_else(
+                || matches!(branch.name.as_str(), "main" | "master"),
+                |base| base == branch.name,
+            );
+        (!is_base).then_some(branch)
+    }
+
     pub fn secondary_worktrees(&self) -> Vec<&WorktreeInfo> {
         self.worktrees
             .iter()
@@ -152,9 +167,9 @@ pub fn inspect(dir: &Path) -> GitWorkspaceSnapshot {
         return GitWorkspaceSnapshot::default();
     }
 
-    let current_branch = run_git(&repo_root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+    let current_branch = run_git(&repo_root, &["symbolic-ref", "--quiet", "HEAD"])
         .ok()
-        .filter(|s| !s.is_empty());
+        .and_then(|name| name.strip_prefix("refs/heads/").map(str::to_owned));
 
     let head_sha = run_git(&repo_root, &["rev-parse", "--short", "HEAD"])
         .ok()
@@ -220,11 +235,45 @@ pub fn inspect(dir: &Path) -> GitWorkspaceSnapshot {
         default_branch.as_deref(),
     );
 
+    let github = current_branch.as_ref().and_then(|name| {
+        let remote = |remote| {
+            GitHubRepo::from_remote(&run_git(&repo_root, &["remote", "get-url", remote]).ok()?)
+        };
+        let origin = remote("origin")?;
+        let head = GitHubRepo::from_remote(
+            &run_git(&repo_root, &["remote", "get-url", "--push", "origin"]).ok()?,
+        )?;
+        let base = remote("upstream").unwrap_or(origin);
+        Some(GitHubBranch {
+            head,
+            base,
+            name: name.clone(),
+        })
+    });
+    let github_base_branch = github.as_ref().and_then(|github| {
+        if github.head == github.base {
+            default_branch.clone()
+        } else {
+            run_git(
+                &repo_root,
+                &["symbolic-ref", "--quiet", "refs/remotes/upstream/HEAD"],
+            )
+            .ok()
+            .and_then(|value| {
+                value
+                    .strip_prefix("refs/remotes/upstream/")
+                    .map(str::to_owned)
+            })
+        }
+    });
+
     GitWorkspaceSnapshot {
         is_git_repo: true,
         repo_root: Some(repo_root),
         current_branch,
         head_sha,
+        github,
+        github_base_branch,
         is_worktree,
         main_worktree_path,
         worktrees,
@@ -640,6 +689,34 @@ detached
         assert_eq!(snap.worktrees.len(), 1);
         assert!(snap.secondary_worktrees().is_empty());
 
+        assert!(snap.github.is_none());
+        git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "git@github.com:contributor/demo.git",
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "upstream",
+                "https://github.com/maintainer/demo",
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/upstream/HEAD",
+                "refs/remotes/upstream/main",
+            ],
+        );
+
         let wt = create_worktree(&repo, &wt_root, None).expect("create worktree");
         assert!(wt.path.is_dir());
         assert!(wt.branch.as_deref().is_some_and(|b| b.starts_with("shob/")));
@@ -649,6 +726,17 @@ detached
         assert!(wt_snap.is_git_repo);
         assert!(wt_snap.is_worktree);
         assert_eq!(wt_snap.current_branch, wt.branch);
+        let github = wt_snap.github.as_ref().unwrap();
+        assert_eq!(Some(github.name.as_str()), wt.branch.as_deref());
+        assert_eq!(
+            github.head,
+            GitHubRepo::from_remote("https://github.com/contributor/demo").unwrap()
+        );
+        assert_eq!(
+            github.base,
+            GitHubRepo::from_remote("https://github.com/maintainer/demo").unwrap()
+        );
+        assert_eq!(wt_snap.github_base_branch.as_deref(), Some("main"));
         assert_eq!(wt_snap.worktrees.len(), 2);
         assert_eq!(wt_snap.secondary_worktrees().len(), 1);
 

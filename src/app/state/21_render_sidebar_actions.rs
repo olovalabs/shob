@@ -173,7 +173,7 @@ impl AppState {
                     .when(!self.projects.is_empty(), |header| {
                         let button = sidebar_icon_action(
                                 "sidebar-project-filter",
-                                "icons/folder.svg",
+                                "icons/folder-plus.svg",
                                 "Projects",
                                 picker_mode == Some(SidebarProjectPickerMode::Scope),
                                 tokens,
@@ -964,6 +964,9 @@ impl AppState {
                     div()
                         .id("sidebar-empty-action")
                         .tab_index(0)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
                         .px(px(10.0))
                         .py(px(4.0))
                         .rounded(px(6.0))
@@ -972,6 +975,14 @@ impl AppState {
                         .focus_visible(move |row| row.border_color(tokens.ring))
                         .hover(move |row| row.bg(tokens.sidebar_item_hover))
                         .cursor_pointer()
+                        .when(!has_projects, |button| {
+                            button.child(
+                                svg()
+                                    .path("icons/folder-plus.svg")
+                                    .size(px(16.0))
+                                    .text_color(tokens.sidebar_icon),
+                            )
+                        })
                         .child(if has_projects { "Show all projects" } else { "Add project" })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if has_projects {

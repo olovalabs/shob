@@ -7,7 +7,7 @@ impl AppState {
         let mut catalog_invalidated = false;
         let mut streaming = false;
         let mut titled_panes: Vec<usize> = Vec::new();
-        let mut done_panes: Vec<usize> = Vec::new();
+        let mut done_panes = Vec::new();
         let mut ready_follow_ups = Vec::new();
         let mut removed_providers = Vec::new();
         let save_history = self.settings.restore.agent_history;
@@ -204,6 +204,18 @@ impl AppState {
                             {
                                 log.append_event_at(&event, event_at);
                             }
+                            if pane.preview_owner.is_none()
+                                && pane.chat.pull_request.as_ref().and_then(git_hosting::ChatPullRequest::linked).is_none()
+                                && let Some(key) = created_chat_pull_request(&pane.chat.messages, &event)
+                            {
+                                if let Some(branch) = pane.chat.pull_request.as_ref().and_then(git_hosting::ChatPullRequest::creation_lookup) {
+                                    self.github_status.end_creation(&git_hosting::PullRequestLookup::Branch(branch.clone()), pane.id);
+                                }
+                                self.github_status.watch_link(key.clone(), None);
+                                pane.chat.pull_request = Some(git_hosting::ChatPullRequest::Linked(key));
+                                session_changed = true;
+                                changed = true;
+                            }
                             match event {
                                 agent_bridge::AgentEvent::Done => {
                                     pane.chat.completed_turns =
@@ -222,7 +234,11 @@ impl AppState {
                                         Self::update_plan_placeholder(pane, cx);
                                         session_changed = true;
                                     }
-                                    done_panes.push(pane.id);
+                                    let since = (!pane.chat.plan_mode).then(|| {
+                                        pane.chat.messages.iter().rev().find(|message| message.role == ChatRole::User)
+                                            .and_then(|message| message.source_timestamp)
+                                    }).flatten();
+                                    done_panes.push((pane.id, since));
                                 }
                                 agent_bridge::AgentEvent::Closed => {
                                     pane.chat.follow_ups_paused = true;
@@ -364,11 +380,8 @@ impl AppState {
         for pane_id in titled_panes {
             self.sync_session_title(pane_id);
         }
-        for pane_id in done_panes {
-            if let Some(pane) = self.pane_ref(pane_id) {
-                let dir = self.agent_working_directory(pane);
-                self.schedule_git_refresh(dir, cx);
-            }
+        for (pane_id, since) in done_panes {
+            self.schedule_git_refresh_after_turn(pane_id, since, cx);
         }
         if session_changed {
             self.schedule_workspace_save(cx);

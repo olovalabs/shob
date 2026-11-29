@@ -620,6 +620,8 @@ struct PaneChat {
     recovery: Option<String>,
     retry_prompt: Option<String>,
     workspace_override: Option<PathBuf>,
+    pull_request: Option<git_hosting::ChatPullRequest>,
+    pull_request_scope: Option<git_hosting::PullRequestScope>,
     /// Native agent lifecycle, independent of the pane's hidden shell.
     status: SessionStatus,
     /// Completed turns in this conversation.
@@ -693,6 +695,8 @@ impl Default for PaneChat {
             recovery: None,
             retry_prompt: None,
             workspace_override: None,
+            pull_request: None,
+            pull_request_scope: None,
             status: SessionStatus::Idle,
             completed_turns: 0,
             usage: None,

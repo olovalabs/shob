@@ -258,6 +258,11 @@ impl AppState {
                 false
             }
         };
+        if sent && mode != agent_bridge::TurnMode::Plan
+            && let Some(since) = submitted_at
+        {
+            self.record_working_pr_branch(pane_id, since, cx);
+        }
         cx.notify();
         sent
     }
@@ -933,6 +938,7 @@ impl AppState {
         // Workspace input must not steal focus from a transient modal.
         if self.active_view == ActiveView::Workspace
             && !window.has_active_prompt()
+            && !window.has_active_dialog(cx)
             && !self.conversation_header_menu_focus.contains_focused(window, cx)
             && self.history_search.is_none()
             && self.bot_form.is_none()

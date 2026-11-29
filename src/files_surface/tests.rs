@@ -87,6 +87,49 @@ fn git_status_and_operations_preserve_literal_paths_and_worktree_contents() {
 }
 
 #[test]
+fn remote_sync_targets_the_selected_branch_and_refuses_divergence() {
+    let fixture = tempfile::tempdir().unwrap();
+    let directory = fixture.path();
+    run(directory, &["init", "--bare", "-qb", "main", "remote"]).unwrap();
+    run(directory, &["init", "-qb", "main", "local"]).unwrap();
+    let local = directory.join("local");
+    let identity = |root: &Path| {
+        run(root, &["config", "user.name", "Test"]).unwrap();
+        run(root, &["config", "user.email", "test@example.com"]).unwrap();
+    };
+    let commit =
+        |root: &Path, title: &str| run(root, &["commit", "--allow-empty", "-qm", title]).unwrap();
+    let sha = |root: &Path| run(root, &["rev-parse", "HEAD"]).unwrap();
+    let sync = |action, branch, tracking| {
+        smol::block_on(sync_remote(&local, Some(branch), tracking, action))
+    };
+    identity(&local);
+    commit(&local, "initial");
+    run(&local, &["remote", "add", "origin", "../remote"]).unwrap();
+    assert!(sync(RemoteAction::Push, "different", false).is_err());
+    sync(RemoteAction::Push, "main", false).unwrap();
+    assert!(repository(&local).unwrap().has_upstream);
+
+    run(directory, &["clone", "-q", "remote", "other"]).unwrap();
+    let other = directory.join("other");
+    identity(&other);
+    commit(&other, "remote change");
+    run(&other, &["push", "-q"]).unwrap();
+    sync(RemoteAction::Fetch, "main", true).unwrap();
+    sync(RemoteAction::Pull, "main", true).unwrap();
+    assert_eq!(sha(&local), sha(&other));
+
+    commit(&other, "another remote change");
+    run(&other, &["push", "-q"]).unwrap();
+    commit(&local, "local change");
+    let local_sha = sha(&local);
+    assert!(sync(RemoteAction::Pull, "main", true).is_err());
+    assert!(sync(RemoteAction::Push, "main", true).is_err());
+    assert_eq!(sha(&local), local_sha);
+    assert_eq!(sha(&directory.join("remote")), sha(&other));
+}
+
+#[test]
 fn files_workspace_restores_drafts_and_renders_both_themes() {
     use crate::resize_tests::{DrawFrame as _, TestAppContext, open_app};
     #[cfg(unix)]

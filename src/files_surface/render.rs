@@ -268,7 +268,9 @@ impl Render for FilesSurface {
                     .child(if self.git {
                         self.repository
                             .as_ref()
-                            .map_or("No Git repository".into(), |r| r.branch.clone())
+                            .map_or("No Git repository".into(), |r| {
+                                r.branch.clone().unwrap_or_else(|| "Detached HEAD".into())
+                            })
                     } else {
                         self.root
                             .file_name()
@@ -278,13 +280,47 @@ impl Render for FilesSurface {
                     }),
             )
             .child(rows);
-        if self.git && self.repository.is_some() {
+        if self.git
+            && let Some(repo) = &self.repository
+        {
+            let busy = self.operation.is_some();
+            let mut actions = div().flex().flex_wrap().gap(px(8.0));
+            for (label, action) in [
+                ("Fetch origin", RemoteAction::Fetch),
+                ("Pull (ff-only)", RemoteAction::Pull),
+                ("Push to origin", RemoteAction::Push),
+            ] {
+                if !repo.allows(action) {
+                    continue;
+                }
+                actions = actions.child(
+                    div()
+                        .id(label)
+                        .role(gpui::Role::Button)
+                        .text_size(px(11.0))
+                        .text_color(if busy {
+                            tokens.text_muted
+                        } else {
+                            tokens.text_secondary
+                        })
+                        .child(label)
+                        .when(!busy, |button| {
+                            button
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.remote_action(action, cx);
+                                }))
+                        }),
+                );
+            }
             sidebar = sidebar.child(
                 div()
                     .p(px(8.0))
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
+                    .child(actions)
                     .child(Input::new(&self.commit))
                     .child(
                         div()

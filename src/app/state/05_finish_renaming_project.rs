@@ -483,6 +483,14 @@ impl AppState {
     }
 
     fn open_files_surface(&mut self, source: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_files_or_git_surface(source, false, window, cx);
+    }
+
+    fn open_git_surface(&mut self, source: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_files_or_git_surface(source, true, window, cx);
+    }
+
+    fn open_files_or_git_surface(&mut self, source: usize, git: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.pane_session_dir(source) else {
             return;
         };
@@ -495,7 +503,7 @@ impl AppState {
         let Some(id) = (if let Some(owner) = panel_owner {
             let existing = self
                 .tool_panel_panes(owner)
-                .find(|pane| pane.files_surface.is_some() || pane.files_restore.is_some())
+                .find(|pane| pane.files_surface.as_ref().is_some_and(|(view, _)| view.read(cx).root() == root))
                 .map(|pane| pane.id);
             existing.or_else(|| self.create_tool_panel_tab(owner, window, cx))
         } else {
@@ -524,6 +532,9 @@ impl AppState {
             }
             pane.files_active = true;
             pane.display_title = "Files".into();
+        }
+        if git && let Some((view, _)) = self.pane_ref(id).and_then(|pane| pane.files_surface.as_ref()) {
+            view.update(cx, |view, cx| view.show_git(cx));
         }
         if let Some(owner) = panel_owner {
             self.select_tool_panel_tab(owner, id, window, cx);

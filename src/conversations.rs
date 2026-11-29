@@ -473,6 +473,7 @@ pub(crate) struct RestoredConversation {
     pub checklist: Option<embedded::task_list::TaskList>,
     pub usage: crate::session_context::ContextUsage,
     pub counts: crate::session_context::MessageCounts,
+    pub created_pull_request: Option<crate::git_hosting::PullRequestKey>,
 }
 
 #[cfg(test)]
@@ -514,6 +515,9 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
                     if let Some(list) = task_list_update(&event) {
                         restored.checklist = Some(list);
                     } else {
+                        if let Some(key) = crate::created_chat_pull_request(messages, &event) {
+                            restored.created_pull_request = Some(key);
+                        }
                         crate::push_chat_event_at(messages, event, at_ms);
                     }
                 }

@@ -119,6 +119,8 @@ fn full_workspace_roundtrips() {
                             conversation_key: None,
                             created_at: Some(1_700_000_000_000),
                             workspace_override: None,
+                            pull_request: None,
+                            pull_request_scope: None,
                             models: vec![SavedModelChat {
                                 model: Some(AgentModel {
                                     provider: "commandcode".into(),
@@ -362,6 +364,13 @@ fn command_history_is_bounded() {
 
 #[test]
 fn atomic_save_and_load_roundtrip() {
+    use crate::git_hosting::{ChatPullRequest, GitHubBranch, GitHubRepo};
+    let repo = GitHubRepo::from_remote("https://github.com/example/repo").unwrap();
+    let branch = GitHubBranch {
+        head: repo.clone(),
+        base: repo,
+        name: "feature".into(),
+    };
     let path = std::env::temp_dir().join(format!("shob-ws-{}.json", paths::uid("t")));
     let workspace = SavedWorkspace {
         version: CURRENT_VERSION,
@@ -391,6 +400,11 @@ fn atomic_save_and_load_roundtrip() {
                     command_history: vec!["cargo test".into()],
                     chat: SavedChat {
                         workspace_override: Some(PathBuf::from("/tmp/one-wt")),
+                        pull_request: Some(ChatPullRequest::Linked(branch.pr_key(42))),
+                        pull_request_scope: Some(crate::git_hosting::PullRequestScope {
+                            branch: branch.clone(),
+                            since: 42,
+                        }),
                         ..Default::default()
                     },
                     ..Default::default()

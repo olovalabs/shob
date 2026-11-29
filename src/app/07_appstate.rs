@@ -2,13 +2,19 @@ impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let inset = window_chrome::titlebar_inset(window);
         let content = self.render_app(window, cx);
-        if inset > px(0.0) {
+        let content = if inset > px(0.0) {
             div()
                 .size_full()
                 .pt(inset)
                 .bg(self.tokens(cx).titlebar_bg)
                 .child(content)
                 .into_any_element()
+        } else {
+            content
+        };
+        if let Some(dialogs) = Root::render_dialog_layer(window, cx) {
+            div().relative().size_full().child(content)
+                .child(gpui::deferred(dialogs).with_priority(1)).into_any_element()
         } else {
             content
         }

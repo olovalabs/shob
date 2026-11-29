@@ -131,6 +131,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         mounted_chat_panes: std::cell::RefCell::new(Vec::new()),
         project_change_counts: HashMap::new(),
         git_snapshots: HashMap::new(),
+        github_status: Default::default(),
         conversation_header_branch: None,
         conversation_header_menu_focus: cx.focus_handle(),
         git_requests: HashMap::new(),
@@ -1049,6 +1050,122 @@ fn agent_changes_indicator_opens_the_reusable_changes_pane() {
                 .any(|pane| pane.preview_owner == Some(1) && pane.diff_preview.is_some())
         );
     });
+}
+
+#[test]
+fn created_pr_belongs_to_the_originating_chat_even_on_a_shared_branch() {
+    use git_hosting::{ChatPullRequest, GitHubBranch, GitHubRepo, PullRequest, PullRequestLookup, PullRequestState};
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let worktree = tempfile::tempdir().unwrap();
+    let repo = GitHubRepo::from_remote("https://github.com/example/repo").unwrap();
+    let branch = GitHubBranch { head: repo.clone(), base: repo, name: "feature".into() };
+    let lookup = PullRequestLookup::Branch(branch.clone());
+    let key = branch.pr_key(42);
+    let started_at = git_hosting::unix_time();
+    let pr = PullRequest { number: 42, title: "Add feature".into(), state: PullRequestState::Open, created_at: started_at + 1 };
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.settings.agent_layout = true;
+        state.sidebar_visible = true;
+        state.create_project_session(0, true, window, cx);
+        let other = &state.projects[0].sessions[1];
+        assert_eq!(other.id, 2);
+        for id in [1, other.panes[0].id] {
+            let pane = state.pane_mut(id).unwrap();
+            pane.one_mode = true;
+            let chat = &mut pane.chat;
+            chat.active = true;
+            chat.info_open = Some(true);
+            chat.info_open_compact = true;
+            chat.workspace_override = Some(worktree.path().to_path_buf());
+            chat.prompt_title = Some("PR thread".into());
+            chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "PR thread".into())));
+        }
+        state.git_snapshots.insert(worktree.path().into(), git_workspace::GitWorkspaceSnapshot {
+            is_git_repo: true,
+            current_branch: Some(branch.name.clone()),
+            github: Some(branch.clone()),
+            ..Default::default()
+        });
+        state.pane_mut(1).unwrap().chat.pull_request = Some(ChatPullRequest::Creating { branch: branch.clone(), started_at });
+        assert!(state.github_status.watch_creation(branch.clone(), 1));
+        assert!(state.github_status.begin(&lookup, std::time::Duration::ZERO));
+        state.apply_pull_request_result(&lookup, Ok(Some(pr.clone())), cx);
+        assert_eq!(state.pane_ref(1).unwrap().chat.pull_request, Some(ChatPullRequest::Linked(key.clone())));
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("open-project-pr").is_none());
+    assert!(cx.debug_bounds("sidebar-pull-request-1").is_some());
+    assert!(cx.debug_bounds("sidebar-pull-request-2").is_none());
+
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.select_session(0, 0, window, cx);
+        state.pane_mut(1).unwrap().chat.workspace_override = None;
+        let exact = PullRequestLookup::Linked(key.clone());
+        assert!(state.github_status.begin(&exact, std::time::Duration::ZERO));
+        state.apply_pull_request_result(&exact, Ok(Some(PullRequest { state: PullRequestState::Merged, ..pr })), cx);
+        assert_eq!(state.github_status.get(&exact).unwrap().pr.as_ref().unwrap().state, PullRequestState::Merged);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("open-project-pr").is_some());
+    assert!(cx.debug_bounds("sidebar-pull-request-1").is_some());
+}
+
+
+#[test]
+fn branch_pr_is_discovered_only_for_a_single_chat_and_unlink_sticks() {
+    use git_hosting::{ChatPullRequest, GitHubBranch, GitHubRepo, PullRequest, PullRequestLookup, PullRequestScope, PullRequestState};
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let repo = GitHubRepo::from_remote("https://github.com/example/repo").unwrap();
+    let branch = GitHubBranch { head: repo.clone(), base: repo, name: "feature".into() };
+    let lookup = PullRequestLookup::Branch(branch.clone());
+    let scope = PullRequestScope { branch: branch.clone(), since: 100 };
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.create_project_session(0, true, window, cx);
+        let other = state.projects[0].sessions[1].panes[0].id;
+        let record = |state: &mut AppState, pane_id, scope| {
+            state.pane_mut(pane_id).unwrap().chat.pull_request_scope = scope;
+        };
+        let receive = |state: &mut AppState, number, created_at, status, cx: &mut Context<AppState>| {
+            assert!(state.github_status.begin(&lookup, std::time::Duration::ZERO));
+            state.apply_pull_request_result(&lookup, Ok(Some(PullRequest {
+                number, title: "Feature".into(), state: status, created_at,
+            })), cx);
+        };
+        let linked = |state: &AppState, id| state.pane_ref(id).unwrap().chat.pull_request.clone();
+        record(state, 1, Some(scope.clone()));
+        receive(state, 42, 99, PullRequestState::Open, cx);
+        assert!(linked(state, 1).is_none(), "don't adopt a PR older than this chat's branch assignment");
+
+        record(state, other, Some(scope));
+        receive(state, 43, 110, PullRequestState::Open, cx);
+        assert!(linked(state, 1).is_none());
+        assert!(linked(state, other).is_none(), "don't guess when two chats worked on the branch");
+
+        record(state, other, None);
+        receive(state, 43, 110, PullRequestState::Draft, cx);
+        assert_eq!(linked(state, 1), Some(ChatPullRequest::Linked(branch.pr_key(43))));
+        assert!(linked(state, other).is_none());
+        state.clear_chat_pull_request(1, cx);
+        receive(state, 43, 110, PullRequestState::Merged, cx);
+        assert_eq!(linked(state, 1), Some(ChatPullRequest::Dismissed(branch.pr_key(43))));
+        receive(state, 44, 120, PullRequestState::Open, cx);
+        assert_eq!(linked(state, 1), Some(ChatPullRequest::Linked(branch.pr_key(44))));
+    });
+}
+
+#[test]
+fn manual_pr_link_dialog_opens_and_cancels_without_changing_chat() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, window, cx| state.open_link_pull_request_dialog(1, window, cx));
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("link-pr-form").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("link-pr-form").is_none());
+    assert!(state.read_with(&cx, |state, _| state.pane_ref(1).unwrap().chat.pull_request.is_none()));
 }
 
 #[test]
