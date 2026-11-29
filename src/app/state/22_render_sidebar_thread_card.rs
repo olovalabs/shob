@@ -248,7 +248,7 @@ impl AppState {
         let (status, status_color) = self.sidebar_thread_status(session, now_ms, tokens);
         let git = self.sidebar_session_git(project, session);
         let branch = git.and_then(|snapshot| snapshot.current_branch.as_deref());
-        let pr_badge = self.sidebar_pr_badge(session, git, tokens);
+        let pr_badge = self.sidebar_pr_badge(session, tokens);
         let draft = self.sidebar_has_unsent_draft(session, cx);
         let row_id = format!("session-row-{}", session.id);
         let element = div()
@@ -377,7 +377,7 @@ impl AppState {
         let branch = (bot.is_none() && folder && self.settings.sidebar.multiline_folder_rows)
             .then(|| git.and_then(|snapshot| snapshot.current_branch.as_deref()))
             .flatten();
-        let pr_badge = bot.is_none().then(|| self.sidebar_pr_badge(session, git, tokens)).flatten();
+        let pr_badge = bot.is_none().then(|| self.sidebar_pr_badge(session, tokens)).flatten();
         let element = div()
             .id(ElementId::Name(row_id.clone().into()))
             .debug_selector(move || row_id.clone())
@@ -436,19 +436,22 @@ impl AppState {
     fn sidebar_pr_badge(
         &self,
         session: &Session,
-        git: Option<&git_workspace::GitWorkspaceSnapshot>,
         tokens: ThemeTokens,
     ) -> Option<impl IntoElement> {
-        let pr = self.github_status.get(git?.github.as_ref()?)?.pr.as_ref()?;
-        let url = pr.url.clone();
-        Some(div().id(("sidebar-pull-request", session.id)).role(gpui::Role::Link)
-            .debug_selector(|| "sidebar-pull-request".into())
+        let key = session.panes.iter().filter(|pane| pane.preview_owner.is_none())
+            .find_map(|pane| pane.chat.pull_request.as_ref()?.linked())?;
+        let pr = self.github_status.get(&git_hosting::PullRequestLookup::Linked(key.clone()))
+            .and_then(|entry| entry.pr.as_ref());
+        let key = key.clone();
+        let id = session.id;
+        Some(div().id(("sidebar-pull-request", id)).role(gpui::Role::Link)
+            .debug_selector(move || format!("sidebar-pull-request-{id}"))
             .flex_shrink_0().px(px(4.0)).rounded(px(4.0)).text_xs().cursor_pointer()
-            .text_color(pr_badge_color(pr.state, tokens))
+            .text_color(pr.map_or(tokens.sidebar_muted, |pr| pr_badge_color(pr.state, tokens)))
             .hover(|badge| badge.bg(tokens.sidebar_item_hover))
-            .child(format!("#{} {}", pr.number, pr.state.label()))
+            .child(pr.map_or_else(|| format!("#{}", key.number), |pr| format!("#{} {}", key.number, pr.state.label())))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(url.as_str()); }))
+            .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(key.url().as_str()); }))
     }
 
     fn sidebar_thread_status_menu(
@@ -726,6 +729,27 @@ impl AppState {
                 popover = popover.child(self.sidebar_thread_menu_row(
                     "custom-bot-edit", "Edit bot", "icons/bot.svg", tokens,
                     move |this, window, cx| this.open_bot_form(Some(&id), window, cx), cx,
+                ));
+            }
+        }
+        if !bulk && !is_bot {
+            let chats = || session.panes.iter().filter(|pane| pane.preview_owner.is_none() && (pane.one_mode || pane.legacy_chat || pane.chat.active));
+            if let Some(pane) = chats().find(|pane| pane.chat.pull_request.as_ref().is_some_and(git_hosting::ChatPullRequest::is_assigned))
+                .or_else(|| chats().next())
+            {
+                let pane_id = pane.id;
+                let label = match pane.chat.pull_request.as_ref() {
+                    Some(git_hosting::ChatPullRequest::Linked(_)) => "Unlink pull request",
+                    Some(git_hosting::ChatPullRequest::Creating { .. }) => "Cancel pull request tracking",
+                    _ => "Link pull request…",
+                };
+                let assigned = pane.chat.pull_request.as_ref().is_some_and(git_hosting::ChatPullRequest::is_assigned);
+                popover = popover.child(self.sidebar_thread_menu_row(
+                    "sidebar-thread-pr", label, "icons/git-branch.svg", tokens,
+                    move |this, window, cx| {
+                        if assigned { this.clear_chat_pull_request(pane_id, cx); }
+                        else { this.open_link_pull_request_dialog(pane_id, window, cx); }
+                    }, cx,
                 ));
             }
         }

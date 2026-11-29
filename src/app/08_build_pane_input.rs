@@ -756,16 +756,14 @@ fn run_gui() -> Result<()> {
                                     let mut panes = session.panes.iter().filter(|p| p.chat.active && p.preview_owner.is_none());
                                     panes.clone().find(|p| Some(p.id) == state.focused_pane_id)
                                         .or_else(|| panes.next())
-                                        .map(|pane| state.agent_working_directory(pane))
+                                        .map(|pane| (pane.id, state.agent_working_directory(pane)))
                                 });
-                                if let Some(dir) = &agent_dir {
+                                if let Some((pane, dir)) = &agent_dir {
                                     state.schedule_git_refresh(dir.clone(), cx);
-                                    state.schedule_pull_request_refresh(dir, false, cx);
+                                    state.schedule_chat_pull_request_refresh(*pane, cx);
                                 }
-                                if state.sidebar_visible || state.compact_sidebar_open {
-                                    state.refresh_sidebar_pull_requests(cx);
-                                }
-                                Some((header_dir, agent_dir))
+                                state.refresh_sidebar_pull_requests(cx);
+                                Some((header_dir, agent_dir.map(|(_, dir)| dir)))
                             }) else { break; };
                             if let Some((header_dir, agent_dir)) = directories
                                 && (header_dir.is_some() || agent_dir.is_some())

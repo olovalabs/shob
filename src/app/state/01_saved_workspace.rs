@@ -137,6 +137,8 @@ impl AppState {
                                             .then(|| pane.chat.conversation_key.clone()),
                                         created_at: pane.chat.created_at,
                                         workspace_override: pane.chat.workspace_override.clone(),
+                                        pull_request: pane.chat.pull_request.clone(),
+                                        pull_request_scope: pane.chat.pull_request_scope.clone(),
                                         models: pane.chat.legacy_models.clone(),
                                     },
                                 }
@@ -588,6 +590,11 @@ impl AppState {
                     pane.chat.first_response_provider =
                         saved_pane.chat.first_response_provider.clone();
                     pane.chat.shob_session_id = saved_pane.chat.shob_session_id.clone();
+                    pane.chat.pull_request = saved_pane.chat.pull_request.clone();
+                    pane.chat.pull_request_scope = saved_pane.chat.pull_request_scope.clone();
+                    if let Some(scope) = &pane.chat.pull_request_scope {
+                        self.github_status.watch_discovery(scope.branch.clone());
+                    }
                     pane.chat.workspace_override = saved_pane
                         .chat
                         .workspace_override
@@ -634,6 +641,12 @@ impl AppState {
                         let key = &pane.chat.conversation_key;
                         pane.chat.conversation = Some(conversations::Log::open(&pane.uid, key));
                         if let Some(restored) = transcripts.get(&transcript_key(&pane.uid, key)) {
+                            if pane.chat.pull_request.is_none()
+                                && pane.preview_owner.is_none()
+                                && let Some(pr) = &restored.created_pull_request
+                            {
+                                pane.chat.pull_request = Some(git_hosting::ChatPullRequest::Linked(pr.clone()));
+                            }
                             pane.chat.messages = restored.messages.clone();
                             pane.chat.checklist.list = restored.checklist.clone();
                             pane.chat.context_counts.set(restored.counts);
@@ -641,6 +654,15 @@ impl AppState {
                             if let Some(total) = restored.usage.total.clone() {
                                 pane.chat.set_usage(total);
                             }
+                        }
+                    }
+                    if let Some(pr) = &pane.chat.pull_request {
+                        if let Some(key) = pr.linked() {
+                            self.github_status.watch_link(key.clone(), None);
+                        } else if let Some(branch) = pr.creation_lookup()
+                            && !self.github_status.watch_creation(branch.clone(), pane.id)
+                        {
+                            pane.chat.pull_request = None;
                         }
                     }
                     if let Some(pending) = &pane.chat.pending_plan

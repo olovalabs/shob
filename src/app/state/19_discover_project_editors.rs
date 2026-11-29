@@ -556,8 +556,9 @@ impl AppState {
                                 }),
                             ),
                     )
-                    .when_some(git.filter(|git| git.github.is_some()), |panel, git| {
-                        panel.child(self.render_project_pull_request(pane_id, git, active_dir, tokens, cx))
+                    .when(pane.chat.pull_request.as_ref().is_some_and(git_hosting::ChatPullRequest::is_assigned)
+                        || git.is_some_and(|git| git.is_git_repo), |panel| {
+                        panel.child(self.render_project_pull_request(pane, git, tokens, cx))
                     }),
             )
             .children(self.render_active_agents(pane, tokens, window, cx))
@@ -565,52 +566,88 @@ impl AppState {
 
     fn render_project_pull_request(
         &self,
-        pane_id: usize,
-        git: &git_workspace::GitWorkspaceSnapshot,
-        directory: &Path,
+        pane: &TerminalPane,
+        git: Option<&git_workspace::GitWorkspaceSnapshot>,
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let branch = git.github.as_ref().unwrap();
-        let cached = self.github_status.get(branch);
-        let pending = self.github_status.is_pending(branch);
+        use git_hosting::{ChatPullRequest, PullRequestLookup, PullRequestState};
+        let pane_id = pane.id;
+        let branch = git.and_then(|snapshot| snapshot.github.as_ref());
+        let lookup = match &pane.chat.pull_request {
+            Some(ChatPullRequest::Linked(key)) => Some(PullRequestLookup::Linked(key.clone())),
+            Some(ChatPullRequest::Creating { branch, .. }) => Some(PullRequestLookup::Branch(branch.clone())),
+            None | Some(ChatPullRequest::Unlinked | ChatPullRequest::Dismissed(_)) => branch.cloned().map(PullRequestLookup::Branch),
+        };
+        let cached = lookup.as_ref().and_then(|lookup| self.github_status.get(lookup));
         let pr = cached.and_then(|entry| entry.pr.as_ref());
         let error = cached.and_then(|entry| entry.error.as_ref());
-        let directory = directory.to_owned();
         let mut panel = div().mt(px(5.0)).pt(px(5.0)).px(px(6.0))
             .border_t_1().border_color(tokens.border_subtle).flex().flex_col().gap(px(5.0))
             .text_size(px(12.0))
             .child(div().flex().items_center().justify_between()
                 .child(div().text_color(tokens.text_secondary).child("Pull request"))
-                .child(div().id(("refresh-project-pr", pane_id)).role(gpui::Role::Button)
-                    .aria_label("Refresh pull request").cursor_pointer()
-                    .text_color(tokens.text_muted).child(if pending { "Checking…" } else { "Refresh" })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                .when_some(pane.chat.pull_request.as_ref().filter(|state| state.is_assigned()), |row, state| {
+                    row.child(div().id(("clear-chat-pr", pane_id)).role(gpui::Role::Button)
+                        .cursor_pointer().text_color(tokens.text_muted)
+                        .child(if state.linked().is_some() { "Unlink" } else { "Cancel" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.clear_chat_pull_request(pane_id, cx);
+                        })))
+                }));
+        match &pane.chat.pull_request {
+            Some(ChatPullRequest::Linked(key)) => {
+                let url = key.url();
+                panel = panel.child(div().id(("open-project-pr", pane_id)).cursor_pointer()
+                    .debug_selector(|| "open-project-pr".into()).role(gpui::Role::Link)
+                    .text_color(pr.map_or(tokens.text_secondary, |pr| pr_badge_color(pr.state, tokens)))
+                    .child(pr.map_or_else(|| format!("#{}", key.number), |pr| format!("#{} · {}", key.number, pr.state.label())))
+                    .when_some(pr, |row, pr| row.child(div().truncate().text_color(tokens.text_primary).child(pr.title.clone())))
+                    .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(url.as_str()); }));
+            }
+            Some(ChatPullRequest::Creating { .. }) => {
+                panel = panel.child(div().text_color(tokens.text_muted).child("Waiting for the pull request on GitHub…"));
+            }
+            None | Some(ChatPullRequest::Unlinked | ChatPullRequest::Dismissed(_)) => {
+                if let Some(branch) = branch {
+                    if let Some(pr) = pr {
+                        let number = pr.number;
+                        let branch = branch.clone();
+                        panel = panel.child(div().id(("link-branch-pr", pane_id)).role(gpui::Role::Button)
+                            .cursor_pointer().text_color(tokens.text_secondary).child("Link branch PR to this chat")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.link_branch_pull_request(pane_id, &branch, number, cx);
+                            })));
+                    } else if lookup.as_ref().is_some_and(|lookup| !self.github_status.checked(lookup)) {
+                        panel = panel.child(div().text_color(tokens.text_muted).child("Checking GitHub…"));
+                    }
+                    let base = git.and_then(|git| git.github_base_branch.as_deref());
+                    if !pr.is_some_and(|pr| matches!(pr.state, PullRequestState::Open | PullRequestState::Draft))
+                        && (branch.head != branch.base || base != Some(branch.name.as_str()))
+                    {
+                        let url = branch.compare_url(base);
+                        let branch = branch.clone();
+                        panel = panel.child(div().id(("create-project-pr", pane_id)).cursor_pointer()
+                            .role(gpui::Role::Link).text_color(tokens.text_secondary)
+                            .child("Create pull request on GitHub ↗")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.start_chat_pull_request(pane_id, branch.clone(), url.clone(), window, cx);
+                            })));
+                    }
+                }
+                panel = panel.child(div().id(("link-chat-pr", pane_id)).role(gpui::Role::Button)
+                    .cursor_pointer().text_color(tokens.text_secondary).child("Link pull request…")
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.schedule_pull_request_refresh(&directory, true, cx);
-                    }))));
-        if let Some(pr) = pr {
-            let url = pr.url.clone();
-            panel = panel.child(div().id(("open-project-pr", pane_id)).cursor_pointer()
-                .debug_selector(|| "open-project-pr".into())
-                .role(gpui::Role::Link).text_color(pr_badge_color(pr.state, tokens))
-                .child(format!("#{} · {}", pr.number, pr.state.label()))
-                .child(div().truncate().text_color(tokens.text_primary).child(pr.title.clone()))
-                .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(url.as_str()); }));
+                        this.open_link_pull_request_dialog(pane_id, window, cx);
+                    })));
+            }
         }
         if let Some(error) = error {
             panel = panel.child(div().text_xs().text_color(tokens.text_muted).child(error.clone()));
-        } else if pr.is_none() && cached.is_some() {
-            panel = panel.child(div().text_color(tokens.text_muted).child("No pull request for this branch"));
-        }
-        if !pr.is_some_and(|pr| matches!(pr.state, git_hosting::PullRequestState::Open | git_hosting::PullRequestState::Draft))
-            && (branch.head != branch.base || git.github_base_branch.as_deref() != Some(branch.name.as_str()))
-        {
-            let url = branch.compare_url(git.github_base_branch.as_deref());
-            panel = panel.child(div().id(("create-project-pr", pane_id)).cursor_pointer()
-                .role(gpui::Role::Link).text_color(tokens.text_secondary)
-                .child("Create pull request on GitHub ↗")
-                .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(url.as_str()); }));
         }
         panel
     }

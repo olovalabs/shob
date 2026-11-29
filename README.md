@@ -88,7 +88,9 @@ The Files surface restores open files, unsaved drafts, expanded folders, and the
 
 The chat's right-side menu shows the branch, current commit, and working-tree changes for that chat's directory. Chats sharing a worktree share its changes. Open **Commit** to review and stage files, commit, fetch or push to `origin`, or pull from the tracked branch (fast-forward only).
 
-To see GitHub pull request status in the chat menu and its sidebar row, install [GitHub CLI](https://cli.github.com/) and run `gh auth login`. Shob checks the active chat's branch and refreshes previously checked branches in the sidebar. It looks up the pushed branch on `origin`, using `upstream` as the base repository when configured for a fork. **Create pull request** opens GitHub to finish creating it; push your branch first.
+To see GitHub pull request status in Shob, install [GitHub CLI](https://cli.github.com/) and run `gh auth login`. Shob automatically links a new PR to its chat when you create it from the chat menu or when the chat's shell tool successfully runs `gh pr create`. It also discovers PRs created elsewhere when only one chat is associated with the PR's branch or worktree. Shob looks up the pushed branch on `origin`, using `upstream` as the base repository for a configured fork.
+
+If several chats share a branch, use **Link pull request** in the chat menu or the sidebar row's context menu to choose the owner by URL or PR number. **Unlink** removes the association without closing the PR. Linked PRs survive restarts and update automatically, even after you switch branches.
 
 **Clear saved sessions & history** leaves live shells open but pauses workspace and scrollback saves until you restart Shob. Settings are kept.
 

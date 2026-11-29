@@ -73,6 +73,70 @@ fn entries_roundtrip_as_json() {
 }
 
 #[test]
+fn restores_only_prs_created_by_the_conversations_successful_shell_tool() {
+    let fixture = tempfile::tempdir().unwrap();
+    let url = "https://github.com/example/repo/pull/42";
+    for (name, command, failed, end_id, output, recognized) in [
+        (
+            "create",
+            "cd /repo && git push && gh pr create --title 'Update; docs' --body 'Changes'",
+            false,
+            "call",
+            url,
+            true,
+        ),
+        ("view", "gh pr view --json url", false, "call", url, false),
+        ("failed", "gh pr create", true, "call", url, false),
+        ("other-call", "gh pr create", false, "different", url, false),
+        (
+            "quoted",
+            "git commit -m 'docs; gh pr create --title Example'",
+            false,
+            "call",
+            url,
+            false,
+        ),
+        (
+            "fallback",
+            "gh pr create || gh pr view --json url",
+            false,
+            "call",
+            url,
+            false,
+        ),
+        (
+            "error-line",
+            "gh pr create",
+            false,
+            "call",
+            "already exists: https://github.com/example/repo/pull/42",
+            false,
+        ),
+    ] {
+        let mut log = Log::at_path(fixture.path().join(format!("{name}.jsonl")), MAX_FILE_BYTES);
+        log.append_user("Open a PR");
+        log.append_event(&AgentEvent::ToolStart {
+            id: Some("call".into()),
+            name: "bash".into(),
+            input: serde_json::json!({"command": command}).to_string(),
+        });
+        log.append_event(&AgentEvent::ToolEnd {
+            id: Some(end_id.into()),
+            name: "bash".into(),
+            output: output.into(),
+            failed,
+        });
+        log.flush();
+        let key = restore(log.path()).created_pull_request;
+        assert_eq!(
+            key.as_ref().map(|key| key.number),
+            recognized.then_some(42),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn transcript_replays_user_and_agent_messages() {
     let mut log = temp_log("replay", MAX_FILE_BYTES);
     log.append_user("fix the bug");

@@ -50,6 +50,16 @@ pub struct GitWorkspaceSnapshot {
 }
 
 impl GitWorkspaceSnapshot {
+    pub(crate) fn pull_request_topic(&self) -> Option<&GitHubBranch> {
+        let branch = self.github.as_ref()?;
+        let is_base = branch.head == branch.base
+            && self.github_base_branch.as_deref().map_or_else(
+                || matches!(branch.name.as_str(), "main" | "master"),
+                |base| base == branch.name,
+            );
+        (!is_base).then_some(branch)
+    }
+
     pub fn secondary_worktrees(&self) -> Vec<&WorktreeInfo> {
         self.worktrees
             .iter()

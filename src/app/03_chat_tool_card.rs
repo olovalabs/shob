@@ -188,16 +188,10 @@ fn chat_thinking_row(
     row
 }
 
-fn update_chat_tool(
-    messages: &mut Vec<Arc<ChatMessage>>,
-    id: Option<String>,
-    name: String,
-    output: String,
-    state: ToolState,
-) {
+fn running_chat_tool_index(messages: &[Arc<ChatMessage>], id: Option<&str>, name: &str) -> Option<usize> {
     // An absent ID cannot distinguish concurrent calls with the same name.
     // Associate those events with the oldest matching running call.
-    let existing = messages
+    messages
         .iter()
         .rev()
         .take_while(|message| message.role != ChatRole::User)
@@ -207,14 +201,33 @@ fn update_chat_tool(
                 .tool
                 .as_ref()
                 .filter(|tool| tool.state == ToolState::Running)
-                .filter(|tool| match id.as_ref() {
-                    Some(id) => tool.id.as_ref() == Some(id),
+                .filter(|tool| match id {
+                    Some(id) => tool.id.as_deref() == Some(id),
                     None => tool.id.is_none() && tool.name == name,
                 })
                 .map(|_| offset)
         })
         .last()
-        .map(|offset| messages.len() - 1 - offset);
+        .map(|offset| messages.len() - 1 - offset)
+}
+
+fn created_chat_pull_request(messages: &[Arc<ChatMessage>], event: &agent_bridge::AgentEvent) -> Option<git_hosting::PullRequestKey> {
+    let agent_bridge::AgentEvent::ToolEnd { id, name, output, failed: false } = event else { return None; };
+    let tail = &output[output.ceil_char_boundary(output.len().saturating_sub(8 * 1024))..];
+    if !tail.contains("https://github.com/") { return None; }
+    let index = running_chat_tool_index(messages, id.as_deref(), name)?;
+    let command = messages[index].tool.as_ref()?.display.shell_command.as_deref()?;
+    git_hosting::created_pull_request(command, tail)
+}
+
+fn update_chat_tool(
+    messages: &mut Vec<Arc<ChatMessage>>,
+    id: Option<String>,
+    name: String,
+    output: String,
+    state: ToolState,
+) {
+    let existing = running_chat_tool_index(messages, id.as_deref(), &name);
     let workers = if state == ToolState::Completed {
         subagent_chat::legacy(&name, &output)
     } else {

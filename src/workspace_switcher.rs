@@ -1,4 +1,6 @@
 use super::*;
+use git_hosting::{ChatPullRequest, GitHubBranch, PullRequestLookup, PullRequestScope};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum BranchPickerItem {
@@ -91,6 +93,31 @@ impl AppState {
     }
 
     pub(crate) fn schedule_git_refresh(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.schedule_git_refresh_with_scope(dir, None, cx);
+    }
+
+    pub(crate) fn schedule_git_refresh_after_turn(
+        &mut self,
+        pane_id: usize,
+        since: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_ref(pane_id) else {
+            return;
+        };
+        let dir = self.agent_working_directory(pane);
+        let scope = since
+            .filter(|_| pane.preview_owner.is_none())
+            .map(|since| (pane_id, pane.generation.clone(), (since / 1_000) as i64));
+        self.schedule_git_refresh_with_scope(dir, scope, cx);
+    }
+
+    fn schedule_git_refresh_with_scope(
+        &mut self,
+        dir: PathBuf,
+        scope: Option<(usize, String, i64)>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(request) = self.begin_git_request(&dir, false) else {
             return;
         };
@@ -102,6 +129,19 @@ impl AppState {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.finish_git_request(&dir, request) {
+                    if let Some((pane_id, generation, since)) = scope
+                        && this.pane_ref(pane_id).is_some_and(|pane| {
+                            pane.generation == generation
+                                && this.agent_working_directory_ref(pane) == dir
+                        })
+                    {
+                        this.record_pr_scope(
+                            pane_id,
+                            snapshot.pull_request_topic().cloned(),
+                            since,
+                            cx,
+                        );
+                    }
                     this.apply_git_snapshot(dir, snapshot, cx);
                 }
             });
@@ -109,50 +149,393 @@ impl AppState {
         .detach();
     }
 
-    pub(crate) fn schedule_pull_request_refresh(
+    fn github_branch_for_pane(&self, pane_id: usize) -> Option<&GitHubBranch> {
+        let pane = self.pane_ref(pane_id)?;
+        self.git_snapshots
+            .get(self.agent_working_directory_ref(pane))?
+            .github
+            .as_ref()
+    }
+
+    pub(crate) fn schedule_chat_pull_request_refresh(
         &mut self,
-        dir: &Path,
-        force: bool,
+        pane_id: usize,
         cx: &mut Context<Self>,
     ) {
-        let Some(branch) = self
-            .git_snapshots
-            .get(dir)
-            .and_then(|snapshot| snapshot.github.clone())
-        else {
+        let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        self.refresh_github_branch(branch, force, cx);
+        let (lookup, seconds) = match &pane.chat.pull_request {
+            Some(ChatPullRequest::Linked(key)) => (PullRequestLookup::Linked(key.clone()), 16),
+            Some(ChatPullRequest::Creating { branch, .. }) => {
+                (PullRequestLookup::Branch(branch.clone()), 8)
+            }
+            None | Some(ChatPullRequest::Unlinked | ChatPullRequest::Dismissed(_)) => {
+                let Some(branch) = self.github_branch_for_pane(pane_id) else {
+                    return;
+                };
+                (PullRequestLookup::Branch(branch.clone()), 12)
+            }
+        };
+        self.refresh_pull_request(lookup, Duration::from_secs(seconds), cx);
     }
 
     pub(crate) fn refresh_sidebar_pull_requests(&mut self, cx: &mut Context<Self>) {
-        if let Some(branch) = self.github_status.next_sidebar_refresh() {
-            self.refresh_github_branch(branch, false, cx);
+        if let Some(lookup) = self.github_status.watching() {
+            self.refresh_pull_request(lookup, Duration::ZERO, cx);
         }
     }
 
-    fn refresh_github_branch(
+    fn refresh_pull_request(
         &mut self,
-        branch: git_hosting::GitHubBranch,
-        force: bool,
+        lookup: PullRequestLookup,
+        interval: Duration,
         cx: &mut Context<Self>,
     ) {
-        if !self.github_status.begin(&branch, force) {
+        if !self.github_status.begin(&lookup, interval) {
             return;
         }
-        cx.notify();
         cx.spawn(async move |this, cx| {
-            let query = branch.clone();
+            let query = lookup.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { query.pull_request().await })
+                .spawn(async move { query.read().await })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.github_status.finish(branch, result);
-                cx.notify();
+                this.apply_pull_request_result(&lookup, result, cx)
             });
         })
         .detach();
+    }
+
+    pub(crate) fn apply_pull_request_result(
+        &mut self,
+        lookup: &PullRequestLookup,
+        result: Result<Option<git_hosting::PullRequest>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let success = result.is_ok();
+        let changed = self.github_status.finish(lookup, result);
+        if changed {
+            cx.notify();
+        }
+        let PullRequestLookup::Branch(branch) = lookup else {
+            return;
+        };
+        let Some(entry) = self.github_status.get(lookup) else {
+            return;
+        };
+        let Some(pane_id) = entry.creating_pane else {
+            if changed && success {
+                self.discover_branch_pull_request(branch, cx);
+            }
+            return;
+        };
+        let Some(creation @ ChatPullRequest::Creating { started_at, .. }) = self
+            .pane_ref(pane_id)
+            .and_then(|pane| pane.chat.pull_request.as_ref())
+            .filter(|pr| pr.creation_lookup() == Some(branch))
+        else {
+            self.github_status.end_creation(lookup, pane_id);
+            return;
+        };
+        if success
+            && let Some((key, pr)) = entry.pr.as_ref().and_then(|pr| {
+                creation
+                    .created_key(branch, pr)
+                    .map(|key| (key, pr.clone()))
+            })
+        {
+            self.github_status.end_creation(lookup, pane_id);
+            self.link_chat_pull_request(pane_id, key, Some(pr), cx);
+        } else if git_hosting::unix_time()
+            > started_at.saturating_add(git_hosting::CREATION_WINDOW_SECS)
+        {
+            self.clear_chat_pull_request(pane_id, cx);
+        }
+    }
+
+    pub(crate) fn record_working_pr_branch(
+        &mut self,
+        pane_id: usize,
+        since: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self
+            .pane_ref(pane_id)
+            .filter(|pane| pane.preview_owner.is_none())
+        else {
+            return;
+        };
+        let branch = self
+            .git_snapshots
+            .get(self.agent_working_directory_ref(pane))
+            .and_then(git_workspace::GitWorkspaceSnapshot::pull_request_topic)
+            .cloned();
+        if branch.is_some() {
+            self.record_pr_scope(pane_id, branch, (since / 1_000) as i64, cx);
+        }
+    }
+
+    fn record_pr_scope(
+        &mut self,
+        pane_id: usize,
+        branch: Option<GitHubBranch>,
+        since: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_mut(pane_id) else {
+            return;
+        };
+        if pane
+            .chat
+            .pull_request_scope
+            .as_ref()
+            .map(|scope| &scope.branch)
+            == branch.as_ref()
+        {
+            return;
+        }
+        pane.chat.pull_request_scope = branch
+            .clone()
+            .map(|branch| PullRequestScope { branch, since });
+        self.schedule_workspace_save(cx);
+        if let Some(branch) = branch {
+            self.github_status.watch_discovery(branch.clone());
+            self.discover_branch_pull_request(&branch, cx);
+        }
+    }
+
+    fn discover_branch_pull_request(&mut self, branch: &GitHubBranch, cx: &mut Context<Self>) {
+        let lookup = PullRequestLookup::Branch(branch.clone());
+        let Some(pr) = self
+            .github_status
+            .get(&lookup)
+            .filter(|entry| entry.creating_pane.is_none() && entry.error.is_none())
+            .and_then(|entry| entry.pr.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        let key = branch.pr_key(pr.number);
+        let mut owner = None;
+        for pane in self
+            .projects
+            .iter()
+            .flat_map(|project| &project.sessions)
+            .flat_map(|session| &session.panes)
+        {
+            if matches!(pane.chat.pull_request.as_ref(), Some(ChatPullRequest::Linked(previous) | ChatPullRequest::Dismissed(previous)) if previous == &key)
+            {
+                return;
+            }
+            if pane.preview_owner.is_none()
+                && pane.chat.pull_request_scope.as_ref().is_some_and(|scope| {
+                    &scope.branch == branch && scope.since > 0 && scope.since <= pr.created_at
+                })
+                && owner.replace(pane.id).is_some()
+            {
+                return;
+            }
+        }
+        if let Some(pane_id) = owner
+            && self.pane_ref(pane_id).is_some_and(|pane| {
+                matches!(
+                    pane.chat.pull_request,
+                    None | Some(ChatPullRequest::Dismissed(_))
+                )
+            })
+        {
+            self.link_chat_pull_request(pane_id, key, Some(pr), cx);
+        }
+    }
+
+    fn chat_can_link_pull_request(&self, pane_id: usize) -> bool {
+        self.pane_ref(pane_id).is_some_and(|pane| {
+            pane.chat
+                .pull_request
+                .as_ref()
+                .is_none_or(|pr| !pr.is_assigned())
+        })
+    }
+
+    pub(crate) fn start_chat_pull_request(
+        &mut self,
+        pane_id: usize,
+        branch: GitHubBranch,
+        url: url::Url,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.chat_can_link_pull_request(pane_id)
+            || self.github_branch_for_pane(pane_id) != Some(&branch)
+        {
+            return;
+        }
+        if !self.github_status.watch_creation(branch.clone(), pane_id) {
+            window.push_notification(Notification::new()
+                .message("Another chat is already waiting for a pull request from this branch, or too many lookups are pending.")
+                .with_type(NotificationType::Warning), cx);
+            return;
+        }
+        self.pane_mut(pane_id).unwrap().chat.pull_request = Some(ChatPullRequest::Creating {
+            branch,
+            started_at: git_hosting::unix_time(),
+        });
+        self.schedule_workspace_save(cx);
+        cx.notify();
+        cx.open_url(url.as_str());
+        self.schedule_chat_pull_request_refresh(pane_id, cx);
+    }
+
+    pub(crate) fn link_branch_pull_request(
+        &mut self,
+        pane_id: usize,
+        branch: &GitHubBranch,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.chat_can_link_pull_request(pane_id)
+            || self.github_branch_for_pane(pane_id) != Some(branch)
+        {
+            return;
+        }
+        let lookup = PullRequestLookup::Branch(branch.clone());
+        if let Some(pr) = self
+            .github_status
+            .get(&lookup)
+            .and_then(|entry| entry.pr.as_ref())
+            .filter(|pr| pr.number == number)
+            .cloned()
+        {
+            self.link_chat_pull_request(pane_id, branch.pr_key(number), Some(pr), cx);
+        }
+    }
+
+    pub(crate) fn open_link_pull_request_dialog(
+        &mut self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.chat_can_link_pull_request(pane_id) {
+            return;
+        }
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Pull request URL or #42")
+                .max_bytes(1024)
+        });
+        let form = input.clone();
+        let owner = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let input = form.clone();
+            let owner = owner.clone();
+            let close = owner.clone();
+            let submit = move |window: &mut Window, cx: &mut App| {
+                    let value = input.read(cx).value();
+                    owner.update(cx, |this, cx| {
+                        if !this.chat_can_link_pull_request(pane_id) { return true; }
+                        let Some(key) = git_hosting::PullRequestKey::from_reference(&value, this.github_branch_for_pane(pane_id)) else {
+                            window.push_notification(Notification::new()
+                                .message("Enter a GitHub pull request URL or its number in this repository.")
+                                .with_type(NotificationType::Warning), cx);
+                            return false;
+                        };
+                        this.link_chat_pull_request(pane_id, key, None, cx);
+                        this.schedule_chat_pull_request_refresh(pane_id, cx);
+                        true
+                    }).unwrap_or(true)
+            };
+            let submit_key = submit.clone();
+            let cancel_key = close.clone();
+            dialog.title("Link pull request").confirm()
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Link"))
+                .child(div().id("link-pr-form").debug_selector(|| "link-pr-form".into())
+                    .child(Input::new(&form))
+                    .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                        match event.keystroke.key.as_str() {
+                            "escape" => {},
+                            "enter" if submit_key(window, cx) => {},
+                            "enter" => { cx.stop_propagation(); return; }
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                        window.close_dialog(cx);
+                        let _ = cancel_key.update(cx, |_, cx| cx.notify());
+                    }))
+                .on_close(move |_, _, cx| { let _ = close.update(cx, |_, cx| cx.notify()); })
+                .on_ok(move |_, window, cx| submit(window, cx))
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn link_chat_pull_request(
+        &mut self,
+        pane_id: usize,
+        key: git_hosting::PullRequestKey,
+        pr: Option<git_hosting::PullRequest>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_mut(pane_id) else {
+            return;
+        };
+        pane.chat.pull_request = Some(ChatPullRequest::Linked(key.clone()));
+        self.github_status.watch_link(key, pr);
+        self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn clear_chat_pull_request(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        let Some(pr) = self
+            .pane_mut(pane_id)
+            .and_then(|pane| pane.chat.pull_request.as_mut())
+        else {
+            return;
+        };
+        if !pr.is_assigned() {
+            return;
+        }
+        match std::mem::replace(pr, ChatPullRequest::Unlinked) {
+            ChatPullRequest::Unlinked | ChatPullRequest::Dismissed(_) => return,
+            ChatPullRequest::Creating { branch, .. } => self
+                .github_status
+                .end_creation(&PullRequestLookup::Branch(branch), pane_id),
+            ChatPullRequest::Linked(key) => {
+                *pr = ChatPullRequest::Dismissed(key.clone());
+                let lookup = PullRequestLookup::Linked(key.clone());
+                let cutoff = self
+                    .github_status
+                    .get(&lookup)
+                    .and_then(|entry| entry.pr.as_ref())
+                    .filter(|pr| pr.created_at > 0)
+                    .map_or_else(git_hosting::unix_time, |pr| pr.created_at.saturating_add(1));
+                if let Some(scope) = self
+                    .pane_mut(pane_id)
+                    .and_then(|pane| pane.chat.pull_request_scope.as_mut())
+                {
+                    scope.since = scope.since.max(cutoff);
+                }
+                let shared = self
+                    .projects
+                    .iter()
+                    .flat_map(|project| &project.sessions)
+                    .flat_map(|session| &session.panes)
+                    .any(|pane| {
+                        pane.chat
+                            .pull_request
+                            .as_ref()
+                            .and_then(ChatPullRequest::linked)
+                            == Some(&key)
+                    });
+                if !shared {
+                    self.github_status.forget_link(key);
+                }
+            }
+        }
+        self.schedule_workspace_save(cx);
+        cx.notify();
     }
 
     pub(crate) fn apply_git_snapshot(
@@ -176,7 +559,36 @@ impl AppState {
             })
             .map(|pane| pane.id)
             .collect();
+        let restored_scope = snapshot
+            .pull_request_topic()
+            .filter(|_| snapshot.is_worktree)
+            .and_then(|branch| {
+                let mut panes = self
+                    .projects
+                    .iter()
+                    .flat_map(|project| &project.sessions)
+                    .flat_map(|session| &session.panes)
+                    .filter(|pane| {
+                        pane.preview_owner.is_none()
+                            && pane.chat.workspace_override.as_ref() == Some(&dir)
+                    });
+                let pane = panes.next()?;
+                if panes.next().is_some() || pane.chat.pull_request_scope.is_some() {
+                    return None;
+                }
+                let since = pane.chat.created_at.or_else(|| {
+                    pane.chat
+                        .messages
+                        .iter()
+                        .find(|message| message.role == ChatRole::User)?
+                        .source_timestamp
+                })?;
+                Some((pane.id, branch.clone(), (since / 1_000) as i64))
+            });
         self.git_snapshots.insert(dir, snapshot);
+        if let Some((pane_id, branch, since)) = restored_scope {
+            self.record_pr_scope(pane_id, Some(branch), since, cx);
+        }
         for pane_id in affected {
             self.update_branch_choices(pane_id, false, cx);
         }
@@ -214,15 +626,23 @@ impl AppState {
         pane.project_menu_open = false;
         pane.branch_picker = None;
         if changed {
+            pane.chat.pull_request_scope = None;
             pane.chat.bridge = None;
             pane.chat.bridge_model = None;
             pane.chat.bridge_resume = None;
             pane.chat.shob_session_id = None;
             pane.chat.cwd = Some(target_dir.clone());
             pane.chat.bridge_needs_context = !pane.chat.messages.is_empty();
+        }
+        let scope = pane
+            .chat
+            .workspace_override
+            .as_ref()
+            .map(|_| (pane_id, pane.generation.clone(), git_hosting::unix_time()));
+        if changed {
             self.schedule_workspace_save(cx);
         }
-        self.schedule_git_refresh(target_dir, cx);
+        self.schedule_git_refresh_with_scope(target_dir, scope, cx);
         cx.notify();
     }
 
@@ -569,6 +989,16 @@ impl AppState {
                 }
                 match result {
                     Ok(snapshot) => {
+                        if this.pane_ref(pane_id).is_some_and(|pane| {
+                            this.agent_working_directory_ref(pane) == active_dir
+                        }) {
+                            this.record_pr_scope(
+                                pane_id,
+                                snapshot.pull_request_topic().cloned(),
+                                git_hosting::unix_time(),
+                                cx,
+                            );
+                        }
                         this.apply_git_snapshot(active_dir, snapshot, cx);
                     }
                     Err(error) => window.push_notification(
