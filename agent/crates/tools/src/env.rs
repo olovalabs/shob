@@ -77,8 +77,8 @@ impl From<Vec<u8>> for FileContent {
 }
 
 /// Result of `Shell::exec`. Mirrors the TS inline return type
-/// `{ stdout, stderr, exitCode }`. Signal kills collapse to `exit_code: 0`
-/// (matching the TS `code ?? 0` rule).
+/// `{ stdout, stderr, exitCode }`. The Unix OS backend uses a negative signal
+/// number for signal termination, distinct from normal exit codes.
 #[derive(Debug, Clone)]
 pub struct ShellOutput {
     pub stdout: String,

@@ -517,8 +517,22 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
 fn loopback_tool_latency_benchmark() {
     use crate::stream_timing as timing;
     use agent_bridge::{AgentBridge, AgentEvent};
-    use std::time::Duration;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
 
+    const SAMPLES: usize = 5;
+    let workloads = [
+        ("short_shell", "Benchmark short shell.", "bash", 1, false),
+        (
+            "independent_reads",
+            "Benchmark independent reads.",
+            "read",
+            2,
+            false,
+        ),
+        ("noisy_failure", "Benchmark noisy failure.", "bash", 1, true),
+        ("long_shell", "Benchmark long shell.", "bash", 1, false),
+    ];
     embedded::set_tool_arrival_hook(timing::tool_arrived);
     embedded::set_tool_end_hook(timing::tool_finished);
     embedded::set_tool_output_hook(timing::tool_output_arrived);
@@ -527,45 +541,111 @@ fn loopback_tool_latency_benchmark() {
     agent_bridge::set_wake(Arc::new(move || {
         let _ = wake_tx.try_send(());
     }));
-    let mut bridge = AgentBridge::spawn_model(&cwd, Some("bench/fixture")).unwrap();
-    let trace = bridge.trace_id();
-    for sample in 0..20 {
-        timing::turn_sent(trace, sample > 0);
-        bridge.send_prompt("Run two benchmark tools.").unwrap();
-        let mut results = std::collections::HashMap::new();
-        let mut answer = String::new();
-        'turn: loop {
-            wake_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-            for request in bridge.poll_requests() {
-                assert!(request.approval && request.title == "Allow bash?");
-                request
-                    .reply
-                    .try_send(crate::agent_interaction::Response::AllowOnce)
-                    .unwrap();
-            }
-            for event in bridge.poll() {
-                match event {
-                    AgentEvent::ToolEnd {
-                        name,
-                        output,
-                        failed,
-                        ..
-                    } => {
-                        assert!(!failed, "{name}: {output}");
-                        results.insert(name, output);
-                    }
-                    AgentEvent::Text(text) => answer.push_str(&text),
-                    AgentEvent::Done => break 'turn,
-                    AgentEvent::Error(error) => panic!("{error}"),
-                    _ => {}
+    for (workload, prompt, tool, calls, expect_failure) in workloads {
+        let mut bridge = AgentBridge::spawn_model(&cwd, Some("bench/fixture")).unwrap();
+        let trace = bridge.trace_id();
+        for sample in 0..SAMPLES {
+            timing::turn_sent(trace, sample > 0);
+            let started = Instant::now();
+            bridge.send_prompt(prompt).unwrap();
+            let mut pending = HashMap::new();
+            let mut results = Vec::new();
+            let mut answer = String::new();
+            let (mut first_start, mut first_output, mut last_end, mut first_text) =
+                (None, None, None, None);
+            let mut updates = 0;
+            let settled = 'turn: loop {
+                let remaining = Duration::from_secs(10)
+                    .checked_sub(started.elapsed())
+                    .unwrap_or_default();
+                wake_rx.recv_timeout(remaining).unwrap_or_else(|error| {
+                    panic!("{workload} sample {sample} did not settle: {error}")
+                });
+                for request in bridge.poll_requests() {
+                    assert!(tool == "bash" && request.approval && request.title == "Allow bash?");
+                    request
+                        .reply
+                        .try_send(crate::agent_interaction::Response::AllowOnce)
+                        .unwrap();
                 }
+                for event in bridge.poll() {
+                    let elapsed = started.elapsed();
+                    match event {
+                        AgentEvent::ToolStart { id, name, .. } => {
+                            assert_eq!(name, tool);
+                            assert!(pending.insert(id.unwrap(), name).is_none());
+                            first_start.get_or_insert(elapsed);
+                        }
+                        AgentEvent::ToolUpdate { id, name, output } => {
+                            assert_eq!(pending.get(&id.unwrap()), Some(&name));
+                            if !output.is_empty() {
+                                first_output.get_or_insert(elapsed);
+                                updates += 1;
+                            }
+                        }
+                        AgentEvent::ToolEnd {
+                            id,
+                            name,
+                            output,
+                            failed,
+                        } => {
+                            assert_eq!(pending.remove(&id.unwrap()), Some(name));
+                            assert_eq!(failed, expect_failure, "{workload}: {output}");
+                            if !output.is_empty() {
+                                // Non-streaming tools expose their output with the end event.
+                                first_output.get_or_insert(elapsed);
+                            }
+                            results.push(output);
+                            last_end = Some(elapsed);
+                        }
+                        AgentEvent::Text(text) => {
+                            first_text.get_or_insert(elapsed);
+                            answer.push_str(&text);
+                        }
+                        AgentEvent::Done => break 'turn elapsed,
+                        AgentEvent::Closed => panic!("{workload}: session closed"),
+                        AgentEvent::Error(error) => panic!("{workload}: {error}"),
+                        _ => {}
+                    }
+                }
+            };
+            assert!(pending.is_empty(), "{workload}: unfinished tools");
+            assert_eq!(results.len(), calls, "{workload}");
+            assert_eq!(answer, "x".repeat(16), "{workload}");
+            match workload {
+                "short_shell" => assert_eq!(results[0].trim(), "ready"),
+                "independent_reads" => {
+                    assert_ne!(results[0], results[1]);
+                    for marker in ["113", "127"] {
+                        assert!(
+                            results.iter().any(|result| result.trim() == marker),
+                            "{results:?}"
+                        );
+                    }
+                }
+                "noisy_failure" => {
+                    for marker in ["stdout-0", "stdout-63", "stderr-0", "stderr-63"] {
+                        assert!(results[0].contains(marker), "{results:?}");
+                    }
+                }
+                "long_shell" => assert_eq!(results[0].trim(), "started\nfinished"),
+                _ => unreachable!(),
             }
+            timing::turn_settled(trace);
+            println!(
+                "tools workload={workload} sample={sample} phase={} outcome=ok \
+                 calls={calls} failed={} updates={updates} first_start_us={} first_output_us={} \
+                 last_end_us={} ttft_us={} total_us={}",
+                if sample == 0 { "cold" } else { "warm" },
+                usize::from(expect_failure),
+                first_start.unwrap().as_micros(),
+                first_output.unwrap().as_micros(),
+                last_end.unwrap().as_micros(),
+                first_text.unwrap().as_micros(),
+                settled.as_micros(),
+            );
         }
-        assert_eq!(results.len(), 2);
-        assert!(results["read"].contains("benchmark fixture"));
-        assert_eq!(results["bash"].trim(), "ready");
-        assert_eq!(answer, "x".repeat(16));
-        timing::turn_settled(trace);
+        println!("tools workload={workload} passed={SAMPLES}/{SAMPLES}");
     }
     timing::report_now();
 }

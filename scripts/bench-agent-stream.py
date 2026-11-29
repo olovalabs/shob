@@ -2,8 +2,9 @@
 """Run the Shob bridge benchmark against a deterministic local SSE endpoint.
 
 Build with cargo test --locked --bin shob --no-run, then pass the printed
-test executable. Pass --cli with the path to a Shob binary to run a matching
-RPC workload or to select the subprocess backend with --rpc.
+test executable. Use --tools-only for the native tool baselines. Pass --cli
+with the path to a Shob binary to run a matching RPC workload or to select the
+subprocess backend with --rpc.
 """
 
 import argparse
@@ -25,6 +26,22 @@ BURST_PROMPT = "Burst 512 tokens."
 TOKENS = 16
 BURST_TOKENS = 512
 SAMPLES = 12
+TOOL_SAMPLES = 5  # Must match loopback_tool_latency_benchmark.
+TOOL_WORKLOADS = {
+    "Benchmark short shell.": [("bash", {"command": "printf ready"})],
+    "Benchmark independent reads.": [
+        ("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"}),
+    ],
+    "Benchmark noisy failure.": [("bash", {"command": (
+        "i=0; while [ \"$i\" -lt 64 ]; do "
+        "printf 'stdout-%s\\n' \"$i\"; printf 'stderr-%s\\n' \"$i\" >&2; "
+        "i=$((i + 1)); done; exit 7"
+    )})],
+    # The bounded wait is the workload; the benchmark does not assert its timing.
+    "Benchmark long shell.": [("bash", {"command": (
+        "printf 'started\\n'; sleep 1; printf 'finished\\n'"
+    )})],
+}
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -38,7 +55,6 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         request = self.rfile.read(int(self.headers["Content-Length"]))
         body = json.loads(request)
         canonical = json.dumps(body, sort_keys=True).encode()
-        self.server.requests.append(hashlib.sha256(canonical).hexdigest())
         # Only the current (last) user prompt selects the fixture behavior;
         # history may still contain an earlier prompt with a different role.
         prompts = [
@@ -47,21 +63,24 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             if message.get("role") == "user"
             and isinstance(message.get("content"), str)
         ][:1]
+        prompt = prompts[0] if prompts else None
+        self.server.requests.append((hashlib.sha256(canonical).hexdigest(), prompt))
         burst = any(BURST_PROMPT in prompt for prompt in prompts)
         slow = any("Slow 200 tokens." in prompt for prompt in prompts)
         gemini = body.get("model") == "gemini-3.8-flash"
         run_tools = any("Run two benchmark tools." in prompt for prompt in prompts)
         messages = body.get("messages", [])
         request_tools = run_tools and messages and messages[-1]["role"] != "tool"
-        plan_tools = None
+        workload = TOOL_WORKLOADS.get(prompt)
+        tools = workload if workload and messages[-1]["role"] != "tool" else None
         if "Plan the fixture change." in prompts:
             if messages[-1]["role"] == "tool":
-                plan_tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
+                tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
             else:
-                plan_tools = [("read", {"path": "fixture.txt"}),
-                              ("write", {"path": "plan-marker.txt", "content": "written"})]
+                tools = [("read", {"path": "fixture.txt"}),
+                         ("write", {"path": "plan-marker.txt", "content": "written"})]
         elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts) and messages[-1]["role"] != "tool":
-            plan_tools = [("write", {"path": "plan-marker.txt", "content": "written"})]
+            tools = [("write", {"path": "plan-marker.txt", "content": "written"})]
         fail = any("Fail request." in prompt for prompt in prompts)
         if gemini and run_tools:
             fail = body.get("extra_body", {}).get("google", {}).get("thinking_config", {}).get("thinking_level") != "low"
@@ -116,8 +135,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             "model": body["model"],
             "choices": [{"index": 0, "delta": {"content": "x"}, "finish_reason": None}],
         }
-        if request_tools or plan_tools:
-            tools = plan_tools or ([("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"})] if gemini else [
+        if request_tools or tools:
+            tools = tools or ([("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"})] if gemini else [
                 ("read", {"path": "fixture.txt"}),
                 ("bash", {"command": "printf ready"}),
             ])
@@ -207,13 +226,26 @@ def benchmark_cli(executable, env, cwd):
                 cli.wait(timeout=5)
 
 
+def benchmark_tools(executable, env, server):
+    # These baselines exercise the native bridge, even in a run comparing RPC.
+    env = dict(env, SHOB_STREAM_TIMINGS="1")
+    env.pop("SHOB_AGENT_BACKEND", None)
+    start = len(server.requests)
+    subprocess.run([executable, "loopback_tool_latency_benchmark", "--ignored", "--nocapture"],
+                   env=env, check=True, timeout=60)
+    prompts = [prompt for _, prompt in server.requests[start:]]
+    assert prompts == [prompt for prompt in TOOL_WORKLOADS for _ in range(2 * TOOL_SAMPLES)], prompts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("test_executable", type=lambda value: str(Path(value).resolve()))
     parser.add_argument("--cli", metavar="SHOB", type=lambda value: str(Path(value).resolve()))
     parser.add_argument("--rpc", action="store_true", help="use the subprocess RPC bridge")
     parser.add_argument("--settle", action="store_true", help="allow baseline completion to settle between turns")
-    parser.add_argument("--plan-mode", action="store_true", help="run only the embedded Plan Mode tool-policy fixture")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--plan-mode", action="store_true", help="run only the embedded Plan Mode tool-policy fixture")
+    only.add_argument("--tools-only", action="store_true", help="run only the native tool latency baselines")
     args = parser.parse_args()
     if args.rpc and not args.cli:
         parser.error("--rpc requires --cli pointing to a built Shob binary")
@@ -250,7 +282,7 @@ def main():
         (config / "models.json").write_text(json.dumps({"providers": providers}))
         env = dict(os.environ, SHOB_CODING_AGENT_DIR=str(config),
                    SHOB_CODING_AGENT_SESSION_DIR=str(Path(tmp, "sessions")),
-                   SHOB_DATA_DIR=str(Path(tmp, "shob")),
+                   SHOB_DATA_DIR=str(Path(tmp, "shob")), SHOB_DISABLE_RESTORE="1",
                    SHOB_BENCH_CWD=str(cwd))
         for key in ("SHOB_AGENT_BACKEND", "SHOB_BENCH_SETTLE", "SHOB_STREAM_TIMINGS"):
             env.pop(key, None)
@@ -258,6 +290,9 @@ def main():
             subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
                             "--ignored", "--nocapture"], env=env, check=True, timeout=60)
             assert len(server.requests) == 4, server.requests
+            return
+        if args.tools_only:
+            benchmark_tools(args.test_executable, env, server)
             return
         if args.settle:
             env["SHOB_BENCH_SETTLE"] = "1"
@@ -281,11 +316,9 @@ def main():
             direct = server.requests[expected:]
             primary = SAMPLES * 2
             print(f"matching JSON requests: "
-                  f"{sum(left == right for left, right in zip(server.requests[:primary], direct))}"
+                  f"{sum(left[0] == right[0] for left, right in zip(server.requests[:primary], direct))}"
                   f"/{primary}")
-        subprocess.run([args.test_executable, "loopback_tool_latency_benchmark",
-                        "--ignored", "--nocapture"],
-                       env=dict(env, SHOB_STREAM_TIMINGS="1"), check=True, timeout=60)
+        benchmark_tools(args.test_executable, env, server)
         subprocess.run([args.test_executable, "loopback_gemini_tool_round_trip",
                         "--ignored", "--nocapture"], env=env, check=True, timeout=60)
         subprocess.run([args.test_executable, "loopback_provider_switch_keeps_context",

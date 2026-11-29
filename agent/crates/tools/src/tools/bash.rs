@@ -61,6 +61,9 @@ pub const DEFAULT_BASH_TIMEOUT_SECONDS: f64 = 120.0;
 pub struct BashInput {
     /// Bash command to execute.
     pub command: String,
+    /// Optional working directory, relative to the session directory or absolute.
+    #[serde(default)]
+    pub workdir: Option<PathBuf>,
     /// Timeout in seconds (optional; uses the host default, otherwise 120 seconds).
     #[serde(default)]
     pub timeout: Option<f64>,
@@ -142,6 +145,23 @@ pub struct BashTool {
 }
 
 impl BashTool {
+    fn resolve_workdir(&self, path: &str) -> Result<PathBuf, AgentError> {
+        if path.is_empty() || path.contains('\0') {
+            return Err(AgentError::Validation(
+                "bash workdir must be a nonempty path".into(),
+            ));
+        }
+        let cwd = std::path::absolute(self.env.cwd())
+            .map_err(|e| AgentError::Validation(format!("invalid session directory: {e}")))?;
+        let resolved = crate::os_env::OsExecutionEnv::resolve_path(&cwd, path);
+        if !resolved.is_absolute() {
+            return Err(AgentError::Validation(
+                "bash workdir must resolve to an absolute path".into(),
+            ));
+        }
+        Ok(resolved)
+    }
+
     fn schema(default_timeout: f64) -> Tool {
         let mut params = serde_json::to_value(schemars::schema_for!(BashInput)).unwrap_or_default();
         params["properties"]["timeout"]["description"] =
@@ -149,7 +169,7 @@ impl BashTool {
         Tool {
             name: "bash".to_string(),
             description: format!(
-                "Execute a Bash command in the current working directory using Bash/POSIX syntax, even on Windows. PowerShell cmdlets (Get-ChildItem, Select-Object, Select-String) are not valid here; use ls, find, rg, and POSIX pipelines instead. Returns stdout and \
+                "Execute a Bash command in the session directory or the specified workdir using Bash/POSIX syntax, even on Windows. PowerShell cmdlets (Get-ChildItem, Select-Object, Select-String) are not valid here; use ls, find, rg, and POSIX pipelines instead. Returns stdout and \
                  stderr. Output is truncated to last {DEFAULT_MAX_LINES} lines or {kb}KB \
                  (whichever is hit first). If truncated, full output is saved to a temp file. \
                  If the command failed and the output was truncated, the first lines are shown \
@@ -200,6 +220,20 @@ impl AgentTool for BashTool {
         agent::types::ToolExecutionMode::Sequential
     }
 
+    fn prepare_arguments(
+        &self,
+        mut args: serde_json::Value,
+    ) -> Result<serde_json::Value, AgentError> {
+        if let Some(path) = args.get_mut("workdir").filter(|path| !path.is_null()) {
+            let workdir = path.as_str().ok_or_else(|| {
+                AgentError::Validation("bash workdir must be a path string".into())
+            })?;
+            *path = serde_json::to_value(self.resolve_workdir(workdir)?)
+                .map_err(|e| AgentError::Validation(format!("invalid bash workdir: {e}")))?;
+        }
+        Ok(args)
+    }
+
     async fn execute(
         &self,
         _tool_call_id: &str,
@@ -218,7 +252,10 @@ impl AgentTool for BashTool {
                 Some(p) => format!("{p}\n{}", input.command),
                 None => input.command,
             },
-            cwd: self.env.cwd().to_path_buf(),
+            cwd: match input.workdir {
+                Some(path) => self.resolve_workdir(&path.to_string_lossy())?,
+                None => self.env.cwd().to_path_buf(),
+            },
             env: HashMap::new(),
             inherit_env: true,
         };
@@ -354,7 +391,7 @@ fn build_bash_output(capture: &mut ShellCaptureResult) -> (String, BashToolDetai
             output_text.push_str(&format!(
                 "\n\n[Showing last {} of line {end_line} (line is {last_line_size}). Full output: {}]",
                 format_size(t.output_bytes),
-                path_str.as_deref().unwrap_or("?")
+                path_str.as_deref().unwrap_or("unavailable")
             ));
         } else if matches!(
             t.truncated_by,
@@ -363,14 +400,14 @@ fn build_bash_output(capture: &mut ShellCaptureResult) -> (String, BashToolDetai
             output_text.push_str(&format!(
                 "\n\n[Showing lines {start_line}-{end_line} of {}. Full output: {}]",
                 t.total_lines,
-                path_str.as_deref().unwrap_or("?")
+                path_str.as_deref().unwrap_or("unavailable")
             ));
         } else {
             output_text.push_str(&format!(
                 "\n\n[Showing lines {start_line}-{end_line} of {} ({} limit). Full output: {}]",
                 t.total_lines,
                 format_size(DEFAULT_MAX_BYTES),
-                path_str.as_deref().unwrap_or("?")
+                path_str.as_deref().unwrap_or("unavailable")
             ));
         }
         BashToolDetails {
@@ -419,6 +456,11 @@ pub(crate) fn finish_shell_capture(
             }
             // Also advertise recovery when compaction was not worth its marker.
             details.full_output_path = Some(path.into_owned());
+        } else if !capture.truncated && !capture.cancelled && capture.execution_error.is_none() {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str("[Full output log unavailable.]");
         }
     }
     let (status, failure_kind) = if capture.cancelled {
@@ -449,10 +491,12 @@ pub(crate) fn finish_shell_capture(
         }
     } else if let Some(code) = capture.exit_code.filter(|code| *code != 0) {
         let shell = if powershell { "PowerShell" } else { "Command" };
-        (
-            Some(format!("{shell} exited with code {code}")),
-            Some(BashFailureKind::CommandFailed),
-        )
+        let message = if cfg!(unix) && code < 0 {
+            format!("{shell} terminated by signal {}", code.unsigned_abs())
+        } else {
+            format!("{shell} exited with code {code}")
+        };
+        (Some(message), Some(BashFailureKind::CommandFailed))
     } else {
         (None, None)
     };

@@ -15,6 +15,7 @@ pub mod ls;
 pub mod output;
 pub mod powershell;
 pub mod read;
+pub mod shell_job;
 pub mod task_list;
 pub mod tool_context;
 pub mod user_input;

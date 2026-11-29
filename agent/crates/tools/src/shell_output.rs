@@ -32,6 +32,20 @@ use crate::truncate::{
 /// The 100KB cap on the in-memory `tail_output` rolling buffer.
 const MAX_OUTPUT_BYTES: usize = DEFAULT_MAX_BYTES * 2;
 const SPOOL_BATCH_BYTES: usize = 64 * 1024;
+const SPOOL_IO_TIMEOUT: Duration = Duration::from_secs(1);
+
+async fn bounded_spool_io<T>(
+    operation: impl std::future::Future<Output = Result<T, ExecutionError>>,
+) -> Result<T, ExecutionError> {
+    tokio::time::timeout(SPOOL_IO_TIMEOUT, operation)
+        .await
+        .map_err(|_| {
+            ExecutionError::new(
+                ExecutionErrorCode::Timeout,
+                "shell output log I/O timed out",
+            )
+        })?
+}
 /// Cap on the retained *head* prefix, sized to exactly the head window the
 /// head+tail display uses (`output_window.rs`). Bounded so a runaway command
 /// costs at most one extra `DEFAULT_MAX_BYTES / DEFAULT_HEAD_SHARE` (6 KB)
@@ -318,7 +332,10 @@ pub async fn execute_shell_with_capture(
         output: Some(output),
         capture_output: false,
     };
-    let execution = env.exec(command, exec_opts);
+    let execution = async {
+        let result = env.exec(command, exec_opts).await;
+        (result, started.elapsed())
+    };
     let consumer = async {
         let mut state = CaptureState::default();
         let mut sanitizers = [Sanitizer::default(), Sanitizer::default()];
@@ -410,6 +427,7 @@ pub async fn execute_shell_with_capture(
                             Ok(None)
                         }
                     };
+                    let writing = bounded_spool_io(writing);
                     tokio::pin!(writing);
                     loop {
                         tokio::select! {
@@ -445,8 +463,13 @@ pub async fn execute_shell_with_capture(
         }
         if !spool_buffer.is_empty() {
             if let Some(path) = &state.full_output_path {
-                if let Err(error) =
-                    append_full_output(env, path, &mut spool_writer, &mut spool_buffer).await
+                if let Err(error) = bounded_spool_io(append_full_output(
+                    env,
+                    path,
+                    &mut spool_writer,
+                    &mut spool_buffer,
+                ))
+                .await
                 {
                     tracing::warn!("shell full-output persistence failed: {error}");
                     state.full_output_path = None;
@@ -456,7 +479,7 @@ pub async fn execute_shell_with_capture(
         }
         if options.persist_output && !spool_failed && state.full_output_path.is_none() {
             // Empty/sanitized-away output still has a complete persisted log.
-            match init_full_output_file(env, prefix).await {
+            match bounded_spool_io(init_full_output_file(env, prefix)).await {
                 Ok((path, _writer)) => state.full_output_path = Some(path),
                 Err(error) => tracing::warn!("shell full-output persistence failed: {error}"),
             }
@@ -476,10 +499,10 @@ pub async fn execute_shell_with_capture(
         (progress, head_output, progress_updates)
     };
     // A stalled spool backpressures reads, not child status/kill/deadline.
-    let (exec_result, (progress, head_output, progress_updates)) =
+    let ((exec_result, exec_elapsed), (progress, head_output, progress_updates)) =
         tokio::join!(execution, consumer);
     let metrics = ShellCaptureMetrics {
-        execution_ms: started.elapsed().as_secs_f64() * 1000.0,
+        execution_ms: exec_elapsed.as_secs_f64() * 1000.0,
         captured_bytes: progress.truncation.total_bytes,
         progress_updates,
     };
@@ -607,6 +630,7 @@ mod tests {
         chunks: Vec<String>,
         append_calls: AtomicUsize,
         fail_append: Option<usize>,
+        stall_append: bool,
     }
 
     impl CaptureEnv {
@@ -616,6 +640,7 @@ mod tests {
                 chunks,
                 append_calls: AtomicUsize::new(0),
                 fail_append: None,
+                stall_append: false,
             }
         }
     }
@@ -642,6 +667,9 @@ mod tests {
                     cancel: Option<&CancellationToken>,
                 ) -> Result<(), FileError> {
                     let call = self.append_calls.fetch_add(1, Ordering::SeqCst);
+                    if self.stall_append {
+                        return std::future::pending().await;
+                    }
                     if self.fail_append == Some(call) {
                         return Err(FileError::new(FileErrorCode::Unknown, "spool failed"));
                     }
@@ -737,6 +765,26 @@ mod tests {
         assert!(capture.truncated);
         assert_eq!(capture.head_output, first_line);
         assert!(capture.head_output.capacity() <= MAX_HEAD_BYTES);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_spool_preserves_display_and_exit_status_without_advertising_a_log() {
+        let mut backend = CaptureEnv::new(vec!["diagnostic\n".into()]);
+        backend.stall_append = true;
+        let env: Arc<dyn ExecutionEnv> = Arc::new(backend);
+        let capture = execute_shell_with_capture(
+            &env,
+            "stalled",
+            ShellCaptureOptions {
+                persist_output: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(capture.exit_code, Some(7));
+        assert_eq!(capture.output, "diagnostic\n");
+        assert!(capture.full_output_path.is_none());
     }
 
     #[tokio::test]

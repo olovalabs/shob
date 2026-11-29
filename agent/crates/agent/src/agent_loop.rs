@@ -285,10 +285,10 @@ async fn run_loop(
 
             // Stream the assistant response — unless the caller handed us one
             // whose tools still have to run.
-            let message = match pending_assistant.take() {
-                Some(message) => message,
+            let (message, mut early) = match pending_assistant.take() {
+                Some(message) => (message, EarlyToolPreparation::default()),
                 None => {
-                    let message = stream_assistant_response(
+                    let (message, early) = stream_assistant_response(
                         current_context,
                         config,
                         &mut provider_cache,
@@ -297,7 +297,7 @@ async fn run_loop(
                     )
                     .await?;
                     new_messages.push(AgentMessage::Assistant(Box::new(message.clone())));
-                    message
+                    (message, early)
                 }
             };
 
@@ -339,7 +339,15 @@ async fn run_loop(
                     // Truncate-fail invariant: Length → fail ALL without executing.
                     fail_tool_calls_from_truncated_message(&tool_calls, emit).await?
                 } else {
-                    execute_tool_calls(current_context, &message, &tool_calls, config, emit).await?
+                    execute_tool_calls(
+                        current_context,
+                        &message,
+                        &tool_calls,
+                        config,
+                        emit,
+                        &mut early,
+                    )
+                    .await?
                 };
                 tool_results.extend(batch.messages);
                 has_more_tool_calls = !batch.terminate;
@@ -663,7 +671,7 @@ async fn stream_assistant_response(
     provider_cache: &mut ProviderMessageCache,
     emit: &Arc<dyn AgentEmitter>,
     stream_fn: &StreamFn,
-) -> Result<AssistantMessage, AgentError> {
+) -> Result<(AssistantMessage, EarlyToolPreparation), AgentError> {
     let mut diagnostics =
         AssistantRequestDiagnostics::new(context.messages.len(), context.tools.len());
     // The incremental path owns the converted provider messages between turns.
@@ -738,6 +746,7 @@ async fn stream_assistant_response(
         diagnostics.stream_started = Some(Instant::now());
     }
 
+    let mut early = EarlyToolPreparation::default();
     let mut thinking_started = HashMap::new();
     let mut thinking_durations = HashMap::new();
     let mut added_partial = false;
@@ -786,6 +795,11 @@ async fn stream_assistant_response(
                 if let Some(started) = thinking_started.remove(content_index) {
                     thinking_durations.insert(*content_index, started.elapsed().as_millis() as u64);
                 }
+            }
+            AssistantMessageEvent::ToolCallEnd { tool_call, .. }
+                if !config.signal.is_cancelled() =>
+            {
+                early.prepare(context, tool_call);
             }
             _ => {}
         }
@@ -871,7 +885,7 @@ async fn stream_assistant_response(
                 if let Some(started) = event_started {
                     diagnostics.fold_ns += AssistantRequestDiagnostics::elapsed_ns(started);
                 }
-                return Ok(final_message);
+                return Ok((final_message, early));
             }
         }
         if let Some(started) = event_started {
@@ -911,7 +925,7 @@ async fn stream_assistant_response(
             },
         )
         .await;
-    Ok(final_message)
+    Ok((final_message, early))
 }
 
 fn apply_thinking_durations(message: &mut AssistantMessage, durations: HashMap<usize, u64>) {
@@ -1021,6 +1035,7 @@ async fn execute_tool_calls(
     tool_calls: &[ToolCall],
     config: &AgentLoopConfig,
     emit: &Arc<dyn AgentEmitter>,
+    early: &mut EarlyToolPreparation,
 ) -> Result<ExecutedToolBatch, AgentError> {
     if let Some(rejected) = reject_ambiguous_tool_batch(tool_calls, emit).await {
         return Ok(rejected);
@@ -1036,6 +1051,7 @@ async fn execute_tool_calls(
             &[],
             config,
             emit,
+            early,
         )
         .await;
     }
@@ -1066,6 +1082,7 @@ async fn execute_tool_calls(
                 &tool_calls[..start],
                 config,
                 emit,
+                early,
             )
             .await?
         } else {
@@ -1076,6 +1093,7 @@ async fn execute_tool_calls(
                 &tool_calls[..start],
                 config,
                 emit,
+                early,
             )
             .await?
         };
@@ -1096,6 +1114,7 @@ async fn execute_tool_calls_sequential(
     previous_calls: &[ToolCall],
     config: &Arc<AgentLoopConfig>,
     emit: &Arc<dyn AgentEmitter>,
+    early: &mut EarlyToolPreparation,
 ) -> Result<ExecutedToolBatch, AgentError> {
     let mut finalized_calls: Vec<FinalizedToolCall> = Vec::new();
     let mut messages: Vec<ToolResultMessage> = Vec::new();
@@ -1134,8 +1153,15 @@ async fn execute_tool_calls_sequential(
         )
         .await;
 
-        let finalized =
-            run_one_tool_call(current_context, assistant_message, tool_call, config, emit).await?;
+        let finalized = run_one_tool_call(
+            current_context,
+            assistant_message,
+            tool_call,
+            config,
+            emit,
+            Some(early),
+        )
+        .await?;
 
         emit_tool_execution_end(emit, &finalized).await;
         let mut trm =
@@ -1191,6 +1217,7 @@ async fn execute_tool_calls_parallel(
     previous_calls: &[ToolCall],
     config: &Arc<AgentLoopConfig>,
     emit: &Arc<dyn AgentEmitter>,
+    early: &mut EarlyToolPreparation,
 ) -> Result<ExecutedToolBatch, AgentError> {
     // The loop owns these futures: dropping it drops execute/finalize too,
     // rather than detaching live tasks that recovery could replay concurrently.
@@ -1230,7 +1257,14 @@ async fn execute_tool_calls_parallel(
                 },
             )
             .await;
-            prepare_tool_call(current_context, assistant_message, tool_call, config).await
+            prepare_tool_call(
+                current_context,
+                assistant_message,
+                tool_call,
+                config,
+                Some(early),
+            )
+            .await
         };
         // Preparation remains sequential, but ready peers must keep running
         // while a later authorization/preparation hook is awaiting them.
@@ -1434,8 +1468,9 @@ pub(crate) async fn run_one_tool_call(
     tool_call: &ToolCall,
     config: &Arc<AgentLoopConfig>,
     emit: &Arc<dyn AgentEmitter>,
+    early: Option<&mut EarlyToolPreparation>,
 ) -> Result<FinalizedToolCall, AgentError> {
-    match prepare_tool_call(current_context, assistant_message, tool_call, config).await {
+    match prepare_tool_call(current_context, assistant_message, tool_call, config, early).await {
         Prepared::Immediate { result, is_error } => Ok(FinalizedToolCall {
             tool_call: tool_call.clone(),
             result,
@@ -1486,6 +1521,7 @@ async fn prepare_tool_call(
     assistant_message: &AssistantMessage,
     tool_call: &ToolCall,
     config: &AgentLoopConfig,
+    early: Option<&mut EarlyToolPreparation>,
 ) -> Prepared {
     // A provider may begin a streamed tool block with empty metadata, but only
     // the terminal tool call is executable. Never let an incomplete id/name
@@ -1527,40 +1563,14 @@ async fn prepare_tool_call(
             };
         }
     };
-    // Normalize string-form wire arguments before tool-specific preparation.
-    // This keeps compatibility hooks from erasing malformed input while also
-    // ensuring repaired/bare-string arguments actually reach the executor.
-    let mut normalized_tool_call = tool_call.clone();
-    if tool_call.arguments.is_string() {
-        match validate_tool_arguments(tool.schema(), tool_call) {
-            Ok(arguments) => normalized_tool_call.arguments = arguments,
-            Err(error) => {
-                return Prepared::Immediate {
-                    result: create_error_tool_result(&error.to_string()),
-                    is_error: true,
-                };
-            }
-        }
-    }
-
-    // prepareArguments + schema validation.
-    let prepared_args = match tool.prepare_arguments(normalized_tool_call.arguments.clone()) {
-        Ok(v) => v,
-        Err(e) => {
+    let (prepared_tool_call, validated_args) = match early
+        .and_then(|early| early.take(tool_call, &tool))
+        .unwrap_or_else(|| prepare_tool_arguments(tool.as_ref(), tool_call))
+    {
+        Ok(args) => args,
+        Err(error) => {
             return Prepared::Immediate {
-                result: create_error_tool_result(&e.to_string()),
-                is_error: true,
-            };
-        }
-    };
-    let mut prepared_tool_call = normalized_tool_call;
-    prepared_tool_call.arguments = prepared_args;
-
-    let validated_args = match validate_tool_arguments(tool.schema(), &prepared_tool_call) {
-        Ok(v) => v,
-        Err(e) => {
-            return Prepared::Immediate {
-                result: create_error_tool_result(&e.to_string()),
+                result: create_error_tool_result(&error),
                 is_error: true,
             };
         }
@@ -1617,6 +1627,101 @@ async fn prepare_tool_call(
     Prepared::Ready {
         tool,
         args: validated_args,
+    }
+}
+
+type PreparedArguments = Result<(ToolCall, serde_json::Value), String>;
+
+fn prepare_tool_arguments(tool: &dyn AgentTool, tool_call: &ToolCall) -> PreparedArguments {
+    // Normalize string-form wire arguments before tool-specific preparation.
+    // This keeps compatibility hooks from erasing malformed input while also
+    // ensuring repaired/bare-string arguments actually reach the executor.
+    let mut prepared_call = tool_call.clone();
+    if tool_call.arguments.is_string() {
+        prepared_call.arguments =
+            validate_tool_arguments(tool.schema(), tool_call).map_err(|error| error.to_string())?;
+    }
+    prepared_call.arguments = tool
+        .prepare_arguments(prepared_call.arguments)
+        .map_err(|error| error.to_string())?;
+    let validated_args = validate_tool_arguments(tool.schema(), &prepared_call)
+        .map_err(|error| error.to_string())?;
+    Ok((prepared_call, validated_args))
+}
+
+// Cache only preparation, not execution: durable intent, authorization, and
+// result handling all depend on the final assistant message.
+#[derive(Default)]
+pub(crate) struct EarlyToolPreparation(Vec<EarlyToolEntry>);
+
+struct EarlyToolEntry {
+    call: ToolCall,
+    tool: Arc<dyn AgentTool>,
+    prepared: PreparedArguments,
+}
+
+impl EarlyToolPreparation {
+    fn prepare(&mut self, context: &AgentContext, call: &ToolCall) {
+        const MAX_CALLS: usize = 4;
+        const MAX_BYTES: usize = 8 * 1024;
+        if self.0.len() >= MAX_CALLS
+            || !matches!(call.name.as_str(), "read" | "grep" | "find" | "ls")
+            || call.recorded.is_some()
+            || call.id.len() > MAX_BYTES
+            || call.id.trim().is_empty()
+            || call
+                .thought_signature
+                .as_ref()
+                .is_some_and(|s| s.len() > MAX_BYTES)
+            || call.namespace.is_some()
+            || self.0.iter().any(|entry| entry.call.id == call.id)
+        {
+            return;
+        }
+        // These four schemas take flat objects. Leave large, nested, or
+        // string-form wire arguments to ordinary preparation after settlement.
+        let Some(args) = call.arguments.as_object() else {
+            return;
+        };
+        if args.len() > 16 {
+            return;
+        }
+        let mut bytes = 0usize;
+        for (key, value) in args {
+            if value.is_array() || value.is_object() {
+                return;
+            }
+            bytes = bytes
+                .saturating_add(key.len())
+                .saturating_add(value.as_str().map_or(0, str::len));
+            if bytes > MAX_BYTES {
+                return;
+            }
+        }
+        // Resolve the actual tool first; a replacement with the same name
+        // must not inherit the built-in's opt-in.
+        if let Some(tool) = context
+            .tools
+            .iter()
+            .find(|tool| tool.schema().name == call.name)
+        {
+            if tool.supports_early_argument_preparation() {
+                let prepared = prepare_tool_arguments(tool.as_ref(), call);
+                self.0.push(EarlyToolEntry {
+                    call: call.clone(),
+                    tool: Arc::clone(tool),
+                    prepared,
+                });
+            }
+        }
+    }
+
+    fn take(&mut self, call: &ToolCall, tool: &Arc<dyn AgentTool>) -> Option<PreparedArguments> {
+        let index = self
+            .0
+            .iter()
+            .position(|entry| Arc::ptr_eq(tool, &entry.tool) && &entry.call == call)?;
+        Some(self.0.swap_remove(index).prepared)
     }
 }
 

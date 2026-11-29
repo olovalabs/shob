@@ -85,4 +85,4 @@ nix = { version = "0.29", features = ["process", "signal"] }
 
 [dev-dependencies]
 base64 = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }

@@ -3069,7 +3069,9 @@ fn build_tools(ctx: &ExecutionToolContext, args: &Args) -> Vec<HarnessTool> {
         return Vec::new();
     }
     // Keep the coding tools aligned with Pi and expose shob's read-only docs
-    // lookup as a default assistant capability.
+    // lookup as a default assistant capability. Do not register `shell_job`
+    // here: OsExecutionEnv is not isolated, and an approval hook matching
+    // `bash` would not automatically apply to a `shell_job` launch.
     //
     // Replay policy (native `ToolDeclaration.replay`): only tools that are
     // genuinely free of side effects may be re-run when a crash leaves their
@@ -5125,6 +5127,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn requesting_shell_job_does_not_enable_host_execution() {
+        let env = Arc::new(OsExecutionEnv::with_cwd(PathBuf::from(".")));
+        let context = ExecutionToolContext::new(env.clone(), Some(env));
+        let args = Args {
+            tools: Some(vec!["bash".into(), tools::tools::shell_job::NAME.into()]),
+            ..Default::default()
+        };
+        let tools = build_tools(&context, &args);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].tool.schema().name, "bash");
+        assert_eq!(
+            tools[0].tool.execution_mode(),
+            agent::types::ToolExecutionMode::Sequential
+        );
     }
 
     #[test]

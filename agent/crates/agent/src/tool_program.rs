@@ -431,6 +431,7 @@ impl ToolProgram {
                                         &call,
                                         &config,
                                         &emit,
+                                        None,
                                     ),
                                 ),
                             );

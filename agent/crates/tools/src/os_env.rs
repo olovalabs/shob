@@ -151,7 +151,7 @@ impl OsExecutionEnv {
     }
 
     /// Resolve a path (tilde, file://, absolute/relative) against `cwd`. Pure.
-    fn resolve_path(cwd: &Path, path: &str) -> PathBuf {
+    pub(crate) fn resolve_path(cwd: &Path, path: &str) -> PathBuf {
         let mut p = path.to_string();
         // Tilde expansion (literal only).
         if p == "~" {
@@ -1438,7 +1438,20 @@ impl Shell for OsExecutionEnv {
         if cancel.map(|t| t.is_cancelled()).unwrap_or(false) {
             return Err(ExecutionError::aborted());
         }
-        let exit_code = status.code().unwrap_or(0);
+        let exit_code = match status.code() {
+            Some(code) => code,
+            None => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    -status.signal().unwrap_or(1)
+                }
+                #[cfg(not(unix))]
+                {
+                    1
+                }
+            }
+        };
         Ok(ShellOutput {
             stdout: stdout_buf,
             stderr: stderr_buf,

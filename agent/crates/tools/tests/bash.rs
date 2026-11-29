@@ -728,3 +728,30 @@ async fn compact_truncated_capture_is_labeled_partial_not_a_runner_summary() {
     let path = result.details["full_output_path"].as_str().unwrap();
     assert_eq!(env.read_text_file(path, None).await.unwrap(), raw);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shell_signal_is_not_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Arc::new(tools::OsExecutionEnv::with_cwd(dir.path().to_path_buf()));
+    let tool = tools::create_bash_tool(&ExecutionToolContext::new(env, None), None);
+    let error = run_bash(tool, serde_json::json!({"command": "kill -TERM $$"}))
+        .await
+        .unwrap_err();
+    assert!(err_text(&error).contains("terminated by signal 15"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shell_workdir_is_resolved_for_preparation_and_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir.path().join("nested path");
+    std::fs::create_dir(&child).unwrap();
+    let env = Arc::new(tools::OsExecutionEnv::with_cwd(dir.path().to_path_buf()));
+    let tool = tools::create_bash_tool(&ExecutionToolContext::new(env, None), None);
+    let args = serde_json::json!({"command": "printf '%s' \"$PWD\"", "workdir": "nested path"});
+    let prepared = tool.prepare_arguments(args.clone()).unwrap();
+    assert_eq!(prepared["workdir"].as_str(), child.to_str());
+    let result = run_bash(tool, args).await.unwrap();
+    assert!(text_output(&result).ends_with("/nested path"));
+}
