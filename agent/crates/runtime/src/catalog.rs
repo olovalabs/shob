@@ -1,7 +1,7 @@
 //! Native, frozen provider/model metadata and credential-scoped HTTP discovery.
 //!
-//! Data is derived from oh-my-pi's MIT-licensed catalog at [`UPSTREAM_REVISION`],
-//! unioned with Shob's pre-existing provider catalog. No upstream code executes.
+//! Data is derived from the MIT-licensed Oh My Pi and Pi catalogs and merged
+//! with Shob's existing providers. No upstream code executes at runtime.
 use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
 
 use ai::{Api, InputModality, Model, ModelCost, StreamingProtocolCompat};
@@ -87,7 +87,9 @@ pub fn is_chat_model(model: &Model) -> bool {
             | "web-search"
             | "local-inference"
             | "typesafe"
+            | "typesafe-system-one"
             | "workers-ai-systemone"
+            | "cloudflare-workers-ai-system-one"
     ) {
         return false;
     }
@@ -140,6 +142,7 @@ pub(crate) struct EndpointDefaults {
     vertex_project: Option<String>,
     vertex_location: String,
     aws_region: Option<String>,
+    cloudflare_account: Option<String>,
 }
 
 impl EndpointDefaults {
@@ -183,6 +186,7 @@ impl EndpointDefaults {
                 .or_else(|| env("GCLOUD_PROJECT")),
             vertex_location: env("GOOGLE_CLOUD_LOCATION").unwrap_or_else(|| "global".to_owned()),
             aws_region: crate::cloud_auth::aws_region(values),
+            cloudflare_account: env("CLOUDFLARE_ACCOUNT_ID"),
         }
     }
 
@@ -243,6 +247,11 @@ impl EndpointDefaults {
                 if !explicit_base {
                     model.base_url = model.base_url.replace("{region}", region);
                 }
+            }
+        }
+        if model.provider == "cloudflare-workers-ai" && !explicit_base {
+            if let Some(account) = &self.cloudflare_account {
+                model.base_url = model.base_url.replace("<account>", account);
             }
         }
         if !headers.is_empty() {
@@ -754,6 +763,82 @@ mod tests {
     }
 
     #[test]
+    fn openai_and_codex_offer_the_requested_chat_models() {
+        let (models, _) = crate::provider::catalog_with_diagnostics(
+            ModelsConfig::default(),
+            &[],
+            &BTreeMap::new(),
+        );
+        for (id, codex_context) in [
+            ("gpt-6.2-astra", 272_000),
+            ("gpt-6.2-sol", 500_000),
+            ("gpt-6.1-sol", 500_000),
+            ("gpt-6.1-terra", 500_000),
+            ("gpt-6-astra", 272_000),
+            ("gpt-6-sol", 272_000),
+            ("gpt-6-luna", 272_000),
+            ("gpt-5.6-luna", 272_000),
+            ("gpt-5.6-sol", 272_000),
+            ("gpt-5.6-terra", 272_000),
+        ] {
+            for (provider, api, base_url) in [
+                ("openai", Api::OpenaiResponses, "https://api.openai.com/v1"),
+                (
+                    "openai-codex",
+                    Api::OpenaiCodexResponses,
+                    "https://chatgpt.com/backend-api",
+                ),
+            ] {
+                let model = models
+                    .iter()
+                    .find(|model| model.provider == provider && model.id == id)
+                    .unwrap_or_else(|| panic!("missing {provider}/{id}"));
+                assert!(is_chat_model(model), "{provider}/{id} must support chat");
+                assert_eq!(model.api, api, "{provider}/{id}");
+                assert_eq!(model.base_url, base_url, "{provider}/{id}");
+                let expected_context = if provider == "openai-codex" {
+                    codex_context
+                } else {
+                    272_000
+                };
+                assert_eq!(model.context_window, expected_context, "{provider}/{id}");
+            }
+        }
+    }
+
+    #[test]
+    fn pi_models_keep_native_routes_and_tiered_pricing() {
+        let models = crate::provider::builtin_catalog();
+        for (provider, id, api) in [
+            ("ant-ling", "Ling-3.2-flash", Api::OpenaiCompletions),
+            (
+                "cloudflare-workers-ai",
+                "@cf/google/gemma-4-26b-a4b-it",
+                Api::OpenaiCompletions,
+            ),
+            ("kimi-code", "k3.1-pro", Api::AnthropicMessages),
+            ("mistral", "codestral-latest", Api::OpenaiCompletions),
+            (
+                "openrouter",
+                "~anthropic/claude-fable-latest",
+                Api::Other("openrouter".into()),
+            ),
+        ] {
+            let model = models
+                .iter()
+                .find(|model| model.provider == provider && model.id == id)
+                .unwrap_or_else(|| panic!("missing {provider}/{id}"));
+            assert_eq!(model.api, api);
+            assert!(is_chat_model(model));
+        }
+        let sol = models
+            .iter()
+            .find(|model| model.provider == "openai-codex" && model.id == "gpt-5.6-sol")
+            .unwrap();
+        assert_eq!(sol.cost.tiers[0].input_tokens_above, 272_000);
+    }
+
+    #[test]
     fn nonchat_models_retain_metadata_without_claiming_chat_support() {
         let provider = builtin_provider("openrouter").unwrap();
         let model = provider
@@ -770,6 +855,8 @@ mod tests {
             "openai-decisions",
             "openai-embeddings",
             "openrouter-video",
+            "typesafe-system-one",
+            "cloudflare-workers-ai-system-one",
             "xai-tts",
         ] {
             let model = Model::new(
@@ -977,6 +1064,10 @@ mod tests {
                 "fixture-project".to_owned(),
             ),
             ("AWS_REGION".to_owned(), "eu-west-1".to_owned()),
+            (
+                "CLOUDFLARE_ACCOUNT_ID".to_owned(),
+                "fixture-account".to_owned(),
+            ),
         ]);
         let defaults = EndpointDefaults::new(&values);
         let mut azure = Model::new("gpt-fixture", "GPT", Api::AzureOpenaiResponses, "azure", "");
@@ -1022,6 +1113,18 @@ mod tests {
         assert_eq!(
             bedrock.headers.as_ref().unwrap()["x-omp-aws-region"],
             "eu-west-1"
+        );
+        let mut workers = Model::new(
+            "workers-fixture",
+            "Workers AI",
+            Api::OpenaiCompletions,
+            "cloudflare-workers-ai",
+            "https://api.cloudflare.com/client/v4/accounts/<account>/ai/v1",
+        );
+        defaults.apply(&mut workers, &ModelsConfig::default());
+        assert_eq!(
+            workers.base_url,
+            "https://api.cloudflare.com/client/v4/accounts/fixture-account/ai/v1"
         );
     }
 }

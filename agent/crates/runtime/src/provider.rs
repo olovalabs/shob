@@ -890,19 +890,37 @@ pub(crate) fn builtin_catalog() -> Vec<Model> {
         config::provider_to_models("google", &google, &BTreeMap::new())
             .expect("Gemini uses the OpenAI completions protocol"),
     );
-    let mut known: std::collections::BTreeSet<_> = catalog
+    let mut known: BTreeMap<_, _> = catalog
         .iter()
-        .map(|model| (model.provider.clone(), model.id.clone()))
+        .enumerate()
+        .map(|(index, model)| ((model.provider.clone(), model.id.clone()), index))
         .collect();
     for provider in crate::catalog::builtin_providers() {
         for model in &provider.models {
-            if known.insert((model.provider.clone(), model.id.clone())) {
-                let mut model = model.clone();
-                let overrides = model.headers.take().unwrap_or_default();
-                if !provider.headers.is_empty() {
-                    model.headers = Some(provider.headers.clone());
+            let key = (model.provider.clone(), model.id.clone());
+            let index = known.get(&key).copied();
+            if let Some(index) = index {
+                let native = &mut catalog[index];
+                if native.api != model.api {
+                    // Gemini 3.8 Flash deliberately uses the OpenAI-compatible route.
+                    native.name.clone_from(&model.name);
+                    native.context_window = model.context_window;
+                    native.max_tokens = model.max_tokens;
+                    native.cost.clone_from(&model.cost);
+                    native.cost_configured = model.cost_configured;
+                    continue;
                 }
-                merge_auth_headers(&mut model, &overrides);
+            }
+            let mut model = model.clone();
+            let overrides = model.headers.take().unwrap_or_default();
+            if !provider.headers.is_empty() {
+                model.headers = Some(provider.headers.clone());
+            }
+            merge_auth_headers(&mut model, &overrides);
+            if let Some(index) = index {
+                catalog[index] = model;
+            } else {
+                known.insert(key, catalog.len());
                 catalog.push(model);
             }
         }

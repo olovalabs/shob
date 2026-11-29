@@ -26,9 +26,9 @@ Native provider catalog and wire-protocol adaptations
     Copyright (c) 2026 Stencil Labs, Inc.
     Licensed under the MIT License; retained in LICENSE.
 
-The provider catalog data and native Rust protocol/authentication adaptations
-follow this MIT-licensed reference. No OMP executable, JavaScript runtime, or
-TypeScript provider implementation is loaded to execute these providers.
+The provider catalog data also incorporates Pi's MIT-licensed model catalog
+at revision b9aae35961ad04dac4eba04fd64e66678efe9d12, copyright (c) 2026
+Earendil Inc. No upstream executable or TypeScript provider code runs at runtime.
 
 Third-party dependencies
 ------------------------

@@ -219,7 +219,7 @@ Diagnose configuration issues:
 shob integration doctor
 ```
 
-To use Shob's native AI chat, switch a terminal pane to **Agent** mode and run `/auth` to connect your model provider.
+To use Shob's native AI chat, switch a terminal pane to **Agent** mode and run `/auth` to connect your model provider. For Cloudflare Workers AI, also set `CLOUDFLARE_ACCOUNT_ID` in Shob's environment.
 
 The context ring in a native chat shows tokens used, the context limit, and the percentage full. It updates when a model step reports usage, including steps that finish before the chat turn ends. Click it to open the **Context** tab in the right sidebar. Cost covers the recorded conversation, and unavailable values show as `—`. You can inspect Shob's raw transcript records and export the conversation as JSON.
 
