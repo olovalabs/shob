@@ -232,10 +232,10 @@ tool approval path as the public Gemini API.
 
 ### 2.8 Native provider catalog and authentication
 
-`runtime::catalog` embeds a frozen, MIT-licensed provider/model snapshot from
-Oh My Pi revision `73d7521269a1212fc2b2790a2e8c08424496c953`, unioned with
-Shob's existing identities. Provider endpoints, wire APIs, capabilities and
-credential environment aliases are native Rust metadata; no OMP code executes.
+`runtime::catalog` embeds a frozen model snapshot merged from Pi and Oh My Pi;
+source revisions are recorded in `agent/crates/runtime/src/catalog.json`.
+Shob keeps its own provider identities, credential rules and wire routes, so a
+snapshot refresh does not switch accounts or invalidate saved model selections.
 Explicit `models.json` configuration retains precedence. Server/account model
 discovery supplies real model IDs for dynamic providers.
 
