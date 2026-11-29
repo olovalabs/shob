@@ -114,6 +114,10 @@ impl AgentTool for FindTool {
         agent::ToolExecutionMode::Parallel
     }
 
+    fn supports_early_argument_preparation(&self) -> bool {
+        true
+    }
+
     async fn execute(
         &self,
         _tool_call_id: &str,

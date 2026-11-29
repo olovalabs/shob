@@ -39,6 +39,14 @@ pub trait AgentTool: Send + Sync {
         ToolExecutionMode::Sequential
     }
 
+    /// Opt audited built-in readers into argument preparation on `ToolCallEnd`.
+    /// The schema must be fixed and self-contained, and preparation must be
+    /// deterministic, bounded, and free of I/O and other observable effects.
+    /// This does not authorize execution or move any hooks before settlement.
+    fn supports_early_argument_preparation(&self) -> bool {
+        false
+    }
+
     /// Optional compatibility shim for raw tool-call arguments before schema
     /// validation. Default is identity. Mirrors TS `prepareArguments`.
     fn prepare_arguments(&self, args: serde_json::Value) -> Result<serde_json::Value, AgentError> {

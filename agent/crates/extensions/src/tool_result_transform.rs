@@ -134,6 +134,9 @@ impl AgentTool for TransformedTool {
     fn execution_mode(&self) -> ToolExecutionMode {
         self.tool.execution_mode()
     }
+    fn supports_early_argument_preparation(&self) -> bool {
+        self.tool.supports_early_argument_preparation()
+    }
     fn prepare_arguments(&self, args: Value) -> Result<Value, AgentError> {
         self.tool.prepare_arguments(args)
     }
