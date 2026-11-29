@@ -76,6 +76,7 @@ mod diagnostics;
 mod file_icons;
 mod file_preview;
 mod files_surface;
+mod git_hosting;
 mod git_workspace;
 mod integrations;
 mod logos;

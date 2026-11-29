@@ -489,6 +489,7 @@ struct AppState {
     project_change_counts: HashMap<PathBuf, Option<project_diff::ChangeSummary>>,
     /// Cached Git workspace snapshots keyed by active directory.
     git_snapshots: HashMap<PathBuf, git_workspace::GitWorkspaceSnapshot>,
+    github_status: git_hosting::PullRequestCache,
     conversation_header_branch: Option<(PathBuf, SharedString)>,
     conversation_header_menu_focus: gpui::FocusHandle,
     git_requests: HashMap<PathBuf, workspace_switcher::GitRequest>,

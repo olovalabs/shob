@@ -12,6 +12,16 @@ fn sidebar_bot_icon(avatar: impl IntoElement) -> Div {
         .child(avatar)
 }
 
+fn pr_badge_color(state: git_hosting::PullRequestState, tokens: ThemeTokens) -> Hsla {
+    use git_hosting::PullRequestState::*;
+    match state {
+        Open => tokens.block_success,
+        Merged => tokens.model_picker_accent,
+        Closed => tokens.block_failure,
+        Draft => tokens.sidebar_muted,
+    }
+}
+
 impl AppState {
     fn start_sidebar_thread_rename(
         &mut self,
@@ -236,13 +246,9 @@ impl AppState {
         let active = row.revealed_active
             || self.sidebar_thread_is(row, active_key.unwrap_or((usize::MAX, usize::MAX)));
         let (status, status_color) = self.sidebar_thread_status(session, now_ms, tokens);
-        let branch = session
-            .panes
-            .first()
-            .and_then(|pane| pane.chat.workspace_override.as_ref().or(pane.cwd.as_ref()))
-            .and_then(|path| self.git_snapshots.get(path))
-            .or_else(|| self.git_snapshots.get(project.session_dir(session)))
-            .and_then(|snapshot| snapshot.current_branch.as_deref());
+        let git = self.sidebar_session_git(project, session);
+        let branch = git.and_then(|snapshot| snapshot.current_branch.as_deref());
+        let pr_badge = self.sidebar_pr_badge(session, git, tokens);
         let draft = self.sidebar_has_unsent_draft(session, cx);
         let row_id = format!("session-row-{}", session.id);
         let element = div()
@@ -303,7 +309,7 @@ impl AppState {
                     self.render_sidebar_thread_title(session, tokens),
                 ),
             )
-            .when(branch.is_some() || draft, |card| {
+            .when(branch.is_some() || draft || pr_badge.is_some(), |card| {
                 card.child(
                     div()
                         .flex()
@@ -315,6 +321,7 @@ impl AppState {
                         .child(div().flex_1().min_w_0().truncate().child(
                             branch.map(SharedString::from).unwrap_or_default(),
                         ))
+                        .children(pr_badge)
                         .when(draft, |parent| parent.child("Draft"))
                         .child(session_logo_icon(session.logo.clone(), tokens.sidebar_icon)),
                 )
@@ -366,10 +373,11 @@ impl AppState {
         let bot = self.bots.get(&session.uid);
         let row_id = format!("session-row-{}", session.id);
         let project_idx = row.project_idx;
+        let git = self.sidebar_session_git(&self.projects[project_idx], session);
         let branch = (bot.is_none() && folder && self.settings.sidebar.multiline_folder_rows)
-            .then(|| self.git_snapshots.get(self.projects[project_idx].session_dir(session))
-                .and_then(|snapshot| snapshot.current_branch.as_deref()))
+            .then(|| git.and_then(|snapshot| snapshot.current_branch.as_deref()))
             .flatten();
+        let pr_badge = bot.is_none().then(|| self.sidebar_pr_badge(session, git, tokens)).flatten();
         let element = div()
             .id(ElementId::Name(row_id.clone().into()))
             .debug_selector(move || row_id.clone())
@@ -403,6 +411,7 @@ impl AppState {
                 .when_some(branch, |title, branch| {
                     title.child(div().text_xs().truncate().text_color(tokens.sidebar_muted).child(branch.to_owned()))
                 }))
+            .children(pr_badge)
             .when(bot.is_none(), |row| {
                 row.child(session_logo_icon(session.logo.clone(), tokens.sidebar_icon))
             })
@@ -415,6 +424,31 @@ impl AppState {
                 cx,
             ));
         self.sidebar_row_interactions(element, row, session, tokens, cx)
+    }
+
+    fn sidebar_session_git(&self, project: &Project, session: &Session) -> Option<&git_workspace::GitWorkspaceSnapshot> {
+        let directory = session.panes.iter().find(|pane| pane.chat.active && pane.preview_owner.is_none())
+            .or_else(|| session.panes.iter().find(|pane| pane.preview_owner.is_none()))
+            .map_or_else(|| project.session_dir(session).as_path(), |pane| self.agent_working_directory_ref(pane));
+        self.git_snapshots.get(directory)
+    }
+
+    fn sidebar_pr_badge(
+        &self,
+        session: &Session,
+        git: Option<&git_workspace::GitWorkspaceSnapshot>,
+        tokens: ThemeTokens,
+    ) -> Option<impl IntoElement> {
+        let pr = self.github_status.get(git?.github.as_ref()?)?.pr.as_ref()?;
+        let url = pr.url.clone();
+        Some(div().id(("sidebar-pull-request", session.id)).role(gpui::Role::Link)
+            .debug_selector(|| "sidebar-pull-request".into())
+            .flex_shrink_0().px(px(4.0)).rounded(px(4.0)).text_xs().cursor_pointer()
+            .text_color(pr_badge_color(pr.state, tokens))
+            .hover(|badge| badge.bg(tokens.sidebar_item_hover))
+            .child(format!("#{} {}", pr.number, pr.state.label()))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(url.as_str()); }))
     }
 
     fn sidebar_thread_status_menu(

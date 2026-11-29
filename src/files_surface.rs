@@ -63,10 +63,29 @@ struct Change {
 
 struct Repository {
     root: PathBuf,
-    branch: String,
+    branch: Option<String>,
+    has_origin: bool,
+    has_upstream: bool,
     changes: Vec<Change>,
     statuses: HashMap<PathBuf, String>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RemoteAction {
+    Fetch,
+    Pull,
+    Push,
+}
+
+impl Repository {
+    fn allows(&self, action: RemoteAction) -> bool {
+        match action {
+            RemoteAction::Fetch => self.has_origin,
+            RemoteAction::Pull => self.has_upstream && self.branch.is_some(),
+            RemoteAction::Push => self.has_origin && self.branch.is_some(),
+        }
+    }
+}
+
 struct Editor {
     path: PathBuf,
     input: Entity<InputState>,
@@ -207,12 +226,52 @@ fn run(root: &Path, args: &[&str]) -> Result<String, String> {
         &args.iter().map(std::ffi::OsStr::new).collect::<Vec<_>>(),
     )
 }
+fn current_branch(root: &Path) -> Option<String> {
+    run(root, &["symbolic-ref", "-q", "HEAD"])
+        .ok()
+        .and_then(|name| {
+            name.trim_end()
+                .strip_prefix("refs/heads/")
+                .map(str::to_owned)
+        })
+}
+
+async fn sync_remote(
+    root: &Path,
+    branch: Option<&str>,
+    has_upstream: bool,
+    action: RemoteAction,
+) -> Result<String, String> {
+    if action != RemoteAction::Fetch
+        && (branch.is_none() || current_branch(root).as_deref() != branch)
+    {
+        return Err("The branch changed. Refresh before syncing.".into());
+    }
+    let refspec;
+    let args = match action {
+        RemoteAction::Fetch => vec!["fetch", "--", "origin"],
+        RemoteAction::Pull => vec!["pull", "--no-rebase", "--ff-only"],
+        RemoteAction::Push => {
+            let branch = branch.unwrap();
+            refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+            let mut args = vec!["-c", "push.followTags=false", "push"];
+            if !has_upstream {
+                args.push("--set-upstream");
+            }
+            args.extend(["--", "origin", &refspec]);
+            args
+        }
+    };
+    crate::git_hosting::command("git", Some(root), &args, std::time::Duration::from_secs(60)).await
+}
+
 fn repository(directory: &Path) -> Result<Repository, String> {
     let root = PathBuf::from(
         run(directory, &["rev-parse", "--show-toplevel"])?.trim_end_matches(['\r', '\n']),
     );
-    let branch = run(&root, &["symbolic-ref", "--short", "-q", "HEAD"])
-        .unwrap_or_else(|_| "Detached HEAD".into());
+    let branch = current_branch(&root);
+    let has_origin = run(&root, &["remote", "get-url", "origin"]).is_ok();
+    let has_upstream = run(&root, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).is_ok();
     let status = run(
         &root,
         &[
@@ -241,7 +300,9 @@ fn repository(directory: &Path) -> Result<Repository, String> {
     Ok(Repository {
         root,
         statuses,
-        branch: branch.trim().into(),
+        branch,
+        has_origin,
+        has_upstream,
         changes,
     })
 }
@@ -382,6 +443,10 @@ impl FilesSurface {
         cx.defer_in(window, |this, window, cx| this.restore_next(window, cx));
         this
     }
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn show_git(&mut self, cx: &mut Context<Self>) {
         self.git = true;
         self.refresh(cx);
@@ -692,6 +757,19 @@ impl FilesSurface {
         }));
         cx.notify();
     }
+    fn remote_action(&mut self, action: RemoteAction, cx: &mut Context<Self>) {
+        let Some(repo) = self.repository.as_ref().filter(|repo| repo.allows(action)) else {
+            return;
+        };
+        let root = repo.root.clone();
+        let branch = repo.branch.clone();
+        let has_upstream = repo.has_upstream;
+        self.run_operation(
+            async move { sync_remote(&root, branch.as_deref(), has_upstream, action).await },
+            cx,
+        );
+    }
+
     fn git_action(&mut self, args: Vec<std::ffi::OsString>, cx: &mut Context<Self>) {
         if self.operation.is_some() {
             return;
@@ -700,17 +778,28 @@ impl FilesSurface {
             return;
         };
         let root = repo.root.clone();
+        self.run_operation(
+            async move {
+                git(
+                    &root,
+                    &args.iter().map(|s| s.as_os_str()).collect::<Vec<_>>(),
+                )
+            },
+            cx,
+        );
+    }
+
+    fn run_operation(
+        &mut self,
+        operation: impl Future<Output = Result<String, String>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.operation.is_some() {
+            return;
+        }
         self.message = "Running Git…".into();
         self.operation = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    git(
-                        &root,
-                        &args.iter().map(|s| s.as_os_str()).collect::<Vec<_>>(),
-                    )
-                })
-                .await;
+            let result = cx.background_executor().spawn(operation).await;
             let _ = this.update(cx, |this, cx| {
                 this.operation = None;
                 this.message = result

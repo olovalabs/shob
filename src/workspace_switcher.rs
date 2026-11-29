@@ -109,6 +109,52 @@ impl AppState {
         .detach();
     }
 
+    pub(crate) fn schedule_pull_request_refresh(
+        &mut self,
+        dir: &Path,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(branch) = self
+            .git_snapshots
+            .get(dir)
+            .and_then(|snapshot| snapshot.github.clone())
+        else {
+            return;
+        };
+        self.refresh_github_branch(branch, force, cx);
+    }
+
+    pub(crate) fn refresh_sidebar_pull_requests(&mut self, cx: &mut Context<Self>) {
+        if let Some(branch) = self.github_status.next_sidebar_refresh() {
+            self.refresh_github_branch(branch, false, cx);
+        }
+    }
+
+    fn refresh_github_branch(
+        &mut self,
+        branch: git_hosting::GitHubBranch,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.github_status.begin(&branch, force) {
+            return;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let query = branch.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { query.pull_request().await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.github_status.finish(branch, result);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn apply_git_snapshot(
         &mut self,
         dir: PathBuf,
@@ -317,7 +363,12 @@ impl AppState {
         .detach();
     }
 
-    fn open_branch_picker(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_branch_picker(
+        &mut self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };

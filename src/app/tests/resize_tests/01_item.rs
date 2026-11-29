@@ -131,6 +131,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         mounted_chat_panes: std::cell::RefCell::new(Vec::new()),
         project_change_counts: HashMap::new(),
         git_snapshots: HashMap::new(),
+        github_status: Default::default(),
         conversation_header_branch: None,
         conversation_header_menu_focus: cx.focus_handle(),
         git_requests: HashMap::new(),
@@ -1049,6 +1050,60 @@ fn agent_changes_indicator_opens_the_reusable_changes_pane() {
                 .any(|pane| pane.preview_owner == Some(1) && pane.diff_preview.is_some())
         );
     });
+}
+
+#[test]
+fn chat_and_sidebar_show_pr_for_the_worktree_not_the_project() {
+    use git_hosting::{GitHubBranch, GitHubRepo, PullRequest, PullRequestState};
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let worktree = tempfile::tempdir().unwrap();
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.settings.agent_layout = true;
+        state.sidebar_visible = true;
+        let chat = &mut state.pane_mut(1).unwrap().chat;
+        chat.active = true;
+        chat.info_open_compact = true;
+        chat.workspace_override = Some(worktree.path().to_path_buf());
+        chat.prompt_title = Some("PR thread".into());
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "PR thread".into())));
+        let repo = GitHubRepo::from_remote("https://github.com/example/repo").unwrap();
+        let branch = GitHubBranch {
+            head: repo.clone(),
+            base: repo,
+            name: "feature".into(),
+        };
+        state.git_snapshots.insert(
+            worktree.path().into(),
+            git_workspace::GitWorkspaceSnapshot {
+                is_git_repo: true,
+                current_branch: Some(branch.name.clone()),
+                github: Some(branch.clone()),
+                ..Default::default()
+            },
+        );
+        assert!(state.github_status.begin(&branch, false));
+        state.github_status.finish(
+            branch,
+            Ok(Some(PullRequest {
+                number: 42,
+                title: "Add feature".into(),
+                url: url::Url::parse("https://github.com/example/repo/pull/42").unwrap(),
+                state: PullRequestState::Merged,
+            })),
+        );
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("open-project-pr").is_some());
+    assert!(cx.debug_bounds("sidebar-pull-request").is_some());
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.pane_mut(1).unwrap().chat.workspace_override = None;
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("open-project-pr").is_none());
+    assert!(cx.debug_bounds("sidebar-pull-request").is_none());
 }
 
 #[test]

@@ -374,6 +374,7 @@ fn run_gui() -> Result<()> {
                         mounted_chat_panes: std::cell::RefCell::new(Vec::new()),
                         project_change_counts: HashMap::new(),
                         git_snapshots: HashMap::new(),
+                        github_status: Default::default(),
                         conversation_header_branch: None,
                         conversation_header_menu_focus: cx.focus_handle(),
                         git_requests: HashMap::new(),
@@ -759,6 +760,10 @@ fn run_gui() -> Result<()> {
                                 });
                                 if let Some(dir) = &agent_dir {
                                     state.schedule_git_refresh(dir.clone(), cx);
+                                    state.schedule_pull_request_refresh(dir, false, cx);
+                                }
+                                if state.sidebar_visible || state.compact_sidebar_open {
+                                    state.refresh_sidebar_pull_requests(cx);
                                 }
                                 Some((header_dir, agent_dir))
                             }) else { break; };
@@ -781,11 +786,11 @@ fn run_gui() -> Result<()> {
                                         state.conversation_header_branch = branch;
                                         cx.notify();
                                     }
-                                    if let Some((directory, summary)) = agent {
-                                        if state.project_change_counts.get(&directory) != Some(&summary) {
-                                            state.project_change_counts.insert(directory, summary);
-                                            cx.notify();
-                                        }
+                                    if let Some((directory, summary)) = agent
+                                        && state.project_change_counts.get(&directory) != Some(&summary)
+                                    {
+                                        state.project_change_counts.insert(directory, summary);
+                                        cx.notify();
                                     }
                                 }).is_err() { break; }
                             }

@@ -204,19 +204,15 @@ impl AppState {
         let tokens = self.tokens(cx);
         let pane_id = pane.id;
         let active_dir = self.agent_working_directory_ref(pane);
-        let branch = self.git_snapshots.get(active_dir)
+        let git = self.git_snapshots.get(active_dir);
+        let branch = git
             .and_then(|snapshot| snapshot.current_branch.as_deref().map(SharedString::from))
-            .or_else(|| self.pane_git_branch(pane))
+            .or_else(|| git.filter(|snapshot| snapshot.is_git_repo).map(|_| "Detached HEAD".into()))
+            .or_else(|| pane.chat.workspace_override.is_none().then(|| self.pane_git_branch(pane)).flatten())
             .unwrap_or_else(|| "Not in a Git repository".into());
         let summary = self
             .project_change_counts
             .get(active_dir)
-            .or_else(|| {
-                self.pane_index
-                    .get(&pane_id)
-                    .and_then(|&(project, _, _)| self.projects.get(project))
-                    .and_then(|project| self.project_change_counts.get(&project.path))
-            })
             .and_then(Option::as_ref)
             .filter(|summary| summary.files > 0);
         let owner = self
@@ -438,11 +434,20 @@ impl AppState {
                             .border_color(tokens.border_subtle)
                             .child(
                                 div()
+                                    .id(("project-git-branch", pane_id))
                                     .h(px(30.0))
                                     .px(px(6.0))
                                     .flex()
                                     .items_center()
                                     .gap(px(10.0))
+                                    .when(!pane.chat.running && git.is_some_and(|git| git.is_git_repo), |row| {
+                                        row.cursor_pointer().role(gpui::Role::Button).aria_label("Switch branch")
+                                            .hover(|row| row.bg(tokens.pane_header_btn_hover))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.open_branch_picker(pane_id, window, cx);
+                                            }))
+                                    })
                                     .child(
                                         svg()
                                             .path("icons/git-branch.svg")
@@ -455,8 +460,11 @@ impl AppState {
                                             .text_size(px(12.0))
                                             .text_color(tokens.text_primary)
                                             .truncate()
-                                            .child(branch.clone()),
-                                    ),
+                                            .child(branch),
+                                    )
+                                    .when_some(git.and_then(|git| git.head_sha.as_ref()), |row, sha| {
+                                        row.child(div().text_xs().text_color(tokens.text_muted).child(sha.clone()))
+                                    }),
                             ),
                     )
                     .child(
@@ -487,15 +495,7 @@ impl AppState {
                                 MouseButton::Left,
                                 cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.open_files_surface(pane_id, window, cx);
-                                    if let Some(view) = this
-                                        .focused_pane_id
-                                        .and_then(|id| this.pane_ref(id))
-                                        .and_then(|p| p.files_surface.as_ref())
-                                        .map(|(view, _)| view.clone())
-                                    {
-                                        view.update(cx, |view, cx| view.show_git(cx));
-                                    }
+                                    this.open_git_surface(pane_id, window, cx);
                                 }),
                             ),
                     )
@@ -555,9 +555,64 @@ impl AppState {
                                     this.open_project_diff(pane_id, window, cx);
                                 }),
                             ),
-                    ),
+                    )
+                    .when_some(git.filter(|git| git.github.is_some()), |panel, git| {
+                        panel.child(self.render_project_pull_request(pane_id, git, active_dir, tokens, cx))
+                    }),
             )
             .children(self.render_active_agents(pane, tokens, window, cx))
+    }
+
+    fn render_project_pull_request(
+        &self,
+        pane_id: usize,
+        git: &git_workspace::GitWorkspaceSnapshot,
+        directory: &Path,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let branch = git.github.as_ref().unwrap();
+        let cached = self.github_status.get(branch);
+        let pending = self.github_status.is_pending(branch);
+        let pr = cached.and_then(|entry| entry.pr.as_ref());
+        let error = cached.and_then(|entry| entry.error.as_ref());
+        let directory = directory.to_owned();
+        let mut panel = div().mt(px(5.0)).pt(px(5.0)).px(px(6.0))
+            .border_t_1().border_color(tokens.border_subtle).flex().flex_col().gap(px(5.0))
+            .text_size(px(12.0))
+            .child(div().flex().items_center().justify_between()
+                .child(div().text_color(tokens.text_secondary).child("Pull request"))
+                .child(div().id(("refresh-project-pr", pane_id)).role(gpui::Role::Button)
+                    .aria_label("Refresh pull request").cursor_pointer()
+                    .text_color(tokens.text_muted).child(if pending { "Checking…" } else { "Refresh" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.schedule_pull_request_refresh(&directory, true, cx);
+                    }))));
+        if let Some(pr) = pr {
+            let url = pr.url.clone();
+            panel = panel.child(div().id(("open-project-pr", pane_id)).cursor_pointer()
+                .debug_selector(|| "open-project-pr".into())
+                .role(gpui::Role::Link).text_color(pr_badge_color(pr.state, tokens))
+                .child(format!("#{} · {}", pr.number, pr.state.label()))
+                .child(div().truncate().text_color(tokens.text_primary).child(pr.title.clone()))
+                .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(url.as_str()); }));
+        }
+        if let Some(error) = error {
+            panel = panel.child(div().text_xs().text_color(tokens.text_muted).child(error.clone()));
+        } else if pr.is_none() && cached.is_some() {
+            panel = panel.child(div().text_color(tokens.text_muted).child("No pull request for this branch"));
+        }
+        if !pr.is_some_and(|pr| matches!(pr.state, git_hosting::PullRequestState::Open | git_hosting::PullRequestState::Draft))
+            && (branch.head != branch.base || git.github_base_branch.as_deref() != Some(branch.name.as_str()))
+        {
+            let url = branch.compare_url(git.github_base_branch.as_deref());
+            panel = panel.child(div().id(("create-project-pr", pane_id)).cursor_pointer()
+                .role(gpui::Role::Link).text_color(tokens.text_secondary)
+                .child("Create pull request on GitHub ↗")
+                .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_url(url.as_str()); }));
+        }
+        panel
     }
 
     fn render_active_agents(
