@@ -6,8 +6,15 @@ struct ChatWorkTimer {
 
 impl Render for ChatWorkTimer {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let elapsed = chat_timestamp_ms().unwrap_or(self.started_at).saturating_sub(self.started_at);
-        div().text_size(px(12.)).text_color(self.color).child(agent_appearance::working_label(elapsed))
+        let elapsed = chat_timestamp_ms()
+            .unwrap_or(self.started_at)
+            .saturating_sub(self.started_at);
+        div()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(px(12.0))
+            .text_color(self.color)
+            .child(format!("({})", agent_appearance::work_duration(elapsed)))
     }
 }
 
@@ -900,11 +907,13 @@ impl AppState {
                     cx.notify();
                 });
             }
-            timer.cached(StyleRefinement::default().flex_shrink_0())
+            timer
         });
         div()
             .flex()
             .items_center()
+            .w_full()
+            .min_w_0()
             .gap(px(6.0))
             .py(px(2.0))
             .id(("agent-activity", pane_id))
@@ -924,16 +933,28 @@ impl AppState {
                     cx,
                 ))
             })
-            .when(!animate || cx.reduce_motion(), |status| {
-                status.child(sidebar_loader(0.0, tokens.text_muted).flex_shrink_0())
+            .when(!animate && !cx.reduce_motion(), |status| {
+                use gpui::{Animation, AnimationExt};
+
+                let color = tokens.text_muted;
+                status.child(sidebar_loader(0.0, color).with_animation(
+                    SharedString::from(format!("chat-activity-wave-{work_started_at:?}-{label}")),
+                    Animation::new(std::time::Duration::from_millis(3250)).with_max_fps(15.0),
+                    move |_, phase| sidebar_loader((phase * 5.0).rem_euclid(1.0), color),
+                ))
             })
+            .when(cx.reduce_motion(), |status| {
+                status.child(sidebar_loader(0.0, tokens.text_muted))
+            })
+            .child(
+                div()
+                    .text_color(tokens.text_primary)
+                    .text_size(px(12.0))
+                    .min_w_0()
+                    .truncate()
+                    .child(label.clone()),
+            )
             .children(timer)
-            .when(work_started_at.is_some() && label.as_str() != "Working…", |row| {
-                row.child(div().text_color(tokens.text_muted).text_size(px(12.)).child("·"))
-            })
-            .when(work_started_at.is_none() || label.as_str() != "Working…", |row| row.child(
-                div().text_color(tokens.text_muted).text_size(px(12.)).min_w_0().truncate().child(label.clone()),
-            ))
     }
 
     fn open_project_script_form(

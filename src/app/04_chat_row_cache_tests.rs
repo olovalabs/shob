@@ -374,17 +374,33 @@ fn chat_activity(messages: &[Arc<ChatMessage>]) -> String {
         .iter()
         .rev()
         .take_while(|message| message.role != ChatRole::User);
+    let mut latest_finished = None;
     let mut active = turn.clone().filter_map(|message| {
-        message
-            .tool
-            .as_ref()
-            .filter(|tool| tool.state == ToolState::Running)
+        let tool = message.tool.as_ref()?;
+        match tool.state {
+            ToolState::Running => Some(tool),
+            ToolState::Completed | ToolState::Failed => {
+                latest_finished.get_or_insert(tool);
+                None
+            }
+            ToolState::Unknown => None,
+        }
     });
-    if let Some(tool) = active.next() {
+    let active_tool = active.next();
+    let extra = active.count();
+    let phase = match turn.next() {
+        Some(message) if message.streaming && message.role == ChatRole::Thinking => "Thinking…",
+        Some(message) if message.streaming && message.role == ChatRole::Assistant => {
+            "Writing a response…"
+        }
+        _ if latest_finished.is_some() => "Continuing…",
+        _ => "Working…",
+    };
+    if let Some(tool) = active_tool.or(latest_finished) {
         let label = if chat_batch::is_batch(&tool.name) {
             chat_batch::title(tool)
         } else {
-            tool_activity(&tool.name).to_owned()
+            clip_tool_text(first_line(&tool.name), 60).0
         };
         let detail = if matches!(
             tool.name.to_ascii_lowercase().as_str(),
@@ -408,32 +424,29 @@ fn chat_activity(messages: &[Arc<ChatMessage>]) -> String {
         };
         let detail = first_line(detail);
         let detail = clip_tool_text(detail, 80).0;
-        let extra = active.count();
-        let mut activity = label.trim_end_matches('…').to_owned();
+        let label = label.trim_end_matches('…');
+        let mut activity = match tool.state {
+            ToolState::Running => label.to_owned(),
+            ToolState::Completed => format!("{phase} · {label} finished"),
+            ToolState::Failed => format!("{phase} · {label} failed"),
+            ToolState::Unknown => return phase.to_owned(),
+        };
         if let Some(count) = chat_batch::known_count(tool) {
             activity.push_str(" · ");
             activity.push_str(&chat_batch::call_count_label(count));
         } else if !detail.is_empty() {
             activity.push_str(" · ");
             activity.push_str(&detail);
-        } else if label == "Running a tool…" {
-            activity.push_str(" · ");
-            activity.push_str(&clip_tool_text(&tool.name, 40).0);
         }
         if extra > 0 {
             activity.push_str(&format!(" (+{extra} active)"));
         }
-        activity.push('…');
+        if active_tool.is_some() {
+            activity.push('…');
+        }
         return activity;
     }
-    match turn.next() {
-        Some(message) if message.streaming && message.role == ChatRole::Thinking => "Thinking…",
-        Some(message) if message.streaming && message.role == ChatRole::Assistant => {
-            "Writing a response…"
-        }
-        _ => "Working…",
-    }
-    .to_owned()
+    phase.to_owned()
 }
 
 fn chat_activity_tooltip(messages: &[Arc<ChatMessage>]) -> String {
@@ -470,19 +483,20 @@ fn chat_activity_tooltip(messages: &[Arc<ChatMessage>]) -> String {
                 })
                 .unwrap_or(&tool.display.view.subtitle);
             let detail = clip_tool_text(first_line(detail), 300).0;
-            if detail.is_empty() {
-                format!(
-                    "{} · {}",
-                    tool_activity(&tool.name).trim_end_matches('…'),
-                    tool.name
-                )
-            } else {
-                format!(
-                    "{} · {}",
-                    tool_activity(&tool.name).trim_end_matches('…'),
-                    detail
-                )
+            let mut line = format!(
+                "{} · {}",
+                clip_tool_text(first_line(&tool.name), 60).0,
+                tool_activity(&tool.name).trim_end_matches('…'),
+            );
+            if !detail.is_empty() {
+                line.push_str(" · ");
+                line.push_str(&detail);
             }
+            if let Some(output) = tool.preview.lines().map(str::trim).find(|line| !line.is_empty()) {
+                line.push_str("\n  Output: ");
+                line.push_str(&clip_tool_text(output, 120).0);
+            }
+            line
         })
         .chain((tools.len() > 10).then(|| format!("And {} more active tools", tools.len() - 10)))
         .collect::<Vec<_>>()
@@ -528,7 +542,7 @@ mod chat_activity_tests {
                 input: r#"{"path":"src/main.rs"}"#.into(),
             },
         );
-        assert_eq!(chat_activity(&messages), "Reading files · src/main.rs…");
+        assert_eq!(chat_activity(&messages), "read · src/main.rs…");
         push_chat_event(
             &mut messages,
             AgentEvent::ToolStart {
@@ -539,12 +553,21 @@ mod chat_activity_tests {
         );
         assert_eq!(
             chat_activity(&messages),
-            "Editing files · src/theme.rs (+1 active)…"
+            "edit · src/theme.rs (+1 active)…"
         );
         assert_eq!(
             chat_activity_tooltip(&messages),
-            "Editing files · src/theme.rs\nReading files · src/main.rs"
+            "edit · Editing files · src/theme.rs\nread · Reading files · src/main.rs"
         );
+        push_chat_event(
+            &mut messages,
+            AgentEvent::ToolUpdate {
+                id: Some("2".into()),
+                name: "edit".into(),
+                output: "Applying changes\nmore detail".into(),
+            },
+        );
+        assert!(chat_activity_tooltip(&messages).contains("Output: Applying changes\nread"));
         push_chat_event(
             &mut messages,
             AgentEvent::ToolEnd {
@@ -554,7 +577,25 @@ mod chat_activity_tests {
                 failed: false,
             },
         );
-        assert_eq!(chat_activity(&messages), "Editing files · src/theme.rs…");
+        assert_eq!(chat_activity(&messages), "edit · src/theme.rs…");
+        push_chat_event(
+            &mut messages,
+            AgentEvent::ToolEnd {
+                id: Some("2".into()),
+                name: "edit".into(),
+                output: String::new(),
+                failed: false,
+            },
+        );
+        assert_eq!(
+            chat_activity(&messages),
+            "Continuing… · edit finished · src/theme.rs"
+        );
+        push_chat_event(&mut messages, AgentEvent::Text("answer".into()));
+        assert_eq!(
+            chat_activity(&messages),
+            "Writing a response… · edit finished · src/theme.rs"
+        );
         messages.push(Arc::new(ChatMessage::new(ChatRole::User, "next".into())));
         assert_eq!(chat_activity(&messages), "Working…");
         push_chat_event(&mut messages, AgentEvent::Text("answer".into()));

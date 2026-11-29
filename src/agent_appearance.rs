@@ -86,21 +86,17 @@ impl ChatAppearance {
 }
 
 pub fn worked_label(millis: u64) -> String {
-    work_duration_label("Worked", millis)
+    format!("Worked for {}", work_duration(millis))
 }
 
-pub fn working_label(millis: u64) -> String {
-    work_duration_label("Working", millis)
-}
-
-fn work_duration_label(verb: &str, millis: u64) -> String {
+pub fn work_duration(millis: u64) -> String {
     let seconds = millis / 1000;
     if seconds >= 3600 {
-        format!("{verb} for {}h {}m", seconds / 3600, seconds % 3600 / 60)
+        format!("{}h {}m", seconds / 3600, seconds % 3600 / 60)
     } else if seconds >= 60 {
-        format!("{verb} for {}m {}s", seconds / 60, seconds % 60)
+        format!("{}m {}s", seconds / 60, seconds % 60)
     } else {
-        format!("{verb} for {seconds}s")
+        format!("{seconds}s")
     }
 }
 
