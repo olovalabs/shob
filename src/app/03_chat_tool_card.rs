@@ -865,6 +865,7 @@ struct AuthModal {
     model_filter: ModelPickerFilter,
     model_scroll: VirtualListScrollHandle,
     provider_scroll: VirtualListScrollHandle,
+    _filter_subscription: gpui::Subscription,
     focus: gpui::FocusHandle,
     cwd: PathBuf,
     methods_discovery: Option<std::sync::mpsc::Receiver<Result<(), String>>>,

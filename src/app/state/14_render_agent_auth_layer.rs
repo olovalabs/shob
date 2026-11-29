@@ -15,6 +15,7 @@ impl AppState {
         let tokens = self.tokens(cx);
         let backdrop = cx.theme().overlay;
         let page = auth.page;
+        let browsing = auth.selected.is_none() && auth.custom_provider.is_none();
         let pane = self.pane_ref(pane_id).unwrap();
         let trigger = pane.model_picker_bounds.get();
         let viewport = window.viewport_size();
@@ -88,7 +89,12 @@ impl AppState {
                             panel.w(picker_width).h(picker_height)
                         })
                         .when(page == AgentDialogPage::Auth, |panel| {
-                            panel.w(px(620.0)).shadow_lg()
+                            panel
+                                .w(px(640.0).min((viewport.width - px(32.0)).max(px(0.0))))
+                                .h(px(512.0).min((viewport.height - px(32.0)).max(px(0.0))))
+                                .border_1()
+                                .border_color(tokens.card_border)
+                                .shadow_lg()
                         })
                         .max_w(relative(0.97))
                         .max_h(relative(0.98))
@@ -97,13 +103,12 @@ impl AppState {
                         } else {
                             10.0
                         }))
-                        .border_1()
-                        .border_color(if page == AgentDialogPage::Models {
-                            tokens
-                                .model_picker_bg
-                                .blend(tokens.model_picker_accent.opacity(0.24))
-                        } else {
-                            tokens.card_border
+                        .when(page == AgentDialogPage::Models, |panel| {
+                            panel.border_1().border_color(
+                                tokens
+                                    .model_picker_bg
+                                    .blend(tokens.model_picker_accent.opacity(0.24)),
+                            )
                         })
                         .bg(if page == AgentDialogPage::Models {
                             tokens.model_picker_bg
@@ -128,31 +133,38 @@ impl AppState {
                         .when(page == AgentDialogPage::Auth, |panel| {
                             panel.child(
                                 div()
-                                    .h(px(60.0))
+                                    .h(px(50.0))
                                     .flex_shrink_0()
-                                    .px(px(20.0))
+                                    .pl(px(14.0))
+                                    .pr(px(8.0))
+                                    .pt(px(8.0))
                                     .flex()
-                                    .items_center()
-                                    .justify_between()
+                                    .items_start()
                                     .child(
                                         div()
                                             .flex()
-                                            .items_center()
-                                            .gap(px(9.0))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_start()
+                                            .gap(px(4.0))
+                                            .when(browsing, |header| {
+                                                header.flex_row_reverse().justify_between()
+                                            })
                                             .child(
                                                 div()
                                                     .id(("models-tab", pane_id))
                                                     .debug_selector(|| "agent-model-back".into())
-                                                    .size(px(30.0))
+                                                    .size(px(24.0))
+                                                    .flex_shrink_0()
                                                     .rounded(px(6.0))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
                                                     .cursor(CursorStyle::PointingHand)
                                                     .hover(move |view| view.bg(tokens.card_hover))
-                                                    .tooltip(|window, cx| {
+                                                    .tooltip(move |window, cx| {
                                                         gpui_component::tooltip::Tooltip::new(
-                                                            "Back to models",
+                                                            if browsing { "Back to models" } else { "Back to integrations" },
                                                         )
                                                         .build(window, cx)
                                                     })
@@ -166,27 +178,44 @@ impl AppState {
                                                         MouseButton::Left,
                                                         cx.listener(move |this, _, window, cx| {
                                                             cx.stop_propagation();
-                                                            this.set_agent_dialog_page(
-                                                                pane_id,
-                                                                AgentDialogPage::Models,
-                                                                window,
-                                                                cx,
-                                                            );
+                                                            if browsing {
+                                                                this.set_agent_dialog_page(
+                                                                    pane_id,
+                                                                    AgentDialogPage::Models,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            } else {
+                                                                this.back_to_provider_list(pane_id, window, cx);
+                                                            }
                                                         }),
                                                     ),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(16.0))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .child("Manage providers"),
+                                                    .min_w_0()
+                                                    .pt(px(3.0))
+                                                    .text_size(px(13.0))
+                                                    .line_height(px(18.0))
+                                                    .child("Integrations")
+                                                    .when(browsing, |title| {
+                                                        title.child(
+                                                            div()
+                                                                .truncate()
+                                                                .mt(px(4.0))
+                                                                .text_size(px(12.0))
+                                                                .text_color(tokens.text_secondary)
+                                                                .child("Connect services so Shob can use them."),
+                                                        )
+                                                    }),
                                             ),
                                     )
                                     .child(
                                         div()
                                             .id(("auth-close", pane_id))
                                             .debug_selector(|| "agent-dialog-close".into())
-                                            .size(px(30.0))
+                                            .size(px(24.0))
+                                            .flex_shrink_0()
                                             .rounded(px(6.0))
                                             .flex()
                                             .items_center()

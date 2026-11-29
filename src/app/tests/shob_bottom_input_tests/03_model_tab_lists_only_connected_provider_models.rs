@@ -114,7 +114,7 @@ fn model_tab_lists_only_connected_provider_models() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-provider-panel").is_some());
     assert!(cx.debug_bounds("auth-provider-3").is_none());
-    assert!(cx.debug_bounds("auth-provider-selected-0").is_some());
+    assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
     assert!(cx.debug_bounds("auth-provider-connected-1").is_some());
     assert!(cx.debug_bounds("auth-provider-connected-2").is_none());
     let connect = cx.debug_bounds("auth-provider-2").unwrap();
@@ -124,9 +124,13 @@ fn model_tab_lists_only_connected_provider_models() {
         assert_eq!(auth.selected.as_deref(), Some("anthropic"));
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("auth-provider-selected-0").is_none());
+    assert!(cx.debug_bounds("agent-dialog-filter").is_none());
+    assert!(cx.debug_bounds("auth-credential-title").is_some());
+    let back = cx.debug_bounds("agent-model-back").unwrap();
+    cx.simulate_click(back.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-dialog-filter").is_some());
     assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
-    assert!(cx.debug_bounds("auth-provider-selected-2").is_some());
 }
 
 #[test]
@@ -150,42 +154,27 @@ fn provider_icons_resolve_to_the_downloaded_set() {
     );
 }
 #[test]
-fn provider_page_cards_use_the_two_column_icon_grid() {
+fn provider_page_groups_connected_popular_and_other_services() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |s, window, cx| {
         s.open_agent_auth(id, AgentDialogPage::Auth, window, cx);
-        s.agent_catalog.data.providers = vec![
-            agent_auth::Provider {
-                name: None,
-                custom: false,
-                id: "openai".into(),
-                ready: false,
-                source: None,
-            },
-            agent_auth::Provider {
-                name: None,
-                custom: false,
-                id: "anthropic".into(),
-                ready: false,
-                source: None,
-            },
-            agent_auth::Provider {
-                name: None,
-                custom: false,
-                id: "google".into(),
-                ready: false,
-                source: None,
-            },
-            agent_auth::Provider {
-                name: None,
-                custom: false,
-                id: "github-copilot".into(),
-                ready: false,
-                source: None,
-            },
-        ];
+        s.agent_catalog.data.providers = [
+            ("302ai", false),
+            ("anthropic", false),
+            ("opencode-go", false),
+            ("opencode-zen", true),
+        ]
+        .into_iter()
+        .map(|(id, ready)| agent_auth::Provider {
+            name: None,
+            custom: false,
+            id: id.into(),
+            ready,
+            source: None,
+        })
+        .collect();
     });
     cx.draw_frame().expect("draw provider page");
 
@@ -194,11 +183,13 @@ fn provider_page_cards_use_the_two_column_icon_grid() {
     let c2 = cx.debug_bounds("auth-provider-2").unwrap();
     let c3 = cx.debug_bounds("auth-provider-3").unwrap();
 
-    assert!((c0.center().y - c1.center().y).abs() < px(1.0));
-    assert!(c0.right() < c1.left());
-    assert!(c0.top() < c2.top());
-    assert!((c2.center().y - c3.center().y).abs() < px(1.0));
-    assert!(c2.right() < c3.left());
+    let connected = cx.debug_bounds("auth-section-Connected").unwrap();
+    let popular = cx.debug_bounds("auth-section-Popular").unwrap();
+    let services = cx.debug_bounds("auth-section-Services").unwrap();
+    assert!(connected.top() < c0.top() && c0.top() < popular.top());
+    assert!(popular.top() < c1.top() && c1.top() < c2.top());
+    assert!(c2.top() < services.top() && services.top() < c3.top());
+    assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
 }
 
 #[test]
@@ -248,7 +239,7 @@ fn provider_disconnect_button_disconnects_without_switching_models() {
         cx.debug_bounds("auth-disconnect-0").is_none(),
         "disconnect button must disappear once disconnected"
     );
-    assert!(cx.debug_bounds("auth-provider-selected-0").is_none());
+    assert!(cx.debug_bounds("auth-provider-connected-0").is_none());
     state.read_with(&cx, |s, _| {
         assert_eq!(
             s.pane_ref(id).unwrap().chat.selected_model.as_ref(),
@@ -360,6 +351,8 @@ fn agent_dialog_filters_providers() {
         cx.debug_bounds("auth-provider-1").is_none(),
         "non-matching providers are filtered out"
     );
+    assert!(cx.debug_bounds("auth-section-Connected").is_some());
+    assert!(cx.debug_bounds("auth-section-Popular").is_none());
     cx.update_window_entity(&state, |s, window, cx| {
         let auth = s.pane_ref(id).unwrap().chat.auth.as_ref().unwrap();
         auth.filter.update(cx, |input, cx| input.set_value("", window, cx));

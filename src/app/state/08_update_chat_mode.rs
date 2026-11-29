@@ -63,8 +63,16 @@ impl AppState {
             InputState::new(window, cx).placeholder(if page == AgentDialogPage::Models {
                 "Search models..."
             } else {
-                "Search providers"
+                "Search"
             })
+        });
+        let provider_scroll = VirtualListScrollHandle::new();
+        let scroll = provider_scroll.clone();
+        let filter_subscription = cx.subscribe(&filter, move |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                cx.notify();
+            }
         });
         let focus = cx.focus_handle();
         filter.update(cx, |state, cx| state.focus(window, cx));
@@ -72,7 +80,8 @@ impl AppState {
             page,
             model_filter: ModelPickerFilter::All,
             model_scroll: VirtualListScrollHandle::new(),
-            provider_scroll: VirtualListScrollHandle::new(),
+            provider_scroll,
+            _filter_subscription: filter_subscription,
             focus,
             cwd,
             methods_discovery: None,
@@ -143,7 +152,7 @@ impl AppState {
             let placeholder = if page == AgentDialogPage::Models {
                 "Search models..."
             } else {
-                "Search providers"
+                "Search"
             };
             auth.filter.update(cx, |state, cx| {
                 state.set_placeholder(placeholder, window, cx);
@@ -223,6 +232,34 @@ impl AppState {
             self.settings.favorite_agent_models.push(model.clone());
         }
         self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
+    fn back_to_provider_list(
+        &mut self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(auth) = self
+            .pane_mut(pane_id)
+            .and_then(|pane| pane.chat.auth.as_mut())
+        else {
+            return;
+        };
+        if auth.provider_operation.is_some() {
+            return;
+        }
+        if let Some(mut login) = auth.login.take() {
+            login.cancel();
+        }
+        auth.selected = None;
+        auth.custom_provider = None;
+        auth.error = None;
+        auth.output.clear();
+        auth.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        auth.filter.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
