@@ -484,7 +484,7 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     agent_bridge::set_wake(Arc::new(move || { let _ = wake_tx.try_send(()); }));
     let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full).unwrap();
     let mut run = |mode, text: &str| {
-        bridge.send_turn(TurnPrompt { text, resume: None, context: None, browser: None, system_prompt_suffix: None, mode }).unwrap();
+        bridge.send_turn(TurnPrompt { text, skill_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode }).unwrap();
         let mut events = Vec::new();
         loop {
             wake_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();

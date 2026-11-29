@@ -205,6 +205,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         last_window_bounds: None,
         persistence_enabled: false,
         settings_section: SettingsSection::default(),
+        skills: SkillsUi::default(),
         settings_focus: cx.focus_handle(),
         browser_install: BrowserInstallState::NotInstalled,
         update_state: updater::State::default(),

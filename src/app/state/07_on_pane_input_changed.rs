@@ -12,39 +12,9 @@ impl AppState {
                 .and_then(|pane| pane.input_state.clone())
             {
                 let value = input.read(cx).text().to_string();
-                let items = agent_slash_completions(&value);
-                let browser_mentioned = agent_bridge::has_browser_mention(&value);
-                let prompt_empty = value.trim().is_empty();
-                let mut update_root = false;
-                if let Some(pane) = self.pane_mut(pane_id) {
-                    update_root = pane.input_browser_mentioned != browser_mentioned
-                        || (!pane.chat.follow_ups.is_empty() && pane.input_prompt_empty != prompt_empty)
-                        || pane.completion_menu.is_some()
-                        || !items.is_empty();
-                    pane.input_browser_mentioned = browser_mentioned;
-                    pane.input_prompt_empty = prompt_empty;
-                    let selected = pane
-                        .completion_menu
-                        .as_ref()
-                        .filter(|menu| menu.token == value)
-                        .map_or(0, |menu| menu.selected);
-                    pane.completion_menu = if items.is_empty() {
-                        None
-                    } else {
-                        Some(CompletionMenuState {
-                            start: 0,
-                            end: value.len(),
-                            token: value,
-                            selected: selected.min(items.len() - 1),
-                            items,
-                        })
-                    };
-                }
+                self.update_agent_completions(pane_id, value, cx);
                 if input.read(cx).inline_completion_text().is_some() {
                     input.update(cx, |state, cx| state.clear_inline_completion(cx));
-                }
-                if update_root {
-                    cx.notify();
                 }
             }
             return;
@@ -68,6 +38,43 @@ impl AppState {
             Some(text) if !text.is_empty() => state.set_inline_completion_text(text, cx),
             _ => state.clear_inline_completion(cx),
         });
+    }
+
+    fn update_agent_completions(&mut self, pane_id: usize, value: String, cx: &mut Context<Self>) {
+        let items = agent_slash_completions(&value, &self.skills.catalog.installed);
+        let browser_mentioned = agent_bridge::has_browser_mention(&value);
+        let skill_mentioned = skills::mention(&value);
+        let prompt_empty = value.trim().is_empty();
+        let Some(pane) = self.pane_mut(pane_id) else {
+            return;
+        };
+        let update_root = pane.input_browser_mentioned != browser_mentioned
+            || pane.input_skill_mentioned != skill_mentioned
+            || (!pane.chat.follow_ups.is_empty() && pane.input_prompt_empty != prompt_empty)
+            || pane.completion_menu.is_some()
+            || !items.is_empty();
+        pane.input_browser_mentioned = browser_mentioned;
+        pane.input_skill_mentioned = skill_mentioned;
+        pane.input_prompt_empty = prompt_empty;
+        let selected = pane
+            .completion_menu
+            .as_ref()
+            .filter(|menu| menu.token == value)
+            .map_or(0, |menu| menu.selected);
+        pane.completion_menu = if items.is_empty() {
+            None
+        } else {
+            Some(CompletionMenuState {
+                start: 0,
+                end: value.len(),
+                token: value,
+                selected: selected.min(items.len() - 1),
+                items,
+            })
+        };
+        if update_root {
+            cx.notify();
+        }
     }
 
     /// Recompute the open completion menu for the current input value.
@@ -200,7 +207,10 @@ impl AppState {
                 return;
             };
             self.close_completion_menu(pane_id, cx);
-            if item.value == "/thinking" || item.value == "@browser" {
+            if item.kind == completion::CompletionKind::Skill
+                || item.value == "/thinking"
+                || item.value == "@browser"
+            {
                 set_input_text(&input, format!("{} ", item.value), window, cx);
             } else {
                 set_input_text(&input, item.value, window, cx);

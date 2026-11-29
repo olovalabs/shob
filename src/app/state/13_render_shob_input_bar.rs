@@ -101,6 +101,7 @@ impl AppState {
         };
         let input_element = if let Some(input_state) = &pane.input_state {
             let browser_mentioned = pane.chat.active && pane.input_browser_mentioned;
+            let skill_mentioned = pane.chat.active && pane.input_skill_mentioned;
             div()
                 .id(("shob-input-wrapper", pane_id))
                 .debug_selector(|| "agent-composer-input".to_string())
@@ -170,6 +171,12 @@ impl AppState {
                                         .flex()
                                         .items_center()
                                         .child(img("icons/browser-color.png").size(px(16.0))),
+                                )
+                            })
+                            .when(skill_mentioned && !browser_mentioned, |input| {
+                                input.prefix(
+                                    div().self_start().h(rems(1.25)).flex().items_center()
+                                        .child(svg().path("icons/sparkle.svg").size(px(15.0)).text_color(tokens.ring)),
                                 )
                             }),
                     ),
@@ -579,11 +586,14 @@ impl AppState {
             rgba(0x0000000a).into()
         };
 
+        const VISIBLE_ROWS: usize = 9;
+        let first = menu.selected.saturating_sub(VISIBLE_ROWS - 1);
         let rows: Vec<gpui::AnyElement> = menu
             .items
             .iter()
             .enumerate()
-            .take(9)
+            .skip(first)
+            .take(VISIBLE_ROWS)
             .map(|(index, item)| {
                 let selected = index == menu.selected;
                 let kind_color: Hsla = match item.kind {
@@ -592,6 +602,7 @@ impl AppState {
                     completion::CompletionKind::Branch => rgba(0x9ecb7bff).into(),
                     completion::CompletionKind::History => rgba(0xd7ba7dff).into(),
                     completion::CompletionKind::Command => rgba(0xc5a3ffff).into(),
+                    completion::CompletionKind::Skill => tokens.ring,
                 };
                 div()
                     .id(("completion-item", pane_id * 1000 + index))
@@ -622,6 +633,7 @@ impl AppState {
                                     "/auth" => "icons/settings.svg",
                                     "/model" => "icons/command.svg",
                                     "/fast" => "icons/sparkle.svg",
+                                    _ if item.kind == completion::CompletionKind::Skill => "icons/sparkle.svg",
                                     _ => "icons/settings.svg",
                                 };
                                 if item.value == "@browser" {

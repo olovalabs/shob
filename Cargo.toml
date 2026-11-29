@@ -17,6 +17,8 @@ gpui-kit = { version = "=0.10.0", features = ["gpui-fast"] }
 terminal = { path = "terminal" }
 agent-cli = { package = "cli", path = "agent/crates/cli", features = ["shob"] }
 embedded = { path = "agent/crates/embedded" }
+harness = { path = "agent/crates/harness" }
+notify = "8.2.2"
 rust-embed = "8.12.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

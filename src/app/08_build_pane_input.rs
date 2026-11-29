@@ -443,6 +443,7 @@ fn run_gui() -> Result<()> {
                         last_window_bounds: app_settings.window,
                         persistence_enabled: std::env::var_os("SHOB_DISABLE_RESTORE").is_none(),
                         settings_section: SettingsSection::default(),
+                        skills: SkillsUi::default(),
                         settings_focus: cx.focus_handle(),
                         browser_install: BrowserInstallState::Checking,
                         update_state: updater::State::default(),
@@ -617,7 +618,10 @@ fn run_gui() -> Result<()> {
                     });
                     // Populate model capabilities off the UI thread, including
                     // for a model restored before the picker is opened.
-                    app_state.update(cx, |state, _| state.agent_catalog.refresh());
+                    app_state.update(cx, |state, cx| {
+                        state.agent_catalog.refresh();
+                        state.watch_skills(cx);
+                    });
                     let agent_streaming =
                         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     {

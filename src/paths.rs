@@ -91,6 +91,10 @@ pub fn settings_path() -> PathBuf {
     config_dir().join("settings.json")
 }
 
+pub fn skills_dir() -> PathBuf {
+    data_dir().join("skills")
+}
+
 pub fn workspace_path() -> PathBuf {
     data_dir().join("workspace.json")
 }
