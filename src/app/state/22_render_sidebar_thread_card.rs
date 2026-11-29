@@ -12,6 +12,20 @@ fn sidebar_bot_icon(avatar: impl IntoElement) -> Div {
         .child(avatar)
 }
 
+const SIDEBAR_THREAD_SLIM_GROUP: &str = "sidebar-thread-slim";
+
+fn settled_icon(monochrome: impl IntoElement, color: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .child(div().group_hover(SIDEBAR_THREAD_SLIM_GROUP, |icon| icon.invisible()).child(monochrome))
+        .child(
+            div().absolute().top_0().left_0().invisible()
+                .group_hover(SIDEBAR_THREAD_SLIM_GROUP, |icon| icon.visible())
+                .child(color),
+        )
+}
+
 fn pr_badge_color(state: git_hosting::PullRequestState, tokens: ThemeTokens) -> Hsla {
     use git_hosting::PullRequestState::*;
     match state {
@@ -371,6 +385,7 @@ impl AppState {
             || self.sidebar_thread_is(row, active_key.unwrap_or((usize::MAX, usize::MAX)));
         let (status, status_color) = self.sidebar_thread_status(session, now_ms, tokens);
         let bot = self.bots.get(&session.uid);
+        let settled = row.section == SidebarSection::Settled;
         let row_id = format!("session-row-{}", session.id);
         let project_idx = row.project_idx;
         let git = self.sidebar_session_git(&self.projects[project_idx], session);
@@ -381,7 +396,7 @@ impl AppState {
         let element = div()
             .id(ElementId::Name(row_id.clone().into()))
             .debug_selector(move || row_id.clone())
-            .group("sidebar-thread-slim")
+            .group(SIDEBAR_THREAD_SLIM_GROUP)
             .relative()
             .h(if branch.is_some() { px(54.) } else { SIDEBAR_THREAD_SLIM_HEIGHT })
             .w_full()
@@ -400,11 +415,20 @@ impl AppState {
             .when(!active, |row| row.hover(move |style| style.bg(tokens.sidebar_item_hover)))
             .cursor(CursorStyle::PointingHand)
             .when(!folder && bot.is_none(), |row| {
-                row.child(project_favicon(&self.projects[project_idx], tokens, SIDEBAR_THREAD_ICON_SIZE))
+                let icon = || project_favicon(&self.projects[project_idx], tokens, SIDEBAR_THREAD_ICON_SIZE);
+                if settled {
+                    row.child(settled_icon(ProjectFavicon { grayscale: true, ..icon() }, icon()))
+                } else {
+                    row.child(icon())
+                }
             })
             .when_some(bot, |row, bot| {
-                row.debug_selector(|| "custom-bot-row".into())
-                    .child(sidebar_bot_icon(bot_avatar::sidebar_avatar("avatar", bot.avatar, SIDEBAR_BOT_ART_SIZE)))
+                let color = sidebar_bot_icon(bot_avatar::sidebar_avatar("avatar", bot.avatar, SIDEBAR_BOT_ART_SIZE));
+                row.debug_selector(|| "custom-bot-row".into()).child(if settled {
+                    settled_icon(sidebar_bot_icon(bot_avatar::grayscale_avatar(bot.avatar, SIDEBAR_BOT_ART_SIZE)), color)
+                } else {
+                    color
+                })
             })
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(self.render_sidebar_thread_title(session, tokens))
@@ -413,13 +437,21 @@ impl AppState {
                 }))
             .children(pr_badge)
             .when(bot.is_none(), |row| {
-                row.child(session_logo_icon(session.logo.clone(), tokens.sidebar_icon))
+                let color = session_logo_icon(session.logo.clone(), tokens.sidebar_icon);
+                if settled && !session.logo.ends_with(".svg") {
+                    row.child(settled_icon(
+                        img(session.logo.clone()).size(px(14.0)).rounded(px(2.0)).grayscale(true),
+                        color,
+                    ))
+                } else {
+                    row.child(color)
+                }
             })
             .child(self.sidebar_thread_status_menu(
                 row,
                 status,
                 status_color,
-                "sidebar-thread-slim",
+                SIDEBAR_THREAD_SLIM_GROUP,
                 tokens,
                 cx,
             ));

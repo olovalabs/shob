@@ -814,6 +814,7 @@ struct ProjectFavicon {
     initials: SharedString,
     tokens: ThemeTokens,
     size: Pixels,
+    grayscale: bool,
 }
 
 impl gpui::RenderOnce for ProjectFavicon {
@@ -840,6 +841,7 @@ impl gpui::RenderOnce for ProjectFavicon {
                 })
                 .child(
                     img(favicon.image)
+                        .grayscale(self.grayscale)
                         .size_full()
                         .object_fit(ObjectFit::Contain),
                 );
@@ -847,12 +849,15 @@ impl gpui::RenderOnce for ProjectFavicon {
 
         let mut hasher = DefaultHasher::new();
         root.hash(&mut hasher);
-        let accent = Hsla {
+        let mut accent = Hsla {
             h: (hasher.finish() % 360) as f32 / 360.0,
             s: 0.72,
             l: if self.tokens.is_dark { 0.74 } else { 0.30 },
             a: 1.0,
         };
+        if self.grayscale {
+            accent.s = 0.0;
+        }
         frame
             .flex()
             .items_center()
@@ -880,6 +885,7 @@ fn project_favicon(project: &Project, tokens: ThemeTokens, size: Pixels) -> Proj
             initials: SharedString::default(),
             tokens,
             size,
+            grayscale: false,
         };
     }
     let mut initials: String = project
@@ -898,6 +904,7 @@ fn project_favicon(project: &Project, tokens: ThemeTokens, size: Pixels) -> Proj
         initials: SharedString::from(initials),
         tokens,
         size,
+        grayscale: false,
     }
 }
 

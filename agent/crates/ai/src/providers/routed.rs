@@ -10,6 +10,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+// The ChatGPT backend gates model availability on the advertised Codex client version.
+const CODEX_CLIENT_VERSION: &str = "0.172.0";
+
 pub struct RoutedProvider {
     inner: Arc<dyn Provider>,
     http: reqwest::Client,
@@ -359,8 +362,12 @@ impl RoutedProvider {
                     );
                 }
                 set_http_header(&mut headers, "originator", Some("codex_cli_rs"));
-                set_http_header(&mut headers, "version", Some("0.159.0"));
-                set_http_header(&mut headers, "user-agent", Some("codex_cli_rs/0.159.0"));
+                set_http_header(&mut headers, "version", Some(CODEX_CLIENT_VERSION));
+                set_http_header(
+                    &mut headers,
+                    "user-agent",
+                    Some(&format!("codex_cli_rs/{CODEX_CLIENT_VERSION}")),
+                );
                 set_http_header(
                     &mut headers,
                     "x-codex-routing-hint",
@@ -510,7 +517,12 @@ mod codex_wire_tests {
                 assert!(headers.starts_with("post /codex/responses "));
                 assert!(headers.contains("authorization: bearer access-token"));
                 assert!(headers.contains("chatgpt-account-id: workspace"));
+                assert!(headers.lines().any(|line| line == "version: 0.172.0"));
+                assert!(headers
+                    .lines()
+                    .any(|line| line == "user-agent: codex_cli_rs/0.172.0"));
                 assert!(!headers.contains("x-api-key:"));
+                assert_eq!(body["model"], "gpt-6.2-sol");
                 assert_eq!(body["store"], false);
                 assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
                 assert!(body.get("max_output_tokens").is_none());
@@ -551,8 +563,8 @@ mod codex_wire_tests {
             }
         });
         let model = Model::new(
-            "codex-test",
-            "Codex",
+            "gpt-6.2-sol",
+            "GPT-6.2 Sol",
             crate::Api::OpenaiCodexResponses,
             "openai-codex",
             format!("http://{address}/codex"),
