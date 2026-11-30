@@ -832,17 +832,16 @@ impl AppState {
                 },
             )
             .into_any_element();
-        let Some(summary) = self
+        if !pane.chat.editing_files() {
+            return chat;
+        }
+        let summary = self
             .project_change_counts
             .get(self.agent_working_directory_ref(pane))
             .and_then(Option::as_ref)
-            .filter(|summary| summary.files > 0 && pane.chat.worker_view.is_none() && !pane.chat.visible_messages().is_empty())
-        else {
-            return chat;
-        };
+            .filter(|summary| summary.files > 0);
         let tokens = self.tokens(cx);
         let pane_id = pane.id;
-        let files = summary.files;
         div()
             .size_full()
             .flex()
@@ -884,9 +883,13 @@ impl AppState {
                                 this.open_project_diff(pane_id, window, cx);
                             }
                         }))
-                        .child(format!("{files} {} changed", if files == 1 { "file" } else { "files" }))
-                        .child(div().text_color(tokens.block_success).child(format!("+{}", summary.additions)))
-                        .child(div().text_color(tokens.block_failure).child(format!("-{}", summary.deletions))),
+                        .when_some(summary, |pill, summary| {
+                            let files = summary.files;
+                            pill.child(format!("{files} {} changed", if files == 1 { "file" } else { "files" }))
+                                .child(div().text_color(tokens.block_success).child(format!("+{}", summary.additions)))
+                                .child(div().text_color(tokens.block_failure).child(format!("-{}", summary.deletions)))
+                        })
+                        .when(summary.is_none(), |pill| pill.child("Editing files…")),
                 ),
             )
             .into_any_element()

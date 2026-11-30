@@ -69,6 +69,21 @@ impl PaneChat {
             && !matches!(event, AgentEvent::ToolUpdate { name, .. } if name == embedded::subagent_tool::NAME)
     }
 
+    fn editing_files(&self) -> bool {
+        self.running
+            && self.status != SessionStatus::Error
+            && self.worker_view.is_none()
+            && self.messages.iter().rev()
+                .take_while(|message| message.role != ChatRole::User)
+                .filter_map(|message| message.tool.as_ref())
+                .any(|tool| {
+                    tool.state == ToolState::Running
+                        && (ToolActivity::from_title(&tool.display.view.title).writes_files()
+                            || (chat_batch::is_batch(&tool.name)
+                                && chat_batch::has_pending_file_writes(tool)))
+                })
+    }
+
     fn set_usage(&mut self, usage: embedded::AgentUsage) {
         fn compact(count: i64) -> String {
             if count >= 1_000_000 {

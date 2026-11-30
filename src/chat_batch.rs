@@ -309,6 +309,21 @@ pub fn running_count(tool: &ChatTool) -> Option<usize> {
     (running > 0).then_some(running)
 }
 
+pub fn has_pending_file_writes(tool: &ChatTool) -> bool {
+    tool.display
+        .batch_calls
+        .views
+        .iter()
+        .enumerate()
+        .any(|(index, call)| {
+            ToolActivity::from_title(&call.title).writes_files()
+                && tool
+                    .batch_result
+                    .as_ref()
+                    .is_none_or(|result| result.items[index].is_none())
+        })
+}
+
 pub fn activity_details(tool: &ChatTool) -> String {
     (0..known_count(tool).unwrap_or(0).min(MAX_BATCH_CALLS))
         .map(|index| {

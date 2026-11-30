@@ -169,7 +169,7 @@ fn long_tool_activity_follows_the_tail_and_scrolls_independently() {
     assert!(cx.debug_bounds("tool-row-40").is_some());
     assert!(cx.debug_bounds("tool-edit-stat").is_some());
     assert!(cx.debug_bounds("tool-row-1").is_none());
-    assert!(cx.debug_bounds("agent-change-summary").is_some());
+    assert!(cx.debug_bounds("agent-change-summary").is_none());
     capture_chat_test(&mut cx, "live-tool-activity.png");
     let outer_offset = state.read_with(&cx, |state, _| {
         state

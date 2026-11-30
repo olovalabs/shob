@@ -1008,6 +1008,10 @@ enum ToolActivity {
 }
 
 impl ToolActivity {
+    fn writes_files(self) -> bool {
+        matches!(self, Self::Edit | Self::Write)
+    }
+
     fn from_title(title: &str) -> Self {
         match title {
             "Read" => Self::Read,

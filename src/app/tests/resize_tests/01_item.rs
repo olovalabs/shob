@@ -1014,6 +1014,8 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
 
 #[test]
 fn agent_changes_indicator_opens_the_reusable_changes_pane() {
+    use agent_bridge::{AgentBridge, AgentEvent};
+
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |state, _, cx| {
@@ -1021,6 +1023,7 @@ fn agent_changes_indicator_opens_the_reusable_changes_pane() {
         let pane = state.pane_mut(1).unwrap();
         pane.chat.active = true;
         pane.chat.info_open_compact = true;
+        pane.chat.bridge = Some(AgentBridge::spawn_model(Path::new("."), None).unwrap());
         pane.chat
             .messages
             .push(Arc::new(ChatMessage::new(ChatRole::User, "Hello".into())));
@@ -1039,6 +1042,33 @@ fn agent_changes_indicator_opens_the_reusable_changes_pane() {
     assert!(cx.debug_bounds("agent-changes").is_some());
     assert!(cx.debug_bounds("agent-changes-added").is_some());
     assert!(cx.debug_bounds("agent-changes-removed").is_some());
+    assert!(cx.debug_bounds("agent-change-summary").is_none());
+
+    cx.update_window_entity(&state, |state, _, _| {
+        state.pane_mut(1).unwrap().chat.running = true;
+    });
+    let receive = |cx: &mut gpui::VisualTestContext, events| {
+        cx.update_window_entity(&state, |state, _, cx| {
+            state.pane_mut(1).unwrap().chat.bridge.as_mut().unwrap().queue_replay(events);
+            state.poll_agent_events(cx);
+        });
+        cx.draw_frame().unwrap();
+    };
+    let start = |id: &str, name: &str, input: &str| AgentEvent::ToolStart {
+        id: Some(id.into()), name: name.into(), input: input.into(),
+    };
+    let end = |id: &str, name: &str| AgentEvent::ToolEnd {
+        id: Some(id.into()), name: name.into(), output: "ok".into(), failed: false,
+    };
+    receive(&mut cx, vec![start("read", "read", "{}")]);
+    assert!(cx.debug_bounds("agent-change-summary").is_none());
+    receive(&mut cx, vec![start("edit", "edit", "{}"), start("write", "write", "{}")]);
+    assert!(cx.debug_bounds("agent-change-summary").is_some());
+    receive(&mut cx, vec![end("edit", "edit")]);
+    assert!(cx.debug_bounds("agent-change-summary").is_some());
+    receive(&mut cx, vec![end("write", "write")]);
+    assert!(cx.debug_bounds("agent-change-summary").is_none());
+    receive(&mut cx, vec![start("batch", "batch", r#"{"calls":[{"tool":"read"},{"tool":"write"}]}"#)]);
     let button = cx.debug_bounds("agent-change-summary").expect("chat change summary");
     let chat = cx.debug_bounds("agent-chat").expect("chat viewport");
     assert!((button.center().x - chat.center().x).abs() < px(1.0));
@@ -1054,6 +1084,8 @@ fn agent_changes_indicator_opens_the_reusable_changes_pane() {
                 .any(|pane| pane.preview_owner == Some(1) && pane.diff_preview.is_some())
         );
     });
+    receive(&mut cx, vec![AgentEvent::Done]);
+    assert!(cx.debug_bounds("agent-change-summary").is_none());
 }
 
 #[test]
