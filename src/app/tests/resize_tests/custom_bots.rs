@@ -134,7 +134,8 @@ fn custom_bot_can_be_created_opened_and_edited_after_restore() {
         assert_eq!(bot.id, active.uid);
         assert_eq!(bot.avatar.palette, bot_avatar::Palette::Mint);
         assert_eq!(bot.avatar.shape, bot_avatar::Shape::Triangle);
-        assert!(!state.settings.agent_layout, "bot should not switch global layouts");
+        assert_eq!(active.kind, SessionKind::Agent);
+        assert_eq!(state.projects[0].sessions[0].kind, SessionKind::Terminal);
         assert_eq!(state.sidebar_thread_title(active).as_str(), "Wholesale planning");
         assert_eq!(bot.name.as_str(), "Product Help");
         (

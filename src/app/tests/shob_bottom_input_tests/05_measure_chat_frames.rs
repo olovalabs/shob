@@ -774,7 +774,7 @@ fn agent_chat_appearance_capture() {
             cx.simulate_resize(gpui::size(px(width), px(height)));
             let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
             cx.update_window_entity(&state, |state, window, cx| {
-                state.settings.agent_layout = true;
+                state.projects[0].sessions[0].kind = SessionKind::Agent;
                 state.sidebar_visible = false;
                 state.theme_preference = if dark { ThemePreference::Dark } else { ThemePreference::Light };
                 theme::apply_component_theme(if dark { gpui_component::ThemeMode::Dark } else { gpui_component::ThemeMode::Light }, Some(window), cx);

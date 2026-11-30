@@ -171,7 +171,7 @@ impl AppState {
             // Each session is its own screen: its pane tree (and maximized
             // pane) is rendered exclusively; other sessions' panes keep
             // running in the background.
-            if self.session_uses_agent_layout(session) {
+            if session.kind == SessionKind::Agent {
                 if let Some(pane) = self.one_mode_pane(session) {
                     if pane.chat.active
                         && pane.diff_preview.is_none()
@@ -630,7 +630,7 @@ impl AppState {
                     && this.open_agent_auth_pane().is_none()
                 {
                     if !event.is_held {
-                        this.choose_new_session_project(None, window, cx);
+                        this.choose_new_session_target(NewSessionTarget::NoProject, window, cx);
                     }
                     cx.stop_propagation();
                     return;

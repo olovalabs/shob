@@ -196,10 +196,10 @@ fn new_sidebar_session_renders_first_and_stays_on_the_first_page() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);
     cx.update_window_entity(&app_state, |state, _, cx| {
-        state.settings.agent_layout = true;
         for idx in 2..=6 {
             let title: SharedString = format!("Session {idx}").into();
             state.projects[0].sessions.push(Session {
+                kind: SessionKind::Agent,
                 id: idx,
                 uid: paths::uid("s"),
                 scratch_dir: None,
@@ -259,7 +259,6 @@ fn new_sidebar_thread_search_filters_projects_from_keyboard_input() {
         .tempdir()
         .unwrap();
     cx.update_window_entity(&state, |state, _, cx| {
-        state.settings.agent_layout = true;
         state.projects[0].sessions[0].panes[0].chat.active = true;
         state.projects.push(Project {
             id: 2,
@@ -349,6 +348,7 @@ fn sidebar_search_opens_a_match_outside_the_inbox_scope() {
             path: state.projects[0].path.join("other-project"),
             projectless: false,
             sessions: vec![Session {
+                kind: SessionKind::Terminal,
                 id: 3,
                 uid: paths::uid("s"),
                 scratch_dir: None,

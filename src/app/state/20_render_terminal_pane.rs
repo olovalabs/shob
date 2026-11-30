@@ -737,7 +737,11 @@ impl AppState {
     ) {
         self.sidebar_thread_menu = None;
         let previous_focus = window.focused(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
+        let placeholder = match mode {
+            SidebarProjectPickerMode::Scope => "Search projects",
+            SidebarProjectPickerMode::NewSession => "Search projects and actions",
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 if let Some(picker) = this.sidebar_project_picker.as_mut()
@@ -803,6 +807,10 @@ impl AppState {
             .map(NewSessionTarget::Project)
             .chain(sidebar_matches(query, NO_PROJECT_LABEL).then_some(NewSessionTarget::NoProject))
             .chain(sidebar_matches(query, CREATE_BOT_LABEL).then_some(NewSessionTarget::CreateBot))
+            .chain(
+                sidebar_matches(query, NEW_SESSION_TERMINAL_LABEL)
+                    .then_some(NewSessionTarget::Terminal),
+            )
             .chain(projects.map(NewSessionTarget::Project))
     }
 
@@ -891,12 +899,34 @@ impl AppState {
                 self.close_sidebar_project_picker(window, cx);
                 self.open_bot_form(None, window, cx);
             }
+            NewSessionTarget::Terminal => {
+                let project_idx = self
+                    .active_project()
+                    .filter(|project| !project.projectless)
+                    .map(|_| self.active_project_idx);
+                self.choose_new_session_project_with_kind(
+                    project_idx,
+                    SessionKind::Terminal,
+                    window,
+                    cx,
+                );
+            }
         }
     }
 
     fn choose_new_session_project(
         &mut self,
         project_idx: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.choose_new_session_project_with_kind(project_idx, SessionKind::Agent, window, cx);
+    }
+
+    fn choose_new_session_project_with_kind(
+        &mut self,
+        project_idx: Option<usize>,
+        kind: SessionKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -907,7 +937,7 @@ impl AppState {
             self.settings.sidebar.project_scope = None;
             self.settings.sidebar.extra_project_scopes.clear();
         }
-        self.create_new_sidebar_session(project_idx, window, cx);
+        self.create_new_sidebar_session(project_idx, kind, window, cx);
     }
 
     fn toggle_sidebar_shelf(&mut self, shelf: SidebarShelf, cx: &mut Context<Self>) {

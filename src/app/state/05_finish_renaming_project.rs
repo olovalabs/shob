@@ -60,7 +60,7 @@ impl AppState {
             self.settings.memory.scrollback(),
             cx,
         ) {
-            let title = SharedString::from("terminal 1");
+            let title = SharedString::from("Agent 1");
             let mut pane = TerminalPane::new(
                 next_id,
                 generation,
@@ -78,6 +78,7 @@ impl AppState {
             pane.input_subscription = Some(input_subscription);
             let session = Session {
                 id: next_id,
+                kind: SessionKind::Agent,
                 uid: paths::uid("s"),
                 scratch_dir: None,
                 title: title.clone(),
@@ -103,12 +104,7 @@ impl AppState {
             self.active_project_idx = self.projects.len() - 1;
             self.rebuild_session_index();
             self.focused_pane_id = Some(next_id);
-            if self.settings.agent_layout {
-                self.focus_one_chat(next_id, window, cx);
-            } else if let Some(pane) = self.pane_ref(next_id) {
-                let dir = self.agent_working_directory(pane);
-                self.schedule_git_refresh(dir, cx);
-            }
+            self.focus_one_chat(next_id, window, cx);
             cx.notify();
             self.schedule_workspace_save(cx);
         }
@@ -647,7 +643,7 @@ impl AppState {
         let session = self.active_session()?;
         if !self.startup_loaded
             || self.active_view != ActiveView::Workspace
-            || !self.session_uses_agent_layout(session)
+            || session.kind != SessionKind::Agent
         {
             return None;
         }
@@ -759,7 +755,7 @@ impl AppState {
     fn tool_panel_owner(&self, source: usize) -> Option<usize> {
         let &(project, session, _) = self.pane_index.get(&source)?;
         let session = &self.projects[project].sessions[session];
-        if !self.session_uses_agent_layout(session) {
+        if session.kind != SessionKind::Agent {
             return None;
         }
         let owner = self.one_mode_pane(session)?;

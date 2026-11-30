@@ -651,7 +651,11 @@ fn workspace_switcher_renders_context_strip_and_dropdown_only_in_one_mode() {
         cx.update_window_entity(&state, |s, _, cx| {
             s.projects[0].path = repo.clone();
             s.projects[0].name = SharedString::from("repo");
-            s.settings.agent_layout = agent_layout;
+            s.projects[0].sessions[0].kind = if agent_layout {
+                SessionKind::Agent
+            } else {
+                SessionKind::Terminal
+            };
             if let Some(pane) = s.pane_mut(pane_id) {
                 pane.pid = None;
                 pane.cwd = Some(repo.clone());
@@ -714,7 +718,7 @@ fn workspace_switcher_creates_switches_worktree_and_preserves_chat() {
     cx.update_window_entity(&state, |s, window, cx| {
         s.projects[0].path = repo.clone();
         s.projects[0].name = SharedString::from("demo-repo");
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.set_chat_mode(pane_id, true, window, cx);
         if let Some(pane) = s.pane_mut(pane_id) {
             pane.pid = None;
@@ -815,7 +819,7 @@ fn project_switcher_switches_projects_and_preserves_sessions() {
         s.scratch_dir = temp.path().join("scratch");
         s.projects[0].path = repo_a.clone();
         s.projects[0].name = SharedString::from("alpha");
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.focus_one_chat(pane_a, window, cx);
         let pane_a = s.focused_pane_id.unwrap();
         if let Some(pane) = s.pane_mut(pane_a) {

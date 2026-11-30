@@ -45,7 +45,7 @@ Run your favorite AI coding agents side by side.
 - Command Code
 - Shob's built-in AI agent
 
-Agent mode opens by default with Shob’s built-in agent. Split view is terminal-only; switching layouts keeps your conversations and drafts, and your choice is saved. Terminal-based agents still work in either layout.
+New sessions use Shob’s built-in agent by default. To run a shell or a terminal-based agent, choose **Terminal** from **New thread** (`Ctrl/Cmd+N`). Agent and terminal sessions share the same sidebar, and switching between them keeps your conversations, drafts, and running shells in place.
 
 ### Native Performance
 
@@ -104,7 +104,9 @@ Browser audio plays through the local PulseAudio server or PipeWire’s PulseAud
 
 The sidebar groups pinned and active threads above the Working, Snoozed, and Settled shelves. In the project filter, Shift-click projects to combine scopes or turn on **Project folders** for collapsible project groups. Ctrl/Cmd-click threads to select multiple rows; Shift-click extends the selection. Drag or right-click to act on the selection. Archived threads can be restored from Settings.
 
-**New thread** (`Ctrl/Cmd+N`) opens the project picker. Choose **No project**, or press `Ctrl+Alt+N` (`Cmd+Option+N` on macOS), to start an agent chat or terminal session without opening a folder. Each projectless session gets its own working directory under `scratch/` in the Shob data directory. It restores like any other session.
+**New thread** (`Ctrl/Cmd+N`) opens the picker. Choose a project to start an agent chat, or choose **No project** (shortcut: `Ctrl+Alt+N`, or `Cmd+Option+N` on macOS) to start one without opening a folder.
+
+Choose **Terminal** in the same picker to open a standalone shell as a sidebar session, not as a tab in the right panel. It starts in the current project's folder, or in its own working directory under `scratch/` in the Shob data directory if no project is active. Projectless chats also get their own scratch directories. The terminal session restores like other workspace sessions; the shell process does not survive a restart.
 
 `Ctrl/Cmd+Shift+N` starts a thread in the current context, `Ctrl/Cmd+K` searches titles and saved conversation messages, and `Ctrl/Cmd+B` toggles the sidebar. Use `F6` to move between the sidebar and workspace. Double-click the resize edge to reset its width. Labels, ordering, and shelf state survive restart; the current multi-selection does not.
 

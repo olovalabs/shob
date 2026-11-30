@@ -26,14 +26,6 @@ impl AppState {
         self.bots.get(&session.uid)
     }
 
-    fn session_uses_agent_layout(&self, session: &Session) -> bool {
-        self.settings.agent_layout || self.bots.contains_key(&session.uid)
-    }
-
-    fn pane_uses_agent_layout(&self, pane_id: usize) -> bool {
-        self.settings.agent_layout || self.bot_for_pane(pane_id).is_some()
-    }
-
     fn bot_session(&self, id: &str) -> Option<(usize, usize)> {
         self.projects
             .iter()
@@ -102,7 +94,8 @@ impl AppState {
         dir: PathBuf,
         cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let mut session = self.build_project_session(group, id, Some(dir), name, cx)?;
+        let mut session =
+            self.build_project_session(group, id, Some(dir), name, SessionKind::Agent, cx)?;
         session.panes[0].one_mode = true;
         session.panes[0].chat.active = true;
         Some(self.append_project_session(group, session))

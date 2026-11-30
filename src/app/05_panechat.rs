@@ -1028,6 +1028,7 @@ impl TerminalPane {
 /// idle, unselected panes release disposable runtime and rendering resources.
 pub struct Session {
     pub id: usize,
+    pub kind: SessionKind,
     /// Stable identity across restarts.
     pub uid: String,
     /// Projectless sessions have their own working directory inside the scratch group.

@@ -29,7 +29,11 @@ mod chat_render_isolation_tests {
                         cx,
                     )
                 });
-                state.settings.agent_layout = focused_layout;
+                state.projects[0].sessions[0].kind = if focused_layout {
+                    SessionKind::Agent
+                } else {
+                    SessionKind::Terminal
+                };
                 state.projects[0].sessions[0].status = SessionStatus::Working;
                 let pane = state.pane_mut(1).unwrap();
                 pane.terminal = terminal;
@@ -162,7 +166,7 @@ mod chat_render_isolation_tests {
         cx.update_window_entity(&state, |state, window, cx| {
             state.release_inactive_resources(cx);
             assert!(state.pane_ref(1).unwrap().chat.view.borrow().is_some());
-            state.create_new_session_in_project(0, window, cx);
+            state.create_project_session(0, SessionKind::Terminal, window, cx);
             let pane = state.pane_mut(1).unwrap();
             pane.chat.running = true;
             pane.status = SessionStatus::Working;
@@ -225,7 +229,7 @@ mod chat_render_isolation_tests {
             // not stop I/O that had: the shell outlives the grid either way.
             let started_before = pane.terminal.read(cx).is_started();
 
-            state.create_new_session_in_project(0, window, cx);
+            state.create_project_session(0, SessionKind::Terminal, window, cx);
             state.release_inactive_resources(cx);
 
             let pane = state.pane_ref(1).unwrap();

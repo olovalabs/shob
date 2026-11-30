@@ -2,7 +2,7 @@ impl AppState {
     fn create_project_session(
         &mut self,
         project_idx: usize,
-        agent_chat: bool,
+        kind: SessionKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -10,13 +10,13 @@ impl AppState {
             return;
         };
         if project.projectless {
-            self.create_projectless_session(agent_chat, window, cx);
+            self.create_projectless_session(kind, window, cx);
         } else {
             self.spawn_project_session(
                 Some(project_idx),
                 paths::uid("s"),
                 None,
-                agent_chat,
+                kind,
                 window,
                 cx,
             );
@@ -25,16 +25,16 @@ impl AppState {
 
     fn create_projectless_session(
         &mut self,
-        agent_chat: bool,
+        kind: SessionKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.create_projectless_session_with_draft(agent_chat, None, window, cx);
+        self.create_projectless_session_with_draft(kind, None, window, cx);
     }
 
     fn create_projectless_session_with_draft(
         &mut self,
-        agent_chat: bool,
+        kind: SessionKind,
         draft: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -60,9 +60,9 @@ impl AppState {
                     return;
                 }
                 let project_idx = this.projectless_group();
-                let id = this.next_id;
-                this.spawn_project_session(project_idx, uid, Some(dir), agent_chat, window, cx);
-                if let Some(draft) = draft && this.focused_pane_id == Some(id) {
+                let focused =
+                    this.spawn_project_session(project_idx, uid, Some(dir), kind, window, cx);
+                if let (Some(draft), Some(id)) = (draft, focused) {
                     this.insert_skill_draft(id, draft, window, cx);
                 }
             });
@@ -104,22 +104,18 @@ impl AppState {
         project_idx: Option<usize>,
         uid: String,
         scratch_dir: Option<PathBuf>,
-        agent_chat: bool,
+        kind: SessionKind,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let title = SharedString::from(format!(
-            "terminal {}",
-            project_idx.map_or(0, |index| self.projects[index].sessions.len()) + 1
-        ));
-        let Some(mut session) =
-            self.build_project_session(project_idx, uid, scratch_dir, title, cx)
-        else {
-            return;
-        };
+    ) -> Option<usize> {
+        let number = project_idx.map_or(1, |index| self.projects[index].sessions.len() + 1);
+        let title = SharedString::from(match kind {
+            SessionKind::Agent => format!("Agent {number}"),
+            SessionKind::Terminal => format!("terminal {number}"),
+        });
+        let mut session = self.build_project_session(project_idx, uid, scratch_dir, title, kind, cx)?;
         let id = session.id;
         let (input, subscription) = build_pane_input(id, window, cx);
-        input.update(cx, |state, cx| state.focus(window, cx));
         session.panes[0].input_state = Some(input);
         session.panes[0].input_subscription = Some(subscription);
         let project_idx = self.append_project_session(project_idx, session);
@@ -132,11 +128,10 @@ impl AppState {
         self.active_project_idx = project_idx;
         self.focused_pane_id = Some(id);
         self.rebuild_session_index();
-        if agent_chat && self.settings.agent_layout {
-            self.focus_one_chat(id, window, cx);
-        }
+        self.focus_workspace_pane(id, window, cx);
         self.schedule_workspace_save(cx);
         cx.notify();
+        self.focused_pane_id
     }
 
     fn build_project_session(
@@ -145,6 +140,7 @@ impl AppState {
         uid: String,
         scratch_dir: Option<PathBuf>,
         title: SharedString,
+        kind: SessionKind,
         cx: &mut Context<Self>,
     ) -> Option<Session> {
         let dir = scratch_dir
@@ -177,6 +173,7 @@ impl AppState {
         pane.terminal_subscription = Some(subscription);
         Some(Session {
             id,
+            kind,
             uid,
             scratch_dir,
             title,
@@ -189,61 +186,20 @@ impl AppState {
         })
     }
 
-    #[cfg(test)]
-    fn focus_empty_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings.agent_layout
-            && let Some(pane) = self
-                .active_session()
-                .and_then(|session| self.one_mode_pane(session))
-            && pane.chat.active
-            && pane.chat.messages.is_empty()
-            && !pane.chat.running
-            && pane.attachments.is_empty()
-            && pane
-                .input_state
-                .as_ref()
-                .is_some_and(|input| input.read(cx).text().len() == 0)
-        {
-            let pane_id = pane.id;
-            self.clear_sidebar_search(window, cx);
-            self.compact_sidebar_open = false;
-            self.focus_pane(pane_id, window, cx);
-            return true;
-        }
-        false
-    }
-
-    #[cfg(test)]
-    fn create_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings.agent_layout {
-            return;
-        }
-        if self.focus_empty_chat(window, cx) {
-            return;
-        }
-
-        if self.active_project().is_some() {
-            self.create_project_session(self.active_project_idx, true, window, cx);
-            return;
-        }
-
-        self.select_folder_and_add_project(window, cx);
-    }
-
     fn create_new_sidebar_session(
         &mut self,
         project_idx: Option<usize>,
+        kind: SessionKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_sidebar_project_picker(window, cx);
         self.sidebar_thread_menu = None;
         self.sidebar_folder_menu = None;
-        let agent_chat = self.settings.agent_layout;
         if let Some(project_idx) = project_idx {
-            self.create_project_session(project_idx, agent_chat, window, cx);
+            self.create_project_session(project_idx, kind, window, cx);
         } else {
-            self.create_projectless_session(agent_chat, window, cx);
+            self.create_projectless_session(kind, window, cx);
         }
     }
 
@@ -325,7 +281,7 @@ impl AppState {
     fn sidebar_session_has_title(&self, session: &Session) -> bool {
         self.bots.contains_key(&session.uid)
             || self.sidebar_thread_state(&session.uid).title.is_some()
-            || !self.settings.agent_layout
+            || session.kind != SessionKind::Agent
             || !self.one_mode_pane(session).is_some_and(|pane| {
                 pane.chat.active
                     && (pane.chat.conversation_title().is_none()
@@ -352,9 +308,6 @@ impl AppState {
                 let state = self.sidebar_thread_state(&session.uid);
                 if session.status == SessionStatus::Working && !state.archived {
                     groups.working_count += 1;
-                }
-                if !self.sidebar_session_has_title(session) {
-                    continue;
                 }
                 let active_section = if state.pinned {
                     SidebarSection::Pinned
@@ -478,7 +431,7 @@ impl AppState {
         for (project_idx, project) in self.projects.iter().enumerate() {
             for (session_idx, session) in project.sessions.iter().enumerate() {
                 let state = self.sidebar_thread_state(&session.uid);
-                if state.archived || !self.sidebar_session_has_title(session) {
+                if state.archived {
                     continue;
                 }
                 if !sidebar_matches(&query, self.sidebar_thread_title(session).as_str())

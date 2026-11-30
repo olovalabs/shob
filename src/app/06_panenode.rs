@@ -221,9 +221,11 @@ enum NewSessionTarget {
     Project(usize),
     NoProject,
     CreateBot,
+    Terminal,
 }
 
 const CREATE_BOT_LABEL: &str = "Create bot";
+const NEW_SESSION_TERMINAL_LABEL: &str = "Terminal";
 
 struct SidebarProjectPicker {
     mode: SidebarProjectPickerMode,

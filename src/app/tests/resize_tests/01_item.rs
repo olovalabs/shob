@@ -76,7 +76,7 @@ impl DrawFrame for VisualTestContext {
     }
 }
 
-/// One project with one live session, built exactly like `main` does.
+/// One project with a live terminal session for the visual fixtures.
 fn build_app_state(cx: &mut Context<AppState>) -> AppState {
     let palette = ColorPalette::default();
     let dir = std::env::current_dir().expect("current dir");
@@ -106,6 +106,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
             path: dir,
             projectless: false,
             sessions: vec![Session {
+                kind: SessionKind::Terminal,
                 id: 1,
                 uid: paths::uid("s"),
                 scratch_dir: None,
@@ -198,10 +199,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         terminal_context_menu: None,
         history_search: None,
         image_viewer: None,
-        settings: settings::AppSettings {
-            agent_layout: false,
-            ..Default::default()
-        },
+        settings: settings::AppSettings::default(),
         dirty: false,
         last_window_bounds: None,
         persistence_enabled: false,
@@ -263,7 +261,7 @@ fn themed_welcome_artwork_fits_resized_windows() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, window, cx| {
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.palette_scheme = PaletteScheme::MidnightGarden;
         s.theme_preference = ThemePreference::Dark;
         s.settings.theme_colors =
@@ -365,7 +363,6 @@ fn gradient_ascii_colors_split_pane_input_for_terminal_and_agent() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, window, cx| {
-        s.settings.agent_layout = false;
         s.palette_scheme = PaletteScheme::MidnightGarden;
         s.theme_preference = ThemePreference::Dark;
         s.settings.theme_colors =
@@ -486,7 +483,11 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
     for agent_layout in [true, false] {
         cx.update_window_entity(&state, |s, _, cx| {
             s.theme_preference = ThemePreference::Dark;
-            s.settings.agent_layout = agent_layout;
+            s.projects[0].sessions[0].kind = if agent_layout {
+                SessionKind::Agent
+            } else {
+                SessionKind::Terminal
+            };
             let chat = &mut s.projects[0].sessions[0].panes[0].chat;
             chat.active = true;
             chat.selected_model = Some(agent_auth::AgentModel {
@@ -610,11 +611,11 @@ fn conversation_header_switcher_activates_a_session() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("conversation-session-switcher").is_none());
     cx.update_window_entity(&state, |s, window, cx| {
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         let pane = &mut s.projects[0].sessions[0].panes[0];
         pane.chat.active = true;
-        pane.legacy_chat = true;
-        s.create_project_session(0, true, window, cx);
+        pane.one_mode = true;
+        s.create_project_session(0, SessionKind::Agent, window, cx);
         assert_eq!(s.projects[0].active_session_idx, 1);
     });
     cx.draw_frame().unwrap();
@@ -646,7 +647,7 @@ fn focused_environment_panel_opens_on_narrow_windows() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, _, cx| {
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.available_editors = vec![("Zed".into(), PathBuf::from("zed"))];
         s.projects[0].sessions[0].panes[0].chat.active = true;
         cx.notify();
@@ -735,7 +736,7 @@ fn focused_chat_scrolls_from_both_side_margins() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, _, cx| {
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
         chat.active = true;
         for index in 0..50 {
@@ -867,7 +868,7 @@ fn focused_layout_places_usage_above_the_composer() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, _, cx| {
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
         chat.active = true;
         chat.messages
@@ -904,7 +905,7 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, _, cx| {
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
         chat.active = true;
         cx.notify();
@@ -1016,7 +1017,7 @@ fn agent_changes_indicator_opens_the_reusable_changes_pane() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |state, _, cx| {
-        state.settings.agent_layout = true;
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
         let pane = state.pane_mut(1).unwrap();
         pane.chat.active = true;
         pane.chat.info_open_compact = true;
@@ -1065,12 +1066,12 @@ fn created_pr_belongs_to_the_originating_chat_even_on_a_shared_branch() {
     let started_at = git_hosting::unix_time();
     let pr = PullRequest { number: 42, title: "Add feature".into(), state: PullRequestState::Open, created_at: started_at + 1 };
     cx.update_window_entity(&state, |state, window, cx| {
-        state.settings.agent_layout = true;
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
         state.sidebar_visible = true;
-        state.create_project_session(0, true, window, cx);
+        state.create_project_session(0, SessionKind::Agent, window, cx);
         let other = &state.projects[0].sessions[1];
         assert_eq!(other.id, 2);
-        for id in [1, other.panes[0].id] {
+        for id in [1, state.one_mode_pane(other).unwrap().id] {
             let pane = state.pane_mut(id).unwrap();
             pane.one_mode = true;
             let chat = &mut pane.chat;
@@ -1122,7 +1123,7 @@ fn branch_pr_is_discovered_only_for_a_single_chat_and_unlink_sticks() {
     let lookup = PullRequestLookup::Branch(branch.clone());
     let scope = PullRequestScope { branch: branch.clone(), since: 100 };
     cx.update_window_entity(&state, |state, window, cx| {
-        state.create_project_session(0, true, window, cx);
+        state.create_project_session(0, SessionKind::Terminal, window, cx);
         let other = state.projects[0].sessions[1].panes[0].id;
         let record = |state: &mut AppState, pane_id, scope| {
             state.pane_mut(pane_id).unwrap().chat.pull_request_scope = scope;
@@ -1169,19 +1170,32 @@ fn manual_pr_link_dialog_opens_and_cancels_without_changing_chat() {
 }
 
 #[test]
-fn split_view_keeps_legacy_chat_and_shell_drafts_separate() {
+fn legacy_workspace_restores_terminal_splits_and_native_agent_draft() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
-    cx.update_window_entity(&state, |s, window, cx| {
-        let mut workspace = s.saved_workspace(cx);
-        let pane = &mut workspace.projects[0].sessions[0].panes[0];
-        pane.chat_active = true;
-        pane.draft = "echo shell".into();
-        pane.agent_draft = "Agent draft".into();
-        s.startup_loaded = false;
-        s.settings.agent_layout = false;
-        s.settings.restore.agent_history = false;
-        s.apply_saved_workspace(
+    let (split_id, chat_id) = cx.update_window_entity(&state, |state, window, cx| {
+        state.split_pane(1, gpui::Axis::Horizontal, window, cx);
+        let split_id = state.focused_pane_id.unwrap();
+        state.create_new_session_in_project(0, window, cx);
+        let chat_id = state.focused_pane_id.unwrap();
+        let mut workspace = state.saved_workspace(cx);
+        let sessions = &mut workspace.projects[0].sessions;
+        sessions[0].kind = None;
+        sessions[0].panes[0].draft = "echo left".into();
+        sessions[0].panes[1].draft = "echo right".into();
+        sessions[1].kind = None;
+        let chat = sessions[1]
+            .panes
+            .iter_mut()
+            .find(|pane| pane.id == chat_id)
+            .unwrap();
+        chat.one_mode = true;
+        chat.chat_active = true;
+        chat.agent_draft = "Unsent native prompt".into();
+        let workspace = workspace_state::load_from_text(&serde_json::to_string(&workspace).unwrap());
+        state.startup_loaded = false;
+        state.settings.restore.agent_history = false;
+        state.apply_saved_workspace(
             RestoreData {
                 workspace,
                 scrollbacks: HashMap::new(),
@@ -1189,26 +1203,40 @@ fn split_view_keeps_legacy_chat_and_shell_drafts_separate() {
             },
             cx,
         );
-        s.ensure_panes_input_state(window, cx);
-        s.create_new_chat(window, cx);
-        assert_eq!(s.active_project().unwrap().sessions.len(), 1);
+        (split_id, chat_id)
     });
-    for one in [false, true, false, true] {
-        cx.draw_frame().unwrap();
-        assert!(cx.debug_bounds("sidebar-new-thread").is_some());
-        assert_eq!(cx.debug_bounds("agent-attach-file").is_some(), one);
-        assert!(cx.debug_bounds("input-mode-agent-pill").is_none());
-        state.read_with(&cx, |s, cx| {
-            let pane = s.pane_ref(s.focused_pane_id.unwrap()).unwrap();
-            assert_eq!(pane.chat.active, one);
-            assert_eq!(
-                pane.input_state.as_ref().unwrap().read(cx).value().as_str(),
-                if one { "Agent draft" } else { "echo shell" },
-            );
-        });
-        let toggle = cx.debug_bounds("layout-switch").unwrap();
-        cx.simulate_click(toggle.center(), Modifiers::none());
-    }
+
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_some());
+    state.read_with(&cx, |state, cx| {
+        assert_eq!(state.focused_pane_id, Some(chat_id));
+        let pane = state.pane_ref(chat_id).unwrap();
+        assert!(pane.chat.active);
+        let input = pane.input_state.as_ref().unwrap().read(cx);
+        assert_eq!(input.value().as_str(), "Unsent native prompt");
+    });
+
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.select_session(0, 0, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_none());
+    state.read_with(&cx, |state, cx| {
+        let session = state.active_session().unwrap();
+        assert_eq!(session.panes.len(), 2);
+        let tree = session.pane_tree.as_ref().unwrap();
+        assert!(tree.contains(1) && tree.contains(split_id));
+        for (id, draft) in [(1, "echo left"), (split_id, "echo right")] {
+            let pane = state.pane_ref(id).unwrap();
+            assert!(!pane.chat.active);
+            let input = pane.input_state.as_ref().unwrap().read(cx);
+            assert_eq!(input.value().as_str(), draft);
+        }
+        let saved = state.saved_workspace(cx);
+        let sessions = &saved.projects[0].sessions;
+        assert_eq!(sessions[0].kind, Some(SessionKind::Terminal));
+        assert_eq!(sessions[1].kind, Some(SessionKind::Agent));
+    });
 }
 
 #[test]
@@ -1220,6 +1248,7 @@ fn sidebar_show_more_reveals_the_rest_of_the_active_threads() {
         for idx in 2..=17 {
             let title: SharedString = format!("Session {idx:02}: conversation title").into();
             s.projects[0].sessions.push(Session {
+                kind: SessionKind::Terminal,
                 id: idx,
                 uid: paths::uid("s"),
                 scratch_dir: None,

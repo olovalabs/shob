@@ -109,51 +109,15 @@ fn visual_split_maximize_close_flow() {
 }
 
 #[test]
-fn one_mode_keeps_chat_and_panel_separate_from_regular_panes() {
-    let mut cx = TestAppContext::new();
-    let (mut cx, state) = open_app(&mut cx);
-    cx.update_window_entity(&state, |state, window, cx| {
-        state.settings.agent_layout = false;
-        let regular_chat = state.pane_ref(1).unwrap().chat.active;
-        state.projects[0].sessions[0].maximized_pane_id = Some(1);
-        state.switch_agent_layout(window, cx);
-        let chat = state.focused_pane_id.unwrap();
-        assert_ne!(chat, 1);
-        assert!(state.pane_ref(chat).unwrap().one_mode);
-        state.open_tool_panel(chat, window, cx);
-        state.new_tool_panel_terminal(chat, window, cx);
-        let panel = state.focused_pane_id.unwrap();
-        state.set_chat_mode(panel, true, window, cx);
-        assert!(!state.pane_ref(panel).unwrap().chat.active);
-        state.switch_agent_layout(window, cx);
-        assert_eq!(state.active_session().unwrap().maximized_pane_id, Some(1));
-        assert_eq!(state.focused_pane_id, Some(1));
-        assert_eq!(state.pane_ref(1).unwrap().chat.active, regular_chat);
-        assert!(state.pane_ref(chat).unwrap().chat.active);
-        let saved = state.saved_workspace(cx);
-        let panes = &saved.projects[0].sessions[0].panes;
-        assert!(panes.iter().find(|pane| pane.id == chat).unwrap().one_mode);
-        assert_eq!(
-            panes
-                .iter()
-                .find(|pane| pane.id == chat)
-                .unwrap()
-                .regular_focus,
-            Some(1)
-        );
-        state.switch_agent_layout(window, cx);
-        assert_eq!(state.focused_pane_id, Some(chat));
-        assert_eq!(state.active_session().unwrap().panes.len(), 3);
-    });
-}
-
-#[test]
 fn tool_panel_switches_tabs_without_replacing_terminals() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);
     let owner = cx.update_window_entity(&app_state, |state, window, cx| {
-        state.switch_agent_layout(window, cx);
-        state.focused_pane_id.unwrap()
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
+        state.pane_mut(1).unwrap().one_mode = true;
+        state.ensure_panes_input_state(window, cx);
+        assert!(state.set_chat_mode(1, true, window, cx));
+        1
     });
     fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
         cx.draw_frame().unwrap();
@@ -169,10 +133,16 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))
     );
     app_state.read_with(&cx, |state, _| {
-        assert_eq!(state.active_session().unwrap().panes.len(), 2)
+        assert_eq!(state.active_session().unwrap().panes.len(), 1)
     });
     cx.simulate_keystrokes("t");
-    let first = app_state.read_with(&cx, |state, _| state.focused_pane_id.unwrap());
+    let first = cx.update_window_entity(&app_state, |state, window, cx| {
+        let id = state.focused_pane_id.unwrap();
+        assert_ne!(id, owner);
+        assert!(!state.set_chat_mode(id, true, window, cx));
+        assert!(!state.pane_ref(id).unwrap().chat.active);
+        id
+    });
     click(&mut cx, "add-tool-panel-surface");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-panel-chooser").is_some());
@@ -424,9 +394,8 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
             assert!(state.pane_ref(browser).is_none());
             assert_eq!(state.focused_pane_id, Some(first));
         }
-        state.switch_agent_layout(window, cx);
-        state.focus_pane(first, window, cx);
-        assert_eq!(state.focused_pane_id, Some(1));
+        state.create_project_session(0, SessionKind::Terminal, window, cx);
+        assert_eq!(state.active_session().unwrap().kind, SessionKind::Terminal);
     });
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-panel-tabs").is_none());
@@ -854,7 +823,7 @@ fn session_isolation_switch_tabs_keeps_screens_separate() {
     let new_pane_id = app_state.read_with(&cx, |state, _| state.focused_pane_id.unwrap());
 
     cx.update_window_entity(&app_state, |state, window, cx| {
-        state.create_new_session_in_project(0, window, cx);
+        state.create_project_session(0, SessionKind::Terminal, window, cx);
     });
     cx.draw_frame().expect("frame after adding a session");
 
@@ -964,7 +933,7 @@ fn sessions_are_created_in_the_project_that_asks_for_them() {
     // active project: the new terminal must land in project 0 and switch
     // the workspace over to it.
     cx.update_window_entity(&app_state, |state, window, cx| {
-        state.create_new_session_in_project(0, window, cx);
+        state.create_project_session(0, SessionKind::Terminal, window, cx);
     });
     cx.draw_frame().expect("frame after creating a session");
 
@@ -991,7 +960,7 @@ fn closing_a_session_or_project_leaves_the_others_intact() {
         state.open_project_path(dir, window, cx);
     });
     cx.update_window_entity(&app_state, |state, window, cx| {
-        state.create_new_session_in_project(0, window, cx);
+        state.create_project_session(0, SessionKind::Terminal, window, cx);
     });
     cx.draw_frame()
         .expect("frame with two projects and two sessions");
@@ -1018,7 +987,7 @@ fn closing_a_session_or_project_leaves_the_others_intact() {
     let (project_count, active_sessions, name) = app_state.read_with(&cx, |state, _| {
         (
             state.projects.len(),
-            state.active_session().map(|s| s.panes.len()).unwrap_or(0),
+            state.active_project().map(|p| p.sessions.len()).unwrap_or(0),
             state.projects[0].name.to_string(),
         )
     });

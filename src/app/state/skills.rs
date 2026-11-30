@@ -287,14 +287,14 @@ impl AppState {
                 && pane.chat.worker_view.is_none()
                 && !pane.files_active
                 && pane.chat.auth.is_none()
-                && (!pane.one_mode || self.pane_uses_agent_layout(id)))
+                && self.pane_uses_agent_layout(id))
             .then_some(id)
         });
         self.close_settings(window, cx);
         if let Some(id) = target {
             self.insert_skill_draft(id, draft, window, cx);
         } else {
-            self.create_projectless_session_with_draft(true, Some(draft), window, cx);
+            self.create_projectless_session_with_draft(SessionKind::Agent, Some(draft), window, cx);
         }
     }
 

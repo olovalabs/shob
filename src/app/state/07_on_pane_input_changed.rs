@@ -764,61 +764,12 @@ impl AppState {
         cx.notify();
     }
 
-    fn switch_agent_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.agent_layout {
-            self.settings.agent_layout = false;
-            let target = self.active_session().and_then(|session| {
-                self.one_mode_pane(session)
-                    .and_then(|pane| {
-                        if pane.one_mode {
-                            pane.regular_focus
-                        } else {
-                            Some(pane.id)
-                        }
-                    })
-                    .and_then(|id| {
-                        session
-                            .panes
-                            .iter()
-                            .find(|pane| pane.id == id && !pane.one_mode && !pane.tool_panel)
-                    })
-                    .or_else(|| {
-                        session
-                            .panes
-                            .iter()
-                            .find(|pane| !pane.one_mode && !pane.tool_panel)
-                    })
-                    .map(|pane| pane.id)
-            });
-            for pane in self
-                .projects
-                .iter_mut()
-                .flat_map(|project| &mut project.sessions)
-                .flat_map(|session| &mut session.panes)
-            {
-                if pane.chat.active && !pane.one_mode && !pane.tool_panel {
-                    pane.legacy_chat = true;
-                    Self::update_chat_mode(pane, false, window, cx);
-                }
-            }
-            if let Some(id) = target {
-                self.focus_pane(id, window, cx);
-            }
-        } else {
-            self.settings.agent_layout = true;
-            if let Some(source) = self.active_session().and_then(|session| {
-                session
-                    .panes
-                    .iter()
-                    .find(|pane| Some(pane.id) == self.focused_pane_id)
-                    .or_else(|| session.panes.first())
-                    .map(|pane| pane.id)
-            }) {
-                self.focus_one_chat(source, window, cx);
-            }
-        }
-        self.schedule_workspace_save(cx);
-        cx.notify();
+    fn pane_uses_agent_layout(&self, pane_id: usize) -> bool {
+        self.pane_index
+            .get(&pane_id)
+            .is_some_and(|&(project, session, _)| {
+                self.projects[project].sessions[session].kind == SessionKind::Agent
+            })
     }
 
     fn focus_workspace_pane(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {

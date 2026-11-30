@@ -199,11 +199,20 @@ pub struct SavedPane {
     pub chat: SavedChat,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionKind {
+    Agent,
+    Terminal,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedSession {
     pub id: usize,
     pub uid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SessionKind>,
     pub title: String,
     pub display_title: String,
     pub logo: String,
@@ -218,6 +227,7 @@ impl Default for SavedSession {
         Self {
             id: 0,
             uid: String::new(),
+            kind: None,
             title: "terminal 1".to_string(),
             display_title: "terminal 1".to_string(),
             logo: String::new(),
@@ -532,6 +542,7 @@ fn migrate_legacy(legacy: LegacyWorkspace) -> SavedWorkspace {
             sessions: vec![SavedSession {
                 id: session_id,
                 uid: paths::uid("s"),
+                kind: None,
                 title: title.clone(),
                 display_title: title,
                 logo: String::new(),

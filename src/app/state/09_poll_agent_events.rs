@@ -593,8 +593,7 @@ impl AppState {
             .focused_pane_id
             .filter(|id| session.panes.iter().any(|pane| pane.id == *id))
             .or_else(|| {
-                self.settings
-                    .agent_layout
+                (session.kind == SessionKind::Agent)
                     .then(|| {
                         session
                             .panes
