@@ -768,7 +768,7 @@ impl EmbeddedBridge {
         let tool_hook = options.before_tool_call.take().unwrap();
         options.before_tool_call = Some(Arc::new(move |call, cancel| {
             let planning = policy.load(Ordering::SeqCst);
-            if agent_plan::allowed(planning, &call.tool_call.name) {
+            if agent_plan::allowed(planning, &call.tool_call.name, call.args) {
                 if call.tool_call.name == agent_plan::TOOL {
                     return Box::pin(async { None });
                 }

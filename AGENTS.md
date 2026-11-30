@@ -138,7 +138,7 @@ Architecture and its constraints: [ARCHITECTURE.md](ARCHITECTURE.md).
   - `attention.rs`, `status.rs`, `status_bus.rs` — attention state machine, status schemas, socket IPC.
   - `integrations.rs`, `agent_rules.rs`, `shob_compat.rs` — agent hook setup and compatibility.
   - `agent_bridge.rs`, `agent_bridge_rpc.rs`, `agent_auth.rs`, `shob_storage.rs` — embedded backend host, legacy RPC bridge, auth, session storage.
-  - `agent_ui/` — agent chat view, composer, interaction.
+  - `app/`, `agent_composer.rs`, `agent_interaction.rs` — agent chat view, composer, interaction.
   - `workspace_state.rs`, `conversations.rs`, `settings.rs`, `paths.rs` — persistence and platform paths.
   - `file_preview.rs`, `project_diff.rs`, `file_icons.rs` — changes/diff and preview panes.
   - `theme.rs`, `logos.rs`, `sound.rs`, `diagnostics.rs`, `stream_timing.rs` — presentation and diagnostics.

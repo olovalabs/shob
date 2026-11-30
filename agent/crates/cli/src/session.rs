@@ -188,12 +188,12 @@ pub fn default_system_prompt_with_tool_prompts(
     // every turn — the re-plan symptom in `docs/llm-repetition-forensics.md`.
     let working_state_rule = if prior_reasoning_replayed {
         "- Your reasoning is carried back to you on the next turn: do not re-derive it or restate
-  the plan. Continue from the last unfinished step, and when a step lands, say which one.
+  the plan. Continue from the last unfinished step.
   Re-stating the same plan without acting on it is a bug, not progress."
     } else {
         "- Your reasoning is not carried into your next turn; only your visible replies and tool
-  output come back. Before each batch of tool calls, write one short line naming the step you
-  are on and what remains, and say which step is done when it lands.
+  output come back. Keep decisions and unfinished steps visible when they are not clear from
+  the tool results. Routine calls need no narration.
   Re-stating the same plan without acting on it is a bug, not progress."
     };
 
@@ -301,7 +301,7 @@ pub use tools::tools::{task_list, user_input};
 /// Keep tool-specific advice out of restricted sessions and extension overrides.
 fn builtin_tool_guideline(name: &str) -> Option<&'static str> {
     Some(match name {
-        "batch" => "For repository exploration, use batch by default when two or more independent reads or searches are known. Each calls entry must use an enabled read-only tool: read, grep, find, ls, or output, with its fields directly in the entry. Never put bash, powershell, shell commands, edits, or writes in batch. Run shell commands using the standalone bash or powershell tool. Use codemode to return matching lines when full results are unnecessary.",
+        "batch" => "For independent reads or searches, use batch by default. Put each tool's fields directly in its calls entry. Use codemode for matching lines only; never batch shell commands or mutations.",
         "grep" => "Use the built-in ripgrep search for repository text searches. Use rg if a shell pipeline needs search.",
         "bash" | "powershell" => "For noisy builds and tests, request output_mode=compact. Keep raw output when exact text matters.",
         "output" => "Inspect the saved log with output before rerunning a command for missing details.",
@@ -4970,7 +4970,6 @@ mod tests {
         assert!(none.contains("Available tools:\n(none)"));
         for rule in [
             "use batch by default",
-            "Reserve shell commands for work that requires shell execution",
             "Use codemode",
             "output_mode=compact",
             "Inspect the saved log",
