@@ -896,6 +896,14 @@ fn run_gui() -> Result<()> {
                         });
                         handled
                     })));
+                    let markdown_host = app_state.downgrade();
+                    cx.set_global(gpui_component::text::AgentMarkdownLinkHandler(std::rc::Rc::new(
+                        move |pane_id, target, image, window, cx| {
+                            markdown_host.update(cx, |state, cx| {
+                                state.open_agent_markdown_target(pane_id, target, image, window, cx)
+                            }).unwrap_or(false)
+                        },
+                    )));
                     confirmation_prompt::install(app_state.downgrade(), cx);
                     cx.new(|cx| Root::new(app_state, window, cx))
                 },

@@ -31,7 +31,7 @@ fn midnight_garden_switches_default_colors_and_round_trips() {
     );
     assert_eq!(tokens.pane_bg, rgba(0x001536ff).into());
     assert_eq!(tokens.model_picker_bg, tokens.card_bg);
-    assert_eq!(tokens.model_picker_accent, rgba(0xe38a94ff).into());
+    assert_eq!(tokens.model_picker_accent, tokens.ring);
     assert_eq!(
         colors
             .palette(PaletteScheme::MidnightGarden, true)
@@ -58,7 +58,7 @@ fn generated_defaults_match_built_in_and_keep_customizations_on_scheme_change() 
     let original =
         ThemeTokens::from_mode_with_scheme(gpui_component::ThemeMode::Dark, PaletteScheme::Shob);
     assert_eq!(actual.window_bg, original.window_bg);
-    assert_eq!(actual.model_picker_bg, original.card_bg);
+    assert_eq!(actual.model_picker_bg, original.model_picker_bg);
     assert_eq!(actual.model_picker_accent, original.model_picker_accent);
     assert_eq!(
         colors.palette(PaletteScheme::Shob, true).ansi_colors(),
@@ -238,13 +238,17 @@ fn shob_scheme_is_default_and_overrides_tokens() {
     let accent = terminal::hsla_to_rgb(warp.block_border_selected);
     assert_eq!((accent.r, accent.g, accent.b), (0x19, 0xaa, 0xd8));
     for scheme in PaletteScheme::ALL {
-        for (mode, picker_accent) in [
-            (gpui_component::ThemeMode::Dark, 0xe38a94ff),
-            (gpui_component::ThemeMode::Light, 0xa64c5bff),
+        for mode in [
+            gpui_component::ThemeMode::Dark,
+            gpui_component::ThemeMode::Light,
         ] {
             let tokens = ThemeColors::complete_defaults(scheme).tokens(mode, scheme);
-            assert_eq!(tokens.model_picker_bg, tokens.card_bg);
-            assert_eq!(tokens.model_picker_accent, rgba(picker_accent).into());
+            if scheme == PaletteScheme::Shob && mode.is_dark() {
+                assert_eq!(tokens.model_picker_bg, rgba(0x1d1d1dff).into());
+            } else {
+                assert_eq!(tokens.model_picker_bg, tokens.card_bg);
+            }
+            assert_eq!(tokens.model_picker_accent, tokens.ring);
         }
     }
 }

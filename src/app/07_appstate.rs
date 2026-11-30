@@ -197,11 +197,12 @@ impl AppState {
                         } else {
                             pane.chat.info_open_compact
                         };
+                        let empty_chat = pane.chat.visible_messages().is_empty()
+                            && pane.chat.worker_view.is_none();
                         let ascii_welcome = self.palette_scheme == PaletteScheme::MidnightGarden
                             && tokens.is_dark
                             && !self.bots.contains_key(&session.uid)
-                            && pane.chat.visible_messages().is_empty()
-                            && pane.chat.worker_view.is_none();
+                            && empty_chat;
                         let chat = div()
                             .relative()
                             .size_full()
@@ -237,62 +238,26 @@ impl AppState {
                                         ),
                                 )
                             })
-                            .when(
-                                pane.chat.visible_messages().is_empty()
-                                    && pane.chat.worker_view.is_none(),
-                                |view| {
-                                    view.child(
-                                        div()
-                                            .w_full()
-                                            .flex_1()
-                                            .min_h_0()
-                                            .flex()
-                                            .flex_col()
-                                            .items_center()
-                                            .justify_center()
-                                            .gap(px(24.0))
-                                            .child(self.render_agent_chat(pane, _window, cx))
-                                            .child(
-                                                div()
-                                                    .w_full()
-                                                    .max_w(if ascii_welcome {
-                                                        px(688.0)
-                                                    } else {
-                                                        agent_appearance::COLUMN_WIDTH
-                                                    })
-                                                    .child(self.render_shob_input_bar(
-                                                        pane, true, _window, cx,
-                                                    )),
-                                            ),
-                                    )
-                                },
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(self.render_agent_chat(pane, _window, cx)),
                             )
-                            .when(
-                                !pane.chat.visible_messages().is_empty()
-                                    || pane.chat.worker_view.is_some(),
-                                |view| {
-                                    view.child(
-                                        div()
-                                            .w_full()
-                                            .flex_1()
-                                            .min_h_0()
-                                            .child(self.render_agent_chat(pane, _window, cx)),
-                                    )
-                                    .when(
-                                        pane.chat.worker_view.is_none(),
-                                        |view| {
-                                            view.child(
-                                                div()
-                                                    .w_full()
-                                                    .max_w(agent_appearance::COLUMN_WIDTH)
-                                                    .child(self.render_shob_input_bar(
-                                                        pane, false, _window, cx,
-                                                    )),
-                                            )
-                                        },
-                                    )
-                                },
-                            )
+                            .when(pane.chat.worker_view.is_none(), |view| {
+                                view.child(
+                                    div()
+                                        .w_full()
+                                        .flex_shrink_0()
+                                        .max_w(if ascii_welcome {
+                                            px(688.0)
+                                        } else {
+                                            agent_appearance::COLUMN_WIDTH
+                                        })
+                                        .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
+                                )
+                            })
                             .when(
                                 info_visible
                                     && (!pane.chat.visible_messages().is_empty()

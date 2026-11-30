@@ -133,6 +133,9 @@ version = "1"
 [dependencies.regex]
 version = "1"
 
+[dependencies.pulldown-latex]
+version = "0.8"
+
 [dependencies.ropey]
 version = "=2.0.0-beta.1"
 features = [
@@ -307,6 +310,9 @@ package = "gpui-fast"
 features = ["test-support"]
 
 [dev-dependencies.indoc]
+version = "2"
+
+[dependencies.url]
 version = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies.core-text]

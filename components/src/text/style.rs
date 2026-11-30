@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use gpui::{Pixels, Rems, StyleRefinement, px, rems};
 
@@ -7,6 +7,7 @@ use crate::highlighter::HighlightTheme;
 #[derive(Clone)]
 pub struct TextViewStyle {
     pub agent_markdown: AgentMarkdown,
+    pub agent_context: Option<AgentMarkdownContext>,
     pub colors: Option<super::node::MarkdownColors>,
 
     pub paragraph_gap: Rems,
@@ -21,6 +22,12 @@ pub struct TextViewStyle {
     pub is_dark: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentMarkdownContext {
+    pub pane_id: usize,
+    pub base: Arc<Path>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AgentMarkdown {
     #[default]
@@ -33,6 +40,7 @@ impl PartialEq for TextViewStyle {
     fn eq(&self, other: &Self) -> bool {
         self.paragraph_gap == other.paragraph_gap
             && self.agent_markdown == other.agent_markdown
+            && self.agent_context == other.agent_context
             && self.colors == other.colors
             && self.heading_base_font_size == other.heading_base_font_size
             && self.highlight_theme == other.highlight_theme
@@ -43,6 +51,7 @@ impl Default for TextViewStyle {
     fn default() -> Self {
         Self {
             agent_markdown: AgentMarkdown::Off,
+            agent_context: None,
             colors: None,
             paragraph_gap: rems(1.),
             heading_base_font_size: px(14.),
@@ -55,6 +64,11 @@ impl Default for TextViewStyle {
 }
 
 impl TextViewStyle {
+    pub fn agent_context(mut self, context: Option<&AgentMarkdownContext>) -> Self {
+        self.agent_context = context.cloned();
+        self
+    }
+
     /// Set paragraph gap, default is 1 rem.
     pub fn paragraph_gap(mut self, gap: Rems) -> Self {
         self.paragraph_gap = gap;

@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
     ops::Range,
-    sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 
 use gpui::{
@@ -14,7 +17,7 @@ use markdown::mdast;
 use ropey::Rope;
 
 use crate::{
-    ActiveTheme as _, Icon, IconName, StyledExt, h_flex,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt, h_flex,
     highlighter::{HighlightTheme, SyntaxHighlighter},
     scroll::ScrollableElement as _,
     text::{
@@ -128,6 +131,7 @@ mod table_width_tests {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct LinkMark {
     pub url: SharedString,
+    pub(crate) local: bool,
 
     pub identifier: Option<SharedString>,
     pub title: Option<SharedString>,
@@ -185,6 +189,7 @@ impl From<Span> for ElementId {
 #[derive(Debug, Default, Clone)]
 pub struct ImageNode {
     pub url: SharedUri,
+    pub(crate) local_path: Option<Arc<std::path::Path>>,
     pub link: Option<LinkMark>,
     pub title: Option<SharedString>,
     pub alt: Option<SharedString>,
@@ -204,6 +209,7 @@ impl ImageNode {
 impl PartialEq for ImageNode {
     fn eq(&self, other: &Self) -> bool {
         self.url == other.url
+            && self.local_path == other.local_path
             && self.link == other.link
             && self.title == other.title
             && self.alt == other.alt
@@ -419,6 +425,7 @@ pub struct CodeBlock {
     styles: Vec<(Range<usize>, HighlightStyle)>,
     state: Arc<Mutex<InlineState>>,
     copy_source: Option<SharedString>,
+    wrap: Option<Arc<AtomicBool>>,
     flow_edges: Option<(bool, bool)>,
 }
 
@@ -442,7 +449,7 @@ impl CodeBlock {
     pub(crate) fn new(
         code: SharedString,
         lang: Option<SharedString>,
-        _: &TextViewStyle,
+        style: &TextViewStyle,
         highlight_theme: &HighlightTheme,
     ) -> Self {
         let mut styles = vec![];
@@ -460,6 +467,8 @@ impl CodeBlock {
             styles,
             state,
             copy_source: None,
+            wrap: (style.agent_markdown != super::AgentMarkdown::Off)
+                .then(Arc::<AtomicBool>::default),
             flow_edges: None,
         }
     }
@@ -500,8 +509,67 @@ impl CodeBlock {
                 self.styles.clone(),
             )
         };
+        let wrap = self
+            .wrap
+            .as_ref()
+            .is_some_and(|wrap| wrap.load(Ordering::Relaxed));
         let is_first_fragment = self.flow_edges.is_none_or(|(first, _)| first);
         let is_last_fragment = self.flow_edges.is_none_or(|(_, last)| last);
+        let view = window.current_view();
+        let header = self
+            .wrap
+            .as_ref()
+            .filter(|_| is_first_fragment)
+            .map(|state| {
+                use crate::button::{Button, ButtonVariants as _};
+                let state = state.clone();
+                let code = self.code();
+                h_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .px(px(10.))
+                    .py(px(3.))
+                    .border_b_1()
+                    .border_color(border_color)
+                    .text_size(px(11.))
+                    .text_color(colors.text_muted)
+                    .child(self.lang.clone().unwrap_or_else(|| "Text".into()))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .debug_selector(move || {
+                                if wrap {
+                                    "chat-code-unwrap".into()
+                                } else {
+                                    "chat-code-wrap".into()
+                                }
+                            })
+                            .child(
+                                Button::new("code-wrap")
+                                    .ghost()
+                                    .small()
+                                    .label(if wrap { "Unwrap" } else { "Wrap" })
+                                    .on_click(move |_, _, cx| {
+                                        state.fetch_xor(true, Ordering::Relaxed);
+                                        cx.notify(view);
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div().debug_selector(|| "chat-code-copy".into()).child(
+                            Button::new("code-copy")
+                                .ghost()
+                                .small()
+                                .icon(IconName::Copy)
+                                .tooltip("Copy code")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        code.to_string(),
+                                    ));
+                                }),
+                        ),
+                    )
+            });
 
         div()
             .w_full()
@@ -522,15 +590,16 @@ impl CodeBlock {
                     .id(("codeblock", options.ix))
                     .w_full()
                     .min_w_0()
-                    .p(px(12.))
-                    .rounded(px(6.))
+                    .when(self.wrap.is_none(), |block| {
+                        block.p(px(12.)).overflow_x_scroll()
+                    })
+                    .rounded(px(if self.wrap.is_some() { 8. } else { 6. }))
                     .border(px(0.5))
                     .border_color(border_color)
                     .bg(code_bg)
                     .text_color(text_color)
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(px(13.))
-                    .overflow_x_scroll()
                     .line_height(px(20.))
                     .relative()
                     .refine_style(&style.code_block)
@@ -558,7 +627,7 @@ impl CodeBlock {
                         node_cx
                             .code_block_actions
                             .clone()
-                            .filter(|_| is_first_fragment),
+                            .filter(|_| is_first_fragment && self.wrap.is_none()),
                         |this, actions| {
                             this.child(
                                 div()
@@ -569,12 +638,21 @@ impl CodeBlock {
                             )
                         },
                     )
-                    .child(div().whitespace_nowrap().child(Inline::new(
-                        "code",
-                        self.state.clone(),
-                        vec![],
-                        code_styles,
-                    ))),
+                    .children(header)
+                    .child(
+                        div()
+                            .id("code-body")
+                            .w_full()
+                            .min_w_0()
+                            .when(self.wrap.is_some(), |body| {
+                                body.px(px(12.))
+                                    .when(is_first_fragment, |body| body.pt(px(9.)))
+                                    .when(is_last_fragment, |body| body.pb(px(9.)))
+                                    .when(!wrap, |body| body.overflow_x_scroll())
+                            })
+                            .when(!wrap, |body| body.whitespace_nowrap())
+                            .child(Inline::new("code", self.state.clone(), vec![], code_styles)),
+                    ),
             )
             .into_any_element()
     }
@@ -601,6 +679,51 @@ impl PartialEq for NodeContext {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AlertKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl AlertKind {
+    pub(crate) fn from_marker(marker: &str) -> Option<Self> {
+        match marker.to_ascii_uppercase().as_str() {
+            "[!NOTE]" => Some(Self::Note),
+            "[!TIP]" => Some(Self::Tip),
+            "[!IMPORTANT]" => Some(Self::Important),
+            "[!WARNING]" => Some(Self::Warning),
+            "[!CAUTION]" => Some(Self::Caution),
+            _ => None,
+        }
+    }
+
+    fn appearance(self, cx: &App) -> (&'static str, Hsla, IconName) {
+        let theme = cx.theme();
+        match self {
+            Self::Note => ("Note", theme.info, IconName::Info),
+            Self::Tip => ("Tip", theme.success, IconName::Info),
+            Self::Important => ("Important", theme.primary, IconName::Info),
+            Self::Warning => ("Warning", theme.warning, IconName::TriangleAlert),
+            Self::Caution => ("Caution", theme.danger, IconName::TriangleAlert),
+        }
+    }
+
+    fn heading(self, cx: &App) -> Div {
+        let (label, color, icon) = self.appearance(cx);
+        h_flex()
+            .debug_selector(|| "chat-markdown-alert".into())
+            .gap(px(6.))
+            .pb(px(4.))
+            .text_color(color)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(Icon::new(icon).size(px(15.)))
+            .child(label)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Node {
     Root {
@@ -613,6 +736,7 @@ pub(crate) enum Node {
     },
     Blockquote {
         children: Vec<Node>,
+        alert: Option<AlertKind>,
     },
     List {
         children: Vec<Node>,
@@ -626,6 +750,10 @@ pub(crate) enum Node {
         checked: Option<bool>,
     },
     CodeBlock(CodeBlock),
+    Math {
+        source: SharedString,
+        formula: super::format::agent_math::Formula,
+    },
     Table(Table),
     Break {
         html: bool,
@@ -695,7 +823,7 @@ impl Node {
                     text.push_str(&c.selected_text());
                 }
             }
-            Node::Blockquote { children } => {
+            Node::Blockquote { children, .. } => {
                 let mut block_text = String::new();
                 for c in children.iter() {
                     block_text.push_str(&c.selected_text());
@@ -731,11 +859,35 @@ impl Node {
                     text.push('\n');
                 }
             }
-            Node::Definition { .. } | Node::Break { .. } | Node::Divider | Node::Unknown => {}
+            Node::Definition { .. }
+            | Node::Break { .. }
+            | Node::Divider
+            | Node::Math { .. }
+            | Node::Unknown => {}
         }
 
         text
     }
+}
+
+pub(crate) fn local_markdown_target(target: &str, base: &std::path::Path) -> Option<url::Url> {
+    if target.is_empty() || target.starts_with('#') {
+        return None;
+    }
+    if let Ok(url) = url::Url::parse(target) {
+        if url.scheme() == "file" {
+            return Some(url);
+        }
+        if !std::path::Path::new(target).is_absolute() {
+            return None;
+        }
+        return url::Url::from_file_path(target).ok();
+    }
+    let url = url::Url::from_directory_path(base)
+        .ok()?
+        .join(target)
+        .ok()?;
+    (url.scheme() == "file").then_some(url)
 }
 
 impl Paragraph {
@@ -747,6 +899,8 @@ impl Paragraph {
     ) -> impl IntoElement {
         let span = self.span;
         let children = &self.children;
+        let agent_context = node_cx.style.agent_context.as_ref();
+        let agent_pane = agent_context.map(|context| context.pane_id);
 
         let mut child_nodes: Vec<AnyElement> = vec![];
 
@@ -775,6 +929,7 @@ impl Paragraph {
                             std::mem::take(&mut links),
                             gpui::combine_highlights(std::mem::take(&mut highlights), []).collect(),
                         )
+                        .agent_pane(agent_pane)
                         .code_ranges(
                             std::mem::take(&mut code_ranges),
                             MarkdownColors::for_context(node_cx, cx).inline_code_bg,
@@ -782,27 +937,45 @@ impl Paragraph {
                         .into_any_element(),
                     );
                 }
+                let target = image
+                    .link
+                    .as_ref()
+                    .map(|link| {
+                        link.identifier
+                            .as_ref()
+                            .and_then(|id| node_cx.link_refs.get(id))
+                            .unwrap_or(link)
+                            .url
+                            .clone()
+                    })
+                    .or_else(|| agent_context.map(|_| SharedString::from(image.url.to_string())));
+                let preview_image = image.link.is_none();
+                let source = image.local_path.clone().map_or_else(
+                    || gpui::ImageSource::from(image.url.clone()),
+                    gpui::ImageSource::from,
+                );
+                let title = image.title();
                 child_nodes.push(
-                    img(image.url.clone())
+                    img(source)
                         .id(ix)
                         .object_fit(ObjectFit::Contain)
                         .max_w(relative(1.))
+                        .when(agent_context.is_some(), |image| image.max_h(px(480.)))
                         .when_some(image.width, |this, width| this.w(width))
-                        .when_some(image.link.clone(), |this, link| {
-                            let link = link
-                                .identifier
-                                .as_ref()
-                                .and_then(|identifier| node_cx.link_refs.get(identifier))
-                                .cloned()
-                                .unwrap_or(link);
-                            let title = image.title();
+                        .when_some(target, |this, target| {
                             this.cursor_pointer()
                                 .tooltip(move |window, cx| {
                                     Tooltip::new(title.clone()).build(window, cx)
                                 })
-                                .on_click(move |_, _, cx| {
+                                .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
-                                    cx.open_url(&link.url);
+                                    super::open_link(
+                                        &target,
+                                        agent_pane,
+                                        preview_image,
+                                        window,
+                                        cx,
+                                    );
                                 })
                         })
                         .into_any_element(),
@@ -852,6 +1025,10 @@ impl Paragraph {
                             }
                         }
 
+                        if link_mark.local && !style.code {
+                            code_ranges.push(inner_range.clone());
+                            highlight.font_weight = Some(FontWeight::MEDIUM);
+                        }
                         links.push((inner_range.clone(), link_mark));
                     }
 
@@ -873,6 +1050,7 @@ impl Paragraph {
                     links,
                     gpui::combine_highlights(highlights, []).collect(),
                 )
+                .agent_pane(agent_pane)
                 .code_ranges(
                     code_ranges,
                     MarkdownColors::for_context(node_cx, cx).inline_code_bg,
@@ -963,7 +1141,7 @@ impl Node {
                 let hashes = "#".repeat(*level as usize);
                 format!("{} {}", hashes, children.to_markdown())
             }
-            Node::Blockquote { children } => {
+            Node::Blockquote { children, .. } => {
                 let content = children
                     .iter()
                     .map(|child| child.to_markdown())
@@ -1066,6 +1244,7 @@ impl Node {
                 }
             }
             Node::Divider => "---".to_string(),
+            Node::Math { source, .. } => format!("$$\n{source}\n$$"),
             Node::Definition {
                 identifier,
                 url,
@@ -1563,7 +1742,7 @@ impl Node {
                     .child(children.render(node_cx, window, cx))
                     .into_any_element()
             }
-            Node::Blockquote { children } => div()
+            Node::Blockquote { children, alert } => div()
                 .w_full()
                 .when(
                     !options.is_first && !options.after_heading && !options.in_list,
@@ -1576,10 +1755,17 @@ impl Node {
                     div()
                         .id(("blockquote", options.ix))
                         .w_full()
-                        .text_color(colors.text_muted)
-                        .border_l(px(1.))
-                        .border_color(colors.border_base)
-                        .pl(px(8.))
+                        .text_color(if alert.is_some() {
+                            colors.text_base
+                        } else {
+                            colors.text_muted
+                        })
+                        .border_l(px(if alert.is_some() { 3. } else { 1. }))
+                        .border_color(
+                            alert.map_or(colors.border_base, |kind| kind.appearance(cx).1),
+                        )
+                        .pl(px(10.))
+                        .children(alert.map(|kind| kind.heading(cx)))
                         .children({
                             let children_len = children.len();
                             children.into_iter().enumerate().map(move |(index, c)| {
@@ -1649,6 +1835,20 @@ impl Node {
                 })
                 .into_any_element(),
             Node::CodeBlock(code_block) => code_block.render(&options, node_cx, window, cx),
+            Node::Math { formula, .. } => div()
+                .id(("markdown-math", options.ix))
+                .debug_selector(|| "chat-markdown-math".into())
+                .w_full()
+                .min_w_0()
+                .overflow_x_scroll()
+                .py(px(9.))
+                .child(
+                    h_flex()
+                        .justify_center()
+                        .min_w_full()
+                        .child(formula.render(16., cx)),
+                )
+                .into_any_element(),
             Node::Table { .. } => {
                 Self::render_table(self, &options, node_cx, window, cx).into_any_element()
             }

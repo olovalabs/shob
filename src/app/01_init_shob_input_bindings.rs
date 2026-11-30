@@ -247,7 +247,7 @@ impl ChatMessage {
             text,
             tool: None,
             plan_id: None,
-            expanded: role != ChatRole::Thinking,
+            expanded: !matches!(role, ChatRole::Thinking | ChatRole::User),
             streaming: false,
             stream: None,
             markdown: std::sync::OnceLock::new(),
@@ -274,10 +274,13 @@ impl ChatMessage {
 fn fence_open(line: &str) -> Option<(u8, usize)> {
     let line = line.trim_end_matches(['\r', '\n']);
     let marker = *line.as_bytes().first()?;
-    if marker != b'`' && marker != b'~' {
+    if !matches!(marker, b'`' | b'~' | b'$') {
         return None;
     }
     let len = line.bytes().take_while(|b| *b == marker).count();
+    if marker == b'$' {
+        return (len >= 2 && line[len..].trim().is_empty()).then_some((marker, len));
+    }
     if len < 3 {
         return None;
     }
@@ -379,7 +382,7 @@ fn clip_tool_text(text: &str, limit: usize) -> (String, bool) {
     (shown, truncated)
 }
 
-/// Shared assistant/reasoning typography; prompts and tool output stay literal.
+/// Markdown input backed by a settled block cache or a live text segment.
 enum ChatMarkdown {
     Text(SharedString),
     Blocks(MarkdownBlocks),
@@ -406,6 +409,7 @@ struct ChatRenderContext<'a> {
     window: &'a mut Window,
     cx: &'a mut App,
     measurement_ready: Option<&'a ChatRowMeasurement<'a>>,
+    markdown: Option<&'a gpui_component::text::AgentMarkdownContext>,
 }
 
 struct ChatRowMeasurement<'a> {
@@ -429,7 +433,13 @@ fn chat_markdown(
     color: Hsla,
     render: ChatRenderContext<'_>,
 ) -> TextView {
-    let ChatRenderContext { tokens, window, cx, measurement_ready } = render;
+    let ChatRenderContext {
+        tokens,
+        window,
+        cx,
+        measurement_ready,
+        markdown,
+    } = render;
     let dark = cx.theme().is_dark();
     let themed_id: SharedString = format!("{id}-{}", if dark { "dark" } else { "light" }).into();
 
@@ -439,36 +449,10 @@ fn chat_markdown(
     }
     .style(
         tokens.chat().markdown(dark, false, cx.theme().highlight_theme.clone())
-            .heading_font_size(move |level, _| base * match level {
-                1 => 20.0 / 14.0,
-                2 => 18.0 / 14.0,
-                3 => 16.0 / 14.0,
-                _ => 1.0,
-            })
-            .paragraph_gap(paragraph_gap),
+            .heading_font_size(move |level, _| base * agent_appearance::heading_scale(level))
+            .paragraph_gap(paragraph_gap)
+            .agent_context(markdown),
     )
-    .code_block_actions(move |block, _window, _cx| {
-        let code = block.code();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(6.0))
-            .text_size(px(11.0))
-            .text_color(tokens.chat().muted)
-            .when_some(block.lang(), |actions, lang| actions.child(lang))
-            .child(
-                div().debug_selector(|| "chat-code-copy".to_string()).child(
-                    Button::new("chat-code-copy")
-                        .icon(gpui_component::IconName::Copy)
-                        .small()
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_string()));
-                        })
-                ),
-            )
-            .into_any_element()
-    })
     .selectable(true)
     .w_full()
     .text_size(base)
@@ -490,7 +474,13 @@ fn chat_stream_tail(
     color: Hsla,
     render: ChatRenderContext<'_>,
 ) -> AnyElement {
-    let ChatRenderContext { tokens, window, cx, measurement_ready } = render;
+    let ChatRenderContext {
+        tokens,
+        window,
+        cx,
+        measurement_ready,
+        markdown,
+    } = render;
     if !view.plain_tail {
         return chat_markdown(
             id,
@@ -498,7 +488,13 @@ fn chat_stream_tail(
             base,
             paragraph_gap,
             color,
-            ChatRenderContext { tokens, window, cx, measurement_ready },
+            ChatRenderContext {
+                tokens,
+                window,
+                cx,
+                measurement_ready,
+                markdown,
+            },
         )
         .into_any_element();
     }

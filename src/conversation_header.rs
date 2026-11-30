@@ -43,19 +43,19 @@ impl AppState {
             .id("agent-conversation-header")
             .debug_selector(|| "agent-conversation-header".into())
             .w_full()
-            .h(px(38.0))
+            .h(px(40.0))
             .flex_none()
             .flex()
             .items_center()
             .gap(px(10.0))
-            .pl(px(22.0))
+            .pl(px(16.0))
             .pr(px(16.0))
             .border_b_1()
-            .border_color(tokens.border)
+            .border_color(tokens.chat().border)
             .text_size(px(12.5))
             .text_color(tokens.text_muted)
             .child(self.render_conversation_breadcrumb(tokens, cx))
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0())
             .child(self.context_button(pane_id, tokens, cx))
             .child(self.conversation_info_button(pane_id, wide, info_visible, tokens, cx))
     }
@@ -68,6 +68,17 @@ impl AppState {
         tokens: ThemeTokens,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let toggle = move |this: &mut Self, cx: &mut Context<Self>| {
+            this.editor_picker_open = None;
+            if let Some(pane) = this.pane_mut(pane_id) {
+                if wide {
+                    pane.chat.info_open = Some(!info_visible);
+                } else {
+                    pane.chat.info_open_compact = !info_visible;
+                }
+                cx.notify();
+            }
+        };
         div()
             .id(("focused-agent-info-toggle", pane_id))
             .debug_selector(|| "focused-agent-info-toggle".into())
@@ -78,8 +89,12 @@ impl AppState {
             .items_center()
             .justify_center()
             .rounded(px(6.0))
+            .tab_index(0)
+            .role(gpui::Role::Button)
+            .aria_label("Conversation information")
             .cursor_pointer()
             .hover(|style| style.bg(tokens.pane_header_btn_hover))
+            .focus_visible(|style| style.bg(tokens.pane_header_btn_hover))
             .child(
                 svg()
                     .path("icons/info.svg")
@@ -90,17 +105,15 @@ impl AppState {
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.editor_picker_open = None;
-                    if let Some(pane) = this.pane_mut(pane_id) {
-                        if wide {
-                            pane.chat.info_open = Some(!info_visible);
-                        } else {
-                            pane.chat.info_open_compact = !info_visible;
-                        }
-                        cx.notify();
-                    }
+                    toggle(this, cx);
                 }),
             )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    toggle(this, cx);
+                }
+            }))
     }
 
     fn render_conversation_breadcrumb(&self, tokens: ThemeTokens, cx: &Context<Self>) -> Div {
@@ -142,7 +155,7 @@ impl AppState {
                         .id("conversation-session-switcher")
                         .debug_selector(|| "conversation-session-switcher".into())
                         .occlude()
-                        .flex_none()
+                        .min_w_0()
                         .track_focus(&self.conversation_header_menu_focus)
                         .child(
                             Button::new("conversation-switch-session")
@@ -155,6 +168,7 @@ impl AppState {
                                     div()
                                         .flex()
                                         .items_center()
+                                        .min_w_0()
                                         .gap(px(5.0))
                                         .text_size(px(12.5))
                                         .text_color(tokens.text_primary)

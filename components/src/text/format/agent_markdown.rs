@@ -20,6 +20,9 @@ pub(crate) fn parse(
         options.gfm_strikethrough_single_tilde = false;
         options.constructs.html_flow = false;
         options.constructs.html_text = false;
+    } else {
+        options.constructs.math_flow = true;
+        options.constructs.math_text = true;
     }
     super::markdown::parse_with_options(raw, style, cx, highlight_theme, &options)
 }

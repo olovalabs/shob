@@ -12,7 +12,13 @@ impl AppState {
             running,
             copy_range,
         } = options;
-        let ChatRenderContext { tokens, window, cx, measurement_ready } = render;
+        let ChatRenderContext {
+            tokens,
+            window,
+            cx,
+            measurement_ready,
+            markdown,
+        } = render;
         let mut paint_marker = None;
         if !message.text.is_empty()
             && let Some((turn, started)) = message.turn
@@ -50,14 +56,56 @@ impl AppState {
         }
         let inner: AnyElement = match message.role {
             ChatRole::Plan => Self::render_plan_card(
-                message, pane_id, conversation, index, host,
-                ChatRenderContext { tokens, window, cx, measurement_ready },
+                message,
+                pane_id,
+                conversation,
+                index,
+                host,
+                ChatRenderContext {
+                    tokens,
+                    window,
+                    cx,
+                    measurement_ready,
+                    markdown,
+                },
             ),
             ChatRole::User => {
                 let text = message
                     .literal
                     .get_or_init(|| SharedString::from(message.text.clone()))
                     .clone();
+                let can_fold = text.len() > 600
+                    || text.bytes().filter(|byte| *byte == b'\n').take(12).count() == 12;
+                let folded = can_fold && !message.expanded;
+                let action = can_fold.then(|| {
+                    div()
+                        .id(("user-message-disclosure", index))
+                        .debug_selector(move || format!("user-message-disclosure-{index}"))
+                        .occlude()
+                        .self_start()
+                        .mt(px(6.0))
+                        .px(px(4.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .text_size(px(12.0))
+                        .text_color(tokens.chat().muted)
+                        .tab_index(0)
+                        .role(gpui::Role::Button)
+                        .cursor_pointer()
+                        .hover(move |button| button.text_color(tokens.chat().foreground))
+                        .focus_visible(move |button| button.text_color(tokens.chat().foreground))
+                        .child(if folded { "Show more" } else { "Show less" })
+                        .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_chat_message_expanded(pane_id, index, cx);
+                        }))
+                        .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                this.toggle_chat_message_expanded(pane_id, index, cx);
+                            }
+                        }))
+                });
                 div()
                     .w_full()
                     .flex()
@@ -66,30 +114,48 @@ impl AppState {
                     .child(
                         div()
                             .debug_selector(|| "chat-user-bubble".into())
-                            .max_w(relative(0.70))
+                            .max_w(relative(0.86))
                             .min_w_0()
-                            .px(px(16.0))
-                            .py(px(10.0))
-                            .rounded(px(18.0))
+                            .px(px(14.0))
+                            .py(px(9.0))
+                            .rounded(px(16.0))
                             .bg(tokens.chat().user_background)
                             .border_1()
                             .border_color(tokens.chat().user_border)
                             .text_size(px(14.0))
                             .line_height(agent_appearance::LINE_HEIGHT)
                             .child(
-                                TextView::markdown(
-                                    SharedString::from(format!(
-                                        "agent-user-{pane_id}-{conversation}-{index}"
-                                    )),
-                                    text.clone(),
-                                    window,
-                                    cx,
-                                )
-                                .style(tokens.chat().markdown(cx.theme().is_dark(), true, cx.theme().highlight_theme.clone()))
-                                .selectable(true)
-                                .text_size(px(14.0))
-                                .text_color(tokens.chat().user_foreground),
-                            ),
+                                div()
+                                    .min_w_0()
+                                    .when(folded, |body| {
+                                        body.max_h(agent_appearance::LINE_HEIGHT * 12.)
+                                            .overflow_hidden()
+                                    })
+                                    .child(
+                                        TextView::markdown(
+                                            SharedString::from(format!(
+                                                "agent-user-{pane_id}-{conversation}-{index}"
+                                            )),
+                                            text.clone(),
+                                            window,
+                                            cx,
+                                        )
+                                        .style(
+                                            tokens
+                                                .chat()
+                                                .markdown(
+                                                    cx.theme().is_dark(),
+                                                    true,
+                                                    cx.theme().highlight_theme.clone(),
+                                                )
+                                                .agent_context(markdown),
+                                        )
+                                        .selectable(true)
+                                        .text_size(px(14.0))
+                                        .text_color(tokens.chat().user_foreground),
+                                    ),
+                            )
+                            .children(action),
                     )
                     .child(
                         div()
@@ -165,7 +231,7 @@ impl AppState {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
+                    .gap(px(9.0))
                     .text_size(px(14.0))
                     .line_height(agent_appearance::LINE_HEIGHT)
                     .text_color(markdown_text_color);
@@ -176,9 +242,15 @@ impl AppState {
                             id.clone(),
                             view.settled.clone(),
                             px(14.0),
-                            rems(1.0),
+                            rems(0.65),
                             markdown_text_color,
-                            ChatRenderContext { tokens, window, cx, measurement_ready },
+                            ChatRenderContext {
+                                tokens,
+                                window,
+                                cx,
+                                measurement_ready,
+                                markdown,
+                            },
                         ));
                     }
                     if !view.tail.is_empty() {
@@ -188,9 +260,15 @@ impl AppState {
                             )),
                             view,
                             px(14.0),
-                            rems(1.0),
+                            rems(0.65),
                             markdown_text_color,
-                            ChatRenderContext { tokens, window, cx, measurement_ready },
+                            ChatRenderContext {
+                                tokens,
+                                window,
+                                cx,
+                                measurement_ready,
+                                markdown,
+                            },
                         ));
                     }
                     if view.plain_tail {
@@ -201,9 +279,15 @@ impl AppState {
                         id,
                         message.markdown(),
                         px(14.0),
-                        rems(1.0),
+                        rems(0.65),
                         markdown_text_color,
-                        ChatRenderContext { tokens, window, cx, measurement_ready },
+                        ChatRenderContext {
+                            tokens,
+                            window,
+                            cx,
+                            measurement_ready,
+                            markdown,
+                        },
                     ));
                 }
 
@@ -266,14 +350,20 @@ impl AppState {
             ChatRole::Thinking => {
                 let on_toggle = host.listener(move |this, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_chat_tool_expanded(pane_id, index, cx);
+                    this.toggle_chat_message_expanded(pane_id, index, cx);
                 });
                 let mut row = chat_thinking_row(
                     pane_id,
                     index,
                     message,
                     running,
-                    ChatRenderContext { tokens, window, cx, measurement_ready },
+                    ChatRenderContext {
+                        tokens,
+                        window,
+                        cx,
+                        measurement_ready,
+                        markdown,
+                    },
                     on_toggle,
                 );
                 if message.expanded && message.stream.as_ref().is_some_and(|view| view.plain_tail) {
@@ -591,6 +681,10 @@ impl AppState {
     ) -> AnyElement {
         let pane_id = pane.id;
         let tokens = self.tokens(cx);
+        let markdown_context = gpui_component::text::AgentMarkdownContext {
+            pane_id,
+            base: Arc::from(self.agent_working_directory_ref(pane)),
+        };
         let worker = row.worker;
         let running = matches!(worker.status_label(), "Starting" | "Running");
         let live_preview = pane.chat.visible_messages().get(row.index)
@@ -691,7 +785,13 @@ impl AppState {
                                 copy_range: None,
                             },
                             &host,
-                            ChatRenderContext { tokens, window, cx, measurement_ready: None },
+                            ChatRenderContext {
+                                tokens,
+                                window,
+                                cx,
+                                measurement_ready: None,
+                                markdown: Some(&markdown_context),
+                            },
                         )),
                 );
             }
@@ -702,7 +802,13 @@ impl AppState {
                     agent_appearance::FONT_SIZE,
                     rems(1.0),
                     tokens.chat().foreground,
-                    ChatRenderContext { tokens, window, cx, measurement_ready: None },
+                    ChatRenderContext {
+                        tokens,
+                        window,
+                        cx,
+                        measurement_ready: None,
+                        markdown: Some(&markdown_context),
+                    },
                 ));
             } else if view.messages.is_empty() {
                 let text = if running {
@@ -817,20 +923,9 @@ impl AppState {
                 renders: 0,
             })
         });
-        let chat = view.clone()
-            .cached(
-                if self.pane_uses_agent_layout(pane.id)
-                    && pane.chat.visible_messages().is_empty()
-                    && pane.chat.worker_view.is_none()
-                {
-                    StyleRefinement::default()
-                        .w_full()
-                        .h(px(105.0))
-                        .flex_shrink_0()
-                } else {
-                    StyleRefinement::default().size_full()
-                },
-            )
+        let chat = view
+            .clone()
+            .cached(StyleRefinement::default().size_full())
             .into_any_element();
         if !pane.chat.editing_files() {
             return chat;

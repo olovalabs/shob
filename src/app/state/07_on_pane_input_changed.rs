@@ -530,14 +530,20 @@ impl AppState {
         }
         cx.notify();
     }
-    fn toggle_chat_tool_expanded(&mut self, pane_id: usize, index: usize, cx: &mut Context<Self>) {
+    fn toggle_chat_message_expanded(
+        &mut self,
+        pane_id: usize,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(pane) = self.pane_mut(pane_id) {
             if let Some(view) = &mut pane.chat.worker_view {
                 if !view.expanded.remove(&index) {
                     view.expanded.insert(index);
                 }
                 if let Some(msg) = view.messages.get_mut(index)
-                    && (msg.tool.is_some() || msg.role == ChatRole::Thinking)
+                    && (msg.tool.is_some()
+                        || matches!(msg.role, ChatRole::Thinking | ChatRole::User))
                 {
                     let msg = Arc::make_mut(msg);
                     let expanded = msg.tool.as_mut().map_or(&mut msg.expanded, |tool| &mut tool.expanded);
@@ -553,7 +559,7 @@ impl AppState {
             }
             let messages = pane.chat.visible_messages_mut();
             if let Some(msg) = messages.get_mut(index)
-                && (msg.tool.is_some() || msg.role == ChatRole::Thinking)
+                && (msg.tool.is_some() || matches!(msg.role, ChatRole::Thinking | ChatRole::User))
             {
                 let msg = Arc::make_mut(msg);
                 let expanded = msg.tool.as_mut().map_or(&mut msg.expanded, |tool| &mut tool.expanded);
@@ -733,7 +739,17 @@ impl AppState {
         cx.notify();
     }
 
+    fn reset_picker_effort(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        self.set_fast_mode(pane_id, false, cx);
+    }
+
     fn toggle_fast_mode(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pane_ref(pane_id) {
+            self.set_fast_mode(pane_id, !pane.chat.fast_mode, cx);
+        }
+    }
+
+    fn set_fast_mode(&mut self, pane_id: usize, fast: bool, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
@@ -745,14 +761,14 @@ impl AppState {
         {
             return;
         }
-        pane.chat.fast_mode = !pane.chat.fast_mode;
+        pane.chat.fast_mode = fast;
         pane.chat.thinking_override = None;
         if let Some(model) = &pane.chat.selected_model {
             pane.chat
                 .thinking_by_model
                 .remove(&agent_model_selector(model));
         }
-        let level = pane.chat.mode_thinking_level().to_owned();
+        let level = pane.chat.effective_thinking_level();
         if let Some(bridge) = pane.chat.bridge.as_mut()
             && let Err(error) = bridge.set_thinking_level(&level)
         {

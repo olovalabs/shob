@@ -272,7 +272,7 @@ fn batch_tool_row_stays_visible_after_completion() {
             );
             assert_eq!(chat_activity(messages), "Running 3 tools…");
             assert_eq!(chat_batch::counts(messages[0].tool.as_ref().unwrap()).as_str(), "Read 2 files, searched once");
-            let activity = chat_activity_tooltip(messages);
+            let activity = chat_activity_tooltip(messages, "");
             assert!(activity.contains("Read · README.md"));
             assert!(activity.contains("rg · src"));
             assert!(activity.contains("TODO"));
@@ -856,6 +856,7 @@ fn codex_markdown_reference_capture() {
                 let rows = AppState::build_chat_rows(&pane.chat, false);
                 let count = rows.borrow().rows.len();
                 let snapshot = ChatSnapshot {
+                    markdown: None,
                     work_started_at: None,
                     focused_layout: true, pane_id: self.pane_id,
                     conversation: pane.chat.conversation_key.clone().into(), tokens, rows,

@@ -8,6 +8,11 @@ impl AppState {
     ) -> gpui::Stateful<gpui::Div> {
         let pane_id = pane.id;
         let focused_composer = pane.chat.active;
+        let has_prompt = !pane.attachments.is_empty()
+            || pane
+                .input_state
+                .as_ref()
+                .is_some_and(|input| input.read(cx).text().bytes().next().is_some());
         let plan_decision = Self::pending_plan_decision(pane);
         let tokens = self.tokens(cx);
         let cwd = if pane.chat.active {
@@ -21,22 +26,28 @@ impl AppState {
         } else {
             self.pane_git_branch(pane)
         };
-        let model_pill = pane
-            .chat
-            .selected_model
-            .as_ref()
-            .map(|model| {
-                let levels = model.thinking_levels();
-                if !levels.is_empty() {
-                    let level = PaneChat::resolve_thinking_level(pane.chat.mode_thinking_level(), &levels);
-                    format!("{} {}", model.id, picker_effort_label(level))
-                } else {
-                    model.id.clone()
-                }
+        let selected_model = pane.chat.selected_model.as_ref();
+        let model_pill = selected_model.map_or_else(|| "Select model".to_owned(), |model| model.id.clone());
+        let model_effort = selected_model.and_then(|model| {
+            let levels = model.thinking_levels();
+            (!levels.is_empty()).then(|| {
+                let level = PaneChat::resolve_thinking_level(pane.chat.mode_thinking_level(), &levels);
+                let font = gpui::font(cx.theme().font_family.clone());
+                let width = levels.iter().map(String::as_str).chain(["auto", "inherit"])
+                    .map(|level| {
+                        let label = picker_effort_label(level);
+                        window.text_system().layout_line(SharedString::from(label.to_owned()), px(13.0), &[gpui::TextRun {
+                            len: label.len(),
+                            font: font.clone(),
+                            color: tokens.model_picker_accent,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }], None).width.ceil()
+                    })
+                    .fold(px(0.0), Pixels::max);
+                (picker_effort_label(level).to_owned(), width)
             })
-            .unwrap_or_else(|| "No model selected".to_string());
-        let model_provider_icon = pane.chat.selected_model.as_ref().map(|model| {
-            picker_provider_icon(&model.provider, is_custom_provider(&model.provider))
         });
 
         let themed_chrome = self.palette_scheme.is_imported()
@@ -56,7 +67,11 @@ impl AppState {
             tokens.pane_header_bg
         };
         let focused_bar_bg = tokens.chat().composer;
-        let focused_bar_border = tokens.editor_bar_border;
+        let focused_bar_border = if self.focused_pane_id == Some(pane_id) && has_prompt {
+            tokens.ring.opacity(0.45)
+        } else {
+            tokens.editor_bar_border
+        };
         let badge_border: Hsla = if themed_chrome {
             tokens.card_border
         } else if tokens.is_dark {
@@ -280,32 +295,60 @@ impl AppState {
 
         let model_selector = pane.chat.active.then(|| {
             let bounds = pane.model_picker_bounds.clone();
-                        div()
-                            .id(("select-agent-model", pane_id))
-                            .debug_selector(|| "select-agent-model-pill".to_string())
-                            .relative()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .h(px(28.0))
-                            .px(px(8.0))
-                            .rounded(px(9.0))
-                            .bg(tokens.card_hover)
-                            .text_size(px(13.0))
-                            .text_color(tokens.text_primary)
-                            .cursor_pointer()
-                            .hover(|view| view.bg(tokens.sidebar_item_hover))
-                            .when_some(model_provider_icon, |pill, icon| {
-                                pill.child(svg().path(icon).size(px(17.0)).flex_shrink_0().text_color(tokens.text_primary))
-                            })
-                            .child(div().min_w_0().max_w(px(224.0)).truncate().child(model_pill))
-                            .child(canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
-                                .absolute().top_0().left_0().size_full())
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.open_agent_auth(pane_id, AgentDialogPage::Models, window, cx);
-                            }))
+            div()
+                .id(("select-agent-model", pane_id))
+                .debug_selector(|| "select-agent-model-pill".to_string())
+                .relative()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(26.0))
+                .px(px(7.0))
+                .rounded(px(6.0))
+                .tab_index(0)
+                .role(gpui::Role::Button)
+                .aria_label("Select model and effort")
+                .focus_visible(|view| view.bg(tokens.sidebar_item_hover))
+                .text_size(px(13.0))
+                .text_color(tokens.text_primary)
+                .cursor_pointer()
+                .hover(|view| view.bg(tokens.sidebar_item_hover))
+                .when_some(selected_model, |pill, model| {
+                    pill.child(Self::render_picker_provider_icon(
+                        &model.provider,
+                        picker_provider_icon(&model.provider, is_custom_provider(&model.provider)),
+                        px(14.0),
+                        tokens.text_primary,
+                    ))
+                })
+                .child(div().min_w_0().max_w(px(166.0)).truncate().child(model_pill))
+                .when_some(model_effort, |pill, (effort, width)| {
+                    // Changing effort must not move this right-aligned popup anchor.
+                    pill.child(div().w(width).flex_shrink_0()
+                        .text_color(tokens.model_picker_accent).child(effort))
+                })
+                .child(svg().path("icons/chevron-down.svg").size(px(12.0)).flex_shrink_0().text_color(tokens.text_secondary))
+                .child(
+                    canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.open_agent_auth(pane_id, AgentDialogPage::Models, window, cx);
+                    }),
+                )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.open_agent_auth(pane_id, AgentDialogPage::Models, window, cx);
+                    }
+                }))
         });
         let (model_selector, plan_model_selector) = if plan_decision.is_some() {
             (None, model_selector)
@@ -334,6 +377,9 @@ impl AppState {
                     .map(|list| div().pb(px(8.0)).child(list)),
             )
             .children(pane.chat.active.then(|| self.render_agent_request(pane, &tokens, window, cx)).flatten())
+            .when(show_welcome_context, |stack| {
+                stack.child(self.render_composer_context_strip(pane, &tokens, false, window, cx))
+            })
             .child(
         div()
             .id(("shob-input-bar", pane_id))
@@ -342,11 +388,11 @@ impl AppState {
             .w_full()
             .flex()
             .flex_col()
-            .px(if focused_composer { px(16.0) } else { px(12.0) })
+            .px(px(12.0))
             .pt(px(11.0))
             .pb(px(10.0))
             .when(pane.chat.active, |bar| {
-                bar.rounded(px(20.0)).border_1().bg(focused_bar_bg)
+                bar.rounded(px(22.0)).border_1().bg(focused_bar_bg)
             })
             .when(!pane.chat.active, |bar| bar.border_t_1().bg(bar_bg))
             .border_color(if pane.chat.active { focused_bar_border } else { bar_border })
@@ -399,8 +445,8 @@ impl AppState {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .when(pane.chat.active, |row| row.child(
+                    .gap(px(if pane.chat.active { 6.0 } else { 8.0 }))
+                    .when(pane.chat.active, |row| row.flex_wrap().child(
                         div().id(("agent-attach-file", pane_id))
                             .debug_selector(|| "agent-attach-file".into())
                             .size(px(26.0)).flex_shrink_0()
@@ -408,7 +454,15 @@ impl AppState {
                             .rounded_full().cursor_pointer()
                             .hover(|style| style.bg(tokens.pane_header_btn_hover))
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Add attachments").build(window, cx))
-                            .child(svg().path("icons/paperclip.svg").size(if focused_composer { px(18.0) } else { px(16.0) }).text_color(tokens.text_muted))
+                            .tab_index(0).role(gpui::Role::Button).aria_label("Add attachments")
+                            .focus_visible(|style| style.bg(tokens.pane_header_btn_hover))
+                            .child(svg().path("icons/plus.svg").size(px(16.0)).text_color(tokens.text_muted))
+                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    cx.stop_propagation();
+                                    this.choose_attachments(pane_id, cx);
+                                }
+                            }))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.choose_attachments(pane_id, cx);
@@ -432,10 +486,18 @@ impl AppState {
                     .children(model_selector)
                     .when(pane.chat.active && pane.chat.visible_running(), |row| row.child(
                         div().id(("agent-stop", pane_id))
-                            .size(px(28.0)).flex_shrink_0().rounded_full()
+                            .size(px(30.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
+                            .tab_index(0).role(gpui::Role::Button).aria_label("Stop")
                             .bg(tokens.text_primary)
                             .hover(|button| button.bg(tokens.text_secondary))
+                            .focus_visible(|button| button.bg(tokens.text_secondary))
+                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    cx.stop_propagation();
+                                    this.handle_pane_ctrl_c(pane_id, window, cx);
+                                }
+                            }))
                             .cursor(CursorStyle::PointingHand)
                             .tooltip(|window, cx| {
                                 gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
@@ -448,12 +510,22 @@ impl AppState {
                     ))
                     .when(pane.chat.active && !pane.chat.visible_running(), |row| row.child(
                         div().id(("agent-send", pane_id)).debug_selector(|| "agent-send".into())
-                            .size(px(28.0)).flex_shrink_0().rounded_full()
+                            .size(px(30.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
-                            .bg(tokens.text_primary).hover(|button| button.bg(tokens.text_secondary))
-                            .cursor_pointer()
+                            .role(gpui::Role::Button).aria_label("Send message")
+                            .bg(if has_prompt { tokens.text_primary } else { tokens.card_hover })
+                            .when(has_prompt, |button| button.tab_index(0).cursor_pointer()
+                                .hover(|button| button.bg(tokens.text_secondary))
+                                .focus_visible(|button| button.bg(tokens.text_secondary)))
+                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    cx.stop_propagation();
+                                    this.submit_agent_prompt(pane_id, window, cx);
+                                }
+                            }))
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send message").build(window, cx))
-                            .child(svg().path("icons/arrow-up.svg").size(px(18.0)).text_color(focused_bar_bg))
+                            .child(svg().path("icons/arrow-up.svg").size(px(17.0))
+                                .text_color(if has_prompt { focused_bar_bg } else { tokens.text_muted }))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.submit_agent_prompt(pane_id, window, cx);
@@ -524,7 +596,7 @@ impl AppState {
             } else {
                 div()
                     .w_full()
-                    .when(pane.chat.active, |input| input.mb(px(16.0)))
+                    .when(pane.chat.active, |input| input.px(px(3.0)).mb(px(8.0)))
                     .when(!pane.chat.active, |input| input.mt(px(12.0)))
                     .child(input_element)
             }))
@@ -545,9 +617,6 @@ impl AppState {
                 )
             }))
             .children(plan_model_selector.map(|model| div().pt(px(4.0)).pl(px(8.0)).flex().child(model)))
-            .when(show_welcome_context, |stack| {
-                stack.child(self.render_composer_context_strip(pane, &tokens, false, window, cx))
-            })
     }
 
     /// Shob-style completion popup, anchored above the input bar.

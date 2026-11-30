@@ -19,6 +19,7 @@ pub(super) struct Inline {
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     code_ranges: Vec<Range<usize>>,
     code_background: gpui::Hsla,
+    agent_pane: Option<usize>,
     styled_text: StyledText,
 
     state: Arc<Mutex<InlineState>>,
@@ -52,6 +53,7 @@ impl Inline {
             highlights,
             code_ranges: Vec::new(),
             code_background: gpui::transparent_black(),
+            agent_pane: None,
             text: text.clone(),
             styled_text: StyledText::new(text),
             state,
@@ -61,6 +63,11 @@ impl Inline {
     pub(super) fn code_ranges(mut self, ranges: Vec<Range<usize>>, background: gpui::Hsla) -> Self {
         self.code_ranges = ranges;
         self.code_background = background;
+        self
+    }
+
+    pub(super) fn agent_pane(mut self, pane: Option<usize>) -> Self {
+        self.agent_pane = pane;
         self
     }
 
@@ -393,6 +400,7 @@ impl Element for Inline {
         });
 
         if !is_selection {
+            let agent_pane = self.agent_pane;
             window.on_mouse_event({
                 let links = self.links.clone();
                 let text_layout = text_layout.clone();
@@ -406,13 +414,7 @@ impl Element for Inline {
                         Self::link_for_position(&text_layout, &links, event.position)
                     {
                         cx.stop_propagation();
-                        let handler = cx
-                            .try_global::<super::TextLinkHandler>()
-                            .map(|h| h.0.clone());
-                        if handler.is_some_and(|handler| handler(&link.url, window, cx)) {
-                            return;
-                        }
-                        cx.open_url(&link.url);
+                        super::open_link(&link.url, agent_pane, false, window, cx);
                     }
                 }
             });

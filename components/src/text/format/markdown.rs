@@ -4,6 +4,8 @@ use markdown::{
     mdast::{self, Node},
 };
 
+use super::agent_math::Formula;
+
 use crate::{
     highlighter::HighlightTheme,
     text::{
@@ -39,12 +41,21 @@ pub(super) fn parse_with_options(
         .map_err(|e| e.to_string().into())
 }
 
+fn local_url(target: &str, cx: &NodeContext) -> Option<url::Url> {
+    node::local_markdown_target(target, &cx.style.agent_context.as_ref()?.base)
+}
+
+fn local_image_path(target: &str, cx: &NodeContext) -> Option<std::sync::Arc<std::path::Path>> {
+    Some(local_url(target, cx)?.to_file_path().ok()?.into())
+}
+
 fn collect_definitions(node: &Node, cx: &mut NodeContext) {
     if let Node::Definition(def) = node {
         cx.add_ref(
             def.identifier.clone().into(),
             LinkMark {
                 url: def.url.clone().into(),
+                local: local_url(&def.url, cx).is_some(),
                 identifier: Some(def.identifier.clone().into()),
                 title: def.title.clone().map(Into::into),
             },
@@ -143,11 +154,23 @@ fn parse_inline(
             }
         }
         Node::InlineCode(val) => push_inline(paragraph, &val.value, &inherited.clone().code()),
-        Node::InlineMath(val) => push_inline(paragraph, &val.value, &inherited.clone().code()),
+        Node::InlineMath(val) => {
+            let source = val.value.trim();
+            let looks_like_price = source.starts_with(|c: char| c.is_ascii_digit())
+                && (!source.contains(|c: char| c.is_alphabetic() || matches!(c, '=' | '^' | '_'))
+                    || source.split_whitespace().count() > 1
+                        && !source.contains(['\\', '=', '^', '_']));
+            if !looks_like_price && let Some(formula) = Formula::parse(source) {
+                push_inline(paragraph, &formula.inline(), inherited);
+            } else {
+                push_inline(paragraph, &format!("${}$", val.value), inherited);
+            }
+        }
         Node::Break(_) => push_inline(paragraph, "\n", inherited),
         Node::Link(val) => {
             let mark = inherited.clone().link(LinkMark {
                 url: val.url.clone().into(),
+                local: local_url(&val.url, cx).is_some(),
                 title: val.title.clone().map(Into::into),
                 ..Default::default()
             });
@@ -167,6 +190,7 @@ fn parse_inline(
         }
         Node::Image(val) => paragraph.push_image(ImageNode {
             url: val.url.clone().into(),
+            local_path: local_image_path(&val.url, cx),
             title: val.title.clone().map(Into::into),
             alt: Some(val.alt.clone().into()),
             link: inherited.link.clone(),
@@ -176,6 +200,7 @@ fn parse_inline(
             if let Some(definition) = cx.link_refs.get(val.identifier.as_str()) {
                 paragraph.push_image(ImageNode {
                     url: definition.url.clone().into(),
+                    local_path: local_image_path(&definition.url, cx),
                     title: definition.title.clone(),
                     alt: Some(val.alt.clone().into()),
                     link: inherited.link.clone(),
@@ -184,6 +209,18 @@ fn parse_inline(
             }
         }
         Node::MdxTextExpression(val) => push_inline(paragraph, &val.value, inherited),
+        Node::Html(val) if cx.style.agent_markdown != super::super::AgentMarkdown::Off => {
+            let html = val.value.trim().to_ascii_lowercase();
+            push_inline(
+                paragraph,
+                if matches!(html.as_str(), "<br>" | "<br/>" | "<br />") {
+                    "\n"
+                } else {
+                    &val.value
+                },
+                inherited,
+            );
+        }
         Node::Html(val) => match super::html::parse(&val.value, cx) {
             Ok(el) if el.is_break() => push_inline(paragraph, "\n", inherited),
             Ok(el) => {
@@ -213,6 +250,23 @@ fn parse_inline(
     }
 }
 
+fn take_alert_marker(children: &mut [Node]) -> Option<node::AlertKind> {
+    let Some(Node::Paragraph(paragraph)) = children.first_mut() else {
+        return None;
+    };
+    let multiple_spans = paragraph.children.len() > 1;
+    let Some(Node::Text(text)) = paragraph.children.first_mut() else {
+        return None;
+    };
+    let (marker, body) = text.value.split_once('\n').unwrap_or((&text.value, ""));
+    if body.is_empty() && !text.value.ends_with('\n') && multiple_spans {
+        return None;
+    }
+    let kind = node::AlertKind::from_marker(marker.trim_end())?;
+    text.value = body.to_owned();
+    Some(kind)
+}
+
 fn ast_to_node(
     value: mdast::Node,
     style: &TextViewStyle,
@@ -236,13 +290,18 @@ fn ast_to_node(
 
             node::Node::Paragraph(paragraph)
         }
-        Node::Blockquote(val) => {
+        Node::Blockquote(mut val) => {
+            let alert = if style.agent_markdown == super::super::AgentMarkdown::Assistant {
+                take_alert_marker(&mut val.children)
+            } else {
+                None
+            };
             let children = val
                 .children
                 .into_iter()
                 .map(|c| ast_to_node(c, style, cx, highlight_theme))
                 .collect();
-            node::Node::Blockquote { children }
+            node::Node::Blockquote { children, alert }
         }
         Node::List(list) => {
             let children = list
@@ -286,12 +345,24 @@ fn ast_to_node(
                 children: paragraph,
             }
         }
-        Node::Math(val) => node::Node::CodeBlock(CodeBlock::new(
-            val.value.into(),
-            None,
-            style,
-            highlight_theme,
-        )),
+        Node::Math(val) => {
+            if let Some(formula) = Formula::parse(&val.value) {
+                node::Node::Math {
+                    source: val.value.into(),
+                    formula,
+                }
+            } else {
+                node::Node::CodeBlock(CodeBlock::new(
+                    val.value.into(),
+                    Some("latex".into()),
+                    style,
+                    highlight_theme,
+                ))
+            }
+        }
+        Node::Html(val) if style.agent_markdown != super::super::AgentMarkdown::Off => {
+            node::Node::Paragraph(Paragraph::new(val.value))
+        }
         Node::Html(val) => match super::html::parse(&val.value, cx) {
             Ok(el) => el,
             Err(err) => {

@@ -3396,6 +3396,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "paste",
+ "pulldown-latex",
  "regex",
  "ropey",
  "rust-i18n 3.1.5",
@@ -3437,6 +3438,7 @@ dependencies = [
  "tree-sitter-yaml",
  "tree-sitter-zig",
  "unicode-segmentation",
+ "url",
  "uuid",
  "zed-sum-tree",
 ]
@@ -7196,6 +7198,15 @@ name = "pulldown-cmark-escape"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
+
+[[package]]
+name = "pulldown-latex"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1cf850381ae0dbb131f36e31d6090f55363d079ab3e518ad0323b9cb6a96d115"
+dependencies = [
+ "bumpalo",
+]
 
 [[package]]
 name = "pulp"

@@ -635,6 +635,7 @@ impl AppState {
                     window,
                     cx,
                     measurement_ready: None,
+                    markdown: None,
                 },
             ))
             .into_any_element()

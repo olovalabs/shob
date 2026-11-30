@@ -81,7 +81,13 @@ fn chat_thinking_row(
     render: ChatRenderContext<'_>,
     on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let ChatRenderContext { tokens, window, cx, measurement_ready } = render;
+    let ChatRenderContext {
+        tokens,
+        window,
+        cx,
+        measurement_ready,
+        markdown,
+    } = render;
     let expanded = message.expanded;
     let running = running && message.streaming;
     let heading_end = message
@@ -159,7 +165,13 @@ fn chat_thinking_row(
                     px(12.5),
                     rems(0.4),
                     tokens.text_muted,
-                    ChatRenderContext { tokens, window, cx, measurement_ready },
+                    ChatRenderContext {
+                        tokens,
+                        window,
+                        cx,
+                        measurement_ready,
+                        markdown,
+                    },
                 ));
             }
             if !view.tail.is_empty() {
@@ -169,7 +181,13 @@ fn chat_thinking_row(
                     px(12.5),
                     rems(0.4),
                     tokens.text_muted,
-                    ChatRenderContext { tokens, window, cx, measurement_ready },
+                    ChatRenderContext {
+                        tokens,
+                        window,
+                        cx,
+                        measurement_ready,
+                        markdown,
+                    },
                 ));
             }
         } else {
@@ -179,7 +197,13 @@ fn chat_thinking_row(
                 px(12.5),
                 rems(0.4),
                 tokens.text_muted,
-                ChatRenderContext { tokens, window, cx, measurement_ready },
+                ChatRenderContext {
+                    tokens,
+                    window,
+                    cx,
+                    measurement_ready,
+                    markdown,
+                },
             ));
         }
         row = row.child(
@@ -965,6 +989,9 @@ struct AuthModal {
     page: AgentDialogPage,
     model_filter: ModelPickerFilter,
     model_scroll: VirtualListScrollHandle,
+    // Transient keyboard highlight for this popup, not a saved selection.
+    model_cursor: Rc<std::cell::Cell<Option<usize>>>,
+    effort_dragging: Rc<std::cell::Cell<bool>>,
     provider_scroll: VirtualListScrollHandle,
     _filter_subscription: gpui::Subscription,
     focus: gpui::FocusHandle,
@@ -982,11 +1009,9 @@ struct AuthModal {
 
 impl AuthModal {
     fn filter_models(&mut self, filter: ModelPickerFilter) {
-        self.model_filter = if self.model_filter == filter {
-            ModelPickerFilter::All
-        } else {
-            filter
-        };
+        self.model_filter = filter;
+        self.model_cursor.set(None);
+        self.effort_dragging.set(false);
         self.model_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
     }
 
@@ -1056,12 +1081,29 @@ impl WorkerRowSnapshot {
     }
 }
 
+const STOPPED_TURN_STATUS: &str = "Stopped by user";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ChatActivity {
+    label: SharedString,
+    tooltip: SharedString,
+    failed: bool,
+}
+
+struct ToolGroupSummary {
+    icon: gpui_component::IconName,
+    label: SharedString,
+    failed: usize,
+    running: usize,
+}
+
 /// One virtualized transcript unit. Settled history stays measured and is not
 /// rebuilt when the active reply grows.
 enum ChatRow {
     Worked {
         start: usize,
         elapsed_ms: Option<u64>,
+        outcome: Option<&'static str>,
         open: bool,
         has_details: bool,
         calls: usize,
@@ -1075,6 +1117,7 @@ enum ChatRow {
     ToolGroup {
         start: usize,
         messages: Arc<[Arc<ChatMessage>]>,
+        summary: ToolGroupSummary,
         live: bool,
         open: bool,
     },
@@ -1084,10 +1127,7 @@ enum ChatRow {
         live: bool,
         copy_range: Option<(usize, usize)>,
     },
-    Running {
-        label: SharedString,
-        tooltip: SharedString,
-    },
+    Running(ChatActivity),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1114,7 +1154,7 @@ struct ChatRowCache {
     dirty: bool,
     workers_dirty: bool,
     workers: Vec<WorkerRowSnapshot>,
-    activity: Option<(SharedString, SharedString)>,
+    activity: Option<ChatActivity>,
     #[cfg(test)]
     built_rows: usize,
 }
@@ -1123,7 +1163,7 @@ impl ChatRowCache {
     fn list_item_count(&self) -> usize {
         self.rows.len()
             - usize::from(
-                self.rows.len() > 1 && matches!(self.rows.last(), Some(ChatRow::Running { .. })),
+                self.rows.len() > 1 && matches!(self.rows.last(), Some(ChatRow::Running(_))),
             )
     }
 
@@ -1159,6 +1199,7 @@ impl ChatRowCache {
 /// Row storage is shared with list callbacks; invalidation drops mutable
 /// message handles before the next event, avoiding copy-on-write of live text.
 struct ChatSnapshot {
+    markdown: Option<gpui_component::text::AgentMarkdownContext>,
     work_started_at: Option<u64>,
     focused_layout: bool,
     pane_id: usize,

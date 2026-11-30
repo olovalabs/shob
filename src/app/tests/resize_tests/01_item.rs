@@ -509,24 +509,29 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
                 ready: true,
                 source: None,
             }];
-            s.agent_catalog.data.models = vec![s.projects[0].sessions[0].panes[0]
-                .chat
-                .selected_model
-                .clone()
-                .unwrap()];
+            s.agent_catalog.data.models = vec![
+                s.projects[0].sessions[0].panes[0]
+                    .chat
+                    .selected_model
+                    .clone()
+                    .unwrap(),
+            ];
             cx.notify();
         });
         cx.draw_frame().unwrap();
-        assert!(cx.debug_bounds("picker-permissions").is_some());
+        assert!(cx.debug_bounds("model-effort-slider").is_some());
+        assert!(cx.debug_bounds("model-shortcut-0").is_some());
         let picker = cx.debug_bounds("agent-model-panel").unwrap();
         assert!((trigger.top() - picker.bottom() - px(4.0)).abs() < px(1.0));
-        assert!((trigger.right() - picker.right()).abs() < px(1.0));
-        if agent_layout && let Some(path) = std::env::var_os("SHOB_MODEL_PICKER_SCREENSHOT") {
-            cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
-        }
+        let open_trigger = cx.debug_bounds("select-agent-model-pill").unwrap();
+        assert!((picker.left() - open_trigger.left().min(px(896.0))).abs() < px(1.0));
         let medium = cx.debug_bounds("model-reasoning-medium").unwrap();
+        let slider = cx.debug_bounds("model-effort-slider").unwrap();
         cx.simulate_click(medium.center(), Modifiers::default());
         cx.draw_frame().unwrap();
+        assert_eq!(cx.debug_bounds("select-agent-model-pill"), Some(open_trigger));
+        assert_eq!(cx.debug_bounds("agent-model-panel"), Some(picker));
+        assert_eq!(cx.debug_bounds("model-effort-slider"), Some(slider));
         state.read_with(&cx, |s, _| {
             assert_eq!(
                 s.projects[0].sessions[0].panes[0]
@@ -535,7 +540,41 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
                 "medium"
             );
         });
-        cx.simulate_click(trigger.center(), Modifiers::default());
+        if agent_layout && let Some(path) = std::env::var_os("SHOB_MODEL_PICKER_SCREENSHOT") {
+            cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+        }
+        let shelf = cx.debug_bounds("sidebar-shelf");
+        let low = cx.debug_bounds("model-reasoning-low").unwrap().center();
+        let outside = point(low.x, slider.bottom() + px(24.0));
+        cx.simulate_mouse_down(medium.center(), gpui::MouseButton::Left, Modifiers::none());
+        for position in [low, outside] {
+            cx.simulate_mouse_move(position, Some(gpui::MouseButton::Left), Modifiers::none());
+            cx.draw_frame().unwrap();
+        }
+        if agent_layout && let Some(path) = std::env::var_os("SHOB_MODEL_PICKER_SCREENSHOT") {
+            let path = PathBuf::from(path).with_file_name("effort-drag.png");
+            cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+        }
+        assert!(!cx.update(|_, cx| cx.has_active_drag()));
+        assert_eq!(cx.debug_bounds("sidebar-shelf"), shelf);
+        assert_eq!(cx.debug_bounds("model-effort-slider"), Some(slider));
+        assert_eq!(
+            state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].chat.effective_thinking_level()),
+            "low"
+        );
+        cx.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(medium.center(), None, Modifiers::none());
+        let reset = cx.debug_bounds("model-effort-reset").unwrap();
+        cx.simulate_click(reset.center(), Modifiers::default());
+        state.read_with(&cx, |s, _| {
+            assert_eq!(
+                s.projects[0].sessions[0].panes[0]
+                    .chat
+                    .effective_thinking_level(),
+                "high"
+            );
+        });
+        cx.simulate_click(open_trigger.center(), Modifiers::default());
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("agent-model-panel").is_none());
     }
@@ -575,7 +614,7 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
     assert!(picker.top() >= px(8.0) && picker.bottom() <= px(397.0));
     let row = cx.debug_bounds("agent-model-0").unwrap();
     let manage = cx.debug_bounds("agent-more-providers").unwrap();
-    assert!(row.bottom() < manage.top());
+    assert!(manage.bottom() < row.top());
     if let Some(path) = std::env::var_os("SHOB_MODEL_PICKER_SCREENSHOT") {
         let path = PathBuf::from(path).with_file_name("shob-picker-light-narrow.png");
         cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());

@@ -5,7 +5,7 @@ use gpui_component::text::{AgentMarkdown, MarkdownColors, TextViewStyle};
 pub const COLUMN_WIDTH: Pixels = px(736. + 32.);
 pub const GUTTER: Pixels = px(16.);
 pub const FONT_SIZE: Pixels = px(14.);
-pub const LINE_HEIGHT: Pixels = px(23.);
+pub const LINE_HEIGHT: Pixels = px(22.);
 
 #[derive(Clone, Copy, Debug)]
 pub struct ChatAppearance {
@@ -52,7 +52,7 @@ impl ChatAppearance {
                 AgentMarkdown::Assistant
             },
             heading_base_font_size: FONT_SIZE,
-            paragraph_gap: gpui::rems(1.0),
+            paragraph_gap: gpui::rems(0.65),
             is_dark: dark,
             colors: Some(MarkdownColors {
                 text_base: if user {
@@ -74,14 +74,18 @@ impl ChatAppearance {
             highlight_theme,
             ..Default::default()
         }
-        .heading_font_size(|level, _| {
-            px(match level {
-                1 => 20.,
-                2 => 18.,
-                3 => 16.,
-                _ => 14.,
-            })
-        })
+        .heading_font_size(|level, base| base * heading_scale(level))
+    }
+}
+
+pub fn heading_scale(level: u8) -> f32 {
+    match level {
+        1 => 1.75,
+        2 => 1.55,
+        3 => 1.35,
+        4 => 1.2,
+        5 => 1.1,
+        _ => 1.0,
     }
 }
 

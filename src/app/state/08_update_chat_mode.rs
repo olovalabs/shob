@@ -62,16 +62,22 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter API key or credential"));
         let filter = cx.new(|cx| {
             InputState::new(window, cx).placeholder(if page == AgentDialogPage::Models {
-                "Search models..."
+                "Search models…"
             } else {
                 "Search"
             })
         });
         let provider_scroll = VirtualListScrollHandle::new();
+        let model_scroll = VirtualListScrollHandle::new();
+        let model_cursor = Rc::new(std::cell::Cell::new(None));
         let scroll = provider_scroll.clone();
+        let model_search_scroll = model_scroll.clone();
+        let cursor = model_cursor.clone();
         let filter_subscription = cx.subscribe(&filter, move |_, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                model_search_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                cursor.set(None);
                 cx.notify();
             }
         });
@@ -80,7 +86,9 @@ impl AppState {
         let mut auth = AuthModal {
             page,
             model_filter: ModelPickerFilter::All,
-            model_scroll: VirtualListScrollHandle::new(),
+            model_scroll,
+            model_cursor,
+            effort_dragging: Rc::new(std::cell::Cell::new(false)),
             provider_scroll,
             _filter_subscription: filter_subscription,
             focus,
@@ -102,6 +110,31 @@ impl AppState {
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.permission_menu_open = false;
             pane.chat.auth = Some(auth);
+            cx.notify();
+        }
+    }
+
+    fn set_model_picker_filter(
+        &mut self,
+        pane_id: usize,
+        filter: ModelPickerFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(auth) = self
+            .pane_mut(pane_id)
+            .and_then(|pane| pane.chat.auth.as_mut())
+        {
+            let placeholder = if filter == ModelPickerFilter::Favorites {
+                "Search starred…"
+            } else {
+                "Search models…"
+            };
+            auth.filter_models(filter);
+            auth.filter.update(cx, |state, cx| {
+                state.set_placeholder(placeholder, window, cx);
+                state.focus(window, cx);
+            });
             cx.notify();
         }
     }
@@ -150,8 +183,9 @@ impl AppState {
             auth.error = None;
         }
         if auth.page != page {
+            auth.effort_dragging.set(false);
             let placeholder = if page == AgentDialogPage::Models {
-                "Search models..."
+                "Search models…"
             } else {
                 "Search"
             };
@@ -196,6 +230,10 @@ impl AppState {
             return;
         };
         let keep_picker_open = self.bot_form.is_none()
+            && model.as_ref().is_some_and(|model| {
+                Some(model) != pane.chat.selected_model.as_ref()
+                    && model.supports_reasoning_effort()
+            })
             && pane.chat.active
             && pane.model_picker_bounds.get().size.width > px(0.0)
             && pane

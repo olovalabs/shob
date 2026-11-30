@@ -48,6 +48,9 @@ mod chat_row_cache_tests {
 
     #[test]
     fn completed_turn_disclosure_hides_progress_and_keeps_final_answer() {
+        for (count, hidden) in [(6, 0), (8, 0), (9, 3), (20, 14)] {
+            assert_eq!(hidden_activity_rows(count), hidden);
+        }
         let mut chat = PaneChat { running: true, ..Default::default() };
         let mut user = ChatMessage::new(ChatRole::User, "prompt".into());
         user.source_timestamp = Some(1_000);
@@ -191,7 +194,7 @@ mod chat_row_cache_tests {
                 !cache
                     .rows
                     .iter()
-                    .any(|row| matches!(row, ChatRow::Running { .. }))
+                    .any(|row| matches!(row, ChatRow::Running(_)))
             );
         }
         chat.expanded_tool_groups
@@ -372,66 +375,55 @@ fn chat_row_contains(row: &ChatRow, message_index: usize) -> bool {
             start, messages, ..
         } => (*start..*start + messages.len()).contains(&message_index),
         ChatRow::Message { index, .. } => *index == message_index,
-        ChatRow::Running { .. } => false,
+        ChatRow::Running(_) => false,
     }
 }
 
 /// Describe only activity supported by events from the current turn.
-fn chat_activity(messages: &[Arc<ChatMessage>]) -> String {
-    let mut turn = messages
+fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
+    let mut tools = messages
         .iter()
         .rev()
-        .take_while(|message| message.role != ChatRole::User);
-    let mut latest_finished = None;
-    let mut active = turn.clone().filter_map(|message| {
-        let tool = message.tool.as_ref()?;
-        match tool.state {
-            ToolState::Running => Some(tool),
-            ToolState::Completed | ToolState::Failed => {
-                latest_finished.get_or_insert(tool);
-                None
-            }
-            ToolState::Unknown => None,
+        .take_while(|message| message.role != ChatRole::User)
+        .filter_map(|message| message.tool.as_ref());
+    let latest = tools.clone().next();
+    if let Some(tool) = tools.find(|tool| tool.state == ToolState::Running) {
+        if let Some(count) = chat_batch::known_count(tool) {
+            return (
+                format!(
+                    "Running {count} {}",
+                    if count == 1 { "tool…" } else { "tools…" }
+                ),
+                false,
+            );
         }
-    });
-    let active_tool = active.next();
-    let extra = active.count();
-    let phase = match turn.next() {
-        Some(message) if message.streaming && message.role == ChatRole::Thinking => "Thinking…",
-        Some(message) if message.streaming && message.role == ChatRole::Assistant => {
-            "Writing a response…"
-        }
-        _ if latest_finished.is_some() => "Continuing…",
-        _ => "Working…",
-    };
-    if let Some(tool) = active_tool.or(latest_finished) {
-        let sentence = if let Some(count) = chat_batch::known_count(tool) {
-            let verb = if tool.state == ToolState::Running { "Running" } else { "Ran" };
-            format!("{verb} {count} {}", if count == 1 { "tool" } else { "tools" })
-        } else {
-            tool_activity_sentence(tool, true)
-        };
-        let mut activity = match tool.state {
-            ToolState::Running => sentence,
-            ToolState::Completed => format!("{phase} · {sentence}"),
-            ToolState::Failed => format!(
-                "{phase} · {sentence} · {}",
-                tool_failure_label(&tool.display.view.title, &tool.output),
-            ),
-            ToolState::Unknown => return phase.to_owned(),
-        };
-        if extra > 0 {
-            activity.push_str(&format!(" (+{extra} active)"));
-        }
-        if active_tool.is_some() {
-            activity.push('…');
-        }
-        return activity;
+        return (format!("{}…", tool_activity_sentence(tool, true)), false);
     }
-    phase.to_owned()
+    if let Some(tool) = latest.filter(|tool| tool.state == ToolState::Failed) {
+        return (
+            format!(
+                "{} · {}",
+                tool_activity_sentence(tool, true),
+                tool_failure_label(&tool.display.view.title, &tool.output)
+            ),
+            true,
+        );
+    }
+    if messages
+        .last()
+        .is_some_and(|message| message.streaming && message.role == ChatRole::Assistant)
+    {
+        return ("Writing a response…".to_owned(), false);
+    }
+    ("Thinking…".to_owned(), false)
 }
 
-fn chat_activity_tooltip(messages: &[Arc<ChatMessage>]) -> String {
+#[cfg(test)]
+fn chat_activity(messages: &[Arc<ChatMessage>]) -> String {
+    chat_activity_label(messages).0
+}
+
+fn chat_activity_tooltip(messages: &[Arc<ChatMessage>], label: &str) -> String {
     let tools: Vec<_> = messages
         .iter()
         .rev()
@@ -442,13 +434,13 @@ fn chat_activity_tooltip(messages: &[Arc<ChatMessage>]) -> String {
                 .as_ref()
                 .filter(|tool| tool.state == ToolState::Running)
         })
+        .take(10)
         .collect();
     if tools.is_empty() {
-        return chat_activity(messages);
+        return label.to_owned();
     }
     tools
         .iter()
-        .take(10)
         .map(|tool| {
             if chat_batch::is_batch(&tool.name) {
                 return chat_batch::activity_details(tool);
@@ -513,7 +505,7 @@ mod chat_activity_tests {
     fn activity_tracks_current_turn_and_parallel_tools() {
         use agent_bridge::AgentEvent;
         let mut messages = vec![Arc::new(ChatMessage::new(ChatRole::User, "hello".into()))];
-        assert_eq!(chat_activity(&messages), "Working…");
+        assert_eq!(chat_activity(&messages), "Thinking…");
         push_chat_event(&mut messages, AgentEvent::Thinking("hmm".into()));
         assert_eq!(chat_activity(&messages), "Thinking…");
         push_chat_event(
@@ -533,12 +525,9 @@ mod chat_activity_tests {
                 input: r#"{"path":"src/theme.rs"}"#.into(),
             },
         );
+        assert_eq!(chat_activity(&messages), "Editing src/theme.rs…");
         assert_eq!(
-            chat_activity(&messages),
-            "Editing src/theme.rs (+1 active)…"
-        );
-        assert_eq!(
-            chat_activity_tooltip(&messages),
+            chat_activity_tooltip(&messages, ""),
             "edit · Editing files · src/theme.rs\nread · Reading files · src/main.rs"
         );
         push_chat_event(
@@ -549,7 +538,7 @@ mod chat_activity_tests {
                 output: "Applying changes\nmore detail".into(),
             },
         );
-        assert!(chat_activity_tooltip(&messages).contains("Output: Applying changes\nread"));
+        assert!(chat_activity_tooltip(&messages, "").contains("Output: Applying changes\nread"));
         push_chat_event(
             &mut messages,
             AgentEvent::ToolEnd {
@@ -569,19 +558,25 @@ mod chat_activity_tests {
                 failed: false,
             },
         );
-        assert_eq!(
-            chat_activity(&messages),
-            "Continuing… · Edited src/theme.rs"
-        );
-        push_chat_event(&mut messages, AgentEvent::Text("answer".into()));
-        assert_eq!(
-            chat_activity(&messages),
-            "Writing a response… · Edited src/theme.rs"
-        );
-        messages.push(Arc::new(ChatMessage::new(ChatRole::User, "next".into())));
-        assert_eq!(chat_activity(&messages), "Working…");
+        assert_eq!(chat_activity(&messages), "Thinking…");
         push_chat_event(&mut messages, AgentEvent::Text("answer".into()));
         assert_eq!(chat_activity(&messages), "Writing a response…");
+        messages.push(Arc::new(ChatMessage::new(ChatRole::User, "next".into())));
+        assert_eq!(chat_activity(&messages), "Thinking…");
+        push_chat_event(&mut messages, AgentEvent::Text("answer".into()));
+        assert_eq!(chat_activity(&messages), "Writing a response…");
+        push_chat_event(
+            &mut messages,
+            AgentEvent::ToolEnd {
+                id: Some("shell".into()),
+                name: "bash".into(),
+                output: "Command exited with code 7".into(),
+                failed: true,
+            },
+        );
+        let (activity, failed) = chat_activity_label(&messages);
+        assert!(failed);
+        assert!(activity.ends_with("Failed · exit 7"));
     }
 }
 

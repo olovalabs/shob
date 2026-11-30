@@ -1018,11 +1018,12 @@ fn model_favorites_filter_the_list_without_hiding_models() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-0").is_some());
     let favorites = cx.debug_bounds("model-picker-favorites").unwrap();
+    let provider = cx.debug_bounds("model-provider-filter-openai").unwrap();
     cx.simulate_click(favorites.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-0").is_none());
 
-    cx.simulate_click(favorites.center(), Modifiers::default());
+    cx.simulate_click(provider.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     let star = cx.debug_bounds("favorite-model-0").unwrap();
     cx.simulate_click(star.center(), Modifiers::default());
@@ -1047,7 +1048,7 @@ fn model_favorites_filter_the_list_without_hiding_models() {
     cx.simulate_click(star.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-0").is_none());
-    cx.simulate_click(favorites.center(), Modifiers::default());
+    cx.simulate_click(provider.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-0").is_some());
 }
@@ -1130,4 +1131,83 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
             assert_eq!(list.is_scrolled_to_end(), Some(false), "folding history must not discard the following rows' height map");
         });
     }
+}
+
+#[test]
+fn agent_pane_discloses_long_prompts_and_wraps_code() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
+        state.sidebar_visible = false;
+        state.set_chat_mode(pane_id, true, window, cx);
+        state.pane_mut(pane_id).unwrap().chat.info_open = Some(false);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let composer = cx.debug_bounds("shob-input-bar").unwrap();
+    assert!(cx.debug_bounds("agent-default-screen").is_some());
+    capture_chat_test(&mut cx, "empty-agent-pane.png");
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.messages.push(Arc::new(ChatMessage::new(
+            ChatRole::User,
+            "Please review this line.\n".repeat(20),
+        )));
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert_eq!(
+        cx.debug_bounds("shob-input-bar").unwrap().bottom(),
+        composer.bottom()
+    );
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    capture_chat_test(&mut cx, "folded-agent-prompt.png");
+    let toggle = cx.debug_bounds("user-message-disclosure-0").unwrap();
+    let viewport = cx.debug_bounds("agent-chat").unwrap();
+    assert!(viewport.contains(&toggle.center()), "prompt disclosure is outside viewport: {toggle:?} vs {viewport:?}");
+    let folded = cx.debug_bounds("chat-user-bubble").unwrap().size.height;
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    state.read_with(&cx, |state, _| {
+        assert!(state.pane_ref(pane_id).unwrap().chat.messages[0].expanded);
+    });
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.draw_frame().unwrap();
+    }
+    assert!(cx.debug_bounds("chat-user-bubble").unwrap().size.height > folded);
+
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.messages = vec![Arc::new(ChatMessage::new(
+            ChatRole::Assistant,
+            format!(
+                "> [!NOTE]\n> Keep this visible.\n\n$$\n\\frac{{x^2}}{{2}}\n$$\n\n```text\n{}\n```",
+                "long example ".repeat(18)
+            ),
+        ))];
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    for _ in 0..8 {
+        cx.run_until_parked();
+        cx.draw_commands();
+    }
+    assert!(cx.debug_bounds("chat-markdown-alert").is_some());
+    assert!(cx.debug_bounds("chat-markdown-math").is_some());
+    let wrap = cx
+        .debug_bounds("chat-code-wrap")
+        .expect("code wrap control");
+    cx.simulate_click(wrap.center(), Modifiers::none());
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.draw_commands();
+    }
+    assert!(cx.debug_bounds("chat-code-unwrap").is_some());
+    capture_chat_test(&mut cx, "agent-rich-markdown.png");
 }

@@ -455,7 +455,7 @@ impl ThemeColors {
 
     pub fn tokens(&self, mode: gpui_component::ThemeMode, scheme: PaletteScheme) -> ThemeTokens {
         let mut tokens = ThemeTokens::from_mode_with_scheme(mode, scheme);
-        let default_ring = tokens.ring;
+        let default_card_bg = tokens.card_bg;
         let mut picker_bg = None;
         let mut picker_accent = None;
         for (name, value) in self.appearance(mode.is_dark()).ui.iter().chain(
@@ -536,12 +536,15 @@ impl ThemeColors {
                 _ => eprintln!("unknown UI theme token: {name}"),
             }
         }
-        tokens.model_picker_bg = picker_bg.unwrap_or(tokens.card_bg);
-        tokens.model_picker_accent = picker_accent.unwrap_or(if tokens.ring == default_ring {
-            tokens.model_picker_accent
-        } else {
-            tokens.ring
-        });
+        tokens.model_picker_bg = picker_bg.unwrap_or(
+            if scheme == PaletteScheme::Shob && mode.is_dark() && tokens.card_bg == default_card_bg
+            {
+                tokens.model_picker_bg
+            } else {
+                tokens.card_bg
+            },
+        );
+        tokens.model_picker_accent = picker_accent.unwrap_or(tokens.ring);
         tokens
     }
 
@@ -612,13 +615,12 @@ impl ThemeTokens {
                 }
             }
         }
-        tokens.model_picker_bg = tokens.card_bg;
-        tokens.model_picker_accent = rgba(if mode.is_dark() {
-            0xe38a94ff
+        tokens.model_picker_bg = if scheme == PaletteScheme::Shob && mode.is_dark() {
+            rgba(0x1d1d1dff).into()
         } else {
-            0xa64c5bff
-        })
-        .into();
+            tokens.card_bg
+        };
+        tokens.model_picker_accent = tokens.ring;
         tokens
     }
 

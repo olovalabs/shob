@@ -118,6 +118,13 @@ fn streaming_split_keeps_fenced_blocks_whole() {
     );
     assert_eq!(tail, "tail");
 
+    let (settled, tail) = split_streaming_markdown("Equation\n\n$$\n\\frac{1}{2}\n\n");
+    assert_eq!(settled, "Equation\n");
+    assert!(tail.starts_with("$$\n"));
+    let (settled, tail) = split_streaming_markdown("Equation\n\n$$\n\\frac{1}{2}\n$$\nResult");
+    assert!(settled.ends_with("$$\n"));
+    assert_eq!(tail, "Result");
+
     let (settled, tail) = split_streaming_markdown("first\n\nsecond");
     assert_eq!(settled.trim_end(), "first");
     assert_eq!(tail, "second");

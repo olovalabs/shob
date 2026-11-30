@@ -279,6 +279,58 @@ impl AppState {
         Some(preview)
     }
 
+    fn open_agent_markdown_target(
+        &mut self,
+        pane_id: usize,
+        target: &str,
+        image: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.pane_ref(pane_id) else {
+            return false;
+        };
+        let Some(path) =
+            file_preview::local_link_path(target, self.agent_working_directory_ref(pane))
+        else {
+            return false;
+        };
+        if path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                matches!(
+                    extension.to_ascii_lowercase().as_str(),
+                    "mp4" | "webm" | "mov" | "m4v"
+                )
+            })
+        {
+            if let Ok(url) = url::Url::from_file_path(path) {
+                cx.open_url(url.as_str());
+                return true;
+            }
+            return false;
+        }
+        if !image {
+            return url::Url::from_file_path(path).is_ok_and(|url| {
+                self.open_local_link(pane_id, url.as_str(), window, cx)
+            });
+        }
+        let attachment = cx.background_spawn(async move { attachments::from_path(&path) });
+        cx.spawn(async move |this, cx| {
+            let Some(attachment) = attachment.await.filter(|file| file.is_image) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.pane_ref(pane_id).is_some() {
+                    this.open_image_viewer(&attachment, cx);
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
     /// Route local links to the opposite pane; external URLs keep their normal handler.
     fn open_local_link(
         &mut self,

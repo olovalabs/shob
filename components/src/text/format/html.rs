@@ -314,6 +314,7 @@ fn parse_paragraph(
 
                 paragraph.push_image(ImageNode {
                     url: src.into(),
+                    local_path: None,
                     link: None,
                     alt: alt.map(Into::into),
                     width,
@@ -416,6 +417,7 @@ fn parse_node(
                 let mut paragraph = Paragraph::default();
                 paragraph.push_image(ImageNode {
                     url: src.into(),
+                    local_path: None,
                     link: None,
                     title: title.map(Into::into),
                     alt: alt.map(Into::into),
@@ -497,7 +499,10 @@ fn parse_node(
             }
             local_name!("blockquote") => {
                 let children = consume_children_nodes(node, paragraph, cx);
-                Some(node::Node::Blockquote { children })
+                Some(node::Node::Blockquote {
+                    children,
+                    alert: None,
+                })
             }
             local_name!("style") | local_name!("script") => None,
             _ => {

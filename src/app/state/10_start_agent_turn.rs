@@ -468,15 +468,41 @@ impl AppState {
         };
         if pane.chat.active {
             if pane.chat.running {
+                let save_history = self.settings.restore.agent_history;
                 pane.chat.follow_ups_paused = true;
                 pane.chat.requests.clear();
                 let trace = pane.chat.bridge.as_ref().map(|bridge| bridge.trace_id());
-                if let Some(bridge) = pane.chat.bridge.as_mut()
-                    && let Err(error) = bridge.cancel()
-                {
-                    pane.chat
-                        .messages
-                        .push(Arc::new(ChatMessage::new(ChatRole::Error, error)));
+                if let Some(bridge) = pane.chat.bridge.as_mut() {
+                    match bridge.cancel() {
+                        Ok(()) => {
+                            let already_stopped = pane
+                                .chat
+                                .messages
+                                .iter()
+                                .rev()
+                                .take_while(|message| message.role != ChatRole::User)
+                                .any(|message| {
+                                    message.role == ChatRole::Status
+                                        && message.text == STOPPED_TURN_STATUS
+                                });
+                            if !already_stopped {
+                                if save_history && let Some(log) = pane.chat.conversation.as_mut() {
+                                    log.append_local(ChatRole::Status, STOPPED_TURN_STATUS);
+                                }
+                                finish_chat_streaming(&mut pane.chat.messages);
+                                pane.chat.messages.push(Arc::new(ChatMessage::new(
+                                    ChatRole::Status,
+                                    STOPPED_TURN_STATUS.into(),
+                                )));
+                                pane.chat.mark_active_dirty();
+                                pane.chat.notify_content(cx);
+                            }
+                        }
+                        Err(error) => pane
+                            .chat
+                            .messages
+                            .push(Arc::new(ChatMessage::new(ChatRole::Error, error))),
+                    }
                 }
                 if let Some(trace) = trace {
                     crate::stream_timing::turn_cancelled(trace);

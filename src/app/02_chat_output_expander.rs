@@ -403,28 +403,37 @@ fn chat_tool_content(
     }
 
     if let Some(command) = tool.display.shell_command.as_ref() {
-        body = body.child(chat_console_output(
-            pane_id,
-            index,
-            ToolOutputView {
-                full: command.clone(),
-                preview: tool
-                    .display
-                    .shell_preview
-                    .clone()
-                    .unwrap_or_else(|| command.clone()),
-                truncated: tool.display.shell_truncated,
-                show_full: tool.show_full,
-            },
-            ToolOutputView {
-                full: tool.output.clone(),
-                preview: tool.preview.clone(),
-                truncated: tool.preview_truncated,
-                show_full: tool.show_full,
-            },
-            tokens,
-            on_show_more,
-        ));
+        body = body
+            .child(chat_console_output(
+                pane_id,
+                index,
+                ToolOutputView {
+                    full: command.clone(),
+                    preview: tool
+                        .display
+                        .shell_preview
+                        .clone()
+                        .unwrap_or_else(|| command.clone()),
+                    truncated: tool.display.shell_truncated,
+                    show_full: tool.show_full,
+                },
+                ToolOutputView {
+                    full: tool.output.clone(),
+                    preview: tool.preview.clone(),
+                    truncated: tool.preview_truncated,
+                    show_full: tool.show_full,
+                },
+                tokens,
+                on_show_more,
+            ))
+            .when_some(shell_exit_code(&tool.output), |body, code| {
+                body.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(tokens.text_muted)
+                        .child(format!("Exit code {code}")),
+                )
+            });
     } else {
         let section_header = |label: &'static str, suffix: &'static str, text: SharedString| {
             div()
@@ -1281,20 +1290,23 @@ fn tool_activity_chevron(open: bool, tokens: ThemeTokens) -> impl IntoElement {
         .text_color(tokens.chat().muted.opacity(0.7))
 }
 
+fn shell_exit_code(output: &str) -> Option<i32> {
+    let mut start = output.len().saturating_sub(128);
+    while !output.is_char_boundary(start) {
+        start += 1;
+    }
+    let last = output[start..].lines().last()?.trim();
+    last.strip_prefix("Command exited with code ")
+        .or_else(|| last.strip_prefix("PowerShell exited with code "))?
+        .parse()
+        .ok()
+}
+
 fn tool_failure_label(title: &str, output: &str) -> String {
-    if title == "Shell" {
-        let mut start = output.len().saturating_sub(128);
-        while !output.is_char_boundary(start) {
-            start += 1;
-        }
-        let last = output[start..].lines().last().unwrap_or_default().trim();
-        if let Some(code) = last
-            .strip_prefix("Command exited with code ")
-            .or_else(|| last.strip_prefix("PowerShell exited with code "))
-            .and_then(|code| code.parse::<i32>().ok())
-        {
-            return format!("Failed · exit {code}");
-        }
+    if title == "Shell"
+        && let Some(code) = shell_exit_code(output)
+    {
+        return format!("Failed · exit {code}");
     }
     "Failed".into()
 }
@@ -1326,20 +1338,68 @@ fn chat_tool_header(
         .tab_index(0)
         .hover(move |style| style.text_color(tokens.chat().foreground))
         .focus_visible(move |style| style.text_color(tokens.chat().foreground))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-        .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.toggle_chat_tool_expanded(pane_id, index, cx);
-        }))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            host.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_chat_message_expanded(pane_id, index, cx);
+            }),
+        )
         .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                 cx.stop_propagation();
-                this.toggle_chat_tool_expanded(pane_id, index, cx);
+                this.toggle_chat_message_expanded(pane_id, index, cx);
             }
         }))
         .child(tool_activity_icon(activity.icon()))
-        .child(tool_activity_file(pane_id, format!("tool-file-{pane_id}-{index}").into(), &view.title, &view.subtitle, running, tokens, host)
-            .unwrap_or_else(|| div().min_w_0().truncate().child(label)))
+        .child(if let Some(command) = &tool.display.shell_command {
+            let (present, past) = activity.verbs();
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(if running { present } else { past }),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .px(px(4.0))
+                        .rounded(px(4.0))
+                        .bg(tokens.chat().inline_code)
+                        .text_color(tokens.chat().foreground)
+                        .font_family(MONO_FONT)
+                        .text_size(px(12.0))
+                        .child(
+                            clip_tool_text(
+                                first_line(
+                                    &command
+                                        [..command.floor_char_boundary(command.len().min(1200))],
+                                ),
+                                300,
+                            )
+                            .0,
+                        ),
+                )
+        } else {
+            tool_activity_file(
+                pane_id,
+                format!("tool-file-{pane_id}-{index}").into(),
+                &view.title,
+                &view.subtitle,
+                running,
+                tokens,
+                host,
+            )
+            .unwrap_or_else(|| div().min_w_0().truncate().child(label))
+        })
         .when_some(tool.display.change_counts.filter(|_| tool.state == ToolState::Completed), |row, counts| {
             row.child(tool_edit_stat(counts, tokens))
         })

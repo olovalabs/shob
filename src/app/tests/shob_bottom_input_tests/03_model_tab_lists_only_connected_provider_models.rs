@@ -106,7 +106,10 @@ fn model_tab_lists_only_connected_provider_models() {
             .is_none()
     );
     assert!(cx.debug_bounds("model-reasoning-medium").is_none());
-    cx.simulate_click(cloud.center(), Modifiers::default());
+    let antigravity = cx
+        .debug_bounds("model-provider-filter-google-antigravity")
+        .unwrap();
+    cx.simulate_click(antigravity.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-0").is_some());
     let manage = cx.debug_bounds("agent-more-providers").unwrap();

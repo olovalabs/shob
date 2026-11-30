@@ -9,7 +9,10 @@ pub(crate) struct FlowFragment {
 
 #[derive(Clone)]
 enum FlowWrapper {
-    Quote,
+    Quote {
+        alert: Option<AlertKind>,
+        first: bool,
+    },
     Item {
         index: usize,
         ordered: bool,
@@ -55,12 +58,17 @@ impl FlowFragment {
         );
         for (wrapper_index, wrapper) in self.wrappers.iter().enumerate().rev() {
             element = match wrapper {
-                FlowWrapper::Quote => div()
+                FlowWrapper::Quote { alert, first } => div()
                     .w_full()
-                    .border_l(px(1.))
-                    .border_color(colors.border_base)
-                    .text_color(colors.text_muted)
-                    .pl(px(8.))
+                    .border_l(px(if alert.is_some() { 3. } else { 1. }))
+                    .border_color(alert.map_or(colors.border_base, |kind| kind.appearance(cx).1))
+                    .text_color(if alert.is_some() {
+                        colors.text_base
+                    } else {
+                        colors.text_muted
+                    })
+                    .pl(px(10.))
+                    .children(alert.filter(|_| *first).map(|kind| kind.heading(cx)))
                     .child(element)
                     .into_any_element(),
                 FlowWrapper::Item {
@@ -186,13 +194,19 @@ impl Node {
                     .flat_map(Node::flow_fragments)
                     .collect();
             }
-            Node::Blockquote { children } => {
+            Node::Blockquote { children, alert } => {
                 let mut parts: Vec<_> = children
                     .into_iter()
                     .flat_map(Node::flow_fragments)
                     .collect();
-                for part in &mut parts {
-                    part.wrappers.insert(0, FlowWrapper::Quote);
+                for (index, part) in parts.iter_mut().enumerate() {
+                    part.wrappers.insert(
+                        0,
+                        FlowWrapper::Quote {
+                            alert,
+                            first: index == 0,
+                        },
+                    );
                 }
                 return parts;
             }
@@ -254,6 +268,7 @@ impl Node {
                             styles,
                             state,
                             copy_source: Some(full.clone()),
+                            wrap: code.wrap.clone(),
                             flow_edges: Some((index == 0, index + 1 == count)),
                         })
                     })
