@@ -355,6 +355,8 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         cx.draw_frame().unwrap();
         cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("before.png")).unwrap());
     }
+    click(&mut cx, "add-tool-panel-surface");
+    cx.simulate_keystrokes("c");
     click(&mut cx, "agent-context-toggle");
     cx.draw_frame().unwrap();
     if let Some(dir) = &capture {
@@ -368,6 +370,23 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         let pane = saved.projects[0].sessions[0].panes.iter().find(|pane| pane.id == owner).unwrap();
         assert!(pane.context_tab_open && pane.context_tab_selected);
         assert_eq!(pane.tool_panel_tab, Some(files));
+        assert_eq!(pane.tool_panel_order.last(), Some(&workspace_state::ToolPanelTab::Context));
+    });
+    cx.simulate_resize(gpui::size(px(1880.), px(1000.)));
+    cx.draw_frame().unwrap();
+    let from = cx.debug_bounds("tool-panel-context-tab").unwrap().center();
+    let strip = cx.debug_bounds("tool-panel-tabs").unwrap();
+    let to = gpui::point(strip.origin.x + px(20.), from.y);
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(from - gpui::point(px(10.), px(0.)), Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    app_state.read_with(&cx, |state, _| {
+        use workspace_state::ToolPanelTab;
+        let tabs = state.ordered_tool_panel_tabs(owner);
+        assert_eq!(tabs[0..2], [ToolPanelTab::Context, ToolPanelTab::Pane(first)]);
+        assert!(state.pane_ref(owner).unwrap().context_tab_selected);
     });
     click(&mut cx, "hide-tool-panel");
     cx.draw_frame().unwrap();
@@ -394,6 +413,12 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
             assert!(state.pane_ref(browser).is_none());
             assert_eq!(state.focused_pane_id, Some(first));
         }
+        state.show_context_tab(owner, window, cx);
+        state.close_pane(files, window, cx);
+        state.select_tool_panel_tab(owner, first, window, cx);
+        state.close_pane(first, window, cx);
+        assert!(state.pane_ref(owner).unwrap().context_tab_selected);
+        assert!(state.pane_ref(owner).unwrap().tool_panel_chooser.is_none());
         state.create_project_session(0, SessionKind::Terminal, window, cx);
         assert_eq!(state.active_session().unwrap().kind, SessionKind::Terminal);
     });

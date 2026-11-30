@@ -282,14 +282,24 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::workspace_state::ToolPanelTab;
+
+        let mut tabs = self.ordered_tool_panel_tabs(pane_id);
+        if !tabs.contains(&ToolPanelTab::Context) {
+            tabs.push(ToolPanelTab::Context);
+        }
+        let position = tabs.iter().position(|tab| *tab == ToolPanelTab::Context);
         if let Some(pane) = self.pane_mut(pane_id).filter(|pane| pane.chat.active) {
+            pane.tool_panel_order = tabs;
             pane.context_tab_open = true;
             pane.context_tab_selected = true;
             AppState::set_plan_tab_selected(pane, false, cx);
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
-            if let Some(scroll) = &pane.tool_panel_scroll {
-                scroll.scroll_to_item(0);
+            if let Some(position) = position {
+                pane.tool_panel_scroll
+                    .get_or_insert_with(gpui::ScrollHandle::new)
+                    .scroll_to_item(position);
             }
             self.focus_pane(pane_id, window, cx);
             self.schedule_workspace_save(cx);
@@ -309,6 +319,8 @@ impl AppState {
                 && self.selected_tool_panel(pane).is_none()
         });
         if let Some(pane) = self.pane_mut(pane_id) {
+            pane.tool_panel_order
+                .retain(|tab| *tab != crate::workspace_state::ToolPanelTab::Context);
             pane.context_tab_open = false;
             pane.context_tab_selected = false;
             pane.chat.context_view.expanded.clear();
@@ -427,15 +439,7 @@ impl AppState {
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    if this.pane_ref(pane_id).is_some_and(|pane| {
-                        pane.context_tab_selected
-                            && !pane.tool_panel_hidden
-                            && pane.tool_panel_chooser.is_none()
-                    }) {
-                        this.close_context_tab(pane_id, window, cx);
-                    } else {
-                        this.show_context_tab(pane_id, window, cx);
-                    }
+                    this.show_context_tab(pane_id, window, cx);
                 }),
             )
     }

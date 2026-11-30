@@ -825,6 +825,54 @@ impl AppState {
             .filter(move |pane| pane.tool_panel && pane.preview_owner == Some(owner))
     }
 
+    fn ordered_tool_panel_tabs(&self, owner: usize) -> Vec<workspace_state::ToolPanelTab> {
+        use workspace_state::ToolPanelTab;
+
+        let Some(pane) = self.pane_ref(owner) else {
+            return Vec::new();
+        };
+        let mut tabs = pane.tool_panel_order.clone();
+        tabs.retain(|tab| match *tab {
+            ToolPanelTab::Context => pane.context_tab_open,
+            ToolPanelTab::Plan => pane.chat.plan_tab.is_some(),
+            ToolPanelTab::Pane(id) => self.pane_ref(id).is_some_and(|pane| {
+                pane.tool_panel && pane.preview_owner == Some(owner)
+            }),
+        });
+        for tab in pane
+            .context_tab_open
+            .then_some(ToolPanelTab::Context)
+            .into_iter()
+            .chain(pane.chat.plan_tab.is_some().then_some(ToolPanelTab::Plan))
+            .chain(self.tool_panel_panes(owner).map(|pane| ToolPanelTab::Pane(pane.id)))
+        {
+            if !tabs.contains(&tab) {
+                tabs.push(tab);
+            }
+        }
+        tabs
+    }
+
+    fn move_tool_panel_tab(
+        &mut self,
+        owner: usize,
+        tab: workspace_state::ToolPanelTab,
+        target: workspace_state::ToolPanelTab,
+        cx: &mut Context<Self>,
+    ) {
+        let mut tabs = self.ordered_tool_panel_tabs(owner);
+        if let (Some(from), Some(to)) = (
+            tabs.iter().position(|item| *item == tab),
+            tabs.iter().position(|item| *item == target),
+        ) && from != to && let Some(pane) = self.pane_mut(owner) {
+            tabs.remove(from);
+            tabs.insert(to, tab);
+            pane.tool_panel_order = tabs;
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        }
+    }
+
     fn selected_tool_panel(&self, owner: &TerminalPane) -> Option<&TerminalPane> {
         self.tool_panel_panes(owner.id)
             .find(|pane| Some(pane.id) == owner.tool_panel_tab)
@@ -871,7 +919,8 @@ impl AppState {
     }
 
     fn show_tool_panel_tab(&mut self, owner: usize, id: usize, cx: &mut Context<Self>) {
-        let position = self.tool_panel_panes(owner).position(|pane| pane.id == id);
+        let tabs = self.ordered_tool_panel_tabs(owner);
+        let position = tabs.iter().position(|tab| *tab == workspace_state::ToolPanelTab::Pane(id));
         let legacy_ratio = self
             .tool_panel_panes(owner)
             .next()
@@ -883,10 +932,11 @@ impl AppState {
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
             pane.tool_panel_chat_ratio = pane.tool_panel_chat_ratio.or(legacy_ratio);
+            pane.tool_panel_order = tabs;
             if let Some(position) = position {
                 pane.tool_panel_scroll
                     .get_or_insert_with(gpui::ScrollHandle::new)
-                    .scroll_to_item(position + usize::from(pane.context_tab_open) + usize::from(pane.chat.plan_tab.is_some()));
+                    .scroll_to_item(position);
             }
         }
     }

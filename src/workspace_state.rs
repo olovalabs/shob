@@ -168,6 +168,14 @@ pub struct SavedBrowser {
     pub active: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolPanelTab {
+    Context,
+    Plan,
+    Pane(usize),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedPane {
@@ -188,6 +196,8 @@ pub struct SavedPane {
     pub tool_panel_owner: Option<usize>,
     pub tool_panel_changes: bool,
     pub tool_panel_tab: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_panel_order: Vec<ToolPanelTab>,
     pub tool_panel_hidden: bool,
     pub context_tab_open: bool,
     pub context_tab_selected: bool,
@@ -405,6 +415,20 @@ impl SavedWorkspace {
                     pane.regular_focus = pane.regular_focus.and_then(remap);
                     pane.tool_panel_owner = pane.tool_panel_owner.and_then(remap);
                     pane.tool_panel_tab = pane.tool_panel_tab.and_then(remap);
+                    let mut seen_tabs = HashSet::new();
+                    pane.tool_panel_order.retain_mut(|tab| {
+                        match tab {
+                            ToolPanelTab::Context => {}
+                            ToolPanelTab::Plan => return false,
+                            ToolPanelTab::Pane(id) => {
+                                let Some(remapped) = remap(*id) else {
+                                    return false;
+                                };
+                                *id = remapped;
+                            }
+                        }
+                        seen_tabs.insert(*tab)
+                    });
                     if pane.uid.is_empty() {
                         pane.uid = paths::uid("p");
                     }

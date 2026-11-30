@@ -78,6 +78,11 @@ impl AppState {
                                             .as_ref()
                                             .is_some_and(|view| !view.file_only),
                                     tool_panel_tab: pane.tool_panel_tab,
+                                    tool_panel_order: self
+                                        .ordered_tool_panel_tabs(pane.id)
+                                        .into_iter()
+                                        .filter(|tab| *tab != workspace_state::ToolPanelTab::Plan)
+                                        .collect(),
                                     tool_panel_hidden: pane.tool_panel_hidden,
                                     context_tab_open: pane.context_tab_open,
                                     context_tab_selected: pane.context_tab_selected,
@@ -540,6 +545,9 @@ impl AppState {
                     pane.preview_owner = saved_pane.tool_panel_owner;
                     pane.tool_panel = saved_pane.tool_panel_owner.is_some();
                     pane.tool_panel_tab = saved_pane.tool_panel_tab;
+                    pane.tool_panel_order = saved_pane.tool_panel_order;
+                    pane.tool_panel_order
+                        .retain(|tab| *tab != workspace_state::ToolPanelTab::Plan);
                     pane.tool_panel_hidden = saved_pane.tool_panel_hidden;
                     pane.context_tab_open = saved_pane.context_tab_open;
                     pane.context_tab_selected = saved_pane.context_tab_open && saved_pane.context_tab_selected;
@@ -683,21 +691,6 @@ impl AppState {
 
                 if panes.is_empty() {
                     continue;
-                }
-                for owner_index in 0..panes.len() {
-                    let owner = &panes[owner_index];
-                    let Some(tab) = owner.tool_panel_tab else {
-                        continue;
-                    };
-                    if let Some(position) = panes
-                        .iter()
-                        .filter(|pane| pane.tool_panel && pane.preview_owner == Some(owner.id))
-                        .position(|pane| pane.id == tab)
-                    {
-                        let scroll = gpui::ScrollHandle::new();
-                        scroll.scroll_to_item(if owner.context_tab_selected { 0 } else { position + usize::from(owner.context_tab_open) });
-                        panes[owner_index].tool_panel_scroll = Some(scroll);
-                    }
                 }
                 let tree = restore_pane_tree(&saved_session.tree);
                 let tree = if tree_matches_panes(&tree, &panes)
@@ -857,6 +850,7 @@ impl AppState {
         self.restore_missing_bot_threads(cx);
 
         self.rebuild_session_index();
+        self.restore_tool_panel_tabs();
         let restored_changes: Vec<_> = self
             .projects
             .iter()
@@ -876,6 +870,42 @@ impl AppState {
         }
         self.schedule_workspace_save(cx);
         cx.notify();
+    }
+
+    fn restore_tool_panel_tabs(&mut self) {
+        use workspace_state::ToolPanelTab;
+
+        let owners: Vec<_> = self
+            .projects
+            .iter()
+            .flat_map(|project| &project.sessions)
+            .flat_map(|session| &session.panes)
+            .filter(|pane| {
+                pane.context_tab_selected
+                    || pane.tool_panel_tab.is_some()
+                    || !pane.tool_panel_order.is_empty()
+            })
+            .map(|pane| pane.id)
+            .collect();
+        for id in owners {
+            let ordered = self.ordered_tool_panel_tabs(id);
+            let Some(owner) = self.pane_mut(id) else {
+                continue;
+            };
+            let selected = if owner.context_tab_selected {
+                Some(ToolPanelTab::Context)
+            } else {
+                owner.tool_panel_tab.map(ToolPanelTab::Pane)
+            };
+            if let Some(position) = ordered.iter().position(|tab| Some(*tab) == selected) {
+                let scroll = gpui::ScrollHandle::new();
+                scroll.scroll_to_item(position);
+                owner.tool_panel_scroll = Some(scroll);
+            }
+            if !owner.tool_panel_order.is_empty() {
+                owner.tool_panel_order = ordered;
+            }
+        }
     }
 
     pub fn tokens(&self, cx: &App) -> ThemeTokens {

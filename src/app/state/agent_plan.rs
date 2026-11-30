@@ -263,6 +263,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut tabs = self.ordered_tool_panel_tabs(pane_id);
         let Some(pane) = self.pane_mut(pane_id).filter(|pane| {
             pane.chat.conversation_key == conversation && pane.chat.worker_view.is_none()
         }) else {
@@ -280,6 +281,11 @@ impl AppState {
         if let Some((old, _)) = &pane.chat.plan_tab {
             pane.chat.invalidate_message_row(*old);
         }
+        use workspace_state::ToolPanelTab;
+        if !tabs.contains(&ToolPanelTab::Plan) {
+            tabs.push(ToolPanelTab::Plan);
+        }
+        pane.tool_panel_order = tabs;
         pane.chat.plan_tab = Some((row, message));
         self.select_plan_tab(pane_id, window, cx);
     }
@@ -293,6 +299,8 @@ impl AppState {
     }
 
     fn select_plan_tab(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let position = self.ordered_tool_panel_tabs(pane_id).iter()
+            .position(|tab| *tab == workspace_state::ToolPanelTab::Plan);
         if let Some(pane) = self
             .pane_mut(pane_id)
             .filter(|pane| pane.chat.plan_tab.is_some())
@@ -300,8 +308,10 @@ impl AppState {
             pane.context_tab_selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
-            if let Some(scroll) = &pane.tool_panel_scroll {
-                scroll.scroll_to_item(usize::from(pane.context_tab_open));
+            if let Some(position) = position {
+                pane.tool_panel_scroll
+                    .get_or_insert_with(gpui::ScrollHandle::new)
+                    .scroll_to_item(position);
             }
             Self::set_plan_tab_selected(pane, true, cx);
             self.focus_pane(pane_id, window, cx);
@@ -313,6 +323,7 @@ impl AppState {
         if let Some(pane) = self.pane_mut(pane_id) {
             Self::set_plan_tab_selected(pane, false, cx);
             pane.chat.plan_tab = None;
+            pane.tool_panel_order.retain(|tab| *tab != workspace_state::ToolPanelTab::Plan);
             cx.notify();
         }
     }

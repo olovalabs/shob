@@ -1,3 +1,29 @@
+#[derive(Clone)]
+struct ToolPanelTabDrag {
+    owner_id: usize,
+    tab: workspace_state::ToolPanelTab,
+    title: SharedString,
+    tokens: ThemeTokens,
+}
+
+impl Render for ToolPanelTabDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(168.0))
+            .h(px(28.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(self.tokens.border_subtle)
+            .bg(self.tokens.pane_bg)
+            .flex()
+            .items_center()
+            .text_size(px(13.0))
+            .text_color(self.tokens.text_primary)
+            .child(div().min_w_0().truncate().child(self.title.clone()))
+    }
+}
+
 impl AppState {
     fn discover_project_editors() -> Vec<(String, PathBuf)> {
         let paths = std::env::var_os("PATH").unwrap_or_default();
@@ -883,6 +909,39 @@ impl AppState {
             )
     }
 
+    fn render_regular_tool_panel_tab(
+        tab: gpui::Stateful<gpui::Div>,
+        icon: impl IntoElement,
+        title: SharedString,
+        close: gpui::Stateful<gpui::Div>,
+        selected: bool,
+        tokens: ThemeTokens,
+    ) -> gpui::Stateful<gpui::Div> {
+        tab.h(px(28.0))
+            .min_w(px(64.0))
+            .max_w(px(168.0))
+            .rounded(px(6.0))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .pl(px(8.0))
+            .pr(px(4.0))
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .text_color(if selected {
+                tokens.text_primary
+            } else {
+                tokens.text_secondary
+            })
+            .when(selected, |tab| tab.bg(tokens.card_hover))
+            .hover(|tab| tab.bg(tokens.card_hover))
+            .child(icon)
+            .child(div().min_w_0().truncate().child(title))
+            .child(close.tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Close tab").build(window, cx)
+            }))
+    }
+
     fn render_tool_panel_tabs(
         &self,
         owner: &TerminalPane,
@@ -890,10 +949,13 @@ impl AppState {
         context_selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        use workspace_state::ToolPanelTab;
+
         let tokens = self.tokens(cx);
         let owner_id = owner.id;
         let plan_selected = owner.chat.plan_tab_selected && owner.tool_panel_chooser.is_none();
-        let has_tabs = owner.context_tab_open || owner.chat.plan_tab.is_some() || self.tool_panel_panes(owner_id).next().is_some();
+        let ordered_tabs = self.ordered_tool_panel_tabs(owner_id);
+        let has_tabs = !ordered_tabs.is_empty();
         let tabs = div()
             .id(("tool-panel-tabs", owner_id))
             .debug_selector(|| "tool-panel-tabs".into())
@@ -904,108 +966,145 @@ impl AppState {
             .when_some(owner.tool_panel_scroll.as_ref(), |row, handle| {
                 row.track_scroll(handle)
             })
-            .when(owner.context_tab_open, |tabs| tabs.child(
-                div()
-                    .id(("tool-panel-context-tab", owner_id))
-                    .debug_selector(|| "tool-panel-context-tab".into())
-                    .h(px(28.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.0))
-                    .rounded(px(6.0))
-                    .pl(px(9.0))
-                    .pr(px(4.0))
-                    .text_size(px(13.0))
-                    .text_color(tokens.text_secondary)
-                    .cursor_pointer()
-                    .when(context_selected, |tab| tab.bg(tokens.card_hover))
-                    .hover(|tab| tab.bg(tokens.card_hover))
-                    .child(Self::context_ring(owner, tokens.text_secondary))
-                    .child("Context")
-                    .child(sidebar_icon_button(
-                        ("close-context-tab", owner_id),
-                        "icons/x.svg",
-                        11.0,
-                        &tokens,
-                        cx.listener(move |this, _, window, cx| this.close_context_tab(owner_id, window, cx)),
-                    ).debug_selector(|| "close-context-tab".into()).tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Close tab").build(window, cx)
-                    }))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                        this.show_context_tab(owner_id, window, cx);
-                    })),
-            ))
-            .when(owner.chat.plan_tab.is_some(), |tabs| {
-                tabs.child(self.render_plan_tab(owner, plan_selected, tokens, cx))
-            })
-            .children(self.tool_panel_panes(owner_id).map(|pane| {
-                let id = pane.id;
-                let selected = Some(id) == active;
-                let browser = pane.is_browser();
-                let icon = if browser {
-                    None
-                } else if pane.files_active
-                    || pane.diff_preview.is_some()
-                    || pane.markdown_preview.is_some()
-                {
-                    Some("ui_icons/file.svg")
-                } else {
-                    Some("icons/terminal.svg")
+            .children(ordered_tabs.into_iter().filter_map(|tab| {
+                let selected = match tab {
+                    ToolPanelTab::Context => context_selected,
+                    ToolPanelTab::Plan => plan_selected,
+                    ToolPanelTab::Pane(id) => Some(id) == active,
                 };
                 let foreground = if selected {
                     tokens.text_primary
                 } else {
                     tokens.text_secondary
                 };
-                div()
-                    .id(("tool-panel-tab", id))
-                    .when(browser, |tab| {
-                        tab.debug_selector(|| "tool-panel-browser-tab".into())
-                    })
-                    .h(px(24.0))
-                    .max_w(px(168.0))
-                    .min_w(px(64.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .pl(px(8.0))
-                    .pr(px(3.0))
-                    .cursor_pointer()
-                    .text_size(px(12.0))
-                    .text_color(foreground)
-                    .when(selected, |tab| tab.bg(tokens.card_hover))
-                    .hover(|tab| tab.bg(tokens.card_hover))
-                    .child(Self::tool_panel_icon(icon, px(13.0), foreground))
-                    .child(div().min_w_0().truncate().child(pane.display_title.clone()))
-                    .child(
-                        sidebar_icon_button(
+                let (drag_id, title, element) = match tab {
+                    ToolPanelTab::Context => {
+                        let title = SharedString::from("Context");
+                        let close = sidebar_icon_button(
+                            ("close-context-tab", owner_id),
+                            "icons/x.svg",
+                            11.0,
+                            &tokens,
+                            cx.listener(move |this, _, window, cx| {
+                                this.close_context_tab(owner_id, window, cx);
+                            }),
+                        )
+                        .debug_selector(|| "close-context-tab".into());
+                        let element = Self::render_regular_tool_panel_tab(
+                            div()
+                                .id(("tool-panel-context-tab", owner_id))
+                                .debug_selector(|| "tool-panel-context-tab".into()),
+                            Self::context_ring(owner, foreground),
+                            title.clone(),
+                            close,
+                            selected,
+                            tokens,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                this.show_context_tab(owner_id, window, cx);
+                            }),
+                        );
+                        (
+                            ("drag-context-tab", owner_id),
+                            title,
+                            element.into_any_element(),
+                        )
+                    }
+                    ToolPanelTab::Plan => (
+                        ("drag-plan-tab", owner_id),
+                        SharedString::from("Plan"),
+                        self.render_plan_tab(owner, selected, tokens, cx)
+                            .into_any_element(),
+                    ),
+                    ToolPanelTab::Pane(id) => {
+                        let pane = self.pane_ref(id)?;
+                        let browser = pane.is_browser();
+                        let icon = if browser {
+                            None
+                        } else if pane.files_active
+                            || pane.diff_preview.is_some()
+                            || pane.markdown_preview.is_some()
+                        {
+                            Some("ui_icons/file.svg")
+                        } else {
+                            Some("icons/terminal.svg")
+                        };
+                        let close = sidebar_icon_button(
                             ("close-tool-panel-tab", id),
                             "icons/x.svg",
                             11.0,
                             &tokens,
-                            cx.listener(move |this, _, window, cx| this.close_pane(id, window, cx)),
+                            cx.listener(move |this, _, window, cx| {
+                                this.close_pane(id, window, cx);
+                            }),
+                        );
+                        let element = Self::render_regular_tool_panel_tab(
+                            div().id(("tool-panel-tab", id)).when(browser, |tab| {
+                                tab.debug_selector(|| "tool-panel-browser-tab".into())
+                            }),
+                            Self::tool_panel_icon(icon, px(13.0), foreground),
+                            pane.display_title.clone(),
+                            close,
+                            selected,
+                            tokens,
                         )
-                        .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Close tab").build(window, cx)
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            this.select_tool_panel_tab(owner_id, id, window, cx);
-                        }),
-                    )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                this.select_tool_panel_tab(owner_id, id, window, cx);
+                            }),
+                        );
+                        (
+                            ("drag-pane-tab", id),
+                            pane.display_title.clone(),
+                            element.into_any_element(),
+                        )
+                    }
+                };
+                Some(
+                    div()
+                        .id(drag_id)
+                        .flex_none()
+                        .cursor_pointer()
+                        .rounded(px(7.0))
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .child(element)
+                        .on_drag(
+                            ToolPanelTabDrag {
+                                owner_id,
+                                tab,
+                                title,
+                                tokens,
+                            },
+                            |drag, _, _, cx| cx.new(|_| drag.clone()),
+                        )
+                        .drag_over::<ToolPanelTabDrag>(move |style, drag, _, _| {
+                            if drag.owner_id == owner_id && drag.tab != tab {
+                                style.border_color(tokens.ring)
+                            } else {
+                                style
+                            }
+                        })
+                        .on_drop::<ToolPanelTabDrag>(cx.listener(
+                            move |this, drag: &ToolPanelTabDrag, _, cx| {
+                                if drag.owner_id == owner_id && drag.tab != tab {
+                                    this.move_tool_panel_tab(owner_id, drag.tab, tab, cx);
+                                }
+                            },
+                        )),
+                )
             }));
 
         div()
-            .h(px(if context_selected { 48.0 } else { 36.0 }))
+            .h(px(36.0))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .px(px(if context_selected { 12.0 } else { 7.0 }))
+            .px(px(7.0))
             .when(has_tabs, |bar| {
                 bar.border_b_1().border_color(tokens.border_subtle)
             })

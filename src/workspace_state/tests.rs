@@ -101,6 +101,7 @@ fn full_workspace_roundtrips() {
                         queued_messages: vec!["First".into(), "Second".into()],
                         command_history: vec!["cargo test".into()],
                         chat_active: true,
+                        tool_panel_order: vec![ToolPanelTab::Pane(5), ToolPanelTab::Context],
                         context_tab_open: true,
                         context_tab_selected: true,
                         chat: SavedChat {
@@ -141,6 +142,7 @@ fn full_workspace_roundtrips() {
                         uid: "p-2".into(),
                         title: "vim".into(),
                         display_title: "vim".into(),
+                        tool_panel_owner: Some(4),
                         ..Default::default()
                     },
                 ],
@@ -159,6 +161,7 @@ fn full_workspace_roundtrips() {
         }],
     };
     let text = serde_json::to_string(&workspace).unwrap();
+    assert_eq!(text.matches("\"tool_panel_order\"").count(), 1);
     let restored = load_from_text(&text);
     assert_eq!(restored, workspace);
     let restored_chat: SavedChat = serde_json::from_value(serde_json::json!({
@@ -267,7 +270,10 @@ fn load_repairs_duplicate_and_out_of_range_ids_without_losing_drafts() {
             }]},
             {"id": 1, "path": "/second", "sessions": [{
                 "id": 2, "focused_pane": 3, "maximized_pane_id": huge,
-                "panes": [{"id": 3, "draft": "keep me", "tool_panel_tab": huge},
+                "panes": [{"id": 3, "draft": "keep me", "tool_panel_tab": huge,
+                           "context_tab_open": true,
+                           "tool_panel_order": [{"pane": huge}, "plan", "context",
+                                                {"pane": huge}, {"pane": 999}]},
                           {"id": huge, "tool_panel_owner": 3}],
                 "tree": {"type": "split", "id": huge,
                          "left": {"type": "leaf", "pane": 3},
@@ -287,6 +293,11 @@ fn load_repairs_duplicate_and_out_of_range_ids_without_losing_drafts() {
     assert_ne!(pane.id, first.sessions[0].panes[0].id);
     assert_eq!(pane.draft, "keep me");
     assert_eq!(pane.tool_panel_tab, Some(panel.id));
+    assert_eq!(
+        pane.tool_panel_order,
+        [ToolPanelTab::Pane(panel.id), ToolPanelTab::Context]
+    );
+    assert!(first.sessions[0].panes[0].tool_panel_order.is_empty());
     assert_eq!(panel.tool_panel_owner, Some(pane.id));
     assert_eq!(session.focused_pane, Some(pane.id));
     assert_eq!(session.maximized_pane_id, Some(panel.id));

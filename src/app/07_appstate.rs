@@ -331,7 +331,6 @@ impl AppState {
                                                 .flex()
                                                 .flex_col()
                                                 .overflow_hidden()
-                                                .when(context_selected, |view| view.rounded(px(10.0)).border_1().border_color(tokens.border_subtle))
                                                 .child(self.render_tool_panel_tabs(
                                                     pane,
                                                     panel.map(|tab| tab.id),

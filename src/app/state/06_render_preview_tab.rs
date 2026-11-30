@@ -659,13 +659,16 @@ impl AppState {
         if let Some(owner) = panel_owner {
             let agent_layout = self.pane_uses_agent_layout(owner);
             let next = self.tool_panel_panes(owner).next().map(|pane| pane.id);
-            if let Some(pane) = self.pane_mut(owner)
-                && (closing_selected_tab || pane.tool_panel_tab == Some(pane_id))
-            {
-                pane.tool_panel_tab = next;
+            if let Some(pane) = self.pane_mut(owner) {
+                pane.tool_panel_order.retain(|tab| *tab != workspace_state::ToolPanelTab::Pane(pane_id));
+                if closing_selected_tab || pane.tool_panel_tab == Some(pane_id) {
+                    pane.tool_panel_tab = next;
+                }
             }
             if agent_layout && closing_selected_tab && next.is_none() {
-                if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab.is_some()) {
+                if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open) {
+                    self.show_context_tab(owner, window, cx);
+                } else if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab.is_some()) {
                     self.select_plan_tab(owner, window, cx);
                 } else {
                     self.show_tool_panel_chooser(owner, window, cx);
