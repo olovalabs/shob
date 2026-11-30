@@ -652,17 +652,40 @@ fn run_gui() -> Result<()> {
                     }
                     let agent_state_weak = app_state.downgrade();
                     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                        let mut reveal_timer = None::<(std::time::Instant, gpui::Task<()>)>;
                         loop {
-                            if wake_rx.recv().await.is_err() {
+                            let (wake, timer_fired) = if let Some((_, timer)) = &mut reveal_timer {
+                                smol::future::race(
+                                    async { (wake_rx.recv().await, false) },
+                                    async {
+                                        timer.await;
+                                        (Ok(()), true)
+                                    },
+                                ).await
+                            } else {
+                                (wake_rx.recv().await, false)
+                            };
+                            if wake.is_err() {
                                 break;
+                            }
+                            if timer_fired {
+                                reveal_timer = None;
                             }
                             // The capacity-one channel coalesces pending wakes.
                             // Leave any new wake queued while applying this batch.
                             match agent_state_weak
                                 .update(cx, |state, cx| state.poll_agent_events(cx))
                             {
-                                Ok(active) => agent_streaming
-                                    .store(active, std::sync::atomic::Ordering::Relaxed),
+                                Ok((active, next_reveal)) => {
+                                    agent_streaming.store(active, std::sync::atomic::Ordering::Relaxed);
+                                    if next_reveal != reveal_timer.as_ref().map(|(at, _)| *at) {
+                                        reveal_timer = next_reveal.map(|at| {
+                                            let executor = cx.background_executor();
+                                            let delay = at.saturating_duration_since(executor.now());
+                                            (at, executor.timer(delay))
+                                        });
+                                    }
+                                }
                                 Err(_) => break,
                             }
                             crate::stream_timing::maybe_report();

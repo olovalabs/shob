@@ -55,6 +55,8 @@ mod chat_row_cache_tests {
         apply(&mut chat, AgentEvent::Text("progress".into()));
         apply(&mut chat, AgentEvent::ToolStart { id: Some("read".into()), name: "read".into(), input: "{}".into() });
         apply(&mut chat, AgentEvent::ToolEnd { id: Some("read".into()), name: "read".into(), output: "contents".into(), failed: true });
+        apply(&mut chat, AgentEvent::ToolStart { id: Some("check".into()), name: "bash".into(), input: r#"{"command":"cargo check"}"#.into() });
+        apply(&mut chat, AgentEvent::ToolEnd { id: Some("check".into()), name: "bash".into(), output: "finished".into(), failed: false });
         apply(&mut chat, AgentEvent::Text("final answer".into()));
         let cache = build(&chat);
         assert!(cache.borrow().rows.iter().any(|row| matches!(row, ChatRow::Message { message, .. } if message.text == "progress")));
@@ -62,14 +64,18 @@ mod chat_row_cache_tests {
         apply(&mut chat, AgentEvent::Done);
         build(&chat);
         assert_eq!(cache.borrow().rows.len(), 3);
-        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: false, has_details: true, elapsed_ms: Some(9_000), calls: 1, failed: 1, .. }));
-        assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { index: 3, message, .. } if message.text == "final answer"));
+        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: false, has_details: true, elapsed_ms: Some(9_000), calls: 2, failed: 1, .. }));
+        assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { index: 4, message, .. } if message.text == "final answer"));
         chat.expanded_turns.entry(chat.conversation_key.clone()).or_default().insert(1);
         chat.invalidate_message_row(1);
         build(&chat);
         assert_eq!(cache.borrow().rows.len(), 5);
         assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { message, .. } if message.text == "progress"));
-        assert!(matches!(&cache.borrow().rows[3], ChatRow::Message { message, .. } if message.tool.is_some()));
+        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: false, .. } if messages.len() == 2));
+        chat.expanded_tool_groups.entry(chat.conversation_key.clone()).or_default().insert(2);
+        chat.invalidate_message_row(2);
+        build(&chat);
+        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, open: true, .. }));
         let built = cache.borrow().built_rows;
         build(&chat);
         assert_eq!(cache.borrow().built_rows, built);
@@ -313,15 +319,17 @@ mod chat_row_cache_tests {
             .insert(0);
         chat.conversation_key = "another".into();
         *chat.visible_messages_mut() = Vec::new();
-        apply(
-            &mut chat,
-            AgentEvent::ToolEnd {
-                id: Some("tool".into()),
-                name: "read".into(),
-                output: "new".into(),
-                failed: false,
-            },
-        );
+        for id in ["one", "two"] {
+            apply(
+                &mut chat,
+                AgentEvent::ToolEnd {
+                    id: Some(id.into()),
+                    name: "read".into(),
+                    output: "new".into(),
+                    failed: false,
+                },
+            );
+        }
         build(&chat);
         assert!(matches!(
             &snapshot.borrow().rows[0],
@@ -397,47 +405,21 @@ fn chat_activity(messages: &[Arc<ChatMessage>]) -> String {
         _ => "Working…",
     };
     if let Some(tool) = active_tool.or(latest_finished) {
-        let label = if chat_batch::is_batch(&tool.name) {
-            chat_batch::title(tool)
+        let sentence = if let Some(count) = chat_batch::known_count(tool) {
+            let verb = if tool.state == ToolState::Running { "Running" } else { "Ran" };
+            format!("{verb} {count} {}", if count == 1 { "tool" } else { "tools" })
         } else {
-            clip_tool_text(first_line(&tool.name), 60).0
+            tool_activity_sentence(tool, true)
         };
-        let detail = if matches!(
-            tool.name.to_ascii_lowercase().as_str(),
-            "read"
-                | "read_file"
-                | "edit"
-                | "write"
-                | "write_file"
-                | "create_file"
-                | "str_replace"
-                | "str_replace_editor"
-                | "patch"
-                | "apply_patch"
-        ) {
-            tool.display
-                .activity_detail
-                .as_deref()
-                .unwrap_or(&tool.display.view.subtitle)
-        } else {
-            &tool.display.view.subtitle
-        };
-        let detail = first_line(detail);
-        let detail = clip_tool_text(detail, 80).0;
-        let label = label.trim_end_matches('…');
         let mut activity = match tool.state {
-            ToolState::Running => label.to_owned(),
-            ToolState::Completed => format!("{phase} · {label} finished"),
-            ToolState::Failed => format!("{phase} · {label} failed"),
+            ToolState::Running => sentence,
+            ToolState::Completed => format!("{phase} · {sentence}"),
+            ToolState::Failed => format!(
+                "{phase} · {sentence} · {}",
+                tool_failure_label(&tool.display.view.title, &tool.output),
+            ),
             ToolState::Unknown => return phase.to_owned(),
         };
-        if let Some(count) = chat_batch::known_count(tool) {
-            activity.push_str(" · ");
-            activity.push_str(&chat_batch::call_count_label(count));
-        } else if !detail.is_empty() {
-            activity.push_str(" · ");
-            activity.push_str(&detail);
-        }
         if extra > 0 {
             activity.push_str(&format!(" (+{extra} active)"));
         }
@@ -542,7 +524,7 @@ mod chat_activity_tests {
                 input: r#"{"path":"src/main.rs"}"#.into(),
             },
         );
-        assert_eq!(chat_activity(&messages), "read · src/main.rs…");
+        assert_eq!(chat_activity(&messages), "Reading src/main.rs…");
         push_chat_event(
             &mut messages,
             AgentEvent::ToolStart {
@@ -553,7 +535,7 @@ mod chat_activity_tests {
         );
         assert_eq!(
             chat_activity(&messages),
-            "edit · src/theme.rs (+1 active)…"
+            "Editing src/theme.rs (+1 active)…"
         );
         assert_eq!(
             chat_activity_tooltip(&messages),
@@ -577,7 +559,7 @@ mod chat_activity_tests {
                 failed: false,
             },
         );
-        assert_eq!(chat_activity(&messages), "edit · src/theme.rs…");
+        assert_eq!(chat_activity(&messages), "Editing src/theme.rs…");
         push_chat_event(
             &mut messages,
             AgentEvent::ToolEnd {
@@ -589,12 +571,12 @@ mod chat_activity_tests {
         );
         assert_eq!(
             chat_activity(&messages),
-            "Continuing… · edit finished · src/theme.rs"
+            "Continuing… · Edited src/theme.rs"
         );
         push_chat_event(&mut messages, AgentEvent::Text("answer".into()));
         assert_eq!(
             chat_activity(&messages),
-            "Writing a response… · edit finished · src/theme.rs"
+            "Writing a response… · Edited src/theme.rs"
         );
         messages.push(Arc::new(ChatMessage::new(ChatRole::User, "next".into())));
         assert_eq!(chat_activity(&messages), "Working…");

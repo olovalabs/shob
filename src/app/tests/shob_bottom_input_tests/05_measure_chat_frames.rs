@@ -4,6 +4,7 @@ fn measure_chat_frames(
     paragraphs: usize,
     deltas_per_frame: usize,
     live_paragraphs: usize,
+    paced: bool,
 ) {
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);
@@ -89,6 +90,8 @@ fn measure_chat_frames(
     });
     let mut samples = Vec::new();
     let mut input_samples = Vec::new();
+    let cadence_start = std::time::Instant::now();
+    let mut reveal_updates = 0;
     for frame in 0..48 {
         cx.update_window_entity(&state, |state, _, cx| {
             let chat = &mut state.pane_mut(pane_id).unwrap().chat;
@@ -96,9 +99,18 @@ fn measure_chat_frames(
                 let text = if frame % 4 == 3 { "x \n\n" } else { "x " };
                 let event = agent_bridge::AgentEvent::Text(text.into());
                 chat.observe_status(&event);
-                push_chat_event(&mut chat.messages, event);
+                if paced {
+                    assert!(append_chat_stream_delta(&mut chat.messages, ChatRole::Assistant, text, true));
+                } else {
+                    push_chat_event(&mut chat.messages, event);
+                }
             }
-            chat.notify_content(cx);
+            let now = cadence_start + std::time::Duration::from_millis(frame * 16);
+            if !paced || advance_chat_reveal(chat.messages.last_mut().unwrap(), true, now).0 {
+                reveal_updates += 1;
+                chat.active_dirty.set(true);
+                chat.notify_content(cx);
+            }
         });
         let start = std::time::Instant::now();
         cx.draw_commands();
@@ -136,7 +148,7 @@ fn measure_chat_frames(
         crate::stream_timing::turn_settled(turn);
     }
     println!(
-        "{name}: messages={} cpu_scene_us p50={} p95={} max={} rss_delta_kib={} built_rows={built_rows}",
+        "{name}: messages={} cpu_scene_us p50={} p95={} max={} rss_delta_kib={} built_rows={built_rows} reveal_updates={reveal_updates}",
         pairs * 3 + 2,
         samples[24],
         samples[45],
@@ -168,10 +180,11 @@ fn streaming_chat_frame_benchmark() {
     unsafe {
         std::env::set_var("SHOB_STREAM_TIMINGS", "1");
     }
-    measure_chat_frames("short", 24, 16, 1, 0);
-    measure_chat_frames("long", 240, 3, 1, 0);
-    measure_chat_frames("long-bursty", 240, 3, 8, 0);
-    measure_chat_frames("long-message", 1, 3, 1, 2_000);
+    measure_chat_frames("short", 24, 16, 1, 0, true);
+    measure_chat_frames("long", 240, 3, 1, 0, true);
+    measure_chat_frames("long-bursty-immediate", 240, 3, 8, 0, false);
+    measure_chat_frames("long-bursty-paced", 240, 3, 8, 0, true);
+    measure_chat_frames("long-message", 1, 3, 1, 2_000, true);
 }
 
 #[test]
@@ -257,8 +270,8 @@ fn batch_tool_row_stays_visible_after_completion() {
                     input: r#"{"calls":[{"tool":"read","path":"README.md"},{"tool":"grep","path":"src","pattern":"TODO"},{"tool":"read_file","path":"Cargo.toml"}]}"#.into(),
                 },
             );
-            assert_eq!(chat_activity(messages), "Read, rg · 3 calls…");
-            assert_eq!(chat_batch::counts(messages[0].tool.as_ref().unwrap()).as_str(), "Read 2 · rg 1");
+            assert_eq!(chat_activity(messages), "Running 3 tools…");
+            assert_eq!(chat_batch::counts(messages[0].tool.as_ref().unwrap()).as_str(), "Read 2 files, searched once");
             let activity = chat_activity_tooltip(messages);
             assert!(activity.contains("Read · README.md"));
             assert!(activity.contains("rg · src"));

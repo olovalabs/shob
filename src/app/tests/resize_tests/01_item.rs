@@ -1036,9 +1036,12 @@ fn agent_changes_indicator_opens_the_reusable_changes_pane() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
-    let button = cx.debug_bounds("agent-changes").expect("changes indicator");
+    assert!(cx.debug_bounds("agent-changes").is_some());
     assert!(cx.debug_bounds("agent-changes-added").is_some());
     assert!(cx.debug_bounds("agent-changes-removed").is_some());
+    let button = cx.debug_bounds("agent-change-summary").expect("chat change summary");
+    let chat = cx.debug_bounds("agent-chat").expect("chat viewport");
+    assert!((button.center().x - chat.center().x).abs() < px(1.0));
     cx.simulate_click(button.center(), Modifiers::none());
     cx.draw_frame().unwrap();
     state.read_with(&cx, |state, _| {

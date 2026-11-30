@@ -1,15 +1,18 @@
 use embedded::{MAX_BATCH_CALLS, MAX_BATCH_OUTPUT_BYTES};
 use gpui::{
-    CursorStyle, Div, FontWeight, InteractiveElement, MouseButton, ParentElement, SharedString,
-    Styled, div, prelude::FluentBuilder, px, svg,
+    Div, InteractiveElement, KeyDownEvent, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    ChatTool, ThemeTokens, ToolState, UiHost, chat_copy_button, chat_output_expander,
+    ChatTool, ThemeTokens, ToolActivity, ToolState, UiHost, chat_copy_button, chat_output_expander,
     chat_tool_output_block, clip_tool_text, first_line, grep_count_label, grep_text_match_count,
-    tool_output_fields, tool_view,
+    is_shell_tool, shell_command, summarize_tool_activity, tool_activity_chevron,
+    tool_activity_file, tool_activity_icon, tool_activity_label, tool_activity_row,
+    tool_content_body, tool_edit_counts, tool_edit_stat, tool_failure_label, tool_output_fields,
+    tool_view,
 };
 
 pub fn is_batch(name: &str) -> bool {
@@ -28,6 +31,7 @@ struct Call {
     title: SharedString,
     subtitle: SharedString,
     query: Option<SharedString>,
+    change_counts: Option<(usize, usize)>,
     arguments: SharedString,
     arguments_preview: SharedString,
     arguments_truncated: bool,
@@ -54,10 +58,22 @@ pub fn calls(input: Option<&Value>) -> BatchCalls {
             });
             let (arguments, arguments_preview, arguments_truncated) =
                 tool_output_fields(serde_json::to_string_pretty(&arguments).unwrap_or_default());
+            let change_counts = if !arguments_truncated
+                && matches!(view.title.as_str(), "Edit" | "Patch")
+            {
+                tool_content_body(name, Some(call)).and_then(|diff| tool_edit_counts(name, &diff))
+            } else {
+                None
+            };
             Call {
                 title: view.title.into(),
-                subtitle: view.subtitle.into(),
+                subtitle: if is_shell_tool(name) {
+                    clip_tool_text(&shell_command("", Some(call)), 300).0.into()
+                } else {
+                    view.subtitle.into()
+                },
                 query: view.query,
+                change_counts,
                 arguments,
                 arguments_preview,
                 arguments_truncated,
@@ -252,10 +268,6 @@ impl BatchResult {
     }
 }
 
-pub fn call_count_label(count: usize) -> String {
-    format!("{count} {}", if count == 1 { "call" } else { "calls" })
-}
-
 pub fn known_count(tool: &ChatTool) -> Option<usize> {
     let count = tool.display.batch_calls.requested.max(
         tool.batch_result
@@ -266,26 +278,13 @@ pub fn known_count(tool: &ChatTool) -> Option<usize> {
     (count > 0).then_some(count)
 }
 
-fn counted_titles<'a>(titles: impl Iterator<Item = &'a str>) -> SharedString {
-    use std::fmt::Write;
-    let mut groups = [("", 0usize); MAX_BATCH_CALLS];
-    let mut count = 0;
-    for title in titles.take(MAX_BATCH_CALLS) {
-        if let Some((_, total)) = groups[..count].iter_mut().find(|(name, _)| *name == title) {
-            *total += 1;
-        } else {
-            groups[count] = (title, 1);
-            count += 1;
-        }
-    }
-    let mut summary = String::new();
-    for (index, (name, total)) in groups[..count].iter().enumerate() {
-        if index > 0 {
-            summary.push_str(" · ");
-        }
-        let _ = write!(summary, "{name} {total}");
-    }
-    summary.into()
+fn counted_titles<'a>(mut titles: impl Iterator<Item = &'a str>) -> SharedString {
+    let Some(first) = titles.next() else {
+        return SharedString::default();
+    };
+    summarize_tool_activity(std::iter::once(first).chain(titles))
+        .1
+        .into()
 }
 
 pub fn counts(tool: &ChatTool) -> SharedString {
@@ -298,21 +297,16 @@ pub fn counts(tool: &ChatTool) -> SharedString {
     }
 }
 
-pub fn title(tool: &ChatTool) -> String {
-    let mut titles = [""; MAX_BATCH_CALLS];
-    let mut count = 0;
-    for index in 0..known_count(tool).unwrap_or(0).min(MAX_BATCH_CALLS) {
-        let (title, _) = call_label(tool, index);
-        if !titles[..count].contains(&title) {
-            titles[count] = title;
-            count += 1;
-        }
-    }
-    if count == 0 {
-        "Tools".into()
-    } else {
-        titles[..count].join(", ")
-    }
+pub fn running_count(tool: &ChatTool) -> Option<usize> {
+    let count = known_count(tool)?;
+    let running = (0..count.min(MAX_BATCH_CALLS))
+        .filter(|&index| {
+            tool.batch_result
+                .as_ref()
+                .is_none_or(|result| result.items[index].is_none())
+        })
+        .count();
+    (running > 0).then_some(running)
 }
 
 pub fn activity_details(tool: &ChatTool) -> String {
@@ -371,33 +365,34 @@ pub fn details(
         let expanded = tool.expanded_calls[index];
         let failed = item.is_some_and(|item| item.failed);
         let status = match item {
-            Some(item) if item.skipped => Some("Not run"),
-            Some(item) if item.failed => Some("Failed"),
+            Some(item) if item.skipped => Some("Not run".into()),
+            Some(item) if item.failed => Some(tool_failure_label(&title, &item.output)),
             Some(_) => None,
-            None if tool.state == ToolState::Running => Some("Running…"),
-            None if tool.state == ToolState::Failed => Some("Not run"),
-            None => Some("No result"),
+            None if tool.state == ToolState::Running => None,
+            None if tool.state == ToolState::Failed => Some("Not run".into()),
+            None => Some("No result".into()),
         };
         let match_count = item.and_then(|item| item.match_count);
-        let header = div()
+        let running = item.is_none() && tool.state == ToolState::Running;
+        let label = tool_activity_label(
+            &title,
+            call.map_or("", |call| call.subtitle.as_str()),
+            call.and_then(|call| call.query.as_deref())
+                .filter(|_| match_count.is_none()),
+            running,
+        );
+        let tooltip = label.clone();
+        let header = tool_activity_row(tokens)
             .id(SharedString::from(format!(
                 "tool-call-{pane_id}-{message_index}-{index}"
             )))
             .debug_selector(move || format!("tool-call-{message_index}-{index}"))
-            .w_full()
-            .min_w_0()
-            .h(px(28.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(13.0))
-            .text_color(if failed {
-                tokens.block_failure
-            } else {
-                tokens.text_primary
+            .tab_index(0)
+            .hover(move |style| style.text_color(tokens.chat().foreground))
+            .focus_visible(move |style| style.text_color(tokens.chat().foreground))
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
             })
-            .cursor(CursorStyle::PointingHand)
-            .hover(move |style| style.bg(tokens.card_hover))
             .on_mouse_down(
                 MouseButton::Left,
                 host.listener(move |this, _, _, cx| {
@@ -405,69 +400,48 @@ pub fn details(
                     this.toggle_chat_batch_call(pane_id, message_index, index, cx);
                 }),
             )
+            .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.toggle_chat_batch_call(pane_id, message_index, index, cx);
+                }
+            }))
+            .child(tool_activity_icon(ToolActivity::from_title(&title).icon()))
             .child(
-                svg()
-                    .path(if expanded {
-                        "icons/chevron-down.svg"
-                    } else {
-                        "icons/chevron-right.svg"
-                    })
-                    .size(px(12.0))
-                    .flex_shrink_0()
-                    .text_color(tokens.text_muted),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(title),
+                call.and_then(|call| {
+                    tool_activity_file(
+                        pane_id,
+                        format!("tool-file-{pane_id}-{message_index}-{index}").into(),
+                        &title,
+                        &call.subtitle,
+                        running,
+                        tokens,
+                        host,
+                    )
+                })
+                .unwrap_or_else(|| div().min_w_0().truncate().child(label)),
             )
             .when_some(
-                call.filter(|call| !call.subtitle.is_empty()),
-                |row, call| {
-                    row.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(tokens.text_muted)
-                            .child(call.subtitle.clone()),
-                    )
-                },
-            )
-            .when_some(
-                call.and_then(|call| call.query.clone())
-                    .filter(|_| match_count.is_none()),
-                |row, query| {
-                    row.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(tokens.text_muted)
-                            .child(query),
-                    )
-                },
+                item.filter(|item| !item.failed && !item.skipped)
+                    .and(call.and_then(|call| call.change_counts)),
+                |row, counts| row.child(tool_edit_stat(counts, tokens)),
             )
             .when_some(match_count, |row, count| {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_color(tokens.text_muted)
-                        .child(grep_count_label(count)),
+                        .child(format!("· {}", grep_count_label(count))),
                 )
             })
-            .child(div().flex_1())
             .when_some(status, |row, status| {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_color(if failed {
-                            tokens.block_failure
-                        } else {
-                            tokens.text_muted
-                        })
-                        .child(status),
+                        .when(failed, |status| status.text_color(tokens.block_failure))
+                        .child(format!("· {status}")),
                 )
             })
+            .child(tool_activity_chevron(expanded, tokens))
             .when_some(
                 item.filter(|item| expanded && !item.output.is_empty()),
                 |row, item| {
@@ -681,7 +655,10 @@ mod tests {
         let parsed =
             BatchResult::parse(&format!("[{first},{second},{legacy_skip},{skip}]")).unwrap();
         assert!(parsed.complete);
-        assert_eq!(parsed.summary.as_str(), "Glob 1 · Shell 2 · Read 1");
+        assert_eq!(
+            parsed.summary.as_str(),
+            "Searched once, ran 2 commands, read 1 file"
+        );
         assert_eq!(parsed.failed_count(), 1);
         assert_eq!(parsed.skipped_count(), 2);
         for index in [2, 3] {
@@ -696,7 +673,7 @@ mod tests {
         ]});
         assert_eq!(
             calls(Some(&input)).summary.as_str(),
-            "Read 2 · Write 1 · Shell 2"
+            "Read 2 files, wrote 1 file, ran 2 commands"
         );
         assert!(parsed.items[4].as_ref().unwrap().failed);
         assert_eq!(

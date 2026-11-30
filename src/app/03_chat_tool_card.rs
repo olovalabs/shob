@@ -4,31 +4,39 @@ fn chat_tool_card(
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
-    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_show_more: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    if chat_batch::is_batch(&tool.name) && chat_batch::known_count(tool).is_some() {
+    if chat_batch::is_batch(&tool.name) && let Some(count) = chat_batch::known_count(tool) {
         let mut calls = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
-            .child(chat_tool_header(pane_id, index, tool, tokens, on_toggle));
+            .child(chat_tool_header(pane_id, index, tool, tokens, host));
         if tool.expanded {
-            calls = calls.child(chat_batch::details(
+            let details = chat_batch::details(
                 div()
                     .w_full()
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .pl(px(12.0)),
+                    .pl(px(22.0)),
                 pane_id,
                 index,
                 tool,
                 tokens,
                 host,
-            ));
+            );
+            calls = if count > ACTIVITY_INLINE_ROWS {
+                calls.child(
+                    details.h(ACTIVITY_VIEWPORT_HEIGHT)
+                        .overflow_y_scrollbar()
+                        .on_scroll(|_, _, cx| cx.stop_propagation()),
+                )
+            } else {
+                calls.child(details)
+            };
         }
         if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
             calls = calls.relative().child(marker);
@@ -45,7 +53,7 @@ fn chat_tool_card(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(chat_tool_header(pane_id, index, tool, tokens, on_toggle));
+        .child(chat_tool_header(pane_id, index, tool, tokens, host));
 
     if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
         card = card.relative().child(marker);
@@ -499,41 +507,116 @@ fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
 /// Once oversized, keep a plain suffix until finalization; never fragment a
 /// fence/list into separately parsed pieces with lost syntax or numbering.
 fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
+    refresh_stream_prefix(message, message.text.len(), scan);
+}
+
+fn refresh_stream_prefix(message: &mut ChatMessage, shown: usize, scan: bool) {
     if message.stream.is_none() {
         let _ = message.markdown.take();
     }
+    let text = &message.text[..shown];
     let previous = message.stream.as_ref().map_or(0, |view| view.settled.len());
     let plain_tail = message.stream.as_ref().is_some_and(|view| view.plain_tail)
-        || message.text.len() - previous > STREAM_LIVE_BYTES;
+        || text.len() - previous > STREAM_LIVE_BYTES;
     let split_at = if scan && !plain_tail {
-        let (_, tail) = split_streaming_markdown(&message.text[previous..]);
-        message.text.len() - tail.len()
+        let (_, tail) = split_streaming_markdown(&text[previous..]);
+        text.len() - tail.len()
     } else {
         previous
     };
-    let mut tail_at = split_at.max(message.text.len().saturating_sub(STREAM_LIVE_BYTES));
-    while !message.text.is_char_boundary(tail_at) {
+    let mut tail_at = split_at.max(text.len().saturating_sub(STREAM_LIVE_BYTES));
+    while !text.is_char_boundary(tail_at) {
         tail_at += 1;
     }
-    let tail = SharedString::from(&message.text[tail_at..]);
+    let tail = SharedString::from(&text[tail_at..]);
     if let Some(view) = message.stream.as_mut() {
         if previous != split_at {
             view.settled
-                .push(SharedString::from(&message.text[previous..split_at]));
+                .push(SharedString::from(&text[previous..split_at]));
         }
         view.tail = tail;
         view.plain_tail = plain_tail;
+        view.shown = shown;
     } else {
         let settled = MarkdownBlocks::default();
         if split_at > 0 {
-            settled.push(SharedString::from(&message.text[..split_at]));
+            settled.push(SharedString::from(&text[..split_at]));
         }
         message.stream = Some(StreamView {
             settled,
             tail,
             plain_tail,
+            shown,
+            next_reveal: None,
+            reveal_by: None,
         });
     }
+}
+
+/// Pace only the displayed prefix. History and turn boundaries use the received text.
+fn advance_chat_reveal(
+    message: &mut Arc<ChatMessage>,
+    pace: bool,
+    now: std::time::Instant,
+) -> (bool, Option<std::time::Instant>) {
+    let Some(view) = message.stream.as_ref().filter(|_| message.streaming) else {
+        return (false, None);
+    };
+    let shown = view.shown;
+    let received = message.text.len();
+    if shown == received {
+        return (false, None);
+    }
+    let pending = received - shown;
+    let paced = pace && !view.plain_tail && received - view.settled.len() <= STREAM_LIVE_BYTES;
+    let by = view.reveal_by.unwrap_or(now + STREAM_REVEAL_WINDOW);
+    if paced && let Some(next) = view.next_reveal.filter(|&next| now < next) {
+        return (false, Some(next));
+    }
+    let mut end = received;
+    if paced && now < by {
+        let remaining_steps =
+            by.duration_since(now).as_nanos().div_ceil(STREAM_REVEAL_INTERVAL.as_nanos());
+        let step = pending.div_ceil(remaining_steps as usize).max(STREAM_REVEAL_MIN_BYTES);
+        end = shown + step.min(pending);
+        while !message.text.is_char_boundary(end) {
+            end += 1;
+        }
+    }
+    let scan =
+        end - shown <= STREAM_LIVE_BYTES && message.text.as_bytes()[shown..end].contains(&b'\n');
+    let message = Arc::make_mut(message);
+    refresh_stream_prefix(message, end, scan);
+    let view = message.stream.as_mut().unwrap();
+    view.reveal_by = (end < received).then_some(by);
+    view.next_reveal = paced.then_some(now + STREAM_REVEAL_INTERVAL);
+    if let (Some(next), Some(by)) = (view.next_reveal, view.reveal_by) {
+        view.next_reveal = Some(next.min(by));
+    }
+    (true, view.next_reveal.filter(|_| end < received))
+}
+
+fn append_chat_stream_delta(
+    messages: &mut [Arc<ChatMessage>],
+    role: ChatRole,
+    text: &str,
+    defer: bool,
+) -> bool {
+    let Some(last) = messages.last_mut().filter(|message| {
+        message.role == role && (!defer || (message.streaming && message.stream.is_some()))
+    }) else {
+        return false;
+    };
+    if text.is_empty() && defer {
+        return true;
+    }
+    let last = Arc::make_mut(last);
+    last.text.push_str(text);
+    last.streaming = true;
+    if !defer {
+        refresh_stream_view(last, text.contains('\n'));
+    }
+    true
 }
 
 fn chat_timestamp_ms() -> Option<u64> {
@@ -768,15 +851,8 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         finish_chat_streaming(messages);
     }
     if matches!(role, ChatRole::Assistant | ChatRole::Thinking)
-        && let Some(last) = messages.last_mut().filter(|message| message.role == role)
+        && append_chat_stream_delta(messages, role, &text, false)
     {
-        let last = Arc::make_mut(last);
-        last.text.push_str(&text);
-        // Reasoning streams like assistant text: settled blocks stay cached and
-        // only the live tail is re-parsed, instead of reparsing the whole block
-        // on every throttled tick.
-        last.streaming = true;
-        refresh_stream_view(last, text.contains('\n'));
         return;
     }
     let mut message = ChatMessage::new(role, text);
@@ -998,7 +1074,7 @@ enum ChatRow {
     },
     ToolGroup {
         start: usize,
-        messages: Vec<Arc<ChatMessage>>,
+        messages: Arc<[Arc<ChatMessage>]>,
         live: bool,
         open: bool,
     },

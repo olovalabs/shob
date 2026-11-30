@@ -1,11 +1,13 @@
 impl AppState {
-    fn poll_agent_events(&mut self, cx: &mut Context<Self>) -> bool {
+    fn poll_agent_events(&mut self, cx: &mut Context<Self>) -> (bool, Option<std::time::Instant>) {
         let pump_start = crate::stream_timing::enabled().then(std::time::Instant::now);
         let mut changed = false;
         let mut session_changed = false;
         let mut authenticated = false;
         let mut catalog_invalidated = false;
         let mut streaming = false;
+        let mut next_reveal: Option<std::time::Instant> = None;
+        let reduce_motion = cx.reduce_motion();
         let mut titled_panes: Vec<usize> = Vec::new();
         let mut done_panes = Vec::new();
         let mut ready_follow_ups = Vec::new();
@@ -17,6 +19,10 @@ impl AppState {
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
+                    let mut display_changed = false;
+                    let pace_chat = !reduce_motion
+                        && pane.chat.view_visible.get()
+                        && pane.chat.worker_view.is_none();
                     if let Some(auth) = pane.chat.auth.as_mut() {
                         if let Some(receiver) = &auth.provider_operation {
                             let result = match receiver.try_recv() {
@@ -117,22 +123,19 @@ impl AppState {
                         let drain_start = std::time::Instant::now();
                         let drained = bridge.poll();
                         crate::stream_timing::record_since("ui.drain", drain_start);
-                        if drained.iter().any(|event| !is_task_list_event(event)) {
-                            pane.chat.active_dirty.set(true);
-                            if drained.iter().any(|event| {
-                                !is_task_list_event(event)
-                                    && matches!(
-                                        event,
-                                        agent_bridge::AgentEvent::ToolStart { .. }
-                                            | agent_bridge::AgentEvent::ToolUpdate { .. }
-                                            | agent_bridge::AgentEvent::ToolEnd { .. }
-                                            | agent_bridge::AgentEvent::Subagents { .. }
-                                            | agent_bridge::AgentEvent::Done
-                                            | agent_bridge::AgentEvent::Closed
-                                    )
-                            }) {
-                                pane.chat.activity_dirty.set(true);
-                            }
+                        if drained.iter().any(|event| {
+                            !is_task_list_event(event)
+                                && matches!(
+                                    event,
+                                    agent_bridge::AgentEvent::ToolStart { .. }
+                                        | agent_bridge::AgentEvent::ToolUpdate { .. }
+                                        | agent_bridge::AgentEvent::ToolEnd { .. }
+                                        | agent_bridge::AgentEvent::Subagents { .. }
+                                        | agent_bridge::AgentEvent::Done
+                                        | agent_bridge::AgentEvent::Closed
+                                )
+                        }) {
+                            pane.chat.activity_dirty.set(true);
                         }
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {
@@ -215,7 +218,16 @@ impl AppState {
                                 changed = true;
                             }
                             match event {
+                                agent_bridge::AgentEvent::Text(ref text)
+                                    if append_chat_stream_delta(
+                                        &mut pane.chat.messages, ChatRole::Assistant, text, true,
+                                    ) => {}
+                                agent_bridge::AgentEvent::Thinking(ref text)
+                                    if append_chat_stream_delta(
+                                        &mut pane.chat.messages, ChatRole::Thinking, text, true,
+                                    ) => {}
                                 agent_bridge::AgentEvent::Done => {
+                                    display_changed = true;
                                     pane.chat.completed_turns =
                                         pane.chat.completed_turns.saturating_add(1);
                                     crate::stream_timing::turn_settled(trace);
@@ -239,6 +251,7 @@ impl AppState {
                                     done_panes.push((pane.id, since));
                                 }
                                 agent_bridge::AgentEvent::Closed => {
+                                    display_changed = true;
                                     pane.chat.follow_ups_paused = true;
                                     if pane.chat.status == SessionStatus::Error
                                         && pane.chat.recovery.is_none()
@@ -256,13 +269,18 @@ impl AppState {
                                 }
                                 agent_bridge::AgentEvent::Error(_) if startup_error => {
                                     pane.chat.startup_error = pane.chat.recovery.clone();
+                                    display_changed = true;
                                 }
                                 agent_bridge::AgentEvent::Title(title) => {
                                     pane.chat.set_agent_title(title);
                                     titled_panes.push(pane.id);
                                     session_changed = true;
+                                    display_changed = true;
                                 }
-                                other => push_chat_event_at(&mut pane.chat.messages, other, event_at),
+                                other => {
+                                    push_chat_event_at(&mut pane.chat.messages, other, event_at);
+                                    display_changed = true;
+                                }
                             }
                             if let Some(kind) = delta_kind {
                                 crate::stream_timing::turn_delta_applied(trace, kind);
@@ -276,7 +294,6 @@ impl AppState {
                             pane.chat.context_counts();
                             changed |= context_owner == Some(pane.id)
                                 && pane.chat.messages.len() != previous_messages;
-                            pane.chat.notify_content(cx);
                             pane.chat.notify_worker_view(cx);
                         }
                         if !pane.chat.bridge_needs_context
@@ -300,11 +317,29 @@ impl AppState {
                         .and_then(conversations::Log::take_error)
                     {
                         // Persistence failures are visible, but never logged recursively.
+                        finish_chat_streaming(&mut pane.chat.messages);
                         pane.chat
                             .messages
                             .push(Arc::new(ChatMessage::new(ChatRole::Error, error)));
                         pane.chat.mark_active_dirty();
                         changed = true;
+                    }
+                    if let Some(message) = pane.chat.messages.last_mut()
+                        && message.streaming
+                    {
+                        let pace = pace_chat
+                            && (message.role == ChatRole::Assistant || message.expanded);
+                        let (revealed, wake_at) = advance_chat_reveal(
+                            message, pace, cx.background_executor().now(),
+                        );
+                        display_changed |= revealed;
+                        if let Some(wake_at) = wake_at {
+                            next_reveal = Some(next_reveal.map_or(wake_at, |next| next.min(wake_at)));
+                        }
+                    }
+                    if display_changed {
+                        pane.chat.active_dirty.set(true);
+                        pane.chat.notify_content(cx);
                     }
                     if !pane.chat.running
                         && !pane.chat.plan_mode
@@ -390,7 +425,7 @@ impl AppState {
         if changed {
             cx.notify();
         }
-        streaming
+        (streaming, next_reveal)
     }
 
     /// Per-pane memory and lifecycle totals, for the `SHOB_DIAGNOSTICS` line.

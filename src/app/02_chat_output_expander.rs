@@ -58,18 +58,19 @@ fn chat_console_section(
         .min_w_0()
         .flex()
         .items_start()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .px(px(12.0))
-        .py(px(12.0))
+        .py(px(8.0))
         .whitespace_normal()
         .font_family(MONO_FONT)
-        .text_size(px(13.0))
-        .line_height(relative(1.6))
+        .text_size(px(12.0))
+        .line_height(relative(1.5))
         .text_color(if command {
             tokens.text_primary
         } else {
             tokens.text_secondary
         })
+        .when(command, |row| row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("$")))
         .child(div().flex_1().min_w_0().child(ToolPlainText {
             id: format!("{copy_id}-text").into(),
             text: display,
@@ -90,7 +91,6 @@ fn chat_console_output(
     index: usize,
     command: ToolOutputView,
     output: ToolOutputView,
-    failed: bool,
     tokens: ThemeTokens,
     on_show_more: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
@@ -103,7 +103,7 @@ fn chat_console_output(
         )))
         .w_full()
         .min_w_0()
-        .max_h(px(240.0))
+        .max_h(px(300.0))
         .overflow_y_scroll();
     if has_command {
         scroll = scroll.child(chat_console_section(
@@ -123,14 +123,6 @@ fn chat_console_output(
             div()
                 .w_full()
                 .min_w_0()
-                .when(has_command, |section| {
-                    section.border_t_1().border_color(tokens.border_subtle)
-                })
-                .bg(if failed {
-                    tokens.block_failure.opacity(0.06)
-                } else {
-                    tokens.card_bg
-                })
                 .child(chat_console_section(
                     SharedString::from(format!("copy-tool-output-{pane_id}-{index}")),
                     if output.show_full {
@@ -147,14 +139,10 @@ fn chat_console_output(
     div()
         .w_full()
         .min_w_0()
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .border_1()
-        .border_color(if failed {
-            tokens.block_failure.opacity(0.35)
-        } else {
-            tokens.border_subtle
-        })
-        .bg(tokens.window_bg)
+        .border_color(tokens.chat().border)
+        .bg(tokens.chat().foreground.opacity(0.025))
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -179,24 +167,16 @@ fn chat_tool_output_block(
     div()
         .w_full()
         .min_w_0()
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .border_1()
-        .border_color(if is_error {
-            tokens.block_failure.opacity(0.35)
-        } else {
-            tokens.border_subtle
-        })
-        .bg(if is_error {
-            tokens.block_failure.opacity(0.06)
-        } else {
-            tokens.card_bg
-        })
+        .border_color(tokens.chat().border)
+        .bg(tokens.chat().foreground.opacity(0.025))
         .px(px(12.0))
         .py(px(8.0))
         .whitespace_normal()
         .font_family(MONO_FONT)
-        .text_size(px(13.0))
-        .line_height(relative(1.6))
+        .text_size(px(12.0))
+        .line_height(relative(1.5))
         .text_color(if is_error {
             tokens.block_failure
         } else {
@@ -205,7 +185,7 @@ fn chat_tool_output_block(
         .child(
             div()
                 .id(id.clone())
-                .max_h(px(240.0))
+                .max_h(px(300.0))
                 .overflow_y_scroll()
                 .child(ToolPlainText {
                     id: format!("{id}-text").into(),
@@ -311,6 +291,30 @@ fn append_tool_edit(diff: &mut String, edit: &serde_json::Value) {
     }
 }
 
+fn tool_edit_counts(name: &str, diff: &str) -> Option<(usize, usize)> {
+    if diff.len() > TOOL_OUTPUT_PREVIEW_BYTES
+        || !matches!(tool_title(name).as_str(), "Edit" | "Patch")
+    {
+        return None;
+    }
+    let mut counts = (0, 0);
+    let mut in_hunk = false;
+    for line in diff.lines() {
+        if line.starts_with("@@") {
+            in_hunk = true;
+        } else if line.starts_with("diff ") || line.starts_with("*** ") {
+            in_hunk = false;
+        } else if in_hunk {
+            match line.as_bytes().first() {
+                Some(b'+') => counts.0 += 1,
+                Some(b'-') => counts.1 += 1,
+                _ => {}
+            }
+        }
+    }
+    (counts != (0, 0)).then_some(counts)
+}
+
 fn style_auth_input(input: Input, tokens: ThemeTokens, focused: bool) -> Input {
     input
         .appearance(false)
@@ -367,6 +371,7 @@ fn shell_output_preview(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
         .debug_selector(|| "shell-output-preview".into())
         .min_w_0()
         .truncate()
+        .font_family(MONO_FONT)
         .text_color(tokens.text_muted)
         .child(preview);
     if let Some(marker) = tool_paint_marker(tool.id.as_deref(), true) {
@@ -385,10 +390,9 @@ fn chat_tool_content(
     let mut body = div()
         .w_full()
         .min_w_0()
-        .when(tool.display.shell_command.is_none(), |body| {
-            body.pl(px(12.0))
-        })
-        .py(px(8.0))
+        .pl(px(22.0))
+        .pt(px(4.0))
+        .pb(px(8.0))
         .flex()
         .flex_col()
         .gap(px(8.0));
@@ -418,7 +422,6 @@ fn chat_tool_content(
                 truncated: tool.preview_truncated,
                 show_full: tool.show_full,
             },
-            tool.state == ToolState::Failed,
             tokens,
             on_show_more,
         ));
@@ -988,144 +991,374 @@ fn grep_text_match_count(name: &str, output: &str) -> Option<u64> {
     (is_grep_tool(name) && output == "No matches found").then_some(0)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolActivity {
+    Read,
+    List,
+    Search,
+    WebSearch,
+    Fetch,
+    Browse,
+    Shell,
+    Edit,
+    Write,
+    Agent,
+    Batch,
+    Other,
+}
+
+impl ToolActivity {
+    fn from_title(title: &str) -> Self {
+        match title {
+            "Read" => Self::Read,
+            "List" => Self::List,
+            "rg" | "Search" | "Glob" => Self::Search,
+            "Web Search" => Self::WebSearch,
+            "Webfetch" => Self::Fetch,
+            "Browser" => Self::Browse,
+            "Shell" => Self::Shell,
+            "Edit" | "Patch" => Self::Edit,
+            "Write" => Self::Write,
+            "Batch" => Self::Batch,
+            title if title == "Agent" || title.ends_with(" Agent") => Self::Agent,
+            _ => Self::Other,
+        }
+    }
+
+    fn icon(self) -> gpui_component::IconName {
+        use gpui_component::IconName;
+        match self {
+            Self::Read => IconName::BookOpen,
+            Self::List => IconName::FolderClosed,
+            Self::Search => IconName::Search,
+            Self::WebSearch | Self::Fetch | Self::Browse => IconName::Globe,
+            Self::Shell => IconName::SquareTerminal,
+            Self::Edit | Self::Write => IconName::Replace,
+            Self::Agent => IconName::Bot,
+            Self::Batch => IconName::GalleryVerticalEnd,
+            Self::Other => IconName::Settings2,
+        }
+    }
+
+    fn verbs(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Read => ("Reading", "Read"),
+            Self::List => ("Listing", "Listed"),
+            Self::Search => ("Searching", "Searched"),
+            Self::WebSearch => ("Searching the web", "Searched the web"),
+            Self::Fetch => ("Fetching", "Fetched"),
+            Self::Browse => ("Browsing", "Browsed"),
+            Self::Shell => ("Running", "Ran"),
+            Self::Edit => ("Editing", "Edited"),
+            Self::Write => ("Writing", "Wrote"),
+            Self::Agent => ("Delegating", "Delegated"),
+            Self::Batch | Self::Other => ("Running", "Ran"),
+        }
+    }
+
+    fn summary(self, count: usize) -> String {
+        let unit = match self {
+            Self::Read | Self::Edit | Self::Write => "file",
+            Self::List => "directory",
+            Self::Search | Self::WebSearch | Self::Browse => "time",
+            Self::Fetch => "page",
+            Self::Shell => "command",
+            Self::Agent => "task",
+            Self::Batch | Self::Other => "tool call",
+        };
+        let (_, verb) = self.verbs();
+        match (unit, count) {
+            ("time", 1) => format!("{verb} once"),
+            ("time", 2) => format!("{verb} twice"),
+            (_, 1) => format!("{verb} 1 {unit}"),
+            ("directory", _) => format!("{verb} {count} directories"),
+            _ => format!("{verb} {count} {unit}s"),
+        }
+    }
+}
+
+fn tool_activity_label(title: &str, target: &str, query: Option<&str>, running: bool) -> String {
+    let activity = ToolActivity::from_title(title);
+    let (present, past) = activity.verbs();
+    let mut label = if running { present } else { past }.to_owned();
+    if activity == ToolActivity::Other {
+        label.push(' ');
+        label.push_str(title);
+    }
+    if let Some(query) = query {
+        label.push(' ');
+        label.push_str(query);
+        if !target.is_empty() {
+            label.push_str(" in");
+        }
+    }
+    if !target.is_empty() {
+        label.push(' ');
+        label.push_str(target);
+    }
+    label
+}
+
+fn tool_activity_sentence(tool: &ChatTool, show_query: bool) -> String {
+    let view = &tool.display.view;
+    let command;
+    let target = if let Some(shell) = &tool.display.shell_command {
+        command = clip_tool_text(shell, 300).0;
+        first_line(&command)
+    } else {
+        &view.subtitle
+    };
+    tool_activity_label(
+        &view.title,
+        target,
+        view.query.as_deref().filter(|_| show_query),
+        tool.state == ToolState::Running,
+    )
+}
+
+fn tool_activity_file(
+    pane_id: usize,
+    id: SharedString,
+    title: &str,
+    target: &str,
+    running: bool,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> Option<Div> {
+    let activity = ToolActivity::from_title(title);
+    if !matches!(
+        activity,
+        ToolActivity::Read | ToolActivity::Edit | ToolActivity::Write
+    ) || target.is_empty()
+        || target.ends_with('…')
+    {
+        return None;
+    }
+    let path = PathBuf::from(target);
+    let key_path = path.clone();
+    let (present, past) = activity.verbs();
+    Some(
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .child(if running { present } else { past }),
+            )
+            .child(
+                div()
+                    .id(id.clone())
+                    .debug_selector(move || id.to_string())
+                    .tab_index(0)
+                    .role(gpui::Role::Link)
+                    .aria_label(format!("Open {target}"))
+                    .min_w_0()
+                    .truncate()
+                    .underline()
+                    .hover(move |style| style.text_color(tokens.chat().foreground))
+                    .focus_visible(move |style| style.text_color(tokens.chat().foreground))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(host.listener(move |this, _, window, cx| {
+                        open_tool_activity_file(this, pane_id, &path, window, cx);
+                    }))
+                    .on_key_down(
+                        host.listener(move |this, event: &KeyDownEvent, window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                open_tool_activity_file(this, pane_id, &key_path, window, cx);
+                            }
+                        }),
+                    )
+                    .child(target.to_owned()),
+            ),
+    )
+}
+
+fn open_tool_activity_file(
+    app: &mut AppState,
+    pane_id: usize,
+    path: &Path,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    if let Some(pane) = app.pane_ref(pane_id) {
+        let path = app.agent_working_directory_ref(pane).join(path);
+        if let Ok(url) = url::Url::from_file_path(&path) {
+            app.open_local_link(pane_id, url.as_str(), window, cx);
+        }
+    }
+}
+
+fn tool_edit_stat(counts: (usize, usize), tokens: ThemeTokens) -> Div {
+    div()
+        .debug_selector(|| "tool-edit-stat".into())
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .flex_shrink_0()
+        .child(
+            div()
+                .text_color(tokens.block_success)
+                .child(format!("+{}", counts.0)),
+        )
+        .child(
+            div()
+                .text_color(tokens.block_failure)
+                .child(format!("-{}", counts.1)),
+        )
+}
+
+fn summarize_tool_activity<'a>(
+    titles: impl IntoIterator<Item = &'a str>,
+) -> (gpui_component::IconName, String) {
+    use gpui_component::IconName;
+    let mut kinds = Vec::<(ToolActivity, usize)>::new();
+    for title in titles {
+        let kind = ToolActivity::from_title(title);
+        if let Some((_, count)) = kinds.iter_mut().find(|(existing, _)| *existing == kind) {
+            *count += 1;
+        } else {
+            kinds.push((kind, 1));
+        }
+    }
+    let mut label = String::new();
+    for (kind, count) in kinds.iter().copied() {
+        let part = kind.summary(count);
+        if label.is_empty() {
+            label = part;
+        } else {
+            label.push_str(", ");
+            label.push_str(&part.to_ascii_lowercase());
+        }
+    }
+    let icon = match kinds.as_slice() {
+        [(kind, _)] => kind.icon(),
+        [] => IconName::Asterisk,
+        _ => IconName::Settings2,
+    };
+    if label.is_empty() {
+        label.push_str("Reasoning");
+    }
+    (icon, label)
+}
+
+fn tool_activity_row(tokens: ThemeTokens) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .h(px(24.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(13.0))
+        .text_color(tokens.text_secondary)
+        .cursor_pointer()
+}
+
+fn tool_activity_icon(icon: gpui_component::IconName) -> Div {
+    use gpui_component::{Icon, IconName};
+    let icon = match icon {
+        IconName::BookOpen => Icon::default().path("ui_icons/file-text.svg"),
+        IconName::Replace => Icon::default().path("icons/pencil.svg"),
+        _ => Icon::new(icon),
+    };
+    div().size(px(16.0)).flex_shrink_0().flex().items_center().justify_center()
+        .child(icon.size(px(14.0)))
+}
+
+fn tool_activity_chevron(open: bool, tokens: ThemeTokens) -> impl IntoElement {
+    svg()
+        .path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" })
+        .size(px(12.0))
+        .flex_shrink_0()
+        .text_color(tokens.chat().muted.opacity(0.7))
+}
+
+fn tool_failure_label(title: &str, output: &str) -> String {
+    if title == "Shell" {
+        let mut start = output.len().saturating_sub(128);
+        while !output.is_char_boundary(start) {
+            start += 1;
+        }
+        let last = output[start..].lines().last().unwrap_or_default().trim();
+        if let Some(code) = last
+            .strip_prefix("Command exited with code ")
+            .or_else(|| last.strip_prefix("PowerShell exited with code "))
+            .and_then(|code| code.parse::<i32>().ok())
+        {
+            return format!("Failed · exit {code}");
+        }
+    }
+    "Failed".into()
+}
+
 fn chat_tool_header(
     pane_id: usize,
     index: usize,
     tool: &ChatTool,
     tokens: ThemeTokens,
-    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    host: &UiHost,
 ) -> impl IntoElement {
-    use gpui_component::IconName;
-
     let view = &tool.display.view;
     let running = tool.state == ToolState::Running;
     let failed = tool.state == ToolState::Failed;
     let match_count = (tool.state == ToolState::Completed)
         .then(|| grep_text_match_count(&tool.name, &tool.output))
         .flatten();
-    let icon = match view.title.as_str() {
-        "Batch" => IconName::GalleryVerticalEnd,
-        "Shell" => IconName::SquareTerminal,
-        "Read" => IconName::BookOpen,
-        "List" => IconName::FolderClosed,
-        "Web Search" | "Webfetch" | "Browser" => IconName::Globe,
-        "rg" | "Search" | "Glob" => IconName::Search,
-        "Edit" | "Patch" => IconName::Replace,
-        _ if is_agent_tool(&tool.name) => IconName::Bot,
-        _ => IconName::File,
-    };
-
-    let color = if failed {
-        tokens.block_failure
+    let activity = ToolActivity::from_title(&view.title);
+    let label = if activity == ToolActivity::Batch {
+        let counts = chat_batch::counts(tool);
+        if counts.is_empty() { "Batch".into() } else { counts.to_string() }
     } else {
-        tokens.text_primary
+        tool_activity_sentence(tool, match_count.is_none())
     };
-    let icon_color = if failed { color } else { tokens.text_muted };
-
-    let row = div()
+    let tip = label.clone();
+    let row = tool_activity_row(tokens)
         .id(SharedString::from(format!("tool-row-{pane_id}-{index}")))
         .debug_selector(move || format!("tool-row-{index}"))
-        .w_full()
-        .min_w_0()
-        .h(px(28.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .text_size(px(13.0))
-        .text_color(color)
-        .cursor(CursorStyle::PointingHand)
-        .hover(move |style| style.text_color(if failed { color } else { tokens.text_primary }))
-        .on_mouse_down(MouseButton::Left, on_toggle)
-        .child(
-            div().flex_shrink_0().child(
-                gpui_component::Icon::new(if failed {
-                    IconName::TriangleAlert
-                } else {
-                    icon
-                })
-                .size(px(14.0))
-                .text_color(icon_color),
-            ),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(if failed {
-                    format!("{} failed", view.title)
-                } else {
-                    view.title.clone()
-                }),
-        )
-        .when(chat_batch::is_batch(&tool.name), |row| {
-            row.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(tokens.text_muted)
-                    .child(chat_batch::counts(tool)),
-            )
+        .tab_index(0)
+        .hover(move |style| style.text_color(tokens.chat().foreground))
+        .focus_visible(move |style| style.text_color(tokens.chat().foreground))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_chat_tool_expanded(pane_id, index, cx);
+        }))
+        .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+                this.toggle_chat_tool_expanded(pane_id, index, cx);
+            }
+        }))
+        .child(tool_activity_icon(activity.icon()))
+        .child(tool_activity_file(pane_id, format!("tool-file-{pane_id}-{index}").into(), &view.title, &view.subtitle, running, tokens, host)
+            .unwrap_or_else(|| div().min_w_0().truncate().child(label)))
+        .when_some(tool.display.change_counts.filter(|_| tool.state == ToolState::Completed), |row, counts| {
+            row.child(tool_edit_stat(counts, tokens))
+        })
+        .when(failed, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
+            .child(format!("· {}", tool_failure_label(&view.title, &tool.output)))))
+        .when(tool.state == ToolState::Unknown, |row| {
+            row.child(div().flex_shrink_0().child("· No result"))
         })
         .when_some(
-            tool.batch_result
-                .as_ref()
-                .filter(|result| result.failed_count() > 0),
-            |row, result| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(tokens.block_failure)
-                        .child(format!("{} failed", result.failed_count())),
-                )
-            },
+            tool.batch_result.as_ref().filter(|result| result.failed_count() > usize::from(failed)),
+            |row, result| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
+                .child(format!("· {} failed", result.failed_count()))),
         )
         .when_some(
             tool.batch_result.as_ref().filter(|result| result.skipped_count() > 0),
-            |row, result| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(tokens.text_muted)
-                        .child(format!("{} not run", result.skipped_count())),
-                )
-            },
+            |row, result| row.child(div().flex_shrink_0().child(format!("· {} not run", result.skipped_count()))),
         )
-        .when(!view.subtitle.is_empty(), |row| {
-            row.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(tokens.text_secondary)
-                    .child(view.subtitle.clone()),
-            )
+        .when_some(match_count, |row, count| {
+            row.child(div().flex_shrink_0().child(format!("· {}", grep_count_label(count))))
         })
-        .when_some(
-            view.query.clone().filter(|_| match_count.is_none()),
-            |row, query| {
-                row.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(tokens.text_muted)
-                        .child(query),
-                )
-            },
-        )
-        .when_some(
-            if running {
-                Some("Running…".to_owned())
-            } else {
-                match_count.map(grep_count_label)
-            },
-            |row, result| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(tokens.text_muted)
-                        .child(result),
-                )
-            },
-        )
+        .when_some(running.then(|| chat_batch::running_count(tool)).flatten(), |row, count| {
+            row.child(div().flex_shrink_0().child(format!("· {count} running")))
+        })
         .when(!tool.web_sources.is_empty(), |row| {
             let mut avatars = div().flex().items_center().flex_shrink_0();
             for (index, source) in tool.web_sources.iter().take(3).enumerate() {
@@ -1189,17 +1422,7 @@ fn chat_tool_header(
                         )),
                 )
         })
-        .child(
-            svg()
-                .path(if tool.expanded {
-                    "icons/chevron-down.svg"
-                } else {
-                    "icons/chevron-right.svg"
-                })
-                .size(px(12.0))
-                .flex_shrink_0()
-                .text_color(tokens.text_muted),
-        );
+        .child(tool_activity_chevron(tool.expanded, tokens));
 
     row.into_any_element()
 }

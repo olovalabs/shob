@@ -122,6 +122,10 @@ fn streaming_split_keeps_fenced_blocks_whole() {
     assert_eq!(settled.trim_end(), "first");
     assert_eq!(tail, "second");
 
+    let (settled, tail) = split_streaming_markdown("```rust\nf();\n```\n**Next**");
+    assert_eq!(settled, "```rust\nf();\n```\n");
+    assert_eq!(tail, "**Next**");
+
     // A list still being written stays whole so numbering/nesting keep context.
     let (settled, tail) = split_streaming_markdown("Intro\n\n- one\n- two\n- three");
     assert_eq!(settled.trim_end(), "Intro");
@@ -130,6 +134,12 @@ fn streaming_split_keeps_fenced_blocks_whole() {
     let (settled, tail) = split_streaming_markdown("Intro\n\n```\n    ```\n\ninside");
     assert_eq!(settled.trim_end(), "Intro");
     assert!(tail.contains("inside"));
+    for code_line in ["\t```", "```\u{00a0}"] {
+        let text = format!("Intro\n\n```\n{code_line}\n\ninside");
+        let (settled, tail) = split_streaming_markdown(&text);
+        assert_eq!(settled.trim_end(), "Intro");
+        assert!(tail.contains("inside"));
+    }
 
     for list in [
         "7. first\n8. second\n   - nested\n\n     continuation\n9. third",
@@ -144,6 +154,51 @@ fn streaming_split_keeps_fenced_blocks_whole() {
             "list numbering/nesting must share one parser input"
         );
     }
+}
+
+#[test]
+fn streaming_reveal_paces_utf8_markdown_and_flushes_on_tool_start() {
+    use agent_bridge::AgentEvent;
+
+    let mut messages = Vec::new();
+    let intro = "Intro\n\n";
+    let delta = format!("**{}**\n\n```rust\nlet value = \"世界🦀\";\n```\n", "世界🦀".repeat(12));
+    push_chat_event(&mut messages, AgentEvent::Text(intro.into()));
+    assert!(append_chat_stream_delta(&mut messages, ChatRole::Assistant, &delta, true));
+
+    let expected = format!("{intro}{delta}");
+    let start = std::time::Instant::now();
+    let mut now = start;
+    let mut last_shown = intro.len();
+    loop {
+        let (changed, next) = advance_chat_reveal(&mut messages[0], true, now);
+        let message = &messages[0];
+        let view = message.stream.as_ref().unwrap();
+        assert!(changed && view.shown > last_shown);
+        assert_eq!(message.text, expected);
+        assert!(expected[..view.shown].ends_with(view.tail.as_ref()));
+        assert_eq!(view.shown, view.settled.len() + view.tail.len());
+        let Some(next) = next else { break };
+        assert!(next > now && next <= start + STREAM_REVEAL_WINDOW);
+        last_shown = view.shown;
+        assert_eq!(advance_chat_reveal(&mut messages[0], true, now), (false, Some(next)));
+        now = next;
+    }
+    assert!(last_shown > intro.len());
+    assert_eq!(messages[0].stream.as_ref().unwrap().shown, expected.len());
+
+    assert!(append_chat_stream_delta(&mut messages, ChatRole::Assistant, "Full text", true));
+    assert_eq!(advance_chat_reveal(&mut messages[0], false, now), (true, None));
+    assert!(messages[0].stream.as_ref().unwrap().tail.ends_with("Full text"));
+    assert!(append_chat_stream_delta(&mut messages, ChatRole::Assistant, " before the tool", true));
+    push_chat_event(&mut messages, AgentEvent::ToolStart {
+        id: Some("first".into()),
+        name: "read".into(),
+        input: "{}".into(),
+    });
+    assert!(messages[0].stream.is_none());
+    assert!(messages[0].text.ends_with("Full text before the tool"));
+    assert_eq!(messages[0].markdown().len(), messages[0].text.len());
 }
 
 #[test]
@@ -738,6 +793,8 @@ fn tool_inputs_keep_full_text_and_bound_the_initial_preview() {
 
     let shell = ToolDisplay::new("bash", r#"{"command":"false"}"#);
     assert_eq!(shell.shell_command.as_deref(), Some("false"));
+    assert_eq!(tool_failure_label("Shell", "output\n\nCommand exited with code 1"), "Failed · exit 1");
+    assert_eq!(tool_failure_label("Read", "Command exited with code 1"), "Failed");
     let long_command = "printf λ\n".repeat(2_000);
     let shell = ToolDisplay::new(
         "bash",
@@ -778,6 +835,7 @@ fn tool_inputs_keep_full_text_and_bound_the_initial_preview() {
         r#"{"path":"a.rs","edits":[{"oldText":"old\nline","newText":"new\nline"},{"oldText":"gone","newText":""}]}"#,
     );
     let diff = edit.content_body.as_deref().expect("embedded edit diff");
+    assert_eq!(edit.change_counts, Some((2, 3)));
     assert!(diff.contains("-old\n-line\n+new\n+line"));
     assert!(diff.contains("-gone"));
     assert!(!edit.show_raw_input);

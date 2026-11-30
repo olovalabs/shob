@@ -193,9 +193,15 @@ struct StreamView {
     settled: MarkdownBlocks,
     tail: SharedString,
     plain_tail: bool,
+    shown: usize,
+    next_reveal: Option<std::time::Instant>,
+    reveal_by: Option<std::time::Instant>,
 }
 
 const STREAM_LIVE_BYTES: usize = 8 * 1024;
+const STREAM_REVEAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(40);
+const STREAM_REVEAL_WINDOW: std::time::Duration = std::time::Duration::from_millis(120);
+const STREAM_REVEAL_MIN_BYTES: usize = 24;
 
 #[derive(Clone)]
 struct ChatTool {
@@ -282,9 +288,9 @@ fn fence_open(line: &str) -> Option<(u8, usize)> {
 }
 
 fn fence_close(line: &str, marker: u8, len: usize) -> bool {
-    let line = line.trim_end_matches(['\r', '\n']).trim_end();
+    let line = line.trim_end_matches([' ', '\t', '\r', '\n']);
     let count = line.bytes().take_while(|b| *b == marker).count();
-    count >= len && line[count..].trim().is_empty()
+    count >= len && count == line.len()
 }
 
 fn list_marker_len(line: &str) -> Option<usize> {
@@ -322,12 +328,14 @@ fn split_streaming_markdown(text: &str) -> (&str, &str) {
         let start = offset;
         offset += line.len();
 
-        let trimmed = line.trim_start_matches([' ', '\t']);
+        let trimmed = line.trim_start_matches(' ');
         let indent = line.len() - trimmed.len();
 
         if let Some((marker, len)) = fence {
-            if indent <= 3 && fence_close(trimmed, marker, len) {
+            if line.ends_with('\n') && indent <= 3 && fence_close(trimmed, marker, len) {
                 fence = None;
+                boundary = Some(offset);
+                last_blank = None;
             }
             continue;
         }
@@ -340,7 +348,7 @@ fn split_streaming_markdown(text: &str) -> (&str, &str) {
             continue;
         }
 
-        if line.trim().is_empty() {
+        if line.ends_with('\n') && line.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
             last_blank = Some(start);
             boundary = Some(start);
             continue;
@@ -637,6 +645,7 @@ struct ToolDisplay {
     input_preview: SharedString,
     input_truncated: bool,
     content_body: Option<SharedString>,
+    change_counts: Option<(usize, usize)>,
     content_preview: Option<SharedString>,
     content_truncated: bool,
 }
@@ -646,6 +655,7 @@ impl ToolDisplay {
         let parsed = serde_json::from_str::<serde_json::Value>(input.trim()).ok();
         let (input, input_preview, input_truncated) = tool_output_fields(input.to_owned());
         let content_body = tool_content_body(name, parsed.as_ref()).map(SharedString::from);
+        let change_counts = content_body.as_deref().and_then(|body| tool_edit_counts(name, body));
         let (content_preview, content_truncated) = match content_body.as_ref() {
             Some(body) => {
                 let (end, truncated) = output_preview_len(body);
@@ -694,6 +704,7 @@ impl ToolDisplay {
             input_preview,
             input_truncated,
             content_body,
+            change_counts,
             content_preview,
             content_truncated,
         }

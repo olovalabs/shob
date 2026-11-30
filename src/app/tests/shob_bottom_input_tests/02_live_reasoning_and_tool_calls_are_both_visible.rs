@@ -106,6 +106,115 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
 }
 
 #[test]
+fn long_tool_activity_follows_the_tail_and_scrolls_independently() {
+    use agent_bridge::AgentEvent;
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.set_chat_mode(pane_id, true, window, cx);
+        let directory = state.agent_working_directory(state.pane_ref(pane_id).unwrap());
+        state.project_change_counts.insert(
+            directory,
+            Some(project_diff::ChangeSummary {
+                files: 1,
+                additions: 167,
+                deletions: 3,
+            }),
+        );
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.running = true;
+        push_chat_event(
+            &mut chat.messages,
+            AgentEvent::Text("I’ll inspect the project first.".into()),
+        );
+        for index in 0..40 {
+            let id = format!("read-{index}");
+            let (name, input) = if index == 39 {
+                (
+                    "edit",
+                    r#"{"path":"src/main.rs","old_text":"old","new_text":"new\nline"}"#.into(),
+                )
+            } else {
+                ("read", format!(r#"{{"path":"src/module_{index}.rs"}}"#))
+            };
+            push_chat_event(
+                &mut chat.messages,
+                AgentEvent::ToolStart {
+                    id: Some(id.clone()),
+                    name: name.into(),
+                    input,
+                },
+            );
+            push_chat_event(
+                &mut chat.messages,
+                AgentEvent::ToolEnd {
+                    id: Some(id),
+                    name: name.into(),
+                    output: "contents".into(),
+                    failed: false,
+                },
+            );
+        }
+        chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    cx.draw_frame().unwrap();
+    let bounds = cx
+        .debug_bounds("chat-activity-scroll")
+        .expect("bounded tool activity");
+    assert_eq!(bounds.size.height, ACTIVITY_VIEWPORT_HEIGHT);
+    assert!(cx.debug_bounds("tool-row-40").is_some());
+    assert!(cx.debug_bounds("tool-edit-stat").is_some());
+    assert!(cx.debug_bounds("tool-row-1").is_none());
+    assert!(cx.debug_bounds("agent-change-summary").is_some());
+    capture_chat_test(&mut cx, "live-tool-activity.png");
+    let outer_offset = state.read_with(&cx, |state, _| {
+        state
+            .pane_ref(pane_id)
+            .unwrap()
+            .chat
+            .list_state
+            .logical_scroll_top()
+    });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: bounds.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(900.0))),
+        ..Default::default()
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-row-1").is_some());
+    assert!(cx.debug_bounds("tool-row-40").is_none());
+    state.read_with(&cx, |state, _| {
+        let list = &state.pane_ref(pane_id).unwrap().chat.list_state;
+        assert!(list.is_following_tail());
+        assert_eq!(list.logical_scroll_top(), outer_offset);
+    });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: bounds.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-900.0))),
+        ..Default::default()
+    });
+    cx.draw_frame().unwrap();
+    let link = cx
+        .debug_bounds("tool-file-1-40")
+        .expect("editable file path link");
+    cx.simulate_click(link.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |state, _| {
+        state.active_session().unwrap().panes.iter().any(|pane| {
+            pane.preview_owner == Some(pane_id)
+                && pane
+                    .diff_preview
+                    .as_ref()
+                    .is_some_and(|diff| diff.file_only)
+        })
+    }));
+}
+
+#[test]
 fn plan_mode_card_opens_a_right_tab_and_skip_does_not_implement() {
     if agent_bridge::rpc_backend_requested() {
         return;
@@ -943,20 +1052,24 @@ fn model_favorites_filter_the_list_without_hiding_models() {
     assert!(cx.debug_bounds("agent-model-0").is_some());
 }
 
+fn capture_chat_test(cx: &mut gpui::VisualTestContext, name: &str) {
+    if let Ok(folder) = std::env::var("SHOB_CHAT_CAPTURE_DIR") {
+        for _ in 0..8 {
+            cx.run_until_parked();
+            cx.draw_commands();
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = PathBuf::from(folder).join(name);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.render_to_image().unwrap().save(path).unwrap();
+            window.simulate_next_frame(cx);
+        });
+    }
+}
+
 #[test]
 fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
-    fn capture(cx: &mut gpui::VisualTestContext, name: &str) {
-        if let Ok(folder) = std::env::var("SHOB_CHAT_CAPTURE_DIR") {
-            for _ in 0..8 { cx.run_until_parked(); cx.draw_commands(); }
-            std::fs::create_dir_all(&folder).unwrap();
-            let path = PathBuf::from(folder).join(name);
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                window.render_to_image().unwrap().save(path).unwrap();
-                window.simulate_next_frame(cx);
-            });
-        }
-    }
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
@@ -982,14 +1095,15 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("chat-message-1").is_none());
     assert!(cx.debug_bounds("chat-message-3").is_some());
-    capture(&mut cx, "worked-collapsed.png");
+    capture_chat_test(&mut cx, "worked-collapsed.png");
     let header = cx.debug_bounds("worked-turn-1").expect("completed turn header");
+    assert_eq!(cx.debug_bounds("worked-turn-label").unwrap().left(), header.left());
     cx.simulate_click(header.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("chat-message-1").is_some());
     assert!(cx.debug_bounds("chat-message-2").is_some());
     assert!(cx.debug_bounds("chat-message-3").is_some());
-    capture(&mut cx, "worked-expanded.png");
+    capture_chat_test(&mut cx, "worked-expanded.png");
     let header = cx.debug_bounds("worked-turn-1").unwrap();
     cx.simulate_click(header.center(), Modifiers::default());
     cx.draw_frame().unwrap();

@@ -256,7 +256,9 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
 - Provider transports retain their existing immediate-first-delta behavior,
   bounded event delivery and structural flushes. Embedded host wakes coalesce
   per session before acquiring callback locks; polling acknowledges before a
-  bounded drain and resignals any backlog. No UI delivery timer is added.
+  bounded drain and resignals any backlog. A single on-demand display timer
+  paces the visible Markdown prefix when text arrives in bursts. Transcript
+  writes and turn boundaries consume the full event immediately.
 - The workspace root and per-pane chat view use definite-size cached GPUI
   boundaries. Text/reasoning deltas notify only the chat entity; lifecycle,
   approval and metadata changes still notify root. Separate `Render`
@@ -268,6 +270,8 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
   usable as estimates across unmounts and width changes. Prepaint clips to
   the height reserved by the outer list and feeds corrections back into the
   next layout, preserving the reader's logical anchor.
+  Long tool groups use a fixed-height nested list with its own scroll anchor
+  so inspecting activity neither expands the transcript nor moves its anchor.
 - `components/src/text/text_view.rs` parses Markdown/HTML and highlights code
   on the background executor, including the first parse. Initial Markdown has
   an immediate selectable native-text view. One desired document, one active

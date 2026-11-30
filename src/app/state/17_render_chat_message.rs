@@ -300,15 +300,11 @@ impl AppState {
                 .into_any_element(),
             ChatRole::Tool => {
                 if let Some(tool) = &message.tool {
-                    let on_toggle = host.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_chat_tool_expanded(pane_id, index, cx);
-                    });
                     let on_show_more = host.listener(move |this, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.toggle_chat_tool_show_full(pane_id, index, cx);
                     });
-                    chat_tool_card(pane_id, index, tool, tokens, host, on_toggle, on_show_more)
+                    chat_tool_card(pane_id, index, tool, tokens, host, on_show_more)
                         .into_any_element()
                 } else {
                     div()
@@ -821,7 +817,7 @@ impl AppState {
                 renders: 0,
             })
         });
-        view.clone()
+        let chat = view.clone()
             .cached(
                 if self.pane_uses_agent_layout(pane.id)
                     && pane.chat.visible_messages().is_empty()
@@ -834,6 +830,64 @@ impl AppState {
                 } else {
                     StyleRefinement::default().size_full()
                 },
+            )
+            .into_any_element();
+        let Some(summary) = self
+            .project_change_counts
+            .get(self.agent_working_directory_ref(pane))
+            .and_then(Option::as_ref)
+            .filter(|summary| summary.files > 0 && pane.chat.worker_view.is_none() && !pane.chat.visible_messages().is_empty())
+        else {
+            return chat;
+        };
+        let tokens = self.tokens(cx);
+        let pane_id = pane.id;
+        let files = summary.files;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(div().flex_1().min_h_0().w_full().child(chat))
+            .child(
+                div().pb(px(6.0)).child(
+                    div()
+                        .id(("agent-change-summary", pane_id))
+                        .debug_selector(|| "agent-change-summary".into())
+                        .tab_index(0)
+                        .role(gpui::Role::Button)
+                        .aria_label("Review working tree changes")
+                        .rounded_full()
+                        .border_1()
+                        .border_color(tokens.chat().border)
+                        .bg(tokens.card_bg)
+                        .hover(move |style| style.bg(tokens.card_hover))
+                        .focus_visible(move |style| style.border_color(tokens.ring))
+                        .px(px(11.0))
+                        .h(px(27.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(tokens.text_secondary)
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new("Review working tree changes")
+                                .build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_project_diff(pane_id, window, cx);
+                        }))
+                        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                this.open_project_diff(pane_id, window, cx);
+                            }
+                        }))
+                        .child(format!("{files} {} changed", if files == 1 { "file" } else { "files" }))
+                        .child(div().text_color(tokens.block_success).child(format!("+{}", summary.additions)))
+                        .child(div().text_color(tokens.block_failure).child(format!("-{}", summary.deletions))),
+                ),
             )
             .into_any_element()
     }
