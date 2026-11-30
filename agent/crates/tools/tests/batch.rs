@@ -1,12 +1,12 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use agent::agent_tool::AgentTool;
 use agent::error::AgentError;
 use agent::types::{AgentToolResult, TextContentOrImage, ToolExecutionMode, ToolResultPartial};
 use ai::types::{Schema, Tool};
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -161,18 +161,14 @@ async fn mixed_batch_keeps_valid_reads_and_never_executes_shell() {
     assert!(items[1]["error"].as_str().unwrap().contains("standalone"));
     assert_eq!(items[2]["is_error"], true);
     assert_eq!(items[3]["result"]["content"][0]["text"], "file-5");
-    assert!(
-        items[4]["error"]
-            .as_str()
-            .unwrap()
-            .contains("Enabled batch tools: read")
-    );
-    assert!(
-        items[5]["error"]
-            .as_str()
-            .unwrap()
-            .contains("expected a call object")
-    );
+    assert!(items[4]["error"]
+        .as_str()
+        .unwrap()
+        .contains("Enabled batch tools: read"));
+    assert!(items[5]["error"]
+        .as_str()
+        .unwrap()
+        .contains("expected a call object"));
 }
 
 #[tokio::test]
@@ -182,11 +178,9 @@ async fn rejects_invalid_batch_envelopes_before_starting_any_child() {
     for calls in [
         json!(null),
         json!([]),
-        json!(
-            (0..=tools::tools::batch::MAX_CALLS)
-                .map(|index| json!({"tool":"read","index":index}))
-                .collect::<Vec<_>>()
-        ),
+        json!((0..=tools::tools::batch::MAX_CALLS)
+            .map(|index| json!({"tool":"read","index":index}))
+            .collect::<Vec<_>>()),
     ] {
         let result = batch
             .execute(
@@ -290,12 +284,10 @@ async fn flat_calls_pass_provider_validation_and_read_the_requested_files() {
         assert_eq!(items.len(), expected.len());
         for (item, expected) in items.iter().zip(expected) {
             assert_eq!(item["is_error"], false, "{item}");
-            assert!(
-                item["result"]["content"][0]["text"]
-                    .as_str()
-                    .unwrap()
-                    .contains(expected)
-            );
+            assert!(item["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(expected));
         }
     }
     for invalid in [

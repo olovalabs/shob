@@ -8,7 +8,7 @@ use ai::types::Tool;
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_CALLS: usize = 8;
