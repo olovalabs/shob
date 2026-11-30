@@ -59,6 +59,8 @@ fn chat_tool_card(
             tokens,
             on_show_more,
         ));
+    } else if let Some(preview) = shell_output_preview(tool, tokens) {
+        card = card.child(preview.pl(px(22.0)).text_size(px(12.0)));
     }
     card
 }
@@ -981,7 +983,15 @@ impl WorkerRowSnapshot {
 /// One virtualized transcript unit. Settled history stays measured and is not
 /// rebuilt when the active reply grows.
 enum ChatRow {
-    Worked { start: usize, elapsed_ms: Option<u64>, open: bool, has_details: bool, calls: usize, failed: usize },
+    Worked {
+        start: usize,
+        elapsed_ms: Option<u64>,
+        open: bool,
+        has_details: bool,
+        calls: usize,
+        failed: usize,
+        last_shell: Option<Arc<ChatMessage>>,
+    },
     Subagents {
         start: usize,
         rows: Vec<WorkerRowSnapshot>,

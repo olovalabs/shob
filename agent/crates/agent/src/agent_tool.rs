@@ -30,6 +30,12 @@ pub trait AgentTool: Send + Sync {
     /// The provider-facing tool definition (name, description, parameters schema).
     fn schema(&self) -> &Tool;
 
+    /// Runtime envelope validation. Composite tools may validate children independently
+    /// while advertising a stricter schema to the provider.
+    fn validation_schema(&self) -> &Tool {
+        self.schema()
+    }
+
     /// Human-readable label for UI display.
     fn label(&self) -> &str;
 

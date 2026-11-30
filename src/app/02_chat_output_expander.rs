@@ -348,6 +348,33 @@ fn tool_paint_marker(id: Option<&str>, output: bool) -> Option<impl IntoElement>
     )
 }
 
+fn shell_output_preview(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
+    tool.display.shell_command.as_ref()?;
+    // Bound both the scan and the text handed to GPUI, even for a single huge line.
+    let preview: String = tool
+        .output
+        .chars()
+        .take(256)
+        .skip_while(|ch| ch.is_whitespace())
+        .take_while(|ch| !matches!(*ch, '\r' | '\n'))
+        .filter(|ch| !ch.is_control())
+        .take(120)
+        .collect();
+    if preview.is_empty() {
+        return None;
+    }
+    let mut line = div()
+        .debug_selector(|| "shell-output-preview".into())
+        .min_w_0()
+        .truncate()
+        .text_color(tokens.text_muted)
+        .child(preview);
+    if let Some(marker) = tool_paint_marker(tool.id.as_deref(), true) {
+        line = line.relative().child(marker);
+    }
+    Some(line)
+}
+
 fn chat_tool_content(
     pane_id: usize,
     index: usize,
@@ -1049,6 +1076,17 @@ fn chat_tool_header(
                         .flex_shrink_0()
                         .text_color(tokens.block_failure)
                         .child(format!("{} failed", result.failed_count())),
+                )
+            },
+        )
+        .when_some(
+            tool.batch_result.as_ref().filter(|result| result.skipped_count() > 0),
+            |row, result| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(tokens.text_muted)
+                        .child(format!("{} not run", result.skipped_count())),
                 )
             },
         )

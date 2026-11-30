@@ -117,6 +117,8 @@ struct ResultItem {
     index: usize,
     tool: String,
     is_error: bool,
+    #[serde(default)]
+    skipped: bool,
     error: Option<String>,
     result: Option<ResultContent>,
 }
@@ -126,11 +128,13 @@ pub struct BatchResult {
     complete: bool,
     summary: SharedString,
     failed: usize,
+    skipped: usize,
 }
 
 struct BatchItem {
     title: SharedString,
     failed: bool,
+    skipped: bool,
     output: SharedString,
     preview: SharedString,
     omitted_bytes: usize,
@@ -142,6 +146,7 @@ impl BatchResult {
         Self {
             summary: counted_titles(items.iter().flatten().map(|item| item.title.as_str())),
             failed: items.iter().flatten().filter(|item| item.failed).count(),
+            skipped: items.iter().flatten().filter(|item| item.skipped).count(),
             items,
             complete,
         }
@@ -149,6 +154,10 @@ impl BatchResult {
 
     pub fn failed_count(&self) -> usize {
         self.failed
+    }
+
+    pub fn skipped_count(&self) -> usize {
+        self.skipped
     }
 
     pub fn parse(output: &str) -> Option<Self> {
@@ -180,14 +189,27 @@ impl BatchResult {
                 _ => None,
             };
             let text_fallback = !item.is_error && details.is_none_or(Value::is_null);
-            let output = item.error.unwrap_or_else(|| {
-                item.result
-                    .into_iter()
-                    .flat_map(|result| result.content)
-                    .filter_map(|block| block.text)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            });
+            let legacy_skip = item
+                .error
+                .as_deref()
+                .and_then(|error| error.strip_prefix("validation error: Not run: "));
+            let skipped =
+                item.skipped || (item.is_error && item.result.is_none() && legacy_skip.is_some());
+            let output = if skipped {
+                legacy_skip
+                    .map(str::to_owned)
+                    .or(item.error)
+                    .unwrap_or_default()
+            } else {
+                item.error.unwrap_or_else(|| {
+                    item.result
+                        .into_iter()
+                        .flat_map(|result| result.content)
+                        .filter_map(|block| block.text)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+            };
             let match_count = match_count.or_else(|| {
                 text_fallback
                     .then(|| grep_text_match_count(&item.tool, &output))
@@ -210,7 +232,8 @@ impl BatchResult {
             };
             *slot = Some(BatchItem {
                 title: crate::tool_title(&item.tool).into(),
-                failed: item.is_error,
+                failed: item.is_error && !skipped,
+                skipped,
                 output,
                 preview,
                 omitted_bytes,
@@ -348,6 +371,7 @@ pub fn details(
         let expanded = tool.expanded_calls[index];
         let failed = item.is_some_and(|item| item.failed);
         let status = match item {
+            Some(item) if item.skipped => Some("Not run"),
             Some(item) if item.failed => Some("Failed"),
             Some(_) => None,
             None if tool.state == ToolState::Running => Some("Running…"),
@@ -652,10 +676,20 @@ mod tests {
     fn batch_results_decode_text_and_keep_failures_at_their_call_index() {
         let first = r#"{"index":0,"tool":"find","is_error":false,"result":{"content":[{"type":"text","text":"a.rs\nb.rs"}],"details":{"performance":{}}}}"#;
         let second = r#"{"index":4,"tool":"read","is_error":true,"error":"File not found"}"#;
-        let parsed = BatchResult::parse(&format!("[{first},{second}]")).unwrap();
+        let legacy_skip = r#"{"index":2,"tool":"bash","is_error":true,"error":"validation error: Not run: Use a standalone shell call."}"#;
+        let skip = r#"{"index":3,"tool":"bash","is_error":true,"skipped":true,"error":"Use a standalone shell call."}"#;
+        let parsed =
+            BatchResult::parse(&format!("[{first},{second},{legacy_skip},{skip}]")).unwrap();
         assert!(parsed.complete);
-        assert_eq!(parsed.summary.as_str(), "Glob 1 · Read 1");
+        assert_eq!(parsed.summary.as_str(), "Glob 1 · Shell 2 · Read 1");
         assert_eq!(parsed.failed_count(), 1);
+        assert_eq!(parsed.skipped_count(), 2);
+        for index in [2, 3] {
+            let item = parsed.items[index].as_ref().unwrap();
+            assert!(item.skipped);
+            assert!(!item.failed);
+            assert_eq!(item.output.as_str(), "Use a standalone shell call.");
+        }
         let input = serde_json::json!({"calls": [
             {"tool": "read"}, {"tool": "write"}, {"tool": "bash"},
             {"tool": "read_file"}, {"tool": "shell"}

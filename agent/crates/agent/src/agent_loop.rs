@@ -1638,13 +1638,13 @@ fn prepare_tool_arguments(tool: &dyn AgentTool, tool_call: &ToolCall) -> Prepare
     // ensuring repaired/bare-string arguments actually reach the executor.
     let mut prepared_call = tool_call.clone();
     if tool_call.arguments.is_string() {
-        prepared_call.arguments =
-            validate_tool_arguments(tool.schema(), tool_call).map_err(|error| error.to_string())?;
+        prepared_call.arguments = validate_tool_arguments(tool.validation_schema(), tool_call)
+            .map_err(|error| error.to_string())?;
     }
     prepared_call.arguments = tool
         .prepare_arguments(prepared_call.arguments)
         .map_err(|error| error.to_string())?;
-    let validated_args = validate_tool_arguments(tool.schema(), &prepared_call)
+    let validated_args = validate_tool_arguments(tool.validation_schema(), &prepared_call)
         .map_err(|error| error.to_string())?;
     Ok((prepared_call, validated_args))
 }

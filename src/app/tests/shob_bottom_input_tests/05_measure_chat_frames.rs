@@ -338,82 +338,105 @@ fn batch_tool_row_stays_visible_after_completion() {
 }
 
 #[test]
-#[ignore = "prints timings for headless tool cards and output"]
+fn shell_feedback_survives_reply() {
+    replay_shell_feedback(1, 0);
+}
+
+#[test]
+#[ignore = "run with SHOB_STREAM_TIMINGS=1 for headless tool feedback timings"]
 fn tool_feedback_frame_benchmark() {
+    replay_shell_feedback(20, 2000);
+    crate::stream_timing::report_now();
+}
+
+fn replay_shell_feedback(samples: usize, history: usize) {
     use crate::stream_timing as timing;
-    use agent_bridge::AgentEvent;
+    use agent_bridge::{AgentBridge, AgentEvent};
 
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |s, window, cx| {
         s.set_chat_mode(pane_id, true, window, cx);
+        let pane = s.pane_mut(pane_id).unwrap();
+        pane.chat.bridge = Some(AgentBridge::spawn_model(Path::new("."), None).unwrap());
+        let messages = pane.chat.visible_messages_mut();
+        messages.extend((0..history).map(|index| {
+            let role = if index % 2 == 0 { ChatRole::User } else { ChatRole::Assistant };
+            Arc::new(ChatMessage::new(role, format!("History entry {index}")))
+        }));
+        cx.notify();
     });
     cx.draw_frame().unwrap();
-    for sample in 0..20 {
+
+    let noisy = "ready\n".to_owned() + &"shell output line\n".repeat(4096);
+    for sample in 0..samples {
         let id = format!("feedback-{sample}");
+        let row = (sample == 0).then_some(if history == 0 { "tool-row-1" } else { "tool-row-2001" });
+        let start = AgentEvent::ToolStart {
+            id: Some(id.clone()),
+            name: "bash".into(),
+            input: r#"{"command":"printf ready"}"#.into(),
+        };
         timing::tool_arrived(&id);
         cx.update_window_entity(&state, |s, _, cx| {
-            let messages = s.pane_mut(pane_id).unwrap().chat.visible_messages_mut();
-            messages.clear();
-            push_chat_event(
-                messages,
-                AgentEvent::ToolStart {
-                    id: Some(id.clone()),
-                    name: "bash".into(),
-                    input: r#"{"command":"printf ready"}"#.into(),
-                },
-            );
-            Arc::make_mut(messages.last_mut().unwrap())
-                .tool
-                .as_mut()
-                .unwrap()
-                .expanded = true;
-            cx.notify();
+            let pane = s.pane_mut(pane_id).unwrap();
+            pane.chat.running = true;
+            pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Run shell".into())));
+            pane.chat.bridge.as_mut().unwrap().queue_replay(vec![start]);
+            s.poll_agent_events(cx);
         });
         cx.draw_frame().unwrap();
-        assert!(cx.debug_bounds("tool-row-0").is_some());
+        if let Some(row) = row {
+            assert!(cx.debug_bounds(row).is_some(), "running shell row");
+            assert!(cx.debug_bounds("shell-output-preview").is_none());
+        }
+
+        let output = if sample % 2 == 0 { "ready" } else { &noisy };
+        timing::tool_output_arrived(&id);
         cx.update_window_entity(&state, |s, _, cx| {
-            timing::tool_output_arrived(&id);
-            push_chat_event(
-                s.pane_mut(pane_id).unwrap().chat.visible_messages_mut(),
+            s.pane_mut(pane_id).unwrap().chat.bridge.as_mut().unwrap().queue_replay(vec![
                 AgentEvent::ToolUpdate {
                     id: Some(id.clone()),
                     name: "bash".into(),
-                    output: "ready".into(),
+                    output: output.into(),
                 },
-            );
-            cx.notify();
+            ]);
+            s.poll_agent_events(cx);
         });
         cx.draw_frame().unwrap();
-        if sample == 0
-            && let Some(path) = std::env::var_os("SHOB_BENCH_SCREENSHOT")
-        {
-            cx.update(|window, _| {
-                window
-                    .render_to_image()
-                    .expect("capture tool card")
-                    .save(path)
-                    .expect("save tool card");
-            });
-        }
+        assert!(cx.debug_bounds("shell-output-preview").is_some());
+        assert!(!timing::tool_paint_due(&id, true), "visible preview was painted");
+
         timing::tool_finished(&id);
         cx.update_window_entity(&state, |s, _, cx| {
-            let messages = s.pane_mut(pane_id).unwrap().chat.visible_messages_mut();
-            push_chat_event(
-                messages,
+            s.pane_mut(pane_id).unwrap().chat.bridge.as_mut().unwrap().queue_replay(vec![
                 AgentEvent::ToolEnd {
-                    id: Some(id),
+                    id: Some(id.clone()),
                     name: "bash".into(),
-                    output: "ready".into(),
+                    output: output.into(),
                     failed: false,
                 },
-            );
-            cx.notify();
+                AgentEvent::Text("Finished.".into()),
+            ]);
+            s.poll_agent_events(cx);
         });
         cx.draw_frame().unwrap();
+        if let Some(row) = row {
+            assert!(cx.debug_bounds(row).is_some(), "shell row survives the reply");
+        }
+        cx.update_window_entity(&state, |s, _, cx| {
+            s.pane_mut(pane_id).unwrap().chat.bridge.as_mut().unwrap()
+                .queue_replay(vec![AgentEvent::Done]);
+            s.poll_agent_events(cx);
+        });
+        cx.draw_frame().unwrap();
+        if sample == 0 {
+            let worked = if history == 0 { "worked-turn-1" } else { "worked-turn-2001" };
+            assert!(cx.debug_bounds(worked).is_some(), "settled turn summary");
+            assert!(cx.debug_bounds("shell-output-preview").is_some());
+        }
     }
-    timing::report_now();
 }
 
 #[test]

@@ -155,7 +155,7 @@ impl AppState {
                     }
                     // A section can fold or receive more output after the reply starts.
                     if (matches!(row, ChatRow::ToolGroup { .. } | ChatRow::Subagents { .. })
-                        || matches!(row, ChatRow::Message { message, .. } if message.tool.as_ref().is_some_and(|tool| tool.expanded)))
+                        || matches!(row, ChatRow::Message { message, .. } if message.tool.as_ref().is_some_and(|tool| tool.expanded || tool.display.shell_command.is_some())))
                         && Some(index) != latest_content
                     {
                         source.remeasure_row(index);
@@ -478,15 +478,19 @@ impl AppState {
                 checkpoints.push(checkpoint);
                 let details = &visible[cursor..message.worked_end];
                 let (mut calls, mut failed, mut has_details) = (0, 0, false);
+                let mut last_shell = None;
                 for (offset, detail) in details.iter().enumerate() {
                     has_details |= Some(cursor + offset) != message.worked_answer && detail.role != ChatRole::Plan;
                     if let Some(tool) = &detail.tool {
                         calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
                         failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
                             .max(usize::from(tool.state == ToolState::Failed));
+                        if !open && tool.display.shell_command.is_some() && !tool.output.is_empty() {
+                            last_shell = Some(detail.clone());
+                        }
                     }
                 }
-                rows.push(ChatRow::Worked { start: cursor, elapsed_ms: message.worked_ms, open, has_details, calls, failed });
+                rows.push(ChatRow::Worked { start: cursor, elapsed_ms: message.worked_ms, open, has_details, calls, failed, last_shell });
                 worked = Some(WorkedRange { start: cursor, end: message.worked_end, answer: message.worked_answer, open });
                 continue;
             }
@@ -550,12 +554,25 @@ impl AppState {
                     active_row = Some(rows.len());
                 }
                 checkpoints.push(checkpoint);
-                rows.push(ChatRow::ToolGroup {
-                    start,
-                    messages: visible[start..cursor].to_vec(),
-                    live,
-                    open,
-                });
+                // Keep a standalone shell row (and its expansion) mounted when the reply starts.
+                if cursor == start + 1
+                    && let Some(tool) = &message.tool
+                    && tool.display.shell_command.is_some()
+                {
+                    rows.push(ChatRow::Message {
+                        index: start,
+                        message: message.clone(),
+                        live,
+                        copy_range: None,
+                    });
+                } else {
+                    rows.push(ChatRow::ToolGroup {
+                        start,
+                        messages: visible[start..cursor].to_vec(),
+                        live,
+                        open,
+                    });
+                }
                 continue;
             }
             if message.role == ChatRole::User {
@@ -652,7 +669,7 @@ impl AppState {
         };
         let measurement_ready = Some(&measurement);
         let inner: AnyElement = match row {
-            ChatRow::Worked { start, elapsed_ms, open, has_details, calls, failed } => {
+            ChatRow::Worked { start, elapsed_ms, open, has_details, calls, failed, last_shell } => {
                 let start = *start;
                 let pane_id = snapshot.pane_id;
                 let mut label = elapsed_ms.map_or_else(|| "Worked".to_string(), agent_appearance::worked_label);
@@ -668,8 +685,13 @@ impl AppState {
                     .when(*has_details, |header| header.tab_index(0).cursor_pointer()
                         .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); this.toggle_worked_turn(pane_id, start, cx); }))
                         .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| { if matches!(event.keystroke.key.as_str(), "enter" | "space") { cx.stop_propagation(); this.toggle_worked_turn(pane_id, start, cx); } })))
-                    .child(label)
-                    .when(*has_details, |header| header.child(svg().path(if *open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(tokens.text_muted)))
+                    .child(div().flex_shrink_0().child(label))
+                    .when(*has_details, |header| header.child(svg().path(if *open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).flex_shrink_0().text_color(tokens.text_muted)))
+                    .when_some(last_shell.as_ref().and_then(|message| message.tool.as_ref()), |header, tool| {
+                        header
+                            .when_some(tool_paint_marker(tool.id.as_deref(), false), |header, marker| header.relative().child(marker))
+                            .when_some(shell_output_preview(tool, tokens), |header, preview| header.child(preview.text_size(px(12.0))))
+                    })
                     .into_any_element()
             }
             ChatRow::Subagents { start, rows } => {
@@ -713,9 +735,13 @@ impl AppState {
                     let mut titles = Vec::new();
                     let mut failed = 0;
                     let mut count = 0usize;
+                    let mut last_shell = None;
                     for tool in messages.iter().filter_map(|message| message.tool.as_ref()) {
-                        if let Some(id) = tool.id.as_deref() {
-                            crate::stream_timing::tool_card_painted(id);
+                        if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
+                            group = group.relative().child(marker);
+                        }
+                        if tool.display.shell_command.is_some() && !tool.output.is_empty() {
+                            last_shell = Some(tool);
                         }
                         count += 1;
                         failed += usize::from(tool.state == ToolState::Failed);
@@ -774,6 +800,11 @@ impl AppState {
                                     .text_color(tokens.text_muted),
                             ),
                     );
+                    if !*open
+                        && let Some(preview) = last_shell.and_then(|tool| shell_output_preview(tool, tokens))
+                    {
+                        group = group.child(preview.pl(px(22.0)).text_size(px(12.0)));
+                    }
                 }
                 if *open {
                     let details = div().w_full().min_w_0().flex().flex_col().children(messages.iter().enumerate().map(|(offset, message)| {

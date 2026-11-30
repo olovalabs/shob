@@ -259,6 +259,7 @@ def main():
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--plan-mode", action="store_true", help="run only the embedded Plan Mode tool-policy fixture")
     only.add_argument("--tools-only", action="store_true", help="run only the native tool latency baselines")
+    only.add_argument("--tool-feedback", action="store_true", help="measure headless GPUI tool feedback")
     args = parser.parse_args()
     if args.rpc and not args.cli:
         parser.error("--rpc requires --cli pointing to a built Shob binary")
@@ -299,6 +300,11 @@ def main():
                    SHOB_BENCH_CWD=str(cwd))
         for key in ("SHOB_AGENT_BACKEND", "SHOB_BENCH_SETTLE", "SHOB_STREAM_TIMINGS"):
             env.pop(key, None)
+        if args.tool_feedback:
+            env["SHOB_STREAM_TIMINGS"] = "1"
+            subprocess.run([args.test_executable, "tool_feedback_frame_benchmark", "--ignored", "--nocapture"],
+                           env=env, check=True, timeout=60)
+            return
         if args.plan_mode:
             subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
                             "--ignored", "--nocapture"], env=env, check=True, timeout=60)

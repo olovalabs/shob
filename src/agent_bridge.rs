@@ -229,6 +229,8 @@ pub struct AgentBridge {
     trace_id: u64,
     first_prompt: Option<FirstPrompt>,
     browser: Turn,
+    #[cfg(test)]
+    replay: Option<Vec<AgentEvent>>,
 }
 
 enum FirstPrompt {
@@ -325,6 +327,8 @@ impl AgentBridge {
                 trace_id,
                 first_prompt: None,
                 browser,
+                #[cfg(test)]
+                replay: None,
             })
         } else {
             let backend = EmbeddedBridge::spawn_session(cwd, session, model, trace_id, &browser)?;
@@ -333,6 +337,8 @@ impl AgentBridge {
                 trace_id,
                 first_prompt: None,
                 browser,
+                #[cfg(test)]
+                replay: None,
             })
         }
     }
@@ -589,7 +595,16 @@ impl AgentBridge {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn queue_replay(&mut self, events: Vec<AgentEvent>) {
+        assert!(self.replay.replace(events).is_none());
+    }
+
     pub fn poll(&mut self) -> Vec<AgentEvent> {
+        #[cfg(test)]
+        if let Some(events) = self.replay.take() {
+            return self.apply_polled_events(events);
+        }
         let events = match &mut self.backend {
             Backend::Embedded(bridge) => bridge.poll(),
             Backend::Rpc(bridge) => bridge.poll(),

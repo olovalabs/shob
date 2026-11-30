@@ -19,6 +19,10 @@ impl agent::AgentTool for ChildTool {
     fn schema(&self) -> &ai::types::Tool {
         self.tool.schema()
     }
+
+    fn validation_schema(&self) -> &ai::types::Tool {
+        self.tool.validation_schema()
+    }
     fn label(&self) -> &str {
         self.tool.label()
     }

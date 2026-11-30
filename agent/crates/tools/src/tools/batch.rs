@@ -8,7 +8,7 @@ use ai::types::Tool;
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_CALLS: usize = 8;
@@ -19,7 +19,7 @@ pub const MAX_OUTPUT_BYTES: usize = MAX_CALLS * (MAX_ITEM_BYTES + 1) + 1;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BatchInput {
-    calls: Vec<BatchCall>,
+    calls: Vec<Value>,
     codemode: Option<Projection>,
 }
 
@@ -70,35 +70,6 @@ impl Projection {
     }
 }
 
-#[derive(Deserialize)]
-struct BatchCall {
-    tool: ReadOnlyTool,
-    #[serde(flatten)]
-    arguments: serde_json::Map<String, Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ReadOnlyTool {
-    Read,
-    Grep,
-    Find,
-    Ls,
-    Output,
-}
-
-impl ReadOnlyTool {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Grep => "grep",
-            Self::Find => "find",
-            Self::Ls => "ls",
-            Self::Output => "output",
-        }
-    }
-}
-
 struct Entry {
     tool: Arc<dyn AgentTool>,
     validator: Result<jsonschema::JSONSchema, String>,
@@ -109,6 +80,8 @@ struct BatchItem<'a> {
     index: usize,
     tool: &'a str,
     is_error: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    skipped: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     result: Option<AgentToolResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,6 +90,7 @@ struct BatchItem<'a> {
 
 struct BatchTool {
     schema: Tool,
+    validation_schema: Tool,
     tools: Vec<Entry>,
 }
 
@@ -137,15 +111,25 @@ pub fn create_batch_tool(tools: Vec<Arc<dyn AgentTool>>) -> Arc<dyn AgentTool> {
         })
         .collect();
     let parameters = batch_schema(&tools);
+    let schema = Tool {
+        name: "batch".into(),
+        description: format!(
+            "Run 1–{MAX_CALLS} independent read-only calls in one round trip, with at most {MAX_CONCURRENCY} running at once. Split larger sets across batches. Each call uses the standalone tool's fields directly, plus tool: for example {{\"calls\":[{{\"tool\":\"read\",\"path\":\"package.json\"}},{{\"tool\":\"ls\",\"path\":\"app\"}}]}}. No arguments wrapper. Only enabled read, grep, find, ls and output tools are allowed. Results stay in input order; each failure is explicit. Run shell or mutations as separate standalone calls in the same turn when independent; never put them in batch. For code investigation, add optional top-level codemode: {{\"contains\":\"literal\",\"limit\":12}} to return only matching text lines from each successful call (omit contains for first lines). Each result is capped at 128 KiB; use the standalone tool for larger results."
+        ),
+        parameters: ai::types::Schema::new(parameters),
+        constrained_sampling: None,
+    };
+    let mut validation_schema = schema.clone();
+    validation_schema.parameters.0["properties"]["calls"]["items"] = Value::Bool(true);
+    validation_schema
+        .parameters
+        .0
+        .as_object_mut()
+        .unwrap()
+        .remove("definitions");
     Arc::new(BatchTool {
-        schema: Tool {
-            name: "batch".into(),
-            description: format!(
-                "Run 1–{MAX_CALLS} independent read-only calls in one round trip, with at most {MAX_CONCURRENCY} running at once. Split larger sets across batches. Each call uses the standalone tool's fields directly, plus tool: for example {{\"calls\":[{{\"tool\":\"read\",\"path\":\"package.json\"}},{{\"tool\":\"ls\",\"path\":\"app\"}}]}}. No arguments wrapper. Only enabled read, grep, find, ls and output tools are allowed. Results stay in input order; each failure is explicit. No shell, mutations or nested batches. For code investigation, add optional top-level codemode: {{\"contains\":\"literal\",\"limit\":12}} to return only matching text lines from each successful call (omit contains for first lines). Each result is capped at 128 KiB; use the standalone tool for larger results."
-            ),
-            parameters: ai::types::Schema::new(parameters),
-            constrained_sampling: None,
-        },
+        schema,
+        validation_schema,
         tools,
     })
 }
@@ -241,6 +225,64 @@ impl Write for LimitedWriter {
     }
 }
 
+impl BatchTool {
+    fn prepare_child(
+        &self,
+        call: Value,
+        enabled: &str,
+    ) -> (String, Result<(&Entry, Value), AgentError>) {
+        let Value::Object(mut arguments) = call else {
+            return (
+                "unknown".into(),
+                Err(AgentError::Validation(
+                    "Not run: expected a call object".into(),
+                )),
+            );
+        };
+        let Some(Value::String(name)) = arguments.remove("tool") else {
+            return (
+                "unknown".into(),
+                Err(AgentError::Validation(
+                    "Not run: expected a tool name".into(),
+                )),
+            );
+        };
+        let Some(entry) = self
+            .tools
+            .iter()
+            .find(|entry| entry.tool.schema().name == name)
+        else {
+            let error = if matches!(name.as_str(), "bash" | "powershell") {
+                "Not run: shell commands require a standalone bash or powershell call".into()
+            } else {
+                format!(
+                    "Not run: tool is not enabled in batch. Enabled batch tools: {}",
+                    if enabled.is_empty() { "none" } else { enabled }
+                )
+            };
+            return (
+                name.chars().take(96).collect(),
+                Err(AgentError::Validation(error)),
+            );
+        };
+        let prepared = (|| {
+            let arguments = entry.tool.prepare_arguments(Value::Object(arguments))?;
+            let validator = entry.validator.as_ref().map_err(|error| {
+                AgentError::Validation(format!("batch schema for {name} is invalid: {error}"))
+            })?;
+            if let Err(mut errors) = validator.validate(&arguments) {
+                let error = errors
+                    .next()
+                    .map(|error| error.to_string())
+                    .unwrap_or_default();
+                return Err(AgentError::Validation(format!("Not run: {error}")));
+            }
+            Ok((entry, arguments))
+        })();
+        (name, prepared)
+    }
+}
+
 #[async_trait]
 impl AgentTool for BatchTool {
     fn schema(&self) -> &Tool {
@@ -255,30 +297,8 @@ impl AgentTool for BatchTool {
         ToolExecutionMode::Parallel
     }
 
-    fn prepare_arguments(&self, args: Value) -> Result<Value, AgentError> {
-        if let Some(calls) = args.get("calls").and_then(Value::as_array) {
-            for (index, call) in calls.iter().enumerate() {
-                if let Some(name) = call.get("tool").and_then(Value::as_str) {
-                    if !self
-                        .tools
-                        .iter()
-                        .any(|entry| entry.tool.schema().name == name)
-                    {
-                        let enabled = self
-                            .tools
-                            .iter()
-                            .map(|entry| entry.tool.schema().name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        return Err(AgentError::Validation(format!(
-                            "batch call {index}: tool '{name}' is not available in batch. Enabled batch tools: {}. Run shell commands with the standalone bash or powershell tool; use batch only for independent read-only calls.",
-                            if enabled.is_empty() { "none" } else { &enabled }
-                        )));
-                    }
-                }
-            }
-        }
-        Ok(args)
+    fn validation_schema(&self) -> &Tool {
+        &self.validation_schema
     }
 
     async fn execute(
@@ -303,32 +323,16 @@ impl AgentTool for BatchTool {
             return Err(AgentError::Validation("invalid codemode projection".into()));
         }
         let mut calls = Vec::with_capacity(input.calls.len());
-        // Validate the entire batch before any operation starts.
+        let enabled = self
+            .tools
+            .iter()
+            .map(|entry| entry.tool.schema().name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        // Only an exact match in this allowlist can reach execution.
         for (index, call) in input.calls.into_iter().enumerate() {
-            let name = call.tool.name();
-            let entry = self
-                .tools
-                .iter()
-                .find(|entry| entry.tool.schema().name == name)
-                .ok_or_else(|| {
-                    AgentError::Validation(format!("batch tool {name} is not enabled"))
-                })?;
-            let arguments = entry
-                .tool
-                .prepare_arguments(Value::Object(call.arguments))?;
-            let validator = entry.validator.as_ref().map_err(|error| {
-                AgentError::Validation(format!("batch schema for {name} is invalid: {error}"))
-            })?;
-            if let Err(errors) = validator.validate(&arguments) {
-                let error = errors
-                    .take(1)
-                    .map(|error| error.to_string())
-                    .collect::<String>();
-                return Err(AgentError::Validation(format!(
-                    "batch call {index} ({name}): {error}"
-                )));
-            }
-            calls.push((entry, arguments, index));
+            let (name, prepared) = self.prepare_child(call, &enabled);
+            calls.push((index, name, prepared));
         }
         if signal.is_cancelled() {
             return Err(AgentError::Abort);
@@ -337,25 +341,26 @@ impl AgentTool for BatchTool {
         let _cancel = child.clone().drop_guard();
         let pending = calls
             .into_iter()
-            .map(|(entry, arguments, index): (&Entry, Value, usize)| {
+            .map(|(index, name, prepared)| {
                 let signal = child.clone();
                 async move {
-                    let name = entry.tool.schema().name.as_str();
                     let id = format!("{tool_call_id}:{index}");
-                    let result = if signal.is_cancelled() {
-                        Err(AgentError::Abort)
-                    } else {
-                        entry.tool.execute(&id, arguments, signal, Arc::new(|_| {})).await
+                    let skipped = prepared.is_err();
+                    let result = match prepared {
+                        _ if signal.is_cancelled() => Err(AgentError::Abort),
+                        Ok((entry, arguments)) => entry.tool.execute(&id, arguments, signal, Arc::new(|_| {})).await,
+                        Err(error) => Err(error),
                     };
                     let (result, is_error, error) = match result {
                         Ok(result) => (Some(match projection { Some(p) => p.apply(result), None => result }), false, None),
                         Err(AgentError::StructuredTool(result)) => (Some(*result), true, None),
+                        Err(AgentError::Validation(message)) if skipped => (None, true, Some(message.strip_prefix("Not run: ").unwrap_or(&message).to_owned())),
                         Err(error) => (None, true, Some(error.to_string())),
                     };
-                    let item = BatchItem { index, tool: name, is_error, result, error };
+                    let item = BatchItem { index, tool: &name, is_error, skipped, result, error };
                     let mut writer = LimitedWriter(Vec::new());
                     let text = if serde_json::to_writer(&mut writer, &item).is_err() {
-                        json!({"index": index, "tool": name, "is_error": true, "error": "Result exceeds 128 KiB; use the standalone tool"}).to_string()
+                        json!({"index": index, "tool": name, "is_error": true, "skipped": skipped, "error": "Result exceeds 128 KiB; use the standalone tool"}).to_string()
                     } else {
                         String::from_utf8(writer.0).expect("JSON is UTF-8")
                     };

@@ -18,6 +18,10 @@ impl AgentTool for ImageTool {
     fn schema(&self) -> &Tool {
         self.0.schema()
     }
+
+    fn validation_schema(&self) -> &Tool {
+        self.0.validation_schema()
+    }
     fn label(&self) -> &str {
         self.0.label()
     }

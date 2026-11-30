@@ -1,12 +1,12 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agent::agent_tool::AgentTool;
 use agent::error::AgentError;
 use agent::types::{AgentToolResult, TextContentOrImage, ToolExecutionMode, ToolResultPartial};
 use ai::types::{Schema, Tool};
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -118,24 +118,75 @@ async fn overlaps_independent_reads_preserving_order_and_structured_failures() {
 }
 
 #[tokio::test]
-async fn validates_every_child_before_starting_and_rejects_disabled_or_mutating_tools() {
+async fn mixed_batch_keeps_valid_reads_and_never_executes_shell() {
+    let read = ConcurrentRead::new();
+    let mut shell = ConcurrentRead::new();
+    Arc::get_mut(&mut shell).unwrap().schema.name = "bash".into();
+    let batch = tools::metrics::measure_tool(
+        tools::create_batch_tool(vec![read.clone(), shell.clone()]),
+        Arc::new(tools::metrics::ToolMetrics::default()),
+    );
+    let call: ai::types::ToolCall = serde_json::from_value(json!({
+        "id":"mixed", "name":"batch", "arguments":{"calls":[
+            {"tool":"read","index":4},
+            {"tool":"bash","index":6},
+            {"tool":"read"},
+            {"tool":"read","index":5},
+            {"tool":"grep","pattern":"disabled"},
+            null
+        ]}
+    }))
+    .unwrap();
+    assert!(ai::validate_tool_arguments(batch.schema(), &call).is_err());
+    let arguments = ai::validate_tool_arguments(batch.validation_schema(), &call).unwrap();
+    let result = batch
+        .execute(
+            &call.id,
+            arguments,
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shell.started.load(Ordering::Relaxed), 0);
+    let TextContentOrImage::Text(text) = &result.content[0] else {
+        panic!("text result")
+    };
+    let items: Vec<Value> = serde_json::from_str(&text.text).unwrap();
+    assert_eq!(read.started.load(Ordering::Relaxed), 2);
+    assert_eq!(items[0]["result"]["content"][0]["text"], "file-4");
+    assert_eq!(items[1]["tool"], "bash");
+    assert_eq!(items[1]["is_error"], true);
+    assert_eq!(items[1]["skipped"], true);
+    assert!(items[1]["error"].as_str().unwrap().contains("standalone"));
+    assert_eq!(items[2]["is_error"], true);
+    assert_eq!(items[3]["result"]["content"][0]["text"], "file-5");
+    assert!(
+        items[4]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Enabled batch tools: read")
+    );
+    assert!(
+        items[5]["error"]
+            .as_str()
+            .unwrap()
+            .contains("expected a call object")
+    );
+}
+
+#[tokio::test]
+async fn rejects_invalid_batch_envelopes_before_starting_any_child() {
     let read = ConcurrentRead::new();
     let batch = tools::create_batch_tool(vec![read.clone()]);
-    let error = batch
-        .prepare_arguments(json!({"calls": [{"tool":"bash","command":"pwd"}]}))
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("call 0"));
-    assert!(error.contains("standalone bash or powershell"));
-    assert!(error.contains("Enabled batch tools: read"));
     for calls in [
-        json!([{"tool":"read","index":0}, {"tool":"read"}]),
-        json!([{"tool":"grep","pattern":"error"}]),
-        json!([{"tool":"bash","command":"touch unexpected"}]),
+        json!(null),
         json!([]),
-        json!((0..=tools::tools::batch::MAX_CALLS)
-            .map(|index| json!({"tool":"read","index":index}))
-            .collect::<Vec<_>>()),
+        json!(
+            (0..=tools::tools::batch::MAX_CALLS)
+                .map(|index| json!({"tool":"read","index":index}))
+                .collect::<Vec<_>>()
+        ),
     ] {
         let result = batch
             .execute(
@@ -239,10 +290,12 @@ async fn flat_calls_pass_provider_validation_and_read_the_requested_files() {
         assert_eq!(items.len(), expected.len());
         for (item, expected) in items.iter().zip(expected) {
             assert_eq!(item["is_error"], false, "{item}");
-            assert!(item["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains(expected));
+            assert!(
+                item["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(expected)
+            );
         }
     }
     for invalid in [

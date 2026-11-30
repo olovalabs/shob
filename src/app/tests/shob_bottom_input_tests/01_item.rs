@@ -1037,8 +1037,8 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         row_bounds.origin.x
     );
     assert!(
-        cx.debug_bounds("tool-group-1").is_some(),
-        "completed tools before assistant text should group like main agent UI"
+        cx.debug_bounds("tool-row-1").is_some(),
+        "a standalone shell result stays visible like in the main agent UI"
     );
     assert!(
         cx.debug_bounds("tool-row-3").is_some(),
