@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use harness::frontmatter::parse_frontmatter;
 use harness::skills::{format_skill_invocation, format_skills_for_system_prompt};
 use harness::types::Skill;
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -31,9 +32,19 @@ const MAX_CATALOG_ENTRIES: usize = 128;
 pub struct Catalog {
     pub installed: Vec<Skill>,
     pub system: Vec<Skill>,
+    /// Names loaded from shared dirs (e.g. `~/.agents/skills`). The UI treats
+    /// these as read-only: they live outside Shob's skills folder, so Shob
+    /// can't uninstall them.
+    pub shared: HashSet<String>,
     pub skipped: usize,
     pub limited: bool,
     listing: Option<Arc<str>>,
+}
+
+/// The shared cross-tool skills dir (`~/.agents/skills`) — also the target of
+/// `shob skill setup --agent shared`. `None` when the home dir is unknown.
+pub fn common_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|b| b.home_dir().join(".agents").join("skills"))
 }
 
 impl Catalog {
@@ -72,12 +83,83 @@ impl Catalog {
                 Err(_) => catalog.skipped += 1,
             }
         }
-        catalog
-            .installed
-            .sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        let listing = format_skills_for_system_prompt(&catalog.installed);
-        catalog.listing = (!listing.is_empty()).then(|| Arc::from(listing));
+        catalog.finish();
         Ok(catalog)
+    }
+
+    /// Scan `root` plus the shared [`common_dir`]. `root` wins name
+    /// collisions; shared-only skills land in `installed` (so completions,
+    /// expansion, and the system-prompt listing all see them) and are
+    /// recorded in `shared`.
+    pub fn scan_with_common(root: &Path) -> Result<Self> {
+        let extra: Vec<PathBuf> = common_dir().into_iter().collect();
+        Self::scan_merged(root, &extra)
+    }
+
+    /// Scan `root` plus `extra` shared dirs. Split from [`Self::scan`] so
+    /// tests can pass temp dirs instead of touching the real home dir.
+    pub fn scan_merged(root: &Path, extra: &[PathBuf]) -> Result<Self> {
+        let mut catalog = Self::scan(root)?;
+        let mut seen: HashSet<String> =
+            catalog.installed.iter().map(|s| s.name.clone()).collect();
+        for dir in extra {
+            let Ok(dir) = std::path::absolute(dir) else {
+                continue;
+            };
+            // Missing/unreadable shared dirs are skipped silently — a plain
+            // checkout has no `.agents/` folder. Symlinks are allowed here:
+            // the shared dir is commonly dotfiles-managed.
+            if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries {
+                if catalog.installed.len() >= MAX_CATALOG_ENTRIES {
+                    catalog.limited = true;
+                    break;
+                }
+                let Ok(entry) = entry else {
+                    catalog.skipped += 1;
+                    continue;
+                };
+                let Some(name) = entry
+                    .file_name()
+                    .into_string()
+                    .ok()
+                    .filter(|name| valid_name(name))
+                else {
+                    continue;
+                };
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let path = entry.path().join("SKILL.md");
+                match read_skill(&path).and_then(|source| parse(&source, Some(&name), &path)) {
+                    // First registration wins: a `root` skill (or an earlier
+                    // shared dir) keeps the name; the loser drops silently.
+                    Ok(skill) if seen.insert(skill.name.clone()) => {
+                        catalog.shared.insert(skill.name.clone());
+                        catalog.installed.push(skill);
+                    }
+                    Ok(_) => {}
+                    Err(_) => catalog.skipped += 1,
+                }
+            }
+            if catalog.limited {
+                break;
+            }
+        }
+        catalog.finish();
+        Ok(catalog)
+    }
+
+    fn finish(&mut self) {
+        self.installed
+            .sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let listing = format_skills_for_system_prompt(&self.installed);
+        self.listing = (!listing.is_empty()).then(|| Arc::from(listing));
     }
 
     pub fn get(&self, name: &str) -> Option<&Skill> {
@@ -353,6 +435,67 @@ mod tests {
                 .expand("/skill:code-review")
                 .is_none()
         );
+    }
+
+    fn write_skill(dir: &Path, name: &str, body: &str) {
+        fs::create_dir_all(dir.join(name)).unwrap();
+        fs::write(
+            dir.join(name).join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: test skill\n---\n{body}"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn merged_scan_picks_up_shared_skills() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("skills");
+        let shared = dir.path().join("agents-skills");
+        fs::create_dir_all(&root).unwrap();
+        write_skill(&shared, "shared-helper", "Shared instructions");
+        let catalog = Catalog::scan_merged(&root, &[shared]).unwrap();
+        assert!(catalog.shared.contains("shared-helper"));
+        assert!(
+            catalog
+                .expand("/skill:shared-helper")
+                .unwrap()
+                .contains("Shared instructions")
+        );
+        assert!(
+            catalog
+                .system_suffix(None)
+                .unwrap()
+                .contains("<name>shared-helper</name>")
+        );
+    }
+
+    #[test]
+    fn merged_scan_prefers_root_on_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("skills");
+        let shared = dir.path().join("agents-skills");
+        fs::create_dir_all(&root).unwrap();
+        write_skill(&root, "helper", "Root instructions");
+        write_skill(&shared, "helper", "Shared instructions");
+        let catalog = Catalog::scan_merged(&root, &[shared]).unwrap();
+        assert!(!catalog.shared.contains("helper"));
+        assert!(
+            catalog
+                .expand("/skill:helper")
+                .unwrap()
+                .contains("Root instructions")
+        );
+    }
+
+    #[test]
+    fn merged_scan_tolerates_missing_shared_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("skills");
+        fs::create_dir_all(&root).unwrap();
+        let missing = dir.path().join("no-such-dir");
+        let catalog = Catalog::scan_merged(&root, &[missing]).unwrap();
+        assert!(catalog.installed.is_empty());
+        assert!(catalog.shared.is_empty());
     }
 
     #[test]
