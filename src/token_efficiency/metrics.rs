@@ -9,13 +9,10 @@
 //! Rows are appended as JSONL and also kept in a bounded in-memory ring so the UI
 //! can read a summary without touching disk.
 
-use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-
-use super::cache::CacheCounters;
 
 /// One turn's numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -80,7 +77,6 @@ pub fn hit_rate(cache_read: i64, input: i64) -> f64 {
 pub struct MetricsSink {
     path: Option<PathBuf>,
     summary: Summary,
-    recent: VecDeque<TurnRow>,
     ring: usize,
 }
 
@@ -89,7 +85,6 @@ impl MetricsSink {
         Self {
             path: None,
             summary: Summary::default(),
-            recent: VecDeque::with_capacity(ring),
             ring,
         }
     }
@@ -106,19 +101,15 @@ impl MetricsSink {
 
     pub fn record(&mut self, row: TurnRow) {
         self.summary.record(row);
-        if self.ring > 0 {
-            if self.recent.len() == self.ring {
-                self.recent.pop_front();
-            }
-            self.recent.push_back(row);
+        if self.summary.rows.len() > self.ring {
+            self.summary.rows.remove(0);
         }
-        self.append(row);
+        if let Some(path) = &self.path {
+            Self::append(path, row);
+        }
     }
 
-    fn append(&self, row: TurnRow) {
-        let Some(path) = &self.path else {
-            return;
-        };
+    pub(super) fn append(path: &Path, row: TurnRow) {
         let Ok(line) = serde_json::to_string(&row) else {
             return;
         };
@@ -138,15 +129,8 @@ impl MetricsSink {
         &self.summary
     }
 
-    pub fn recent(&self) -> &VecDeque<TurnRow> {
-        &self.recent
-    }
-
     /// Build a row from the provider's usage numbers plus the bytes this turn
-    /// actually kept out of the prompt. `counters` is accepted so callers can
-    /// pass the live cache state without a second lock acquisition at the call
-    /// site; the per-turn figure is what belongs in the row, since the cumulative
-    /// total would double-count across turns.
+    /// actually kept out of the prompt.
     #[allow(clippy::too_many_arguments)]
     pub fn row(
         turn: u64,
@@ -154,7 +138,6 @@ impl MetricsSink {
         output: i64,
         cache_read: i64,
         cache_write: i64,
-        _counters: &CacheCounters,
         bytes_saved_this_turn: u64,
         tool_calls: u64,
         prefix_drift: bool,
@@ -254,9 +237,10 @@ mod tests {
         for turn in 1..=10 {
             sink.record(row(turn, 10, 90));
         }
-        assert_eq!(sink.recent().len(), 3);
-        assert_eq!(sink.recent().back().unwrap().turn, 10);
-        assert_eq!(sink.summary().turns, 10, "the summary is not bounded");
+        assert_eq!(sink.summary().rows.len(), 3);
+        assert_eq!(sink.summary().rows[0].turn, 8);
+        assert_eq!(sink.summary().rows[2].turn, 10);
+        assert_eq!(sink.summary().turns, 10);
     }
 
     #[test]

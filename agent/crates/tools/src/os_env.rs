@@ -114,6 +114,7 @@ pub fn is_host_private_env(name: &str) -> bool {
 pub struct OsExecutionEnv {
     cwd: PathBuf,
     shell_path: Option<PathBuf>,
+    shell_config: tokio::sync::OnceCell<ShellConfig>,
     shell_env: Option<HashMap<String, String>>,
     active_pids: Arc<Mutex<HashSet<u32>>>,
     registry: Arc<MutationQueueRegistry>,
@@ -121,19 +122,14 @@ pub struct OsExecutionEnv {
 
 impl OsExecutionEnv {
     pub fn new() -> Self {
-        Self {
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
-            shell_path: None,
-            shell_env: None,
-            active_pids: Arc::new(Mutex::new(HashSet::new())),
-            registry: Arc::new(MutationQueueRegistry::new()),
-        }
+        Self::with_cwd(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")))
     }
 
     pub fn with_cwd(cwd: PathBuf) -> Self {
         Self {
             cwd,
             shell_path: None,
+            shell_config: tokio::sync::OnceCell::new(),
             shell_env: None,
             active_pids: Arc::new(Mutex::new(HashSet::new())),
             registry: Arc::new(MutationQueueRegistry::new()),
@@ -142,6 +138,7 @@ impl OsExecutionEnv {
 
     pub fn with_shell_path(mut self, shell_path: PathBuf) -> Self {
         self.shell_path = Some(shell_path);
+        self.shell_config.take();
         self
     }
 
@@ -1018,13 +1015,21 @@ impl Shell for OsExecutionEnv {
         };
         // Shell config. An explicit override is used by native shell tools
         // such as PowerShell; otherwise preserve the default Bash behavior.
+        let explicit;
         let shell_cfg = match &options.shell {
-            Some(override_shell) => ShellConfig {
-                shell: override_shell.program.clone(),
-                args: override_shell.args.clone(),
-                transport: CommandTransport::Argv,
-            },
-            None => self.get_shell_config().await?,
+            Some(override_shell) => {
+                explicit = ShellConfig {
+                    shell: override_shell.program.clone(),
+                    args: override_shell.args.clone(),
+                    transport: CommandTransport::Argv,
+                };
+                &explicit
+            }
+            None => {
+                self.shell_config
+                    .get_or_try_init(|| self.get_shell_config())
+                    .await?
+            }
         };
 
         // Build the spawn.
@@ -1060,7 +1065,10 @@ impl Shell for OsExecutionEnv {
         }
         // stdio.
         cmd.kill_on_drop(true);
-        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdin(match shell_cfg.transport {
+            CommandTransport::Argv => std::process::Stdio::null(),
+            CommandTransport::Stdin => std::process::Stdio::piped(),
+        });
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
         #[cfg(unix)]
@@ -1121,7 +1129,7 @@ impl Shell for OsExecutionEnv {
         }
 
         // Drive legacy stdin concurrently with output, status and deadlines.
-        // Argv transport closes stdin immediately so prompts observe EOF.
+        // Argv commands have null stdin, so prompts observe EOF.
         let stdin = child.stdin.take();
         let stdin_task = async move {
             if let Some(mut stdin) = stdin {

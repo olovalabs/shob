@@ -768,7 +768,7 @@ impl EmbeddedBridge {
         let tool_hook = options.before_tool_call.take().unwrap();
         options.before_tool_call = Some(Arc::new(move |call, cancel| {
             let planning = policy.load(Ordering::SeqCst);
-            if agent_plan::allowed(planning, &call.tool_call.name) {
+            if agent_plan::allowed(planning, &call.tool_call.name, call.args) {
                 if call.tool_call.name == agent_plan::TOOL {
                     return Box::pin(async { None });
                 }
@@ -823,14 +823,12 @@ impl EmbeddedBridge {
         if !layer.settings().metrics {
             return;
         }
-        let counters = layer.counters();
         let row = crate::token_efficiency::MetricsSink::row(
             self.turn,
             usage.input,
             usage.output,
             usage.cache_read,
             usage.cache_write,
-            &counters,
             saved,
             0,
             false,
@@ -962,6 +960,7 @@ fn auto_allowed_tool(name: &str) -> bool {
             | "ls"
             | "output"
             | "batch"
+            | "codemode"
             | embedded::task_list::NAME
             | embedded::subagent_tool::NAME
     )

@@ -238,6 +238,9 @@ fn shell_command(input: &str, parsed: Option<&serde_json::Value>) -> String {
 }
 
 fn tool_content_body(name: &str, parsed: Option<&serde_json::Value>) -> Option<String> {
+    if name == "codemode" {
+        return parsed?.get("code")?.as_str().map(str::to_owned);
+    }
     let lower = name.to_ascii_lowercase();
     if !matches!(
         lower.as_str(),
@@ -438,10 +441,10 @@ fn chat_tool_content(
             };
             body = body
                 .child(section_header(
-                    if tool.display.view.title == "Write" {
-                        "Content"
-                    } else {
-                        "Changes"
+                    match tool.display.view.title.as_str() {
+                        "Write" => "Content",
+                        "Codemode" => "Script",
+                        _ => "Changes",
                     },
                     "content",
                     content.clone(),

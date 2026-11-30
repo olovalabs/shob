@@ -24,6 +24,7 @@
 //! except through the `ToolCache` methods that own the invalidation rules.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -40,7 +41,8 @@ pub struct TokenEfficiency {
     probe: Arc<dyn FileProbe>,
     settings: TokenEfficiencySettings,
     /// Set by [`observe_result`] for the next `after_tool_call` accounting pass.
-    turn_bytes_saved: Mutex<u64>,
+    turn_bytes_saved: AtomicU64,
+    turn: AtomicU64,
 }
 
 impl TokenEfficiency {
@@ -54,7 +56,8 @@ impl TokenEfficiency {
             cache: Mutex::new(ToolCache::new(settings.clone())),
             probe,
             settings,
-            turn_bytes_saved: Mutex::new(0),
+            turn_bytes_saved: AtomicU64::new(0),
+            turn: AtomicU64::new(0),
         }
     }
 
@@ -69,16 +72,12 @@ impl TokenEfficiency {
     /// Advance the conversation clock. Called from the seam on each provider
     /// turn so the dedupe window is measured in turns, not wall time.
     pub fn begin_turn(&self, turn: u64) {
-        self.lock().begin_turn(turn);
+        self.turn.store(turn, Ordering::Relaxed);
     }
 
     /// Bytes kept out of the prompt since the last [`Self::take_bytes_saved`].
     pub fn take_bytes_saved(&self) -> u64 {
-        let mut saved = self
-            .turn_bytes_saved
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        std::mem::take(&mut *saved)
+        self.turn_bytes_saved.swap(0, Ordering::Relaxed)
     }
 
     /// Compaction, session resume, or a deliberate context rewrite: nothing the
@@ -88,15 +87,18 @@ impl TokenEfficiency {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ToolCache> {
-        self.cache.lock().unwrap_or_else(|error| error.into_inner())
+        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        // Apply the UI's clock on the tool worker, which owns cache probes and pruning.
+        let turn = self.turn.load(Ordering::Relaxed);
+        if cache.turn() != turn {
+            cache.begin_turn(turn);
+        }
+        cache
     }
 
     fn add_saved(&self, bytes: usize) {
-        let mut saved = self
-            .turn_bytes_saved
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        *saved += bytes as u64;
+        self.turn_bytes_saved
+            .fetch_add(bytes as u64, Ordering::Relaxed);
     }
 }
 

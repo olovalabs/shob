@@ -504,6 +504,7 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     assert!(!marker.exists());
     assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: true, output, .. } if name == "write" && output.contains("Plan Mode"))));
     assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, output, .. } if name == "read" && output.contains("benchmark fixture"))));
+    assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, output, .. } if name == "codemode" && output.contains("benchmark fixture") && output.contains("Plan Mode"))));
     let plan = plan_events.iter().find_map(|event| match event {
         AgentEvent::Plan(plan) => Some(plan),
         _ => None,

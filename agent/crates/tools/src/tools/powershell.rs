@@ -99,7 +99,6 @@ impl AgentTool for PowerShellTool {
             Some(path) if tokio::fs::metadata(&path).await.is_ok() => path,
             _ => std::path::PathBuf::from("powershell.exe"),
         };
-        super::bash::emit_update(&on_update, String::new(), None, None);
         let progress_update = on_update.clone();
         let capture = execute_shell_with_capture(
             &self.env,

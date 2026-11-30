@@ -45,7 +45,7 @@ pub(crate) fn prompt_metadata() -> extensions::ToolPromptMetadata {
                 .into(),
         ),
         prompt_guidelines: vec![
-            "Use subagent when a task benefits from isolated context or parallel exploration. Issue independent calls in the same response to run them concurrently. Give each worker a clear deliverable. The tool returns its report and, when available, a transcript path you can read in sections for more detail."
+            "Handle simple lookups directly. Delegate a substantial independent task when it needs isolated context. Give each worker a bounded deliverable; issue independent delegations in one response so they run concurrently."
                 .into(),
         ],
     }
@@ -382,7 +382,7 @@ impl AgentTool for SubagentTool {
         });
 
         let prompt = format!(
-            "You are a delegated {role} subagent. Complete the task in at most {max_turns} turns. Do not attempt to spawn subagents or delegate work. Work only in the current project and return a concise, verified final report.\n\nTask:\n{task}"
+            "You are a delegated {role} subagent. You have at most {max_turns} model responses, including your final report. Reserve the last response for findings and any unresolved questions, without tool calls. Do not delegate. Work only in the current project.\n\nTask:\n{task}"
         );
 
         let execution_scope = Arc::clone(&child.execution_scope);
