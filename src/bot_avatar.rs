@@ -938,9 +938,9 @@ mod tests {
             )
         {
             let image = renderer.render_single_frame(svg.as_bytes(), 0.125).unwrap();
-            let pixels = image.as_bytes(0).unwrap();
-            assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] == 255), "{svg}");
-            assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] == 0), "{svg}");
+            let (pixels, _) = image.as_bytes(0).unwrap().as_chunks::<4>();
+            assert!(pixels.iter().any(|pixel| pixel[3] == 255), "{svg}");
+            assert!(pixels.iter().any(|pixel| pixel[3] == 0), "{svg}");
         }
     }
 
