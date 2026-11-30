@@ -131,6 +131,7 @@ fn remote_sync_targets_the_selected_branch_and_refuses_divergence() {
 
 #[test]
 fn files_workspace_restores_drafts_and_renders_both_themes() {
+    use crate::SessionKind;
     use crate::resize_tests::{DrawFrame as _, TestAppContext, open_app};
     #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
@@ -151,7 +152,7 @@ fn files_workspace_restores_drafts_and_renders_both_themes() {
     run(&root, &["commit", "-qm", "initial"]).unwrap();
     cx.update_window_entity(&state, |state, window, cx| {
         state.projects[0].path = root.clone();
-        state.settings.agent_layout = true;
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
         let chat = &mut state.pane_mut(1).unwrap().chat;
         chat.active = true;
         chat.workspace_override = Some(root.clone());

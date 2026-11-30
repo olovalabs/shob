@@ -43,7 +43,7 @@ impl AppState {
         let tokens = self.tokens(cx);
         let pane_id = pane.id;
         let bot = self.bot_for_pane(pane_id);
-        let agent_layout = self.settings.agent_layout || bot.is_some();
+        let agent_layout = self.pane_uses_agent_layout(pane_id);
         let default_screen: Option<AnyElement> = if pane.chat.visible_messages().is_empty() {
             let screen = div()
                 .id(("agent-default-screen", pane_id))
@@ -1017,7 +1017,7 @@ impl AppState {
             return;
         };
         let next_id = self.next_id;
-        self.create_project_session(project, false, window, cx);
+        self.create_project_session(project, SessionKind::Terminal, window, cx);
         if self.focused_pane_id != Some(next_id) {
             return;
         }

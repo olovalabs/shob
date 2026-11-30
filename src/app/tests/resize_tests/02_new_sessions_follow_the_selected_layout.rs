@@ -1,27 +1,101 @@
 #[test]
-fn new_sessions_follow_the_selected_layout() {
+fn sidebar_picker_creates_and_reselects_agent_and_terminal_sessions() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
-    cx.update_window_entity(&state, |s, window, cx| {
-        s.switch_agent_layout(window, cx);
-        s.create_new_session_in_project(0, window, cx);
-        let session = s.projects[0].sessions.last().unwrap();
-        let chat = session.panes.iter().find(|pane| pane.one_mode).unwrap();
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let open_picker = |cx: &mut VisualTestContext| {
+        cx.draw_frame().unwrap();
+        let button = cx.debug_bounds("sidebar-new-thread").unwrap();
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("new-session-project-modal").is_some());
+    };
+    open_picker(&mut cx);
+    assert!(cx.debug_bounds("new-session-new-project").is_none());
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-project-modal").is_none());
+    assert!(cx.debug_bounds("agent-conversation-header").is_some());
+    let (agent_id, agent_pane) = state.read_with(&cx, |state, _| {
+        let session = state.active_session().unwrap();
+        let chat = state.one_mode_pane(session).unwrap();
+        assert_eq!(session.kind, SessionKind::Agent);
         assert!(chat.chat.active);
-        assert_eq!(s.focused_pane_id, Some(chat.id));
-        assert!(
-            session
-                .panes
-                .iter()
-                .filter(|pane| !pane.one_mode)
-                .all(|pane| !pane.chat.active)
+        assert_eq!(state.focused_pane_id, Some(chat.id));
+        (session.id, chat.id)
+    });
+
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.poll_sessions_status_with(&HashMap::new(), cx);
+        assert_eq!(state.active_session().unwrap().title.as_str(), "Agent 2");
+    });
+
+    open_picker(&mut cx);
+    let terminal = cx.debug_bounds("new-session-terminal").unwrap();
+    cx.simulate_click(terminal.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-project-modal").is_none());
+    assert!(cx.debug_bounds("agent-conversation-header").is_none());
+    let terminal_id = state.read_with(&cx, |state, _| {
+        assert_eq!(state.active_project_idx, 0);
+        assert_eq!(state.projects[0].sessions.len(), 3);
+        let session = state.active_session().unwrap();
+        let [pane] = session.panes.as_slice() else {
+            panic!("a new terminal session starts with one shell");
+        };
+        assert_eq!(session.kind, SessionKind::Terminal);
+        assert!(!pane.chat.active && !pane.one_mode && !pane.tool_panel);
+        assert_eq!(state.focused_pane_id, Some(pane.id));
+        session.id
+    });
+
+    for (id, kind) in [
+        (agent_id, SessionKind::Agent),
+        (terminal_id, SessionKind::Terminal),
+    ] {
+        let selector = Box::leak(format!("session-row-{id}").into_boxed_str());
+        let row = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(row.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert_eq!(
+            cx.debug_bounds("agent-conversation-header").is_some(),
+            kind == SessionKind::Agent,
         );
-        s.switch_agent_layout(window, cx);
-        s.create_new_session_in_project(0, window, cx);
-        let session = s.projects[0].sessions.last().unwrap();
-        assert_eq!(session.panes.len(), 1);
-        assert!(!session.panes[0].one_mode);
-        assert!(!session.panes[0].chat.active);
+        state.read_with(&cx, |state, _| {
+            let session = state.active_session().unwrap();
+            assert_eq!(session.id, id);
+            assert_eq!(session.kind, kind);
+            if kind == SessionKind::Agent {
+                assert_eq!(state.focused_pane_id, Some(agent_pane));
+            }
+        });
+    }
+}
+
+#[test]
+fn empty_workspace_starts_with_an_agent_session() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.startup_loaded = false;
+        state.apply_saved_workspace(
+            RestoreData {
+                workspace: workspace_state::SavedWorkspace::default(),
+                scrollbacks: HashMap::new(),
+                transcripts: HashMap::new(),
+            },
+            cx,
+        );
+        state.focus_workspace_pane(state.focused_pane_id.unwrap(), window, cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_some());
+    state.read_with(&cx, |state, _| {
+        let session = state.active_session().unwrap();
+        let chat = state.one_mode_pane(session).unwrap();
+        assert_eq!(session.kind, SessionKind::Agent);
+        assert!(chat.chat.active);
+        assert_eq!(state.focused_pane_id, Some(chat.id));
     });
 }
 
@@ -34,7 +108,7 @@ fn new_panes_start_without_a_model() {
     });
     state.read_with(&cx, |s, _| {
         assert_eq!(s.settings.default_agent_model, None);
-        let pane = &s.projects[0].sessions.last().unwrap().panes[0];
+        let pane = s.pane_ref(s.focused_pane_id.unwrap()).unwrap();
         assert_eq!(pane.chat.selected_model, None);
     });
 }
@@ -388,7 +462,7 @@ fn one_view_completion_menu_is_centered_on_composer() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, window, cx| {
-        s.switch_agent_layout(window, cx);
+        s.create_project_session(0, SessionKind::Agent, window, cx);
         let pane_id = s.focused_pane_id.unwrap();
         let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
         input.update(cx, |input, cx| input.set_value("/", window, cx));
@@ -417,7 +491,7 @@ fn completion_menu_closes_on_outside_click() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let pane_id = cx.update_window_entity(&state, |s, window, cx| {
-        s.switch_agent_layout(window, cx);
+        s.create_project_session(0, SessionKind::Agent, window, cx);
         let pane_id = s.focused_pane_id.unwrap();
         let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
         input.update(cx, |input, cx| input.set_value("/", window, cx));
@@ -512,7 +586,7 @@ fn browser_agent_routes_to_the_visible_thread_without_taking_focus() {
     cx.draw_frame().unwrap();
     cx.update_window_entity(&state, |s, window, cx| {
         let owner = s.projects[0].sessions[0].panes[0].id;
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.set_chat_mode(owner, true, window, cx);
         let pane = s.pane_mut(owner).unwrap();
         pane.chat.running = true;
@@ -558,7 +632,10 @@ fn skills_add_and_slash_completion_draft_without_sending() {
     let (mut cx, state) = open_app(&mut app);
     cx.simulate_resize(size(px(1120.0), px(760.0)));
     cx.update_window_entity(&state, |s, window, cx| {
-        let pane_id = s.projects[0].sessions[0].panes[0].id;
+        let session = &mut s.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        session.panes[0].one_mode = true;
+        let pane_id = session.panes[0].id;
         s.set_chat_mode(pane_id, true, window, cx);
         let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
         set_input_text(&input, "My existing draft".into(), window, cx);
@@ -812,12 +889,12 @@ fn agent_title_labels_the_sidebar_session() {
     let (mut cx, state) = open_app(&mut cx);
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |s, window, cx| {
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.focus_one_chat(pane_id, window, cx);
         let chat_id = s.focused_pane_id.unwrap();
         assert_ne!(chat_id, pane_id);
-        assert!(s.sidebar_thread_groups().active.is_empty());
-        assert!(s.sidebar_search_thread_refs("").is_empty());
+        assert_eq!(s.sidebar_thread_groups().active.len(), 1);
+        assert_eq!(s.sidebar_search_thread_refs("").len(), 1);
         s.pane_mut(chat_id)
             .unwrap()
             .chat

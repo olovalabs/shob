@@ -14,14 +14,13 @@ impl AppState {
         let mut title_changed = false;
         let mut panes_polled = 0u64;
         let focused_id = self.focused_pane_id;
-        let agent_layout = self.settings.agent_layout;
         // `SHOB_STATUS_DEBUG=1` dumps every detection pass: the facts that went in
         // and the badge that came out. Without this the poller is invisible.
         let debug = status::debug_enabled();
         let trace = status::trace_enabled();
         for project in &mut self.projects {
             for session in &mut project.sessions {
-                let default_primary_id = if agent_layout {
+                let default_primary_id = if session.kind == SessionKind::Agent {
                     session
                         .panes
                         .iter()
@@ -600,10 +599,13 @@ impl AppState {
                         session.logo = next_logo;
                         changed = true;
                     }
-                    // An agent conversation is named by its own title; only
-                    // panes without one fall back to the shell's OSC title.
-                    let sidebar_title = conversation_title.unwrap_or(primary_title);
-                    if session.title.as_str() != sidebar_title {
+                    // Until its first prompt gets a title, an Agent session
+                    // keeps its placeholder rather than taking the PTY title.
+                    let sidebar_title = conversation_title
+                        .or_else(|| (session.kind == SessionKind::Terminal).then_some(primary_title));
+                    if let Some(sidebar_title) = sidebar_title
+                        && session.title.as_str() != sidebar_title
+                    {
                         let shared = SharedString::from(sidebar_title);
                         session.title = shared;
                         session.display_title = truncate_title(&session.title);
@@ -829,6 +831,6 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.create_project_session(project_idx, self.settings.agent_layout, window, cx);
+        self.create_project_session(project_idx, SessionKind::Agent, window, cx);
     }
 }

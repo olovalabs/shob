@@ -932,7 +932,7 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     cx.simulate_resize(gpui::size(px(1400.0), px(800.0)));
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |state, _, cx| {
-        state.settings.agent_layout = true;
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
         let pane = state.pane_mut(pane_id).unwrap();
         pane.chat.active = true;
         push_chat_event(

@@ -130,7 +130,7 @@ Shob follows Zed's per-platform directory convention (`src/paths.rs`):
 ```
 
 - `settings.json` is user-editable and parsed as JSONC (comments allowed). Agent model and permission selections are app-wide; explicit changes are saved atomically off the UI thread without waiting for the workspace debounce.
-- `workspace.json` is auto-managed and debounced (300 ms) with an atomic temp+rename write and a generation guard. It records project paths, tab titles/logos, the split tree, per-pane cwd, input drafts, command history, and selected agent models/session ids.
+- `workspace.json` is auto-managed and debounced (300 ms) with an atomic temp+rename write and a generation guard. It records project paths, session kinds and titles/logos, the split tree, per-pane cwd, input drafts, command history, and selected agent models/session ids.
 - Scrollback is written separately so the debounced hot path stays small. Periodic autosave snapshots one pane at a time and writes off the UI thread. Scrollback and workspace writers reject older snapshots after deletion. Close and quit still flush synchronously. Restored panes seed the previous buffer; a fresh shell starts in the saved cwd only when shown or sent input.
 - Agent transcripts are appended as raw events and replayed through `push_chat_event`, so the restored UI matches the previous session exactly. Embedded sessions reopen their durable session id. Historical OMP sessions restore their transcript.
 - Window geometry is loaded synchronously before `open_window`, validated against the current displays, and saved on close/quit.

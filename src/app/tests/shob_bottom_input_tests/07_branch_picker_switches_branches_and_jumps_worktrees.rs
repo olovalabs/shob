@@ -15,7 +15,7 @@ fn branch_picker_switches_branches_and_jumps_worktrees() {
         s.projects[0].path = repo.clone();
         s.projects[0].name = SharedString::from("branch-repo");
         s.set_chat_mode(pane_id, true, window, cx);
-        s.settings.agent_layout = true;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.palette_scheme = PaletteScheme::MidnightGarden;
         s.theme_preference = ThemePreference::Dark;
         s.apply_theme_preference(Some(window), cx);
@@ -185,11 +185,11 @@ fn sidebar_working_section_counts_and_keeps_active_when_collapsed() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |state, _, cx| {
-        state.settings.agent_layout = false;
         state.settings.sidebar.working_expanded = true;
         state.projects[0].sessions[0].status = SessionStatus::Working;
         let title: SharedString = "Other running task".into();
         state.projects[0].sessions.push(Session {
+            kind: SessionKind::Terminal,
             id: 999,
             uid: "working-test".into(),
             scratch_dir: None,
@@ -310,7 +310,6 @@ fn sidebar_new_projectless_sessions_use_separate_workspaces_and_restore() {
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |state, _, cx| {
         state.scratch_dir = scratch.path().join("scratch");
-        state.settings.agent_layout = true;
         state.settings.sidebar.project_scope = Some(state.projects[0].path.clone());
         cx.notify();
     });
@@ -327,22 +326,24 @@ fn sidebar_new_projectless_sessions_use_separate_workspaces_and_restore() {
         assert!(state.settings.sidebar.project_scope.is_none());
         let chat = state.active_session().unwrap();
         let pane = state.one_mode_pane(chat).unwrap();
+        assert_eq!(chat.kind, SessionKind::Agent);
         assert!(pane.chat.active);
         (chat.uid.clone(), state.agent_working_directory(pane))
     });
 
-    cx.update_window_entity(&state, |state, window, cx| {
-        state.switch_agent_layout(window, cx);
-    });
     cx.draw_frame().unwrap();
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-alt-n"
-    } else {
-        "ctrl-alt-n"
-    });
+    let new_thread = cx.debug_bounds("sidebar-new-thread").unwrap();
+    cx.simulate_click(new_thread.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    cx.simulate_input("TERMINAL");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-terminal").is_some());
+    assert!(cx.debug_bounds("new-session-no-project").is_none());
+    cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     let (terminal_uid, terminal_dir, saved) = cx.update_window_entity(&state, |state, window, cx| {
         let terminal = state.active_session().unwrap();
+        assert_eq!(terminal.kind, SessionKind::Terminal);
         assert!(!terminal.panes[0].chat.active);
         let terminal_uid = terminal.uid.clone();
         let terminal_dir = state.pane_cwd_path(&terminal.panes[0]).unwrap();
@@ -375,9 +376,11 @@ fn sidebar_new_projectless_sessions_use_separate_workspaces_and_restore() {
             panic!("expected one chat and one terminal session without a project");
         };
         assert_eq!(chat.uid, chat_uid);
+        assert_eq!(chat.kind, SessionKind::Agent);
         let pane = state.one_mode_pane(chat).unwrap();
         assert_eq!(state.agent_working_directory(pane), chat_dir);
         assert_eq!(state.active_session().unwrap().uid, terminal_uid);
+        assert_eq!(terminal.kind, SessionKind::Terminal);
         assert_eq!(terminal.panes.len(), 2);
         assert!(
             terminal

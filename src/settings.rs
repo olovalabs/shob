@@ -218,8 +218,6 @@ pub struct AppSettings {
     #[serde(alias = "trusted_omp_workspaces")]
     pub trusted_shob_workspaces: Vec<PathBuf>,
     pub sidebar: SavedSidebar,
-    /// Show one centered agent conversation instead of the split workspace.
-    pub agent_layout: bool,
     pub preferred_editor: Option<String>,
     pub project_scripts: std::collections::BTreeMap<PathBuf, Vec<ProjectScript>>,
     pub window: Option<SavedWindow>,
@@ -249,7 +247,6 @@ impl Default for AppSettings {
             favorite_agent_models: Vec::new(),
             trusted_shob_workspaces: Vec::new(),
             sidebar: SavedSidebar::default(),
-            agent_layout: true,
             preferred_editor: None,
             project_scripts: Default::default(),
             window: None,
@@ -498,7 +495,6 @@ mod tests {
     #[test]
     fn settings_roundtrip() {
         let settings = AppSettings {
-            agent_layout: true,
             preferred_editor: Some("Zed".into()),
             project_scripts: [(
                 PathBuf::from("/tmp/project"),
@@ -665,13 +661,6 @@ mod tests {
         assert!(settings.restore.scrollback);
         assert!(settings.restore.sessions);
         assert!(settings.sidebar.visible);
-        assert!(settings.agent_layout);
-        assert!(parse_jsonc::<AppSettings>("{}").unwrap().agent_layout);
-        assert!(
-            !parse_jsonc::<AppSettings>(r#"{"agent_layout": false}"#)
-                .unwrap()
-                .agent_layout
-        );
     }
 
     #[test]
@@ -755,7 +744,7 @@ mod memory_settings_tests {
         let settings: AppSettings =
             serde_json::from_str(r#"{"version":1,"agent_layout":false}"#).unwrap();
         assert_eq!(settings.memory, MemorySettings::default());
-        assert!(!settings.agent_layout);
+        assert!(settings.restore.sessions);
     }
 
     #[test]

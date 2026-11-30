@@ -147,6 +147,7 @@ impl AppState {
                         workspace_state::SavedSession {
                             id: session.id,
                             uid: session.uid.clone(),
+                            kind: Some(session.kind),
                             title: session.title.to_string(),
                             display_title: session.display_title.to_string(),
                             logo: session.logo.to_string(),
@@ -721,8 +722,20 @@ impl AppState {
                 });
                 let session_id = saved_session.id.max(1);
                 focus_by_session.insert(session_id, saved_session.focused_pane);
+                let kind = saved_session.kind.unwrap_or_else(|| {
+                    if self.bots.contains_key(&saved_session.uid)
+                        || panes.iter().any(|pane| {
+                            !pane.tool_panel && (pane.one_mode || pane.chat.active || pane.legacy_chat)
+                        })
+                    {
+                        SessionKind::Agent
+                    } else {
+                        SessionKind::Terminal
+                    }
+                });
                 sessions.push(Session {
                     id: session_id,
+                    kind,
                     uid: if saved_session.uid.is_empty() {
                         paths::uid("s")
                     } else {
@@ -798,7 +811,7 @@ impl AppState {
                     cx,
                 )
             {
-                let title = SharedString::from("terminal 1");
+                let title = SharedString::from("Agent 1");
                 let mut pane =
                     TerminalPane::new(id, generation, terminal, title.clone(), title.clone(), pid);
                 pane.cwd = Some(default_dir.clone());
@@ -807,6 +820,7 @@ impl AppState {
                 pane.terminal_subscription = Some(terminal_subscription);
                 let session = Session {
                     id,
+                    kind: SessionKind::Agent,
                     uid: paths::uid("s"),
                     scratch_dir: None,
                     title: title.clone(),
@@ -988,7 +1002,7 @@ impl AppState {
     fn visible_pane_ids(&self) -> HashSet<usize> {
         if self
             .active_session()
-            .is_some_and(|session| self.session_uses_agent_layout(session))
+            .is_some_and(|session| session.kind == SessionKind::Agent)
         {
             return self
                 .active_session()

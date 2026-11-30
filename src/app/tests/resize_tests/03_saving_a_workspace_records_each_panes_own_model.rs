@@ -81,6 +81,7 @@ fn restored_panes_use_the_global_model() {
             expanded: true,
             active_session: 0,
             sessions: vec![workspace_state::SavedSession {
+                kind: Some(SessionKind::Terminal),
                 id: 2,
                 uid: "s-1".into(),
                 title: "agent".into(),
@@ -217,6 +218,7 @@ fn restored_pane_adopts_the_global_model() {
             expanded: true,
             active_session: 0,
             sessions: vec![workspace_state::SavedSession {
+                kind: Some(SessionKind::Terminal),
                 id: 2,
                 uid: "s-1".into(),
                 title: "agent".into(),

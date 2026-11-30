@@ -100,7 +100,7 @@ impl AppState {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if let Some(index) = this.projects.iter().position(|project| project.id == id) {
-                        this.create_new_sidebar_session(Some(index), window, cx);
+                        this.create_new_sidebar_session(Some(index), SessionKind::Agent, window, cx);
                     }
                 }));
             let header = div()
@@ -197,7 +197,7 @@ impl AppState {
         let new = self.sidebar_thread_menu_row("sidebar-folder-menu-new", "New thread", "icons/square-pen.svg", tokens,
             move |this, window, cx| {
                 if let Some(index) = this.projects.iter().position(|project| project.id == id) {
-                    this.create_new_sidebar_session(Some(index), window, cx);
+                    this.create_new_sidebar_session(Some(index), SessionKind::Agent, window, cx);
                 }
             }, cx).track_focus(&self.sidebar_menu_focus);
         let panel = self.sidebar_context_panel("sidebar-folder-menu", "Project actions", tokens, cx)

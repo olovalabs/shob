@@ -105,6 +105,7 @@ mod token_efficiency;
 mod updater;
 mod window_chrome;
 mod workspace_state;
+use workspace_state::SessionKind;
 mod workspace_switcher;
 
 include!("app/01_init_shob_input_bindings.rs");

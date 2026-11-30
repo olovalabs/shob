@@ -960,7 +960,7 @@ impl AppState {
                 || pane.chat.auth.is_some()
                 || pane.branch_picker.is_some()
                 || pane.chat.active && !pane.chat.requests.is_empty()
-                || (self.session_uses_agent_layout(session)
+                || (session.kind == SessionKind::Agent
                     && !pane.tool_panel_hidden
                     && pane
                         .tool_panel_chooser

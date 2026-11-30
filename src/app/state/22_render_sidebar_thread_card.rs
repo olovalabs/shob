@@ -1106,23 +1106,6 @@ impl AppState {
                     "sidebar-settings", "Settings", SidebarTooltipSide::Top, tokens, cx,
                 ),
             )
-            .child(
-                self.sidebar_tooltip(
-                sidebar_icon_action(
-                    "layout-switch",
-                    "icons/bot.svg",
-                    if self.settings.agent_layout {
-                        "Agent mode on · Switch to split view"
-                    } else {
-                        "Agent mode off · Switch to Agent mode"
-                    },
-                    self.settings.agent_layout,
-                    tokens,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.switch_agent_layout(window, cx))),
-                    "layout-switch", "Switch workspace layout", SidebarTooltipSide::Top, tokens, cx,
-                ),
-            )
             .child(div().flex_1())
             .child(
                 self.sidebar_tooltip(

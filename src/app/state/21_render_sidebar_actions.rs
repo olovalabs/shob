@@ -436,6 +436,15 @@ impl AppState {
                         .text_color(tokens.text_secondary)
                         .into_any_element(),
                 ),
+                NewSessionTarget::Terminal => (
+                    None,
+                    NEW_SESSION_TERMINAL_LABEL.into(),
+                    svg()
+                        .path("icons/terminal.svg")
+                        .size(px(18.0))
+                        .text_color(tokens.text_secondary)
+                        .into_any_element(),
+                ),
             };
             let highlighted = index == selected;
             list = list.child(
@@ -446,6 +455,7 @@ impl AppState {
                         }
                         NewSessionTarget::NoProject => "new-session-no-project".into(),
                         NewSessionTarget::CreateBot => "new-session-create-bot".into(),
+                        NewSessionTarget::Terminal => "new-session-terminal".into(),
                     })
                     .role(gpui::Role::Button)
                     .aria_label(label.clone())
@@ -455,6 +465,9 @@ impl AppState {
                     })
                     .when(target == NewSessionTarget::CreateBot, |row| {
                         row.debug_selector(|| "new-session-create-bot".into())
+                    })
+                    .when(target == NewSessionTarget::Terminal, |row| {
+                        row.debug_selector(|| "new-session-terminal".into())
                     })
                     .w_full()
                     .px(px(8.0))
@@ -523,7 +536,7 @@ impl AppState {
                     .p(px(12.0))
                     .text_sm()
                     .text_color(tokens.text_secondary)
-                    .child("No matching projects"),
+                    .child("No matching projects or actions"),
             );
         }
         let hints = [
@@ -643,7 +656,7 @@ impl AppState {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(tokens.text_secondary)
-                                    .child("Projects"),
+                                    .child("Projects and actions"),
                             )
                             .child(list),
                     )

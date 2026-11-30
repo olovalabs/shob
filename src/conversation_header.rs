@@ -14,7 +14,7 @@ impl AppState {
 
     pub(crate) fn focused_conversation_pane(&self) -> Option<&TerminalPane> {
         let session = self.active_session()?;
-        if !self.session_uses_agent_layout(session) {
+        if session.kind != SessionKind::Agent {
             return None;
         }
         let pane = self.one_mode_pane(session)?;

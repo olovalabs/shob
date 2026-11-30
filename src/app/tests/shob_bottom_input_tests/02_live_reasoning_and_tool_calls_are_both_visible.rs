@@ -127,7 +127,7 @@ fn plan_mode_card_opens_a_right_tab_and_skip_does_not_implement() {
     let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |s, window, cx| {
         if output.is_some() {
-            s.settings.agent_layout = true;
+            s.projects[0].sessions[0].kind = SessionKind::Agent;
             s.sidebar_visible = false;
             s.theme_preference = ThemePreference::Dark;
             s.apply_theme_preference(Some(window), cx);
@@ -961,7 +961,7 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
     let (mut cx, state) = open_app(&mut app);
     let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |state, window, cx| {
-        state.settings.agent_layout = true;
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
         state.sidebar_visible = false;
         state.theme_preference = ThemePreference::Dark;
         state.apply_theme_preference(Some(window), cx);

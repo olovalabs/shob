@@ -77,6 +77,7 @@ fn full_workspace_roundtrips() {
             active_session: 0,
             sessions: vec![SavedSession {
                 id: 2,
+                kind: None,
                 uid: "s-1".into(),
                 title: "agent".into(),
                 display_title: "agent".into(),
@@ -191,6 +192,7 @@ fn explicit_automatic_model_survives_a_round_trip() {
             active_session: 0,
             sessions: vec![SavedSession {
                 id: 2,
+                kind: None,
                 uid: "s-1".into(),
                 title: "agent".into(),
                 display_title: "agent".into(),
@@ -320,6 +322,7 @@ fn max_id_includes_split_nodes() {
             id: 1,
             sessions: vec![SavedSession {
                 id: 2,
+                kind: None,
                 tree: SavedPaneNode::Split {
                     id: 99,
                     axis: SavedAxis::Horizontal,
@@ -384,6 +387,7 @@ fn atomic_save_and_load_roundtrip() {
             active_session: 0,
             sessions: vec![SavedSession {
                 id: 2,
+                kind: None,
                 uid: "s-1".into(),
                 title: "shell".into(),
                 display_title: "shell".into(),
@@ -451,6 +455,7 @@ fn workspace_with_session(session_uid: &str) -> SavedWorkspace {
             name: "one".into(),
             sessions: vec![SavedSession {
                 id: 2,
+                kind: None,
                 uid: session_uid.into(),
                 tree: SavedPaneNode::Leaf { pane: 3 },
                 panes: vec![SavedPane {

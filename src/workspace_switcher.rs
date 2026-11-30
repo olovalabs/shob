@@ -1027,7 +1027,7 @@ impl AppState {
             return;
         };
         if project.sessions.is_empty() {
-            self.create_project_session(project_idx, true, window, cx);
+            self.create_project_session(project_idx, SessionKind::Agent, window, cx);
         } else {
             self.activate_project(project_idx, window, cx);
         }
