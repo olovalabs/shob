@@ -264,9 +264,6 @@ impl AgentTool for BashTool {
         }
         let command = execution.command;
 
-        // Initial empty update (mirrors TS `onUpdate?.({ content: [], details: undefined })`).
-        emit_update(&on_update, String::new(), None, None);
-
         // Capture owns one timer, so quiet chunks flush without another read.
         // Snapshot construction remains lazy and happens only on notification.
         let on_update_for_cb = on_update.clone();

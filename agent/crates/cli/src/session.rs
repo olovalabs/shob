@@ -122,7 +122,17 @@ pub(crate) fn file_io_router(harness: &AgentHarness) -> Option<Arc<tools::file_i
 
 /// The coding tools registered by the CLI by default.
 pub const BUILTIN_TOOL_NAMES: &[&str] = &[
-    "read", "bash", "edit", "write", "docs", "grep", "find", "ls", "output", "batch",
+    "read",
+    "bash",
+    "edit",
+    "write",
+    "docs",
+    "grep",
+    "find",
+    "ls",
+    "output",
+    "batch",
+    tools::tools::codemode::NAME,
 ];
 
 /// The default coding system prompt for the CLI's built-in tools.
@@ -301,7 +311,8 @@ pub use tools::tools::{task_list, user_input};
 /// Keep tool-specific advice out of restricted sessions and extension overrides.
 fn builtin_tool_guideline(name: &str) -> Option<&'static str> {
     Some(match name {
-        "batch" => "For independent reads or searches, use batch by default. Put each tool's fields directly in its calls entry. Use codemode for matching lines only; never batch shell commands or mutations.",
+        "batch" => "Use batch for independent read-only calls. Put each tool's fields directly in its calls entry; never batch shell commands or mutations.",
+        tools::tools::codemode::NAME => "Use codemode for dependent lookups or to filter large tool results before returning them. Prefer a direct call for a single simple action.",
         "grep" => "Use the built-in ripgrep search for repository text searches. Use rg if a shell pipeline needs search.",
         "bash" | "powershell" => "For noisy builds and tests, request output_mode=compact. Keep raw output when exact text matters.",
         "output" => "Inspect the saved log with output before rerunning a command for missing details.",
@@ -324,6 +335,7 @@ fn builtin_tool_snippet(name: &str) -> Option<&'static str> {
         "powershell" => "Execute PowerShell commands on Windows",
         "output" => "Read or search saved command output without rerunning the command",
         "batch" => "Run independent enabled read-only tools with bounded concurrency",
+        tools::tools::codemode::NAME => "Compose active tools in a sandboxed JavaScript script",
         _ => return None,
     })
 }
@@ -3120,6 +3132,10 @@ fn build_tools(ctx: &ExecutionToolContext, args: &Args) -> Vec<HarnessTool> {
             "batch",
             HarnessTool::new(create_batch_tool(Vec::new())).with_replay(ToolReplay::Safe),
         ),
+        (
+            tools::tools::codemode::NAME,
+            HarnessTool::new(Arc::new(tools::tools::codemode::Codemode)),
+        ),
     ];
 
     // Add PowerShell tool on Windows
@@ -4969,7 +4985,7 @@ mod tests {
         let none = default_system_prompt_with_tools("/tmp/proj", false, &[]);
         assert!(none.contains("Available tools:\n(none)"));
         for rule in [
-            "use batch by default",
+            "Use batch for independent",
             "Use codemode",
             "output_mode=compact",
             "Inspect the saved log",
@@ -5117,6 +5133,10 @@ mod tests {
                 "{read_only} is side-effect free, so recovery may re-run it"
             );
         }
+        assert_eq!(
+            replay_of(tools::tools::codemode::NAME),
+            Some(ToolReplay::Never)
+        );
         for mutating in ["bash", "edit", "write", "powershell"] {
             if let Some(replay) = replay_of(mutating) {
                 assert_eq!(

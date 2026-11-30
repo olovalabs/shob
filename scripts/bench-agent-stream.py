@@ -78,7 +78,20 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
             else:
                 tools = [("read", {"path": "fixture.txt"}),
-                         ("write", {"path": "plan-marker.txt", "content": "written"})]
+                         ("write", {"path": "plan-marker.txt", "content": "written"}),
+                         ("codemode", {"code": (
+                             '// @options: {"timeout_ms": 5000}\n'
+                             "if (!describeTool('read')?.parameters || !(await searchTools('read')).length) "
+                             "throw Error('missing tool discovery'); "
+                             "const [a, b] = await Promise.all(["
+                             "tools.read({path: 'alpha.txt'}), tools.read({path: 'beta.txt'})]); "
+                             "if (typeof require !== 'undefined' || typeof fetch !== 'undefined' || tools.codemode) "
+                             "throw Error('unexpected host capability'); "
+                             "const path = a.length && b.length ? 'fixture.txt' : 'missing'; "
+                             "text(await tools.read({path})); "
+                             "try { await tools.write({path: 'plan-marker.txt', content: 'unauthorized'}); } "
+                             "catch (error) { return error.message; }"
+                         )})]
         elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts) and messages[-1]["role"] != "tool":
             tools = [("write", {"path": "plan-marker.txt", "content": "written"})]
         fail = any("Fail request." in prompt for prompt in prompts)

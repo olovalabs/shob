@@ -485,7 +485,10 @@ pub async fn execute_shell_with_capture(
             }
         }
         let progress = state.create_progress();
-        if let Some(cb) = on_chunk.as_mut() {
+        if let Some(cb) = on_chunk
+            .as_mut()
+            .filter(|_| dirty || options.update_interval.is_none())
+        {
             cb("", &|| Some(progress.clone()));
             progress_updates += 1;
         }
@@ -785,6 +788,26 @@ mod tests {
         assert_eq!(capture.exit_code, Some(7));
         assert_eq!(capture.output, "diagnostic\n");
         assert!(capture.full_output_path.is_none());
+    }
+
+    #[tokio::test]
+    async fn coalesced_capture_only_notifies_for_new_output() {
+        for chunks in [vec![], vec![String::from("ready")]] {
+            let expected = chunks.len();
+            let env: Arc<dyn ExecutionEnv> = Arc::new(CaptureEnv::new(chunks));
+            let capture = execute_shell_with_capture(
+                &env,
+                "short",
+                ShellCaptureOptions {
+                    update_interval: Some(Duration::from_millis(100)),
+                    on_chunk: Some(Box::new(|_, _| {})),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(capture.metrics.progress_updates, expected);
+        }
     }
 
     #[tokio::test]

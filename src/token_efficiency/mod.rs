@@ -184,18 +184,26 @@ pub fn record_turn(row: TurnRow) {
     let Ok(mut slot) = METRICS.lock() else {
         return;
     };
-    if slot.is_none() {
-        *slot = Some(metrics_sink());
-    }
-    if let Some(sink) = slot.as_mut() {
-        sink.record(row);
-    }
+    slot.get_or_insert_with(|| MetricsSink::in_memory(64))
+        .record(row);
+    drop(slot);
+    // Diagnostic rows may be dropped under disk backpressure; the live totals are exact.
+    let _ = METRICS_WRITER.try_send(row);
 }
 
-fn metrics_sink() -> MetricsSink {
-    // 64 rows is enough for a UI status line and bounds memory on a long run.
-    MetricsSink::with_file(MetricsSink::default_path(&crate::paths::data_dir()), 64)
-}
+static METRICS_WRITER: std::sync::LazyLock<std::sync::mpsc::SyncSender<TurnRow>> =
+    std::sync::LazyLock::new(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let _ = std::thread::Builder::new()
+            .name("shob-usage-log".into())
+            .spawn(move || {
+                let path = MetricsSink::default_path(&crate::paths::data_dir());
+                for row in rx {
+                    MetricsSink::append(&path, row);
+                }
+            });
+        tx
+    });
 
 /// A snapshot of the current session's metrics, for the UI.
 pub fn metrics_summary() -> Option<Summary> {

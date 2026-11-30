@@ -86,6 +86,7 @@ pub struct ToolProgram {
     observer: Option<Arc<dyn ToolProgramObserver>>,
     starts: Arc<AtomicUsize>,
     state: Mutex<State>,
+    completed: Notify,
     serial: RwLock<()>,
     active: Arc<Semaphore>,
     tree_active: Arc<Semaphore>,
@@ -157,6 +158,7 @@ impl ToolProgram {
                         && t.execution_mode() == ToolExecutionMode::Sequential
                 }),
             state: Mutex::default(),
+            completed: Notify::new(),
             serial: RwLock::new(()),
             active: Arc::new(Semaphore::new(8)),
             terminated: AtomicBool::new(false),
@@ -211,6 +213,24 @@ impl ToolProgram {
     ) -> Result<(), String> {
         self.state.lock().unwrap().accounting.merge(result)
     }
+    pub async fn wait_result(&self, id: &str) -> Result<Value, String> {
+        loop {
+            let completed = self.completed.notified();
+            {
+                let state = self.state.lock().unwrap();
+                let request = state.requests.get(id).ok_or("unknown nested request")?;
+                if let Some(result) = &request.result {
+                    return Ok(result.clone());
+                }
+            }
+            tokio::select! {
+                biased;
+                _ = self.signal.cancelled() => return Err("nested invocation cancelled".into()),
+                _ = completed => {}
+            }
+        }
+    }
+
     pub fn handle(self: &Arc<Self>, args: Value) -> BoxFuture<'static, Result<Value, String>> {
         let this = self.clone();
         Box::pin(async move { this.handle_inner(args).await })
@@ -361,6 +381,7 @@ impl ToolProgram {
                         {
                             request.result = Some(reply);
                         }
+                        this.completed.notify_waiters();
                     };
                     let (mut result, mut published) = {
                         let work = async {

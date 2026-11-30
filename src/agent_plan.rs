@@ -7,7 +7,7 @@ pub(crate) const PLACEHOLDER: &str = "Describe your task to generate a plan…";
 pub(crate) const REVISION_PLACEHOLDER: &str = "No, and tell Shob what to do differently";
 const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
 
-pub(crate) const INSTRUCTIONS: &str = "Plan Mode is active. Do not implement, edit, or run shell commands. Inspect relevant code and project instructions with read, grep, find and ls; batch independent calls to those tools. Ask the user with ask_user only when a decision cannot reasonably be inferred and would materially change the plan. Once decisions are resolved, call propose_plan by itself with Markdown starting with a single H1 title. Include the goal, concrete ordered steps, significant assumptions or tradeoffs, and how to verify the outcome. Make the plan actionable for another agent without another round of discovery. Do not emit the plan a second time as chat text. If the user gives feedback, revise the proposal rather than implementing it.";
+pub(crate) const INSTRUCTIONS: &str = "Plan Mode is active. Do not implement, edit, or run shell commands. Inspect relevant code and project instructions with read, grep, find and ls; batch independent calls to those tools or use codemode for dependent read-only lookups. Ask the user with ask_user only when a decision cannot reasonably be inferred and would materially change the plan. Once decisions are resolved, call propose_plan by itself with Markdown starting with a single H1 title. Include the goal, concrete ordered steps, significant assumptions or tradeoffs, and how to verify the outcome. Make the plan actionable for another agent without another round of discovery. Do not emit the plan a second time as chat text. If the user gives feedback, revise the proposal rather than implementing it.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proposal {
@@ -90,7 +90,7 @@ pub(crate) fn allowed(planning: bool, name: &str, args: &Value) -> bool {
     exploration_tool(name)
         || matches!(
             name,
-            embedded::user_input::QUESTION | embedded::user_input::FORM | TOOL
+            "codemode" | embedded::user_input::QUESTION | embedded::user_input::FORM | TOOL
         )
 }
 
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn plan_tool_policy_fails_closed() {
-        for name in ["read", "grep", "find", "ls", "ask_user", TOOL] {
+        for name in ["read", "grep", "find", "ls", "codemode", "ask_user", TOOL] {
             assert!(allowed(true, name, &Value::Null), "{name}");
         }
         for name in [

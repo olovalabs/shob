@@ -896,11 +896,20 @@ impl PendingEvent {
                         details: result.details.clone(),
                     }
                 });
+                let output = if name == "codemode" {
+                    let progress = &result.details["toolProgram"];
+                    match (progress["tool"].as_str(), progress["phase"].as_str()) {
+                        (Some(tool), Some(phase)) => format!("{tool}: {phase}"),
+                        _ => tool_result_text(&result),
+                    }
+                } else {
+                    tool_result_text(&result)
+                };
                 (
                     SessionEvent::ToolUpdate {
                         id: Some(id),
                         name,
-                        output: tool_result_text(&result),
+                        output,
                     },
                     details,
                 )

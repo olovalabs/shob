@@ -5,6 +5,7 @@
 
 pub mod bash;
 pub mod batch;
+pub mod codemode;
 pub mod edit;
 pub mod edit_diff;
 pub mod external;

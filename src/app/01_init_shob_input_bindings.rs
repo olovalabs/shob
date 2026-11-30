@@ -602,6 +602,7 @@ fn tool_title(name: &str) -> String {
         "todowrite" | "todo_write" | "todos" => "Todos".into(),
         "browser" | "preview_browser" => "Browser".into(),
         "batch" => "Batch".into(),
+        "codemode" => "Codemode".into(),
         _ => title_case(name),
     }
 }
