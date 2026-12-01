@@ -489,10 +489,7 @@ pub fn turn_paint_due(trace: u64, kind: DeltaKind) -> bool {
     let Some(turn) = turns.get_mut(&trace) else {
         return false;
     };
-    if turn.painted[index] || turn.first[index].is_none() {
-        return false;
-    }
-    true
+    !turn.painted[index] && turn.first[index].is_some()
 }
 
 /// The assistant/reasoning row that first carried `kind` finished a frame.
