@@ -650,42 +650,22 @@ fn run_gui() -> Result<()> {
                         .detach();
                     }
                     let agent_state_weak = app_state.downgrade();
+                    let agent_window = window.window_handle();
                     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-                        let mut reveal_timer = None::<(std::time::Instant, gpui::Task<()>)>;
-                        loop {
-                            let (wake, timer_fired) = if let Some((_, timer)) = &mut reveal_timer {
-                                smol::future::race(
-                                    async { (wake_rx.recv().await, false) },
-                                    async {
-                                        timer.await;
-                                        (Ok(()), true)
-                                    },
-                                ).await
-                            } else {
-                                (wake_rx.recv().await, false)
-                            };
-                            if wake.is_err() {
-                                break;
-                            }
-                            if timer_fired {
-                                reveal_timer = None;
-                            }
-                            // The capacity-one channel coalesces pending wakes.
-                            // Leave any new wake queued while applying this batch.
-                            match agent_state_weak
+                        let frame_queued = Rc::new(std::cell::Cell::new(false));
+                        while wake_rx.recv().await.is_ok() {
+                            let Ok((active, stream_pending)) = agent_state_weak
                                 .update(cx, |state, cx| state.poll_agent_events(cx))
+                            else {
+                                break;
+                            };
+                            agent_streaming.store(active, std::sync::atomic::Ordering::Relaxed);
+                            if stream_pending && !frame_queued.get()
+                                && agent_window.update(cx, |_, window, _| {
+                                    AppState::queue_chat_stream_frame(window, agent_state_weak.clone(), frame_queued.clone());
+                                }).is_err()
                             {
-                                Ok((active, next_reveal)) => {
-                                    agent_streaming.store(active, std::sync::atomic::Ordering::Relaxed);
-                                    if next_reveal != reveal_timer.as_ref().map(|(at, _)| *at) {
-                                        reveal_timer = next_reveal.map(|at| {
-                                            let executor = cx.background_executor();
-                                            let delay = at.saturating_duration_since(executor.now());
-                                            (at, executor.timer(delay))
-                                        });
-                                    }
-                                }
-                                Err(_) => break,
+                                break;
                             }
                             crate::stream_timing::maybe_report();
                             // Return to the platform event loop between bounded

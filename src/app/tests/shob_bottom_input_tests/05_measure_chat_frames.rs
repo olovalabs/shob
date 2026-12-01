@@ -4,7 +4,7 @@ fn measure_chat_frames(
     paragraphs: usize,
     deltas_per_frame: usize,
     live_paragraphs: usize,
-    paced: bool,
+    frame_batched: bool,
 ) {
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);
@@ -90,8 +90,7 @@ fn measure_chat_frames(
     });
     let mut samples = Vec::new();
     let mut input_samples = Vec::new();
-    let cadence_start = std::time::Instant::now();
-    let mut reveal_updates = 0;
+    let mut stream_updates = 0;
     for frame in 0..48 {
         cx.update_window_entity(&state, |state, _, cx| {
             let chat = &mut state.pane_mut(pane_id).unwrap().chat;
@@ -99,15 +98,18 @@ fn measure_chat_frames(
                 let text = if frame % 4 == 3 { "x \n\n" } else { "x " };
                 let event = agent_bridge::AgentEvent::Text(text.into());
                 chat.observe_status(&event);
-                if paced {
+                if frame_batched {
                     assert!(append_chat_stream_delta(&mut chat.messages, ChatRole::Assistant, text, true));
                 } else {
                     push_chat_event(&mut chat.messages, event);
                 }
             }
-            let now = cadence_start + std::time::Duration::from_millis(frame * 16);
-            if !paced || advance_chat_reveal(chat.messages.last_mut().unwrap(), true, now).0 {
-                reveal_updates += 1;
+            if !frame_batched || pending_chat_stream(chat.messages.last().unwrap()) {
+                stream_updates += 1;
+            }
+            if frame_batched {
+                state.publish_chat_streams(cx);
+            } else {
                 chat.active_dirty.set(true);
                 chat.notify_content(cx);
             }
@@ -148,7 +150,7 @@ fn measure_chat_frames(
         crate::stream_timing::turn_settled(turn);
     }
     println!(
-        "{name}: messages={} cpu_scene_us p50={} p95={} max={} rss_delta_kib={} built_rows={built_rows} reveal_updates={reveal_updates}",
+        "{name}: messages={} cpu_scene_us p50={} p95={} max={} rss_delta_kib={} built_rows={built_rows} stream_updates={stream_updates}",
         pairs * 3 + 2,
         samples[24],
         samples[45],
@@ -183,7 +185,7 @@ fn streaming_chat_frame_benchmark() {
     measure_chat_frames("short", 24, 16, 1, 0, true);
     measure_chat_frames("long", 240, 3, 1, 0, true);
     measure_chat_frames("long-bursty-immediate", 240, 3, 8, 0, false);
-    measure_chat_frames("long-bursty-paced", 240, 3, 8, 0, true);
+    measure_chat_frames("long-bursty-frame-batched", 240, 3, 8, 0, true);
     measure_chat_frames("long-message", 1, 3, 1, 2_000, true);
 }
 

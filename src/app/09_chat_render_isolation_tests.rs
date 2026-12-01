@@ -65,6 +65,7 @@ mod chat_render_isolation_tests {
                 })
             });
 
+            let frame_queued = Rc::new(std::cell::Cell::new(false));
             let mut typed = String::new();
             for event in [
                 AgentEvent::Thinking("Considering ".into()),
@@ -76,14 +77,26 @@ mod chat_render_isolation_tests {
                 let notifications_before = notifications.get();
                 let roots_before = APP_ROOT_RENDERS.with(|count| count.get());
                 let chat_before = view.read_with(&cx, |view, _| view.renders);
-                cx.update_window_entity(&state, |state, _, cx| {
+                cx.update_window_entity(&state, |state, window, cx| {
                     assert!(!PaneChat::event_updates_root(&event));
                     let chat = &mut state.pane_mut(1).unwrap().chat;
                     chat.observe_status(&event);
-                    push_chat_event(&mut chat.messages, event);
-                    chat.active_dirty.set(true);
-                    chat.notify_content(cx);
+                    let (role, text) = match &event {
+                        AgentEvent::Thinking(text) => (ChatRole::Thinking, text),
+                        AgentEvent::Text(text) => (ChatRole::Assistant, text),
+                        _ => unreachable!(),
+                    };
+                    if append_chat_stream_delta(&mut chat.messages, role, text, true) {
+                        assert!(pending_chat_stream(chat.messages.last().unwrap()));
+                        AppState::queue_chat_stream_frame(window, cx.weak_entity(), frame_queued.clone());
+                    } else {
+                        push_chat_event(&mut chat.messages, event);
+                        chat.active_dirty.set(true);
+                        chat.notify_content(cx);
+                    }
                 });
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                assert!(!frame_queued.get());
                 draw(&mut cx);
                 assert_eq!(
                     APP_ROOT_RENDERS.with(|count| count.get()),

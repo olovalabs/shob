@@ -1,13 +1,12 @@
 impl AppState {
-    fn poll_agent_events(&mut self, cx: &mut Context<Self>) -> (bool, Option<std::time::Instant>) {
+    fn poll_agent_events(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
         let pump_start = crate::stream_timing::enabled().then(std::time::Instant::now);
         let mut changed = false;
         let mut session_changed = false;
         let mut authenticated = false;
         let mut catalog_invalidated = false;
         let mut streaming = false;
-        let mut next_reveal: Option<std::time::Instant> = None;
-        let reduce_motion = cx.reduce_motion();
+        let mut stream_frame_pending = false;
         let mut titled_panes: Vec<usize> = Vec::new();
         let mut done_panes = Vec::new();
         let mut ready_follow_ups = Vec::new();
@@ -20,9 +19,7 @@ impl AppState {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
                     let mut display_changed = false;
-                    let pace_chat = !reduce_motion
-                        && pane.chat.view_visible.get()
-                        && pane.chat.worker_view.is_none();
+                    let showing_transcript = pane.chat.view_visible.get() && pane.chat.worker_view.is_none();
                     if let Some(auth) = pane.chat.auth.as_mut() {
                         if let Some(receiver) = &auth.provider_operation {
                             let result = match receiver.try_recv() {
@@ -324,17 +321,11 @@ impl AppState {
                         pane.chat.mark_active_dirty();
                         changed = true;
                     }
-                    if let Some(message) = pane.chat.messages.last_mut()
-                        && message.streaming
-                    {
-                        let pace = pace_chat
-                            && (message.role == ChatRole::Assistant || message.expanded);
-                        let (revealed, wake_at) = advance_chat_reveal(
-                            message, pace, cx.background_executor().now(),
-                        );
-                        display_changed |= revealed;
-                        if let Some(wake_at) = wake_at {
-                            next_reveal = Some(next_reveal.map_or(wake_at, |next| next.min(wake_at)));
+                    if let Some(message) = pane.chat.messages.last_mut() {
+                        if showing_transcript {
+                            stream_frame_pending |= pending_chat_stream(message);
+                        } else {
+                            display_changed |= publish_chat_stream(message);
                         }
                     }
                     if display_changed {
@@ -427,7 +418,34 @@ impl AppState {
         if changed {
             cx.notify();
         }
-        (streaming, next_reveal)
+        (streaming, stream_frame_pending)
+    }
+
+    fn queue_chat_stream_frame(
+        window: &Window,
+        state: gpui::WeakEntity<Self>,
+        queued: Rc<std::cell::Cell<bool>>,
+    ) {
+        if !queued.replace(true) {
+            window.on_next_frame(move |_, cx| {
+                queued.set(false);
+                let _ = state.update(cx, |state, cx| state.publish_chat_streams(cx));
+            });
+        }
+    }
+
+    fn publish_chat_streams(&mut self, cx: &mut Context<Self>) {
+        let mounted = std::mem::take(self.mounted_chat_panes.get_mut());
+        for &pane_id in &mounted {
+            let Some(pane) = self.pane_mut(pane_id) else {
+                continue;
+            };
+            if pane.chat.messages.last_mut().is_some_and(publish_chat_stream) {
+                pane.chat.active_dirty.set(true);
+                pane.chat.notify_content(cx);
+            }
+        }
+        *self.mounted_chat_panes.get_mut() = mounted;
     }
 
     /// Per-pane memory and lifecycle totals, for the `SHOB_DIAGNOSTICS` line.

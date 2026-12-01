@@ -156,56 +156,20 @@ fn chat_thinking_row(
 
     if expanded {
         let body_id = SharedString::from(format!("thinking-body-{pane_id}-{index}"));
-        let mut body = div().w_full().min_w_0().flex().flex_col().gap(px(6.0));
-        if let Some(view) = message.stream.as_ref() {
-            if !view.settled.is_empty() {
-                body = body.child(chat_markdown(
-                    body_id,
-                    view.settled.clone(),
-                    px(12.5),
-                    rems(0.4),
-                    tokens.text_muted,
-                    ChatRenderContext {
-                        tokens,
-                        window,
-                        cx,
-                        measurement_ready,
-                        markdown,
-                    },
-                ));
-            }
-            if !view.tail.is_empty() {
-                body = body.child(chat_stream_tail(
-                    SharedString::from(format!("thinking-body-{pane_id}-{index}-live")),
-                    view,
-                    px(12.5),
-                    rems(0.4),
-                    tokens.text_muted,
-                    ChatRenderContext {
-                        tokens,
-                        window,
-                        cx,
-                        measurement_ready,
-                        markdown,
-                    },
-                ));
-            }
-        } else {
-            body = body.child(chat_markdown(
+        let stream = message.stream.as_ref();
+        let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
+        let body = div().w_full().min_w_0().flex().flex_col().gap(px(6.0))
+            .child(chat_markdown(
                 body_id,
-                message.markdown(),
+                markdown_source,
                 px(12.5),
                 rems(0.4),
                 tokens.text_muted,
-                ChatRenderContext {
-                    tokens,
-                    window,
-                    cx,
-                    measurement_ready,
-                    markdown,
-                },
-            ));
-        }
+                ChatRenderContext { tokens, window, cx, measurement_ready, markdown },
+            ))
+            .when(stream.is_some_and(|view| view.plain_tail), |body| {
+                body.child(chat_stream_preview_notice(tokens))
+            });
         row = row.child(
             div()
                 .w_full()
@@ -538,14 +502,11 @@ fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
 /// Once oversized, keep a plain suffix until finalization; never fragment a
 /// fence/list into separately parsed pieces with lost syntax or numbering.
 fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
-    refresh_stream_prefix(message, message.text.len(), scan);
-}
-
-fn refresh_stream_prefix(message: &mut ChatMessage, shown: usize, scan: bool) {
     if message.stream.is_none() {
         let _ = message.markdown.take();
     }
-    let text = &message.text[..shown];
+    let text = message.text.as_str();
+    let shown = text.len();
     let previous = message.stream.as_ref().map_or(0, |view| view.settled.len());
     let plain_tail = message.stream.as_ref().is_some_and(|view| view.plain_tail)
         || text.len() - previous > STREAM_LIVE_BYTES;
@@ -578,53 +539,24 @@ fn refresh_stream_prefix(message: &mut ChatMessage, shown: usize, scan: bool) {
             tail,
             plain_tail,
             shown,
-            next_reveal: None,
-            reveal_by: None,
         });
     }
 }
 
-/// Pace only the displayed prefix. History and turn boundaries use the received text.
-fn advance_chat_reveal(
-    message: &mut Arc<ChatMessage>,
-    pace: bool,
-    now: std::time::Instant,
-) -> (bool, Option<std::time::Instant>) {
-    let Some(view) = message.stream.as_ref().filter(|_| message.streaming) else {
-        return (false, None);
-    };
-    let shown = view.shown;
-    let received = message.text.len();
-    if shown == received {
-        return (false, None);
+fn pending_chat_stream(message: &ChatMessage) -> bool {
+    message.streaming
+        && message.stream.as_ref().is_some_and(|view| view.shown < message.text.len())
+}
+
+fn publish_chat_stream(message: &mut Arc<ChatMessage>) -> bool {
+    if !pending_chat_stream(message) {
+        return false;
     }
-    let pending = received - shown;
-    let paced = pace && !view.plain_tail && received - view.settled.len() <= STREAM_LIVE_BYTES;
-    let by = view.reveal_by.unwrap_or(now + STREAM_REVEAL_WINDOW);
-    if paced && let Some(next) = view.next_reveal.filter(|&next| now < next) {
-        return (false, Some(next));
-    }
-    let mut end = received;
-    if paced && now < by {
-        let remaining_steps =
-            by.duration_since(now).as_nanos().div_ceil(STREAM_REVEAL_INTERVAL.as_nanos());
-        let step = pending.div_ceil(remaining_steps as usize).max(STREAM_REVEAL_MIN_BYTES);
-        end = shown + step.min(pending);
-        while !message.text.is_char_boundary(end) {
-            end += 1;
-        }
-    }
-    let scan =
-        end - shown <= STREAM_LIVE_BYTES && message.text.as_bytes()[shown..end].contains(&b'\n');
-    let message = Arc::make_mut(message);
-    refresh_stream_prefix(message, end, scan);
-    let view = message.stream.as_mut().unwrap();
-    view.reveal_by = (end < received).then_some(by);
-    view.next_reveal = paced.then_some(now + STREAM_REVEAL_INTERVAL);
-    if let (Some(next), Some(by)) = (view.next_reveal, view.reveal_by) {
-        view.next_reveal = Some(next.min(by));
-    }
-    (true, view.next_reveal.filter(|_| end < received))
+    let shown = message.stream.as_ref().unwrap().shown;
+    let pending = &message.text.as_bytes()[shown..];
+    let scan = pending.len() <= STREAM_LIVE_BYTES && pending.contains(&b'\n');
+    refresh_stream_view(Arc::make_mut(message), scan);
+    true
 }
 
 fn append_chat_stream_delta(

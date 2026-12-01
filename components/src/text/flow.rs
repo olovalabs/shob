@@ -89,12 +89,18 @@ impl MarkdownBlocks {
         let chunks = std::mem::take(&mut self.0.lock().unwrap().chunks);
         drop(chunks);
     }
-    pub(crate) fn copy_text(&self) -> String {
+    pub(crate) fn copy_text(&self, revision: (usize, bool), tail: &str) -> String {
         let source = self.0.lock().unwrap();
-        source.complete.as_ref().map_or_else(
-            || source.chunks.iter().map(|chunk| chunk.as_str()).collect(),
-            |complete| complete.to_string(),
-        )
+        if let Some(complete) = &source.complete {
+            return complete.to_string();
+        }
+        source
+            .chunks
+            .iter()
+            .take(revision.0)
+            .map(|chunk| chunk.as_str())
+            .chain(std::iter::once(tail))
+            .collect()
     }
 
     #[cfg(test)]
@@ -191,13 +197,13 @@ impl Flow {
         }
         changed
     }
-    fn at(&self, y: f32) -> usize {
+    fn at(&self, y: f32, count: usize) -> usize {
         let mut index = 0;
         let mut sum = 0.;
-        let mut bit = self.blocks.len().checked_next_power_of_two().unwrap_or(0);
+        let mut bit = count.checked_next_power_of_two().unwrap_or(0);
         while bit > 0 {
             let next = index + bit;
-            if next <= self.sums.len() && sum + self.sums[next - 1] <= y {
+            if next <= count && sum + self.sums[next - 1] <= y {
                 sum += self.sums[next - 1];
                 index = next;
             }
@@ -214,8 +220,25 @@ impl Flow {
             });
         }
     }
+}
+
+/// A result may only draw the blocks published with its tail, even if the worker has appended more.
+#[derive(Clone)]
+pub(crate) struct FlowSnapshot {
+    pub(crate) flow: Arc<Mutex<Flow>>,
+    pub(crate) count: usize,
+}
+
+impl FlowSnapshot {
+    pub(crate) fn new(flow: &Arc<Mutex<Flow>>) -> Self {
+        Self {
+            count: flow.lock().unwrap().blocks.len(),
+            flow: flow.clone(),
+        }
+    }
+
     pub(crate) fn selected_text(&self) -> String {
-        self.blocks
+        self.flow.lock().unwrap().blocks[..self.count]
             .iter()
             .map(|block| block.node.selected_text())
             .collect()
@@ -223,7 +246,7 @@ impl Flow {
 }
 
 pub(crate) struct FlowElement {
-    pub(crate) flow: Arc<Mutex<Flow>>,
+    pub(crate) snapshot: FlowSnapshot,
     pub(crate) context: NodeContext,
     pub(crate) list_row: Option<FlowListRow>,
 }
@@ -251,14 +274,14 @@ impl Element for FlowElement {
         window: &mut Window,
         _: &mut App,
     ) -> (LayoutId, ()) {
-        let flow = self.flow.clone();
+        let FlowSnapshot { flow, count } = self.snapshot.clone();
         (
             window.request_measured_layout(Style::default(), move |known, available, _, _| {
                 let width = known.width.unwrap_or(match available.width {
                     AvailableSpace::Definite(width) => width,
                     _ => px(640.),
                 });
-                size(width, flow.lock().unwrap().layout_height())
+                size(width, px(flow.lock().unwrap().prefix(count)))
             }),
             (),
         )
@@ -278,9 +301,10 @@ impl Element for FlowElement {
         if bottom <= 0. || mask.top() >= bounds.bottom() {
             return Self::PrepaintState::default();
         }
+        let FlowSnapshot { flow, count } = &self.snapshot;
         let (anchor_index, anchor_origin) = {
-            let flow = self.flow.lock().unwrap();
-            let index = flow.at(top);
+            let flow = flow.lock().unwrap();
+            let index = flow.at(top, *count);
             (index, flow.prefix(index))
         };
         let anchor_offset = top - anchor_origin;
@@ -297,12 +321,10 @@ impl Element for FlowElement {
         let mut measured_rows = Vec::new();
         let mut changed = false;
         let mut correction = 0.;
-        loop {
+        while index < *count {
             let (block, prev_is_heading, offset) = {
-                let flow = self.flow.lock().unwrap();
-                let Some(block) = flow.blocks.get(index) else {
-                    break;
-                };
+                let flow = flow.lock().unwrap();
+                let block = &flow.blocks[index];
                 if index < anchor_index && flow.measured_at[index] == Some(bounds.size.width) {
                     index += 1;
                     continue;
@@ -328,7 +350,7 @@ impl Element for FlowElement {
                 window,
                 cx,
             );
-            let mut flow = self.flow.lock().unwrap();
+            let mut flow = flow.lock().unwrap();
             let height = measured.height.as_f32().max(1.);
             changed |= flow.update(index, height, bounds.size.width);
             if anchored && index == anchor_index {
@@ -441,6 +463,7 @@ mod tests {
             root_node,
             node_cx: context,
             flow: None,
+            literal_tail: false,
         }
     }
 
@@ -455,8 +478,9 @@ mod tests {
         }
         assert!(Arc::ptr_eq(&first, &flow.blocks[0]));
         assert_eq!(flow.heights[0], 91.);
-        assert_eq!(flow.at(90.), 0);
-        assert_eq!(flow.at(91.), 1);
+        assert_eq!(flow.at(90., flow.blocks.len()), 0);
+        assert_eq!(flow.at(91., flow.blocks.len()), 1);
+        assert_eq!(flow.at(500., 1), 1);
         assert_eq!(flow.prefix(flow.blocks.len()), 91. + 4_000. * 32.);
 
         let document = MarkdownBlocks::default();
@@ -470,7 +494,7 @@ mod tests {
         let mut remounted = Flow::for_completed_document(&document);
         remounted.append(parsed("first\n\nsecond\n\nthird"));
         assert_eq!(remounted.layout_height(), px(135.));
-        assert_eq!(remounted.at(95.), 1);
+        assert_eq!(remounted.at(95., remounted.blocks.len()), 1);
         assert!(remounted.update(1, 24., px(350.)));
         assert_eq!(remounted.layout_height(), px(147.));
         assert_eq!(
@@ -488,7 +512,7 @@ mod tests {
         document.finish(canonical.clone().into());
         let mut flow = Flow::default();
         flow.append(parsed(&canonical));
-        assert_eq!(document.copy_text(), canonical);
+        assert_eq!(document.copy_text(document.revision(), ""), canonical);
         assert!(flow.blocks.len() >= 3);
         for block in &flow.blocks {
             assert_eq!(

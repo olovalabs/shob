@@ -261,16 +261,18 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
 - Provider transports retain their existing immediate-first-delta behavior,
   bounded event delivery and structural flushes. Embedded host wakes coalesce
   per session before acquiring callback locks; polling acknowledges before a
-  bounded drain and resignals any backlog. A single on-demand display timer
-  paces the visible Markdown prefix when text arrives in bursts. Transcript
-  writes and turn boundaries consume the full event immediately.
+  bounded drain and resignals any backlog. A single on-demand GPUI frame
+  callback publishes the latest visible Markdown for all streaming panes.
+  Transcript writes and turn boundaries consume the full event immediately.
 - The workspace root and per-pane chat view use definite-size cached GPUI
   boundaries. Text/reasoning deltas notify only the chat entity; lifecycle,
   approval and metadata changes still notify root. Separate `Render`
   implementations alone do not isolate GPUI-fast's update dependencies.
-- Settled Markdown appends immutable source chunks; the parser processes only
-  new chunks. Completion parses the canonical document once to resolve
-  cross-block references. An ancestor-viewport flow index virtualizes long
+- One retained Markdown view per message publishes its settled prefix and live
+  tail together. The background worker parses only new settled chunks and the
+  bounded tail; the previous result stays visible until both are ready.
+  Completion parses the canonical document once to resolve cross-block
+  references. An ancestor-viewport flow index virtualizes long
   messages without a nested vertical scroll region. Block heights remain
   usable as estimates across unmounts and width changes. Prepaint clips to
   the height reserved by the outer list and feeds corrections back into the

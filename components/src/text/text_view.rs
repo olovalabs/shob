@@ -11,7 +11,7 @@ use gpui::{
     StyleRefinement, Styled, Window, div, px,
 };
 
-use super::flow::{Flow, FlowElement, FlowListRow, MarkdownBlocks};
+use super::flow::{Flow, FlowElement, FlowListRow, FlowSnapshot, MarkdownBlocks};
 use crate::highlighter::HighlightTheme;
 use crate::menu::{ContextMenuExt, PopupMenuItem};
 use crate::scroll::ScrollableElement;
@@ -130,20 +130,29 @@ impl RenderOnce for TextViewElement {
                 .size_full()
                 .map(|this| match &mut state.parsed_result {
                     Some(Ok(content)) => {
-                        if let Some(flow) = &content.flow {
+                        let this = if let Some(snapshot) = &content.flow && snapshot.count > 0 {
                             this.child(FlowElement {
-                                flow: flow.clone(),
+                                snapshot: snapshot.clone(),
                                 context: content.node_cx.clone(),
                                 list_row: self.enclosing_list_row.clone(),
                             })
                         } else {
-                            this.child(content.root_node.render_root(
-                                self.list_state.clone(),
-                                &content.node_cx,
-                                window,
-                                cx,
-                            ))
-                        }
+                            this
+                        };
+                        this.when(
+                            content.flow.is_none()
+                                || !matches!(&content.root_node, node::Node::Root { children } if children.is_empty()),
+                            |this| {
+                                let root = content.root_node.render_root(
+                                    self.list_state.clone(), &content.node_cx, window, cx,
+                                ).into_any_element();
+                                if content.literal_tail {
+                                    this.child(div().font_family(cx.theme().mono_font_family.clone()).child(root))
+                                } else {
+                                    this.child(root)
+                                }
+                            },
+                        )
                     }
                     Some(Err(err)) => this.child(
                         v_flex()
@@ -187,22 +196,26 @@ pub struct TextView {
     selectable: bool,
     scrollable: bool,
     code_block_actions: Option<Arc<CodeBlockActionsFn>>,
-    blocks: Option<MarkdownBlocks>,
+    blocks: Option<BlockSource>,
     enclosing_list_row: Option<FlowListRow>,
 }
 
 pub(crate) struct ParsedContent {
     pub(crate) root_node: node::Node,
     pub(crate) node_cx: node::NodeContext,
-    pub(crate) flow: Option<Arc<Mutex<Flow>>>,
+    pub(crate) flow: Option<FlowSnapshot>,
+    pub(crate) literal_tail: bool,
 }
 
 impl PartialEq for ParsedContent {
     fn eq(&self, other: &Self) -> bool {
         self.root_node == other.root_node
             && self.node_cx == other.node_cx
+            && self.literal_tail == other.literal_tail
             && match (&self.flow, &other.flow) {
-                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                (Some(left), Some(right)) => {
+                    left.count == right.count && Arc::ptr_eq(&left.flow, &right.flow)
+                }
                 (None, None) => true,
                 _ => false,
             }
@@ -221,7 +234,7 @@ enum TextViewType {
 enum Update {
     Text(SharedString),
     Style(TextViewStyle),
-    Blocks(MarkdownBlocks),
+    Blocks(BlockSource),
 }
 
 #[derive(Clone)]
@@ -230,7 +243,27 @@ struct ParseRequest {
     text: SharedString,
     style: TextViewStyle,
     highlight_theme: Arc<HighlightTheme>,
-    blocks: Option<(MarkdownBlocks, (usize, bool))>,
+    blocks: Option<BlockSource>,
+}
+
+#[derive(Clone)]
+struct BlockSource {
+    document: MarkdownBlocks,
+    revision: (usize, bool),
+    tail: SharedString,
+    literal: bool,
+}
+
+impl BlockSource {
+    fn new(document: MarkdownBlocks, tail: SharedString, literal: bool) -> Self {
+        let revision = document.revision();
+        Self {
+            document,
+            revision,
+            tail,
+            literal,
+        }
+    }
 }
 
 struct ParseResult {
@@ -268,25 +301,20 @@ impl UpdateHandle {
             .unwrap_or_else(|error| error.into_inner());
         let changed = match update {
             Update::Blocks(blocks) => {
-                let revision = blocks.revision();
-                let changed =
-                    mailbox
-                        .request
-                        .blocks
-                        .as_ref()
-                        .is_none_or(|(previous, old_revision)| {
-                            !previous.same(&blocks) || *old_revision != revision
-                        });
+                let previous = mailbox.request.blocks.as_ref();
+                let replaced =
+                    previous.is_none_or(|previous| !previous.document.same(&blocks.document));
+                let changed = replaced
+                    || previous.is_some_and(|previous| {
+                        previous.revision != blocks.revision
+                            || previous.tail != blocks.tail
+                            || previous.literal != blocks.literal
+                    });
                 if changed {
-                    if mailbox
-                        .request
-                        .blocks
-                        .as_ref()
-                        .is_some_and(|(previous, _)| !previous.same(&blocks))
-                    {
+                    if replaced {
                         mailbox.epoch += 1;
                     }
-                    mailbox.request.blocks = Some((blocks, revision));
+                    mailbox.request.blocks = Some(blocks);
                 }
                 changed
             }
@@ -391,7 +419,9 @@ async fn parse_updates(
         };
         record_parse("markdown.queue_wait", submitted_at);
         let parse_start = Instant::now();
-        let content = if let Some((blocks, revision)) = &request.blocks {
+        let content = if let Some(source) = &request.blocks {
+            let blocks = &source.document;
+            let (chunk_count, complete) = source.revision;
             if blocks_state
                 .as_ref()
                 .is_none_or(|(previous, previous_epoch, _, _, _)| {
@@ -409,7 +439,8 @@ async fn parse_updates(
             let (_, _, parsed_chunks, flow, finalized) = blocks_state.as_mut().unwrap();
             let parsed = if *finalized {
                 Ok(())
-            } else if let Some(complete) = blocks.complete() {
+            } else if complete {
+                let complete = blocks.complete().expect("final source cannot be unset");
                 // One authoritative parse resolves references/footnotes across
                 // settled chunks, then immutable layout fragments replace them.
                 parse_content(
@@ -429,7 +460,7 @@ async fn parse_updates(
                 })
             } else {
                 let mut result = Ok(());
-                while *parsed_chunks < revision.0 {
+                while *parsed_chunks < chunk_count {
                     let Some(chunk) = blocks.chunk(*parsed_chunks) else {
                         break;
                     };
@@ -450,15 +481,36 @@ async fn parse_updates(
                 }
                 result
             };
-            parsed.map(|()| ParsedContent {
-                root_node: node::Node::Root {
-                    children: Vec::new(),
-                },
-                node_cx: NodeContext {
-                    style: request.style.clone(),
-                    ..Default::default()
-                },
-                flow: Some(flow.clone()),
+            parsed.map(|()| {
+                let mut content = if !complete && !source.tail.is_empty() {
+                    if source.literal {
+                        plain_content(source.tail.clone(), request.style.clone(), None)
+                    } else {
+                        parse_content(
+                            request.type_,
+                            &source.tail,
+                            request.style.clone(),
+                            &request.highlight_theme,
+                            &None,
+                        )
+                        .unwrap_or_else(|_| {
+                            plain_content(source.tail.clone(), request.style.clone(), None)
+                        })
+                    }
+                } else {
+                    ParsedContent {
+                        root_node: node::Node::Root { children: Vec::new() },
+                        node_cx: NodeContext {
+                            style: request.style.clone(),
+                            ..Default::default()
+                        },
+                        flow: None,
+                        literal_tail: false,
+                    }
+                };
+                content.flow = Some(FlowSnapshot::new(flow));
+                content.literal_tail = source.literal;
+                content
             })
         } else {
             parse_content(
@@ -605,7 +657,7 @@ impl TextViewState {
                 let mailbox = tx.mailbox.lock().unwrap_or_else(|error| error.into_inner());
                 return Some(mailbox.request.blocks.as_ref().map_or_else(
                     || mailbox.request.text.to_string(),
-                    |(blocks, _)| blocks.copy_text(),
+                    |source| source.document.copy_text(source.revision, &source.tail),
                 ));
             }
             if let Some(Ok(content)) = &self.parsed_result
@@ -618,11 +670,12 @@ impl TextViewState {
         }
         Some({
             let content = self.parsed_result.as_ref()?.as_ref().ok()?;
-            if let Some(flow) = &content.flow {
-                flow.lock().unwrap().selected_text()
-            } else {
-                content.root_node.selected_text()
-            }
+            let mut selected = content
+                .flow
+                .as_ref()
+                .map_or_else(String::new, FlowSnapshot::selected_text);
+            selected.push_str(&content.root_node.selected_text());
+            selected
         })
     }
 }
@@ -747,8 +800,16 @@ impl TextView {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let id: ElementId = id.into();
-        let markdown = markdown.into();
+        Self::markdown_source(id.into(), markdown.into(), None, window, cx)
+    }
+
+    fn markdown_source(
+        id: ElementId,
+        markdown: SharedString,
+        blocks: Option<BlockSource>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let highlight_theme = cx.theme().highlight_theme.clone();
         let state =
             window.use_keyed_state(SharedString::from(format!("{}/state", id)), cx, |_, cx| {
@@ -762,37 +823,47 @@ impl TextView {
             cx,
         );
         if let Some(tx) = &state.read(cx).tx {
-            tx.send(Update::Text(markdown.clone()));
+            tx.send(match &blocks {
+                Some(blocks) => Update::Blocks(blocks.clone()),
+                None => Update::Text(markdown.clone()),
+            });
         }
         Self {
             id,
             init_state: Some(init_state),
-            raw: markdown.clone(),
+            raw: markdown,
             style: StyleRefinement::default(),
             state,
             selectable: false,
             scrollable: false,
             code_block_actions: None,
-            blocks: None,
+            blocks,
             enclosing_list_row: None,
         }
     }
 
-    /// Chat document whose immutable settled chunks are parsed exactly once.
-    /// The final canonical source is parsed once to resolve document-wide links.
     pub fn markdown_blocks(
         id: impl Into<ElementId>,
         blocks: MarkdownBlocks,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let mut view = Self::markdown(id, SharedString::default(), window, cx);
-        if let Some(tx) = &view.state.read(cx).tx {
-            tx.send(Update::Blocks(blocks.clone()));
-        }
-        view.raw = blocks.complete().unwrap_or_default();
-        view.blocks = Some(blocks);
-        view
+        let raw = blocks.complete().unwrap_or_default();
+        let source = BlockSource::new(blocks, SharedString::default(), false);
+        Self::markdown_source(id.into(), raw, Some(source), window, cx)
+    }
+
+    /// The bounded tail and append-only prefix commit together to the same view.
+    pub fn streaming_markdown(
+        id: impl Into<ElementId>,
+        blocks: MarkdownBlocks,
+        tail: SharedString,
+        literal: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let source = BlockSource::new(blocks, tail.clone(), literal);
+        Self::markdown_source(id.into(), tail, Some(source), window, cx)
     }
 
     pub fn html(
@@ -965,10 +1036,7 @@ impl Element for TextView {
                     text: text.clone(),
                     style: style.clone(),
                     highlight_theme,
-                    blocks: self
-                        .blocks
-                        .as_ref()
-                        .map(|blocks| (blocks.clone(), blocks.revision())),
+                    blocks: self.blocks.clone(),
                 },
                 generation: 0,
                 epoch: 0,
@@ -988,8 +1056,15 @@ impl Element for TextView {
                     // without running Markdown or syntax highlighting on GPUI.
                     // HTML waits for its parser rather than flashing raw tags.
                     state.parsed_result = (type_ == TextViewType::Markdown
-                        && self.blocks.is_none())
-                    .then(|| Ok(plain_content(text, style, self.code_block_actions.clone())));
+                        && self
+                            .blocks
+                            .as_ref()
+                            .is_none_or(|source| source.revision == (0, false)))
+                    .then(|| {
+                        let mut content = plain_content(text, style, self.code_block_actions.clone());
+                        content.literal_tail = self.blocks.as_ref().is_some_and(|source| source.literal);
+                        Ok(content)
+                    });
                     state.tx = Some(tx);
                 }
             });
@@ -1043,7 +1118,9 @@ impl Element for TextView {
         let state = self.state.read(cx);
         let list_state = &state.list_state;
         let estimated_height = if state.parsed_result.is_none() {
-            self.blocks.as_ref().map_or(px(0.), MarkdownBlocks::cached_height)
+            self.blocks
+                .as_ref()
+                .map_or(px(0.), |source| source.document.cached_height())
         } else {
             px(0.)
         };
@@ -1230,6 +1307,7 @@ fn plain_content(
 ) -> ParsedContent {
     ParsedContent {
         flow: None,
+        literal_tail: false,
         root_node: node::Node::Root {
             children: vec![node::Node::Paragraph(node::Paragraph {
                 children: vec![node::InlineNode::new(text)],
@@ -1271,6 +1349,7 @@ fn parse_content(
         root_node,
         node_cx,
         flow: None,
+        literal_tail: false,
     })
 }
 
@@ -1713,30 +1792,32 @@ mod tests {
         let mailbox = handle.mailbox.clone();
         let blocks = MarkdownBlocks::default();
         blocks.push("First **paragraph**.\n\n".into());
-        handle.send(Update::Blocks(blocks.clone()));
+        let tail = "Second [link][target].";
+        handle.send(Update::Blocks(BlockSource::new(
+            blocks.clone(),
+            tail.into(),
+            false,
+        )));
         smol::block_on(smol::future::zip(
             parse_updates(mailbox.clone(), wake, result_wake),
             async move {
                 results.recv().await.unwrap();
-                let first = UpdateHandle::take_result(&mailbox)
-                    .unwrap()
-                    .unwrap()
-                    .flow
-                    .unwrap();
-                blocks.push("Second [link][target].\n\n".into());
-                handle.send(Update::Blocks(blocks.clone()));
+                let first = UpdateHandle::take_result(&mailbox).unwrap().unwrap();
+                let first_flow = first.flow.unwrap();
+                assert_eq!(first_flow.count, 1);
+                assert!(matches!(first.root_node, node::Node::Root { children } if children.len() == 1));
+                blocks.push(format!("{tail}\n\n").into());
+                let settled = |blocks| Update::Blocks(BlockSource::new(blocks, SharedString::default(), false));
+                handle.send(settled(blocks.clone()));
                 results.recv().await.unwrap();
-                let second = UpdateHandle::take_result(&mailbox)
-                    .unwrap()
-                    .unwrap()
-                    .flow
-                    .unwrap();
-                assert!(
-                    Arc::ptr_eq(&first, &second),
-                    "settling a paragraph must append, not rebuild"
-                );
+                let second = UpdateHandle::take_result(&mailbox).unwrap().unwrap();
+                let second_flow = second.flow.unwrap();
+                assert!(Arc::ptr_eq(&first_flow.flow, &second_flow.flow));
+                assert_eq!(first_flow.count, 1, "the old result still owns its tail");
+                assert_eq!(second_flow.count, 2);
+                assert!(matches!(second.root_node, node::Node::Root { children } if children.is_empty()));
                 blocks.finish("First **paragraph**.\n\nSecond [link][target].\n\n[target]: https://example.com\n".into());
-                handle.send(Update::Blocks(blocks.clone()));
+                handle.send(settled(blocks.clone()));
                 results.recv().await.unwrap();
                 let final_flow = UpdateHandle::take_result(&mailbox)
                     .unwrap()
@@ -1744,7 +1825,7 @@ mod tests {
                     .flow
                     .unwrap();
                 assert!(
-                    !Arc::ptr_eq(&second, &final_flow),
+                    !Arc::ptr_eq(&second_flow.flow, &final_flow.flow),
                     "one final parse resolves document-wide definitions"
                 );
                 assert!(
@@ -1765,7 +1846,11 @@ mod tests {
         let blocks = MarkdownBlocks::default();
         let source = "# Heading\n\nLong **formatted** paragraph.\n\n".repeat(2_000);
         blocks.finish(source.clone().into());
-        handle.send(Update::Blocks(blocks));
+        handle.send(Update::Blocks(BlockSource::new(
+            blocks,
+            SharedString::default(),
+            false,
+        )));
         let mut state = TextViewState {
             parent_entity: None,
             tx: Some(handle),

@@ -236,59 +236,19 @@ impl AppState {
                     .line_height(agent_appearance::LINE_HEIGHT)
                     .text_color(markdown_text_color);
 
-                if let Some(view) = message.stream.as_ref().filter(|_| message.streaming) {
-                    if !view.settled.is_empty() {
-                        body = body.child(chat_markdown(
-                            id.clone(),
-                            view.settled.clone(),
-                            px(14.0),
-                            rems(0.65),
-                            markdown_text_color,
-                            ChatRenderContext {
-                                tokens,
-                                window,
-                                cx,
-                                measurement_ready,
-                                markdown,
-                            },
-                        ));
-                    }
-                    if !view.tail.is_empty() {
-                        body = body.child(chat_stream_tail(
-                            SharedString::from(format!(
-                                "agent-markdown-{pane_id}-{conversation}-{index}-live"
-                            )),
-                            view,
-                            px(14.0),
-                            rems(0.65),
-                            markdown_text_color,
-                            ChatRenderContext {
-                                tokens,
-                                window,
-                                cx,
-                                measurement_ready,
-                                markdown,
-                            },
-                        ));
-                    }
-                    if view.plain_tail {
-                        body = body.child(chat_stream_copy(host, pane_id, index, tokens));
-                    }
-                } else {
-                    body = body.child(chat_markdown(
-                        id,
-                        message.markdown(),
-                        px(14.0),
-                        rems(0.65),
-                        markdown_text_color,
-                        ChatRenderContext {
-                            tokens,
-                            window,
-                            cx,
-                            measurement_ready,
-                            markdown,
-                        },
-                    ));
+                let stream = message.stream.as_ref().filter(|_| message.streaming);
+                let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
+                body = body.child(chat_markdown(
+                    id,
+                    markdown_source,
+                    px(14.0),
+                    rems(0.65),
+                    markdown_text_color,
+                    ChatRenderContext { tokens, window, cx, measurement_ready, markdown },
+                ));
+                if stream.is_some_and(|view| view.plain_tail) {
+                    body = body.child(chat_stream_preview_notice(tokens))
+                        .child(chat_stream_copy(host, pane_id, index, tokens));
                 }
 
                 if let Some((start, end)) = copy_range {

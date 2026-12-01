@@ -164,7 +164,7 @@ fn streaming_split_keeps_fenced_blocks_whole() {
 }
 
 #[test]
-fn streaming_reveal_paces_utf8_markdown_and_flushes_on_tool_start() {
+fn streaming_frame_publishes_latest_utf8_markdown_and_flushes_on_tool_start() {
     use agent_bridge::AgentEvent;
 
     let mut messages = Vec::new();
@@ -172,31 +172,20 @@ fn streaming_reveal_paces_utf8_markdown_and_flushes_on_tool_start() {
     let delta = format!("**{}**\n\n```rust\nlet value = \"世界🦀\";\n```\n", "世界🦀".repeat(12));
     push_chat_event(&mut messages, AgentEvent::Text(intro.into()));
     assert!(append_chat_stream_delta(&mut messages, ChatRole::Assistant, &delta, true));
-
-    let expected = format!("{intro}{delta}");
-    let start = std::time::Instant::now();
-    let mut now = start;
-    let mut last_shown = intro.len();
-    loop {
-        let (changed, next) = advance_chat_reveal(&mut messages[0], true, now);
-        let message = &messages[0];
-        let view = message.stream.as_ref().unwrap();
-        assert!(changed && view.shown > last_shown);
-        assert_eq!(message.text, expected);
-        assert!(expected[..view.shown].ends_with(view.tail.as_ref()));
-        assert_eq!(view.shown, view.settled.len() + view.tail.len());
-        let Some(next) = next else { break };
-        assert!(next > now && next <= start + STREAM_REVEAL_WINDOW);
-        last_shown = view.shown;
-        assert_eq!(advance_chat_reveal(&mut messages[0], true, now), (false, Some(next)));
-        now = next;
-    }
-    assert!(last_shown > intro.len());
-    assert_eq!(messages[0].stream.as_ref().unwrap().shown, expected.len());
-
     assert!(append_chat_stream_delta(&mut messages, ChatRole::Assistant, "Full text", true));
-    assert_eq!(advance_chat_reveal(&mut messages[0], false, now), (true, None));
-    assert!(messages[0].stream.as_ref().unwrap().tail.ends_with("Full text"));
+
+    let expected = format!("{intro}{delta}Full text");
+    assert_eq!(messages[0].text, expected);
+    assert_eq!(messages[0].stream.as_ref().unwrap().shown, intro.len());
+    assert!(publish_chat_stream(&mut messages[0]));
+    let view = messages[0].stream.as_ref().unwrap();
+    assert_eq!(view.shown, expected.len());
+    let settled: String = (0..)
+        .map_while(|index| view.settled.chunk(index))
+        .map(|chunk| chunk.to_string())
+        .collect();
+    assert_eq!(settled + view.tail.as_str(), expected);
+    assert!(!publish_chat_stream(&mut messages[0]));
     assert!(append_chat_stream_delta(&mut messages, ChatRole::Assistant, " before the tool", true));
     push_chat_event(&mut messages, AgentEvent::ToolStart {
         id: Some("first".into()),
@@ -347,6 +336,39 @@ fn oversized_live_preview_copies_full_message_and_finalizes_to_markdown() {
         assert_eq!(message.text, text);
         assert!(message.stream.is_none());
     });
+}
+
+#[test]
+fn streaming_fence_stays_visible_while_the_settled_parse_is_pending() {
+    use agent_bridge::AgentEvent;
+    let mut cx = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut cx);
+    let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.running = true;
+        push_chat_event(&mut chat.messages, AgentEvent::Text("```rust\nlet ready = true;\n```".into()));
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-code-copy").is_some(), "rich live fence");
+
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        push_chat_event(&mut chat.messages, AgentEvent::Text("\n".into()));
+        let view = chat.messages.last().unwrap().stream.as_ref().unwrap();
+        assert!(view.tail.is_empty());
+        chat.active_dirty.set(true);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-code-copy").is_some(), "do not unmount the old fence before the parse commits");
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-code-copy").is_some(), "the settled fence replaces the old result");
 }
 
 #[test]

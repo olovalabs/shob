@@ -195,14 +195,9 @@ struct StreamView {
     tail: SharedString,
     plain_tail: bool,
     shown: usize,
-    next_reveal: Option<std::time::Instant>,
-    reveal_by: Option<std::time::Instant>,
 }
 
 const STREAM_LIVE_BYTES: usize = 8 * 1024;
-const STREAM_REVEAL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(40);
-const STREAM_REVEAL_WINDOW: std::time::Duration = std::time::Duration::from_millis(120);
-const STREAM_REVEAL_MIN_BYTES: usize = 24;
 
 #[derive(Clone)]
 struct ChatTool {
@@ -383,10 +378,10 @@ fn clip_tool_text(text: &str, limit: usize) -> (String, bool) {
     (shown, truncated)
 }
 
-/// Markdown input backed by a settled block cache or a live text segment.
 enum ChatMarkdown {
     Text(SharedString),
     Blocks(MarkdownBlocks),
+    Stream { blocks: MarkdownBlocks, tail: SharedString, literal: bool },
 }
 
 impl From<SharedString> for ChatMarkdown {
@@ -402,6 +397,11 @@ impl From<String> for ChatMarkdown {
 impl From<MarkdownBlocks> for ChatMarkdown {
     fn from(blocks: MarkdownBlocks) -> Self {
         Self::Blocks(blocks)
+    }
+}
+impl From<&StreamView> for ChatMarkdown {
+    fn from(view: &StreamView) -> Self {
+        Self::Stream { blocks: view.settled.clone(), tail: view.tail.clone(), literal: view.plain_tail }
     }
 }
 
@@ -447,6 +447,7 @@ fn chat_markdown(
     let mut view = match text.into() {
         ChatMarkdown::Text(text) => TextView::markdown(themed_id, text, window, cx),
         ChatMarkdown::Blocks(blocks) => TextView::markdown_blocks(themed_id, blocks, window, cx),
+        ChatMarkdown::Stream { blocks, tail, literal } => TextView::streaming_markdown(themed_id, blocks, tail, literal, window, cx),
     }
     .style(
         tokens.chat().markdown(dark, false, cx.theme().highlight_theme.clone())
@@ -467,61 +468,12 @@ fn chat_markdown(
     view
 }
 
-fn chat_stream_tail(
-    id: SharedString,
-    view: &StreamView,
-    base: Pixels,
-    paragraph_gap: Rems,
-    color: Hsla,
-    render: ChatRenderContext<'_>,
-) -> AnyElement {
-    let ChatRenderContext {
-        tokens,
-        window,
-        cx,
-        measurement_ready,
-        markdown,
-    } = render;
-    if !view.plain_tail {
-        return chat_markdown(
-            id,
-            view.tail.clone(),
-            base,
-            paragraph_gap,
-            color,
-            ChatRenderContext {
-                tokens,
-                window,
-                cx,
-                measurement_ready,
-                markdown,
-            },
-        )
-        .into_any_element();
-    }
+fn chat_stream_preview_notice(tokens: ThemeTokens) -> Div {
     div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
         .debug_selector(|| "stream-live-preview".to_string())
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(tokens.text_muted)
-                .child("Earlier live content is temporarily hidden. Full formatting returns when this message completes."),
-        )
-        .child(
-            div()
-                .w_full()
-                .whitespace_normal()
-                .font_family(MONO_FONT)
-                .text_size(base)
-                .text_color(color)
-                .child(view.tail.clone()),
-        )
-        .into_any_element()
+        .text_size(px(11.0))
+        .text_color(tokens.text_muted)
+        .child("Earlier live content is temporarily hidden. Full formatting returns when this message completes.")
 }
 
 fn chat_stream_copy(
