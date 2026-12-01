@@ -1,0 +1,122 @@
+name: Portable release build
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ inputs.target }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libxkbcommon-x11-dev \
+            libxkbcommon-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libxcb1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches Cargo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          test "${GITHUB_REF_NAME#v}" = "$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)"
+
+      - name: Build
+        env:
+          SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
+        run: cargo build --locked --release -p shob
+
+      - name: Package Linux or macOS build
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=$CARGO_BUILD_TARGET
+          binary="target/$target/release/shob"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --sign - "$binary"
+            codesign --verify --strict "$binary"
+          fi
+          "$binary" --version
+          mkdir -p "dist/shob-$target"
+          cp "$binary" README.md "dist/shob-$target/"
+          tar czf "shob-$target.tar.gz" -C dist "shob-$target"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            shasum -a 256 "shob-$target.tar.gz" > "shob-$target.tar.gz.sha256"
+          else
+            sha256sum "shob-$target.tar.gz" > "shob-$target.tar.gz.sha256"
+          fi
+
+      - name: Package Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $t = $env:CARGO_BUILD_TARGET
+          $binary = "target/$t/release/shob.exe"
+          & $binary --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path "dist/shob-$t" | Out-Null
+          Copy-Item $binary, "README.md" "dist/shob-$t/"
+          Compress-Archive -Path "dist/shob-$t" -DestinationPath "shob-$t.zip" -Force
+          Copy-Item $binary "shob-$t.exe"
+          foreach ($file in @("shob-$t.zip", "shob-$t.exe")) {
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            "$hash  $file`n" | Out-File -FilePath "$file.sha256" -NoNewline -Encoding ascii
+          }
+
+      - name: Build update delta
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          target=$CARGO_BUILD_TARGET
+          # The delta tool runs on the runner host, not the release target.
+          unset CARGO_BUILD_TARGET
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bash scripts/build-update-delta.sh "shob-$target.exe" "target/$target/release/shob.exe"
+          else
+            bash scripts/build-update-delta.sh "shob-$target.tar.gz" "target/$target/release/shob"
+          fi
+
+      - name: Upload to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: shob-${{ inputs.target }}.*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+
+      - name: Save smoke-build packages
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shob-${{ inputs.target }}
+          path: shob-${{ inputs.target }}.*
+          if-no-files-found: error

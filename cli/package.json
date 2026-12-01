@@ -1,6 +1,6 @@
 {
   "name": "shob-code",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Launch the native Shob terminal and desktop workspace",
   "license": "MIT",
   "repository": {
@@ -21,6 +21,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
     "build": "npm run typecheck && vite build",
     "prepack": "npm run build"
   },

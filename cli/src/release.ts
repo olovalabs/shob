@@ -36,28 +36,31 @@ export function linuxDataDir() {
   return xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share");
 }
 
-export function releaseTarget(): ReleaseTarget {
+export function releaseTarget(platform = process.platform, arch = process.arch): ReleaseTarget {
+  const targetArch = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : null;
+  if (!targetArch || (platform !== "linux" && platform !== "darwin" && platform !== "win32")) {
+    throw new Error(
+      `no release for ${platform}/${arch}. See https://github.com/${repository} for source builds.`,
+    );
+  }
+
   let triple;
   let dataDir;
-  switch (`${process.platform}-${process.arch}`) {
-    case "linux-x64":
-      triple = "x86_64-unknown-linux-gnu";
+  switch (platform) {
+    case "linux":
+      triple = `${targetArch}-unknown-linux-gnu`;
       dataDir = join(linuxDataDir(), "shob");
       break;
-    case "darwin-arm64":
-      triple = "aarch64-apple-darwin";
+    case "darwin":
+      triple = `${targetArch}-apple-darwin`;
       dataDir = join(homedir(), "Library", "Application Support", "Shob");
       break;
-    case "win32-x64":
-      triple = "x86_64-pc-windows-msvc";
+    case "win32":
+      triple = `${targetArch}-pc-windows-msvc`;
       dataDir = join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "Shob");
       break;
-    default:
-      throw new Error(
-        `no release for ${process.platform}/${process.arch}. See https://github.com/${repository} for source builds.`,
-      );
   }
-  const windows = process.platform === "win32";
+  const windows = platform === "win32";
   return {
     asset: `shob-${triple}.${windows ? "exe" : "tar.gz"}`,
     archiveMember: windows ? null : `shob-${triple}/shob`,

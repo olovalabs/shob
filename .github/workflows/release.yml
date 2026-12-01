@@ -8,7 +8,7 @@
 #   1. bump `version` in Cargo.toml and commit
 #   2. git tag v<version> && git push --follow-tags
 # Pushing the tag creates the release and starts every job below.
-# `workflow_dispatch` builds everything without uploading (smoke test).
+# `workflow_dispatch` saves portable packages as workflow artifacts without publishing a release.
 
 name: Release
 
@@ -27,172 +27,37 @@ concurrency:
 
 jobs:
   build-linux:
-    name: linux x86_64
-    runs-on: ubuntu-22.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libxkbcommon-x11-dev \
-            libxkbcommon-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libxcb1-dev
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check tag matches Cargo version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          test "${GITHUB_REF_NAME#v}" = "$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)"
-
-      - name: Build
-        env:
-          SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
-        run: cargo build --locked --release -p shob
-
-      - name: Package
-        run: |
-          set -euo pipefail
-          TARGET=x86_64-unknown-linux-gnu
-          rm -rf "dist/shob-$TARGET"
-          mkdir -p "dist/shob-$TARGET"
-          cp target/release/shob "dist/shob-$TARGET/"
-          cp README.md "dist/shob-$TARGET/" 2>/dev/null || true
-          tar czf "shob-$TARGET.tar.gz" -C dist "shob-$TARGET"
-          sha256sum "shob-$TARGET.tar.gz" > "shob-$TARGET.tar.gz.sha256"
-          ls -lh "shob-$TARGET.tar.gz"
-
-      - name: Build update delta
-        id: delta
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/build-update-delta.sh shob-x86_64-unknown-linux-gnu.tar.gz target/release/shob
-
-      - name: Upload to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            shob-x86_64-unknown-linux-gnu.tar.gz
-            shob-x86_64-unknown-linux-gnu.tar.gz.sha256
-            ${{ steps.delta.outputs.file }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+    name: Linux x64
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: ubuntu-22.04
+      target: x86_64-unknown-linux-gnu
 
   build-windows:
-    name: windows x86_64
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v6
+    name: Windows x64
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: windows-latest
+      target: x86_64-pc-windows-msvc
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check tag matches Cargo version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          test "${GITHUB_REF_NAME#v}" = "$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)"
-
-      - name: Build
-        env:
-          SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
-        run: cargo build --locked --release -p shob
-
-      - name: Package
-        shell: pwsh
-        run: |
-          $t = "x86_64-pc-windows-msvc"
-          Remove-Item -Recurse -Force "dist/shob-$t" -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force -Path "dist/shob-$t" | Out-Null
-          Copy-Item "target/release/shob.exe" "dist/shob-$t/"
-          Copy-Item "README.md" "dist/shob-$t/" -ErrorAction SilentlyContinue
-          Compress-Archive -Path "dist/shob-$t" -DestinationPath "shob-$t.zip" -Force
-          ((Get-FileHash "shob-$t.zip" -Algorithm SHA256).Hash.ToLower() + "  shob-$t.zip`n") | Out-File -FilePath "shob-$t.zip.sha256" -NoNewline -Encoding ascii
-          # Standalone exe next to the zip, so users can grab it directly.
-          Copy-Item "target/release/shob.exe" "shob-$t.exe"
-          ((Get-FileHash "shob-$t.exe" -Algorithm SHA256).Hash.ToLower() + "  shob-$t.exe`n") | Out-File -FilePath "shob-$t.exe.sha256" -NoNewline -Encoding ascii
-          Get-ChildItem "shob-$t.*"
-
-      - name: Build update delta
-        id: delta
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/build-update-delta.sh shob-x86_64-pc-windows-msvc.exe target/release/shob.exe
-
-      - name: Upload to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            shob-x86_64-pc-windows-msvc.zip
-            shob-x86_64-pc-windows-msvc.zip.sha256
-            shob-x86_64-pc-windows-msvc.exe
-            shob-x86_64-pc-windows-msvc.exe.sha256
-            ${{ steps.delta.outputs.file }}
-
-  build-macos:
-    name: macos apple-silicon
-    runs-on: macos-15
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check tag matches Cargo version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          test "${GITHUB_REF_NAME#v}" = "$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)"
-
-      - name: Build
-        env:
-          SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
-        run: cargo build --locked --release -p shob
-
-      - name: Package
-        run: |
-          set -euo pipefail
-          TARGET=aarch64-apple-darwin
-          rm -rf "dist/shob-$TARGET"
-          mkdir -p "dist/shob-$TARGET"
-          cp target/release/shob "dist/shob-$TARGET/"
-          cp README.md "dist/shob-$TARGET/" 2>/dev/null || true
-          tar czf "shob-$TARGET.tar.gz" -C dist "shob-$TARGET"
-          shasum -a 256 "shob-$TARGET.tar.gz" > "shob-$TARGET.tar.gz.sha256"
-          codesign --verify --strict target/release/shob
-          ls -lh "shob-$TARGET.tar.gz"
-
-      - name: Build update delta
-        id: delta
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/build-update-delta.sh shob-aarch64-apple-darwin.tar.gz target/release/shob
-
-      - name: Upload to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            shob-aarch64-apple-darwin.tar.gz
-            shob-aarch64-apple-darwin.tar.gz.sha256
-            ${{ steps.delta.outputs.file }}
+  build-other-portables:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: ${{ matrix.runner }}
+      target: ${{ matrix.target }}
 
   # MSI installer for Windows, built from the zip that build-windows
   # already uploaded. Needs ONLY build-windows, so a queued macOS or

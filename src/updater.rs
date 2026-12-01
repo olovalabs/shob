@@ -69,23 +69,23 @@ enum Format {
 }
 
 impl Format {
-    fn detect(root: &Path, exe: &Path) -> Option<Self> {
-        match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("linux", "x86_64") if root != exe => Some(Self::AppImage),
-            ("linux", "x86_64") => Some(Self::LinuxTar),
-            ("macos", "aarch64") if root == exe => Some(Self::MacTar),
+    fn detect(os: &str, arch: &str, root: &Path, exe: &Path) -> Option<Self> {
+        match (os, arch) {
+            ("linux", "x86_64" | "aarch64") if root == exe => Some(Self::LinuxTar),
+            ("linux", "x86_64") => Some(Self::AppImage),
+            ("macos", "x86_64" | "aarch64") if root == exe => Some(Self::MacTar),
             ("windows", "x86_64") if windows_msi(root) => Some(Self::WindowsMsi),
-            ("windows", "x86_64") => Some(Self::WindowsExe),
+            ("windows", "x86_64" | "aarch64") => Some(Self::WindowsExe),
             _ => None,
         }
     }
 
-    fn asset(self, version: &Version) -> String {
+    fn asset(self, version: &Version, arch: &str) -> String {
         match self {
-            Self::LinuxTar => "shob-x86_64-unknown-linux-gnu.tar.gz".into(),
+            Self::LinuxTar => format!("shob-{arch}-unknown-linux-gnu.tar.gz"),
             Self::AppImage => format!("shob-{version}-x86_64.AppImage"),
-            Self::MacTar => "shob-aarch64-apple-darwin.tar.gz".into(),
-            Self::WindowsExe => "shob-x86_64-pc-windows-msvc.exe".into(),
+            Self::MacTar => format!("shob-{arch}-apple-darwin.tar.gz"),
+            Self::WindowsExe => format!("shob-{arch}-pc-windows-msvc.exe"),
             Self::WindowsMsi => "shob-x86_64-pc-windows-msvc.msi".into(),
         }
     }
@@ -241,12 +241,13 @@ impl Published {
             );
             return Ok(State::External(message));
         }
-        let Some(format) = Format::detect(&root, &exe) else {
+        let arch = std::env::consts::ARCH;
+        let Some(format) = Format::detect(std::env::consts::OS, arch, &root, &exe) else {
             return Ok(State::External(format!(
                 "Shob {version} is available on GitHub."
             )));
         };
-        let name = format.asset(&version);
+        let name = format.asset(&version, arch);
         let Some(release) = self.select(&name, current, version.clone()) else {
             return Ok(State::External(format!(
                 "Shob {version} is available. The verified update for this package is not published yet."
@@ -475,10 +476,31 @@ mod tests {
     }
 
     #[test]
+    fn detects_the_portable_asset_for_each_platform() {
+        let version = Version::new(1, 10, 0);
+        let exe = Path::new("shob");
+        for (os, arch, name) in [
+            ("linux", "x86_64", "shob-x86_64-unknown-linux-gnu.tar.gz"),
+            ("linux", "aarch64", "shob-aarch64-unknown-linux-gnu.tar.gz"),
+            ("macos", "x86_64", "shob-x86_64-apple-darwin.tar.gz"),
+            ("macos", "aarch64", "shob-aarch64-apple-darwin.tar.gz"),
+            ("windows", "x86_64", "shob-x86_64-pc-windows-msvc.exe"),
+            ("windows", "aarch64", "shob-aarch64-pc-windows-msvc.exe"),
+        ] {
+            let format = Format::detect(os, arch, exe, exe).unwrap();
+            assert_eq!(format.asset(&version, arch), name);
+        }
+        let app_image = Path::new("shob.AppImage");
+        assert!(Format::detect("linux", "x86_64", app_image, exe) == Some(Format::AppImage));
+        assert!(Format::detect("linux", "aarch64", app_image, exe).is_none());
+        assert!(Format::detect("linux", "arm", exe, exe).is_none());
+    }
+
+    #[test]
     fn selects_only_the_exact_asset_and_verified_delta_for_the_current_version() {
         let current = Version::new(1, 9, 0);
         let version = Version::new(1, 10, 0);
-        let name = Format::AppImage.asset(&version);
+        let name = Format::AppImage.asset(&version, "x86_64");
         let asset = |name: String, verified: bool| PublishedAsset {
             name,
             size: 500,
@@ -519,7 +541,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let dir = tempfile::tempdir().unwrap();
-        let name = Format::LinuxTar.asset(&Version::new(1, 0, 0));
+        let name = Format::LinuxTar.asset(&Version::new(1, 0, 0), std::env::consts::ARCH);
         let package = dir.path().join(name.trim_end_matches(".tar.gz"));
         fs::create_dir(&package).unwrap();
         fs::write(package.join("shob"), b"new").unwrap();

@@ -124,7 +124,7 @@ Customize Shob to match your workflow.
 
 Download Shob from [GitHub Releases](https://github.com/olovalabs/shob/releases) or build it from source.
 
-Official builds check for stable Shob updates at launch. From your shell, run `shob update --check` to check without installing, or exit the TUI and run `shob update` to install. In the desktop app, use **Settings → Updates**. Source builds can check for releases there, but only supported official builds can install updates in the app. Linux x86-64 portable installs and AppImages, macOS Apple Silicon portable installs, and Windows x86-64 portable installs use verified binary deltas when available and fall back to the full package. Windows MSI installs upgrade through Windows Installer. Update Linux DEB, RPM, and Arch installs through their package manager.
+Official builds check for stable Shob updates at launch. From your shell, run `shob update --check` to check without installing, or exit the TUI and run `shob update` to install. In the desktop app, use **Settings → Updates**. Source builds can check for releases there, but only supported official builds can install updates in the app. Portable x64 and ARM64 builds on Linux, macOS, and Windows, plus Linux x64 AppImages, use verified binary deltas when available and fall back to the full package. Windows x64 MSI installs upgrade through Windows Installer. Update Linux DEB, RPM, and Arch installs through their package manager.
 
 If your current release predates the updater, install the first release that includes it using your usual installation method.
 
@@ -135,10 +135,10 @@ Press `Ctrl+V` or `Alt+V` in the TUI to attach a copied image. Each image gets a
 ### npm launcher
 
 The launcher in [`cli/`](cli/) requires Node.js 22 or later. It downloads and verifies the
-latest Shob binary from GitHub Releases on first run. Linux x64, Apple Silicon Macs, and
-Windows x64 use the same portable builds as the direct downloads.
+latest Shob binary from GitHub Releases on first run. It uses the x64 and ARM64 portable
+builds for Linux (glibc), macOS (Intel and Apple Silicon), and Windows.
 
-Once the desktop launcher (`shob-code@0.1.0`) is published, run:
+Run:
 
 ```sh
 npx shob-code                     # Try the desktop app
@@ -162,10 +162,11 @@ by `npm run build` in [`cli/`](cli/). Vite builds both CLI entry points into `di
 cd cli
 npm ci
 npm pack
-npx --package=./shob-code-0.1.0.tgz -- shob-code
+npx --package=./shob-code-0.1.1.tgz -- shob-code
 ```
 
-Run `npm publish` from `cli/` to build and publish the package with public access.
+Publish the launcher with `npm publish` from `cli/` after the matching portable binaries
+are available in the latest stable GitHub release.
 
 On Linux, the launcher sets `SHOB_SKIP_DESKTOP_ENTRY=1` to leave desktop registration
 to `shob gui install`. Older Shob builds may still register a desktop entry on launch.
