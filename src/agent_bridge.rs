@@ -16,7 +16,7 @@ pub enum PermissionMode {
     Full,
 }
 impl PermissionMode {
-    fn value(self) -> u8 {
+    pub(crate) fn value(self) -> u8 {
         self as u8
     }
     pub(crate) fn label(self) -> &'static str {
@@ -266,6 +266,7 @@ struct DeferredPrompt {
 enum Backend {
     Embedded(EmbeddedBridge),
     Rpc(agent_bridge_rpc::RpcAgentBridge),
+    Acp(crate::acp_session::Bridge),
 }
 
 /// Owns one in-process agent conversation. Dropping it cancels the active run
@@ -343,6 +344,27 @@ impl AgentBridge {
         }
     }
 
+    pub(crate) fn spawn_acp(
+        cwd: &Path,
+        model: &crate::agent_auth::AgentModel,
+        mode: PermissionMode,
+    ) -> Result<Self, String> {
+        let agent = crate::acp_agents::by_id(&model.provider).ok_or("Unknown ACP agent.")?;
+        Ok(Self {
+            backend: Backend::Acp(crate::acp_session::Bridge::spawn(
+                agent,
+                cwd.to_owned(),
+                model.id.clone(),
+                mode,
+            )),
+            trace_id: crate::stream_timing::new_trace(),
+            first_prompt: None,
+            browser: Turn::default(),
+            #[cfg(test)]
+            replay: None,
+        })
+    }
+
     pub(crate) fn spawn_with_permissions(
         cwd: &Path,
         session: Option<&str>,
@@ -355,8 +377,10 @@ impl AgentBridge {
     }
 
     pub(crate) fn set_permission_mode(&self, mode: PermissionMode) {
-        if let Backend::Embedded(bridge) = &self.backend {
-            bridge.permission.store(mode.value(), Ordering::Relaxed);
+        match &self.backend {
+            Backend::Embedded(bridge) => bridge.permission.store(mode.value(), Ordering::Relaxed),
+            Backend::Acp(bridge) => bridge.set_permission_mode(mode),
+            Backend::Rpc(_) => {}
         }
     }
 
@@ -386,6 +410,7 @@ impl AgentBridge {
         match &self.backend {
             Backend::Embedded(bridge) => bridge.session_id(),
             Backend::Rpc(bridge) => bridge.session_id(),
+            Backend::Acp(_) => None,
         }
     }
 
@@ -400,6 +425,7 @@ impl AgentBridge {
                         && bridge.session.can_release_idle()
                 }
                 Backend::Rpc(bridge) => bridge.can_release_idle(),
+                Backend::Acp(_) => false,
             }
     }
 
@@ -408,6 +434,7 @@ impl AgentBridge {
         match &mut self.backend {
             Backend::Embedded(bridge) => bridge.restart_after_auth(&self.browser),
             Backend::Rpc(bridge) => bridge.restart_after_auth(),
+            Backend::Acp(_) => Err("Sign into the ACP CLI through Settings → ACP Agents.".into()),
         }
     }
 
@@ -426,7 +453,7 @@ impl AgentBridge {
         cwd: &Path,
         selector: &str,
     ) -> Result<(), String> {
-        if turn.mode != TurnMode::Chat {
+        if turn.mode != TurnMode::Chat || matches!(self.backend, Backend::Acp(_)) {
             return self.send_turn(turn);
         }
         let (enriched, context) = prepare_prompt(
@@ -478,6 +505,11 @@ impl AgentBridge {
     }
 
     pub(crate) fn send_turn(&mut self, turn: TurnPrompt<'_>) -> Result<(), String> {
+        if matches!(self.backend, Backend::Acp(_))
+            && (turn.mode != TurnMode::Chat || turn.browser.is_some())
+        {
+            return Err("Shob Plan Mode and @browser are not supported by ACP agents.".into());
+        }
         if turn.mode == TurnMode::Plan {
             let suffix = turn.system_prompt_suffix.as_deref().map_or_else(
                 || Arc::from(agent_plan::INSTRUCTIONS),
@@ -541,6 +573,13 @@ impl AgentBridge {
                 }
                 sent
             }
+            Backend::Acp(bridge) => {
+                let prompt = context.as_deref().unwrap_or(prompt);
+                bridge.prompt(system_prompt_suffix.as_deref().map_or_else(
+                    || prompt.to_owned(),
+                    |instructions| format!("{instructions}\n\n{prompt}"),
+                ))
+            }
             Backend::Rpc(_) if planning => Err("Plan Mode requires the embedded backend.".into()),
             Backend::Rpc(bridge) => {
                 let prompt = if resume.is_some() {
@@ -556,7 +595,9 @@ impl AgentBridge {
     pub fn set_thinking_level(&self, level: &str) -> Result<(), String> {
         match &self.backend {
             Backend::Embedded(bridge) => bridge.session.set_thinking_level(level),
-            Backend::Rpc(_) => Err("Live thinking controls require the embedded backend.".into()),
+            Backend::Rpc(_) | Backend::Acp(_) => {
+                Err("Live thinking controls require the embedded backend.".into())
+            }
         }
     }
 
@@ -575,6 +616,10 @@ impl AgentBridge {
                 bridge.session.cancel()
             }
             Backend::Rpc(bridge) => bridge.cancel(),
+            Backend::Acp(bridge) => {
+                bridge.cancel();
+                Ok(())
+            }
         }
     }
 
@@ -583,6 +628,7 @@ impl AgentBridge {
         match &self.backend {
             Backend::Embedded(bridge) => bridge.session.steer(&text),
             Backend::Rpc(bridge) => bridge.steer(&text),
+            Backend::Acp(_) => Err("ACP messages can be sent after the current turn ends.".into()),
         }
     }
 
@@ -592,6 +638,7 @@ impl AgentBridge {
                 .filter(Request::alive)
                 .collect(),
             Backend::Rpc(bridge) => bridge.poll_requests(),
+            Backend::Acp(bridge) => bridge.poll_requests(),
         }
     }
 
@@ -608,6 +655,7 @@ impl AgentBridge {
         let events = match &mut self.backend {
             Backend::Embedded(bridge) => bridge.poll(),
             Backend::Rpc(bridge) => bridge.poll(),
+            Backend::Acp(bridge) => bridge.poll(),
         };
         self.apply_polled_events(events)
     }

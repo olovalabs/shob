@@ -9,7 +9,7 @@ impl SettingsSection {
     const GROUPS: [(&str, &[Self]); 3] = [
         ("Personal", &[Self::Appearance, Self::Themes, Self::Skills]),
         ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
-        ("Application", &[Self::Browser, Self::Updates]),
+        ("Application", &[Self::Browser, Self::Acp, Self::Updates]),
     ];
 
     fn page(self) -> SettingsPage {
@@ -60,6 +60,12 @@ impl SettingsSection {
                 "Extend Agent chat with reusable instructions for specific tasks.",
                 "icons/sparkle.svg",
             ),
+            Self::Acp => (
+                "settings-nav-acp",
+                "ACP Agents",
+                "Connect coding agents installed on this device.",
+                "icons/terminal.svg",
+            ),
             Self::Updates => (
                 "settings-nav-updates",
                 "Updates",
@@ -76,6 +82,11 @@ impl SettingsSection {
     }
 }
 
+fn acp_badge(label: impl Into<SharedString>, color: Hsla) -> gpui::Div {
+    div().flex_shrink_0().px(px(7.0)).py(px(2.0)).rounded_full()
+        .bg(color.opacity(0.12)).text_color(color).text_size(px(11.0)).child(label.into())
+}
+
 impl AppState {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_sidebar_search(window, cx);
@@ -87,10 +98,185 @@ impl AppState {
         self.clear_data_confirm = false;
         self.active_view = ActiveView::Settings;
         self.settings_focus.focus(window, cx);
-        if self.settings_section == SettingsSection::Skills {
-            self.enter_skills_settings(window, cx);
-        }
+        self.enter_settings_section(window, cx);
         cx.notify();
+    }
+
+    fn enter_settings_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.settings_section {
+            SettingsSection::Skills => self.enter_skills_settings(window, cx),
+            SettingsSection::Acp => self.refresh_acp_agents(false, cx),
+            _ => {}
+        }
+    }
+
+    fn refresh_acp_agents(&mut self, force: bool, cx: &mut Context<Self>) {
+        use crate::acp_agents::Discovery;
+        let cwd = self.focused_pane_id.and_then(|id| self.pane_ref(id)).map(|pane| self.agent_working_directory(pane));
+        self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, cwd, force);
+        if matches!(self.acp_agents, Discovery::Checking(_)) || (!force && self.acp_agents.paths().is_some()) {
+            return;
+        }
+        let previous = match std::mem::take(&mut self.acp_agents) {
+            Discovery::Ready(paths) => Some(paths),
+            _ => None,
+        };
+        self.acp_agents = Discovery::Checking(previous);
+        cx.spawn(async move |this, cx| {
+            let agents = smol::unblock(crate::acp_agents::discover).await;
+            let _ = this.update(cx, |this, cx| {
+                this.acp_agents = Discovery::Ready(Box::new(agents));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_acp_agents(&mut self, cx: &mut Context<Self>) {
+        self.settings.acp_agents_enabled = !self.settings.acp_agents_enabled;
+        self.refresh_acp_agents(self.settings.acp_agents_enabled, cx);
+        self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
+    fn render_acp_settings(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::acp_agents::{AGENTS, Discovery};
+        use gpui_component::Disableable as _;
+        let tokens = self.tokens(cx);
+        let enabled = self.settings.acp_agents_enabled;
+        let busy = matches!(self.acp_agents, Discovery::Checking(_)) || self.agent_catalog.acp_pending.is_some();
+        let paths = self.acp_agents.paths();
+        let installed_count = paths.map_or(0, |paths| paths.iter().flatten().count());
+        let switch_label = if enabled { "Disable ACP agents" } else { "Enable ACP agents" };
+        let toggle = div()
+            .id("toggle-acp-agents")
+            .debug_selector(|| "toggle-acp-agents".into())
+            .role(gpui::Role::Button)
+            .aria_label(switch_label)
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .px(px(14.0))
+            .py(px(12.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(tokens.card_border)
+            .bg(tokens.card_bg)
+            .hover(move |row| row.bg(tokens.card_hover))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_acp_agents(cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.toggle_acp_agents(cx);
+                }
+            }))
+            .child(div().min_w_0().flex_1().flex().flex_col().gap(px(3.0))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Show ACP agents in the model picker"))
+                .child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Uses your existing CLI sign-ins. Credentials stay with each agent.")))
+            .child(div().w(px(34.0)).h(px(20.0)).flex_shrink_0().flex().items_center()
+                .when(enabled, |switch| switch.justify_end())
+                .p(px(2.0)).rounded_full()
+                .bg(if enabled { tokens.ring } else { tokens.pill_inactive_bg })
+                .child(div().size(px(16.0)).rounded_full().bg(tokens.text_primary)));
+        let refresh = Button::new("refresh-acp-models")
+            .small()
+            .outline()
+            .label(if busy { "Refreshing…" } else if enabled { "Refresh models" } else { "Rescan" })
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, _, cx| this.refresh_acp_agents(true, cx)));
+        let installed_header = div().flex().items_center().justify_between().gap(px(8.0))
+            .child(div().flex().items_center().gap(px(8.0))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Installed agents"))
+                .when(paths.is_some(), |heading| heading.child(acp_badge(installed_count.to_string(), tokens.text_secondary))))
+            .child(refresh);
+        let installed = div().rounded(px(8.0)).border_1().border_color(tokens.card_border).bg(tokens.card_bg).overflow_hidden();
+        let installed = if let Some(paths) = paths.filter(|_| installed_count > 0) {
+            installed.children(paths.iter().enumerate().filter_map(|(index, path)| path.as_deref().map(|path| (index, path)))
+                .enumerate().map(|(row, (index, path))| self.render_installed_acp_agent(index, path, narrow, cx)
+                    .when(row != 0, |row| row.border_t_1().border_color(tokens.card_border))))
+        } else {
+            installed.child(div().px(px(14.0)).py(px(16.0)).flex().flex_col().gap(px(4.0))
+                .child(if paths.is_none() { "Looking for local agents…" } else { "No supported agents found" })
+                .when(paths.is_some(), |empty| empty.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                    .child("Install a CLI or adapter from the list below, then refresh."))))
+        };
+        div()
+            .flex().flex_col().gap(px(20.0))
+            .text_size(px(13.0)).text_color(tokens.text_primary)
+            .child(toggle)
+            .child(div().flex().flex_col().gap(px(8.0)).child(installed_header).child(installed))
+            .when_some(paths.filter(|_| installed_count < AGENTS.len()), |body, paths| {
+                body.child(div().flex().flex_col().gap(px(8.0))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Not installed"))
+                    .child(div().grid().grid_cols(if narrow { 1 } else { 2 }).gap(px(6.0))
+                        .children(AGENTS.iter().zip(paths).filter(|(_, path)| path.is_none()).map(|(agent, _)| {
+                            div().flex().items_center().gap(px(8.0)).px(px(10.0)).py(px(6.0))
+                                .rounded(px(6.0)).border_1().border_color(tokens.card_border).bg(tokens.card_bg)
+                                .child(Self::render_picker_provider_icon(agent.id, agent.icon.into(), px(16.0), tokens.text_secondary))
+                                .child(div().min_w_0().flex_1().truncate().child(agent.name))
+                                .child(div().flex_shrink_0().text_size(px(11.0)).text_color(tokens.text_secondary)
+                                    .child(if agent.adapter { format!("Adapter: {}", agent.command) } else { agent.command.to_owned() }))
+                        }))))
+            })
+    }
+
+    fn render_installed_acp_agent(&self, index: usize, path: &Path, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+        use gpui_component::button::ButtonVariants as _;
+        let tokens = self.tokens(cx);
+        let agent = &crate::acp_agents::AGENTS[index];
+        let error = self.agent_catalog.acp_errors[index].as_deref();
+        let needs_sign_in = error.is_some_and(crate::acp_session::requires_sign_in);
+        let ready = self.agent_catalog.acp_data.providers.iter().any(|provider| provider.id == agent.id);
+        let (label, color): (SharedString, Hsla) = if !self.settings.acp_agents_enabled {
+            ("Detected".into(), tokens.text_secondary)
+        } else if needs_sign_in {
+            ("Sign-in required".into(), tokens.block_warning)
+        } else if error.is_some() {
+            ("Couldn’t load models".into(), tokens.block_warning)
+        } else if ready {
+            let models = self.agent_catalog.acp_data.models.iter().filter(|model| model.provider == agent.id && !model.id.is_empty()).count();
+            (match models {
+                0 => "Default model".into(),
+                1 => "1 model".into(),
+                count => format!("{count} models").into(),
+            }, tokens.block_success)
+        } else if self.agent_catalog.acp_pending.is_some() {
+            ("Checking models…".into(), tokens.text_secondary)
+        } else {
+            ("Detected".into(), tokens.text_secondary)
+        };
+        let path_label: SharedString = path.display().to_string().into();
+        let full_path = path_label.clone();
+        let identity = div().min_w_0().flex_1().flex().items_center().gap(px(10.0))
+            .child(div().size(px(32.0)).flex_shrink_0().flex().items_center().justify_center().rounded(px(7.0)).bg(tokens.card_hover)
+                .child(Self::render_picker_provider_icon(agent.id, agent.icon.into(), px(18.0), tokens.text_primary)))
+            .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.0))
+                .child(div().flex().items_center().gap(px(6.0))
+                    .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(agent.name))
+                    .when(agent.uses_pi_rpc(path), |name| name.child(acp_badge("Chat only", tokens.text_secondary))))
+                .child(div().id(("acp-executable", index)).truncate().text_size(px(11.0)).text_color(tokens.text_secondary)
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx))
+                    .child(path_label)));
+        let sign_in = Button::new(("acp-sign-in", index))
+            .small().label(if needs_sign_in { "Sign in" } else { "Manage sign-in" })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.agent_catalog.invalidate_acp();
+                this.create_projectless_session_with_draft(SessionKind::Terminal, Some(agent.login.to_owned()), window, cx);
+            }));
+        div().flex().flex_col().gap(px(6.0)).px(px(12.0)).py(px(8.0))
+            .child(div().flex().gap(px(8.0)).items_center()
+                .when(narrow, |row| row.flex_col().items_start())
+                .child(identity.when(narrow, |identity| identity.w_full()))
+                .child(div().flex().flex_shrink_0().items_center().gap(px(6.0))
+                    .when(narrow, |actions| actions.w_full().pl(px(42.0)).justify_between())
+                    .child(acp_badge(label, color))
+                    .child(if needs_sign_in { sign_in.outline() } else { sign_in.ghost() })))
+            .when_some(error.filter(|_| !needs_sign_in), |row, error| {
+                row.child(div().pl(px(42.0)).text_size(px(12.0)).text_color(tokens.text_secondary).child(error.to_owned()))
+            })
     }
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,6 +306,7 @@ impl AppState {
             SettingsSection::Storage => self.render_storage_section(cx),
             SettingsSection::Browser => self.render_browser_section(cx),
             SettingsSection::Skills => self.render_skills_section(narrow_content, cx),
+            SettingsSection::Acp => self.render_acp_settings(narrow_content, cx),
             SettingsSection::Updates => self.render_updates(cx),
         };
         let titlebar = self
@@ -396,9 +583,7 @@ impl AppState {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.settings_section = section;
                 this.clear_data_confirm = false;
-                if section == SettingsSection::Skills {
-                    this.enter_skills_settings(window, cx);
-                }
+                this.enter_settings_section(window, cx);
                 cx.notify();
             }))
     }

@@ -281,6 +281,8 @@ impl AppState {
             .data
             .providers
             .iter()
+            .filter(|p| crate::acp_agents::by_id(&p.id).is_none())
+            .chain(&catalog.acp_data.providers)
             .filter(|p| p.ready && agent_auth::provider_visible_in_chat_ui(&p.id))
             .collect();
         providers.sort_by_key(|p| (provider_featured_rank(&p.id), p.id.as_str()));
@@ -304,6 +306,8 @@ impl AppState {
             .data
             .models
             .iter()
+            .filter(|model| crate::acp_agents::by_id(&model.provider).is_none())
+            .chain(&catalog.acp_data.models)
             .filter(|model| {
                 provider_ids.contains(model.provider.as_str())
                     && match filter {
@@ -313,6 +317,7 @@ impl AppState {
                     }
                     && (query.is_empty()
                         || model.id.to_lowercase().contains(&query)
+                        || model_label(model, &catalog.acp_model_names).to_lowercase().contains(&query)
                         || model.provider.to_lowercase().contains(&query)
                         || catalog
                             .provider_name(&model.provider)
@@ -325,7 +330,7 @@ impl AppState {
             models.sort_by_key(|model| favorites.iter().position(|favorite| favorite == model));
         }
         let empty = models.is_empty();
-        let loading = !catalog.loaded && catalog.pending.is_some();
+        let loading = (!catalog.loaded && catalog.pending.is_some()) || catalog.acp_pending.is_some();
         let selected_model = selected.cloned();
         let models = Rc::new(models);
         let shortcuts = models.clone();
@@ -378,6 +383,7 @@ impl AppState {
             .collect();
         let row_icons = provider_icons.clone();
         let favorites = favorites.clone();
+        let acp_model_names = catalog.acp_model_names.clone();
         let list = v_virtual_list(
             cx.entity(),
             ("agent-model-list", pane_id),
@@ -416,18 +422,14 @@ impl AppState {
                             .when_some(
                                 row_icons
                                     .get(&model.provider)
-                                    .filter(|_| show_provider_icons),
+                                    .filter(|_| show_provider_icons || model.is_acp()),
                                 |row, icon| {
-                                    row.child(
-                                        svg()
-                                            .path(icon.clone())
-                                            .size(px(14.0))
-                                            .flex_shrink_0()
-                                            .text_color(tokens.text_primary),
-                                    )
+                                    row.child(Self::render_picker_provider_icon(
+                                        &model.provider, icon.clone(), px(14.0), tokens.text_primary,
+                                    ))
                                 },
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(model.id.clone()))
+                            .child(div().flex_1().min_w_0().truncate().child(model_label(model, &acp_model_names).to_owned()))
                             .when(index < MODEL_PICKER_SHORTCUTS, |row| {
                                 row.child(
                                     div()

@@ -355,7 +355,9 @@ impl AppState {
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
-                    if authenticated && pane.chat.bridge.is_some() {
+                    if authenticated && pane.chat.bridge.is_some()
+                        && !pane.chat.bridge_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+                    {
                         pane.chat.auth_refresh_pending = true;
                     }
                     if pane.chat.auth_refresh_pending && !pane.chat.running {

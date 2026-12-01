@@ -35,6 +35,7 @@ enum SettingsSection {
     Storage,
     Browser,
     Skills,
+    Acp,
     Updates,
 }
 

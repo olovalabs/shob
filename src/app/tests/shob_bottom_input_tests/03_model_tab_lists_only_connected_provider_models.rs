@@ -134,6 +134,37 @@ fn model_tab_lists_only_connected_provider_models() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-dialog-filter").is_some());
     assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
+
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.settings.acp_agents_enabled = true;
+        let cwd = s.agent_working_directory(s.pane_ref(id).unwrap());
+        s.agent_catalog.acp_cwd = cwd.is_absolute().then_some(cwd);
+        let (sender, receiver) = smol::channel::bounded(2);
+        assert!(sender.try_send((0, Some(Ok(vec![crate::acp_session::Model {
+            id: "provider/model".into(),
+            name: "ACP Model".into(),
+        }])))).is_ok());
+        sender.try_send((1, Some(Err("Needs sign-in".into())))).unwrap();
+        sender.close();
+        s.agent_catalog.acp_pending = Some((receiver, smol::spawn(async {})));
+        s.poll_agent_events(cx);
+        s.set_agent_dialog_page(id, AgentDialogPage::Models, window, cx);
+        assert!(s.agent_catalog.acp_pending.is_none(), "reopening should not recheck an agent that already reported an error");
+    });
+    cx.draw_frame().unwrap();
+    let acp = cx.debug_bounds("model-provider-filter-acp-opencode").unwrap();
+    cx.simulate_click(acp.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    let model = cx.debug_bounds("agent-model-0").unwrap();
+    cx.simulate_click(model.center(), Modifiers::default());
+    state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        let selected = chat.selected_model.as_ref().unwrap();
+        assert!(selected.is_acp());
+        assert_eq!(selected.id, "provider/model");
+        assert!(chat.model_explicit);
+        assert!(!s.settings.default_agent_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp));
+    });
 }
 
 #[test]
@@ -155,6 +186,11 @@ fn provider_icons_resolve_to_the_downloaded_set() {
         provider_icon_path("not-a-provider").as_ref(),
         "icons/provider/synthetic.svg"
     );
+    for agent in &crate::acp_agents::AGENTS {
+        let path = provider_icon_path(agent.id);
+        assert_eq!(path.as_ref(), agent.icon);
+        assert!(assets::AppAssets::get(agent.icon).is_some(), "missing {} icon", agent.name);
+    }
 }
 #[test]
 fn provider_page_groups_connected_popular_and_other_services() {

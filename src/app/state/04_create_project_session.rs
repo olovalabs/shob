@@ -63,7 +63,11 @@ impl AppState {
                 let focused =
                     this.spawn_project_session(project_idx, uid, Some(dir), kind, window, cx);
                 if let (Some(draft), Some(id)) = (draft, focused) {
-                    this.insert_skill_draft(id, draft, window, cx);
+                    if kind == SessionKind::Agent {
+                        this.insert_skill_draft(id, draft, window, cx);
+                    } else if let Some(input) = this.pane_ref(id).and_then(|pane| pane.input_state.clone()) {
+                        set_input_text(&input, draft, window, cx);
+                    }
                 }
             });
         })

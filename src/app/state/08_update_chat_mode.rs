@@ -104,6 +104,9 @@ impl AppState {
             error: None,
         };
         self.agent_catalog.refresh();
+        if page == AgentDialogPage::Models {
+            self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(auth.cwd.clone()), false);
+        }
         if page == AgentDialogPage::Auth {
             auth.discover_auth_methods();
         }
@@ -165,6 +168,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let acp_cwd = (page == AgentDialogPage::Models).then(|| self.pane_ref(pane_id).map(|pane| self.agent_working_directory(pane))).flatten();
         let Some(auth) = self
             .pane_mut(pane_id)
             .and_then(|pane| pane.chat.auth.as_mut())
@@ -199,6 +203,9 @@ impl AppState {
         }
         auth.page = page;
         auth.filter.update(cx, |state, cx| state.focus(window, cx));
+        if let Some(cwd) = acp_cwd {
+            self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(cwd), false);
+        }
         cx.notify();
     }
 
@@ -241,10 +248,26 @@ impl AppState {
                 .auth
                 .as_ref()
                 .is_some_and(|auth| auth.page == AgentDialogPage::Models);
+        if self.bot_form.is_none()
+            && (model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+                || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp))
+        {
+            if let Some(pane) = self.pane_mut(pane_id) {
+                pane.chat.startup_error = None;
+                pane.chat.model_explicit = true;
+                pane.chat.selected_model = model;
+            }
+            self.schedule_workspace_save(cx);
+            self.close_agent_auth(pane_id, window, cx);
+            return;
+        }
         self.settings.default_agent_model = model.clone();
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
+                    if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
+                        continue;
+                    }
                     pane.chat.startup_error = None;
                     pane.chat.model_explicit = false;
                     pane.chat.selected_model = model.clone();

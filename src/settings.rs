@@ -211,6 +211,7 @@ pub struct AppSettings {
     pub palette_scheme: PaletteScheme,
     pub theme_colors: ThemeColors,
     pub default_agent_model: Option<AgentModel>,
+    pub acp_agents_enabled: bool,
     pub permission_mode: crate::agent_bridge::PermissionMode,
     #[serde(alias = "enabled_agent_models")]
     pub favorite_agent_models: Vec<AgentModel>,
@@ -243,6 +244,7 @@ impl Default for AppSettings {
             palette_scheme: PaletteScheme::default(),
             theme_colors: ThemeColors::default(),
             default_agent_model: None,
+            acp_agents_enabled: false,
             permission_mode: crate::agent_bridge::PermissionMode::Ask,
             favorite_agent_models: Vec::new(),
             trusted_shob_workspaces: Vec::new(),

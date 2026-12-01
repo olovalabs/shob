@@ -388,6 +388,9 @@ fn provider_icon_path(id: &str) -> SharedString {
 }
 
 fn provider_icon_path_for(id: &str, custom: bool) -> SharedString {
+    if let Some(agent) = crate::acp_agents::by_id(id) {
+        return agent.icon.into();
+    }
     if custom {
         return SharedString::from("logos/openai-compatible.svg");
     }
@@ -459,6 +462,10 @@ fn provider_metadata(id: &str) -> (&'static str, &'static str) {
 }
 
 fn provider_display_name(id: &str) -> String {
+    if let Some(agent) = crate::acp_agents::by_id(id) {
+        let suffix = if id == crate::acp_agents::PI_ID { "CLI" } else { "ACP" };
+        return format!("{} · {suffix}", agent.name);
+    }
     let (name, _) = provider_metadata(id);
     if !name.is_empty() {
         name.to_string()
@@ -906,9 +913,23 @@ struct AgentCatalogData {
     models: Vec<agent_auth::AgentModel>,
 }
 
+type AcpProbe = (usize, Option<Result<Vec<crate::acp_session::Model>, String>>);
+type AcpModelNames = std::collections::HashMap<String, std::collections::HashMap<String, String>>;
+
+fn model_label<'a>(model: &'a agent_auth::AgentModel, acp_names: &'a AcpModelNames) -> &'a str {
+    acp_names.get(&model.provider).and_then(|names| names.get(&model.id))
+        .map_or_else(|| model.display_id(), String::as_str)
+}
+
 #[derive(Default)]
 struct AgentCatalog {
     data: AgentCatalogData,
+    acp_data: AgentCatalogData,
+    acp_cwd: Option<PathBuf>,
+    acp_loaded: bool,
+    acp_model_names: Rc<AcpModelNames>,
+    acp_errors: [Option<String>; crate::acp_agents::AGENTS.len()],
+    acp_pending: Option<(smol::channel::Receiver<AcpProbe>, smol::Task<()>)>,
     loaded: bool,
     error: Option<String>,
     pending: Option<std::sync::mpsc::Receiver<Result<AgentCatalogData, String>>>,
@@ -920,6 +941,7 @@ impl AgentCatalog {
         self.data
             .providers
             .iter()
+            .chain(&self.acp_data.providers)
             .find(|p| p.id == id)
             .and_then(|p| p.name.clone())
             .unwrap_or_else(|| provider_display_name(id))
@@ -944,6 +966,104 @@ impl AgentCatalog {
         });
     }
 
+    fn refresh_acp(&mut self, enabled: bool, cwd: Option<PathBuf>, force: bool) {
+        let cwd = cwd.filter(|path| path.is_absolute());
+        if !enabled || self.acp_cwd != cwd {
+            self.acp_pending = None;
+            self.acp_data = AgentCatalogData::default();
+            self.acp_model_names = Rc::default();
+            self.acp_errors = Default::default();
+            self.acp_cwd = None;
+            self.acp_loaded = false;
+        }
+        if !enabled || self.acp_pending.is_some() || (!force && self.acp_loaded) {
+            return;
+        }
+        self.acp_cwd.clone_from(&cwd);
+        use crate::acp_agents::AGENTS;
+        let (sender, receiver) = smol::channel::bounded(AGENTS.len());
+        let task = smol::spawn(async move {
+            let paths = smol::unblock(crate::acp_agents::discover).await;
+            let cwd = cwd.as_deref();
+            let worker = |offset| {
+                let paths = &paths;
+                let sender = &sender;
+                async move {
+                    for (index, path) in paths.iter().enumerate().skip(offset).step_by(3) {
+                        let result = match path {
+                            Some(path) => Some(crate::acp_session::probe(&AGENTS[index], path.clone(), cwd).await),
+                            None => None,
+                        };
+                        if sender.try_send((index, result)).is_err() {
+                            break;
+                        }
+                        crate::agent_bridge::signal_wake();
+                    }
+                }
+            };
+            smol::future::zip(worker(0), smol::future::zip(worker(1), worker(2))).await;
+            sender.close();
+            crate::agent_bridge::signal_wake();
+        });
+        self.acp_pending = Some((receiver, task));
+    }
+
+    fn invalidate_acp(&mut self) {
+        self.acp_pending = None;
+        self.acp_loaded = false;
+    }
+
+    fn poll_acp(&mut self) -> bool {
+        use smol::channel::TryRecvError;
+        let mut changed = false;
+        while let Some((receiver, _)) = &self.acp_pending {
+            match receiver.try_recv() {
+                Ok((index, result)) => {
+                    self.apply_acp_probe(index, result);
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Closed) => {
+                    self.acp_pending = None;
+                    self.acp_loaded = true;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn apply_acp_probe(&mut self, index: usize, result: Option<Result<Vec<crate::acp_session::Model>, String>>) {
+        let agent = &crate::acp_agents::AGENTS[index];
+        self.acp_data.providers.retain(|provider| provider.id != agent.id);
+        self.acp_data.models.retain(|model| model.provider != agent.id);
+        let names = Rc::make_mut(&mut self.acp_model_names);
+        names.remove(agent.id);
+        self.acp_errors[index] = None;
+        let models = match result {
+            Some(Ok(models)) => models,
+            Some(Err(error)) => { self.acp_errors[index] = Some(error); return; }
+            None => return,
+        };
+        self.acp_data.providers.push(agent_auth::Provider {
+            id: agent.id.into(),
+            name: Some(provider_display_name(agent.id)),
+            custom: false,
+            ready: true,
+            source: Some("acp".into()),
+        });
+        let provider_names = names.entry(agent.id.into()).or_default();
+        let start = self.acp_data.models.partition_point(|model| model.provider.as_str() < agent.id);
+        self.acp_data.models.splice(start..start, models.into_iter().map(|model| {
+            provider_names.insert(model.id.clone(), model.name);
+            model.id
+        }).chain(std::iter::once(String::new())).map(|id| agent_auth::AgentModel {
+            provider: agent.id.into(),
+            id,
+            backend: agent_auth::ModelBackend::Acp,
+        }));
+    }
+
     fn invalidate(&mut self) {
         if self.pending.is_some() {
             self.invalidated = true;
@@ -955,12 +1075,13 @@ impl AgentCatalog {
     fn poll(&mut self) -> bool {
         use std::sync::mpsc::TryRecvError;
 
+        let acp_changed = self.poll_acp();
         let Some(receiver) = &self.pending else {
-            return false;
+            return acp_changed;
         };
         let result = match receiver.try_recv() {
             Ok(result) => result,
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => return acp_changed,
             Err(TryRecvError::Disconnected) => Err("Model discovery stopped unexpectedly.".into()),
         };
         self.pending = None;

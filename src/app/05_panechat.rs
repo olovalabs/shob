@@ -212,12 +212,17 @@ impl PaneChat {
         self.auth_refresh_pending = false;
         let selector = self.selected_model.as_ref().map(agent_model_selector);
         self.bridge_resume = self.shob_session_id.clone();
-        let bridge = ModelBridge::spawn_with_permissions(
-            &cwd,
-            self.bridge_resume.as_deref(),
-            selector.as_deref(),
-            self.permission_mode,
-        )?;
+        let bridge = if let Some(model) = self.selected_model.as_ref().filter(|model| model.is_acp()) {
+            self.bridge_resume = None;
+            ModelBridge::spawn_acp(&cwd, model, self.permission_mode)?
+        } else {
+            ModelBridge::spawn_with_permissions(
+                &cwd,
+                self.bridge_resume.as_deref(),
+                selector.as_deref(),
+                self.permission_mode,
+            )?
+        };
         if self.selected_model.as_ref().is_some_and(|model| {
             model.supports_reasoning_effort()
                 || self

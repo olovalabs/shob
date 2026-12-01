@@ -205,6 +205,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         last_window_bounds: None,
         persistence_enabled: false,
         settings_section: SettingsSection::default(),
+        acp_agents: crate::acp_agents::Discovery::default(),
         skills: SkillsUi::default(),
         settings_focus: cx.focus_handle(),
         browser_install: BrowserInstallState::NotInstalled,
@@ -488,6 +489,40 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("confirm-clear-saved-data").is_none());
     assert!(cx.debug_bounds("clear-saved-data").is_some());
+
+    if screenshot_dir.is_some() {
+        cx.update_window_entity(&state, |s, window, cx| {
+            use crate::acp_agents::{AGENTS, Discovery};
+            s.settings_section = SettingsSection::Acp;
+            s.settings.acp_agents_enabled = true;
+            let mut installed = std::array::from_fn(|_| None);
+            for (id, path, count) in [
+                ("acp-opencode", "/home/demo/.opencode/bin/opencode", 12),
+                ("acp-antigravity", "/home/demo/.local/bin/agy", 8),
+                ("acp-pi", "/usr/bin/pi", 41),
+            ] {
+                let index = AGENTS.iter().position(|agent| agent.id == id).unwrap();
+                installed[index] = Some(PathBuf::from(path));
+                let models = (0..count).map(|index| crate::acp_session::Model {
+                    id: format!("model-{index}"),
+                    name: format!("Model {index}"),
+                }).collect();
+                s.agent_catalog.apply_acp_probe(index, Some(Ok(models)));
+            }
+            s.acp_agents = Discovery::Ready(Box::new(installed));
+            s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        });
+        cx.draw_frame().unwrap();
+        screenshot(&mut cx, "acp-agents-dark.png");
+        cx.simulate_resize(size(px(420.0), px(720.0)));
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.set_theme_preference(ThemePreference::Light, Some(window), cx);
+        });
+        cx.draw_frame().unwrap();
+        screenshot(&mut cx, "acp-agents-compact-light.png");
+        cx.simulate_resize(size(px(1200.0), px(780.0)));
+        cx.draw_frame().unwrap();
+    }
 
     let back = cx.debug_bounds("settings-close-btn").unwrap();
     cx.simulate_click(back.center(), Modifiers::default());

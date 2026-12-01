@@ -171,7 +171,12 @@ from the upstream library crates.
   provider readiness off the UI thread. Pickers share the last successful
   snapshot while refreshing; project-scoped extension authentication discovery
   runs separately when opening provider settings. API-key and OAuth logins
-  are driven in-process through the embedded provider configuration.
+  are driven in-process through the embedded provider configuration. Opt-in ACP
+  model discovery runs separately so an unresponsive CLI cannot delay native
+  models. ACP sessions use bounded stdio and project replies into the same host
+  queue; the CLI owns authentication, and Shob never grants ACP approvals in discovery.
+  Pi can use the same transport through native RPC without an ACP adapter. Tools
+  are disabled in that path because Pi RPC does not ask the host for approvals.
 - **Baseline.** `SHOB_AGENT_BACKEND=rpc` runs `shob --mode rpc` as a child process
   for before/after measurements; no separate agent executable is needed.
   `SHOB_STREAM_TIMINGS=1` reports startup, UI drain/apply, render, markdown parse

@@ -23,6 +23,7 @@ pub struct Provider {
 pub enum ModelBackend {
     Embedded,
     Shob,
+    Acp,
 }
 
 impl<'de> Deserialize<'de> for ModelBackend {
@@ -33,6 +34,7 @@ impl<'de> Deserialize<'de> for ModelBackend {
         let name = String::deserialize(deserializer)?;
         Ok(match name.as_str() {
             "Shob" | "Omp" => Self::Shob,
+            "Acp" => Self::Acp,
             _ => Self::Embedded,
         })
     }
@@ -46,6 +48,18 @@ pub struct AgentModel {
 }
 
 impl AgentModel {
+    pub(crate) fn is_acp(&self) -> bool {
+        self.backend == ModelBackend::Acp
+    }
+
+    pub(crate) fn display_id(&self) -> &str {
+        if self.is_acp() && self.id.is_empty() {
+            "Use agent default"
+        } else {
+            &self.id
+        }
+    }
+
     pub fn is_gemini_flash(&self) -> bool {
         matches!(self.provider.as_str(), "google" | "google-antigravity")
             && self.id == "gemini-3.8-flash"
@@ -56,6 +70,9 @@ impl AgentModel {
     }
 
     pub fn thinking_levels(&self) -> Vec<String> {
+        if self.is_acp() {
+            return Vec::new();
+        }
         let catalog = THINKING_LEVELS
             .read()
             .unwrap_or_else(|error| error.into_inner());

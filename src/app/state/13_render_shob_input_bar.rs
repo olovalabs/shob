@@ -27,7 +27,7 @@ impl AppState {
             self.pane_git_branch(pane)
         };
         let selected_model = pane.chat.selected_model.as_ref();
-        let model_pill = selected_model.map_or_else(|| "Select model".to_owned(), |model| model.id.clone());
+        let model_pill = selected_model.map_or_else(|| "Select model".to_owned(), |model| model_label(model, &self.agent_catalog.acp_model_names).to_owned());
         let model_effort = selected_model.and_then(|model| {
             let levels = model.thinking_levels();
             (!levels.is_empty()).then(|| {

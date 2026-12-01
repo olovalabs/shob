@@ -441,6 +441,7 @@ fn run_gui() -> Result<()> {
                         last_window_bounds: app_settings.window,
                         persistence_enabled: std::env::var_os("SHOB_DISABLE_RESTORE").is_none(),
                         settings_section: SettingsSection::default(),
+                        acp_agents: crate::acp_agents::Discovery::default(),
                         skills: SkillsUi::default(),
                         settings_focus: cx.focus_handle(),
                         browser_install: BrowserInstallState::Checking,

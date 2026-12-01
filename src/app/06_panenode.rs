@@ -593,6 +593,7 @@ struct AppState {
     /// writes to the saved state (read-only troubleshooting mode).
     persistence_enabled: bool,
     settings_section: SettingsSection,
+    acp_agents: crate::acp_agents::Discovery,
     skills: SkillsUi,
     settings_focus: gpui::FocusHandle,
     browser_install: BrowserInstallState,

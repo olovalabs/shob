@@ -436,6 +436,7 @@ pub fn conversation_key(model: Option<&AgentModel>) -> String {
             let backend = match model.backend {
                 ModelBackend::Embedded => "embedded",
                 ModelBackend::Shob => "shob",
+                ModelBackend::Acp => "acp",
             };
             sanitize(&format!("{backend}_{}_{}", model.provider, model.id))
         }

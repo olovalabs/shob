@@ -1,0 +1,287 @@
+use std::path::{Path, PathBuf};
+
+pub(crate) const PI_ID: &str = "acp-pi";
+
+pub(crate) struct Agent {
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) command: &'static str,
+    pub(crate) args: &'static [&'static str],
+    pub(crate) login: &'static str,
+    pub(crate) icon: &'static str,
+    pub(crate) adapter: bool,
+    pub(crate) auth: &'static [(&'static str, &'static [&'static str])],
+}
+
+pub(crate) static AGENTS: [Agent; 10] = [
+    Agent {
+        id: "acp-opencode",
+        name: "OpenCode",
+        command: "opencode",
+        args: &["acp"],
+        login: "opencode auth login",
+        icon: "icons/acp/opencode.svg",
+        adapter: false,
+        auth: &[],
+    },
+    Agent {
+        id: "acp-antigravity",
+        name: "Antigravity CLI",
+        command: "agy",
+        args: &["acp"],
+        login: "agy",
+        icon: "icons/acp/antigravity.svg",
+        adapter: false,
+        auth: &[("gemini-api-key", &["GEMINI_API_KEY"])],
+    },
+    Agent {
+        id: "acp-codex",
+        name: "Codex",
+        command: "codex-acp",
+        args: &[],
+        login: "codex login",
+        icon: "icons/acp/openai-codex.svg",
+        adapter: true,
+        auth: &[],
+    },
+    Agent {
+        id: "acp-claude",
+        name: "Claude Code",
+        command: "claude-agent-acp",
+        args: &[],
+        login: "claude auth login",
+        icon: "icons/acp/claudeai.svg",
+        adapter: true,
+        auth: &[],
+    },
+    Agent {
+        id: "acp-cursor",
+        name: "Cursor",
+        command: "cursor-agent",
+        args: &["acp"],
+        login: "cursor-agent login",
+        icon: "icons/acp/cursor-ai.svg",
+        adapter: false,
+        auth: &[],
+    },
+    Agent {
+        id: "acp-devin",
+        name: "Devin",
+        command: "devin",
+        args: &["acp"],
+        login: "devin auth login",
+        icon: "icons/acp/devin.svg",
+        adapter: false,
+        auth: &[
+            ("windsurf-api-key", &["WINDSURF_API_KEY"]),
+            ("cached_token", &[]),
+        ],
+    },
+    Agent {
+        id: "acp-grok",
+        name: "Grok",
+        command: "grok",
+        args: &[
+            "--permission-mode",
+            "default",
+            "agent",
+            "--no-leader",
+            "stdio",
+        ],
+        login: "grok login",
+        icon: "icons/acp/grok.svg",
+        adapter: false,
+        auth: &[
+            ("xai.api_key", &["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"]),
+            ("cached_token", &[]),
+        ],
+    },
+    Agent {
+        id: "acp-droid",
+        name: "Factory Droid",
+        command: "droid",
+        args: &["exec", "--output-format", "acp"],
+        login: "droid",
+        icon: "icons/acp/factory.svg",
+        adapter: false,
+        auth: &[("factory-api-key", &["FACTORY_API_KEY"])],
+    },
+    Agent {
+        id: PI_ID,
+        name: "Pi",
+        command: "pi",
+        args: &[],
+        login: "pi",
+        icon: "icons/acp/pi.svg",
+        adapter: false,
+        auth: &[],
+    },
+    Agent {
+        id: "acp-omp",
+        name: "Oh My Pi",
+        command: "omp",
+        args: &["acp"],
+        login: "omp",
+        icon: "icons/acp/omp.svg",
+        adapter: false,
+        auth: &[("agent", &[])],
+    },
+];
+
+pub(crate) fn by_id(id: &str) -> Option<&'static Agent> {
+    AGENTS.iter().find(|agent| agent.id == id)
+}
+
+impl Agent {
+    pub(crate) fn detect(&self) -> Option<PathBuf> {
+        self.detect_in(search_dirs())
+    }
+
+    fn detect_in(&self, dirs: impl IntoIterator<Item = impl AsRef<Path>>) -> Option<PathBuf> {
+        let mut fallback = None;
+        for dir in dirs {
+            let dir = dir.as_ref();
+            if let Some(path) = executable_in(dir, self.command) {
+                return Some(path);
+            }
+            if self.id == PI_ID && fallback.is_none() {
+                fallback = executable_in(dir, "pi-acp");
+            }
+        }
+        fallback
+    }
+
+    pub(crate) fn uses_pi_rpc(&self, executable: &Path) -> bool {
+        self.id == PI_ID && executable.file_stem() == Some(std::ffi::OsStr::new("pi"))
+    }
+
+    pub(crate) fn format_error(&self, error: String) -> String {
+        format!("{}: {error}", self.name)
+    }
+}
+
+type Detected = [Option<PathBuf>; AGENTS.len()];
+
+#[derive(Default)]
+pub(crate) enum Discovery {
+    #[default]
+    Idle,
+    Checking(Option<Box<Detected>>),
+    Ready(Box<Detected>),
+}
+
+impl Discovery {
+    pub(crate) fn paths(&self) -> Option<&Detected> {
+        match self {
+            Self::Ready(paths) => Some(paths),
+            Self::Checking(previous) => previous.as_deref(),
+            Self::Idle => None,
+        }
+    }
+}
+
+pub(crate) fn discover() -> Detected {
+    discover_in(search_dirs())
+}
+
+fn search_dirs() -> impl Iterator<Item = PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = directories::BaseDirs::new();
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .take(256)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(home.into_iter().flat_map(|home| {
+            let home = home.home_dir();
+            [
+                ".local/bin",
+                ".opencode/bin",
+                ".cargo/bin",
+                ".bun/bin",
+                ".npm-global/bin",
+                ".volta/bin",
+                "bin",
+            ]
+            .map(|dir| home.join(dir))
+        }))
+}
+
+fn discover_in(dirs: impl IntoIterator<Item = PathBuf>) -> Detected {
+    let dirs: Vec<_> = dirs.into_iter().filter(|dir| dir.is_absolute()).collect();
+    std::array::from_fn(|index| AGENTS[index].detect_in(&dirs))
+}
+
+fn executable_in(dir: &Path, command: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let candidates = ["exe", "cmd", "bat"].map(|ext| dir.join(command).with_extension(ext));
+    #[cfg(not(windows))]
+    let candidates = [dir.join(command)];
+    candidates.into_iter().find(|path| is_executable(path))
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    metadata.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_agent_clis_in_search_order_but_not_the_antigravity_desktop_app() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let put = |dir: &Path, command: &str, executable: bool| {
+            let path = dir.join(command);
+            #[cfg(windows)]
+            let path = if executable {
+                path.with_extension("exe")
+            } else {
+                path
+            };
+            std::fs::write(&path, b"").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = if executable { 0o700 } else { 0o600 };
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            path
+        };
+        let opencode = put(first.path(), "opencode", true);
+        put(first.path(), "antigravity", true);
+        put(first.path(), "agy", false);
+        put(second.path(), "opencode", true);
+
+        for command in ["claude", "codex"] {
+            put(first.path(), command, true);
+        }
+        let dirs = || [first.path().to_owned(), second.path().to_owned()];
+        assert_eq!(
+            discover_in(dirs()).iter().flatten().collect::<Vec<_>>(),
+            [&opencode]
+        );
+        let agy = put(second.path(), "agy", true);
+        let codex = put(first.path(), "codex-acp", true);
+        let pi = by_id(PI_ID).unwrap();
+        let adapter = put(first.path(), "pi-acp", true);
+        assert_eq!(pi.detect_in(dirs()).as_ref(), Some(&adapter));
+        assert!(!pi.uses_pi_rpc(&adapter));
+        let native = put(second.path(), "pi", true);
+        assert_eq!(
+            discover_in(dirs()).iter().flatten().collect::<Vec<_>>(),
+            [&opencode, &agy, &codex, &native]
+        );
+        assert!(pi.uses_pi_rpc(&native));
+    }
+}
