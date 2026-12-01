@@ -10,7 +10,7 @@ impl AppState {
             return;
         };
         if project.projectless {
-            self.create_projectless_session(kind, window, cx);
+            self.create_projectless_session_with_draft(kind, None, window, cx);
         } else {
             self.spawn_project_session(
                 Some(project_idx),
@@ -23,15 +23,6 @@ impl AppState {
         }
     }
 
-    fn create_projectless_session(
-        &mut self,
-        kind: SessionKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.create_projectless_session_with_draft(kind, None, window, cx);
-    }
-
     fn create_projectless_session_with_draft(
         &mut self,
         kind: SessionKind,
@@ -39,6 +30,23 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.start_projectless_session(kind, draft, false, window, cx);
+    }
+
+    fn start_projectless_session(
+        &mut self,
+        kind: SessionKind,
+        draft: Option<String>,
+        reuse_sidebar_draft: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if reuse_sidebar_draft {
+            if self.projectless_agent_draft_pending {
+                return;
+            }
+            self.projectless_agent_draft_pending = true;
+        }
         let uid = paths::uid("s");
         let project = self.projectless_group();
         let dir = self.projectless_root(project).join(&uid);
@@ -49,6 +57,9 @@ impl AppState {
                 .spawn(async move { std::fs::create_dir_all(path) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if reuse_sidebar_draft {
+                    this.projectless_agent_draft_pending = false;
+                }
                 if let Err(error) = result {
                     window.push_notification(
                         Notification::new()
@@ -200,10 +211,54 @@ impl AppState {
         self.close_sidebar_project_picker(window, cx);
         self.sidebar_thread_menu = None;
         self.sidebar_folder_menu = None;
+        let reuse_draft = kind == SessionKind::Agent;
         if let Some(project_idx) = project_idx {
-            self.create_project_session(project_idx, kind, window, cx);
+            let Some(project) = self.projects.get(project_idx) else {
+                return;
+            };
+            if reuse_draft && let Some(session_idx) = self.sidebar_agent_draft(project) {
+                self.select_session(project_idx, session_idx, window, cx);
+                return;
+            }
+            if !project.projectless {
+                self.create_project_session(project_idx, kind, window, cx);
+                return;
+            }
+        }
+        self.start_projectless_session(kind, None, reuse_draft, window, cx);
+    }
+
+    fn sidebar_agent_draft(&self, project: &Project) -> Option<usize> {
+        let now = sidebar_now_ms();
+        // The status poll marks open chats as agents and includes hidden shells in the badge.
+        let is_draft = |session: &Session| {
+            session.kind == SessionKind::Agent
+                && !self.bots.contains_key(&session.uid)
+                && matches!(
+                    self.sidebar_thread_state(&session.uid).section(now),
+                    Some(SidebarSection::Active | SidebarSection::Pinned)
+                )
+                && !session.panes.is_empty()
+                && session.panes.iter().all(|pane| {
+                    pane.chat.messages.is_empty()
+                        && !pane.chat.running
+                        && pane.chat.shob_session_id.is_none()
+                        && pane.chat.bridge_resume.is_none()
+                        && pane.command_history.is_empty()
+                        && !pane.input_submitting
+                        && !pane.command_running
+                        && !pane.agent_active
+                        && pane.native_session_id.is_none()
+                })
+        };
+        if project
+            .sessions
+            .get(project.active_session_idx)
+            .is_some_and(is_draft)
+        {
+            Some(project.active_session_idx)
         } else {
-            self.create_projectless_session(kind, window, cx);
+            project.sessions.iter().rposition(is_draft)
         }
     }
 

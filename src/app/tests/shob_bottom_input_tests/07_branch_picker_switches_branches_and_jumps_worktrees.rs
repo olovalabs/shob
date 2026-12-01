@@ -298,25 +298,50 @@ fn sidebar_new_button_chooses_project_before_creating_thread() {
         2
     );
     cx.simulate_resize(size(px(1200.0), px(780.0)));
-    cx.update_window_entity(&state, |state, _, cx| {
+    let (draft_id, pane_id) = cx.update_window_entity(&state, |state, window, cx| {
+        let draft_id = state.active_session().unwrap().id;
+        let pane_id = state.focused_pane_id.unwrap();
+        let input = state.pane_ref(pane_id).unwrap().input_state.as_ref().unwrap();
+        set_input_text(input, "unsent prompt".into(), window, cx);
+        state.poll_sessions_status_with(&HashMap::new(), cx);
+        state.select_session(0, 0, window, cx);
         state.settings.sidebar.project_scope = Some(state.projects[0].path.clone());
         cx.notify();
+        (draft_id, pane_id)
     });
-    cx.draw_frame().unwrap();
-    let new_thread = cx.debug_bounds("sidebar-new-thread").unwrap();
-    cx.simulate_click(
-        new_thread.center(),
-        Modifiers {
-            shift: true,
-            ..Modifiers::none()
-        },
-    );
-    cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("new-session-project-modal").is_none());
-    assert_eq!(
-        state.read_with(&cx, |state, _| state.projects[0].sessions.len()),
-        3
-    );
+    let new_local_thread = |cx: &mut gpui::VisualTestContext| {
+        cx.draw_frame().unwrap();
+        let new_thread = cx.debug_bounds("sidebar-new-thread").unwrap();
+        cx.simulate_click(
+            new_thread.center(),
+            Modifiers {
+                shift: true,
+                ..Modifiers::none()
+            },
+        );
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("new-session-project-modal").is_none());
+    };
+    new_local_thread(&mut cx);
+    cx.update_window_entity(&state, |state, _, cx| {
+        assert_eq!(state.projects[0].sessions.len(), 2);
+        assert_eq!(state.active_session().unwrap().id, draft_id);
+        assert_eq!(state.focused_pane_id, Some(pane_id));
+        let pane = state.pane_mut(pane_id).unwrap();
+        assert_eq!(
+            pane.input_state.as_ref().unwrap().read(cx).value(),
+            "unsent prompt"
+        );
+        pane.chat.messages.push(Arc::new(ChatMessage::new(
+            ChatRole::User,
+            "sent prompt".into(),
+        )));
+    });
+    new_local_thread(&mut cx);
+    state.read_with(&cx, |state, _| {
+        assert_eq!(state.projects[0].sessions.len(), 3);
+        assert_ne!(state.active_session().unwrap().id, draft_id);
+    });
 }
 
 #[test]
@@ -334,8 +359,11 @@ fn sidebar_new_projectless_sessions_use_separate_workspaces_and_restore() {
     cx.simulate_click(new_thread.center(), Modifiers::none());
     cx.simulate_input("NO PRO");
     cx.draw_frame().unwrap();
-    let no_project = cx.debug_bounds("new-session-no-project").unwrap();
-    cx.simulate_click(no_project.center(), Modifiers::none());
+    assert!(cx.debug_bounds("new-session-no-project").is_some());
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.choose_new_session_target(NewSessionTarget::NoProject, window, cx);
+        state.choose_new_session_target(NewSessionTarget::NoProject, window, cx);
+    });
     cx.run_until_parked();
     let (chat_uid, chat_dir) = state.read_with(&cx, |state, _| {
         assert_eq!(state.projects[0].sessions.len(), 1);
@@ -404,6 +432,11 @@ fn sidebar_new_projectless_sessions_use_separate_workspaces_and_restore() {
                 .iter()
                 .all(|pane| state.pane_cwd_ref(pane) == Some(terminal_dir.as_path()))
         );
+    });
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.choose_new_session_target(NewSessionTarget::NoProject, window, cx);
+        assert_eq!(state.active_project().unwrap().sessions.len(), 2);
+        assert_eq!(state.active_session().unwrap().uid, chat_uid);
     });
 }
 

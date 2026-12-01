@@ -361,6 +361,7 @@ fn run_gui() -> Result<()> {
                     let app_state = cx.new(|cx| AppState {
                         projects: Vec::new(),
                         scratch_dir: paths::scratch_dir(),
+                        projectless_agent_draft_pending: false,
                         active_project_idx: 0,
                         next_id: 1,
                         session_index: HashMap::new(),

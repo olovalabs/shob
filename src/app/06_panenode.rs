@@ -486,6 +486,7 @@ struct AppState {
     bots: std::collections::BTreeMap<String, custom_bots::Bot>,
     bot_form: Option<BotForm>,
     scratch_dir: PathBuf,
+    projectless_agent_draft_pending: bool,
     active_project_idx: usize,
     next_id: usize,
     palette: ColorPalette,

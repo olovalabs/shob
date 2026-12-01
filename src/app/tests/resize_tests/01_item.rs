@@ -123,6 +123,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
             visible_session_count: 5,
         }],
         scratch_dir: paths::scratch_dir(),
+        projectless_agent_draft_pending: false,
         active_project_idx: 0,
         next_id: 2,
         session_index: HashMap::from([(1, (0, 0))]),
