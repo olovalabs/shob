@@ -67,11 +67,6 @@ impl AppState {
             tokens.pane_header_bg
         };
         let focused_bar_bg = tokens.chat().composer;
-        let focused_bar_border = if self.focused_pane_id == Some(pane_id) && has_prompt {
-            tokens.ring.opacity(0.45)
-        } else {
-            tokens.editor_bar_border
-        };
         let badge_border: Hsla = if themed_chrome {
             tokens.card_border
         } else if tokens.is_dark {
@@ -392,10 +387,9 @@ impl AppState {
             .pt(px(11.0))
             .pb(px(10.0))
             .when(pane.chat.active, |bar| {
-                bar.rounded(px(22.0)).border_1().bg(focused_bar_bg)
+                bar.rounded(px(20.0)).border_1().border_color(tokens.editor_bar_border).bg(focused_bar_bg)
             })
-            .when(!pane.chat.active, |bar| bar.border_t_1().bg(bar_bg))
-            .border_color(if pane.chat.active { focused_bar_border } else { bar_border })
+            .when(!pane.chat.active, |bar| bar.border_t_1().border_color(bar_border).bg(bar_bg))
             .can_drop(|value, _, _| {
                 value.downcast_ref::<ExternalPaths>().is_some_and(|paths| {
                     paths

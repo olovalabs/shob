@@ -909,7 +909,7 @@ impl ThemeTokens {
             block_separator: rgba(0x1b2027ff).into(),
             block_status_bg: rgba(0x0d1116ff).into(),
             editor_bar_bg: rgba(0x0d1014ff).into(),
-            editor_bar_border: rgba(0x1f242bff).into(),
+            editor_bar_border: rgba(0x2b2f36ff).into(),
             chat_user_bg: rgba(0x1a1b24ff).into(),
             chat_user_fg: rgba(0xe6edf3ff).into(),
             chat_user_border: rgba(0x2b2c3cff).into(),
