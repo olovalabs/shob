@@ -9,8 +9,11 @@ use super::{
     AUTH_MESSAGE, AgentEvent, CANCEL_TIMEOUT, MAX_MODELS, Model, Wire, emit, with_timeout,
 };
 
+use crate::agent_bridge::{RpcResponseModel, decode_usage_with_model};
+
 pub(super) struct Session {
     wire: Wire,
+    model: Option<RpcResponseModel>,
 }
 
 impl Session {
@@ -29,7 +32,7 @@ impl Session {
             cwd,
         )
         .await?;
-        Ok(Self { wire })
+        Ok(Self { wire, model: None })
     }
 
     pub(super) async fn models(&mut self) -> Result<Vec<Model>, String> {
@@ -77,8 +80,10 @@ impl Session {
             return Ok(());
         }
         let (provider, model_id) = id.split_once('/').ok_or("Invalid Pi model ID.")?;
-        self.call(json!({"type": "set_model", "provider": provider, "modelId": model_id}))
+        let model = self
+            .call(json!({"type": "set_model", "provider": provider, "modelId": model_id}))
             .await?;
+        self.model = RpcResponseModel::from_pi_model(&model);
         Ok(())
     }
 
@@ -148,6 +153,9 @@ impl Session {
                                 emit(events, AgentEvent::Text(text.into())).await;
                             }
                         }
+                    }
+                    if let Some(usage) = decode_usage_with_model(message, self.model.as_ref()) {
+                        emit(events, AgentEvent::Usage(usage)).await;
                     }
                 }
                 Some("agent_settled") => settled = true,
@@ -239,14 +247,14 @@ expect() {
 expect '"type":"get_available_models"' '"id":"shob-1"'
 printf '%s\n' '{"type":"response","command":"get_available_models","id":"shob-1","success":true,"data":{"models":[{"provider":"local","id":"team/example","name":"Example"}]}}'
 expect '"type":"set_model"' '"provider":"local"' '"modelId":"team/example"'
-printf '%s\n' '{"type":"response","command":"set_model","id":"shob-2","success":true}'
+printf '%s\n' '{"type":"response","command":"set_model","id":"shob-2","success":true,"data":{"provider":"local","id":"team/example","name":"Example","contextWindow":1000}}'
 expect '"type":"prompt"' '"message":"Hello"'
 printf '%s\n' '{"type":"response","command":"prompt","id":"shob-3","success":true,"data":{"disposition":"started"}}'
 printf '%s\n' '{"type":"agent_end"}'
 printf '%s\n' '{"type":"extension_ui_request","id":"dialog","method":"confirm"}'
 expect '"type":"extension_ui_response"' '"id":"dialog"' '"cancelled":true'
 printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Pi reply"}}'
-printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Pi reply"}]}}'
+printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","provider":"local","model":"team/example","usage":{"input":50,"output":5,"cacheRead":10,"cacheWrite":0,"cost":{"total":0}},"content":[{"type":"text","text":"Pi reply"}]}}'
 printf '%s\n' '{"type":"agent_settled"}'
 "#).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -262,7 +270,9 @@ printf '%s\n' '{"type":"agent_settled"}'
             let (_cancel, stop) = smol::channel::bounded(1);
             session.turn("Hello".into(), &events, &stop).await?;
             assert!(
-                matches!(&events.drain().0[..], [AgentEvent::Text(text)] if text == "Pi reply")
+                matches!(&events.drain().0[..], [AgentEvent::Text(text), AgentEvent::Usage(usage)]
+                    if text == "Pi reply" && usage.token_count() == 65 && usage.cost.is_none()
+                        && usage.response.as_ref().is_some_and(|model| model.context_limit == Some(1000)))
             );
             Ok(())
         }))

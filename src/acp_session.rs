@@ -12,7 +12,9 @@ use smol::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use smol::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::acp_agents::Agent;
-use crate::agent_bridge::{AgentEvent, PermissionMode, coalesce_events, signal_wake};
+use crate::agent_bridge::{
+    AgentEvent, ContextCost, ContextUpdate, PermissionMode, coalesce_events, signal_wake,
+};
 use crate::agent_interaction::{self, Request, Response};
 
 mod pi;
@@ -124,10 +126,10 @@ impl Bridge {
                 }
                 let _ = stop.try_recv();
                 emit(&output, AgentEvent::Done).await;
-                match incoming.recv().await {
-                    Ok(text) => prompt = text,
-                    Err(_) => return,
-                }
+                let Some(text) = session.next_prompt(&incoming, &output).await else {
+                    return;
+                };
+                prompt = text;
             }
         });
         Self {
@@ -225,6 +227,37 @@ enum CliSession {
 }
 
 impl CliSession {
+    async fn next_prompt(
+        &mut self,
+        incoming: &Receiver<String>,
+        events: &EventQueue<AgentEvent>,
+    ) -> Option<String> {
+        if let Self::Acp(session) = self {
+            loop {
+                let message = race(async { Ok(incoming.recv().await.ok()) }, async {
+                    Err(session.wire.read().await)
+                })
+                .await;
+                match message {
+                    Ok(prompt) => return prompt,
+                    Err(Ok(message)) => {
+                        if with_timeout(
+                            CANCEL_TIMEOUT,
+                            session.handle_out_of_turn(&message, events),
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(Err(_)) => break,
+                }
+            }
+        }
+        incoming.recv().await.ok()
+    }
+
     async fn turn(
         &mut self,
         prompt: String,
@@ -448,13 +481,31 @@ impl Session {
                 self.wire.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.id}})).await?;
                 loop {
                     let message = self.wire.read().await?;
-                    if message.get("method").is_some() {
-                        self.wire.reject(&message).await?;
-                    } else if message["id"] == id {
+                    if message.get("method").is_none() && message["id"] == id {
                         return Ok(());
                     }
+                    self.handle_out_of_turn(&message, events).await?;
                 }
             }).await?;
+        }
+        Ok(())
+    }
+
+    async fn handle_out_of_turn(
+        &mut self,
+        message: &Value,
+        events: &EventQueue<AgentEvent>,
+    ) -> Result<(), String> {
+        let params = &message["params"];
+        if message["method"] == "session/update"
+            && params["sessionId"] == self.id
+            && params["update"]["sessionUpdate"] == "usage_update"
+        {
+            if let Some(event) = update_event(&params["update"]) {
+                emit(events, event).await;
+            }
+        } else {
+            self.wire.reject(message).await?;
         }
         Ok(())
     }
@@ -583,6 +634,11 @@ fn update_event(update: &Value) -> Option<AgentEvent> {
     match update["sessionUpdate"].as_str()? {
         "agent_message_chunk" => text().map(AgentEvent::Text),
         "agent_thought_chunk" => text().map(AgentEvent::Thinking),
+        "usage_update" => Some(AgentEvent::ContextUpdate(ContextUpdate {
+            used: update["used"].as_u64()?,
+            size: update["size"].as_u64()?,
+            cost: context_cost(&update["cost"]),
+        })),
         "tool_call" => Some(AgentEvent::ToolStart {
             id: tool_id(),
             name: name(),
@@ -604,6 +660,19 @@ fn update_event(update: &Value) -> Option<AgentEvent> {
         }
         _ => None,
     }
+}
+
+fn context_cost(cost: &Value) -> Option<ContextCost> {
+    let amount = cost["amount"]
+        .as_f64()
+        .filter(|n| n.is_finite() && *n >= 0.0)?;
+    let currency = cost["currency"].as_str().filter(|unit| {
+        !unit.trim().is_empty() && unit.len() <= 32 && !unit.chars().any(char::is_control)
+    })?;
+    Some(ContextCost {
+        amount,
+        currency: currency.into(),
+    })
 }
 
 struct Wire {
@@ -836,11 +905,14 @@ expect '"method":"session/prompt"' '"text":"Hello"'
 printf '%s\n' '{"jsonrpc":"2.0","id":"permit","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"Read file"},"options":[{"kind":"allow_once","optionId":"yes"}]}}'
 expect '"id":"permit"' '"optionId":"yes"'
 printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hi!"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":53,"size":200,"cost":{"amount":0.045,"currency":"credits"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"usage_update","used":999,"size":200}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
 expect '"method":"session/prompt"' '"text":"Stop"'
 printf '%s\n' '{"jsonrpc":"2.0","id":"cancel","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"Read file"},"options":[{"kind":"allow_once","optionId":"yes"}]}}'
 expect '"id":"cancel"' '"outcome":"cancelled"'
 expect '"method":"session/cancel"' '"sessionId":"s"'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":0,"size":200}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"cancelled"}}'
 "#).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -867,7 +939,12 @@ printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"cancelled"}}'
             )
             .await;
             result?;
-            assert!(matches!(&events.drain().0[..], [AgentEvent::Text(text)] if text == "Hi!"));
+            assert!(matches!(
+                &events.drain().0[..],
+                [AgentEvent::Text(text), AgentEvent::ContextUpdate(usage)]
+                    if text == "Hi!" && usage.used == 53 && usage.size == 200
+                        && usage.cost.as_ref().is_some_and(|cost| cost.amount == 0.045 && cost.currency == "credits")
+            ));
             let (result, ()) = smol::future::zip(
                 session.turn("Stop".into(), &events, &approvals, &stop),
                 async {
@@ -876,7 +953,10 @@ printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"cancelled"}}'
                 },
             )
             .await;
-            result
+            result?;
+            assert!(matches!(&events.drain().0[..], [AgentEvent::ContextUpdate(usage)]
+                if usage.used == 0 && usage.size == 200 && usage.cost.is_none()));
+            Ok(())
         }))
         .unwrap();
     }

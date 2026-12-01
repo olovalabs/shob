@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_bridge::ContextUpdate;
 use serde::Serialize;
 use std::io::{self, BufWriter, Write};
 
@@ -13,6 +14,7 @@ pub(crate) const CONTEXT_ICON: &str = "icons/context.svg";
 pub(crate) struct ContextUsage {
     pub total: Option<embedded::AgentUsage>,
     latest: Option<embedded::AgentUsage>,
+    snapshot: Option<ContextUpdate>,
     latest_at: Option<u64>,
 }
 
@@ -47,11 +49,22 @@ impl ContextUsage {
         };
     }
 
-    fn tokens(&self) -> Option<i64> {
-        self.latest.as_ref().map(embedded::AgentUsage::token_count)
+    pub fn record_snapshot(&mut self, update: &ContextUpdate, at: Option<u64>) {
+        self.snapshot = Some(update.clone());
+        self.latest_at = at;
+    }
+
+    fn tokens(&self) -> Option<u64> {
+        if let Some(update) = &self.snapshot {
+            return Some(update.used);
+        }
+        self.latest.as_ref()?.token_count().try_into().ok()
     }
 
     fn limit(&self) -> Option<u64> {
+        if let Some(update) = &self.snapshot {
+            return Some(update.size).filter(|size| *size > 0);
+        }
         self.latest
             .as_ref()?
             .response
@@ -71,6 +84,18 @@ impl ContextUsage {
     }
 
     fn cost_label(&self) -> String {
+        if let Some(update) = &self.snapshot {
+            return update.cost.as_ref().map_or_else(
+                || MISSING.into(),
+                |cost| {
+                    if cost.currency == "USD" {
+                        format!("${:.2}", cost.amount)
+                    } else {
+                        format!("{:.2} {}", cost.amount, cost.currency)
+                    }
+                },
+            );
+        }
         self.total
             .as_ref()
             .and_then(|usage| usage.cost)
@@ -246,6 +271,8 @@ struct ExportInfo<'a> {
     title: &'a str,
     created_at: Option<u64>,
     latest_response: Option<&'a embedded::AgentUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_snapshot: Option<&'a ContextUpdate>,
     last_activity: Option<u64>,
     totals: Option<&'a embedded::AgentUsage>,
 }
@@ -546,6 +573,7 @@ impl AppState {
                                         title: title.as_ref(),
                                         created_at,
                                         latest_response: usage.latest.as_ref(),
+                                        context_snapshot: usage.snapshot.as_ref(),
                                         last_activity: usage.latest_at,
                                         totals: usage.total.as_ref(),
                                     },
@@ -601,19 +629,26 @@ impl AppState {
         let ctx = &chat.context_usage;
         let latest = ctx.latest.as_ref();
         let response = latest.and_then(|usage| usage.response.as_ref());
+        let cli_model = chat.selected_model.as_ref().filter(|model| model.is_acp());
         let fields = [
             ("Session", title.to_string()),
             ("Messages", number(Some(counts.all))),
             (
                 "Provider",
                 response
-                    .map(|model| self.agent_catalog.provider_name(&model.provider))
+                    .map(|model| model.provider.as_str())
+                    .or_else(|| cli_model.map(|model| model.provider.as_str()))
+                    .map(|id| self.agent_catalog.provider_name(id))
                     .unwrap_or_else(|| MISSING.into()),
             ),
             (
                 "Model",
                 response
                     .map(|model| model.model_name.as_deref().unwrap_or(&model.model))
+                    .or_else(|| {
+                        cli_model
+                            .map(|model| model_label(model, &self.agent_catalog.acp_model_names))
+                    })
                     .unwrap_or(MISSING)
                     .into(),
             ),
@@ -800,6 +835,48 @@ mod tests {
     }
 
     #[test]
+    fn cli_snapshots_replace_context_and_cost_without_creating_usage_deltas() {
+        use crate::agent_bridge::ContextCost;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("conversation.jsonl");
+        let mut log = conversations::Log::at_path(path.clone(), u64::MAX);
+        for (used, amount, at) in [(6_000, 0.25, 100), (1_000, 0.50, 200)] {
+            log.append_event_at(
+                &AgentEvent::ContextUpdate(ContextUpdate {
+                    used,
+                    size: 10_000,
+                    cost: Some(ContextCost {
+                        amount,
+                        currency: "credits".into(),
+                    }),
+                }),
+                Some(at),
+            );
+        }
+        log.flush();
+
+        let restored = conversations::restore(&path);
+        let mut usage = restored.usage;
+        assert_eq!(usage.badge_label().as_deref(), Some("1,000 / 10,000 · 10%"));
+        assert_eq!(usage.cost_label(), "0.50 credits");
+        assert_eq!(usage.latest_at, Some(200));
+        assert!(usage.latest.is_none() && usage.total.is_none());
+        assert!(restored.messages.is_empty());
+
+        usage.record_snapshot(
+            &ContextUpdate {
+                used: 0,
+                size: 10_000,
+                cost: None,
+            },
+            Some(300),
+        );
+        assert_eq!(usage.usage_percent(), Some(0));
+        assert_eq!(usage.cost_label(), MISSING);
+    }
+
+    #[test]
     fn export_keeps_full_transcript_when_the_inspector_preview_is_bounded() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.json");
@@ -814,6 +891,7 @@ mod tests {
                 title: "Greeting",
                 created_at: Some(10),
                 latest_response: None,
+                context_snapshot: None,
                 last_activity: None,
                 totals: None,
             },

@@ -817,7 +817,7 @@ fn handle_extension_ui(
     }
 }
 
-struct RpcResponseModel {
+pub(crate) struct RpcResponseModel {
     provider: String,
     id: String,
     name: Option<String>,
@@ -826,6 +826,18 @@ struct RpcResponseModel {
 }
 
 impl RpcResponseModel {
+    pub(crate) fn from_pi_model(model: &Value) -> Option<Self> {
+        Some(Self {
+            provider: model["provider"].as_str()?.to_owned(),
+            id: model["id"].as_str()?.to_owned(),
+            name: model["name"].as_str().map(str::to_owned),
+            context_limit: model["contextWindow"].as_u64().filter(|n| *n > 0),
+            has_pricing: ["input", "output", "cacheRead", "cacheWrite"]
+                .iter()
+                .any(|key| model["cost"][key].as_f64().is_some_and(|n| n > 0.0)),
+        })
+    }
+
     fn from_state(data: &Value) -> Option<Self> {
         Some(Self {
             provider: data["provider"].as_str()?.to_owned(),
@@ -844,7 +856,7 @@ pub(super) fn decode_usage(message: &Value) -> Option<embedded::AgentUsage> {
     decode_usage_with_model(message, None)
 }
 
-fn decode_usage_with_model(
+pub(crate) fn decode_usage_with_model(
     message: &Value,
     model: Option<&RpcResponseModel>,
 ) -> Option<embedded::AgentUsage> {

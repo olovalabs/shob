@@ -875,6 +875,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         // The session title is metadata, not transcript content.
         agent_bridge::AgentEvent::Title(_)
         | agent_bridge::AgentEvent::Usage(_)
+        | agent_bridge::AgentEvent::ContextUpdate(_)
         | agent_bridge::AgentEvent::Done
         | agent_bridge::AgentEvent::Closed => return,
     };

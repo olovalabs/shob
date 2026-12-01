@@ -133,6 +133,7 @@ pub(crate) fn signal_wake() {
 
 #[path = "agent_bridge_rpc.rs"]
 mod agent_bridge_rpc;
+pub(crate) use agent_bridge_rpc::{RpcResponseModel, decode_usage_with_model};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -145,6 +146,8 @@ pub enum AgentEvent {
     Plan(agent_plan::Proposal),
     /// Usage delta for one finalized assistant message, retained in JSONL.
     Usage(embedded::AgentUsage),
+    /// A CLI session snapshot, not a billable per-response delta.
+    ContextUpdate(ContextUpdate),
     Tool(String),
     ToolStart {
         id: Option<String>,
@@ -174,6 +177,19 @@ pub enum AgentEvent {
     Closed,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ContextUpdate {
+    pub used: u64,
+    pub size: u64,
+    pub cost: Option<ContextCost>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ContextCost {
+    pub amount: f64,
+    pub currency: String,
+}
+
 impl QueuedEvent for AgentEvent {
     fn queued_bytes(&self) -> usize {
         match self {
@@ -192,6 +208,9 @@ impl QueuedEvent for AgentEvent {
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
             Self::Plan(plan) => plan.id.len() + plan.markdown.len(),
             Self::Usage(usage) => usage.retained_bytes(),
+            Self::ContextUpdate(update) => {
+                update.cost.as_ref().map_or(0, |cost| cost.currency.len())
+            }
             Self::Subagents { tool_id, workers } => {
                 tool_id.len()
                     + workers

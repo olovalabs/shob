@@ -413,6 +413,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::Plan(plan) => AgentEvent::Plan(plan.clone()),
         AgentEvent::Title(text) => AgentEvent::Title(capped(text, 200)),
         AgentEvent::Usage(usage) => AgentEvent::Usage(usage.clone()),
+        AgentEvent::ContextUpdate(update) => AgentEvent::ContextUpdate(update.clone()),
         AgentEvent::Done => AgentEvent::Done,
         AgentEvent::Closed => AgentEvent::Closed,
     }
@@ -509,6 +510,7 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
             }
             Entry::Event { event, at_ms } => match event {
                 AgentEvent::Usage(usage) => restored.usage.record(&usage, at_ms),
+                AgentEvent::ContextUpdate(update) => restored.usage.record_snapshot(&update, at_ms),
                 AgentEvent::Done | AgentEvent::Closed => {
                     crate::finish_worked_turn(messages, at_ms);
                 }
@@ -648,7 +650,10 @@ impl MessageSearch {
                 }
                 Entry::Event {
                     event:
-                        AgentEvent::Title(_) | AgentEvent::Usage(_) | AgentEvent::Subagents { .. },
+                        AgentEvent::Title(_)
+                        | AgentEvent::Usage(_)
+                        | AgentEvent::ContextUpdate(_)
+                        | AgentEvent::Subagents { .. },
                     ..
                 } => continue,
                 Entry::User { text, at_ms } => (ChatRole::User, text, at_ms),

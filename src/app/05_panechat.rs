@@ -133,6 +133,7 @@ impl PaneChat {
                     self.set_usage(total);
                 }
             }
+            AgentEvent::ContextUpdate(update) => self.context_usage.record_snapshot(update, at_ms),
             AgentEvent::Error(_) => self.status = SessionStatus::Error,
             AgentEvent::Done => {
                 if self.running && self.status != SessionStatus::Error {
@@ -366,7 +367,8 @@ impl PaneChat {
 
     fn invalidate_event_rows(&self, event: &agent_bridge::AgentEvent) {
         use agent_bridge::AgentEvent;
-        if is_task_list_event(event) || matches!(event, AgentEvent::Usage(_) | AgentEvent::Title(_))
+        if is_task_list_event(event)
+            || matches!(event, AgentEvent::Usage(_) | AgentEvent::ContextUpdate(_) | AgentEvent::Title(_))
         {
             return;
         }
