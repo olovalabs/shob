@@ -241,23 +241,40 @@ impl AppState {
                             .child(
                                 div()
                                     .w_full()
-                                    .flex_1()
                                     .min_h_0()
-                                    .child(self.render_agent_chat(pane, _window, cx)),
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .when(empty_chat, |content| {
+                                        content
+                                            .mt_auto()
+                                            .mb_auto()
+                                            .gap(px(20.0))
+                                            .child(self.render_agent_welcome(pane.id, cx).overflow_hidden())
+                                    })
+                                    .when(!empty_chat, |content| {
+                                        content.flex_1().child(
+                                            div()
+                                                .w_full()
+                                                .flex_1()
+                                                .min_h_0()
+                                                .child(self.render_agent_chat(pane, _window, cx)),
+                                        )
+                                    })
+                                    .when(pane.chat.worker_view.is_none(), |content| {
+                                        content.child(
+                                            div()
+                                                .w_full()
+                                                .flex_shrink_0()
+                                                .max_w(if ascii_welcome {
+                                                    px(688.0)
+                                                } else {
+                                                    agent_appearance::COLUMN_WIDTH
+                                                })
+                                                .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
+                                        )
+                                    }),
                             )
-                            .when(pane.chat.worker_view.is_none(), |view| {
-                                view.child(
-                                    div()
-                                        .w_full()
-                                        .flex_shrink_0()
-                                        .max_w(if ascii_welcome {
-                                            px(688.0)
-                                        } else {
-                                            agent_appearance::COLUMN_WIDTH
-                                        })
-                                        .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
-                                )
-                            })
                             .when(
                                 info_visible
                                     && (!pane.chat.visible_messages().is_empty()

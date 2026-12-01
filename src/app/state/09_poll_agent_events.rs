@@ -292,7 +292,7 @@ impl AppState {
                         }
                         if content_changed {
                             pane.chat.context_counts();
-                            changed |= context_owner == Some(pane.id)
+                            changed |= (previous_messages == 0 || context_owner == Some(pane.id))
                                 && pane.chat.messages.len() != previous_messages;
                             pane.chat.notify_worker_view(cx);
                         }

@@ -1147,7 +1147,11 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
     });
     cx.draw_frame().unwrap();
     let composer = cx.debug_bounds("shob-input-bar").unwrap();
-    assert!(cx.debug_bounds("agent-default-screen").is_some());
+    let welcome = cx.debug_bounds("agent-default-screen").unwrap();
+    let header = cx.debug_bounds("agent-conversation-header").unwrap();
+    let bottom = cx.update(|window, _| window.viewport_size().height);
+    assert!(welcome.bottom() < composer.top());
+    assert!((welcome.top() + composer.bottom() - header.bottom() - bottom).abs() <= px(12.0));
     capture_chat_test(&mut cx, "empty-agent-pane.png");
     cx.update_window_entity(&state, |state, _, cx| {
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;
@@ -1160,10 +1164,10 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
-    assert_eq!(
-        cx.debug_bounds("shob-input-bar").unwrap().bottom(),
-        composer.bottom()
-    );
+    let transcript_composer = cx.debug_bounds("shob-input-bar").unwrap();
+    assert!(cx.debug_bounds("agent-default-screen").is_none());
+    assert!(transcript_composer.bottom() > composer.bottom());
+    assert!((bottom - transcript_composer.bottom()).abs() <= px(12.0));
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     capture_chat_test(&mut cx, "folded-agent-prompt.png");
