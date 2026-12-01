@@ -100,8 +100,7 @@ impl Catalog {
     /// tests can pass temp dirs instead of touching the real home dir.
     pub fn scan_merged(root: &Path, extra: &[PathBuf]) -> Result<Self> {
         let mut catalog = Self::scan(root)?;
-        let mut seen: HashSet<String> =
-            catalog.installed.iter().map(|s| s.name.clone()).collect();
+        let mut seen: HashSet<String> = catalog.installed.iter().map(|s| s.name.clone()).collect();
         for dir in extra {
             let Ok(dir) = std::path::absolute(dir) else {
                 continue;
@@ -156,8 +155,7 @@ impl Catalog {
     }
 
     fn finish(&mut self) {
-        self.installed
-            .sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        self.installed.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let listing = format_skills_for_system_prompt(&self.installed);
         self.listing = (!listing.is_empty()).then(|| Arc::from(listing));
     }
