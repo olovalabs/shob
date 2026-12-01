@@ -744,9 +744,7 @@ impl AppState {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                if let Some(picker) = this.sidebar_project_picker.as_mut()
-                    && picker.mode == SidebarProjectPickerMode::NewSession
-                {
+                if let Some(picker) = this.sidebar_project_picker.as_mut() {
                     picker.selected = 0;
                     picker.scroll.scroll_to_item(0);
                 }
@@ -766,19 +764,11 @@ impl AppState {
     }
 
     fn close_sidebar_project_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let snapshot = self.sidebar_project_picker.as_ref().map(|picker| {
-            (
-                picker.input.clone(),
-                picker.previous_focus.clone(),
-                picker.mode == SidebarProjectPickerMode::NewSession
-                    || picker.input.read(cx).focus_handle().is_focused(window),
-            )
+        let snapshot = self.sidebar_project_picker.take().map(|picker| {
+            self.renaming_project = None;
+            picker.previous_focus
         });
-        self.sidebar_project_picker = None;
-        if let Some((_, previous_focus, focused)) = snapshot
-            && focused
-            && let Some(previous_focus) = previous_focus
-        {
+        if let Some(Some(previous_focus)) = snapshot {
             window.focus(&previous_focus, cx);
         }
         cx.notify();
@@ -789,6 +779,69 @@ impl AppState {
             .as_ref()
             .map(|picker| picker.input.read(cx).value().trim().to_lowercase())
             .unwrap_or_default()
+    }
+
+    fn scope_project_matches<'a>(
+        &'a self,
+        query: &'a str,
+    ) -> impl Iterator<Item = ScopePickerTarget> + 'a {
+        let projects = self.projects.iter().enumerate().filter_map(|(index, project)| {
+            (sidebar_matches(query, project.name.as_str())
+                || (!project.projectless
+                    && sidebar_matches(query, &project.path.to_string_lossy())))
+            .then_some(ScopePickerTarget::Project(index))
+        });
+        sidebar_matches(query, "All projects")
+            .then_some(ScopePickerTarget::AllProjects)
+            .into_iter()
+            .chain(projects)
+            .chain(sidebar_matches(query, "Add project").then_some(ScopePickerTarget::AddProject))
+            .chain(
+                sidebar_matches(query, "Project folders")
+                    .then_some(ScopePickerTarget::ProjectFolders),
+            )
+            .chain(
+                (self.settings.sidebar.project_folders
+                    && sidebar_matches(query, "Multi-line folder rows"))
+                .then_some(ScopePickerTarget::MultilineFolderRows),
+            )
+    }
+
+    fn choose_scope_target(
+        &mut self,
+        target: ScopePickerTarget,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            ScopePickerTarget::AllProjects => self.set_sidebar_project_scope(None, window, cx),
+            ScopePickerTarget::Project(index) => {
+                if shift {
+                    self.toggle_sidebar_project_scope(index, cx);
+                } else {
+                    self.set_sidebar_project_scope(Some(index), window, cx);
+                }
+            }
+            ScopePickerTarget::AddProject => {
+                self.close_sidebar_project_picker(window, cx);
+                self.select_folder_and_add_project(window, cx);
+            }
+            ScopePickerTarget::ProjectFolders => self.toggle_sidebar_folder_option(false, cx),
+            ScopePickerTarget::MultilineFolderRows => self.toggle_sidebar_folder_option(true, cx),
+        }
+    }
+
+    fn toggle_sidebar_folder_option(&mut self, multiline: bool, cx: &mut Context<Self>) {
+        let sidebar = &mut self.settings.sidebar;
+        if multiline {
+            sidebar.multiline_folder_rows = !sidebar.multiline_folder_rows;
+        } else {
+            sidebar.project_folders = !sidebar.project_folders;
+        }
+        self.sidebar_inbox_scroll.set_offset(Point::default());
+        self.schedule_workspace_save(cx);
+        cx.notify();
     }
 
     fn new_session_project_matches<'a>(

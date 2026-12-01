@@ -582,6 +582,17 @@ impl AppState {
                     return;
                 }
 
+                if this.renaming_project.is_some() {
+                    if keystroke.key == "escape" {
+                        this.cancel_renaming_project(cx);
+                        if let Some(picker) = this.sidebar_project_picker.as_ref() {
+                            picker.input.update(cx, |state, cx| state.focus(window, cx));
+                        }
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+
                 if keystroke.key == "escape"
                     && (this.sidebar_project_picker.is_some() || this.sidebar_thread_menu.is_some()
                         || this.sidebar_folder_menu.is_some())
@@ -616,16 +627,18 @@ impl AppState {
                     cx.stop_propagation();
                     return;
                 }
-                if this
-                    .sidebar_project_picker
-                    .as_ref()
-                    .is_some_and(|picker| picker.mode == SidebarProjectPickerMode::NewSession)
-                {
+                if let Some(mode) = this.sidebar_project_picker.as_ref().map(|picker| picker.mode) {
                     let query = this.sidebar_project_picker_query(cx);
-                    let matches = this.new_session_project_matches(&query);
+                    let count = match mode {
+                        SidebarProjectPickerMode::NewSession => {
+                            this.new_session_project_matches(&query).count()
+                        }
+                        SidebarProjectPickerMode::Scope => {
+                            this.scope_project_matches(&query).count()
+                        }
+                    };
                     match keystroke.key.as_str() {
                         "up" | "down" => {
-                            let count = matches.count();
                             if let Some(picker) = this.sidebar_project_picker.as_mut() {
                                 let last = count.saturating_sub(1);
                                 picker.selected = if keystroke.key == "down" {
@@ -640,10 +653,30 @@ impl AppState {
                             return;
                         }
                         "enter" if this.sidebar_project_picker_focused(window, cx) => {
-                            if let Some(target) = this.sidebar_project_picker.as_ref().and_then(|picker| {
-                                matches.take(picker.selected + 1).last()
-                            }) {
-                                this.choose_new_session_target(target, window, cx);
+                            let selected = this
+                                .sidebar_project_picker
+                                .as_ref()
+                                .map(|picker| picker.selected)
+                                .unwrap_or(0);
+                            match mode {
+                                SidebarProjectPickerMode::NewSession => {
+                                    let target =
+                                        this.new_session_project_matches(&query).nth(selected);
+                                    if let Some(target) = target {
+                                        this.choose_new_session_target(target, window, cx);
+                                    }
+                                }
+                                SidebarProjectPickerMode::Scope => {
+                                    let target = this.scope_project_matches(&query).nth(selected);
+                                    if let Some(target) = target {
+                                        this.choose_scope_target(
+                                            target,
+                                            keystroke.modifiers.shift,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }
                             }
                             cx.stop_propagation();
                             return;
@@ -834,18 +867,9 @@ impl AppState {
                         ),
                 )
             })
-            .when(
-                self.sidebar_project_picker
-                    .as_ref()
-                    .is_some_and(|picker| picker.mode == SidebarProjectPickerMode::NewSession),
-                |this| {
-                    this.child(self.render_new_session_project_modal(
-                        self.sidebar_project_picker.as_ref().unwrap(),
-                        _window,
-                        cx,
-                    ))
-                },
-            )
+            .when_some(self.sidebar_project_picker.as_ref(), |this, picker| {
+                this.child(self.render_project_picker_modal(picker, _window, cx))
+            })
             .when_some(self.bot_form.as_ref(), |this, form| {
                 this.child(self.render_bot_form(form, cx))
             })

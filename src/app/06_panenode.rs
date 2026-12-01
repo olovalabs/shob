@@ -224,6 +224,15 @@ enum NewSessionTarget {
     Terminal,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScopePickerTarget {
+    AllProjects,
+    Project(usize),
+    AddProject,
+    ProjectFolders,
+    MultilineFolderRows,
+}
+
 const CREATE_BOT_LABEL: &str = "Create bot";
 const NEW_SESSION_TERMINAL_LABEL: &str = "Terminal";
 
@@ -521,6 +530,7 @@ struct AppState {
     sidebar_search: Option<SidebarSearch>,
     sidebar_project_picker: Option<SidebarProjectPicker>,
     sidebar_thread_menu: Option<SidebarThreadMenuState>,
+    sidebar_hovered_session: Option<usize>,
     sidebar_custom_snooze: Option<(Entity<InputState>, bool)>,
     sidebar_thread_rename: Option<SidebarThreadRename>,
     system_snapshot: system_detection::Snapshot,

@@ -177,6 +177,19 @@ impl AppState {
             .focus_visible(move |row| row.border_color(tokens.ring))
             .when(!renaming, |element| {
                 element
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        let next = if *hovered {
+                            Some(session_id)
+                        } else if this.sidebar_hovered_session == Some(session_id) {
+                            None
+                        } else {
+                            return;
+                        };
+                        if this.sidebar_hovered_session != next {
+                            this.sidebar_hovered_session = next;
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         if this.select_sidebar_thread(session_id, event.modifiers(), cx) {
                             return;
@@ -313,7 +326,6 @@ impl AppState {
                         row,
                         status,
                         status_color,
-                        "sidebar-thread-card",
                         tokens,
                         cx,
                     )),
@@ -438,20 +450,22 @@ impl AppState {
             .children(pr_badge)
             .when(bot.is_none(), |row| {
                 let color = session_logo_icon(session.logo.clone(), tokens.sidebar_icon);
-                if settled && !session.logo.ends_with(".svg") {
-                    row.child(settled_icon(
+                let logo = if settled && !session.logo.ends_with(".svg") {
+                    settled_icon(
                         img(session.logo.clone()).size(px(14.0)).rounded(px(2.0)).grayscale(true),
                         color,
-                    ))
+                    )
                 } else {
-                    row.child(color)
-                }
+                    div().flex_none().flex().items_center().child(color)
+                };
+                row.child(
+                    logo.debug_selector(|| "sidebar-thread-logo".into()),
+                )
             })
             .child(self.sidebar_thread_status_menu(
                 row,
                 status,
                 status_color,
-                SIDEBAR_THREAD_SLIM_GROUP,
                 tokens,
                 cx,
             ));
@@ -491,97 +505,99 @@ impl AppState {
         row: SidebarThreadRef,
         status: String,
         status_color: Hsla,
-        group: &'static str,
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let bot = self.bots.contains_key(&self.projects[row.project_idx].sessions[row.session_idx].uid);
+        let session = &self.projects[row.project_idx].sessions[row.session_idx];
+        let bot = self.bots.contains_key(&session.uid);
         let menu_open = self.sidebar_thread_menu.is_some_and(|menu| {
             menu.row.project_idx == row.project_idx && menu.row.session_idx == row.session_idx
         });
-        div()
-            .relative()
+        let show_actions = menu_open || self.sidebar_hovered_session == Some(session.id);
+        let container = div()
+            .flex_none()
             .min_w(px(24.0))
             .h(px(24.0))
             .flex()
             .items_center()
-            .justify_end()
-            .child(
+            .justify_end();
+        if !show_actions {
+            return container.child(
                 div()
+                    .debug_selector(|| "sidebar-thread-status".into())
                     .text_xs()
                     .text_color(status_color)
-                    .child(status)
-                    .when(menu_open, |label| label.invisible())
-                    .group_hover(group, |label| label.invisible()),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right_0()
-                    .flex()
-                    .items_center()
-                    .when(!bot && row.section != SidebarSection::Snoozed, |actions| {
-                        let label = if row.section == SidebarSection::Settled { "Un-settle thread" } else { "Settle thread" };
-                        let button = div()
-                                .id(ElementId::Name(
-                                    format!(
-                                        "sidebar-quick-settle-{}-{}",
-                                        row.project_idx, row.session_idx
-                                    )
-                                    .into(),
-                                ))
-                                .debug_selector(|| "sidebar-quick-settle".into())
-                                .h(px(24.0))
-                                .px(px(5.0))
-                                .rounded(px(6.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(3.0))
-                                .text_xs()
-                                .text_color(tokens.sidebar_muted)
-                                .cursor(CursorStyle::PointingHand)
-                                .hover(|button| button.bg(tokens.sidebar_item_active))
-                                .child(
-                                    svg()
-                                        .path("icons/status-check.svg")
-                                        .size(px(12.0))
-                                        .text_color(tokens.sidebar_icon),
-                                )
-                                .child(if row.section == SidebarSection::Settled {
-                                    "Un-settle"
-                                } else {
-                                    "Settle"
-                                })
-                                .role(gpui::Role::Button)
-                                .aria_label(label)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if row.section == SidebarSection::Settled {
-                                        this.unsettle_sidebar_thread(row.project_idx, row.session_idx, cx);
-                                    } else {
-                                        this.settle_sidebar_thread(row.project_idx, row.session_idx, cx);
-                                    }
-                                }))
-                                .when(!menu_open, |button| button.invisible())
-                                .group_hover(group, |button| button.visible());
-                        actions.child(self.sidebar_tooltip(
-                            button, ("sidebar-settle-tooltip", self.sidebar_thread_id(row)), label,
-                            SidebarTooltipSide::Right, tokens, cx,
+                    .child(status),
+            );
+        }
+        container.child(
+            div()
+                .flex()
+                .items_center()
+                .when(!bot && row.section != SidebarSection::Snoozed, |actions| {
+                    let label = if row.section == SidebarSection::Settled {
+                        "Un-settle thread"
+                    } else {
+                        "Settle thread"
+                    };
+                    let button = div()
+                        .id(ElementId::Name(
+                            format!(
+                                "sidebar-quick-settle-{}-{}",
+                                row.project_idx, row.session_idx
+                            )
+                            .into(),
                         ))
-                    })
-                    .child(
-                        self.sidebar_tooltip(
-                            self.sidebar_thread_menu(row, bot, tokens, cx)
-                                .when(!menu_open, |button| button.invisible())
-                                .group_hover(group, |button| button.visible()),
-                            ("sidebar-thread-actions-tooltip", self.sidebar_thread_id(row)),
-                            if bot { "Bot actions" } else { "Thread actions" },
-                            SidebarTooltipSide::Right,
-                            tokens,
-                            cx,
-                        ),
-                    ),
-            )
+                        .debug_selector(|| "sidebar-quick-settle".into())
+                        .h(px(24.0))
+                        .px(px(5.0))
+                        .rounded(px(6.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .text_xs()
+                        .text_color(tokens.sidebar_muted)
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(|button| button.bg(tokens.sidebar_item_active))
+                        .child(
+                            svg()
+                                .path("icons/status-check.svg")
+                                .size(px(12.0))
+                                .text_color(tokens.sidebar_icon),
+                        )
+                        .child(if row.section == SidebarSection::Settled {
+                            "Un-settle"
+                        } else {
+                            "Settle"
+                        })
+                        .role(gpui::Role::Button)
+                        .aria_label(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if row.section == SidebarSection::Settled {
+                                this.unsettle_sidebar_thread(row.project_idx, row.session_idx, cx);
+                            } else {
+                                this.settle_sidebar_thread(row.project_idx, row.session_idx, cx);
+                            }
+                        }));
+                    actions.child(self.sidebar_tooltip(
+                        button,
+                        ("sidebar-settle-tooltip", self.sidebar_thread_id(row)),
+                        label,
+                        SidebarTooltipSide::Right,
+                        tokens,
+                        cx,
+                    ))
+                })
+                .child(self.sidebar_tooltip(
+                    self.sidebar_thread_menu(row, bot, tokens, cx),
+                    ("sidebar-thread-actions-tooltip", self.sidebar_thread_id(row)),
+                    if bot { "Bot actions" } else { "Thread actions" },
+                    SidebarTooltipSide::Right,
+                    tokens,
+                    cx,
+                )),
+        )
     }
 
     fn sidebar_thread_menu(

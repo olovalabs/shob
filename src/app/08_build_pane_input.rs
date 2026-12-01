@@ -397,6 +397,7 @@ fn run_gui() -> Result<()> {
                         sidebar_search: None,
                         sidebar_project_picker: None,
                         sidebar_thread_menu: None,
+                        sidebar_hovered_session: None,
                         sidebar_custom_snooze: None,
                         sidebar_thread_rename: None,
                         system_snapshot: system_detection::Snapshot::default(),

@@ -239,11 +239,6 @@ impl AppState {
                     ),
             );
 
-        if let Some(picker) = self.sidebar_project_picker.as_ref()
-            && picker.mode == SidebarProjectPickerMode::Scope
-        {
-            sidebar = sidebar.child(self.render_sidebar_project_picker(picker, tokens, cx));
-        }
         sidebar = sidebar.child(
             div()
                 .id("sidebar-thread-list")
@@ -276,122 +271,7 @@ impl AppState {
         sidebar
     }
 
-    fn render_sidebar_project_picker(
-        &self,
-        picker: &SidebarProjectPicker,
-        tokens: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let query = self.sidebar_project_picker_query(cx);
-        let scoped = self.sidebar_scope_indices();
-        let matching = self
-            .projects
-            .iter()
-            .enumerate()
-            .filter(|(_, project)| sidebar_matches(&query, project.name.as_str()))
-            .collect::<Vec<_>>();
-        let mut panel = div()
-            .id("sidebar-project-picker")
-            .debug_selector(|| "sidebar-project-picker".into())
-            .mx(px(8.0))
-            .mb(px(8.0))
-            .p(px(4.0))
-            .max_h(px(304.0))
-            .overflow_y_scroll()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(tokens.sidebar_border)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(tokens.sidebar_muted)
-                    .child("Filter sidebar to"),
-            )
-            .child(
-                div()
-                    .mt(px(6.0))
-                    .mb(px(6.0))
-                    .h(px(30.0))
-                    .px(px(8.0))
-                    .rounded(px(7.0))
-                    .child(sidebar_input(&picker.input, tokens).appearance(false).cleanable(false)),
-            );
-        panel = panel.child(self.sidebar_picker_row("All projects", None, scoped.is_empty(), tokens, cx));
-        let no_matches = matching.is_empty();
-        for (project_idx, project) in matching {
-            panel = panel.child(self.sidebar_picker_row(
-                project.name.as_str(),
-                Some(project_idx),
-                scoped.contains(&project_idx),
-                tokens,
-                cx,
-            ));
-        }
-        if no_matches {
-            panel = panel.child(
-                div()
-                    .text_xs()
-                    .text_color(tokens.sidebar_muted)
-                    .child("No matching projects."),
-            );
-        }
-        panel = panel.child(
-            div()
-                .id("sidebar-add-project")
-                .tab_index(0)
-                .h(px(32.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .flex()
-                .items_center()
-                .rounded(px(6.0))
-                .text_sm()
-                .cursor_pointer()
-                .hover(move |style| style.bg(tokens.sidebar_item_hover))
-                .child(
-                    svg()
-                        .path("icons/folder-plus.svg")
-                        .size(px(16.0))
-                        .text_color(tokens.sidebar_icon),
-                )
-                .child("Add project")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_sidebar_project_picker(window, cx);
-                    this.select_folder_and_add_project(window, cx);
-                })),
-        );
-        if query.is_empty() {
-            let folders = self.settings.sidebar.project_folders;
-            for (id, label, active, multiline) in [
-                ("sidebar-project-folders-option", "Project folders", folders, false),
-                ("sidebar-project-multiline-option", "Multi-line folder rows", self.settings.sidebar.multiline_folder_rows, true),
-            ] {
-                if multiline && !folders { continue }
-                panel = panel.child(div().id(id).debug_selector(move || id.into()).tab_index(0)
-                    .role(gpui::Role::CheckBox).aria_label(label)
-                    .aria_toggled(if active { gpui::Toggled::True } else { gpui::Toggled::False })
-                    .flex().items_center().h(px(32.)).px(px(8.)).gap(px(8.)).rounded(px(6.))
-                    .cursor_pointer().text_sm()
-                    .hover(move |row| row.bg(tokens.sidebar_item_hover))
-                    .focus_visible(move |row| row.bg(tokens.sidebar_item_hover))
-                    .child(div().size(px(16.)).when(active, |row| {
-                        row.child(svg().path("icons/status-check.svg").size(px(14.)).text_color(tokens.sidebar_icon))
-                    }))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let sidebar = &mut this.settings.sidebar;
-                        if multiline { sidebar.multiline_folder_rows = !sidebar.multiline_folder_rows; }
-                        else { sidebar.project_folders = !sidebar.project_folders; }
-                        this.sidebar_inbox_scroll.set_offset(Point::default());
-                        this.schedule_workspace_save(cx);
-                        cx.notify();
-                    })));
-            }
-        }
-        panel
-    }
-
-    fn render_new_session_project_modal(
+    fn render_project_picker_modal(
         &self,
         picker: &SidebarProjectPicker,
         window: &Window,
@@ -400,7 +280,179 @@ impl AppState {
         let tokens = self.tokens(cx);
         let top = (window.viewport_size().height * 0.08).clamp(px(16.0), px(64.0));
         let query = self.sidebar_project_picker_query(cx);
-        let matching: Vec<_> = self.new_session_project_matches(&query).collect();
+        let (modal_id, search_id, close_id, hints_id, section_title, list, hints) =
+            match picker.mode {
+                SidebarProjectPickerMode::NewSession => (
+                    "new-session-project-modal",
+                    "new-session-project-search",
+                    "new-session-project-close",
+                    "new-session-project-hints",
+                    "Projects and actions",
+                    self.render_new_session_project_list(picker, &query, tokens, cx),
+                    vec![
+                        (&["↑", "↓"][..], "Navigate"),
+                        (&["Enter"][..], "Select"),
+                        (&["Esc"][..], "Close"),
+                    ],
+                ),
+                SidebarProjectPickerMode::Scope => (
+                    "sidebar-project-picker",
+                    "sidebar-project-picker-search",
+                    "sidebar-project-picker-close",
+                    "sidebar-project-picker-hints",
+                    "Filter sidebar to",
+                    self.render_scope_project_list(picker, &query, tokens, cx),
+                    vec![
+                        (&["↑", "↓"][..], "Navigate"),
+                        (&["Enter"][..], "Select"),
+                        (&["Shift", "Click"][..], "Multi-select"),
+                        (&["Esc"][..], "Close"),
+                    ],
+                ),
+            };
+        let hint_elements = hints.into_iter().map(|(keys, label)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(3.0))
+                        .children(keys.iter().map(|&key| {
+                            div()
+                                .min_w(px(18.0))
+                                .px(px(4.0))
+                                .rounded(px(4.0))
+                                .bg(tokens.text_primary.opacity(0.08))
+                                .text_color(tokens.text_primary)
+                                .text_center()
+                                .child(key)
+                        })),
+                )
+                .child(label)
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(top)
+            .pb(px(12.0))
+            .bg(tokens.window_bg.opacity(0.64))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close_sidebar_project_picker(window, cx)),
+            )
+            .child(
+                div()
+                    .id(modal_id)
+                    .debug_selector(move || modal_id.into())
+                    .w(px(560.0))
+                    .max_w(relative(0.94))
+                    .max_h(relative(1.0))
+                    .occlude()
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(tokens.border)
+                    .bg(tokens.card_bg)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .tab_group()
+                    .child(
+                        div()
+                            .debug_selector(move || search_id.into())
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h(px(46.0))
+                            .pr(px(12.0))
+                            .border_b_1()
+                            .border_color(tokens.border_subtle)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Input::new(&picker.input)
+                                            .w_full()
+                                            .px(px(15.0))
+                                            .appearance(false)
+                                            .prefix(
+                                                svg()
+                                                    .path("ui_icons/search.svg")
+                                                    .size(px(14.0))
+                                                    .flex_none()
+                                                    .text_color(tokens.text_secondary),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                sidebar_icon_button(
+                                    close_id,
+                                    "icons/x.svg",
+                                    13.0,
+                                    &tokens,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.close_sidebar_project_picker(window, cx);
+                                    }),
+                                )
+                                .debug_selector(move || close_id.into())
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new("Close project picker")
+                                        .build(window, cx)
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px(px(8.0))
+                                    .py(px(4.0))
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(tokens.text_secondary)
+                                    .child(section_title),
+                            )
+                            .child(list),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || hints_id.into())
+                            .flex()
+                            .flex_none()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(12.0))
+                            .px(px(16.0))
+                            .py(px(9.0))
+                            .border_t_1()
+                            .border_color(tokens.border_subtle)
+                            .text_xs()
+                            .line_height(px(18.0))
+                            .text_color(tokens.text_secondary)
+                            .children(hint_elements),
+                    ),
+            )
+    }
+
+    fn render_new_session_project_list(
+        &self,
+        picker: &SidebarProjectPicker,
+        query: &str,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let matching: Vec<_> = self.new_session_project_matches(query).collect();
         let selected = picker.selected.min(matching.len().saturating_sub(1));
         let mut list = div()
             .id("new-session-project-list")
@@ -539,185 +591,220 @@ impl AppState {
                     .child("No matching projects or actions"),
             );
         }
-        let hints = [
-            (&["↑", "↓"][..], "Navigate"),
-            (&["Enter"][..], "Select"),
-            (&["Esc"][..], "Close"),
-        ].map(
-            |(keys, label)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(3.0))
-                            .children(keys.iter().map(|&key| {
-                                div()
-                                    .min_w(px(18.0))
-                                    .px(px(4.0))
-                                    .rounded(px(4.0))
-                                    .bg(tokens.text_primary.opacity(0.08))
-                                    .text_color(tokens.text_primary)
-                                    .text_center()
-                                    .child(key)
-                            })),
-                    )
-                    .child(label)
-            },
-        );
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(top)
-            .pb(px(12.0))
-            .bg(tokens.window_bg.opacity(0.64))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.close_sidebar_project_picker(window, cx)),
-            )
-            .child(
-                div()
-                    .id("new-session-project-modal")
-                    .debug_selector(|| "new-session-project-modal".into())
-                    .w(px(560.0))
-                    .max_w(relative(0.94))
-                    .max_h(relative(1.0))
-                    .occlude()
-                    .rounded(px(14.0))
-                    .border_1()
-                    .border_color(tokens.border)
-                    .bg(tokens.card_bg)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .tab_group()
-                    .child(
-                        div()
-                            .debug_selector(|| "new-session-project-search".into())
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .h(px(46.0))
-                            .pr(px(12.0))
-                            .border_b_1()
-                            .border_color(tokens.border_subtle)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        Input::new(&picker.input)
-                                            .w_full()
-                                            .px(px(15.0))
-                                            .appearance(false)
-                                            .prefix(
-                                                svg()
-                                                    .path("ui_icons/search.svg")
-                                                    .size(px(14.0))
-                                                    .flex_none()
-                                                    .text_color(tokens.text_secondary),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                sidebar_icon_button(
-                                    "new-session-project-close",
-                                    "icons/x.svg",
-                                    13.0,
-                                    &tokens,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.close_sidebar_project_picker(window, cx);
-                                    }),
-                                )
-                                .debug_selector(|| "new-session-project-close".into())
-                                .tooltip(|window, cx| {
-                                    gpui_component::tooltip::Tooltip::new("Close project picker")
-                                        .build(window, cx)
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .px(px(8.0))
-                                    .py(px(4.0))
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(tokens.text_secondary)
-                                    .child("Projects and actions"),
-                            )
-                            .child(list),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "new-session-project-hints".into())
-                            .flex()
-                            .flex_none()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(12.0))
-                            .px(px(16.0))
-                            .py(px(9.0))
-                            .border_t_1()
-                            .border_color(tokens.border_subtle)
-                            .text_xs()
-                            .line_height(px(18.0))
-                            .text_color(tokens.text_secondary)
-                            .children(hints),
-                    ),
-            )
+        list
     }
 
-    fn sidebar_picker_row(
+    fn render_scope_project_list(
         &self,
-        label: &str,
-        project_idx: Option<usize>,
-        active: bool,
+        picker: &SidebarProjectPicker,
+        query: &str,
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let owned_label = label.to_string();
-        let project = project_idx.and_then(|idx| self.projects.get(idx));
-        let project_id = project
-            .filter(|project| !project.projectless)
-            .map(|project| project.id);
+        let scoped = self.sidebar_scope_indices();
+        let matching: Vec<_> = self.scope_project_matches(query).collect();
+        let selected = picker.selected.min(matching.len().saturating_sub(1));
+        let mut list = div()
+            .id("sidebar-project-picker-list")
+            .min_h_0()
+            .w_full()
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .track_scroll(&picker.scroll)
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        for (index, &target) in matching.iter().enumerate() {
+            let highlighted = index == selected;
+            let row = match target {
+                ScopePickerTarget::AllProjects => {
+                    let active = scoped.is_empty();
+                    self.scope_modal_row(
+                        "sidebar-project-picker-all".into(),
+                        "sidebar-project-picker-row",
+                        "All projects",
+                        None,
+                        svg()
+                            .path("icons/list-filter.svg")
+                            .size(px(18.0))
+                            .flex_none()
+                            .text_color(tokens.text_secondary)
+                            .into_any_element(),
+                        highlighted,
+                        active,
+                        None,
+                        gpui::Role::Button,
+                        None,
+                        tokens,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_scope_target(target, false, window, cx);
+                    }))
+                }
+                ScopePickerTarget::Project(project_idx) => {
+                    let project = &self.projects[project_idx];
+                    let project_id = (!project.projectless).then_some(project.id);
+                    let active = scoped.contains(&project_idx);
+                    let subtitle = (!project.projectless)
+                        .then(|| project.path.to_string_lossy().into_owned());
+                    let row = self.scope_modal_row(
+                        ElementId::from(("sidebar-project-picker-project", project.id)),
+                        "sidebar-project-picker-row",
+                        project.name.clone(),
+                        subtitle,
+                        project_favicon(project, tokens, px(18.0)).into_any_element(),
+                        highlighted,
+                        active,
+                        project_id,
+                        gpui::Role::Button,
+                        None,
+                        tokens,
+                        cx,
+                    );
+                    let is_renaming = project_id.is_some_and(|id| {
+                        self.renaming_project
+                            .as_ref()
+                            .is_some_and(|rename| rename.project_id == id)
+                    });
+                    if is_renaming {
+                        row
+                    } else {
+                        row.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.choose_scope_target(target, event.modifiers().shift, window, cx);
+                        }))
+                    }
+                }
+                ScopePickerTarget::AddProject => self
+                    .scope_modal_row(
+                        "sidebar-add-project".into(),
+                        "sidebar-add-project",
+                        "Add project",
+                        None,
+                        svg()
+                            .path("icons/folder-plus.svg")
+                            .size(px(18.0))
+                            .flex_none()
+                            .text_color(tokens.text_secondary)
+                            .into_any_element(),
+                        highlighted,
+                        false,
+                        None,
+                        gpui::Role::Button,
+                        None,
+                        tokens,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_scope_target(target, false, window, cx);
+                    })),
+                ScopePickerTarget::ProjectFolders | ScopePickerTarget::MultilineFolderRows => {
+                    let (id, label, active) = match target {
+                        ScopePickerTarget::ProjectFolders => (
+                            "sidebar-project-folders-option",
+                            "Project folders",
+                            self.settings.sidebar.project_folders,
+                        ),
+                        ScopePickerTarget::MultilineFolderRows => (
+                            "sidebar-project-multiline-option",
+                            "Multi-line folder rows",
+                            self.settings.sidebar.multiline_folder_rows,
+                        ),
+                        _ => unreachable!(),
+                    };
+                    self.scope_modal_row(
+                        id.into(),
+                        id,
+                        label,
+                        None,
+                        div()
+                            .size(px(18.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(active, |slot| {
+                                slot.child(
+                                    svg()
+                                        .path("icons/status-check.svg")
+                                        .size(px(14.0))
+                                        .text_color(tokens.text_secondary),
+                                )
+                            })
+                            .into_any_element(),
+                        highlighted,
+                        false,
+                        None,
+                        gpui::Role::CheckBox,
+                        Some(if active {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        }),
+                        tokens,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_scope_target(target, false, window, cx);
+                    }))
+                }
+            };
+            list = list.child(row);
+        }
+        if matching.is_empty() {
+            list = list.child(
+                div()
+                    .debug_selector(|| "sidebar-project-picker-empty".into())
+                    .p(px(12.0))
+                    .text_sm()
+                    .text_color(tokens.text_secondary)
+                    .child("No matching projects"),
+            );
+        }
+        list
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scope_modal_row(
+        &self,
+        id: ElementId,
+        debug_id: &'static str,
+        label: impl Into<SharedString>,
+        subtitle: Option<String>,
+        icon: AnyElement,
+        highlighted: bool,
+        active: bool,
+        project_id: Option<usize>,
+        role: gpui::Role,
+        toggled: Option<gpui::Toggled>,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = label.into();
         let renaming = project_id.and_then(|id| {
             self.renaming_project
                 .as_ref()
                 .filter(|rename| rename.project_id == id)
         });
         let mut row = div()
-            .id(ElementId::Name(
-                format!("sidebar-project-picker-{owned_label}").into(),
-            ))
-            .debug_selector(|| "sidebar-project-picker-row".into())
-            .tab_index(0)
-            .focus_visible(move |row| row.bg(tokens.sidebar_item_hover))
-            .min_h(px(30.0))
-            .flex()
-            .items_center()
+            .id(id)
+            .debug_selector(move || debug_id.into())
+            .role(role)
+            .aria_label(label.clone())
+            .aria_selected(highlighted)
+            .when_some(toggled, |row, toggled| row.aria_toggled(toggled))
+            .w_full()
             .px(px(8.0))
+            .py(px(6.0))
             .rounded(px(6.0))
-            .when(active, |style| {
-                style
-                    .bg(tokens.sidebar_item_active)
-                    .text_color(tokens.sidebar_item_active_fg)
-            })
-            .hover(|style| style.bg(tokens.sidebar_item_hover))
-            .text_sm()
-            .cursor(CursorStyle::PointingHand);
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .when(highlighted, |row| row.bg(tokens.sidebar_item_active))
+            .when(!highlighted, |row| row.hover(|row| row.bg(tokens.sidebar_item_hover)))
+            .cursor(CursorStyle::PointingHand)
+            .child(icon);
         if let Some(rename) = renaming {
             let input = rename.input.clone();
             let id = rename.project_id;
@@ -726,16 +813,19 @@ impl AppState {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(sidebar_input(&input, tokens).cleanable(false)),
+                        .child(Input::new(&input).appearance(false).cleanable(false)),
                 )
                 .child(sidebar_icon_button(
                     ("project-rename-save", id),
                     "icons/status-check.svg",
                     12.0,
                     &tokens,
-                    cx.listener(move |this, _, _, cx| {
+                    cx.listener(move |this, _, window, cx| {
                         let name = input.read(cx).value();
                         this.finish_renaming_project(id, name, cx);
+                        if let Some(picker) = this.sidebar_project_picker.as_ref() {
+                            picker.input.update(cx, |state, cx| state.focus(window, cx));
+                        }
                     }),
                 ))
                 .child(sidebar_icon_button(
@@ -743,15 +833,49 @@ impl AppState {
                     "icons/x.svg",
                     12.0,
                     &tokens,
-                    cx.listener(|this, _, _, cx| this.cancel_renaming_project(cx)),
+                    cx.listener(|this, _, window, cx| {
+                        this.cancel_renaming_project(cx);
+                        if let Some(picker) = this.sidebar_project_picker.as_ref() {
+                            picker.input.update(cx, |state, cx| state.focus(window, cx));
+                        }
+                    }),
                 ));
         } else {
             row = row
-                .gap(px(7.0))
-                .when_some(project, |row, project| {
-                    row.child(project_favicon(project, tokens, px(16.0)))
-                })
-                .child(div().flex_1().min_w_0().truncate().child(owned_label));
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_sm()
+                                .line_height(px(18.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .truncate()
+                                .child(label),
+                        )
+                        .when_some(subtitle, |column, subtitle| {
+                            column.child(
+                                div()
+                                    .text_xs()
+                                    .line_height(px(16.0))
+                                    .text_color(tokens.text_secondary)
+                                    .truncate()
+                                    .child(subtitle),
+                            )
+                        }),
+                )
+                .when(active, |row| {
+                    row.child(
+                        svg()
+                            .path("icons/status-check.svg")
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(tokens.text_secondary),
+                    )
+                });
             if let Some(id) = project_id {
                 row = row
                     .child(
@@ -789,13 +913,6 @@ impl AppState {
                         }),
                     );
             }
-            row = row.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                if let Some(index) = project_idx.filter(|_| event.modifiers().shift) {
-                    this.toggle_sidebar_project_scope(index, cx);
-                } else {
-                    this.set_sidebar_project_scope(project_idx, window, cx);
-                }
-            }));
         }
         row
     }

@@ -270,9 +270,15 @@ impl AppState {
                     .child(div().flex_none().mr(px(4.0)).text_color(color_hint).child(label))
                     .child(div().min_w_0().truncate().child(hit.snippet.clone()))))
             .when(bot.is_none(), |row| {
-                row.child(session_logo_icon(session.logo.clone(), tokens.sidebar_icon))
+                row.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(session_logo_icon(session.logo.clone(), tokens.sidebar_icon)),
+                )
             })
-            .child(self.sidebar_thread_status_menu(thread, status, color, "sidebar-search-message", tokens, cx));
+            .child(self.sidebar_thread_status_menu(thread, status, color, tokens, cx));
         self.sidebar_row_interactions(row, thread, session, tokens, cx)
             .aria_description(format!("{}{}. {}{}",
                 if thread.revealed_active { "Current thread. " } else { "" },

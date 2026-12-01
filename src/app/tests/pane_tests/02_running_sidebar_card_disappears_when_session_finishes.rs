@@ -456,3 +456,78 @@ fn project_menu_and_remove_flow() {
     assert_eq!(final_count, 1);
     assert_eq!(menu, None);
 }
+
+#[test]
+fn sidebar_project_filter_opens_as_modal_and_filters_scope() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let project = tempfile::Builder::new()
+        .prefix("scope-target-")
+        .tempdir()
+        .unwrap();
+    let target_path = project.path().to_path_buf();
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.projects.push(Project {
+            id: 2,
+            name: "Scoped project".into(),
+            path: target_path.clone(),
+            projectless: false,
+            sessions: Vec::new(),
+            active_session_idx: 0,
+            expanded: false,
+            visible_session_count: 5,
+        });
+        state.next_id = 3;
+        state.rebuild_session_index();
+        cx.notify();
+    });
+    cx.simulate_resize(size(px(960.0), px(640.0)));
+    cx.draw_frame().unwrap();
+
+    let filter_btn = cx.debug_bounds("sidebar-project-filter").unwrap();
+    let sidebar_bounds = cx.debug_bounds("sidebar-actions").unwrap();
+    cx.simulate_click(filter_btn.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+
+    let modal_bounds = cx.debug_bounds("sidebar-project-picker").unwrap();
+    let hints_bounds = cx.debug_bounds("sidebar-project-picker-hints").unwrap();
+    assert!(modal_bounds.right() > sidebar_bounds.right());
+    assert!(modal_bounds.contains(&hints_bounds.center()));
+    assert!(cx.debug_bounds("sidebar-add-project").is_some());
+    assert!(cx.debug_bounds("sidebar-project-folders-option").is_some());
+
+    cx.simulate_input("Scoped");
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |state, _| {
+        let picker = state.sidebar_project_picker.as_ref().unwrap();
+        assert_eq!(picker.mode, SidebarProjectPickerMode::Scope);
+        assert_eq!(picker.selected, 0);
+    });
+
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |state, _| {
+        assert!(state.sidebar_project_picker.is_none());
+        assert_eq!(
+            state.settings.sidebar.project_scope.as_ref(),
+            Some(&target_path)
+        );
+    });
+
+    let filter_btn = cx.debug_bounds("sidebar-project-filter").unwrap();
+    cx.simulate_click(filter_btn.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let folders_opt = cx.debug_bounds("sidebar-project-folders-option").unwrap();
+    cx.simulate_click(folders_opt.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |state, _| {
+        assert!(state.sidebar_project_picker.is_some());
+        assert!(state.settings.sidebar.project_folders);
+    });
+
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |state, _| {
+        assert!(state.sidebar_project_picker.is_none());
+    });
+}

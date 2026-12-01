@@ -164,11 +164,27 @@ fn system_monitor_button_toggles_live_panel() {
 fn sidebar_quick_settle_moves_active_thread_to_settled() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.settings.sidebar.project_folders = true;
+        cx.notify();
+    });
     cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-status").is_some());
+    assert!(cx.debug_bounds("sidebar-quick-settle").is_none());
+
     let row = cx.debug_bounds("session-row-1").unwrap();
     cx.simulate_mouse_move(row.center(), None, Modifiers::none());
     cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-status").is_none());
+    let logo = cx.debug_bounds("sidebar-thread-logo").unwrap();
     let settle = cx.debug_bounds("sidebar-quick-settle").unwrap();
+    let menu = cx.debug_bounds("sidebar-thread-menu").unwrap();
+    assert!(logo.right() <= settle.left());
+    assert!(settle.right() <= menu.left());
+    assert!(row.contains(&logo.center()));
+    assert!(row.contains(&settle.center()));
+    assert!(row.contains(&menu.center()));
+
     cx.simulate_click(settle.center(), Modifiers::none());
     state.read_with(&cx, |state, _| {
         let uid = &state.projects[0].sessions[0].uid;
