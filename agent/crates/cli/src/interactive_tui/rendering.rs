@@ -614,7 +614,10 @@ pub(super) fn show_skills_panel(
     let mut lines = Vec::new();
     lines.push("🧩 Skills available in this session:".to_string());
     if skills.is_empty() {
-        lines.push("  (none discovered — create .shob/skills/ or ~/.shob/agent/skills/)".into());
+        lines.push(
+            "  (none discovered — create .shob/skills/, .agents/skills/, or ~/.agents/skills/)"
+                .into(),
+        );
     } else {
         for skill in skills {
             let hidden = if skill.disable_model_invocation == Some(true) {
@@ -658,7 +661,7 @@ pub(super) fn context_panel_lines(
 
     if skills.is_empty() {
         lines.push(
-            "  Skills: (none discovered — create .shob/skills/ or ~/.shob/agent/skills/)".into(),
+            "  Skills: (none discovered — create .shob/skills/, .agents/skills/, or ~/.agents/skills/)".into(),
         );
     } else {
         lines.push(format!("  Skills ({}):", skills.len()));

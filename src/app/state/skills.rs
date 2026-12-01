@@ -32,15 +32,27 @@ impl AppState {
                     let watch = (|| -> anyhow::Result<_> {
                         skills::ensure_root(&root)?;
                         let root = std::path::absolute(&root)?;
-                        let watched = root.clone();
+                        // The shared `~/.agents/skills` dir feeds the catalog too;
+                        // watch it when it exists (never created implicitly).
+                        let mut watched = vec![root.clone()];
+                        if let Some(common) = skills::common_dir()
+                            && let Ok(common) = std::path::absolute(common)
+                            && common != root
+                            && common.is_dir()
+                        {
+                            watched.push(common);
+                        }
+                        let relevant_roots = watched.clone();
                         let mut watcher = notify::RecommendedWatcher::new(
                             move |event: notify::Result<notify::Event>| {
                                 let relevant = event.map_or(true, |event| {
                                     !event.kind.is_access()
                                         && (event.paths.is_empty()
                                             || event.paths.iter().any(|path| {
-                                                path == &watched
-                                                    || path.parent() == Some(&watched)
+                                                relevant_roots.iter().any(|w| path == w)
+                                                    || relevant_roots
+                                                        .iter()
+                                                        .any(|w| path.parent() == Some(w))
                                                     || path.ends_with("SKILL.md")
                                             }))
                                 });
@@ -50,7 +62,9 @@ impl AppState {
                             },
                             notify::Config::default().with_follow_symlinks(false),
                         )?;
-                        watcher.watch(&root, notify::RecursiveMode::Recursive)?;
+                        for dir in &watched {
+                            watcher.watch(dir, notify::RecursiveMode::Recursive)?;
+                        }
                         Ok(watcher)
                     })();
                     (root, watch)
@@ -81,7 +95,7 @@ impl AppState {
                 let snapshot = cx
                     .background_executor()
                     .spawn(async move {
-                        skills::Catalog::scan(&root)
+                        skills::Catalog::scan_with_common(&root)
                             .map(|catalog| (catalog != *previous).then_some(catalog))
                     })
                     .await;
@@ -173,7 +187,7 @@ impl AppState {
                 .background_executor()
                 .spawn(async move {
                     let root = paths::skills_dir();
-                    (change.apply(&root), skills::Catalog::scan(&root))
+                    (change.apply(&root), skills::Catalog::scan_with_common(&root))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -220,6 +234,20 @@ impl AppState {
     }
 
     fn uninstall_skill(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Shared (`~/.agents/skills`) skills live outside Shob's folder, so
+        // there is nothing to delete — point at the file instead.
+        if self.skills.catalog.shared.contains(&name) {
+            let where_ = skills::common_dir()
+                .map(|d| d.join(&name).display().to_string())
+                .unwrap_or_else(|| "~/.agents/skills".into());
+            self.skills.error = Some(format!(
+                "{} lives in the shared skills folder ({}). Remove it there.",
+                skills::title(&name),
+                where_
+            ));
+            cx.notify();
+            return;
+        }
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &format!("Uninstall {}?", skills::title(&name)),
@@ -517,6 +545,16 @@ impl AppState {
                             .text_color(tokens.block_success),
                     )
                     .child("Installed")
+                    .into_any_element()
+            } else if !system && self.skills.catalog.shared.contains(&skill.name) {
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .py(px(6.0))
+                    .text_size(px(11.0))
+                    .text_color(tokens.text_muted)
+                    .child("Shared")
                     .into_any_element()
             } else {
                 div()

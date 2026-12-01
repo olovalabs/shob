@@ -23,8 +23,9 @@
 //! directory drops in and works (the documented intent). Full trust gating is
 //! deferred.
 //!
-//! **Deferred (documented):** `.agents/skills` + `~/.agents/skills`;
-//! shadowed-context-file dedup (`findShadowedContextFile`); full structured
+//! `.agents/skills` + `~/.agents/skills` are loaded as lower-precedence
+//! fallbacks behind their `.shob/` counterparts (`.shob` wins on collision);
+//! deferred: shadowed-context-file dedup (`findShadowedContextFile`); full structured
 //! winner/loser collision diagnostics (shob v1 encodes collisions as a
 //! `SkillDiagnostic`/`PromptTemplateDiagnostic` with a descriptive message).
 
@@ -42,6 +43,9 @@ use tools::env::ExecutionEnv;
 
 /// The project-local shob configuration directory.
 pub const PROJECT_CONFIG_DIR_NAME: &str = ".shob";
+/// The shared cross-tool agent directory (`<cwd>/.agents`, `~/.agents`).
+/// Skills here load at lower precedence than their `.shob/` counterparts.
+pub const PROJECT_AGENTS_DIR_NAME: &str = ".agents";
 
 /// Resolve the project-local resource subdir `<cwd>/.shob/<sub>`.
 pub fn project_root(cwd: &Path) -> PathBuf {
@@ -62,6 +66,12 @@ pub fn project_dirs(cwd: &Path, sub: &str) -> Vec<PathBuf> {
 /// (no home dir + no `SHOB_CODING_AGENT_DIR`) — callers then proceed project-only.
 pub fn global_dir(sub: &str) -> Option<PathBuf> {
     crate::config::agent_dir().ok().map(|d| d.join(sub))
+}
+
+/// Resolve the shared cross-tool global dir `~/.agents/<sub>` (e.g.
+/// `~/.agents/skills`). Returns `None` when the home dir can't be resolved.
+pub fn home_agents_dir(sub: &str) -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join(PROJECT_AGENTS_DIR_NAME).join(sub))
 }
 
 /// The candidate context/SYSTEM/APPEND filenames live directly under
@@ -273,29 +283,40 @@ pub async fn load_prompt_templates_with_precedence(
 }
 
 /// The ordered skill dirs for a project: configured project paths, then
-/// `[<cwd>/.shob/skills, <agent_dir>/skills]`, followed by
-/// configured and conventional global paths.
-/// The global dir is omitted when `agent_dir()` can't be resolved (no home dir).
+/// `[<cwd>/.shob/skills, <cwd>/.agents/skills, <agent_dir>/skills,
+/// ~/.agents/skills]`, followed by configured and conventional global paths.
+/// `.shob` entries precede their `.agents` counterparts so shob-specific
+/// skills win name collisions (first-registration-wins). The global dirs are
+/// omitted when their base can't be resolved (no home dir).
 pub fn skill_dirs(cwd: &Path) -> Vec<PathBuf> {
     let mut dirs = project_skill_dirs(cwd);
-    if let Some(g) = global_dir("skills") {
-        dirs.extend(configured_global_dirs(g.clone(), ResourceKind::Skills));
-        dirs.push(g);
-    }
+    dirs.extend(global_skill_dirs());
     dirs
 }
 
 /// Project-only skill directories, excluding user/global configuration. This
 /// is used by `shob dev-local` so the current extension can be debugged with
 /// the skills in the current checkout without importing unrelated skills.
+/// Order: configured/package/`.shob` dirs first, then `<cwd>/.agents/skills`
+/// so `.shob` wins collisions.
 pub fn project_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
-    project_resource_dirs(cwd, "skills", ResourceKind::Skills)
+    let mut dirs = project_resource_dirs(cwd, "skills", ResourceKind::Skills);
+    dirs.push(cwd.join(PROJECT_AGENTS_DIR_NAME).join("skills"));
+    dirs
 }
 
 /// Resource directories that do not depend on the current project. Used when
 /// the project trust gate denies local configuration/resources.
+/// Order: `<agent_dir>/skills` before `~/.agents/skills` so shob-specific
+/// global skills win collisions.
 pub fn global_skill_dirs() -> Vec<PathBuf> {
-    global_resource_dirs("skills", ResourceKind::Skills)
+    let mut dirs = global_resource_dirs("skills", ResourceKind::Skills);
+    if let Some(common) = home_agents_dir("skills") {
+        if !dirs.contains(&common) {
+            dirs.push(common);
+        }
+    }
+    dirs
 }
 
 /// The ordered prompt-template paths for a project: configured paths, then
@@ -539,6 +560,36 @@ mod tests {
         let extensions = extension_dirs(tmp.path());
         assert_eq!(extensions[0], tmp.path().join("target/debug"));
         assert!(extensions.contains(&tmp.path().join(".shob/extensions")));
+    }
+
+    #[test]
+    fn project_skill_dirs_include_agents_fallback_after_shob() {
+        let tmp = tempfile::tempdir().unwrap();
+        let skills = project_skill_dirs(tmp.path());
+        let shob = tmp.path().join(".shob/skills");
+        let agents = tmp.path().join(".agents/skills");
+        assert!(skills.contains(&shob));
+        assert!(skills.contains(&agents));
+        let shob_pos = skills.iter().position(|d| d == &shob).unwrap();
+        let agents_pos = skills.iter().position(|d| d == &agents).unwrap();
+        // `.shob` keeps precedence over the shared `.agents` dir.
+        assert!(shob_pos < agents_pos);
+    }
+
+    #[test]
+    fn skill_dirs_keep_shob_before_agents_project_to_global() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = skill_dirs(tmp.path());
+        let shob = tmp.path().join(".shob/skills");
+        let agents = tmp.path().join(".agents/skills");
+        let shob_pos = dirs.iter().position(|d| d == &shob).unwrap();
+        let agents_pos = dirs.iter().position(|d| d == &agents).unwrap();
+        assert!(shob_pos < agents_pos);
+        // Project `.agents` still precedes any global dir.
+        if let Some(g) = global_dir("skills") {
+            let global_pos = dirs.iter().position(|d| d == &g).unwrap();
+            assert!(agents_pos < global_pos);
+        }
     }
 
     #[test]

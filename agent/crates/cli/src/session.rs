@@ -1130,8 +1130,8 @@ async fn build_prepared_with_tool_hook_full(
     // If any plugin registered a `resources_discover` handler, fan the event out
     // (reason "startup") and collect skill/prompt/theme paths. These plugin-
     // contributed paths merge WITH the static Part-A dirs (project
-    // `.shob/skills` +
-    // `agent_dir/skills`, etc.) and the loaders re-run over the union — the
+    // `.shob/skills` + `.agents/skills` + `agent_dir/skills` +
+    // `~/.agents/skills`, etc.) and the loaders re-run over the union — the
     // coherence point: a plugin's discovered skills land through the SAME loaders
     // as static skills. Static dirs load FIRST so project skills keep winning name
     // collisions (a plugin must not shadow a project skill of the same name —

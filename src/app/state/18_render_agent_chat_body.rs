@@ -54,40 +54,9 @@ impl AppState {
                 return self.render_worker_view(pane, view, worker, window, cx);
             }
         }
-        let tokens = self.tokens(cx);
         let pane_id = pane.id;
-        let bot = self.bot_for_pane(pane_id);
         if visible.is_empty() {
-            let title = self.active_project().map_or_else(
-                || "What should we work on?".to_owned(),
-                |project| format!("What should we do in {}?", project.name),
-            );
-            return div()
-                .id(("agent-default-screen", pane_id))
-                .debug_selector(|| "agent-default-screen".into())
-                .size_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(14.0))
-                .px(agent_appearance::GUTTER)
-                .text_center()
-                .child(if let Some(bot) = bot {
-                    bot_avatar::avatar(bot.avatar, px(40.0)).into_any_element()
-                } else {
-                    img("icons/shob.png").size(px(40.0)).into_any_element()
-                })
-                .child(
-                    div()
-                        .max_w(agent_appearance::COLUMN_WIDTH)
-                        .text_size(px(27.0))
-                        .line_height(px(32.0))
-                        .text_color(tokens.chat().foreground)
-                        .child(title),
-                )
-                .into_any_element();
+            return self.render_agent_welcome(pane_id, cx).h_full().into_any_element();
         }
 
         let running = pane.chat.visible_running();
@@ -100,6 +69,45 @@ impl AppState {
             window,
             cx,
         )
+    }
+
+    fn render_agent_welcome(&self, pane_id: usize, cx: &App) -> gpui::Stateful<Div> {
+        let foreground = self.tokens(cx).chat().foreground;
+        let title = self.active_project().map_or_else(
+            || "What should we work on?".to_owned(),
+            |project| format!("What should we do in {}?", project.name),
+        );
+        div()
+            .id(("agent-default-screen", pane_id))
+            .debug_selector(|| "agent-default-screen".into())
+            .w_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(14.0))
+            .px(agent_appearance::GUTTER)
+            .text_center()
+            .text_color(foreground)
+            .child(if let Some(bot) = self.bot_for_pane(pane_id) {
+                bot_avatar::avatar(bot.avatar, px(40.0)).into_any_element()
+            } else {
+                svg()
+                    .path("shob-agent-wordmark.svg")
+                    .w_full()
+                    .max_w(px(300.0))
+                    .h(px(105.0))
+                    .text_color(foreground)
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .max_w(agent_appearance::COLUMN_WIDTH)
+                    .text_size(px(27.0))
+                    .line_height(px(32.0))
+                    .child(title),
+            )
     }
 
     #[allow(clippy::too_many_arguments)]
