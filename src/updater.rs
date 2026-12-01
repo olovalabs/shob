@@ -1,6 +1,6 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use gpui_updater_core::{
@@ -21,7 +21,7 @@ pub enum State {
     Checking,
     Current,
     Available(Box<Update>),
-    Installing,
+    Updating(Transfer),
     Ready(Ready),
     #[cfg(unix)]
     Restarting,
@@ -34,6 +34,22 @@ impl State {
         matches!(
             self,
             Self::Available(_) | Self::Ready(_) | Self::External(_)
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    Downloading(Option<u8>),
+    Preparing,
+}
+
+impl Transfer {
+    fn downloading(bytes: u64, total: Option<u64>) -> Self {
+        Self::Downloading(
+            total
+                .filter(|&total| total > 0)
+                .map(|total| (u128::from(bytes.min(total)) * 100 / u128::from(total)) as u8),
         )
     }
 }
@@ -318,7 +334,7 @@ impl Published {
     }
 }
 
-// Installation uses the exact release the user accepted, even if GitHub publishes another.
+// Install the exact release selected by the check, even if GitHub publishes another.
 struct Selected(Release);
 
 impl UpdateSource for Selected {
@@ -328,6 +344,10 @@ impl UpdateSource for Selected {
 }
 
 pub fn apply(update: Update) -> Result<Ready> {
+    apply_with_progress(update, |_| {})
+}
+
+pub fn apply_with_progress(update: Update, mut report: impl FnMut(Transfer)) -> Result<Ready> {
     let temp = tempfile::Builder::new().prefix("shob-update-").tempdir()?;
     let mut config = EngineConfig::new(Version::parse(env!("CARGO_PKG_VERSION"))?)
         .verification(Verification::Checksum)
@@ -343,7 +363,17 @@ pub fn apply(update: Update) -> Result<Ready> {
     }
     let engine = UpdateEngine::new(Selected(update.release), config);
     let release = engine.check()?.context("Shob is already up to date")?;
-    let artifact = engine.download(&release, |_, _| {})?;
+    let mut last: Option<(Transfer, Instant)> = None;
+    let artifact = engine.download(&release, |bytes, total| {
+        let progress = Transfer::downloading(bytes, total);
+        if last.is_none_or(|(previous, at)| {
+            progress != previous && at.elapsed() >= Duration::from_millis(120)
+        }) {
+            last = Some((progress, Instant::now()));
+            report(progress);
+        }
+    })?;
+    report(Transfer::Preparing);
     let path = match update.format {
         Format::LinuxTar | Format::MacTar | Format::AppImage => {
             install_unix_binary(
@@ -472,6 +502,19 @@ mod tests {
                 published.update_for(current.clone(), false).unwrap(),
                 State::Current
             ));
+        }
+    }
+
+    #[test]
+    fn download_progress_uses_the_current_transfer_size() {
+        for (bytes, total, percent) in [
+            (0, None, None),
+            (1, Some(0), None),
+            (2, Some(3), Some(66)),
+            (500, Some(20_000), Some(2)),
+            (u64::MAX, Some(u64::MAX - 1), Some(100)),
+        ] {
+            assert!(Transfer::downloading(bytes, total) == Transfer::Downloading(percent));
         }
     }
 

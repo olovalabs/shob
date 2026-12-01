@@ -412,6 +412,85 @@ fn theme_colors_reach_terminal_and_agent_input() {
 }
 
 #[test]
+fn workspace_update_status_sits_left_of_the_right_panel_and_offers_restart_when_ready() {
+    use updater::{Ready, State, Transfer};
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
+        s.projects[0].sessions[0].panes[0].chat.active = true;
+        cx.notify();
+    });
+    let screenshots = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR").map(PathBuf::from);
+    for (update, selector, screenshot) in [
+        (State::Current, None, "update-before.png"),
+        (
+            State::Updating(Transfer::Downloading(Some(42))),
+            Some("titlebar-update-progress"),
+            "update-downloading.png",
+        ),
+        (
+            State::Updating(Transfer::Preparing),
+            Some("titlebar-update-progress"),
+            "update-preparing.png",
+        ),
+        (
+            State::Ready(Ready {
+                version: "99.0.0".parse().unwrap(),
+                path: PathBuf::new(),
+                #[cfg(unix)]
+                app_image: false,
+                #[cfg(windows)]
+                installer_files: None,
+            }),
+            Some("titlebar-update-restart"),
+            "update-ready.png",
+        ),
+    ] {
+        cx.update_window_entity(&state, |s, _, cx| {
+            s.update_state = update;
+            cx.notify();
+        });
+        for width in [1200.0, 400.0] {
+            cx.simulate_resize(size(px(width), px(640.0)));
+            cx.draw_frame().unwrap();
+            let panel = cx.debug_bounds("open-tool-panel").unwrap();
+            for name in ["titlebar-update-progress", "titlebar-update-restart"] {
+                let bounds = cx.debug_bounds(name);
+                assert_eq!(bounds.is_some(), selector == Some(name));
+                if let Some(bounds) = bounds {
+                    assert!(bounds.right() <= panel.left());
+                    assert!(bounds.left() >= px(0.0));
+                }
+            }
+            if width == 1200.0 && let Some(dir) = &screenshots {
+                cx.update(|window, _| {
+                    window.render_to_image().unwrap().save(dir.join(screenshot)).unwrap();
+                });
+            }
+        }
+    }
+
+    cx.simulate_resize(size(px(1200.0), px(640.0)));
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.projects[0].sessions[0].kind = SessionKind::Terminal;
+        s.projects[0].sessions[0].panes[0].chat.active = false;
+        s.update_state = State::Updating(Transfer::Downloading(Some(42)));
+        s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("open-tool-panel").is_none());
+    assert!(cx.debug_bounds("titlebar-update-progress").is_some());
+    if let Some(dir) = &screenshots {
+        cx.update(|window, _| {
+            window.render_to_image().unwrap().save(dir.join("update-terminal-dark.png")).unwrap();
+        });
+    }
+}
+
+#[test]
 fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
@@ -449,7 +528,7 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     assert!(cx.debug_bounds("shob-update-action").is_some());
     screenshot(&mut cx, "updates.png");
     for (update, actionable) in [
-        (updater::State::Installing, false),
+        (updater::State::Updating(updater::Transfer::Preparing), false),
         (
             updater::State::Failed("Could not reach GitHub. Check your connection and retry.".into()),
             true,

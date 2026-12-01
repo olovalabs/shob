@@ -124,7 +124,7 @@ Customize Shob to match your workflow.
 
 Download Shob from [GitHub Releases](https://github.com/olovalabs/shob/releases) or build it from source.
 
-Official builds check for stable Shob updates at launch. From your shell, run `shob update --check` to check without installing, or exit the TUI and run `shob update` to install. In the desktop app, use **Settings → Updates**. Source builds can check for releases there, but only supported official builds can install updates in the app. Portable x64 and ARM64 builds on Linux, macOS, and Windows, plus Linux x64 AppImages, use verified binary deltas when available and fall back to the full package. Windows x64 MSI installs upgrade through Windows Installer. Update Linux DEB, RPM, and Arch installs through their package manager.
+On launch, supported official desktop builds check for a stable update and download it in the background. Watch the progress beside the right-panel button, then choose **Restart to update** when you’re ready to close your running terminals. Shob never restarts itself automatically. You can also check manually in **Settings → Updates**, including from source builds. From your shell, run `shob update --check` to check without installing, or exit the TUI and run `shob update` to install. Portable x64 and ARM64 builds on Linux, macOS, and Windows, plus Linux x64 AppImages, use verified binary deltas when available and fall back to the full package. Windows x64 MSI installs upgrade through Windows Installer. Update Linux DEB, RPM, and Arch installs through their package manager.
 
 If your current release predates the updater, install the first release that includes it using your usual installation method.
 

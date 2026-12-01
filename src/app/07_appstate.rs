@@ -499,36 +499,38 @@ impl AppState {
                                     .text_color(rgba(text_color))
                                     .child(div().size(px(6.0)).rounded_full().bg(rgba(dot_color)))
                                     .child(status.label())
-                            }))
-                            .when_some(panel_source, |row, pane_id| {
-                                row.child(div().flex_1()).child(
-                                    div()
-                                        .id(("open-tool-panel", pane_id))
-                                        .debug_selector(|| "open-tool-panel".into())
-                                        .occlude()
-                                        .size(px(28.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(5.0))
-                                        .cursor_pointer()
-                                        .hover(|style| style.bg(tokens.titlebar_btn_hover))
-                                        .child(
-                                            svg()
-                                                .path("icons/panel-right.svg")
-                                                .size(px(15.0))
-                                                .text_color(tokens.titlebar_fg),
-                                        )
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.open_tool_panel(pane_id, window, cx);
-                                            }),
-                                        ),
+                            })),
+                    )
+                    .children(self.render_titlebar_update(tokens, cx))
+                    .when_some(panel_source, |bar, pane_id| {
+                        bar.child(
+                            div()
+                                .id(("open-tool-panel", pane_id))
+                                .debug_selector(|| "open-tool-panel".into())
+                                .occlude()
+                                .size(px(28.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(5.0))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(tokens.titlebar_btn_hover))
+                                .child(
+                                    svg()
+                                        .path("icons/panel-right.svg")
+                                        .size(px(15.0))
+                                        .text_color(tokens.titlebar_fg),
                                 )
-                            }),
-                    ),
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_tool_panel(pane_id, window, cx);
+                                    }),
+                                ),
+                        )
+                    }),
             )
             .child(
                 div()

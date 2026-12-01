@@ -295,14 +295,56 @@ impl AppState {
             })
     }
 
-    fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        self.update_state = updater::State::Checking;
+    fn check_for_updates(&mut self, auto_download: bool, cx: &mut Context<Self>) {
+        use updater::State;
+        self.update_state = State::Checking;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = smol::unblock(updater::check).await;
             let _ = this.update(cx, |this, cx| {
                 this.update_state =
-                    result.unwrap_or_else(|error| updater::State::Failed(error.to_string()));
+                    result.unwrap_or_else(|error| State::Failed(error.to_string()));
+                if auto_download && matches!(this.update_state, State::Available(_)) {
+                    this.download_update(cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn download_update(&mut self, cx: &mut Context<Self>) {
+        use updater::{State, Transfer};
+        let State::Available(update) =
+            std::mem::replace(&mut self.update_state, State::Updating(Transfer::Downloading(None)))
+        else {
+            unreachable!();
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = smol::channel::bounded(1);
+            let worker = smol::unblock(move || {
+                updater::apply_with_progress(*update, |progress| {
+                    let _ = tx.force_send(progress);
+                })
+            });
+            let progress = async {
+                while let Ok(progress) = rx.recv().await {
+                    if this.update(cx, |this, cx| {
+                        this.update_state = State::Updating(progress);
+                        cx.notify();
+                    }).is_err() {
+                        break;
+                    }
+                }
+            };
+            let (result, ()) = smol::future::zip(worker, progress).await;
+            let _ = this.update(cx, |this, cx| {
+                this.update_state = match result {
+                    Ok(ready) => State::Ready(ready),
+                    Err(error) => State::Failed(error.to_string()),
+                };
                 cx.notify();
             });
         })
@@ -312,25 +354,7 @@ impl AppState {
     fn activate_update(&mut self, window: &Window, cx: &mut Context<Self>) {
         use updater::State;
         match &mut self.update_state {
-            State::Available(_) => {
-                let State::Available(update) =
-                    std::mem::replace(&mut self.update_state, State::Installing)
-                else {
-                    unreachable!();
-                };
-                cx.notify();
-                cx.spawn(async move |this, cx| {
-                    let result = smol::unblock(move || updater::apply(*update)).await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.update_state = match result {
-                            Ok(ready) => State::Ready(ready),
-                            Err(error) => State::Failed(error.to_string()),
-                        };
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
+            State::Available(_) => self.download_update(cx),
             #[cfg(windows)]
             State::Ready(ready) => {
                 let path = ready.path.clone();
@@ -364,11 +388,87 @@ impl AppState {
             }
             #[cfg(unix)]
             State::Restarting => {}
-            State::Checking | State::Installing => {}
+            State::Checking | State::Updating(_) => {}
             State::Idle | State::Current | State::External(_) | State::Failed(_) => {
-                self.check_for_updates(cx);
+                self.check_for_updates(false, cx);
             }
         }
+    }
+
+    fn render_titlebar_update(
+        &self,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use updater::{State, Transfer};
+        let (label, icon, progress) = match &self.update_state {
+            State::Updating(Transfer::Downloading(progress)) => {
+                ("Downloading update…", "icons/download.svg", *progress)
+            }
+            State::Updating(Transfer::Preparing) => {
+                ("Preparing update…", "icons/clock.svg", None)
+            }
+            State::Ready(ready) => {
+                return Some(
+                    Button::new("titlebar-update-restart")
+                        .debug_selector(|| "titlebar-update-restart".into())
+                        .small()
+                        .outline()
+                        .rounded(px(6.0))
+                        .label("Restart to update")
+                        .icon(
+                            gpui_component::Icon::default()
+                                .path("icons/status-check.svg")
+                                .text_color(tokens.block_success),
+                        )
+                        .tooltip(format!(
+                            "Shob {} is ready. Restarting closes running terminals.",
+                            ready.version
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| this.activate_update(window, cx)))
+                        .into_any_element(),
+                );
+            }
+            #[cfg(unix)]
+            State::Restarting => ("Restarting Shob…", "icons/clock.svg", None),
+            _ => return None,
+        };
+        let mut chip = div()
+            .id("titlebar-update-progress")
+            .debug_selector(|| "titlebar-update-progress".into())
+            .relative()
+            .overflow_hidden()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(24.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .bg(tokens.ring.opacity(0.10))
+            .text_size(px(11.5))
+            .text_color(tokens.titlebar_fg)
+            .child(svg().path(icon).size(px(13.0)).text_color(tokens.ring))
+            .child(label);
+        if let Some(percent) = progress {
+            chip = chip
+                .role(gpui::Role::ProgressIndicator)
+                .aria_label("Downloading update")
+                .aria_numeric_value(f64::from(percent))
+                .aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(100.0)
+                .child(div().min_w(px(28.0)).text_right().child(format!("{percent}%")))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w(gpui::relative(f32::from(percent) / 100.0))
+                        .h(px(2.0))
+                        .bg(tokens.ring),
+                );
+        }
+        Some(chip.into_any_element())
     }
 
     fn render_updates(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -404,10 +504,20 @@ impl AppState {
                 tokens.ring,
                 Some("Install update"),
             ),
-            State::Installing => (
-                "Preparing update…",
-                "Shob is downloading and preparing the new version.".into(),
+            State::Updating(updater::Transfer::Downloading(progress)) => (
+                "Downloading update…",
+                progress.map_or_else(
+                    || "Shob is downloading the new version in the background.".into(),
+                    |percent| format!("{percent}% downloaded. You can keep working while Shob updates."),
+                ),
                 "icons/download.svg",
+                tokens.ring,
+                None,
+            ),
+            State::Updating(updater::Transfer::Preparing) => (
+                "Preparing update…",
+                "Download verified. Shob is getting the new version ready.".into(),
+                "icons/clock.svg",
                 tokens.ring,
                 None,
             ),

@@ -572,7 +572,7 @@ fn run_gui() -> Result<()> {
                                 });
                             }
                             if updater::enabled() {
-                                state.check_for_updates(cx);
+                                state.check_for_updates(true, cx);
                             }
                         });
                         startup_mark("restore applied");
