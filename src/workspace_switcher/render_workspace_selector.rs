@@ -52,21 +52,9 @@ impl AppState {
             gpui::point(bounds.left(), bounds.top())
         };
 
-        let menu_bg = if tokens.is_dark {
-            rgba(0x202020ff).into()
-        } else {
-            tokens.card_bg
-        };
-        let menu_border = if tokens.is_dark {
-            rgba(0x3d3d3dff).into()
-        } else {
-            tokens.card_border
-        };
-        let accent: Hsla = if tokens.is_dark {
-            rgba(0xf47b37ff).into()
-        } else {
-            rgba(0xc45113ff).into()
-        };
+        let menu_bg = tokens.card_bg;
+        let menu_border = tokens.card_border;
+        let accent = tokens.ring;
         let hover_bg = tokens.pane_header_btn_hover;
 
         let is_git_repo = snapshot.is_some_and(|s| s.is_git_repo)

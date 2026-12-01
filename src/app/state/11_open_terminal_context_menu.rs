@@ -357,21 +357,9 @@ impl AppState {
         let left = (menu.position.x - px(5.0)).max(px(10.0));
         let top = (menu.position.y - px(5.0)).max(px(35.0));
 
-        let modal_border: Hsla = if tokens.is_dark {
-            rgba(0x2d2e3dff).into()
-        } else {
-            tokens.card_border
-        };
-        let modal_bg: Hsla = if tokens.is_dark {
-            rgba(0x16171eff).into()
-        } else {
-            rgba(0xffffffff).into()
-        };
-        let sep_bg: Hsla = if tokens.is_dark {
-            rgba(0xffffff14).into()
-        } else {
-            rgba(0x00000014).into()
-        };
+        let modal_border = tokens.card_border;
+        let modal_bg = tokens.card_bg;
+        let sep_bg = tokens.border_subtle;
 
         deferred(
             div()
@@ -600,27 +588,10 @@ impl AppState {
         };
         let tokens = self.tokens(cx);
 
-        let panel_bg: Hsla = if tokens.is_dark {
-            rgba(0x16171eff).into()
-        } else {
-            rgba(0xffffffff).into()
-        };
-        let panel_border: Hsla = if tokens.is_dark {
-            rgba(0x2d2e3dff).into()
-        } else {
-            tokens.card_border
-        };
-
-        let row_selected_bg: Hsla = if tokens.is_dark {
-            rgba(0x262838ff).into()
-        } else {
-            rgba(0x0000000f).into()
-        };
-        let row_hover_bg: Hsla = if tokens.is_dark {
-            rgba(0x1f2130ff).into()
-        } else {
-            rgba(0x0000000a).into()
-        };
+        let panel_bg = tokens.card_bg;
+        let panel_border = tokens.card_border;
+        let row_selected_bg = tokens.sidebar_item_active;
+        let row_hover_bg = tokens.card_hover;
 
         let rows: Vec<gpui::AnyElement> = if search.matches.is_empty() {
             vec![
@@ -663,7 +634,7 @@ impl AppState {
                                         .w(px(16.0))
                                         .text_size(px(10.0))
                                         .text_color(if selected {
-                                            rgba(0x38bdf8ff).into()
+                                            tokens.ring
                                         } else {
                                             tokens.text_muted
                                         })

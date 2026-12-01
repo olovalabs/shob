@@ -275,13 +275,8 @@ fn parse_jsonc<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> 
 
 fn load_from(path: &Path) -> Option<AppSettings> {
     let text = fs::read_to_string(path).ok()?;
-    match parse_jsonc::<AppSettings>(&text) {
-        Ok(mut settings) => {
-            settings
-                .theme_colors
-                .remove_generated_picker_colors(settings.palette_scheme);
-            Some(settings)
-        }
+    match parse_settings(&text) {
+        Ok(settings) => Some(settings),
         Err(error) => {
             eprintln!("failed to parse {}: {error}", path.display());
             None
@@ -434,18 +429,26 @@ fn update_settings_in(
         return Ok(());
     }
     let disk = match fs::read_to_string(path) {
-        Ok(text) => Some(parse_jsonc(&text).map_err(io::Error::other)?),
+        Ok(text) => Some(parse_settings(&text).map_err(io::Error::other)?),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
     save_unlocked(path, &update(disk))
 }
 
+fn parse_settings(text: &str) -> Result<AppSettings, String> {
+    let mut settings: AppSettings = parse_jsonc(text)?;
+    settings
+        .theme_colors
+        .migrate_generated_colors(settings.palette_scheme);
+    Ok(settings)
+}
+
 /// Read the user's file without silently replacing invalid settings with defaults.
 pub fn reload() -> Result<AppSettings, String> {
     let path = paths::settings_path();
     let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-    parse_jsonc(&text)
+    parse_settings(&text)
 }
 
 /// Convert persisted geometry into `WindowBounds`, falling back to a centered
@@ -641,15 +644,24 @@ mod tests {
 
     #[test]
     fn jsonc_comments_are_accepted() {
-        let text = r#"{
+        let text = r##"{
             // appearance
             "theme": "dark",
-            "palette_scheme": "github",
+            "palette_scheme": "shob",
             "sidebar": { "visible": false, "width": 320.0 },
-        }"#;
-        let settings: AppSettings = parse_jsonc(text).unwrap();
+            "theme_colors": { "light": { "style": {
+                "primary.btn.fg": "#ffffffff", "pill.active.fg": "#123456",
+                "ring": "#00c2ffff", "model_picker.bg": "#ffffffff"
+            } } }
+        }"##;
+        let settings = parse_settings(text).unwrap();
         assert_eq!(settings.theme, ThemePreference::Dark);
-        assert_eq!(settings.palette_scheme, PaletteScheme::Github);
+        assert_eq!(settings.palette_scheme, PaletteScheme::Shob);
+        let style = &settings.theme_colors.light.style;
+        assert_eq!(style["primary.btn.fg"], "#111111ff");
+        assert_eq!(style["pill.active.fg"], "#123456");
+        assert_eq!(style["ring"], "#006e93ff");
+        assert!(!style.contains_key("model_picker.bg"));
         assert!(!settings.sidebar.visible);
         assert_eq!(settings.sidebar.width, 320.0);
     }

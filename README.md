@@ -116,9 +116,8 @@ In the **New thread** picker, choose **Create bot** below **No project**. The bo
 
 Customize Shob to match your workflow.
 
-- Desktop and terminal palettes in Settings → Themes, with light, dark, and system modes in Appearance
-- System appearance detection
-- Custom theme colors
+- Desktop and terminal palettes in Settings → Themes, with independent light, dark, and system modes in Appearance. The Gradient ASCII welcome artwork is shown in dark mode.
+- Custom light and dark colors in `settings.json`; use **Reload theme** in Settings → Themes to apply edits
 - Flexible terminal layouts
 
 ## Getting Started

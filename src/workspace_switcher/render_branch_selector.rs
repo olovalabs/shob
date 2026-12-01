@@ -24,26 +24,10 @@ impl AppState {
             gpui::point(bounds.left(), bounds.top())
         };
 
-        let menu_bg = if tokens.is_dark {
-            rgba(0x202020ff).into()
-        } else {
-            tokens.card_bg
-        };
-        let menu_border = if tokens.is_dark {
-            rgba(0x3d3d3dff).into()
-        } else {
-            tokens.card_border
-        };
-        let accent: Hsla = if tokens.is_dark {
-            rgba(0xf47b37ff).into()
-        } else {
-            rgba(0xc45113ff).into()
-        };
-        let git_icon_color: Hsla = if tokens.is_dark {
-            rgba(0xadc993ff).into()
-        } else {
-            rgba(0x2d7a2dff).into()
-        };
+        let menu_bg = tokens.card_bg;
+        let menu_border = tokens.card_border;
+        let accent = tokens.ring;
+        let git_icon_color = tokens.block_success;
         let hover_bg = tokens.pane_header_btn_hover;
 
         let picker_open = pane.branch_picker.is_some();

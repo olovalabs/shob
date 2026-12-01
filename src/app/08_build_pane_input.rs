@@ -326,15 +326,7 @@ fn run_gui() -> Result<()> {
             gpui_kit::component::theme::init(cx);
             gpui_kit::component::GlobalState::init(cx);
             init_shob_input_bindings(cx);
-            let initial_mode = app_settings.theme.resolve_mode(cx.window_appearance());
-            theme::apply_component_theme(initial_mode, None, cx);
             load_embedded_fonts(cx);
-            sync_component_fonts(cx);
-            theme::sync_imported_components(
-                app_settings.palette_scheme,
-                app_settings.theme_colors.tokens(initial_mode, app_settings.palette_scheme),
-                cx,
-            );
 
             std::thread::spawn(|| {
                 completion::prewarm();
@@ -342,7 +334,6 @@ fn run_gui() -> Result<()> {
             });
 
             startup_mark("components and fonts initialized");
-            let palette = app_settings.theme_colors.palette(app_settings.palette_scheme, initial_mode.is_dark());
             let persistence_path = Some(paths::workspace_path());
 
             let displays: Vec<Bounds<Pixels>> = cx
@@ -362,6 +353,11 @@ fn run_gui() -> Result<()> {
                 },
                 |window, cx| {
                     startup_mark("window created");
+                    let mode = app_settings.theme.resolve_mode(window.appearance());
+                    let tokens = app_settings.theme_colors.tokens(mode, app_settings.palette_scheme);
+                    theme::apply_component_theme(mode, tokens, Some(window), cx);
+                    sync_component_fonts(cx);
+                    let palette = app_settings.theme_colors.palette(app_settings.palette_scheme, mode.is_dark());
                     let app_state = cx.new(|cx| AppState {
                         projects: Vec::new(),
                         scratch_dir: paths::scratch_dir(),
@@ -380,7 +376,7 @@ fn run_gui() -> Result<()> {
                         git_requests: HashMap::new(),
                         git_request_serial: 0,
                         git_worktree_creating: HashSet::new(),
-                        palette: palette.clone(),
+                        palette,
                         focused_pane_id: None,
                         #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
                         visible_browser: None,

@@ -3,47 +3,75 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use terminal::ColorPalette;
 
-/// Apply one appearance to the app chrome and generated chat components.
+// Use the resolved tokens for paint; don't parse the settings maps during rendering.
+impl gpui::Global for ThemeTokens {}
+
 pub(crate) fn apply_component_theme(
     mode: gpui_component::ThemeMode,
+    tokens: ThemeTokens,
     window: Option<&mut Window>,
     cx: &mut App,
 ) {
-    gpui_component::Theme::change(mode, window, cx);
+    gpui_component::Theme::change(mode, None, cx);
     let kit_mode = if mode.is_dark() {
         gpui_kit::component::ThemeMode::Dark
     } else {
         gpui_kit::component::ThemeMode::Light
     };
     gpui_kit::component::Theme::change(kit_mode, None, cx);
-}
 
-pub(crate) fn sync_imported_components(scheme: PaletteScheme, tokens: ThemeTokens, cx: &mut App) {
-    if !scheme.is_imported() {
-        return;
+    // The two GPUI component versions have distinct ThemeColor types.
+    macro_rules! map_colors {
+        ($colors:expr) => {{
+            let colors = $colors;
+            colors.background = tokens.pane_bg;
+            colors.foreground = tokens.text_primary;
+            colors.muted = tokens.card_hover;
+            colors.muted_foreground = tokens.text_secondary;
+            colors.popover = tokens.card_bg;
+            colors.popover_foreground = tokens.text_primary;
+            colors.border = tokens.card_border;
+            colors.input = tokens.card_border;
+            colors.caret = tokens.ring;
+            colors.ring = tokens.ring;
+            colors.link = tokens.ring;
+            colors.link_hover = tokens.ring;
+            colors.link_active = tokens.ring;
+            colors.selection = tokens.ring.opacity(0.25);
+            colors.accent = tokens.sidebar_item_active;
+            colors.accent_foreground = tokens.sidebar_item_active_fg;
+            colors.list = tokens.card_bg;
+            colors.list_hover = tokens.card_hover;
+            colors.list_active = tokens.sidebar_item_active;
+            colors.list_active_border = tokens.ring;
+            colors.primary = tokens.primary_btn_bg;
+            colors.primary_foreground = tokens.primary_btn_fg;
+            colors.primary_hover = tokens.primary_btn_hover;
+            colors.primary_active = tokens.primary_btn_hover;
+            colors.secondary = tokens.secondary_btn_bg;
+            colors.secondary_foreground = tokens.secondary_btn_fg;
+            colors.secondary_hover = tokens.secondary_btn_hover;
+            colors.secondary_active = tokens.secondary_btn_hover;
+            colors.scrollbar_thumb = tokens.text_secondary.opacity(0.35);
+            colors.scrollbar_thumb_hover = tokens.text_secondary.opacity(0.65);
+            colors.title_bar = tokens.titlebar_bg;
+            colors.title_bar_border = tokens.titlebar_border;
+        }};
     }
-    let colors = &mut gpui_component::Theme::global_mut(cx).colors;
-    colors.background = tokens.pane_bg;
-    colors.foreground = tokens.text_primary;
-    colors.muted = tokens.card_hover;
-    colors.muted_foreground = tokens.text_secondary;
-    colors.popover = tokens.card_bg;
-    colors.popover_foreground = tokens.text_primary;
-    colors.border = tokens.card_border;
-    colors.input = tokens.card_border;
-    colors.caret = tokens.ring;
-    colors.ring = tokens.ring;
-    colors.link = tokens.ring;
-    colors.selection = tokens.ring.opacity(0.25);
-    colors.accent = tokens.sidebar_item_active;
-    colors.accent_foreground = tokens.text_primary;
-    colors.list_hover = tokens.card_hover;
-    colors.list_active = tokens.sidebar_item_active;
-    colors.primary = tokens.primary_btn_bg;
-    colors.primary_foreground = tokens.primary_btn_fg;
-    colors.primary_hover = tokens.primary_btn_hover;
-    colors.scrollbar_thumb = tokens.text_secondary.opacity(0.35);
-    colors.scrollbar_thumb_hover = tokens.text_secondary.opacity(0.65);
+    let component = gpui_component::Theme::global_mut(cx);
+    map_colors!(&mut component.colors);
+    let editor = &mut std::sync::Arc::make_mut(&mut component.highlight_theme).style;
+    editor.editor_background = Some(tokens.pane_bg);
+    editor.editor_foreground = Some(tokens.text_primary);
+    editor.editor_line_number = Some(tokens.text_muted);
+    editor.editor_active_line_number = Some(tokens.text_secondary);
+    editor.editor_active_line = Some(tokens.card_hover);
+
+    gpui_kit::component::Theme::update(cx, |theme| map_colors!(&mut theme.colors));
+    cx.set_global(tokens);
+    if let Some(window) = window {
+        window.refresh();
+    }
 }
 
 /// Built-in desktop chrome and terminal palettes.
@@ -99,6 +127,7 @@ impl PaletteScheme {
         }
     }
 
+    #[cfg(test)]
     pub fn is_imported(self) -> bool {
         !matches!(self, Self::Shob | Self::Github | Self::MidnightGarden)
     }
@@ -423,7 +452,23 @@ impl ThemeColors {
         }
     }
 
-    pub(crate) fn remove_generated_picker_colors(&mut self, scheme: PaletteScheme) {
+    pub(crate) fn migrate_generated_colors(&mut self, scheme: PaletteScheme) {
+        if scheme == PaletteScheme::Shob {
+            // Upgrade old generated light defaults without replacing other overrides.
+            for (key, old, new) in [
+                ("primary.btn.fg", "#ffffffff", "#111111ff"),
+                ("pill.active.fg", "#ffffffff", "#111111ff"),
+                ("ring", "#00c2ffff", "#006e93ff"),
+                ("block.success", "#10a778ff", "#157050ff"),
+            ] {
+                if let Some(value) = self.light.style.get_mut(key)
+                    && value == old
+                {
+                    *value = new.into();
+                }
+            }
+        }
+
         // Older settings files saved picker defaults as overrides, masking their theme colors.
         let dark_defaults = if scheme == PaletteScheme::MidnightGarden {
             [["#061b3cff", "#39a8f5ff"]; 2]
@@ -810,7 +855,7 @@ impl ThemeTokens {
 
             self.primary_btn_bg = accent.into();
             self.primary_btn_hover = rgba(0x00a8e0ff).into();
-            self.primary_btn_fg = rgba(0xffffffff).into();
+            self.primary_btn_fg = fg.into();
             self.secondary_btn_bg = surface_2.into();
             self.secondary_btn_hover = surface_3.into();
             self.secondary_btn_fg = fg.into();
@@ -819,16 +864,16 @@ impl ThemeTokens {
             self.card_border = outline.into();
             self.card_hover = surface_2.into();
             self.pill_active_bg = accent.into();
-            self.pill_active_fg = rgba(0xffffffff).into();
+            self.pill_active_fg = fg.into();
             self.pill_inactive_bg = surface_2.into();
             self.pill_inactive_fg = text_sub.into();
-            self.ring = accent.into();
+            self.ring = rgba(0x006e93ff).into();
 
             self.block_bg = rgba(0x00000000).into();
             self.block_bg_hover = rgba(0x11111108).into();
             self.block_border = outline.into();
             self.block_border_selected = accent.into();
-            self.block_success = rgba(0x10a778ff).into();
+            self.block_success = rgba(0x157050ff).into();
             self.block_failure = rgba(0xc30771ff).into();
             self.block_warning = rgba(0xa89c14ff).into();
             self.block_separator = outline.into();

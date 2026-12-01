@@ -204,11 +204,7 @@ impl AppState {
         }
 
         let pane_id = pane.id;
-        let border: Hsla = if tokens.is_dark {
-            rgba(0x34353cff).into()
-        } else {
-            rgba(0x0000001f).into()
-        };
+        let border = tokens.card_border;
         let hover_border: Hsla = tokens.ring;
 
         let thumbnails = pane
@@ -322,21 +318,9 @@ impl AppState {
             .map(|(width, height)| format!("{width} × {height}"))
             .unwrap_or_default();
 
-        let panel_bg: Hsla = if tokens.is_dark {
-            rgba(0x101114ff).into()
-        } else {
-            rgba(0xffffffff).into()
-        };
-        let panel_border: Hsla = if tokens.is_dark {
-            rgba(0x2d2e3dff).into()
-        } else {
-            tokens.card_border
-        };
-        let image_bg: Hsla = if tokens.is_dark {
-            rgba(0x00000066).into()
-        } else {
-            rgba(0x00000010).into()
-        };
+        let panel_bg = tokens.card_bg;
+        let panel_border = tokens.card_border;
+        let image_bg = tokens.pane_bg;
 
         deferred(
             div()

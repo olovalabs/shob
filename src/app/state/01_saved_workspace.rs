@@ -413,16 +413,6 @@ impl AppState {
 
         self.sidebar_visible = self.settings.sidebar.visible;
         self.sidebar_width = px(self.settings.sidebar.width).max(SIDEBAR_MIN_WIDTH);
-        self.theme_preference = self.settings.theme;
-        self.palette_scheme = self.settings.palette_scheme;
-        let mode = self.theme_preference.resolve_mode(cx.window_appearance());
-        self.palette = self
-            .settings
-            .theme_colors
-            .palette(self.palette_scheme, mode.is_dark());
-        theme::apply_component_theme(mode, None, cx);
-        sync_component_fonts(cx);
-        theme::sync_imported_components(self.palette_scheme, self.tokens(cx), cx);
 
         let RestoreData {
             workspace,
@@ -909,14 +899,7 @@ impl AppState {
     }
 
     pub fn tokens(&self, cx: &App) -> ThemeTokens {
-        let mode = gpui_component::Theme::global(cx).mode;
-        self.settings.theme_colors.tokens(mode, self.palette_scheme)
-    }
-
-    #[allow(dead_code)]
-    pub fn tokens_with_appearance(&self, appearance: gpui::WindowAppearance) -> ThemeTokens {
-        let mode = self.theme_preference.resolve_mode(appearance);
-        self.settings.theme_colors.tokens(mode, self.palette_scheme)
+        *cx.global::<ThemeTokens>()
     }
 
     /// Switch the desktop and terminal palette.
@@ -933,9 +916,6 @@ impl AppState {
             .theme_colors
             .change_scheme(self.palette_scheme, scheme);
         self.palette_scheme = scheme;
-        if scheme == PaletteScheme::MidnightGarden {
-            self.theme_preference = ThemePreference::Dark;
-        }
         if self.persistence_path.is_some()
             && let Err(error) = settings::save_atomic(&self.saved_settings())
         {
@@ -955,7 +935,9 @@ impl AppState {
             return;
         }
         self.theme_preference = preference;
-        if let Err(error) = settings::save_atomic(&self.saved_settings()) {
+        if self.persistence_path.is_some()
+            && let Err(error) = settings::save_atomic(&self.saved_settings())
+        {
             eprintln!("failed to save theme preference: {error}");
         }
         self.apply_theme_preference(window, cx);
@@ -977,14 +959,10 @@ impl AppState {
             .map(|w| w.appearance())
             .unwrap_or_else(|| cx.window_appearance());
         let mode = self.theme_preference.resolve_mode(appearance);
-        let is_dark = mode.is_dark();
-        self.palette = self
-            .settings
-            .theme_colors
-            .palette(self.palette_scheme, is_dark);
-        theme::apply_component_theme(mode, window, cx);
+        let colors = &self.settings.theme_colors;
+        self.palette = colors.palette(self.palette_scheme, mode.is_dark());
+        theme::apply_component_theme(mode, colors.tokens(mode, self.palette_scheme), window, cx);
         sync_component_fonts(cx);
-        theme::sync_imported_components(self.palette_scheme, self.tokens(cx), cx);
 
         for project in &mut self.projects {
             for session in &mut project.sessions {

@@ -555,22 +555,14 @@ impl AppState {
                                     div()
                                         .debug_selector(|| "agent-changes-added".into())
                                         .text_size(px(11.0))
-                                        .text_color(if tokens.is_dark {
-                                            rgba(0x3fb950ff)
-                                        } else {
-                                            rgba(0x1a7f37ff)
-                                        })
+                                        .text_color(tokens.block_success)
                                         .child(format!("+{}", summary.additions)),
                                 )
                                 .child(
                                     div()
                                         .debug_selector(|| "agent-changes-removed".into())
                                         .text_size(px(11.0))
-                                        .text_color(if tokens.is_dark {
-                                            rgba(0xf85149ff)
-                                        } else {
-                                            rgba(0xcf222eff)
-                                        })
+                                        .text_color(tokens.block_failure)
                                         .child(format!("-{}", summary.deletions)),
                                 )
                             })

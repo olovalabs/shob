@@ -814,7 +814,7 @@ fn agent_chat_appearance_capture() {
                 state.projects[0].sessions[0].kind = SessionKind::Agent;
                 state.sidebar_visible = false;
                 state.theme_preference = if dark { ThemePreference::Dark } else { ThemePreference::Light };
-                theme::apply_component_theme(if dark { gpui_component::ThemeMode::Dark } else { gpui_component::ThemeMode::Light }, Some(window), cx);
+                state.apply_theme_preference(Some(window), cx);
                 state.set_chat_mode(pane_id, true, window, cx);
                 let chat = &mut state.pane_mut(pane_id).unwrap().chat;
                 chat.messages = vec![

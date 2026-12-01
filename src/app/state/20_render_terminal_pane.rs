@@ -204,7 +204,7 @@ impl AppState {
                                                 .path("icons/pane-close.svg")
                                                 .size(px(13.0))
                                                 .text_color(tokens.pane_header_icon)
-                                                .hover(|s| s.text_color(rgba(0xf87171ff))),
+                                                .hover(|s| s.text_color(tokens.block_failure)),
                                         )
                                         .on_mouse_down(
                                             MouseButton::Left,

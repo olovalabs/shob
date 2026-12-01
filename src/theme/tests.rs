@@ -76,7 +76,7 @@ fn generated_defaults_match_built_in_and_keep_customizations_on_scheme_change() 
         .dark
         .style
         .insert("model_picker.accent".into(), "#456789".into());
-    colors.remove_generated_picker_colors(PaletteScheme::Shob);
+    colors.migrate_generated_colors(PaletteScheme::Shob);
     assert!(!colors.dark.style.contains_key("model_picker.bg"));
     colors.change_scheme(PaletteScheme::Shob, PaletteScheme::Nord);
     assert_eq!(colors.dark.style["window.bg"], "#123456");

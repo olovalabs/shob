@@ -24,13 +24,13 @@ impl SettingsSection {
                 "settings-nav-themes",
                 "Themes",
                 "Choose a palette for Shob and the terminal.",
-                "icons/sparkle.svg",
+                "icons/palette.svg",
             ),
             Self::Restore => (
                 "settings-nav-restore",
                 "Session Restore",
                 "Choose what Shob brings back when you reopen it.",
-                "icons/clock.svg",
+                "icons/history.svg",
             ),
             Self::Archive => (
                 "settings-nav-archive",
@@ -42,7 +42,7 @@ impl SettingsSection {
                 "settings-nav-storage",
                 "Storage",
                 "Manage local data, scrollback, and saved history.",
-                "icons/folder.svg",
+                "icons/database.svg",
             ),
             Self::Browser => (
                 "settings-nav-browser",
@@ -52,7 +52,7 @@ impl SettingsSection {
                 } else {
                     "Install optional browser support for @browser in Agent chat."
                 },
-                "icons/monitor.svg",
+                "icons/globe.svg",
             ),
             Self::Skills => (
                 "settings-nav-skills",
@@ -63,8 +63,8 @@ impl SettingsSection {
             Self::Updates => (
                 "settings-nav-updates",
                 "Updates",
-                "Check for a new version of Shob.",
-                "icons/arrow-down.svg",
+                "Check for new stable releases of Shob.",
+                "icons/download.svg",
             ),
         };
         SettingsPage {
@@ -126,22 +126,25 @@ impl AppState {
             .desktop_titlebar(cx)
             .h(px(42.0))
             .bg(tokens.titlebar_bg)
-            .border_color(tokens.card_border)
+            .border_color(tokens.titlebar_border)
             .child(
                 div()
                     .h_full()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .px(px(9.0))
                     .child(
                         div()
                             .id("settings-close-btn")
                             .debug_selector(|| "settings-close-btn".into())
+                            .role(gpui::Role::Button)
+                            .aria_label("Back to workspace")
                             .tab_index(0)
                             .occlude()
                             .h(px(30.0))
                             .px(px(8.0))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
                             .rounded(px(7.0))
                             .flex()
                             .items_center()
@@ -152,11 +155,11 @@ impl AppState {
                             .hover(move |button| {
                                 button.bg(tokens.card_hover).text_color(tokens.text_primary)
                             })
-                            .focus_visible(move |button| button.bg(tokens.sidebar_item_active))
+                            .focus_visible(move |button| button.border_color(tokens.ring))
                             .child(
                                 svg()
                                     .path("icons/arrow-left.svg")
-                                    .size(px(14.0))
+                                    .size(px(15.0))
                                     .text_color(tokens.text_secondary),
                             )
                             .child("Workspace")
@@ -217,7 +220,7 @@ impl AppState {
                                         .w_full()
                                         .max_w(px(800.0))
                                         .mx_auto()
-                                        .px(px(if compact { 16.0 } else { 36.0 }))
+                                        .px(px(if compact { 16.0 } else { 28.0 }))
                                         .py(px(if compact { 20.0 } else { 30.0 }))
                                         .flex()
                                         .flex_col()
@@ -332,16 +335,19 @@ impl AppState {
         let icon_color = if selected {
             tokens.ring
         } else {
-            tokens.text_secondary
+            tokens.sidebar_muted
         };
         div()
             .id(page.id)
             .debug_selector(move || page.id.into())
+            .role(gpui::Role::Button)
+            .aria_label(page.title)
             .tab_index(0)
-            .relative()
             .min_w_0()
             .h(px(if compact { 32.0 } else { 36.0 }))
-            .px(px(9.0))
+            .px(px(8.0))
+            .border_1()
+            .border_color(gpui::transparent_black())
             .rounded(px(7.0))
             .flex()
             .items_center()
@@ -355,7 +361,7 @@ impl AppState {
                     tokens.sidebar_item_hover
                 })
             })
-            .focus_visible(move |item| item.bg(tokens.card_hover))
+            .focus_visible(move |item| item.border_color(tokens.ring))
             .child(
                 svg()
                     .path(page.icon)
@@ -368,7 +374,11 @@ impl AppState {
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.0))
-                    .text_color(tokens.text_primary)
+                    .text_color(if selected {
+                        tokens.sidebar_item_active_fg
+                    } else {
+                        tokens.sidebar_fg
+                    })
                     .child(label),
             )
             .when(

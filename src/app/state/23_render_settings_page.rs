@@ -375,53 +375,155 @@ impl AppState {
         use gpui_component::button::ButtonVariants as _;
         use updater::State;
         let tokens = self.tokens(cx);
-        let (message, action) = match &self.update_state {
+        let (title, detail, icon, accent, action) = match &self.update_state {
             State::Idle => (
-                "Check GitHub for a new version.".into(),
+                "Check for a new version",
+                "Find the latest stable release on GitHub.".into(),
+                "icons/download.svg",
+                tokens.ring,
                 Some("Check for updates"),
             ),
-            State::Checking => ("Checking for updates…".into(), None),
-            State::Current => ("Shob is up to date.".into(), Some("Check for updates")),
-            State::Available(update) => (
-                format!("Shob {} is available.", update.version()),
-                Some("Update"),
+            State::Checking => (
+                "Checking for updates…",
+                "Looking for the latest stable release.".into(),
+                "icons/clock.svg",
+                tokens.ring,
+                None,
             ),
-            State::Installing => ("Downloading and preparing the update…".into(), None),
+            State::Current => (
+                "Shob is up to date",
+                "No newer stable release is available.".into(),
+                "icons/status-check.svg",
+                tokens.block_success,
+                Some("Check again"),
+            ),
+            State::Available(update) => (
+                "Update available",
+                format!("Shob {} is ready to download.", update.version()),
+                "icons/download.svg",
+                tokens.ring,
+                Some("Install update"),
+            ),
+            State::Installing => (
+                "Preparing update…",
+                "Shob is downloading and preparing the new version.".into(),
+                "icons/download.svg",
+                tokens.ring,
+                None,
+            ),
             State::Ready(ready) => (
+                "Restart to finish updating",
                 format!(
                     "Shob {} is ready. Restart when you can close your running terminals.",
                     ready.version
                 ),
+                "icons/status-check.svg",
+                tokens.block_success,
                 Some("Restart to update"),
             ),
             #[cfg(unix)]
-            State::Restarting => ("Restarting Shob…".into(), None),
-            State::External(message) => (message.clone(), Some("Check again")),
-            State::Failed(error) => (format!("Update failed. {error}"), Some("Try again")),
+            State::Restarting => (
+                "Restarting Shob…",
+                "Shob will reopen to finish the update.".into(),
+                "icons/clock.svg",
+                tokens.ring,
+                None,
+            ),
+            State::External(message) => (
+                "New version available",
+                message.clone(),
+                "icons/info.svg",
+                tokens.ring,
+                Some("Check again"),
+            ),
+            State::Failed(error) => (
+                "Could not update Shob",
+                error.clone(),
+                "icons/info.svg",
+                tokens.block_failure,
+                Some("Try again"),
+            ),
         };
-        div()
+        let status = div()
+            .min_w_0()
             .flex()
-            .flex_col()
-            .gap(px(12.0))
+            .items_center()
+            .gap(px(10.0))
             .child(
                 div()
-                    .text_size(px(13.0))
-                    .text_color(tokens.text_primary)
-                    .child(concat!("Installed version: ", env!("CARGO_PKG_VERSION"))),
+                    .size(px(32.0))
+                    .flex_shrink_0()
+                    .rounded(px(7.0))
+                    .bg(accent.opacity(0.12))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(svg().path(icon).size(px(17.0)).text_color(accent)),
             )
             .child(
                 div()
-                    .text_size(px(13.0))
-                    .text_color(tokens.text_secondary)
-                    .child(message),
+                    .text_size(px(15.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title),
+            );
+        let installed = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded_full()
+            .bg(tokens.card_hover)
+            .text_size(px(12.0))
+            .text_color(tokens.text_secondary)
+            .child("Installed")
+            .child(
+                div()
+                    .text_color(tokens.text_primary)
+                    .child(env!("CARGO_PKG_VERSION")),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(tokens.card_border)
+            .bg(tokens.card_bg)
+            .child(
+                div()
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(status)
+                            .child(installed),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(tokens.text_secondary)
+                            .child(detail),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.0))
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .border_t_1()
+                    .border_color(tokens.card_border)
                     .children(action.map(|label| {
                         Button::new("shob-update-action")
+                            .debug_selector(|| "shob-update-action".into())
                             .label(label)
                             .primary()
                             .on_click(
@@ -430,6 +532,7 @@ impl AppState {
                     }))
                     .child(
                         Button::new("shob-release-notes")
+                            .debug_selector(|| "shob-release-notes".into())
                             .label("View releases")
                             .on_click(|_, _, cx| cx.open_url(updater::RELEASES)),
                     ),

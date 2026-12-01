@@ -221,7 +221,9 @@ pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Ap
         gpui_kit::component::theme::init(cx);
         gpui_kit::component::GlobalState::init(cx);
         init_shob_input_bindings(cx);
-        theme::apply_component_theme(gpui_component::ThemeMode::Dark, None, cx);
+        let mode = gpui_component::ThemeMode::Dark;
+        let tokens = ThemeTokens::from_mode_with_scheme(mode, PaletteScheme::default());
+        theme::apply_component_theme(mode, tokens, None, cx);
         load_embedded_fonts(cx);
         sync_component_fonts(cx);
     });
@@ -360,35 +362,50 @@ fn gradient_ascii_colors_provider_and_model_dialog_inputs() {
 }
 
 #[test]
-fn gradient_ascii_colors_split_pane_input_for_terminal_and_agent() {
+fn theme_colors_reach_terminal_and_agent_input() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
-    cx.update_window_entity(&state, |s, window, cx| {
-        s.palette_scheme = PaletteScheme::MidnightGarden;
-        s.theme_preference = ThemePreference::Dark;
-        s.settings.theme_colors =
-            theme::ThemeColors::complete_defaults(PaletteScheme::MidnightGarden);
-        s.apply_theme_preference(Some(window), cx);
-        cx.notify();
-    });
-    for agent in [false, true] {
-        cx.update_window_entity(&state, |s, _, cx| {
-            s.projects[0].sessions[0].panes[0].chat.active = agent;
-            cx.notify();
+    for (scheme, preference, expected) in [
+        (PaletteScheme::MidnightGarden, ThemePreference::Dark, [0x06, 0x1b, 0x3c]),
+        (PaletteScheme::Shob, ThemePreference::Light, [0xef, 0xe5, 0xd8]),
+        (PaletteScheme::MidnightGarden, ThemePreference::Light, [0xef, 0xe5, 0xd8]),
+    ] {
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.theme_preference = preference;
+            s.settings.theme_colors.light.style.extend([
+                ("editor.bar.bg".into(), "#efe5d8".into()),
+                ("pane.bg".into(), "#f6f0e8".into()),
+                ("text.primary".into(), "#3f352c".into()),
+            ]);
+            // Selecting a palette must not replace the appearance preference.
+            s.set_palette_scheme(scheme, Some(window), cx);
+            assert_eq!(s.theme_preference, preference);
+            let tokens = s.tokens(cx);
+            assert_eq!(cx.theme().editor_background(), tokens.pane_bg);
+            assert_eq!(cx.theme().foreground, tokens.text_primary);
+            let kit = gpui_kit::component::Theme::global(cx);
+            assert_eq!(kit.colors.foreground, tokens.text_primary);
+            assert_eq!(kit.colors.title_bar, tokens.titlebar_bg);
         });
-        cx.draw_frame().unwrap();
-        let bar = cx.debug_bounds("shob-input-bar").expect("input bar");
-        let pixel = cx.update(|window, _| {
-            let image = window.render_to_image().unwrap();
-            let scale = window.scale_factor();
-            let x = (f32::from(bar.left() + px(4.0)) * scale) as u32;
-            let y = (f32::from(bar.bottom() - px(4.0)) * scale) as u32;
-            *image.get_pixel(x, y)
-        });
-        assert!(
-            pixel[2] > pixel[0] + 20 && pixel[2] > pixel[1],
-            "the {agent:?} input surface should use the blue theme: {pixel:?}"
-        );
+        for agent in [false, true] {
+            cx.update_window_entity(&state, |s, _, cx| {
+                s.projects[0].sessions[0].panes[0].chat.active = agent;
+                cx.notify();
+            });
+            cx.draw_frame().unwrap();
+            let bar = cx.debug_bounds("shob-input-bar").expect("input bar");
+            let pixel = cx.update(|window, _| {
+                let image = window.render_to_image().unwrap();
+                let scale = window.scale_factor();
+                let x = (f32::from(bar.left() + px(18.0)) * scale) as u32;
+                let y = (f32::from(bar.bottom() - px(4.0)) * scale) as u32;
+                *image.get_pixel(x, y)
+            });
+            assert!(
+                pixel.0[..3].iter().zip(expected).all(|(actual, expected)| actual.abs_diff(expected) <= 1),
+                "{scheme:?}, {preference:?}, agent={agent}: expected {expected:?}, got {pixel:?}"
+            );
+        }
     }
 }
 
@@ -396,6 +413,13 @@ fn gradient_ascii_colors_split_pane_input_for_terminal_and_agent() {
 fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
+    let screenshot_dir = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR").map(PathBuf::from);
+    let screenshot = |cx: &mut VisualTestContext, name: &str| {
+        if let Some(dir) = &screenshot_dir {
+            let path = dir.join(name);
+            cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+        }
+    };
     cx.draw_frame().unwrap();
     let settings = cx.debug_bounds("sidebar-settings-entry").unwrap();
     cx.simulate_click(settings.center(), Modifiers::default());
@@ -403,6 +427,47 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     assert!(cx.debug_bounds("sidebar").is_none());
     assert!(cx.debug_bounds("theme-option-system").is_some());
     assert!(cx.debug_bounds("Shob").is_none());
+    screenshot(&mut cx, "appearance.png");
+    if screenshot_dir.is_some() {
+        cx.simulate_resize(size(px(1920.0), px(780.0)));
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        });
+        cx.draw_frame().unwrap();
+        screenshot(&mut cx, "appearance-wide-dark.png");
+        cx.simulate_resize(size(px(1200.0), px(780.0)));
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.set_theme_preference(ThemePreference::System, Some(window), cx);
+        });
+        cx.draw_frame().unwrap();
+    }
+    let updates = cx.debug_bounds("settings-nav-updates").unwrap();
+    cx.simulate_click(updates.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("shob-update-action").is_some());
+    screenshot(&mut cx, "updates.png");
+    for (update, actionable) in [
+        (updater::State::Installing, false),
+        (
+            updater::State::Failed("Could not reach GitHub. Check your connection and retry.".into()),
+            true,
+        ),
+    ] {
+        cx.update_window_entity(&state, |s, _, cx| {
+            s.update_state = update;
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        assert_eq!(cx.debug_bounds("shob-update-action").is_some(), actionable);
+        assert!(cx.debug_bounds("shob-release-notes").is_some());
+    }
+    if screenshot_dir.is_some() {
+        cx.simulate_resize(size(px(400.0), px(640.0)));
+        cx.draw_frame().unwrap();
+        screenshot(&mut cx, "updates-compact.png");
+        cx.simulate_resize(size(px(1200.0), px(780.0)));
+        cx.draw_frame().unwrap();
+    }
 
     for (section, visible, hidden) in [
         ("settings-nav-restore", "restore-sessions", "archived-threads"),

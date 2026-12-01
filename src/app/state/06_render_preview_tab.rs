@@ -161,16 +161,8 @@ impl AppState {
         let theme = cx.theme().highlight_theme.clone();
         let foreground = theme.style.editor_foreground.unwrap_or(tokens.text_primary);
         let editor_bg = cx.theme().editor_background();
-        let added = if tokens.is_dark {
-            rgba(0x4caf792e)
-        } else {
-            rgba(0x248c5630)
-        };
-        let removed = if tokens.is_dark {
-            rgba(0xe06c7633)
-        } else {
-            rgba(0xc94a5730)
-        };
+        let added = tokens.block_success.opacity(0.18);
+        let removed = tokens.block_failure.opacity(0.18);
         let key = format!(
             "inline-patch-{pane_id}-{}-{:p}-{:p}",
             file.path,
@@ -301,16 +293,8 @@ impl AppState {
             .gap(px(8.0));
         let mut summary = "Loading project changes…".to_string();
         let mut totals = None;
-        let added_color = if tokens.is_dark {
-            rgba(0x3fb950ff)
-        } else {
-            rgba(0x1a7f37ff)
-        };
-        let removed_color = if tokens.is_dark {
-            rgba(0xf85149ff)
-        } else {
-            rgba(0xcf222eff)
-        };
+        let added_color = tokens.block_success;
+        let removed_color = tokens.block_failure;
         match &view.result {
             Some(Err(error)) => {
                 summary = "Could not load changes".to_owned();

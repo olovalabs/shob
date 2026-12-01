@@ -631,8 +631,8 @@ enum ReadOnlyFileState {
 
 fn diff_counts(
     counts: (Option<usize>, Option<usize>),
-    added: gpui::Rgba,
-    removed: gpui::Rgba,
+    added: Hsla,
+    removed: Hsla,
     muted: Hsla,
 ) -> Div {
     let row = div()

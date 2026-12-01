@@ -50,65 +50,9 @@ impl AppState {
             })
         });
 
-        let themed_chrome = self.palette_scheme.is_imported()
-            || self.palette_scheme == PaletteScheme::MidnightGarden && tokens.is_dark;
-        let bar_border: Hsla = if themed_chrome {
-            tokens.editor_bar_border
-        } else if tokens.is_dark {
-            rgba(0x1d1d1dff).into()
-        } else {
-            tokens.pane_border
-        };
-        let bar_bg: Hsla = if themed_chrome {
-            tokens.editor_bar_bg
-        } else if tokens.is_dark {
-            rgba(0x050505ff).into()
-        } else {
-            tokens.pane_header_bg
-        };
         let focused_bar_bg = tokens.chat().composer;
-        let badge_border: Hsla = if themed_chrome {
-            tokens.card_border
-        } else if tokens.is_dark {
-            rgba(0x282828ff).into()
-        } else {
-            rgba(0x00000018).into()
-        };
-        let badge_bg: Hsla = if themed_chrome {
-            tokens.card_hover
-        } else if tokens.is_dark {
-            rgba(0x111111ff).into()
-        } else {
-            rgba(0x0000000a).into()
-        };
-        let dir_icon_color: Hsla = if themed_chrome {
-            tokens.text_secondary
-        } else if tokens.is_dark {
-            rgba(0xb2b2c3ff).into()
-        } else {
-            tokens.text_secondary
-        };
-        let dir_text_color: Hsla = if themed_chrome {
-            tokens.text_primary
-        } else if tokens.is_dark {
-            rgba(0xe5e6fcff).into()
-        } else {
-            tokens.text_primary
-        };
-        let git_icon_color: Hsla = if self.palette_scheme.is_imported() {
-            tokens.block_success
-        } else if tokens.is_dark {
-            rgba(0xadc993ff).into()
-        } else {
-            rgba(0x2d7a2dff).into()
-        };
-        let git_text_color: Hsla = if self.palette_scheme.is_imported() {
-            tokens.block_success
-        } else if tokens.is_dark {
-            rgba(0xd9fcb8ff).into()
-        } else {
-            rgba(0x236823ff).into()
-        };
+        let badge_border = tokens.card_border;
+        let badge_bg = tokens.card_hover;
         let input_element = if let Some(input_state) = &pane.input_state {
             let browser_mentioned = pane.chat.active && pane.input_browser_mentioned;
             let skill_mentioned = pane.chat.active && pane.input_skill_mentioned;
@@ -221,13 +165,7 @@ impl AppState {
                     .rounded(px(8.0))
                     .border_1()
                     .border_color(tokens.card_border)
-                    .bg(if pane.chat.active || themed_chrome {
-                        tokens.card_bg
-                    } else if tokens.is_dark {
-                        rgba(0x1e1f22ff).into()
-                    } else {
-                        rgba(0xffffffff).into()
-                    })
+                    .bg(tokens.card_bg)
                     .shadow_lg()
                     .flex()
                     .flex_col()
@@ -351,14 +289,7 @@ impl AppState {
             (model_selector, None)
         };
         let attachment_strip = self.render_attachment_strip(pane, &tokens, cx);
-        let drop_hover_border: Hsla = tokens.ring;
-        let drop_hover_bg: Hsla = if pane.chat.active {
-            tokens.ring.opacity(0.08)
-        } else if tokens.is_dark {
-            rgba(0x11251cff).into()
-        } else {
-            rgba(0x2d7a2d12).into()
-        };
+        let drop_hover_bg = focused_bar_bg.blend(tokens.ring.opacity(0.08));
         div()
             .id(("shob-composer-stack", pane_id))
             .w_full()
@@ -387,9 +318,11 @@ impl AppState {
             .pt(px(11.0))
             .pb(px(10.0))
             .when(pane.chat.active, |bar| {
-                bar.rounded(px(20.0)).border_1().border_color(tokens.editor_bar_border).bg(focused_bar_bg)
+                bar.rounded(px(20.0)).border_1()
             })
-            .when(!pane.chat.active, |bar| bar.border_t_1().border_color(bar_border).bg(bar_bg))
+            .when(!pane.chat.active, |bar| bar.border_t_1())
+            .border_color(tokens.editor_bar_border)
+            .bg(focused_bar_bg)
             .can_drop(|value, _, _| {
                 value.downcast_ref::<ExternalPaths>().is_some_and(|paths| {
                     paths
@@ -404,7 +337,7 @@ impl AppState {
                 },
             ))
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                style.bg(drop_hover_bg).border_color(drop_hover_border)
+                style.bg(drop_hover_bg).border_color(tokens.ring)
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -542,13 +475,13 @@ impl AppState {
                                 svg()
                                     .path("icons/folder.svg")
                                     .size(px(12.0))
-                                    .text_color(dir_icon_color),
+                                    .text_color(tokens.text_secondary),
                             )
                             .child(
                                 div()
                                     .font_family(MONO_FONT)
                                     .text_size(px(12.0))
-                                    .text_color(dir_text_color)
+                                    .text_color(tokens.text_primary)
                                     .child(cwd_display),
                             ),
                     ))
@@ -570,13 +503,13 @@ impl AppState {
                                     svg()
                                         .path("icons/git-branch.svg")
                                         .size(px(12.0))
-                                        .text_color(git_icon_color),
+                                        .text_color(tokens.block_success),
                                 )
                                 .child(
                                     div()
                                         .font_family(MONO_FONT)
                                         .text_size(px(12.0))
-                                        .text_color(git_text_color)
+                                        .text_color(tokens.block_success)
                                         .child(branch),
                                 ),
                         )
@@ -626,35 +559,10 @@ impl AppState {
             return None;
         }
 
-        let themed_chrome = pane.chat.active || self.palette_scheme.is_imported();
-        let bg: Hsla = if themed_chrome {
-            tokens.card_bg
-        } else if tokens.is_dark {
-            rgba(0x16171eff).into()
-        } else {
-            rgba(0xffffffff).into()
-        };
-        let border: Hsla = if themed_chrome {
-            tokens.card_border
-        } else if tokens.is_dark {
-            rgba(0x2d2e3dff).into()
-        } else {
-            tokens.card_border
-        };
-        let row_selected_bg: Hsla = if themed_chrome {
-            tokens.sidebar_item_active
-        } else if tokens.is_dark {
-            rgba(0x262838ff).into()
-        } else {
-            rgba(0x0000000f).into()
-        };
-        let row_hover_bg: Hsla = if themed_chrome {
-            tokens.sidebar_item_hover
-        } else if tokens.is_dark {
-            rgba(0x1f2130ff).into()
-        } else {
-            rgba(0x0000000a).into()
-        };
+        let bg = tokens.card_bg;
+        let border = tokens.card_border;
+        let row_selected_bg = tokens.sidebar_item_active;
+        let row_hover_bg = tokens.card_hover;
 
         const VISIBLE_ROWS: usize = 9;
         let first = menu.selected.saturating_sub(VISIBLE_ROWS - 1);
@@ -667,12 +575,9 @@ impl AppState {
             .map(|(index, item)| {
                 let selected = index == menu.selected;
                 let kind_color: Hsla = match item.kind {
-                    completion::CompletionKind::Directory => rgba(0x54aeffff).into(),
-                    completion::CompletionKind::File => tokens.text_secondary,
-                    completion::CompletionKind::Branch => rgba(0x9ecb7bff).into(),
-                    completion::CompletionKind::History => rgba(0xd7ba7dff).into(),
-                    completion::CompletionKind::Command => rgba(0xc5a3ffff).into(),
-                    completion::CompletionKind::Skill => tokens.ring,
+                    completion::CompletionKind::Directory | completion::CompletionKind::Skill => tokens.ring,
+                    completion::CompletionKind::Branch => tokens.block_success,
+                    _ => tokens.text_secondary,
                 };
                 div()
                     .id(("completion-item", pane_id * 1000 + index))
