@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent::types::{AgentToolResult, TextContentOrImage, ToolExecutionMode, ToolResultPartial};
 use agent::{AgentEmitter, AgentError, AgentEvent, AgentTool};
@@ -29,9 +29,18 @@ use crate::extensions_actions::assistant_text;
 
 pub const NAME: &str = "subagent";
 
-const DEFAULT_MAX_TURNS: u32 = 12;
+const DEFAULT_MAX_TURNS: u32 = 24;
 const MAX_TURNS: u32 = 32;
-const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
+// A child is stopped when it emits no event for the idle window, or when the
+// absolute run ceiling is reached; both env-overridable for long-running tasks.
+const DEFAULT_IDLE_TIMEOUT_SECONDS: u64 = 180;
+const DEFAULT_MAX_RUN_SECONDS: u64 = 1800;
+// One tool-free wrap-up turn, bounded, so a cut-short child can still deliver findings.
+const WRAP_UP_TIMEOUT: Duration = Duration::from_secs(60);
+const WRAP_UP_PROMPT: &str = "MAXIMUM TURNS REACHED. Tools are disabled. Respond with text only: summarize the findings so far, list the work that remains, and state what you would do next. Do not make tool calls.";
+// `snapshot_config` expands an empty active-tool list back to every tool, so
+// disabling tools needs a name that is filtered out by `active_tools`.
+const WRAP_UP_TOOL_SENTINEL: &str = "__shob_wrap_up_no_tools__";
 const MAX_ACTIVE_SUBAGENTS: usize = 16;
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REPORT_BYTES: usize = 64 * 1024;
@@ -46,6 +55,8 @@ pub(crate) fn prompt_metadata() -> extensions::ToolPromptMetadata {
         ),
         prompt_guidelines: vec![
             "Handle simple lookups directly. Delegate a substantial independent task when it needs isolated context. Give each worker a bounded deliverable; issue independent delegations in one response so they run concurrently."
+                .into(),
+            "If a worker hits its turn limit, its tools are removed for one wrap-up turn and its partial findings are returned with a cut-short notice — the worker's partial report is preserved, not lost."
                 .into(),
         ],
     }
@@ -101,7 +112,7 @@ impl SubagentTool {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": MAX_TURNS,
-                            "description": "Maximum turns for the subagent (1-32, default 12)."
+                            "description": "Maximum turns for the subagent (1-32, default 24)."
                         }
                     },
                     "required": ["task"],
@@ -382,7 +393,7 @@ impl AgentTool for SubagentTool {
         });
 
         let prompt = format!(
-            "You are a delegated {role} subagent. You have at most {max_turns} model responses, including your final report. Reserve the last response for findings and any unresolved questions, without tool calls. Do not delegate. Work only in the current project.\n\nTask:\n{task}"
+            "You are a delegated {role} subagent. You have at most {max_turns} model responses, including your final report. Reserve the last response for findings and any unresolved questions, without tool calls. If you hit the limit mid-task, you will get one final wrap-up turn with tools disabled — summarize rather than rushing. Do not delegate. Work only in the current project.\n\nTask:\n{task}"
         );
 
         let execution_scope = Arc::clone(&child.execution_scope);
@@ -432,6 +443,12 @@ async fn run_child(
     let lane = child.harness.lane("main");
     let run = lane.prompt_text(&prompt, Vec::new());
     tokio::pin!(run);
+    let idle_timeout = Duration::from_secs(env_seconds(
+        "SHOB_SUBAGENT_IDLE_TIMEOUT_SECS",
+        DEFAULT_IDLE_TIMEOUT_SECONDS,
+    ));
+    let max_run_seconds = env_seconds("SHOB_SUBAGENT_MAX_RUN_SECONDS", DEFAULT_MAX_RUN_SECONDS);
+    let max_run = Duration::from_secs(max_run_seconds);
 
     let parent_abort = async {
         match &child.parent_signal {
@@ -450,6 +467,7 @@ async fn run_child(
         Finished(Result<RunResult, HarnessError>),
         Cancelled(&'static str),
         TimedOut,
+        IdleTimeout,
         OutputLimit,
     }
 
@@ -460,29 +478,47 @@ async fn run_child(
         _ = invocation_abort => StopReasonKind::Cancelled("parent tool invocation cancelled"),
         _ = child.scope.cancelled() => StopReasonKind::Cancelled("parent run ended"),
         _ = parent_abort => StopReasonKind::Cancelled("parent run cancelled"),
-        _ = tokio::time::sleep(Duration::from_secs(DEFAULT_TIMEOUT_SECONDS)) => StopReasonKind::TimedOut,
+        _ = observer.idle_expiry(idle_timeout) => StopReasonKind::IdleTimeout,
+        _ = tokio::time::sleep(max_run) => StopReasonKind::TimedOut,
         _ = observer.publish_updates() => unreachable!(),
         result = &mut run => StopReasonKind::Finished(result),
     };
 
     let (status, notice, text) = match stop {
         StopReasonKind::Finished(Ok(result)) => {
-            let _ = child.harness.drain_session().await;
-            let _ = child.harness.close().await;
-            match result.outcome {
+            // The wrap-up turn prompts the child again, so the harness is
+            // closed only after the outcome has been fully mapped.
+            let mapped = match result.outcome {
                 HarnessRunOutcome::Completed { final_message, .. } => {
                     let text = assistant_text(&final_message);
                     match final_message.stop_reason {
-                        StopReason::ToolUse => (
-                            "failed",
-                            Some("Subagent stopped after using tools without a final report. It may have reached its turn limit.".into()),
-                            text,
-                        ),
                         StopReason::Length => (
                             "failed",
                             Some("Subagent reached the model's output limit; the report is incomplete.".into()),
                             text,
                         ),
+                        // A run that ended while the model was still asking for tools gets one
+                        // tool-free wrap-up turn (tools are removed from the child binding, so the
+                        // only exit is a text report). The status stays "failed" — a truncated run
+                        // must never read as finished — but its findings are salvaged. This arm
+                        // must precede the empty-text fallback: a tool-call-only message has
+                        // empty text.
+                        StopReason::ToolUse => {
+                            let report = wrap_up(&child, &observer).await;
+                            if report.trim().is_empty() {
+                                (
+                                    "failed",
+                                    Some("Subagent stopped after using tools without a final report. It may have reached its turn limit.".into()),
+                                    text,
+                                )
+                            } else {
+                                (
+                                    "failed",
+                                    Some("Subagent ran out of turns while working; wrapped up with tools disabled.".into()),
+                                    report,
+                                )
+                            }
+                        }
                         _ if text.trim().is_empty() => (
                             "failed",
                             Some("Subagent ended without a final text report.".into()),
@@ -512,7 +548,10 @@ async fn run_child(
                     Some("Subagent suspended unexpectedly.".into()),
                     String::new(),
                 ),
-            }
+            };
+            let _ = child.harness.drain_session().await;
+            let _ = child.harness.close().await;
+            mapped
         }
         StopReasonKind::Finished(Err(error)) => {
             let _ = child.harness.drain_session().await;
@@ -531,7 +570,14 @@ async fn run_child(
                 StopReasonKind::Cancelled(reason) => ("cancelled", reason.to_owned()),
                 StopReasonKind::TimedOut => (
                     "failed",
-                    format!("Subagent timed out after {DEFAULT_TIMEOUT_SECONDS} seconds."),
+                    format!("Subagent timed out after {max_run_seconds} seconds."),
+                ),
+                StopReasonKind::IdleTimeout => (
+                    "failed",
+                    format!(
+                        "Subagent idle for {idle_timeout_secs} seconds; run stopped.",
+                        idle_timeout_secs = idle_timeout.as_secs()
+                    ),
                 ),
                 StopReasonKind::OutputLimit => ("failed", "Subagent output limit exceeded.".into()),
                 StopReasonKind::Finished(_) => unreachable!(),
@@ -553,6 +599,56 @@ async fn run_child(
         report.push_str(&text);
     }
     finish_result(child_id, role, status, transcript_path, report)
+}
+
+/// Run one tool-free turn on the child so a cut-short run can still report.
+/// The child's active tools are replaced with a name that matches nothing, so
+/// the only possible exit is a text report.
+async fn wrap_up(
+    child: &harness::agent_harness::ChildHarness,
+    observer: &Arc<ChildObserver>,
+) -> String {
+    let lane = child.harness.lane("main");
+    let _ = lane
+        .set_active_tools(vec![WRAP_UP_TOOL_SENTINEL.to_owned()])
+        .await;
+    let run = lane.prompt_text(WRAP_UP_PROMPT, Vec::new());
+    tokio::pin!(run);
+    let outcome = tokio::select! {
+        biased;
+        _ = tokio::time::sleep(WRAP_UP_TIMEOUT) => None,
+        result = &mut run => Some(result),
+    };
+    let report = match outcome {
+        Some(Ok(result)) => match result.outcome {
+            HarnessRunOutcome::Completed { final_message, .. } => {
+                let mut text = assistant_text(&final_message);
+                if text.len() > MAX_REPORT_BYTES {
+                    text.truncate(prefix_end(&text, MAX_REPORT_BYTES));
+                    text.push_str("\n\n[Partial output truncated.]");
+                }
+                text
+            }
+            HarnessRunOutcome::Failed { final_message, .. } => final_message
+                .map(|m| assistant_text(&m))
+                .unwrap_or_default(),
+            HarnessRunOutcome::Aborted { final_message, .. } => assistant_text(&final_message),
+            HarnessRunOutcome::Suspended { .. } => String::new(),
+        },
+        _ => String::new(),
+    };
+    if report.trim().is_empty() {
+        return observer.partial_text();
+    }
+    report
+}
+
+fn env_seconds(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
 }
 
 fn finish_result(
@@ -601,6 +697,8 @@ struct ObserverState {
     activity: Option<String>,
     preview: String,
     last_report: String,
+    last_event: Option<Instant>,
+    running_tools: usize,
 }
 
 impl ChildObserver {
@@ -617,12 +715,17 @@ impl ChildObserver {
             on_update,
             limit_exceeded: CancellationToken::new(),
             changed: tokio::sync::Notify::new(),
-            state: Mutex::new(ObserverState::default()),
+            state: Mutex::new(ObserverState {
+                // A child that never emits (hung spawn) still expires.
+                last_event: Some(Instant::now()),
+                ..ObserverState::default()
+            }),
         }
     }
 
     fn observe(&self, event: AgentEvent) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.last_event = Some(Instant::now());
         match event {
             AgentEvent::TurnStart => {
                 state.turns += 1;
@@ -649,6 +752,10 @@ impl ChildObserver {
             }
             AgentEvent::ToolExecutionStart { tool_name, .. } => {
                 state.activity = Some(format!("Running {tool_name}"));
+                state.running_tools = state.running_tools.saturating_add(1);
+            }
+            AgentEvent::ToolExecutionEnd { .. } => {
+                state.running_tools = state.running_tools.saturating_sub(1);
             }
             AgentEvent::MessageUpdate {
                 assistant_message_event: AssistantMessageEvent::TextDelta { delta, .. },
@@ -676,6 +783,35 @@ impl ChildObserver {
             state.last_report.clone()
         } else {
             tail(&state.preview, MAX_PREVIEW_BYTES).to_owned()
+        }
+    }
+
+    /// Seconds of silence left before the idle window closes, given `elapsed`
+    /// since the last event. `None` while an in-flight tool suspends the clock
+    /// (a long build or search is progress, not a hang) and when the window
+    /// has already closed.
+    fn idle_remaining(&self, idle: Duration, now: Instant) -> Option<Duration> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.running_tools > 0 {
+            return Some(idle);
+        }
+        let elapsed = now.duration_since(state.last_event.unwrap_or(now));
+        if elapsed >= idle {
+            None
+        } else {
+            Some(idle - elapsed)
+        }
+    }
+
+    /// Completes when the child has emitted nothing for `idle` duration.
+    /// The deadline resets on every observed event, so a productive child is
+    /// never stopped mid-flight.
+    async fn idle_expiry(&self, idle: Duration) {
+        loop {
+            match self.idle_remaining(idle, Instant::now()) {
+                None => return,
+                Some(remaining) => tokio::time::sleep(remaining).await,
+            }
         }
     }
 
@@ -984,20 +1120,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn incomplete_worker_reports_reach_the_parent_as_errors() {
-        for (step, max_turns, notice) in [
-            (FauxStep::text(" "), 3, "without a final text report"),
-            (
-                FauxStep::tool_call("read", json!({"path":"two.txt"})),
-                2,
-                "stopped after using tools without a final report",
-            ),
-        ] {
+        // A child that ends without a text report (stop reason `Stop`, empty
+        // text) still fails — no wrap-up runs for a natural stop.
+        {
             let script = FauxScript::new();
             script.set_responses(vec![
-                FauxStep::tool_call(
-                    NAME,
-                    json!({"task":"Check the files", "maxTurns":max_turns}),
-                ),
+                FauxStep::tool_call(NAME, json!({"task":"Check the files", "maxTurns":3})),
                 FauxStep::message(faux_assistant_message(
                     vec![
                         FauxBlock::text("Useful lead from an earlier turn."),
@@ -1005,8 +1133,8 @@ mod tests {
                     ],
                     StopReason::ToolUse,
                 )),
-                step,
-                FauxStep::factory(move |ctx| {
+                FauxStep::text(" "),
+                FauxStep::factory(|ctx| {
                     let Some(Message::ToolResult(result)) = ctx.messages.last() else {
                         panic!("parent did not receive the worker tool result");
                     };
@@ -1014,7 +1142,11 @@ mod tests {
                     let [Content::Text(result)] = result.content.as_slice() else {
                         panic!("expected a text report");
                     };
-                    assert!(result.text.contains(notice), "{}", result.text);
+                    assert!(
+                        result.text.contains("without a final text report"),
+                        "{}",
+                        result.text
+                    );
                     assert!(result.text.contains("Useful lead from an earlier turn."));
                     faux_assistant_message("Parent understood.", StopReason::Stop)
                 }),
@@ -1029,6 +1161,152 @@ mod tests {
                 if assistant_text(&final_message) == "Parent understood.")
             );
         }
+
+        // A child cut off mid-tool-use gets one tool-free wrap-up turn; its
+        // salvaged report reaches the parent as an error result (a truncated
+        // run must never read as finished).
+        {
+            let script = FauxScript::new();
+            script.set_responses(vec![
+                FauxStep::tool_call(NAME, json!({"task":"Check the files", "maxTurns":2})),
+                FauxStep::message(faux_assistant_message(
+                    vec![
+                        FauxBlock::text("Useful lead from an earlier turn."),
+                        FauxBlock::tool_call("read", json!({"path":"one.txt"})),
+                    ],
+                    StopReason::ToolUse,
+                )),
+                FauxStep::tool_call("read", json!({"path":"two.txt"})),
+                FauxStep::text("Wrap-up report: one.txt read; two.txt still unread."),
+                FauxStep::factory(|ctx| {
+                    let Some(Message::ToolResult(result)) = ctx.messages.last() else {
+                        panic!("parent did not receive the worker tool result");
+                    };
+                    assert!(result.is_error);
+                    let [Content::Text(result)] = result.content.as_slice() else {
+                        panic!("expected a text report");
+                    };
+                    assert!(
+                        result.text.contains("wrapped up with tools disabled"),
+                        "{}",
+                        result.text
+                    );
+                    assert!(result
+                        .text
+                        .contains("Wrap-up report: one.txt read; two.txt still unread."));
+                    faux_assistant_message("Parent understood.", StopReason::Stop)
+                }),
+            ]);
+            let (parent, _, _, _) = test_parent(script, None).await;
+            let result = parent
+                .prompt_text("Delegate file check", vec![])
+                .await
+                .unwrap();
+            assert!(
+                matches!(result.outcome, HarnessRunOutcome::Completed { final_message, .. }
+                if assistant_text(&final_message) == "Parent understood.")
+            );
+        }
+
+        // When the child produced no text at all (tool-call-only messages) and
+        // the wrap-up turn yields nothing, the old honest failure remains.
+        {
+            let script = FauxScript::new();
+            script.set_responses(vec![
+                FauxStep::tool_call(NAME, json!({"task":"Check the files", "maxTurns":2})),
+                FauxStep::message(faux_assistant_message(
+                    vec![FauxBlock::tool_call("read", json!({"path":"one.txt"}))],
+                    StopReason::ToolUse,
+                )),
+                FauxStep::tool_call("read", json!({"path":"two.txt"})),
+                // Wrap-up turn yields nothing usable and nothing was captured.
+                FauxStep::text(""),
+                FauxStep::factory(|ctx| {
+                    let Some(Message::ToolResult(result)) = ctx.messages.last() else {
+                        panic!("parent did not receive the worker tool result");
+                    };
+                    assert!(result.is_error);
+                    let [Content::Text(result)] = result.content.as_slice() else {
+                        panic!("expected a text report");
+                    };
+                    assert!(
+                        result
+                            .text
+                            .contains("stopped after using tools without a final report"),
+                        "{}",
+                        result.text
+                    );
+                    faux_assistant_message("Parent understood.", StopReason::Stop)
+                }),
+            ]);
+            let (parent, _, _, _) = test_parent(script, None).await;
+            let result = parent
+                .prompt_text("Delegate file check", vec![])
+                .await
+                .unwrap();
+            assert!(
+                matches!(result.outcome, HarnessRunOutcome::Completed { final_message, .. }
+                if assistant_text(&final_message) == "Parent understood.")
+            );
+        }
+    }
+
+    #[test]
+    fn idle_window_closes_only_after_real_silence() {
+        let observer =
+            ChildObserver::new("worker".into(), "Explorer".into(), None, Arc::new(|_| {}));
+        let idle = Duration::from_secs(100);
+        let now = Instant::now();
+
+        // Creation starts the clock; a fresh observer has its full window left.
+        let remaining = observer
+            .idle_remaining(idle, now)
+            .expect("fresh observer is not idle");
+        assert!(remaining <= idle);
+
+        // An event at `now` resets the deadline to the full window.
+        observer.observe(AgentEvent::TurnStart);
+        let remaining = observer
+            .idle_remaining(idle, now)
+            .expect("event must defer expiry");
+        assert!(remaining <= idle);
+
+        // Silence past the window closes it.
+        assert_eq!(
+            observer.idle_remaining(idle, now + idle + Duration::from_secs(1)),
+            None
+        );
+    }
+
+    #[test]
+    fn in_flight_tool_suspends_the_idle_clock() {
+        let observer =
+            ChildObserver::new("worker".into(), "Explorer".into(), None, Arc::new(|_| {}));
+        let idle = Duration::from_secs(1);
+        let now = Instant::now();
+        observer.observe(AgentEvent::ToolExecutionStart {
+            tool_call_id: "t1".into(),
+            tool_name: "bash".into(),
+            args: serde_json::Value::Null,
+        });
+        // Far past the idle window, but the tool is still running.
+        assert_eq!(
+            observer.idle_remaining(idle, now + Duration::from_secs(3600)),
+            Some(idle)
+        );
+
+        // The tool ending is itself an event; the clock restarts from it.
+        observer.observe(AgentEvent::ToolExecutionEnd {
+            tool_call_id: "t1".into(),
+            tool_name: "bash".into(),
+            result: agent::AgentToolResult::default(),
+            is_error: false,
+        });
+        assert!(observer.idle_remaining(idle, now).is_some());
+        assert_eq!(
+            observer.idle_remaining(idle, now + idle + Duration::from_secs(1)),
+            None
+        );
     }
 
     #[tokio::test]
