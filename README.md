@@ -166,7 +166,9 @@ npx --package=./shob-code-0.1.1.tgz -- shob-code
 ```
 
 Publish the launcher with `npm publish` from `cli/` after the matching portable binaries
-are available in the latest stable GitHub release.
+are available in the latest stable GitHub release. A GitHub release doesn't update the npm
+launcher: when adding a platform, test the packed launcher on that platform before publishing
+and verify `npx shob-code@latest` there afterward.
 
 On Linux, the launcher sets `SHOB_SKIP_DESKTOP_ENTRY=1` to leave desktop registration
 to `shob gui install`. Older Shob builds may still register a desktop entry on launch.

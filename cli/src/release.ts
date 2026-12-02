@@ -40,7 +40,7 @@ export function releaseTarget(platform = process.platform, arch = process.arch):
   const targetArch = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : null;
   if (!targetArch || (platform !== "linux" && platform !== "darwin" && platform !== "win32")) {
     throw new Error(
-      `no release for ${platform}/${arch}. See https://github.com/${repository} for source builds.`,
+      `unsupported platform ${platform}/${arch}. The npm launcher supports x64 and ARM64 on Linux (glibc), macOS, and Windows. See https://github.com/${repository} for source builds.`,
     );
   }
 
@@ -91,12 +91,18 @@ async function latestAsset(name: string): Promise<ReleaseAsset> {
   }
   const release: GitHubRelease = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   const tag = release.tag_name;
+  if (typeof tag !== "string" || !/^v\d+\.\d+\.\d+$/.test(tag)) {
+    throw new Error("GitHub did not return a valid stable Shob release tag");
+  }
+  const releasePage = `https://github.com/${repository}/releases/tag/${tag}`;
   const asset = release.assets?.find((item) => item.name === name);
-  if (typeof tag !== "string" || !/^v\d+\.\d+\.\d+$/.test(tag) || !asset ||
-      typeof asset.size !== "number" || !Number.isSafeInteger(asset.size) ||
+  if (!asset) {
+    throw new Error(`Shob ${tag} does not include ${name}. See ${releasePage} for available downloads.`);
+  }
+  if (typeof asset.size !== "number" || !Number.isSafeInteger(asset.size) ||
       asset.size <= 0 || asset.size > maxPayload || typeof asset.digest !== "string" ||
       !/^sha256:[a-f0-9]{64}$/i.test(asset.digest)) {
-    throw new Error(`no verified ${name} asset in the latest Shob release`);
+    throw new Error(`cannot verify ${name} in Shob ${tag}: invalid size or SHA-256 metadata. See ${releasePage}.`);
   }
   return {
     tag,
