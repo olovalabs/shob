@@ -734,7 +734,7 @@ fn deterministic_replay_matches_the_live_transcript() {
                 finish_chat_tools(&mut live);
                 finish_chat_streaming(&mut live);
             }
-            other => push_chat_event(&mut live, other),
+            other => apply_chat_event(&mut live, other, None, true),
         }
     }
 
@@ -759,6 +759,8 @@ fn deterministic_replay_matches_the_live_transcript() {
                 assert_eq!(live_tool.name, replay_tool.name);
                 assert_eq!(live_tool.output, replay_tool.output);
                 assert_eq!(live_tool.state, replay_tool.state);
+                assert!(live_tool.feedback_at.is_some());
+                assert!(replay_tool.feedback_at.is_none());
                 assert_eq!(live_tool.display.view.title, replay_tool.display.view.title);
             }
             (None, None) => {}

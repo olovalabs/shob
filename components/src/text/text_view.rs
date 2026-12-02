@@ -131,11 +131,15 @@ impl RenderOnce for TextViewElement {
                 .map(|this| match &mut state.parsed_result {
                     Some(Ok(content)) => {
                         let this = if let Some(snapshot) = &content.flow && snapshot.count > 0 {
-                            this.child(FlowElement {
-                                snapshot: snapshot.clone(),
-                                context: content.node_cx.clone(),
-                                list_row: self.enclosing_list_row.clone(),
-                            })
+                            if snapshot.layout_inline {
+                                this.child(snapshot.render_inline(&content.node_cx, window, cx))
+                            } else {
+                                this.child(FlowElement {
+                                    snapshot: snapshot.clone(),
+                                    context: content.node_cx.clone(),
+                                    list_row: self.enclosing_list_row.clone(),
+                                })
+                            }
                         } else {
                             this
                         };
@@ -508,7 +512,9 @@ async fn parse_updates(
                         literal_tail: false,
                     }
                 };
-                content.flow = Some(FlowSnapshot::new(flow));
+                // Small completed replies need only the outer transcript virtualizer.
+                let compact_document = complete && blocks.len() <= 8 * 1024;
+                content.flow = Some(FlowSnapshot::new(flow, compact_document));
                 content.literal_tail = source.literal;
                 content
             })

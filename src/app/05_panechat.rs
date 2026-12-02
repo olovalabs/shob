@@ -434,7 +434,9 @@ impl PaneChat {
                     })
                     .last()
                 {
-                    from = from.min(self.messages.len() - 1 - offset);
+                    let index = self.messages.len() - 1 - offset;
+                    from = from.min(index);
+                    self.dirty_messages.borrow_mut().insert(index);
                 }
                 if matches!(event, AgentEvent::ToolEnd { .. })
                     && (is_agent_tool(name) || name.eq_ignore_ascii_case("wait"))
@@ -457,7 +459,6 @@ impl PaneChat {
             messages: self.visible_messages(),
             running,
             list_state: &self.list_state,
-            list_rows: &self.list_rows,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
             active_dirty: &self.active_dirty,
@@ -473,11 +474,9 @@ impl PaneChat {
     }
 }
 
-/// Height guess for transcript rows that have never been laid out. The list
-/// treats unknown rows as zero height, so a long unmeasured stretch collapses
-/// the pixel space and one wheel tick can snap the transcript to its top or
-/// bottom. Real measurements replace the hint as rows materialize.
-const CHAT_ROW_HEIGHT_HINT: Pixels = px(96.0);
+// GPUI needs a nonzero estimate for unmeasured rows. Seed compact rows near
+// their typical height, including spacing, so history doesn't invent travel.
+const CHAT_ROW_HEIGHT_HINT: Pixels = px(44.0);
 
 fn new_chat_list() -> ListState {
     let list = ListState::new(0, ListAlignment::Top, px(2048.0));
@@ -485,64 +484,63 @@ fn new_chat_list() -> ListState {
     list
 }
 
-/// Keep the list's item count in step with the transcript. Appending and
-/// truncating preserve the reader's scroll anchor; a conversation switch
-/// resets measurements.
-fn sync_list_rows(
-    list_state: &ListState,
-    list_rows: &std::cell::Cell<usize>,
-    list_key: &std::cell::Cell<u64>,
-    count: usize,
-    key: u64,
-) {
-    if key != list_key.get() {
-        list_state.reset_with_uniform_height(count, CHAT_ROW_HEIGHT_HINT);
-        list_state.set_follow_mode(FollowMode::Tail);
-        list_key.set(key);
-        list_rows.set(count);
-        return;
-    }
-    let old = list_rows.get();
-    if count > old {
-        list_state.splice(old..old, count - old);
-        // Appending a boundary finalizes the previous tail row (for
-        // example a streaming answer becomes settled Markdown), so its
-        // cached height must be remeasured too.
-        if old > 0 {
-            list_state.remeasure_items(old - 1..old);
+impl ChatRowCache {
+    fn sync_scroll_rows(&mut self, list: &ListState, count: usize, reset: bool) {
+        let rows = &self.rows[..count];
+        let old = self.scroll_rows.len();
+        if reset {
+            list.reset_with_uniform_height(count, CHAT_ROW_HEIGHT_HINT);
+            list.set_follow_mode(FollowMode::Tail);
+            self.scroll_rows.clear();
+            self.scroll_rows.extend(rows.iter().map(ChatRow::scroll_key));
+        } else {
+            let mut first = self.scroll_dirty_from.min(old).min(count);
+            while first < old.min(count) && self.scroll_rows[first] == rows[first].scroll_key() {
+                first += 1;
+            }
+            if first == old && first == count {
+                self.scroll_dirty_from = count;
+                return;
+            }
+            let mut old_end = old;
+            let mut new_end = count;
+            while old_end > first && new_end > first
+                && self.scroll_rows[old_end - 1] == rows[new_end - 1].scroll_key()
+            {
+                old_end -= 1;
+                new_end -= 1;
+            }
+            let anchor = list.logical_scroll_top();
+            let moved_anchor = (!list.is_following_tail() && (first..old_end).contains(&anchor.item_ix))
+                .then(|| self.scroll_rows[anchor.item_ix]);
+            // Splice at the changed rows, not the end: GPUI then keeps the measurements
+            // and scroll anchor of surviving rows on either side of a fold.
+            list.splice(first..old_end, new_end - first);
+            // Small splices are measured by the list's overdraw. A bulk load
+            // needs a pixel map before the newly inserted history is visited.
+            let inserted = new_end - first;
+            if inserted > 16 || (old == 0 && inserted > 0) {
+                list.clone().with_uniform_item_height(CHAT_ROW_HEIGHT_HINT);
+            }
+            if let Some(key) = moved_anchor.filter(|_| count > 0) {
+                let (item_ix, offset_in_item) = match rows.binary_search_by_key(&key, ChatRow::scroll_key) {
+                    Ok(index) => (index, anchor.offset_in_item),
+                    Err(index) => {
+                        let same_message = rows.get(index).is_some_and(|row| row.scroll_key().0 == key.0);
+                        (index.saturating_sub(usize::from(!same_message)), px(0.))
+                    }
+                };
+                list.scroll_to(gpui::ListOffset { item_ix, offset_in_item });
+            }
+            if first == old && first > 0 {
+                list.remeasure_items(first - 1..first);
+            } else if first == count && count > 0 {
+                list.remeasure_items(count - 1..count);
+            }
+            self.scroll_rows.splice(first..old_end, rows[first..new_end].iter().map(ChatRow::scroll_key));
         }
-        // GPUI's seeding API preserves known heights as hints and gives new
-        // rows a nonzero height so wheel and scrollbar jumps can reach them.
-        list_state.clone().with_uniform_item_height(CHAT_ROW_HEIGHT_HINT);
-    } else if count < old {
-        list_state.splice(count..old, 0);
-        if count > 0 {
-            list_state.remeasure_items(count - 1..count);
-        }
+        self.scroll_dirty_from = count;
     }
-    list_rows.set(count);
-}
-
-fn update_worked_turn_rows(
-    list: &ListState,
-    rows: &std::cell::Cell<usize>,
-    header: Option<usize>,
-    count: usize,
-) {
-    let old = rows.get();
-    let Some(header) = header.filter(|&header| header < old.min(count)) else {
-        return;
-    };
-    let details = header + 1;
-    if count > old {
-        list.pause_following_tail();
-        list.splice(details..details, count - old);
-        list.clone().with_uniform_item_height(CHAT_ROW_HEIGHT_HINT);
-    } else if count < old {
-        list.splice(details..details + (old - count), 0);
-    }
-    list.remeasure_items(header..(details + 1).min(count));
-    rows.set(count);
 }
 
 impl WorkerView {
@@ -558,7 +556,6 @@ impl WorkerView {
             expanded_tool_groups: HashMap::new(),
             expanded_turns: HashMap::new(),
             list_state: new_chat_list(),
-            list_rows: std::cell::Cell::new(0),
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
             active_dirty: std::cell::Cell::new(false),
@@ -579,7 +576,6 @@ impl WorkerView {
             messages: &self.messages,
             running,
             list_state: &self.list_state,
-            list_rows: &self.list_rows,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
             active_dirty: &self.active_dirty,
@@ -597,7 +593,8 @@ impl ChatListSource<'_> {
     }
 
     fn sync_rows(&self, count: usize, key: u64) {
-        sync_list_rows(self.list_state, self.list_rows, self.list_key, count, key);
+        let reset = self.list_key.replace(key) != key;
+        self.row_cache.borrow_mut().sync_scroll_rows(self.list_state, count, reset);
     }
 }
 

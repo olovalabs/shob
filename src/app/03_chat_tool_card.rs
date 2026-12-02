@@ -4,15 +4,16 @@ fn chat_tool_card(
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
+    cx: &App,
     on_show_more: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    if chat_batch::is_batch(&tool.name) && let Some(count) = chat_batch::known_count(tool) {
+    if chat_batch::is_batch(&tool.name) && chat_batch::known_count(tool).is_some() {
         let mut calls = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
-            .child(chat_tool_header(pane_id, index, tool, tokens, host));
+            .child(chat_tool_header(pane_id, index, tool, tokens, host, cx));
         if tool.expanded {
             let details = chat_batch::details(
                 div()
@@ -28,15 +29,7 @@ fn chat_tool_card(
                 tokens,
                 host,
             );
-            calls = if count > ACTIVITY_INLINE_ROWS {
-                calls.child(
-                    details.h(ACTIVITY_VIEWPORT_HEIGHT)
-                        .overflow_y_scrollbar()
-                        .on_scroll(|_, _, cx| cx.stop_propagation()),
-                )
-            } else {
-                calls.child(details)
-            };
+            calls = calls.child(details);
         }
         if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
             calls = calls.relative().child(marker);
@@ -53,7 +46,7 @@ fn chat_tool_card(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(chat_tool_header(pane_id, index, tool, tokens, host));
+        .child(chat_tool_header(pane_id, index, tool, tokens, host, cx));
 
     if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
         card = card.relative().child(marker);
@@ -224,6 +217,7 @@ fn update_chat_tool(
     name: String,
     output: String,
     state: ToolState,
+    live: bool,
 ) {
     let existing = running_chat_tool_index(messages, id.as_deref(), &name);
     let workers = if state == ToolState::Completed {
@@ -250,6 +244,14 @@ fn update_chat_tool(
         let message = Arc::make_mut(&mut messages[index]);
         let tool = message.tool.as_mut().expect("matched a tool message");
         subagent_chat::update_workers(&mut tool.workers, workers);
+        if state != ToolState::Running {
+            tool.feedback_at = live.then(std::time::Instant::now);
+            if tool.name == embedded::subagent_tool::NAME {
+                tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
+            }
+        } else if tool.output.is_empty() && !full.is_empty() {
+            tool.feedback_at = live.then(std::time::Instant::now);
+        }
         if state == ToolState::Completed {
             match tool.display.view.title.as_str() {
                 "Webfetch" => tool.web_sources = web_sources(&name, &tool.display.view.subtitle),
@@ -285,6 +287,7 @@ fn update_chat_tool(
                 preview_truncated: truncated,
                 batch_result,
                 state,
+                feedback_at: live.then(std::time::Instant::now),
                 expanded: false,
                 expanded_calls: [false; embedded::MAX_BATCH_CALLS],
                 display,
@@ -673,14 +676,23 @@ fn push_chat_event(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge::Ag
 }
 
 fn push_chat_event_at(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge::AgentEvent, at_ms: Option<u64>) {
+    apply_chat_event(messages, event, at_ms, false);
+}
+
+fn apply_chat_event(
+    messages: &mut Vec<Arc<ChatMessage>>,
+    event: agent_bridge::AgentEvent,
+    at_ms: Option<u64>,
+    live: bool,
+) {
     let previous = messages.len();
-    push_chat_event_inner(messages, event);
+    push_chat_event_inner(messages, event, live);
     for message in &mut messages[previous..] {
         Arc::make_mut(message).source_timestamp = at_ms;
     }
 }
 
-fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge::AgentEvent) {
+fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge::AgentEvent, live: bool) {
     if is_task_list_event(&event) {
         return;
     }
@@ -728,6 +740,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     preview_truncated: false,
                     batch_result: None,
                     state: ToolState::Running,
+                    feedback_at: live.then(std::time::Instant::now),
                     expanded,
                     expanded_calls: [false; embedded::MAX_BATCH_CALLS],
                     display,
@@ -748,7 +761,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         }
         agent_bridge::AgentEvent::ToolUpdate { id, name, output } => {
             finish_chat_streaming(messages);
-            update_chat_tool(messages, id, name, output, ToolState::Running);
+            update_chat_tool(messages, id, name, output, ToolState::Running, live);
             return;
         }
         agent_bridge::AgentEvent::ToolEnd {
@@ -768,6 +781,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 } else {
                     ToolState::Completed
                 },
+                live,
             );
             return;
         }
@@ -782,13 +796,14 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     subagent_chat::update_workers(&mut tool.workers, workers);
                 }
             } else {
-                push_chat_event(
+                push_chat_event_inner(
                     messages,
                     agent_bridge::AgentEvent::ToolStart {
                         id: Some(tool_id),
                         name: "task".into(),
                         input: String::new(),
                     },
+                    live,
                 );
                 if let Some(tool) = messages
                     .last_mut()
@@ -1095,7 +1110,6 @@ struct WorkerView {
     expanded_tool_groups: HashMap<String, HashSet<usize>>,
     expanded_turns: HashMap<String, HashSet<usize>>,
     list_state: ListState,
-    list_rows: std::cell::Cell<usize>,
     list_key: std::cell::Cell<u64>,
     row_cache: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
     active_dirty: std::cell::Cell<bool>,
@@ -1109,7 +1123,6 @@ struct ChatListSource<'a> {
     messages: &'a [Arc<ChatMessage>],
     running: bool,
     list_state: &'a ListState,
-    list_rows: &'a std::cell::Cell<usize>,
     list_key: &'a std::cell::Cell<u64>,
     row_cache: &'a std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
     active_dirty: &'a std::cell::Cell<bool>,
@@ -1127,6 +1140,7 @@ struct WorkerRowSnapshot {
     avatar: usize,
     title: String,
     status: &'static str,
+    detail: Option<SharedString>,
 }
 
 impl WorkerRowSnapshot {
@@ -1175,6 +1189,11 @@ enum ChatRow {
         live: bool,
         open: bool,
     },
+    ToolCall {
+        index: usize,
+        message: Arc<ChatMessage>,
+        live: bool,
+    },
     Message {
         index: usize,
         message: Arc<ChatMessage>,
@@ -1182,6 +1201,32 @@ enum ChatRow {
         copy_range: Option<(usize, usize)>,
     },
     Running(ChatActivity),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ChatRowKey(usize, ChatRowKind);
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ChatRowKind {
+    Worked,
+    Tools,
+    Message,
+    Subagents,
+    Running,
+}
+
+impl ChatRow {
+    fn scroll_key(&self) -> ChatRowKey {
+        match self {
+            Self::Worked { start, .. } => ChatRowKey(*start, ChatRowKind::Worked),
+            Self::Message { index, .. } | Self::ToolCall { index, .. } => {
+                ChatRowKey(*index, ChatRowKind::Message)
+            }
+            Self::ToolGroup { start, .. } => ChatRowKey(*start, ChatRowKind::Tools),
+            Self::Subagents { start, .. } => ChatRowKey(*start, ChatRowKind::Subagents),
+            Self::Running(_) => ChatRowKey(usize::MAX, ChatRowKind::Running),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1201,6 +1246,8 @@ struct ChatRowCache {
     conversation: Option<String>,
     rows: Vec<ChatRow>,
     checkpoints: Vec<ChatRowCheckpoint>,
+    scroll_rows: Vec<ChatRowKey>,
+    scroll_dirty_from: usize,
     state: ChatRowCheckpoint,
     message_count: usize,
     running: bool,
@@ -1234,6 +1281,7 @@ impl ChatRowCache {
         }
         if let Some(checkpoint) = self.checkpoints.get(row).copied() {
             self.state = checkpoint;
+            self.scroll_dirty_from = self.scroll_dirty_from.min(row);
             self.rows.truncate(row);
             self.checkpoints.truncate(row);
         }

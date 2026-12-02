@@ -109,3 +109,269 @@ fn scrolling_through_unmeasured_rows_does_not_jump_to_top_or_bottom() {
         moved = current;
     }
 }
+
+#[test]
+fn long_tool_output_pages_without_intercepting_transcript_scroll() {
+    use agent_bridge::AgentEvent;
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.messages.extend((0..60).map(|i| Arc::new(ChatMessage::new(ChatRole::Status, format!("Status {i}")))));
+        push_chat_event(&mut chat.messages, AgentEvent::ToolStart {
+            id: Some("console".into()), name: "bash".into(), input: r#"{"command":"example"}"#.into(),
+        });
+        push_chat_event(&mut chat.messages, AgentEvent::ToolEnd {
+            id: Some("console".into()), name: "bash".into(), output: "output\n".repeat(100), failed: false,
+        });
+        let tool = Arc::make_mut(chat.messages.last_mut().unwrap()).tool.as_mut().unwrap();
+        tool.expanded = true;
+        tool.show_full = true;
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    let viewport = cx.debug_bounds("agent-chat").unwrap();
+    let next = cx.debug_bounds("chat-tool-output-next").expect("large output is paged");
+    let inside_output = next.center() - point(px(0.0), px(40.0));
+    assert!(viewport.contains(&inside_output));
+    let offset = |cx: &gpui::VisualTestContext| state.read_with(cx, |s, _| {
+        -s.pane_ref(id).unwrap().chat.list_state.scroll_px_offset_for_scrollbar().y
+    });
+    let wheel = |cx: &mut gpui::VisualTestContext, delta| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: inside_output,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(delta))),
+            source: gpui::ScrollSource::Pointer,
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+    };
+    let bottom = offset(&cx);
+    assert!(bottom > px(1000.0));
+    wheel(&mut cx, 80.0);
+    assert!(offset(&cx) < bottom, "output text must scroll with the transcript immediately");
+    wheel(&mut cx, -5000.0);
+    cx.draw_frame().unwrap();
+    let next = cx.debug_bounds("chat-tool-output-next").unwrap();
+    cx.simulate_click(next.center(), Modifiers::none());
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-tool-output-previous").is_some());
+    assert!(cx.debug_bounds("chat-tool-output-next").is_none());
+}
+
+#[test]
+fn wheel_reverses_immediately_after_hitting_a_chat_boundary_between_frames() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.messages.extend((0..60).map(|i| Arc::new(ChatMessage::new(ChatRole::Status, format!("Status {i}")))));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    let viewport = cx.debug_bounds("agent-chat").unwrap();
+    let wheel = |cx: &mut gpui::VisualTestContext, deltas: &[f32]| {
+        cx.update(|window, cx| {
+            for &y in deltas {
+                window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                    position: viewport.center(),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(y))),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    ..Default::default()
+                }), cx);
+            }
+        });
+    };
+    let offset = |cx: &gpui::VisualTestContext| state.read_with(cx, |s, _| {
+        -s.pane_ref(id).unwrap().chat.list_state.scroll_px_offset_for_scrollbar().y
+    });
+    let bottom = offset(&cx);
+    assert!(bottom > px(1000.0));
+    wheel(&mut cx, &[100.0, -40.0]);
+    assert_eq!(offset(&cx), bottom - px(60.0), "two opposite events in one frame must both count");
+
+    wheel(&mut cx, &[-5000.0, 0.25]);
+    assert_eq!(offset(&cx), bottom - px(0.25), "the first upward event must leave the tail, even below one pixel");
+
+    wheel(&mut cx, &[5000.0, -60.0]);
+    assert_eq!(offset(&cx), px(60.0), "overscroll at the top must not eat a reversal either");
+    cx.draw_frame().unwrap();
+    assert_eq!(offset(&cx), px(60.0), "layout must keep the corrected position");
+}
+
+#[test]
+fn short_unmeasured_history_does_not_inflate_the_scroll_range() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let count = 500;
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.messages.extend((0..count).map(|i| Arc::new(ChatMessage::new(ChatRole::Status, format!("Status {i}")))));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, _| {
+        let list = &s.pane_ref(id).unwrap().chat.list_state;
+        let row_height = list.bounds_for_item(count - 2).unwrap().size.height;
+        let virtual_height = list.max_offset_for_scrollbar().y + list.viewport_bounds().size.height;
+        assert!(virtual_height <= row_height * (count as f32 * 1.35),
+            "cold scroll map reserves {virtual_height:?} for {count} rows measuring {row_height:?} each");
+    });
+
+    cx.update_window_entity(&state, |s, _, _| {
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        let measured = chat.list_state.bounds_for_item(count - 2).unwrap().size;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Status, "New status".into())));
+        chat.mark_active_dirty();
+        let rows = AppState::build_chat_rows(chat, false);
+        rows.borrow_mut().sync_scroll_rows(&chat.list_state, count + 1, false);
+        assert_eq!(chat.list_state.bounds_for_item(count - 2).map(|row| row.size), Some(measured),
+            "appending a row must not invalidate measurements of unchanged history");
+    });
+}
+
+#[test]
+fn ordinary_markdown_reply_does_not_expand_the_scroll_range_when_revealed() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let paragraph = "The scroll range should account for the wrapped text before the reader reaches this paragraph. ".repeat(9);
+    let text = (0..8).map(|index| format!("**Section {index}.** {paragraph}\n\n")).collect::<String>();
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, text)));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    cx.draw_frame().unwrap();
+    let range = |cx: &gpui::VisualTestContext| state.read_with(cx, |s, _| {
+        s.pane_ref(id).unwrap().chat.list_state.max_offset_for_scrollbar().y
+    });
+    let before = range(&cx);
+    assert!(before > px(100.0));
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.list_state.scroll_to(gpui::ListOffset::default());
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.draw_frame().unwrap();
+    let after = range(&cx);
+    assert!((after - before).abs() <= px(1.0), "revealing the top of an ordinary reply changed the scroll range from {before:?} to {after:?}");
+}
+
+#[test]
+fn long_virtualized_code_reserves_its_scroll_extent_before_measuring_offscreen_blocks() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let lines = 2_000;
+    let code: String = (0..lines).map(|i| format!("line_{i:04}\n")).collect();
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, format!("```text\n{code}```"))));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.list_state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: px(0.0) });
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("markdown-flow-block-0").is_some());
+    assert!(cx.debug_bounds("markdown-flow-block-12").is_none(), "the scroll range must not require building distant blocks");
+    let range = state.read_with(&cx, |s, _| s.pane_ref(id).unwrap().chat.list_state.max_offset_for_scrollbar().y);
+    let minimum = px(lines as f32 * 20.0) - cx.debug_bounds("agent-chat").unwrap().size.height;
+    assert!(range >= minimum - px(80.0), "scroll range {range:?} falls short of {minimum:?}, so the end will move as code is revealed");
+
+    let bounds = cx.debug_bounds("agent-chat").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: bounds.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), -range - px(120.0))),
+        ..Default::default()
+    });
+    cx.draw_frame().unwrap();
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, _| {
+        let list = &s.pane_ref(id).unwrap().chat.list_state;
+        assert!(list.is_following_tail());
+        assert!((list.max_offset_for_scrollbar().y - range).abs() <= px(80.0), "revealing the end must not add another screen of scroll travel");
+    });
+}
+
+#[test]
+fn folding_a_live_turn_keeps_the_visible_answer_at_the_same_scroll_offset() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.running = true;
+        let mut prompt = ChatMessage::new(ChatRole::User, "Inspect the project".into());
+        prompt.source_timestamp = Some(1000);
+        chat.messages.push(Arc::new(prompt));
+        for i in 0..12 {
+            chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, format!("Progress {i}"))));
+        }
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, "Findings in the final answer.\n\n".repeat(120))));
+        chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.pane_ref(id).unwrap().chat.list_state.scroll_to(gpui::ListOffset {
+            item_ix: 13,
+            offset_in_item: px(120.0),
+        });
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let old = state.read_with(&cx, |s, _| s.pane_ref(id).unwrap().chat.list_state.logical_scroll_top());
+    assert_eq!(old.item_ix, 13);
+    assert!(old.offset_in_item > px(0.0));
+
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.observe_status(&agent_bridge::AgentEvent::Done);
+        let start = finish_worked_turn(&mut chat.messages, Some(5000)).unwrap();
+        chat.invalidate_message_row(start);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, _| {
+        let list = &s.pane_ref(id).unwrap().chat.list_state;
+        assert!(!list.is_following_tail());
+        assert_eq!(list.item_count(), 3);
+        let new = list.logical_scroll_top();
+        assert_eq!(new.item_ix, 2);
+        assert_eq!(new.offset_in_item, old.offset_in_item);
+    });
+}

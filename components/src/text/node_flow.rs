@@ -30,6 +30,18 @@ impl FlowFragment {
         self.node.selected_text()
     }
 
+    pub(crate) fn estimated_height(&self) -> f32 {
+        let Node::CodeBlock(code) = &self.node else {
+            return 32.0;
+        };
+        // Count the fragment's lines, not the full fence retained for Copy.
+        let lines = code.state.lock().unwrap().text.split('\n').count();
+        let (first, last) = code.flow_edges.unwrap_or((true, true));
+        let header = if first && code.wrap.is_some() { 28.0 } else { 0.0 };
+        let edges = 22.0 * (u8::from(first) + u8::from(last)) as f32;
+        CODE_LINE_HEIGHT.as_f32() * lines as f32 + header + edges
+    }
+
     pub(crate) fn render(
         &self,
         ix: usize,

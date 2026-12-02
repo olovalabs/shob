@@ -23,18 +23,60 @@ fn chat_needs_scroll_to_bottom(list: &ListState) -> bool {
     !list.is_following_tail() && at_end != Some(true)
 }
 
-const ACTIVITY_VIEWPORT_HEIGHT: Pixels = px(216.0);
-const ACTIVITY_INLINE_ROWS: usize = 8;
-const ACTIVITY_PREVIEW_ROWS: usize = 6;
-const ACTIVITY_MIN_HIDDEN_ROWS: usize = 3;
+#[derive(Clone, Default)]
+struct ChatWheelOffset(Rc<std::cell::Cell<Option<Pixels>>>);
 
-fn hidden_activity_rows(count: usize) -> usize {
-    let hidden = count.saturating_sub(ACTIVITY_PREVIEW_ROWS);
-    if hidden >= ACTIVITY_MIN_HIDDEN_ROWS {
-        hidden
-    } else {
-        0
+impl ChatWheelOffset {
+    fn capture(&self, bounds: Bounds<Pixels>, list: &ListState, window: &mut Window) {
+        let before = self.clone();
+        let list = list.clone();
+        window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, _, _| {
+            if phase.capture() && bounds.contains(&event.position) {
+                before.0.set(Some(list.scroll_px_offset_for_scrollbar().y));
+            }
+        });
     }
+
+    fn finish(
+        &self,
+        list: &ListState,
+        event: &gpui::ScrollEvent,
+        view: gpui::EntityId,
+        cx: &mut App,
+    ) {
+        let Some(before) = self.0.take() else {
+            return;
+        };
+        let max = list.max_offset_for_scrollbar().y;
+        let before = before.clamp(-max, px(0.0));
+        let delta = event.delta.pixel_delta(px(20.0)).y;
+        let target = (before + delta).clamp(-max, px(0.0));
+        // GPUI applies its accumulated delta to the last painted anchor. Reconcile
+        // against the actual pre-event position so reversals and clamping compose.
+        if max == px(0.0) || (delta < px(0.0) && target == -max) {
+            if !list.is_following_tail() {
+                list.set_follow_mode(FollowMode::Tail);
+                cx.notify(view);
+            }
+        } else if list.scroll_px_offset_for_scrollbar().y != target {
+            set_chat_list_offset(list, target, max);
+            cx.notify(view);
+        }
+    }
+}
+
+fn set_chat_list_offset(list: &ListState, target: Pixels, max: Pixels) {
+    if target > -max && target <= -max + px(1.0) {
+        // GPUI's absolute setter otherwise treats the last pixel as a drag to the end.
+        list.set_follow_mode(FollowMode::Normal);
+    }
+    list.set_offset_from_scrollbar(gpui::point(px(0.0), target));
+}
+
+fn worker_detail(text: &str) -> Option<SharedString> {
+    let prefix = &text[..text.floor_char_boundary(text.len().min(512))];
+    let line = first_line(prefix).trim();
+    (!line.is_empty()).then(|| clip_tool_text(line, 112).0.into())
 }
 
 impl AppState {
@@ -149,7 +191,10 @@ impl AppState {
         });
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(conversation, &mut hasher);
+        drop(cached);
         source.sync_rows(row_count, std::hash::Hasher::finish(&hasher));
+        let cached = row_cache.borrow();
+        let rows = &cached.rows;
         if worker && activity_changed && row_count > 0 {
             source.remeasure_row(row_count - 1);
         }
@@ -208,6 +253,9 @@ impl AppState {
             measurement.upgrade().is_none_or(|snapshot| snapshot.unready_row.get() != Some(index))
         });
         let view = window.current_view();
+        let wheel_offset = ChatWheelOffset::default();
+        let capture_offset = wheel_offset.clone();
+        let capture_list = list_state.clone();
         let chat_view = div()
             .id(id)
             .debug_selector(move || debug_name.to_string())
@@ -215,18 +263,38 @@ impl AppState {
             .bg(tokens.chat().background)
             .flex()
             .justify_center()
+            .tab_index(0)
+            .aria_label("Agent transcript")
+            .on_key_down({
+                let list = list_state.clone();
+                move |event, _, cx| {
+                    let key = event.keystroke.key.as_str();
+                    match key {
+                        "home" => list.scroll_to(gpui::ListOffset::default()),
+                        "end" => list.set_follow_mode(FollowMode::Tail),
+                        "pageup" | "pagedown" => {
+                            let max = list.max_offset_for_scrollbar().y;
+                            if max > px(0.0) {
+                                let page = list.viewport_bounds().size.height;
+                                let current = list.scroll_px_offset_for_scrollbar().y.clamp(-max, px(0.0));
+                                let target = if key == "pageup" { current + page } else { current - page };
+                                if target <= -max {
+                                    list.set_follow_mode(FollowMode::Tail);
+                                } else {
+                                    set_chat_list_offset(&list, target.min(px(0.0)), max);
+                                }
+                            }
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    cx.notify(view);
+                }
+            })
             .on_scroll({
                 let list = list_state.clone();
                 move |event, _, cx| {
-                    // The list consumes the wheel delta first. Keep an explicit move to the
-                    // end pinned even if provisional Markdown grows on the next layout.
-                    if event.delta.pixel_delta(px(20.0)).y < px(0.0)
-                        && !list.is_following_tail()
-                        && list.is_scrolled_to_end() == Some(true)
-                    {
-                        list.set_follow_mode(FollowMode::Tail);
-                        cx.notify(view);
-                    }
+                    wheel_offset.finish(&list, event, view, cx);
                 }
             })
             .child(
@@ -234,6 +302,13 @@ impl AppState {
                     Self::render_transcript_row(&snapshot, index, worker, window, cx)
                 })
                 .size_full(),
+            )
+            .child(
+                canvas(|_, _, _| (), move |bounds, _, window, _| {
+                    capture_offset.capture(bounds, &capture_list, window);
+                })
+                .absolute()
+                .inset_0(),
             );
 
         let previous_width = list_state.viewport_bounds().size.width;
@@ -415,12 +490,16 @@ impl AppState {
         let visible = source.messages;
         let running = source.running;
         let mut cache = source.row_cache.borrow_mut();
-        if cache.conversation.as_deref() != Some(source.conversation_key)
-            || visible.len() < cache.message_count
-            || cache.state.cursor > visible.len()
-        {
+        let same_conversation = cache.conversation.as_deref() == Some(source.conversation_key);
+        if !same_conversation || visible.len() < cache.message_count || cache.state.cursor > visible.len() {
+            let scroll_rows = if same_conversation {
+                std::mem::take(&mut cache.scroll_rows)
+            } else {
+                Vec::new()
+            };
             *cache = ChatRowCache {
                 conversation: Some(source.conversation_key.to_owned()),
+                scroll_rows,
                 dirty: true,
                 workers_dirty: true,
                 ..Default::default()
@@ -465,6 +544,7 @@ impl AppState {
                     avatar: row.avatar,
                     title: row.worker.display_title(),
                     status: worker_status_label(row.worker.status_label()),
+                    detail: row.worker.result.as_deref().and_then(worker_detail),
                 })
                 .collect();
             cache.workers_dirty = false;
@@ -574,7 +654,16 @@ impl AppState {
                 if worker_index < workers.len() && workers[worker_index].index < cursor {
                     let mut block = Vec::new();
                     while worker_index < workers.len() && workers[worker_index].index < cursor {
-                        block.push(workers[worker_index].clone());
+                        let mut worker = workers[worker_index].clone();
+                        if worker.detail.is_none()
+                            && let Some(tool) = visible[worker.index].tool.as_ref()
+                            && tool.name == embedded::subagent_tool::NAME
+                            && (worker.is_active()
+                                || (worker.status == "was interrupted" && tool.state == ToolState::Failed))
+                        {
+                            worker.detail = worker_detail(&tool.preview);
+                        }
+                        block.push(worker);
                         worker_index += 1;
                     }
                     if block.iter().any(WorkerRowSnapshot::is_active) {
@@ -644,6 +733,19 @@ impl AppState {
                         live,
                         open,
                     });
+                    if open {
+                        for (offset, message) in messages.iter().enumerate() {
+                            checkpoints.push(checkpoint);
+                            rows.push(ChatRow::ToolCall {
+                                index: start + offset,
+                                message: message.clone(),
+                                live,
+                            });
+                        }
+                        if live && cursor == visible.len() {
+                            active_row = Some(rows.len() - 1);
+                        }
+                    }
                 }
                 continue;
             }
@@ -897,7 +999,7 @@ impl AppState {
                     {
                         group = group.child(preview.pl(px(22.0)).text_size(px(12.0)));
                     }
-                } else if summary.running > 1 || summary.failed > 0 {
+                } else {
                     group = group.child(
                         tool_activity_row(tokens)
                             .cursor(CursorStyle::Arrow)
@@ -915,97 +1017,30 @@ impl AppState {
                             }),
                     );
                 }
-                if *open {
-                    let hidden = if *live {
-                        0
-                    } else {
-                        hidden_activity_rows(messages.len())
-                    };
-                    let overflow = (hidden > 0).then(|| {
-                        window.use_keyed_state(
-                            SharedString::from(format!(
-                                "tool-overflow-{}-{}-{start}",
-                                snapshot.pane_id, snapshot.conversation
-                            )),
-                            cx,
-                            |_, _| false,
-                        )
-                    });
-                    let show_all = overflow.as_ref().is_some_and(|state| *state.read(cx));
-                    let visible = if show_all {
-                        messages.len()
-                    } else {
-                        messages.len() - hidden
-                    };
-                    let details = if visible > ACTIVITY_INLINE_ROWS {
-                        Self::render_activity_list(snapshot, start, messages.clone(), *live, window, cx)
-                    } else {
-                        div().w_full().min_w_0().flex().flex_col()
-                            .when(!*live, |details| details.pl(px(22.0)))
-                            .children(messages[..visible].iter().enumerate().map(
-                                |(offset, message)| {
-                                    Self::render_chat_message(
-                                        message,
-                                        ChatMessageOptions {
-                                            pane_id: snapshot.pane_id,
-                                            conversation: snapshot.conversation.as_ref(),
-                                            index: start + offset,
-                                            running: *live,
-                                            copy_range: None,
-                                        },
-                                        &snapshot.host,
-                                        ChatRenderContext {
-                                            tokens,
-                                            window,
-                                            cx,
-                                            measurement_ready,
-                                            markdown: snapshot.markdown.as_ref(),
-                                        },
-                                    )
-                                },
-                            ))
-                    };
-                    if let Some(overflow) = overflow {
-                        let list = snapshot.list_state.clone();
-                        let view = window.current_view();
-                        group = group.child(details).child(
-                            div()
-                                .id(("tool-overflow", start))
-                                .debug_selector(move || format!("tool-overflow-{start}"))
-                                .pl(px(22.0))
-                                .child(
-                                    Button::new("tool-overflow-toggle")
-                                        .small()
-                                        .ghost()
-                                        .label(if show_all {
-                                            "Show fewer calls".to_owned()
-                                        } else {
-                                            format!("Show {hidden} more")
-                                        })
-                                        .on_click(move |_, _, cx| {
-                                            overflow
-                                                .update(cx, |show_all, _| *show_all = !*show_all);
-                                            if let Some(list) = &list {
-                                                list.remeasure_items(index..index + 1);
-                                            }
-                                            cx.notify(view);
-                                        }),
-                                ),
-                        );
-                    } else if !*live && !cx.reduce_motion() {
-                        use gpui::{Animation, AnimationExt};
-                        group = group.child(div().id(("tool-details", start)).child(details.with_animation(
-                            "tool-details-reveal",
-                            Animation::new(std::time::Duration::from_millis(150))
-                                .with_easing(gpui::ease_out_quint()),
-                            |details, progress| details.opacity(0.55 + 0.45 * progress),
-                        )));
-                    } else {
-                        group = group.child(details);
-                    }
-                }
                 group.into_any_element()
             }
+            ChatRow::ToolCall { index, message, live } => div()
+                .w_full()
+                .when(!live, |row| row.pl(px(22.0)))
+                .child(Self::render_chat_message(
+                    message,
+                    ChatMessageOptions {
+                        pane_id: snapshot.pane_id,
+                        conversation: snapshot.conversation.as_ref(),
+                        index: *index,
+                        running: *live,
+                        copy_range: None,
+                    },
+                    &snapshot.host,
+                    ChatRenderContext {
+                        tokens,
+                        window,
+                        cx,
+                        measurement_ready,
+                        markdown: snapshot.markdown.as_ref(),
+                    },
+                ))
+                .into_any_element(),
             ChatRow::Message {
                 index,
                 message,
@@ -1046,8 +1081,8 @@ impl AppState {
             && matches!(row, ChatRow::Message { message, .. } if message.role == ChatRole::User);
         let row_gap = if focused_user {
             24.0
-        } else if live_tools {
-            0.0
+        } else if live_tools || matches!(row, ChatRow::ToolCall { .. }) {
+            2.0
         } else if matches!(row, ChatRow::Worked { .. } | ChatRow::ToolGroup { .. }) {
             14.0
         } else {
@@ -1090,139 +1125,6 @@ impl AppState {
             .when(index + 1 == cached.list_item_count(), |row| row.pb(px(20.0)))
             .child(content)
             .into_any_element()
-    }
-
-    fn render_activity_list(
-        snapshot: &ChatSnapshot,
-        start: usize,
-        messages: Arc<[Arc<ChatMessage>]>,
-        live: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Div {
-        let pane_id = snapshot.pane_id;
-        let conversation = snapshot.conversation.clone();
-        let host = snapshot.host.clone();
-        let markdown = snapshot.markdown.clone();
-        let tokens = snapshot.tokens;
-        let count = messages.len();
-        let id = SharedString::from(format!("activity-list-{pane_id}-{conversation}-{start}"));
-        let state = window
-            .use_keyed_state(id.clone(), cx, |_, _| {
-                let list = ListState::new(count, ListAlignment::Top, px(72.0))
-                    .with_uniform_item_height(px(26.0));
-                if live {
-                    list.set_follow_mode(FollowMode::Tail);
-                }
-                list
-            })
-            .read(cx)
-            .clone();
-        let old = state.item_count();
-        if old != count {
-            state.splice(old.min(count)..old, count.saturating_sub(old));
-        }
-        let unready = Rc::new(std::cell::Cell::new(None));
-        let item_unready = unready.clone();
-        state.set_item_measurement_readiness(move |index, _| unready.get() != Some(index));
-        let scrollbar = ChatScrollbarHandle {
-            list: state.clone(),
-            focused_track: None,
-        }
-        .element()
-        .id("activity-scrollbar")
-        .scrollbar_show(gpui_component::scroll::ScrollbarShow::Always);
-        let measured_list = state.clone();
-        let preserve_anchor = !state.is_following_tail();
-        let keyboard_list = state.clone();
-        let wheel_list = state.clone();
-        let reflow_list = state.clone();
-        let previous_width = state.viewport_bounds().size.width;
-        let view = window.current_view();
-        div()
-            .w_full()
-            .when(!live, |details| details.pl(px(22.0)))
-            .child(
-                div()
-                    .id(id)
-                    .debug_selector(|| "chat-activity-scroll".into())
-                    .relative()
-                    .h(ACTIVITY_VIEWPORT_HEIGHT)
-                    .w_full()
-                    .tab_index(0)
-                    .aria_label("Tool activity")
-                    .on_scroll(move |event, _, cx| {
-                        if live
-                            && event.delta.pixel_delta(px(20.0)).y < px(0.0)
-                            && !wheel_list.is_following_tail()
-                            && wheel_list.is_scrolled_to_end() == Some(true)
-                        {
-                            wheel_list.set_follow_mode(FollowMode::Tail);
-                            cx.notify(view);
-                        }
-                        cx.stop_propagation();
-                    })
-                    .on_key_down(move |event, window, cx| {
-                        let distance = match event.keystroke.key.as_str() {
-                            "pageup" => -ACTIVITY_VIEWPORT_HEIGHT,
-                            "pagedown" => ACTIVITY_VIEWPORT_HEIGHT,
-                            _ => return,
-                        };
-                        keyboard_list.scroll_by(distance);
-                        cx.stop_propagation();
-                        window.refresh();
-                    })
-                    .child(
-                        list(state, move |offset, window, cx| {
-                            let measurement = ChatRowMeasurement {
-                                ready: std::cell::Cell::new(true),
-                                list_row: Some((&measured_list, offset, preserve_anchor)),
-                            };
-                            let row = Self::render_chat_message(
-                                &messages[offset],
-                                ChatMessageOptions {
-                                    pane_id,
-                                    conversation: &conversation,
-                                    index: start + offset,
-                                    running: live,
-                                    copy_range: None,
-                                },
-                                &host,
-                                ChatRenderContext {
-                                    tokens,
-                                    window,
-                                    cx,
-                                    measurement_ready: Some(&measurement),
-                                    markdown: markdown.as_ref(),
-                                },
-                            );
-                            item_unready.set((!measurement.ready.get()).then_some(offset));
-                            div().w_full().pr(px(14.0)).child(row).into_any_element()
-                        })
-                        .size_full(),
-                    )
-                    .child(
-                        canvas(
-                            move |_, window, cx| {
-                                let width = reflow_list.viewport_bounds().size.width;
-                                if width > px(0.0)
-                                    && width != previous_width
-                                    && reflow_list.is_scrolled_to_end().is_none()
-                                {
-                                    let list = reflow_list.clone();
-                                    window.defer(cx, move |_, cx| {
-                                        list.with_uniform_item_height(px(26.0));
-                                        cx.notify(view);
-                                    });
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .child(div().absolute().inset_0().child(scrollbar)),
-            )
     }
 
     fn render_chat_activity(

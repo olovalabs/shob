@@ -419,6 +419,8 @@ impl Paragraph {
     }
 }
 
+const CODE_LINE_HEIGHT: gpui::Pixels = px(20.0);
+
 #[derive(Debug, Clone)]
 pub struct CodeBlock {
     lang: Option<SharedString>,
@@ -591,7 +593,7 @@ impl CodeBlock {
                     .w_full()
                     .min_w_0()
                     .when(self.wrap.is_none(), |block| {
-                        block.p(px(12.)).overflow_x_scroll()
+                        block.p(px(12.)).overflow_x_scroll().restrict_scroll_to_axis()
                     })
                     .rounded(px(if self.wrap.is_some() { 8. } else { 6. }))
                     .border(px(0.5))
@@ -600,7 +602,7 @@ impl CodeBlock {
                     .text_color(text_color)
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(px(13.))
-                    .line_height(px(20.))
+                    .line_height(CODE_LINE_HEIGHT)
                     .relative()
                     .refine_style(&style.code_block)
                     .when(
@@ -648,7 +650,7 @@ impl CodeBlock {
                                 body.px(px(12.))
                                     .when(is_first_fragment, |body| body.pt(px(9.)))
                                     .when(is_last_fragment, |body| body.pb(px(9.)))
-                                    .when(!wrap, |body| body.overflow_x_scroll())
+                                    .when(!wrap, |body| body.overflow_x_scroll().restrict_scroll_to_axis())
                             })
                             .when(!wrap, |body| body.whitespace_nowrap())
                             .child(Inline::new("code", self.state.clone(), vec![], code_styles)),
@@ -1841,6 +1843,7 @@ impl Node {
                 .w_full()
                 .min_w_0()
                 .overflow_x_scroll()
+                .restrict_scroll_to_axis()
                 .py(px(9.))
                 .child(
                     h_flex()

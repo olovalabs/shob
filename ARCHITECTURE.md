@@ -272,13 +272,21 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
   tail together. The background worker parses only new settled chunks and the
   bounded tail; the previous result stays visible until both are ready.
   Completion parses the canonical document once to resolve cross-block
-  references. An ancestor-viewport flow index virtualizes long
-  messages without a nested vertical scroll region. Block heights remain
-  usable as estimates across unmounts and width changes. Prepaint clips to
+  references. Small completed replies use the outer list's normal row layout;
+  the ancestor-viewport flow index is needed for long replies and the settled
+  prefix of a live stream. Neither introduces a nested vertical scroll region.
+  Unmeasured code reserves
+  height from its line count; measured heights survive unmounts and serve as
+  estimates after width changes. Prepaint clips to
   the height reserved by the outer list and feeds corrections back into the
-  next layout, preserving the reader's logical anchor.
-  Long tool groups use a fixed-height nested list with its own scroll anchor
-  so inspecting activity neither expands the transcript nor moves its anchor.
+  next layout, preserving the reader's logical anchor. When a turn folds,
+  the transcript reconciles rows by identity so surviving rows keep their
+  measurements and anchors. Chat resolves each wheel delta against the
+  position immediately before the event, not the last painted anchor, so
+  trackpad reversals within a frame don't discard movement. Expanded activity
+  contributes keyed rows to the transcript instead of using a second vertical
+  viewport. Large tool output is paged inline to bound layout work without
+  trapping wheel input.
 - `components/src/text/text_view.rs` parses Markdown/HTML and highlights code
   on the background executor, including the first parse. Initial Markdown has
   an immediate selectable native-text view. One desired document, one active

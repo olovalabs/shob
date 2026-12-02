@@ -275,7 +275,12 @@ impl AppState {
                                     display_changed = true;
                                 }
                                 other => {
-                                    push_chat_event_at(&mut pane.chat.messages, other, event_at);
+                                    apply_chat_event(
+                                        &mut pane.chat.messages,
+                                        other,
+                                        event_at,
+                                        showing_transcript && !cx.reduce_motion(),
+                                    );
                                     display_changed = true;
                                 }
                             }

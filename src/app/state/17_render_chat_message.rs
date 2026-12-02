@@ -354,7 +354,7 @@ impl AppState {
                         cx.stop_propagation();
                         this.toggle_chat_tool_show_full(pane_id, index, cx);
                     });
-                    chat_tool_card(pane_id, index, tool, tokens, host, on_show_more)
+                    chat_tool_card(pane_id, index, tool, tokens, host, cx, on_show_more)
                         .into_any_element()
                 } else {
                     div()
@@ -462,8 +462,11 @@ impl AppState {
             .gap(px(8.0))
             .rounded(px(4.0))
             .text_size(px(14.0))
+            .tab_index(0)
+            .role(gpui::Role::Button)
             .cursor(CursorStyle::PointingHand)
             .hover(move |style| style.bg(tokens.sidebar_item_hover))
+            .focus_visible(move |style| style.bg(tokens.sidebar_item_hover))
             .child(Self::worker_avatar(row.avatar, 3.0))
             .child(
                 div()
@@ -475,9 +478,26 @@ impl AppState {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_color(tokens.text_muted)
+                    .text_color(match row.status {
+                        "finished" => tokens.block_success,
+                        "failed" => tokens.block_failure,
+                        _ => tokens.text_muted,
+                    })
                     .child(row.status),
             )
+            .when_some(row.detail.clone(), |line, detail| {
+                line.child(div().min_w_0().truncate().text_size(px(12.0))
+                    .text_color(tokens.text_muted).child(detail))
+            })
+            .on_key_down(host.listener({
+                let id = id.clone();
+                move |this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.open_worker_view(pane_id, index, &id, window, cx);
+                    }
+                }
+            }))
             .on_click(host.listener(move |this, _, window, cx| {
                 this.open_worker_view(pane_id, index, &id, window, cx);
             }))
@@ -589,13 +609,6 @@ impl AppState {
         pane.chat.worker_view = Some(WorkerView::new(index, id, load));
         pane.chat.notify_worker_view(cx);
         cx.notify();
-    }
-
-    fn worker_running(messages: &[Arc<ChatMessage>], view: &WorkerView) -> bool {
-        subagent_chat::rows(messages)
-            .iter()
-            .find(|row| row.index == view.index && row.worker.id == view.id)
-            .is_some_and(|row| matches!(row.worker.status_label(), "Starting" | "Running"))
     }
 
     fn sync_worker_messages(view: &mut WorkerView, mut messages: Vec<Arc<ChatMessage>>) {

@@ -657,23 +657,16 @@ impl AppState {
     fn toggle_worked_turn(&mut self, pane_id: usize, start: usize, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_mut(pane_id) else { return; };
         if let Some(view) = &mut pane.chat.worker_view {
-            let first_row = view.row_cache.borrow().rows.iter().position(|row| matches!(row, ChatRow::Worked { start: index, .. } if *index == start));
             let turns = view.expanded_turns.entry(view.conversation_key.clone()).or_default();
             if !turns.remove(&start) { turns.insert(start); }
             view.invalidate_message_row(start);
-            let running = Self::worker_running(&pane.chat.messages, view);
-            let new_count = Self::build_chat_rows_from(&view.list_source(running)).borrow().list_item_count();
-            update_worked_turn_rows(&view.list_state, &view.list_rows, first_row, new_count);
             pane.chat.notify_worker_view(cx);
             cx.notify();
             return;
         }
-        let first_row = pane.chat.row_cache.borrow().rows.iter().position(|row| matches!(row, ChatRow::Worked { start: index, .. } if *index == start));
         let turns = pane.chat.expanded_turns.entry(pane.chat.conversation_key.clone()).or_default();
         if !turns.remove(&start) { turns.insert(start); }
         pane.chat.invalidate_message_row(start);
-        let new_count = Self::build_chat_rows(&pane.chat, pane.chat.visible_running()).borrow().list_item_count();
-        update_worked_turn_rows(&pane.chat.list_state, &pane.chat.list_rows, first_row, new_count);
         cx.notify();
     }
 

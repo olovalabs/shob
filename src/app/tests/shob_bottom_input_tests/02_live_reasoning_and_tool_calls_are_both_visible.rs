@@ -106,7 +106,7 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
 }
 
 #[test]
-fn long_tool_activity_follows_the_tail_and_scrolls_independently() {
+fn long_tool_activity_uses_the_transcripts_scroll_position() {
     use agent_bridge::AgentEvent;
 
     let mut app = TestAppContext::new();
@@ -125,6 +125,9 @@ fn long_tool_activity_follows_the_tail_and_scrolls_independently() {
         );
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;
         chat.running = true;
+        for i in 0..16 {
+            chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Status, format!("History {i}"))));
+        }
         push_chat_event(
             &mut chat.messages,
             AgentEvent::Text("I’ll inspect the project first.".into()),
@@ -161,14 +164,13 @@ fn long_tool_activity_follows_the_tail_and_scrolls_independently() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
+    cx.run_until_parked();
     cx.draw_frame().unwrap();
-    let bounds = cx
-        .debug_bounds("chat-activity-scroll")
-        .expect("bounded tool activity");
-    assert_eq!(bounds.size.height, ACTIVITY_VIEWPORT_HEIGHT);
-    assert!(cx.debug_bounds("tool-row-40").is_some());
+    let bounds = cx.debug_bounds("agent-chat").expect("transcript viewport");
+    let last_call = cx.debug_bounds("tool-row-56").expect("followed tool tail");
+    assert!(bounds.contains(&last_call.center()));
     assert!(cx.debug_bounds("tool-edit-stat").is_some());
-    assert!(cx.debug_bounds("tool-row-1").is_none());
+    assert!(cx.debug_bounds("tool-row-17").is_none());
     assert!(cx.debug_bounds("agent-change-summary").is_none());
     capture_chat_test(&mut cx, "live-tool-activity.png");
     let outer_offset = state.read_with(&cx, |state, _| {
@@ -180,26 +182,43 @@ fn long_tool_activity_follows_the_tail_and_scrolls_independently() {
             .logical_scroll_top()
     });
     cx.simulate_event(gpui::ScrollEvent {
-        position: bounds.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(900.0))),
+        position: last_call.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(750.0))),
         ..Default::default()
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("tool-row-1").is_some());
-    assert!(cx.debug_bounds("tool-row-40").is_none());
+    assert!(cx.debug_bounds("tool-row-17").is_some());
+    assert!(cx.debug_bounds("tool-row-56").is_none());
+    let detached = state.read_with(&cx, |state, _| {
+        let list = &state.pane_ref(pane_id).unwrap().chat.list_state;
+        assert!(!list.is_following_tail(), "the gesture over a tool must detach the transcript itself");
+        assert_ne!(list.logical_scroll_top(), outer_offset);
+        list.logical_scroll_top()
+    });
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        let event = AgentEvent::ToolStart {
+            id: Some("new-call".into()), name: "read".into(), input: r#"{"path":"README.md"}"#.into(),
+        };
+        chat.observe_status(&event);
+        push_chat_event(&mut chat.messages, event);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
     state.read_with(&cx, |state, _| {
         let list = &state.pane_ref(pane_id).unwrap().chat.list_state;
-        assert!(list.is_following_tail());
-        assert_eq!(list.logical_scroll_top(), outer_offset);
+        assert!(!list.is_following_tail());
+        assert_eq!(list.logical_scroll_top(), detached, "new activity must not move the reader");
     });
     cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-900.0))),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-2400.0))),
         ..Default::default()
     });
     cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |state, _| state.pane_ref(pane_id).unwrap().chat.list_state.is_following_tail()));
     let link = cx
-        .debug_bounds("tool-file-1-40")
+        .debug_bounds("tool-file-1-56")
         .expect("editable file path link");
     cx.simulate_click(link.center(), Modifiers::none());
     cx.draw_frame().unwrap();

@@ -5,7 +5,8 @@ use std::{
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, LayoutId, ListState, Pixels, Size, Style, Window, point, px, size,
+    InspectorElementId, LayoutId, ListState, ParentElement, Pixels, Size, Style, Styled, Window,
+    div, point, px, size,
 };
 
 use super::{
@@ -120,6 +121,23 @@ struct Block {
     context: Arc<NodeContext>,
 }
 
+impl Block {
+    fn render(
+        &self,
+        index: usize,
+        after_heading: bool,
+        context: &NodeContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let mut block_context = (*self.context).clone();
+        block_context.code_block_actions = context.code_block_actions.clone();
+        block_context.style.heading_font_size = context.style.heading_font_size.clone();
+        self.node
+            .render(index, index == 0, after_heading, &block_context, window, cx)
+    }
+}
+
 /// A Fenwick index supports append, height correction, and viewport lookup
 /// without rebuilding a growing prefix of block descriptors or offsets.
 #[derive(Default)]
@@ -161,7 +179,10 @@ impl Flow {
             .retained
             .as_ref()
             .and_then(|retained| retained.lock().unwrap().heights.get(&(count - 1)).copied());
-        let height = cached.map_or(32., |measurement| measurement.height);
+        let height = cached.map_or_else(
+            || block.node.estimated_height(),
+            |measurement| measurement.height,
+        );
         let sum = self.prefix(count - 1) - self.prefix(start) + height;
         self.blocks.push(Arc::new(block));
         self.heights.push(height);
@@ -227,14 +248,35 @@ impl Flow {
 pub(crate) struct FlowSnapshot {
     pub(crate) flow: Arc<Mutex<Flow>>,
     pub(crate) count: usize,
+    pub(crate) layout_inline: bool,
 }
 
 impl FlowSnapshot {
-    pub(crate) fn new(flow: &Arc<Mutex<Flow>>) -> Self {
+    pub(crate) fn new(flow: &Arc<Mutex<Flow>>, compact_document: bool) -> Self {
+        let count = flow.lock().unwrap().blocks.len();
         Self {
-            count: flow.lock().unwrap().blocks.len(),
+            count,
             flow: flow.clone(),
+            layout_inline: compact_document && count <= 16,
         }
+    }
+
+    pub(crate) fn render_inline(
+        &self,
+        context: &NodeContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> gpui::Div {
+        let blocks = self.flow.lock().unwrap().blocks[..self.count].to_vec();
+        let mut after_heading = false;
+        div()
+            .w_full()
+            .min_w_0()
+            .children(blocks.iter().enumerate().map(|(index, block)| {
+                let element = block.render(index, after_heading, context, window, cx);
+                after_heading = block.node.is_heading();
+                element
+            }))
     }
 
     pub(crate) fn selected_text(&self) -> String {
@@ -274,7 +316,7 @@ impl Element for FlowElement {
         window: &mut Window,
         _: &mut App,
     ) -> (LayoutId, ()) {
-        let FlowSnapshot { flow, count } = self.snapshot.clone();
+        let FlowSnapshot { flow, count, .. } = self.snapshot.clone();
         (
             window.request_measured_layout(Style::default(), move |known, available, _, _| {
                 let width = known.width.unwrap_or(match available.width {
@@ -301,7 +343,7 @@ impl Element for FlowElement {
         if bottom <= 0. || mask.top() >= bounds.bottom() {
             return Self::PrepaintState::default();
         }
-        let FlowSnapshot { flow, count } = &self.snapshot;
+        let FlowSnapshot { flow, count, .. } = &self.snapshot;
         let (anchor_index, anchor_origin) = {
             let flow = flow.lock().unwrap();
             let index = flow.at(top, *count);
@@ -335,13 +377,7 @@ impl Element for FlowElement {
             if index > anchor_index && offset > bottom + correction {
                 break;
             }
-            let mut context = (*block.context).clone();
-            context.code_block_actions = self.context.code_block_actions.clone();
-            context.style.heading_font_size = self.context.style.heading_font_size.clone();
-            let mut element =
-                block
-                    .node
-                    .render(index, index == 0, prev_is_heading, &context, window, cx);
+            let mut element = block.render(index, prev_is_heading, &self.context, window, cx);
             let measured = element.layout_as_root(
                 Size {
                     width: AvailableSpace::Definite(bounds.size.width),

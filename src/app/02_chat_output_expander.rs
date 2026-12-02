@@ -33,11 +33,75 @@ struct ToolPlainText {
     text: SharedString,
 }
 
+const TOOL_PAGE_BYTES: usize = 8 * 1024;
+const TOOL_PAGE_LINES: usize = 64;
+
+fn tool_page_end(text: &str, start: usize) -> usize {
+    let end = text.floor_char_boundary(start.saturating_add(TOOL_PAGE_BYTES).min(text.len()));
+    text[start..end]
+        .match_indices('\n')
+        .nth(TOOL_PAGE_LINES - 1)
+        .map_or(end, |(offset, _)| start + offset + 1)
+}
+
+fn tool_previous_page(text: &str, start: usize) -> usize {
+    let end = text.ceil_char_boundary(start.saturating_sub(TOOL_PAGE_BYTES));
+    text[end..start]
+        .rmatch_indices('\n')
+        .nth(TOOL_PAGE_LINES)
+        .map_or(end, |(offset, _)| end + offset + 1)
+}
+
 impl gpui::RenderOnce for ToolPlainText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        TextView::plain(self.id, self.text, window, cx)
-            .selectable(true)
-            .w_full()
+        let first_end = tool_page_end(&self.text, 0);
+        let output = div().w_full().min_w_0();
+        if first_end == self.text.len() {
+            return output.child(
+                TextView::plain(self.id, self.text, window, cx)
+                    .selectable(true)
+                    .w_full(),
+            );
+        }
+
+        let page = window.use_keyed_state(
+            SharedString::from(format!("{}-page", self.id)),
+            cx,
+            |_, _| 0usize,
+        );
+        let start = *page.read(cx);
+        let start = if start < self.text.len() {
+            self.text.floor_char_boundary(start)
+        } else {
+            0
+        };
+        let end = tool_page_end(&self.text, start);
+        let change_page = |id: &'static str, label: &'static str, target| {
+            let page = page.clone();
+            div().debug_selector(move || id.into()).child(
+                Button::new(id).small().ghost().label(label).on_click(move |_, _, cx| {
+                    page.update(cx, |start, cx| {
+                        *start = target;
+                        cx.notify();
+                    });
+                }),
+            )
+        };
+        output
+            .child(
+                TextView::plain(self.id, SharedString::from(&self.text[start..end]), window, cx)
+                    .selectable(true)
+                    .w_full(),
+            )
+            .child(
+                div().flex().gap(px(6.0)).items_center().pt(px(4.0))
+                    .when(start > 0, |controls| controls.child(change_page(
+                        "chat-tool-output-previous", "Previous output", tool_previous_page(&self.text, start),
+                    )))
+                    .when(end < self.text.len(), |controls| controls.child(change_page(
+                        "chat-tool-output-next", "Next output", end,
+                    ))),
+            )
     }
 }
 
@@ -97,14 +161,7 @@ fn chat_console_output(
     let has_command = !command.full.is_empty();
     let hidden = command.full.len().saturating_sub(command.preview.len())
         + output.full.len().saturating_sub(output.preview.len());
-    let mut scroll = div()
-        .id(SharedString::from(format!(
-            "tool-console-{pane_id}-{index}"
-        )))
-        .w_full()
-        .min_w_0()
-        .max_h(px(300.0))
-        .overflow_y_scroll();
+    let mut scroll = div().w_full().min_w_0();
     if has_command {
         scroll = scroll.child(chat_console_section(
             SharedString::from(format!("copy-tool-cmd-{pane_id}-{index}")),
@@ -182,16 +239,10 @@ fn chat_tool_output_block(
         } else {
             tokens.text_secondary
         })
-        .child(
-            div()
-                .id(id.clone())
-                .max_h(px(300.0))
-                .overflow_y_scroll()
-                .child(ToolPlainText {
-                    id: format!("{id}-text").into(),
-                    text,
-                }),
-        )
+        .child(ToolPlainText {
+            id: format!("{id}-text").into(),
+            text,
+        })
 }
 
 fn shell_command(input: &str, parsed: Option<&serde_json::Value>) -> String {
@@ -1311,12 +1362,42 @@ fn tool_failure_label(title: &str, output: &str) -> String {
     "Failed".into()
 }
 
+const TOOL_FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
+
+fn tool_feedback_motion(tool: &ChatTool, tokens: ThemeTokens, cx: &App) -> Option<impl IntoElement> {
+    let start = tool.feedback_at?;
+    if cx.reduce_motion() || start.elapsed() >= TOOL_FEEDBACK_DURATION {
+        return None;
+    }
+    let color = match tool.state {
+        ToolState::Completed => tokens.block_success,
+        ToolState::Failed => tokens.block_failure,
+        _ => tokens.chat().foreground,
+    };
+    Some(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let elapsed = start.elapsed();
+                if elapsed < TOOL_FEEDBACK_DURATION {
+                    let remaining = 1.0 - elapsed.as_secs_f32() / TOOL_FEEDBACK_DURATION.as_secs_f32();
+                    window.paint_quad(gpui::fill(bounds, color.opacity(0.12 * remaining * remaining)));
+                    window.request_animation_frame();
+                }
+            },
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
+
 fn chat_tool_header(
     pane_id: usize,
     index: usize,
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
+    cx: &App,
 ) -> impl IntoElement {
     let view = &tool.display.view;
     let running = tool.state == ToolState::Running;
@@ -1336,6 +1417,10 @@ fn chat_tool_header(
         .id(SharedString::from(format!("tool-row-{pane_id}-{index}")))
         .debug_selector(move || format!("tool-row-{index}"))
         .tab_index(0)
+        .role(gpui::Role::Button)
+        .when_some(tool_feedback_motion(tool, tokens, cx), |row, feedback| {
+            row.relative().child(feedback)
+        })
         .hover(move |style| style.text_color(tokens.chat().foreground))
         .focus_visible(move |style| style.text_color(tokens.chat().foreground))
         .tooltip(move |window, cx| {

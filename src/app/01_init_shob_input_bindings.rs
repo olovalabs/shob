@@ -214,6 +214,7 @@ struct ChatTool {
     preview_truncated: bool,
     batch_result: Option<Arc<chat_batch::BatchResult>>,
     state: ToolState,
+    feedback_at: Option<std::time::Instant>,
     expanded_calls: [bool; embedded::MAX_BATCH_CALLS],
     expanded: bool,
     /// Argument and output derivatives computed once when the tool starts.

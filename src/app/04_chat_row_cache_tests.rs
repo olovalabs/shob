@@ -48,9 +48,6 @@ mod chat_row_cache_tests {
 
     #[test]
     fn completed_turn_disclosure_hides_progress_and_keeps_final_answer() {
-        for (count, hidden) in [(6, 0), (8, 0), (9, 3), (20, 14)] {
-            assert_eq!(hidden_activity_rows(count), hidden);
-        }
         let mut chat = PaneChat { running: true, ..Default::default() };
         let mut user = ChatMessage::new(ChatRole::User, "prompt".into());
         user.source_timestamp = Some(1_000);
@@ -146,9 +143,17 @@ mod chat_row_cache_tests {
                     input: "{}".into(),
                 },
             );
+            if id == "one" {
+                build(&chat).borrow_mut().sync_scroll_rows(&chat.list_state, 3, true);
+                chat.list_state.scroll_to(gpui::ListOffset { item_ix: 2, offset_in_item: px(7.0) });
+            }
         }
         apply(&mut chat, AgentEvent::Text("answer".into()));
         let snapshot = build(&chat);
+        snapshot.borrow_mut().sync_scroll_rows(&chat.list_state, 6, false);
+        assert_eq!(chat.list_state.logical_scroll_top(), gpui::ListOffset { item_ix: 3, offset_in_item: px(7.0) },
+            "the first call remains the reader's anchor when a summary is inserted above it");
+        assert!(matches!(&snapshot.borrow().rows[3], ChatRow::ToolCall { index: 2, .. }));
         apply(
             &mut chat,
             AgentEvent::ToolEnd {
@@ -222,7 +227,7 @@ mod chat_row_cache_tests {
         chat.running = true;
         build(&chat);
         assert!(matches!(
-            &snapshot.borrow().rows[3],
+            &snapshot.borrow().rows[5],
             ChatRow::Message {
                 copy_range: None,
                 ..
@@ -231,7 +236,7 @@ mod chat_row_cache_tests {
         chat.running = false;
         build(&chat);
         assert!(matches!(
-            &snapshot.borrow().rows[3],
+            &snapshot.borrow().rows[5],
             ChatRow::Message {
                 copy_range: Some((1, 4)),
                 ..
@@ -299,6 +304,42 @@ mod chat_row_cache_tests {
             matches!(&snapshot.borrow().rows[1], ChatRow::Subagents { rows, .. }
             if rows[0].status == "finished")
         );
+    }
+
+    #[test]
+    fn joined_worker_shows_progress_and_does_not_stay_running_without_a_final_report() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        let name = embedded::subagent_tool::NAME.to_owned();
+        let id = "delegation".to_owned();
+        let mut worker = subagent_chat::Worker {
+            id: "worker".into(),
+            title: "Reviewer".into(),
+            status: "running".into(),
+            transcript: None,
+            result: None,
+        };
+        apply(&mut chat, AgentEvent::ToolStart { id: Some(id.clone()), name: name.clone(), input: "{}".into() });
+        apply(&mut chat, AgentEvent::Subagents { tool_id: id.clone(), workers: vec![worker.clone()] });
+        let snapshot = build(&chat);
+        apply(&mut chat, AgentEvent::ToolUpdate {
+            id: Some(id.clone()), name: name.clone(), output: "Reviewer (turn 2): Running read\npartial text".into(),
+        });
+        build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::Subagents { rows, .. }
+            if rows[0].detail.as_deref() == Some("Reviewer (turn 2): Running read")));
+
+        apply(&mut chat, AgentEvent::ToolEnd { id: Some(id.clone()), name, output: "Worker disconnected".into(), failed: true });
+        apply(&mut chat, AgentEvent::Subagents { tool_id: id.clone(), workers: vec![worker.clone()] });
+        build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::Subagents { rows, .. }
+            if !rows[0].is_active() && rows[0].detail.as_deref() == Some("Worker disconnected")));
+
+        worker.status = "failed".into();
+        worker.result = Some("Worker exceeded its turn budget\npartial findings".into());
+        apply(&mut chat, AgentEvent::Subagents { tool_id: id, workers: vec![worker] });
+        build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::Subagents { rows, .. }
+            if rows[0].status == "failed" && rows[0].detail.as_deref() == Some("Worker exceeded its turn budget")));
     }
 
     #[test]
@@ -371,10 +412,10 @@ fn chat_row_contains(row: &ChatRow, message_index: usize) -> bool {
     match row {
         ChatRow::Worked { start, .. } => *start == message_index,
         ChatRow::Subagents { start, .. } => *start == message_index,
-        ChatRow::ToolGroup {
-            start, messages, ..
-        } => (*start..*start + messages.len()).contains(&message_index),
-        ChatRow::Message { index, .. } => *index == message_index,
+        ChatRow::ToolGroup { start, messages, open, .. } => {
+            !open && (*start..*start + messages.len()).contains(&message_index)
+        }
+        ChatRow::Message { index, .. } | ChatRow::ToolCall { index, .. } => *index == message_index,
         ChatRow::Running(_) => false,
     }
 }
@@ -655,7 +696,6 @@ struct PaneChat {
     agent_draft: String,
     /// Virtualized transcript state. Only rows near the viewport are built.
     list_state: ListState,
-    list_rows: std::cell::Cell<usize>,
     list_key: std::cell::Cell<u64>,
     row_cache: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
     active_dirty: std::cell::Cell<bool>,
@@ -727,7 +767,6 @@ impl Default for PaneChat {
             terminal_draft: String::new(),
             agent_draft: String::new(),
             list_state: new_chat_list(),
-            list_rows: std::cell::Cell::new(0),
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
             active_dirty: std::cell::Cell::new(false),
