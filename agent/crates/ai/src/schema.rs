@@ -454,6 +454,16 @@ fn primary_string_property(schema: &Value) -> Option<&str> {
     })
 }
 
+/// Decode an object wrapped in a wire string without validating its fields.
+/// Tool-specific preparation may still need to rewrite those fields.
+pub fn decode_tool_argument_object(tool: &Tool, raw: &str) -> Option<Value> {
+    if !expects_object(tool.parameters.as_value()) {
+        return None;
+    }
+    let decoded = crate::json_parse::parse_terminal_tool_arguments(raw);
+    decoded.is_object().then_some(decoded)
+}
+
 /// Normalize common LLM/provider wire-format deviations before JSON-Schema
 /// validation. This intentionally only applies object-shape heuristics when
 /// the tool schema expects an object; tools whose schema accepts strings retain

@@ -119,18 +119,25 @@ async fn prepare_arguments_folds_legacy_oldtext_newtext_into_edits() {
         tools: vec![Arc::new(tool)],
     };
 
-    // call 1: raw legacy args `{oldText, newText}`; call 2: text "done".
+    let legacy = serde_json::json!({ "oldText": "before", "newText": "after" });
+    let wrapped = serde_json::Value::String(legacy.to_string());
     let tool_use = AssistantMessage {
         role: ai::types::AssistantRole,
-        content: vec![Content::ToolCall(ToolCall {
-            kind: ai::types::ToolCallType,
-            id: "tool-1".to_string(),
-            name: "edit".to_string(),
-            arguments: serde_json::json!({ "oldText": "before", "newText": "after" }),
-            thought_signature: None,
-            namespace: None,
-            recorded: None,
-        })],
+        content: [legacy, wrapped]
+            .into_iter()
+            .enumerate()
+            .map(|(i, arguments)| {
+                Content::ToolCall(ToolCall {
+                    kind: ai::types::ToolCallType,
+                    id: format!("tool-{i}"),
+                    name: "edit".to_owned(),
+                    arguments,
+                    thought_signature: None,
+                    namespace: None,
+                    recorded: None,
+                })
+            })
+            .collect(),
         api: Api::Other("openai-responses".into()),
         provider: "mock".to_string(),
         model: "mock".to_string(),
@@ -159,7 +166,7 @@ async fn prepare_arguments_folds_legacy_oldtext_newtext_into_edits() {
     let executed = executed.lock().expect("executed lock").clone();
     assert_eq!(
         executed,
-        vec![serde_json::json!([{"oldText": "before", "newText": "after"}])],
+        vec![serde_json::json!([{"oldText": "before", "newText": "after"}]); 2],
         "prepare_arguments should fold oldText/newText into edits before validation"
     );
 }

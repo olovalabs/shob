@@ -1633,13 +1633,16 @@ async fn prepare_tool_call(
 type PreparedArguments = Result<(ToolCall, serde_json::Value), String>;
 
 fn prepare_tool_arguments(tool: &dyn AgentTool, tool_call: &ToolCall) -> PreparedArguments {
-    // Normalize string-form wire arguments before tool-specific preparation.
-    // This keeps compatibility hooks from erasing malformed input while also
-    // ensuring repaired/bare-string arguments actually reach the executor.
     let mut prepared_call = tool_call.clone();
-    if tool_call.arguments.is_string() {
-        prepared_call.arguments = validate_tool_arguments(tool.validation_schema(), tool_call)
-            .map_err(|error| error.to_string())?;
+    if let Some(raw) = tool_call.arguments.as_str() {
+        let schema = tool.validation_schema();
+        prepared_call.arguments = match ai::schema::decode_tool_argument_object(schema, raw) {
+            Some(object) => object,
+            // Keep malformed-wire diagnostics and bare-string compatibility.
+            None => {
+                validate_tool_arguments(schema, tool_call).map_err(|error| error.to_string())?
+            }
+        };
     }
     prepared_call.arguments = tool
         .prepare_arguments(prepared_call.arguments)
