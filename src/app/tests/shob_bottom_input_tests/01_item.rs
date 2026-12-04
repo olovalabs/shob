@@ -815,7 +815,7 @@ fn oversized_tool_output_is_previewed_without_losing_the_full_text() {
 }
 
 #[test]
-fn tool_inputs_stay_available_to_session_context_without_entering_the_tool_header() {
+fn tool_headers_summarize_inputs_without_losing_session_context() {
     let input = format!(r#"{{"payload":"{}"}}"#, "x".repeat(20_000));
     let display = ToolDisplay::new("custom_tool", &input);
     assert_eq!(display.input.as_ref(), input);
@@ -831,7 +831,7 @@ fn tool_inputs_stay_available_to_session_context_without_entering_the_tool_heade
         &serde_json::json!({"command": long_command}).to_string(),
     );
     assert_eq!(shell.shell_command.as_deref(), Some(long_command.as_str()));
-    assert!(shell.view.subtitle.is_empty());
+    assert_eq!(shell.view.subtitle, "printf λ");
     assert!(ToolDisplay::new("shell", r#"{"unsupported":"value"}"#).view.subtitle.is_empty());
 
     let described = ToolDisplay::new(
@@ -863,6 +863,55 @@ fn tool_inputs_stay_available_to_session_context_without_entering_the_tool_heade
         r#"{"path":"a.rs","edits":[{"oldText":"old\nline","newText":"new\nline"},{"oldText":"gone","newText":""}]}"#,
     );
     assert_eq!(edit.change_counts, Some((2, 3)));
+}
+
+#[test]
+fn shell_status_metadata_does_not_replace_output() {
+    use agent_bridge::AgentEvent;
+
+    let metadata = r#"{"metadata":{"status":"completed","truncated":false,"exit":0}}"#;
+    for (name, streamed, expected) in [
+        ("shell", "", ""),
+        ("shell", "project files", "project files"),
+        ("read", "", metadata),
+    ] {
+        let mut messages = Vec::new();
+        let id = Some("call".into());
+        push_chat_event(
+            &mut messages,
+            AgentEvent::ToolStart {
+                id: id.clone(),
+                name: name.into(),
+                input: String::new(),
+            },
+        );
+        if !streamed.is_empty() {
+            push_chat_event(
+                &mut messages,
+                AgentEvent::ToolUpdate {
+                    id: id.clone(),
+                    name: "ACP tool".into(),
+                    output: streamed.into(),
+                },
+            );
+        }
+        push_chat_event(
+            &mut messages,
+            AgentEvent::ToolEnd {
+                id,
+                name: "ACP tool".into(),
+                output: metadata.into(),
+                failed: false,
+            },
+        );
+        let tool = messages[0].tool.as_ref().unwrap();
+        assert!(tool.state == ToolState::Completed);
+        assert_eq!(tool.output.as_ref(), expected);
+        assert_eq!(
+            tool.output_line.as_deref(),
+            (!expected.is_empty()).then_some(expected)
+        );
+    }
 }
 
 #[test]

@@ -1302,6 +1302,9 @@ fn chat_tool_header(
         .when_some(tool.display.change_counts.filter(|_| tool.state == ToolState::Completed), |row, counts| {
             row.child(tool_edit_stat(counts, tokens))
         })
+        .when(activity == ToolActivity::Shell && tool.state == ToolState::Completed, |row| {
+            row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("· Succeeded"))
+        })
         .when(failed, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
             .child(format!("· {}", tool_failure_label(&view.title, &tool.output)))))
         .when(tool.state == ToolState::Unknown, |row| {

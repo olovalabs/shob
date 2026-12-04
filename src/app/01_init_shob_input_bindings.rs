@@ -597,12 +597,18 @@ struct ToolDisplay {
 impl ToolDisplay {
     fn new(name: &str, input: &str) -> Self {
         let parsed = serde_json::from_str::<serde_json::Value>(input.trim()).ok();
-        let view = tool_view(name, input, parsed.as_ref());
+        let mut view = tool_view(name, input, parsed.as_ref());
         let change_counts = tool_input_change_counts(name, &view.title, parsed.as_ref(), input.len());
         let shell_command = is_shell_tool(name)
             .then(|| shell_command(input, parsed.as_ref()))
             .filter(|command| !command.is_empty())
             .map(SharedString::from);
+        if view.subtitle.is_empty()
+            && let Some(command) = shell_command.as_deref()
+        {
+            let end = command.floor_char_boundary(command.len().min(512));
+            view.subtitle = clip_tool_text(first_line(&command[..end]), 80).0;
+        }
         Self {
             view,
             batch_calls: if chat_batch::is_batch(name) {
@@ -820,8 +826,8 @@ mod compact_tool_tests {
         let custom = ToolDisplay::new("custom", r#"{"query":"private","payload":{"nested":"value"}}"#);
         assert!(custom.view.subtitle.is_empty());
 
-        let shell = ToolDisplay::new("bash", r#"{"command":"echo hidden"}"#);
-        assert!(shell.view.subtitle.is_empty());
-        assert_eq!(shell.shell_command.as_deref(), Some("echo hidden"));
+        let shell = ToolDisplay::new("bash", r#"{"command":"echo hello"}"#);
+        assert_eq!(shell.view.subtitle, "echo hello");
+        assert_eq!(shell.shell_command.as_deref(), Some("echo hello"));
     }
 }

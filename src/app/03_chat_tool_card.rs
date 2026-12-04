@@ -217,6 +217,25 @@ fn created_chat_pull_request(messages: &[Arc<ChatMessage>], event: &agent_bridge
     git_hosting::created_pull_request(command, tail)
 }
 
+fn is_shell_status_output(output: &str) -> bool {
+    if output.len() > 512 || !output.trim_start().starts_with('{') {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(output) else {
+        return false;
+    };
+    value.as_object().is_some_and(|object| object.len() == 1)
+        && value["metadata"].as_object().is_some_and(|metadata| {
+            metadata.len() == 3
+                && matches!(
+                    metadata.get("status").and_then(serde_json::Value::as_str),
+                    Some("pending" | "in_progress" | "completed" | "failed")
+                )
+                && metadata.get("truncated").is_some_and(serde_json::Value::is_boolean)
+                && metadata.get("exit").is_some_and(|exit| exit.is_null() || exit.is_i64())
+        })
+}
+
 fn update_chat_tool(
     messages: &mut Vec<Arc<ChatMessage>>,
     id: Option<String>,
@@ -226,6 +245,11 @@ fn update_chat_tool(
     live: bool,
 ) {
     let existing = running_chat_tool_index(messages, id.as_deref(), &name);
+    let shell = existing
+        .and_then(|index| messages[index].tool.as_ref())
+        .map_or_else(|| is_shell_tool(&name), |tool| tool.display.view.title == "Shell");
+    // ACP can send a status-only snapshot after streaming real shell output.
+    let output = if shell && is_shell_status_output(&output) { String::new() } else { output };
     let workers = if state == ToolState::Completed {
         subagent_chat::legacy(&name, &output)
     } else {
