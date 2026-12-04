@@ -719,6 +719,97 @@ fn loopback_tool_latency_benchmark() {
 }
 
 #[test]
+#[ignore = "run with scripts/bench-agent-stream.py --tool-workflow"]
+fn loopback_tool_workflow_benchmark() {
+    use agent_bridge::{AgentBridge, AgentEvent};
+    use std::time::{Duration, Instant};
+
+    const SAMPLES: usize = 21;
+    let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
+    let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
+    agent_bridge::set_wake(Arc::new(move || {
+        let _ = wake_tx.try_send(());
+    }));
+    let mut workloads = [
+        (
+            "separate",
+            "Benchmark separate search and read.",
+            ["grep", "read", "read"].as_slice(),
+        ),
+        (
+            "grouped",
+            "Benchmark grouped search and read.",
+            ["codemode"].as_slice(),
+        ),
+        (
+            "context",
+            "Benchmark one-pass context search.",
+            ["codemode"].as_slice(),
+        ),
+    ]
+    .map(|(name, prompt, tools)| {
+        let bridge = AgentBridge::spawn_model(&cwd, Some("bench/fixture")).unwrap();
+        (name, prompt, tools, bridge, Vec::with_capacity(SAMPLES - 1))
+    });
+    for sample in 0..SAMPLES {
+        let expected_answer = format!(
+            "workflow-{sample:02}-alpha.txt:2 engine=113\nworkflow-{sample:02}-beta.txt:2 engine=127"
+        );
+        for (name, prompt, expected_tools, bridge, warm) in &mut workloads {
+            let prompt = format!("{prompt} {sample:02}");
+            let start = Instant::now();
+            bridge.send_prompt(&prompt).unwrap();
+            let mut answer = String::new();
+            let mut tools = Vec::new();
+            let mut answer_time = None;
+            'turn: loop {
+                assert!(bridge.poll_requests().is_empty());
+                for event in bridge.poll() {
+                    match event {
+                        AgentEvent::ToolEnd {
+                            name, output, failed, ..
+                        } => {
+                            assert!(!failed, "{name}: {output}");
+                            tools.push(name);
+                        }
+                        AgentEvent::Text(text) => {
+                            answer.push_str(&text);
+                            answer_time = Some(start.elapsed().as_micros());
+                        }
+                        AgentEvent::Done => break 'turn,
+                        AgentEvent::Error(error) => panic!("{name}: {error}"),
+                        AgentEvent::Closed => panic!("{name}: session closed"),
+                        _ => {}
+                    }
+                }
+                let remaining = Duration::from_secs(10).saturating_sub(start.elapsed());
+                wake_rx.recv_timeout(remaining).unwrap_or_else(|error| {
+                    panic!("{name} sample {sample} did not settle: {error}")
+                });
+            }
+            tools.sort_unstable();
+            assert_eq!(tools, *expected_tools);
+            assert_eq!(answer, expected_answer);
+            let elapsed = answer_time.unwrap();
+            if sample == 0 {
+                println!("workflow variant={name} cold_answer_us={elapsed}");
+            } else {
+                warm.push(elapsed);
+            }
+        }
+    }
+    for (name, _, _, _, mut warm) in workloads {
+        warm.sort_unstable();
+        let p50 = warm[warm.len().div_ceil(2) - 1];
+        let p95 = warm[(warm.len() * 95).div_ceil(100) - 1];
+        println!(
+            "workflow variant={name} warm_n={} answer_p50_us={p50} answer_p95_us={p95}",
+            warm.len(),
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires an authorized Antigravity test account in the embedded credential store"]
 fn live_native_antigravity_smoke() {
     use agent_bridge::AgentEvent;

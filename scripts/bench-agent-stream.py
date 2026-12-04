@@ -2,7 +2,8 @@
 """Run the Shob bridge benchmark against a deterministic local SSE endpoint.
 
 Build with cargo test --locked --bin shob --no-run, then pass the printed
-test executable. Use --tools-only for the native tool baselines. Pass --cli
+test executable. Use --tools-only for native tool baselines or --tool-workflow
+to compare separate calls, grouped calls, and one-pass grep. Pass --cli
 with the path to a Shob binary to run a matching RPC workload or to select the
 subprocess backend with --rpc.
 """
@@ -44,6 +45,66 @@ TOOL_WORKLOADS = {
 }
 
 
+WORKFLOW_PROMPTS = {
+    "Benchmark separate search and read.": ("separate", 3),
+    "Benchmark grouped search and read.": ("grouped", 2),
+    "Benchmark one-pass context search.": ("context", 2),
+}
+WORKFLOW_SAMPLES = 21  # Includes one cold turn; must match loopback_tool_workflow_benchmark.
+WORKFLOW_HIT = r"^(workflow-\d{2}-[a-z]+\.txt):(\d+): workflow_marker$"
+
+
+def workflow_files(sample):
+    return {f"workflow-{sample}-alpha.txt": "engine=113", f"workflow-{sample}-beta.txt": "engine=127"}
+
+
+def workflow_reply(messages, sample, variant):
+    files = workflow_files(sample)
+    answer = "\n".join(f"{path}:2 {value}" for path, value in files.items())
+    user_index = next(i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "user")
+    turn = messages[user_index + 1:]
+    results = [message for message in turn if message["role"] == "tool"]
+    if not results:
+        grep = {"pattern": "workflow_marker", "literal": True, "glob": f"workflow-{sample}-*.txt"}
+        if variant == "separate":
+            return [("grep", grep)], None
+        if variant == "context":
+            grep["afterContext"] = 1
+            return [("codemode", {"code": f"return await tools.grep({json.dumps(grep)});"})], None
+        script = (
+            '// @options: {"timeout_ms":5000}\n'
+            f"const matches = await tools.grep({json.dumps(grep)});\n"
+            f"const hits = [...matches.matchAll(/{WORKFLOW_HIT}/gm)];\n"
+            "return (await Promise.all(hits.map(async ([, path, line]) => "
+            "`${path}:${Number(line) + 1} ${(await tools.read({path})).trim().split('\\n')[Number(line)]}`)))"
+            ".sort().join('\\n');"
+        )
+        return [("codemode", {"code": script})], None
+    if variant != "separate" and len(results) == 1:
+        output = re.sub(r"^Script completed \(\d+ ms\)\n", "", results[0]["content"]).strip()
+        if variant == "context":
+            expected = "\n".join(f"{path}:1: workflow_marker\n{path}-2- {value}"
+                                 for path, value in files.items())
+        else:
+            expected = answer
+        if output == expected:
+            return None, answer
+    if variant == "separate":
+        hits = re.findall(WORKFLOW_HIT, results[0]["content"], re.M)
+        paths = sorted(path for path, line in hits if line == "1")
+        if paths == sorted(files):
+            if len(results) == 1:
+                return [("read", {"path": path}) for path in paths], None
+            calls = {call["id"]: json.loads(call["function"]["arguments"])["path"]
+                     for message in turn for call in message.get("tool_calls", [])
+                     if call["function"]["name"] == "read"}
+            if len(results) == 3 and {
+                calls[result["tool_call_id"]]: result["content"].strip() for result in results[1:]
+            } == {path: "workflow_marker\n" + value for path, value in files.items()}:
+                return None, answer
+    raise ValueError(f"Unexpected workflow evidence: {results!r}")
+
+
 class Fixture(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -73,7 +134,19 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         request_tools = run_tools and messages and messages[-1]["role"] != "tool"
         workload = TOOL_WORKLOADS.get(prompt)
         tools = workload if workload and messages[-1]["role"] != "tool" else None
-        if "Plan the fixture change." in prompts:
+        answer = None
+        workflow, _, sample = (prompt or "").rpartition(" ")
+        if workflow in WORKFLOW_PROMPTS:
+            try:
+                tools, answer = workflow_reply(messages, sample, WORKFLOW_PROMPTS[workflow][0])
+            except (ValueError, KeyError) as error:
+                print(f"{prompt} {error}", flush=True)
+                self.send_error(400)
+                return
+            # Artificial provider wait is part of the workload, not a timing assertion.
+            if self.server.workflow_provider_delay:
+                time.sleep(self.server.workflow_provider_delay)
+        elif "Plan the fixture change." in prompts:
             advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
             if not {"codemode", "propose_plan"} <= advertised or advertised & {"read", "grep", "write", "batch"}:
                 self.send_error(400, f"Unexpected Plan Mode tool declarations: {sorted(advertised)}")
@@ -177,6 +250,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             if send(frame) and send(end):
                 self.wfile.write(b"0\r\n\r\n")
             return
+        if answer is not None:
+            token["choices"][0]["delta"]["content"] = answer
+            tokens, delay = 1, 0
         frame = ("data: " + json.dumps(token) + "\n\n").encode()
         if burst:
             if not send(frame * tokens):
@@ -262,13 +338,23 @@ def main():
     only.add_argument("--plan-mode", action="store_true", help="run only the embedded Plan Mode tool-policy fixture")
     only.add_argument("--tools-only", action="store_true", help="run only the native tool latency baselines")
     only.add_argument("--tool-feedback", action="store_true", help="measure headless GPUI tool feedback")
+    only.add_argument("--tool-workflow", action="store_true", help="compare separate calls, grouped calls, and context grep")
+    parser.add_argument("--workflow-provider-delay-ms", type=int, default=0,
+                        help="simulate 0–500 ms of model latency per request (default: 0)")
     args = parser.parse_args()
+    if not 0 <= args.workflow_provider_delay_ms <= 500:
+        parser.error("--workflow-provider-delay-ms must be between 0 and 500")
+    if args.workflow_provider_delay_ms and not args.tool_workflow:
+        parser.error("--workflow-provider-delay-ms requires --tool-workflow")
+    if args.tool_workflow and (args.rpc or args.cli):
+        parser.error("--tool-workflow measures the embedded backend only")
     if args.rpc and not args.cli:
         parser.error("--rpc requires --cli pointing to a built Shob binary")
     with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), Fixture
     ) as server:
         server.requests = []
+        server.workflow_provider_delay = args.workflow_provider_delay_ms / 1000
         threading.Thread(target=server.serve_forever, daemon=True).start()
         config = Path(tmp, "config")
         config.mkdir()
@@ -311,6 +397,20 @@ def main():
             subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
                             "--ignored", "--nocapture"], env=env, check=True, timeout=60)
             assert len(server.requests) == 4, server.requests
+            return
+        if args.tool_workflow:
+            for sample in range(WORKFLOW_SAMPLES):
+                for path, value in workflow_files(f"{sample:02}").items():
+                    (cwd / path).write_text(f"workflow_marker\n{value}\n", encoding="utf-8")
+            print(f"workflow simulated_provider_delay_ms={args.workflow_provider_delay_ms}", flush=True)
+            subprocess.run([args.test_executable, "loopback_tool_workflow_benchmark", "--ignored", "--nocapture"],
+                           env=dict(env, SHOB_TOKEN_EFFICIENCY="0"), check=True, timeout=120)
+            prompts = [prompt for _, prompt in server.requests]
+            expected = [f"{prompt} {sample:02}" for sample in range(WORKFLOW_SAMPLES)
+                        for prompt, (_, count) in WORKFLOW_PROMPTS.items() for _ in range(count)]
+            assert prompts == expected, prompts
+            for variant, count in WORKFLOW_PROMPTS.values():
+                print(f"workflow variant={variant} provider_requests_per_turn={count} samples={WORKFLOW_SAMPLES}")
             return
         if args.tools_only:
             benchmark_tools(args.test_executable, env, server)

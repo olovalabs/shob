@@ -318,7 +318,7 @@ pub use tools::tools::{task_list, user_input};
 fn builtin_tool_guideline(name: &str) -> Option<&'static str> {
     Some(match name {
         "batch" => "Use batch for independent read-only calls. Put each tool's fields directly in its calls entry. Send shell commands and mutations as separate top-level calls, never as batch entries.",
-        tools::tools::codemode::NAME => "Use codemode to call workspace tools, even for a single action. Group independent calls in one script with Promise.all (or Promise.allSettled to preserve successes on failure), and await dependent steps in the same script when possible. Call interactive tools separately.",
+        tools::tools::codemode::NAME => "Use codemode to call workspace tools, even for a single action. Group independent calls in one script with Promise.all (or Promise.allSettled to preserve successes on failure), and await dependent steps in the same script when possible. For code lookups, use grep with beforeContext or afterContext when nearby lines are enough; otherwise search and read the relevant ranges in the same script. Return key snippets with paths and line numbers. Call interactive tools separately.",
         "grep" => "Use the built-in ripgrep search for repository text searches. Use rg if a shell pipeline needs search.",
         "bash" | "powershell" => "For noisy builds and tests, request output_mode=compact. Keep raw output when exact text matters.",
         "output" => "Inspect the saved log with output before rerunning a command for missing details.",

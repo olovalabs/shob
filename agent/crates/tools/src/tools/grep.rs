@@ -49,9 +49,15 @@ pub struct GrepInput {
     /// Treat pattern as a literal string instead of regex (default false).
     #[serde(default)]
     pub literal: Option<bool>,
-    /// Number of lines to show before and after each match (default 0).
+    /// Default number of lines before and after each match (default 0).
     #[serde(default)]
     pub context: Option<u32>,
+    /// Override context on the leading side of each match.
+    #[serde(default)]
+    pub before_context: Option<u32>,
+    /// Override context on the trailing side of each match.
+    #[serde(default)]
+    pub after_context: Option<u32>,
     /// Maximum results per page: matching lines in content mode, files otherwise
     /// (default 100, maximum 10000).
     #[serde(default)]
@@ -115,6 +121,7 @@ impl GrepTool {
                  Results are deterministic, breadth-first filename order. Use offset=next_offset from \
                  details to continue unchanged inputs; pages rescan without a cache. Content context \
                  may overlap between pages; matching lines already displayed as context are consumed. \
+                 Use beforeContext or afterContext to fetch nearby evidence in the same scan, without a follow-up read. \
                  Output is capped at {DEFAULT_LIMIT} results by default or {kb}KB. Long lines are \
                  truncated to {GREP_MAX_LINE_LENGTH} chars.",
                 kb = DEFAULT_MAX_BYTES / 1024,
@@ -165,13 +172,15 @@ impl AgentTool for GrepTool {
 
         let cancel = Some(&signal);
         let effective_limit = input.limit.unwrap_or(DEFAULT_LIMIT) as usize;
-        let context_val = input.context.unwrap_or(0) as usize;
+        let context = input.context.unwrap_or(0) as usize;
+        let before_context = input.before_context.map_or(context, |lines| lines as usize);
+        let after_context = input.after_context.map_or(context, |lines| lines as usize);
         if effective_limit == 0 || effective_limit > MAX_SEARCH_LIMIT {
             return Err(AgentError::Validation(format!(
                 "grep limit must be between 1 and {MAX_SEARCH_LIMIT}"
             )));
         }
-        if context_val > MAX_SEARCH_CONTEXT {
+        if context.max(before_context).max(after_context) > MAX_SEARCH_CONTEXT {
             return Err(AgentError::Validation(format!(
                 "grep context must not exceed {MAX_SEARCH_CONTEXT}"
             )));
@@ -216,7 +225,8 @@ impl AgentTool for GrepTool {
                 ContentSearch {
                     matcher: re,
                     glob,
-                    context: context_val,
+                    before_context,
+                    after_context,
                     limit: effective_limit,
                     mode: input.mode,
                     offset: input.offset,

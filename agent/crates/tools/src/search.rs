@@ -46,7 +46,8 @@ pub enum ContentSearchMode {
 pub struct ContentSearch {
     pub matcher: RegexMatcher,
     pub glob: Option<(globset::GlobMatcher, bool)>,
-    pub context: usize,
+    pub before_context: usize,
+    pub after_context: usize,
     pub limit: usize,
     pub mode: ContentSearchMode,
     pub offset: u64,
@@ -105,7 +106,7 @@ impl ContentSearch {
     fn validate(&self) -> Result<(), FileError> {
         if self.limit == 0
             || self.limit > MAX_SEARCH_LIMIT
-            || self.context > MAX_SEARCH_CONTEXT
+            || self.before_context.max(self.after_context) > MAX_SEARCH_CONTEXT
             || self.offset.checked_add(self.limit as u64).is_none()
         {
             return Err(FileError::new(
@@ -117,16 +118,16 @@ impl ContentSearch {
     }
 
     fn searcher(&self) -> Searcher {
-        let context = if self.mode == ContentSearchMode::Content {
-            self.context
+        let (before, after) = if self.mode == ContentSearchMode::Content {
+            (self.before_context, self.after_context)
         } else {
-            0
+            (0, 0)
         };
         SearcherBuilder::new()
             .line_number(self.mode == ContentSearchMode::Content)
             .line_terminator(LineTerminator::crlf())
-            .before_context(context)
-            .after_context(context)
+            .before_context(before)
+            .after_context(after)
             .binary_detection(BinaryDetection::quit(b'\0'))
             .build()
     }
@@ -198,6 +199,10 @@ impl<'a> SearchSink<'a> {
         false
     }
 
+    fn past_trailing_context(&self, number: u64) -> bool {
+        !self.started || number.saturating_sub(self.last_match) > self.search.after_context as u64
+    }
+
     fn content_match(&mut self, mat: &SinkMatch<'_>) -> io::Result<bool> {
         let number = mat.line_number().unwrap_or(1);
         if self.result.position < self.search.offset {
@@ -207,10 +212,7 @@ impl<'a> SearchSink<'a> {
             return Ok(true);
         }
         let at_limit = self.result.returned_results >= self.search.limit;
-        if at_limit
-            && (!self.started
-                || number > self.last_match.saturating_add(self.search.context as u64))
-        {
+        if at_limit && self.past_trailing_context(number) {
             return Ok(self.omit());
         }
         // Preserve trailing context, including matching lines. Such displayed
@@ -220,11 +222,9 @@ impl<'a> SearchSink<'a> {
         if !self.started {
             // Only the first selected match's before-context belongs here,
             // not a distant skipped match's after-context.
-            while self
-                .pending_context
-                .front()
-                .is_some_and(|(line, _)| line.saturating_add(self.search.context as u64) < number)
-            {
+            while self.pending_context.front().is_some_and(|(line, _)| {
+                line.saturating_add(self.search.before_context as u64) < number
+            }) {
                 if let Some((_, line)) = self.pending_context.pop_front() {
                     self.pending_bytes -= line.len() + 1;
                 }
@@ -313,10 +313,7 @@ impl Sink for SearchSink<'_> {
             return Ok(true);
         }
         let number = context.line_number().unwrap_or(1);
-        if self.result.returned_results >= self.search.limit
-            && (!self.started
-                || number > self.last_match.saturating_add(self.search.context as u64))
-        {
+        if self.result.returned_results >= self.search.limit && self.past_trailing_context(number) {
             return Ok(true);
         }
         let line = self.render(number, context.bytes(), '-');

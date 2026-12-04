@@ -157,17 +157,28 @@ async fn grep_context_lines_use_dash_separator() {
     let (env, ctx) = fresh_context();
     seed(&env, "ctx.txt", b"l1\nl2 MATCH\nl3\nl4\n".to_vec()).await;
     let tool = tools::create_grep_tool(&ctx, None);
-    let result = run_grep(
-        tool,
-        serde_json::json!({ "pattern": "MATCH", "path": "ctx.txt", "context": 1 }),
-    )
-    .await
-    .expect("grep ok");
-    let out = text_output(&result);
-    // Context before: `ctx.txt-1- l1`; match: `ctx.txt:2: l2 MATCH`; after: `ctx.txt-3- l3`.
-    assert!(out.contains("ctx.txt-1- l1"), "got: {out}");
-    assert!(out.contains("ctx.txt:2: l2 MATCH"), "got: {out}");
-    assert!(out.contains("ctx.txt-3- l3"), "got: {out}");
+    for (options, expected) in [
+        (
+            serde_json::json!({"context": 1}),
+            "ctx.txt-1- l1\nctx.txt:2: l2 MATCH\nctx.txt-3- l3",
+        ),
+        (
+            serde_json::json!({"beforeContext": 1}),
+            "ctx.txt-1- l1\nctx.txt:2: l2 MATCH",
+        ),
+        (
+            serde_json::json!({"context": 2, "beforeContext": 0, "afterContext": 1}),
+            "ctx.txt:2: l2 MATCH\nctx.txt-3- l3",
+        ),
+    ] {
+        let mut params = serde_json::json!({"pattern": "MATCH", "path": "ctx.txt"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        let result = run_grep(tool.clone(), params).await.expect("grep ok");
+        assert_eq!(text_output(&result), expected);
+    }
 }
 
 #[tokio::test]
@@ -678,6 +689,8 @@ async fn grep_rejects_invalid_page_bounds_and_unknown_modes() {
         serde_json::json!({"pattern": "x", "limit": 0}),
         serde_json::json!({"pattern": "x", "limit": 10001}),
         serde_json::json!({"pattern": "x", "context": 1001}),
+        serde_json::json!({"pattern": "x", "beforeContext": 1001}),
+        serde_json::json!({"pattern": "x", "afterContext": 1001}),
         serde_json::json!({"pattern": "x", "offset": u64::MAX}),
         serde_json::json!({"pattern": "x", "offset": -1}),
         serde_json::json!({"pattern": "x", "mode": "unknown"}),
@@ -696,15 +709,23 @@ async fn grep_offset_does_not_emit_distant_skipped_match_context() {
     )])
     .await;
     for context in contexts {
-        let result = run_grep(
-            tools::create_grep_tool(&context, None),
-            serde_json::json!({"pattern": "needle", "context": 1, "offset": 1}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            text_output(&result),
-            "gap.txt-5- new leading\ngap.txt:6: needle new\ngap.txt-7- new trailing"
-        );
+        let tool = tools::create_grep_tool(&context, None);
+        for (before, after, expected) in [
+            (
+                1,
+                1,
+                "gap.txt-5- new leading\ngap.txt:6: needle new\ngap.txt-7- new trailing",
+            ),
+            (1, 0, "gap.txt-5- new leading\ngap.txt:6: needle new"),
+            (0, 1, "gap.txt:6: needle new\ngap.txt-7- new trailing"),
+        ] {
+            let result = run_grep(
+                tool.clone(),
+                serde_json::json!({"pattern": "needle", "beforeContext": before, "afterContext": after, "offset": 1}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(text_output(&result), expected);
+        }
     }
 }
