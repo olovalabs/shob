@@ -496,10 +496,6 @@ impl AgentBridge {
         self.send_prompt_with_context(prompt, None, None, None)
     }
 
-    pub(crate) fn waiting_for_title(&self) -> bool {
-        matches!(self.first_prompt, Some(FirstPrompt::Waiting(..)))
-    }
-
     pub(crate) fn send_first_prompt(
         &mut self,
         turn: TurnPrompt<'_>,

@@ -43,10 +43,28 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.start_thread_rename(session_id, false, window, cx);
+    }
+
+    fn start_thread_rename(
+        &mut self,
+        session_id: usize,
+        in_header: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(&(project, session)) = self.session_index.get(&session_id) else {
             return;
         };
-        let title = self.sidebar_thread_title(&self.projects[project].sessions[session]).clone();
+        let session = &self.projects[project].sessions[session];
+        let title = if in_header {
+            self.conversation_header_title(session)
+        } else {
+            self.sidebar_thread_title(session).clone()
+        };
+        if self.conversation_title_request.as_ref().is_some_and(|request| request.session_id == session_id) {
+            self.conversation_title_request = None;
+        }
         let previous_focus = window.focused(cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
         let focus = input.read(cx).focus_handle().clone();
@@ -60,6 +78,7 @@ impl AppState {
         });
         self.sidebar_thread_rename = Some(SidebarThreadRename {
             session_id,
+            in_header,
             input: input.clone(),
             previous_focus,
             _blur: blur,
@@ -87,9 +106,14 @@ impl AppState {
             && let Some(&(project, session)) = self.session_index.get(&rename.session_id)
         {
             let session = &self.projects[project].sessions[session];
+            let shown = if rename.in_header {
+                self.conversation_header_title(session)
+            } else {
+                self.sidebar_thread_title(session).clone()
+            };
             let value = input.value();
             let title = value.trim();
-            if !title.is_empty() && title != self.sidebar_thread_title(session).as_str() {
+            if !title.is_empty() && title != shown.as_str() {
                 let uid = session.uid.clone();
                 let title = (title != self.sidebar_default_thread_title(session).as_str())
                     .then(|| SharedString::from(title));
@@ -101,6 +125,48 @@ impl AppState {
             window.focus(&previous, cx);
         }
         cx.notify();
+    }
+
+    fn confirm_thread_deletion(
+        &mut self,
+        ids: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(&(project, session)) = ids.first().and_then(|id| self.session_index.get(id)) else {
+            return;
+        };
+        let (title, detail) = if ids.len() > 1 {
+            (
+                "Delete selected threads?",
+                "Selected threads and their panes will be permanently deleted, along with any associated bots.",
+            )
+        } else if self.bots.contains_key(&self.projects[project].sessions[session].uid) {
+            ("Delete bot?", "This permanently deletes the bot and its dedicated chat.")
+        } else {
+            ("Delete thread?", "This permanently deletes the thread and its panes.")
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            title,
+            Some(detail),
+            &[
+                gpui::PromptButton::Cancel("Cancel".into()),
+                gpui::PromptButton::Ok("Delete".into()),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(1) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    for id in ids {
+                        if let Some(&(project, session)) = this.session_index.get(&id) {
+                            this.close_session(project, session, window, cx);
+                        }
+                    }
+                });
+            }
+        }).detach();
     }
 
     fn sidebar_thread_rename_focused(&self, window: &Window, cx: &App) -> bool {
@@ -128,7 +194,7 @@ impl AppState {
     fn render_sidebar_thread_title(&self, session: &Session, tokens: ThemeTokens) -> Div {
         let title = self.sidebar_thread_title(session);
         let title_element = div().flex_1().min_w_0().text_sm().line_height(px(20.0));
-        if let Some(rename) = self.sidebar_thread_rename.as_ref().filter(|r| r.session_id == session.id) {
+        if let Some(rename) = self.sidebar_thread_rename.as_ref().filter(|r| !r.in_header && r.session_id == session.id) {
             title_element.child(
                 sidebar_input(&rename.input, tokens).appearance(false).cleanable(false),
             )
@@ -950,40 +1016,7 @@ impl AppState {
             tokens,
             move |this, window, cx| {
                 let ids = this.sidebar_action_selection(session_id, &this.sidebar_selection.members);
-                let answer = window.prompt(
-                    gpui::PromptLevel::Warning,
-                    if bulk {
-                        "Delete selected threads?"
-                    } else if is_bot {
-                        "Delete bot?"
-                    } else {
-                        "Delete thread?"
-                    },
-                    Some(if bulk {
-                        "Selected threads and their panes will be permanently deleted, along with any associated bots."
-                    } else if is_bot {
-                        "This permanently deletes the bot and its dedicated chat."
-                    } else {
-                        "This permanently deletes the thread and its panes."
-                    }),
-                    &[
-                        gpui::PromptButton::Cancel("Cancel".into()),
-                        gpui::PromptButton::Ok("Delete".into()),
-                    ],
-                    cx,
-                );
-                cx.spawn_in(window, async move |this, cx| {
-                    if answer.await == Ok(1) {
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            for id in ids {
-                                if let Some(&(project, session)) = this.session_index.get(&id) {
-                                    this.close_session(project, session, window, cx);
-                                }
-                            }
-                        });
-                    }
-                })
-                .detach();
+                this.confirm_thread_deletion(ids, window, cx);
             },
             cx,
         ));

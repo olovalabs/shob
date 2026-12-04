@@ -515,7 +515,12 @@ impl AppState {
         .detach();
     }
 
-    fn export_context(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn export_context(
+        &mut self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };

@@ -1,7 +1,7 @@
 impl AppState {
     fn poll_agent_events(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
         let pump_start = crate::stream_timing::enabled().then(std::time::Instant::now);
-        let mut changed = false;
+        let mut changed = self.poll_conversation_title_request(cx);
         let mut session_changed = false;
         let mut authenticated = false;
         let mut catalog_invalidated = false;

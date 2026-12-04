@@ -136,6 +136,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         github_status: Default::default(),
         conversation_header_branch: None,
         conversation_header_menu_focus: cx.focus_handle(),
+        conversation_title_request: None,
         git_requests: HashMap::new(),
         git_request_serial: 0,
         git_worktree_creating: HashSet::new(),
@@ -839,8 +840,16 @@ fn conversation_header_switcher_activates_a_session() {
         let pane = &mut s.projects[0].sessions[0].panes[0];
         pane.chat.active = true;
         pane.one_mode = true;
+        pane.chat.set_prompt_title("First chat".into());
         s.create_project_session(0, SessionKind::Agent, window, cx);
         assert_eq!(s.projects[0].active_session_idx, 1);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("conversation-session-switcher").is_none());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let pane_id = s.one_mode_pane(s.active_session().unwrap()).unwrap().id;
+        s.pane_mut(pane_id).unwrap().chat.set_prompt_title("Second chat".into());
+        cx.notify();
     });
     cx.draw_frame().unwrap();
     let header = cx.debug_bounds("agent-conversation-header").unwrap();
@@ -864,6 +873,34 @@ fn conversation_header_switcher_activates_a_session() {
         state.read_with(&cx, |s, _| s.projects[0].active_session_idx),
         1
     );
+    cx.draw_frame().unwrap();
+    let actions = cx.debug_bounds("conversation-actions").unwrap();
+    cx.simulate_click(actions.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let rename = cx.debug_bounds("conversation-action-rename").unwrap();
+    cx.simulate_click(rename.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    cx.simulate_input("Greeting");
+    cx.simulate_keystrokes("enter");
+    state.read_with(&cx, |s, _| {
+        let session = &s.projects[0].sessions[1];
+        assert_eq!(s.conversation_header_title(session).as_str(), "Greeting");
+        assert!(s.sidebar_thread_rename.is_none());
+    });
+
+    if let Some(dir) = std::env::var_os("SHOB_CONVERSATION_HEADER_SCREENSHOT_DIR").map(PathBuf::from) {
+        for (theme, name) in [(ThemePreference::Dark, "conversation-header-dark.png"), (ThemePreference::Light, "conversation-header-light.png")] {
+            cx.update_window_entity(&state, |s, window, cx| {
+                s.set_theme_preference(theme, Some(window), cx);
+            });
+            cx.draw_frame().unwrap();
+            let actions = cx.debug_bounds("conversation-actions").unwrap();
+            cx.simulate_click(actions.center(), Modifiers::none());
+            cx.draw_frame().unwrap();
+            cx.update(|window, _| window.render_to_image().unwrap().save(dir.join(name)).unwrap());
+            cx.simulate_keystrokes("escape");
+        }
+    }
 }
 
 #[test]

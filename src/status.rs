@@ -119,19 +119,6 @@ impl SessionStatus {
             SessionStatus::Unknown => "unknown",
         }
     }
-
-    /// (dot, text, badge background) colors, from the spec.
-    pub fn colors(self) -> (u32, u32, u32) {
-        match self {
-            SessionStatus::Active => (0x58a6ffff, 0x58a6ffff, 0x1f6feb33),
-            SessionStatus::Idle => (0x8b949eff, 0x8b949eff, 0x21262d88),
-            SessionStatus::Working => (0xd29922ff, 0xd29922ff, 0x9e6a0344),
-            SessionStatus::Blocked => (0xdb6d28ff, 0xdb6d28ff, 0xbd561444),
-            SessionStatus::Error => (0xf85149ff, 0xf85149ff, 0xda363344),
-            SessionStatus::Done => (0x3fb950ff, 0x3fb950ff, 0x23863644),
-            SessionStatus::Unknown => (0x9b9ba5ff, 0x74747eff, 0x77778122),
-        }
-    }
 }
 
 /// Provenance for a pane's current status reading.

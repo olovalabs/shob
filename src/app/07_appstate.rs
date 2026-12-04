@@ -443,8 +443,6 @@ impl AppState {
             self.render_empty_terminal(cx).into_any_element()
         };
         let agent_pane = self.focused_conversation_pane();
-        let titlebar_status = self.active_session().map(|s| s.status)
-            .filter(|status| *status != SessionStatus::Active);
         let panel_source = agent_pane
             .filter(|pane| !self.tool_panel_is_open(pane))
             .map(|pane| pane.id);
@@ -485,21 +483,7 @@ impl AppState {
                                         .child(session_logo_icon(s.logo.clone(), tokens.titlebar_fg))
                                 }))
                                 .child(div().min_w_0().truncate().child(format!("{project} — {title}")))
-                            })
-                            .children(titlebar_status.map(|status| {
-                                let (dot_color, text_color, badge_bg) = status.colors();
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .bg(rgba(badge_bg))
-                                    .text_color(rgba(text_color))
-                                    .child(div().size(px(6.0)).rounded_full().bg(rgba(dot_color)))
-                                    .child(status.label())
-                            })),
+                            }),
                     )
                     .children(self.render_titlebar_update(tokens, cx))
                     .when_some(panel_source, |bar, pane_id| {

@@ -253,6 +253,7 @@ struct SidebarThreadMenuState {
 
 struct SidebarThreadRename {
     session_id: usize,
+    in_header: bool,
     input: Entity<InputState>,
     previous_focus: Option<gpui::FocusHandle>,
     _blur: gpui::Subscription,
@@ -504,6 +505,7 @@ struct AppState {
     github_status: git_hosting::PullRequestCache,
     conversation_header_branch: Option<(PathBuf, SharedString)>,
     conversation_header_menu_focus: gpui::FocusHandle,
+    conversation_title_request: Option<conversation_header::TitleRequest>,
     git_requests: HashMap<PathBuf, workspace_switcher::GitRequest>,
     git_request_serial: u64,
     /// Agent panes currently creating a new worktree off-thread.

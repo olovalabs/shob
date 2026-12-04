@@ -337,21 +337,6 @@ impl AppState {
         row.project_idx == key.0 && row.session_idx == key.1
     }
 
-    fn sidebar_session_has_title(&self, session: &Session) -> bool {
-        self.bots.contains_key(&session.uid)
-            || self.sidebar_thread_state(&session.uid).title.is_some()
-            || session.kind != SessionKind::Agent
-            || !self.one_mode_pane(session).is_some_and(|pane| {
-                pane.chat.active
-                    && (pane.chat.conversation_title().is_none()
-                        || pane
-                            .chat
-                            .bridge
-                            .as_ref()
-                            .is_some_and(|bridge| bridge.waiting_for_title()))
-            })
-    }
-
     fn sidebar_thread_groups(&self) -> SidebarThreadGroups {
         let now_ms = sidebar_now_ms();
         let visible_projects: HashSet<usize> =

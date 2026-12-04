@@ -374,6 +374,7 @@ fn run_gui() -> Result<()> {
                         github_status: Default::default(),
                         conversation_header_branch: None,
                         conversation_header_menu_focus: cx.focus_handle(),
+                        conversation_title_request: None,
                         git_requests: HashMap::new(),
                         git_request_serial: 0,
                         git_worktree_creating: HashSet::new(),
