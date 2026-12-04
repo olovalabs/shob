@@ -586,7 +586,7 @@ impl AppState {
                 checkpoints.push(checkpoint);
                 let details = &visible[cursor..message.worked_end];
                 let (mut calls, mut failed, mut has_details) = (0, 0, false);
-                let mut last_shell = None;
+                let mut last_result = None;
                 let mut stopped = false;
                 for (offset, detail) in details.iter().enumerate() {
                     has_details |= Some(cursor + offset) != message.worked_answer
@@ -597,8 +597,8 @@ impl AppState {
                         calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
                         failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
                             .max(usize::from(tool.state == ToolState::Failed));
-                        if !open && tool.display.shell_command.is_some() && !tool.output.is_empty() {
-                            last_shell = Some(detail.clone());
+                        if !open && tool.output_line.is_some() {
+                            last_result = Some((cursor + offset, detail.clone()));
                         }
                     }
                 }
@@ -620,7 +620,7 @@ impl AppState {
                     has_details,
                     calls,
                     failed,
-                    last_shell,
+                    last_result,
                 });
                 worked = Some(WorkedRange {
                     start: cursor,
@@ -850,7 +850,7 @@ impl AppState {
                 has_details,
                 calls,
                 failed,
-                last_shell,
+                last_result,
             } => {
                 let start = *start;
                 let pane_id = snapshot.pane_id;
@@ -874,13 +874,11 @@ impl AppState {
                     .h(px(28.))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .border_b_1()
-                    .border_color(tokens.chat().border)
+                    .gap(px(8.))
                     .text_size(px(13.))
                     .text_color(tokens.text_secondary)
                     .when(*has_details, |header| {
-                        header.tab_index(0).role(gpui::Role::Button).cursor_pointer()
+                        header.tab_index(0).role(gpui::Role::Button).aria_expanded(*open).cursor_pointer()
                             .hover(move |style| style.text_color(tokens.chat().foreground))
                             .focus_visible(move |style| style.text_color(tokens.chat().foreground))
                             .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -902,11 +900,13 @@ impl AppState {
                             .child(format!("· {failed} failed")),
                     ))
                     .when(*has_details, |header| header.child(tool_activity_chevron(*open, tokens)))
-                    .when_some(last_shell.as_ref().and_then(|message| message.tool.as_ref()), |header, tool| {
+                    .when_some(last_result.as_ref(), |header, (index, message)| {
+                        let tool = message.tool.as_ref().expect("last tool result");
                         header
                             .when_some(tool_paint_marker(tool.id.as_deref(), false), |header, marker| header.relative().child(marker))
-                            .when_some(shell_output_preview(tool, tokens), |header, preview| header.child(preview.text_size(px(12.0))))
+                            .children(tool_result_preview(tool, *index, tokens))
                     })
+                    .child(div().ml(px(4.0)).flex_1().h(px(1.0)).bg(tokens.chat().border))
                     .into_any_element()
             }
             ChatRow::Subagents { start, rows } => {
@@ -925,13 +925,10 @@ impl AppState {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .pb(px(10.0))
-                    .border_b_1()
-                    .border_color(tokens.border_subtle)
+                    .gap(px(4.0))
                     .child(
                         div()
-                            .pb(px(7.0))
-                            .text_size(px(14.0))
+                            .text_size(px(13.0))
                             .text_color(tokens.text_muted)
                             .child("Subagents"),
                     )
@@ -948,14 +945,15 @@ impl AppState {
                 let start = *start;
                 let mut group = div().w_full().min_w_0().flex().flex_col();
                 if !live {
-                    let mut last_shell = None;
+                    let mut last_result = None;
                     if !*open {
-                        for tool in messages.iter().filter_map(|message| message.tool.as_ref()) {
+                        for (offset, message) in messages.iter().enumerate() {
+                            let Some(tool) = message.tool.as_ref() else { continue };
                             if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
                                 group = group.relative().child(marker);
                             }
-                            if tool.display.shell_command.is_some() && !tool.output.is_empty() {
-                                last_shell = Some(tool);
+                            if tool.output_line.is_some() {
+                                last_result = Some((start + offset, tool));
                             }
                         }
                     }
@@ -965,6 +963,8 @@ impl AppState {
                             .id(SharedString::from(format!("tool-group-{pane_id}-{start}")))
                             .debug_selector(move || format!("tool-group-{start}"))
                             .tab_index(0)
+                            .role(gpui::Role::Button)
+                            .aria_expanded(*open)
                             .hover(move |style| style.text_color(tokens.chat().foreground))
                             .focus_visible(move |style| style.text_color(tokens.chat().foreground))
                             .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| {
@@ -994,10 +994,8 @@ impl AppState {
                             })
                             .child(tool_activity_chevron(*open, tokens)),
                     );
-                    if !*open
-                        && let Some(preview) = last_shell.and_then(|tool| shell_output_preview(tool, tokens))
-                    {
-                        group = group.child(preview.pl(px(22.0)).text_size(px(12.0)));
+                    if let Some((index, tool)) = last_result {
+                        group = group.children(tool_result_preview(tool, index, tokens).map(|preview| preview.pl(px(22.0))));
                     }
                 } else {
                     group = group.child(
@@ -1021,8 +1019,10 @@ impl AppState {
             }
             ChatRow::ToolCall { index, message, live } => div()
                 .w_full()
-                .when(!live, |row| row.pl(px(22.0)))
-                .child(Self::render_chat_message(
+                .when(!live, |row| row.pl(px(8.0)))
+                .child(div().min_w_0().when(!live, |row| {
+                    row.border_l_1().border_color(tokens.chat().border).pl(px(12.0))
+                }).child(Self::render_chat_message(
                     message,
                     ChatMessageOptions {
                         pane_id: snapshot.pane_id,
@@ -1039,7 +1039,7 @@ impl AppState {
                         measurement_ready,
                         markdown: snapshot.markdown.as_ref(),
                     },
-                ))
+                )))
                 .into_any_element(),
             ChatRow::Message {
                 index,

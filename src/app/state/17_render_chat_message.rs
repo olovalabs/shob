@@ -114,13 +114,13 @@ impl AppState {
                     .child(
                         div()
                             .debug_selector(|| "chat-user-bubble".into())
-                            .max_w(relative(0.86))
+                            .max_w(relative(0.82))
                             .min_w_0()
-                            .px(px(14.0))
-                            .py(px(9.0))
-                            .rounded(px(16.0))
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(10.0))
                             .bg(tokens.chat().user_background)
-                            .border_1()
+                            .border(px(0.5))
                             .border_color(tokens.chat().user_border)
                             .text_size(px(14.0))
                             .line_height(agent_appearance::LINE_HEIGHT)
@@ -257,11 +257,15 @@ impl AppState {
                             .id(SharedString::from(format!(
                                 "chat-copy-assistant-{pane_id}-{index}"
                             )))
-                            .size(px(22.0))
+                            .tab_index(0)
+                            .size(px(20.0))
+                            .opacity(0.0)
+                            .group_hover("chat-message", |style| style.opacity(1.0))
+                            .in_focus(|style| style.opacity(1.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(5.0))
+                            .rounded(px(4.0))
                             .cursor(CursorStyle::PointingHand)
                             .text_color(tokens.text_muted)
                             .hover(move |style| {
@@ -273,28 +277,15 @@ impl AppState {
                                 gpui_component::tooltip::Tooltip::new("Copy full response")
                                     .build(window, cx)
                             })
+                            .role(gpui::Role::Button)
+                            .aria_label("Copy full response")
                             .on_click(host.listener(move |this, _, _, cx| {
-                                if let Some(pane) = this.pane_ref(pane_id) {
-                                    let messages = pane
-                                        .chat
-                                        .worker_view
-                                        .as_ref()
-                                        .map_or_else(
-                                            || pane.chat.visible_messages(),
-                                            |view| view.messages.as_slice(),
-                                        );
-                                    let text = messages
-                                        .get(start..=end)
-                                        .unwrap_or_default()
-                                        .iter()
-                                        .filter(|message| {
-                                            message.role == ChatRole::Assistant
-                                                && !message.text.is_empty()
-                                        })
-                                        .map(|message| message.text.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join("\n\n");
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                                this.copy_chat_response(pane_id, start..=end, cx);
+                            }))
+                            .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    cx.stop_propagation();
+                                    this.copy_chat_response(pane_id, start..=end, cx);
                                 }
                             }))
                             .child(
@@ -308,15 +299,12 @@ impl AppState {
                 body.into_any_element()
             }
             ChatRole::Thinking => {
-                let on_toggle = host.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_chat_message_expanded(pane_id, index, cx);
-                });
                 let mut row = chat_thinking_row(
                     pane_id,
                     index,
                     message,
                     running,
+                    host,
                     ChatRenderContext {
                         tokens,
                         window,
@@ -324,7 +312,6 @@ impl AppState {
                         measurement_ready,
                         markdown,
                     },
-                    on_toggle,
                 );
                 if message.expanded && message.stream.as_ref().is_some_and(|view| view.plain_tail) {
                     row = row.child(chat_stream_copy(host, pane_id, index, tokens));
@@ -354,7 +341,7 @@ impl AppState {
                         cx.stop_propagation();
                         this.toggle_chat_tool_show_full(pane_id, index, cx);
                     });
-                    chat_tool_card(pane_id, index, tool, tokens, host, cx, on_show_more)
+                    chat_tool_card(pane_id, index, tool, tokens, host, on_show_more)
                         .into_any_element()
                 } else {
                     div()
@@ -418,6 +405,19 @@ impl AppState {
         }
     }
 
+    fn copy_chat_response(&self, pane_id: usize, range: std::ops::RangeInclusive<usize>, cx: &mut App) {
+        let Some(pane) = self.pane_ref(pane_id) else { return; };
+        let messages = pane.chat.worker_view.as_ref().map_or_else(
+            || pane.chat.visible_messages(),
+            |view| view.messages.as_slice(),
+        );
+        let text = messages.get(range).unwrap_or_default().iter()
+            .filter(|message| message.role == ChatRole::Assistant && !message.text.is_empty())
+            .map(|message| message.text.as_str())
+            .collect::<Vec<_>>().join("\n\n");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    }
+
     fn worker_avatar(avatar: usize, pixel: f32) -> gpui::Div {
         let (pattern, color) = subagent_chat::AVATARS[avatar];
         div()
@@ -456,12 +456,14 @@ impl AppState {
             })
             .w_full()
             .min_w_0()
-            .h(px(30.0))
+            .min_h(px(32.0))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .rounded(px(4.0))
-            .text_size(px(14.0))
+            .px(px(12.0))
+            .rounded(px(8.0))
+            .bg(tokens.chat().user_background)
+            .text_size(px(13.0))
             .tab_index(0)
             .role(gpui::Role::Button)
             .cursor(CursorStyle::PointingHand)
@@ -472,6 +474,7 @@ impl AppState {
                 div()
                     .min_w_0()
                     .truncate()
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(tokens.text_primary)
                     .child(row.title.clone()),
             )

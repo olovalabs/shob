@@ -24,11 +24,10 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
         );
         push_chat_event(
             &mut pane.chat.messages,
-            agent_bridge::AgentEvent::ToolEnd {
+            agent_bridge::AgentEvent::ToolUpdate {
                 id: Some("t1".into()),
                 name: "read".into(),
-                output: "file contents".into(),
-                failed: false,
+                output: "reading file…\nfile contents".into(),
             },
         );
         push_chat_event(
@@ -58,6 +57,8 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
     );
     assert!(cx.debug_bounds("thinking-row-0").is_some());
     let read = cx.debug_bounds("tool-row-1").expect("read row");
+    assert!(cx.debug_bounds("tool-result-preview-1").is_some(), "read output appears before the tool ends or is opened");
+    assert!(cx.debug_bounds("tool-output-1").is_none());
     assert!(cx.debug_bounds("tool-row-2").is_some(), "running shell row");
 
     cx.simulate_click(
@@ -73,6 +74,15 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
 
     cx.update_window_entity(&state, |s, _, cx| {
         let pane = s.pane_mut(pane_id).unwrap();
+        push_chat_event(
+            &mut pane.chat.messages,
+            agent_bridge::AgentEvent::ToolEnd {
+                id: Some("t1".into()),
+                name: "read".into(),
+                output: "file contents".into(),
+                failed: false,
+            },
+        );
         push_chat_event(
             &mut pane.chat.messages,
             agent_bridge::AgentEvent::ToolEnd {
@@ -187,12 +197,11 @@ fn long_tool_activity_uses_the_transcripts_scroll_position() {
         ..Default::default()
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("tool-row-17").is_some());
     assert!(cx.debug_bounds("tool-row-56").is_none());
     let detached = state.read_with(&cx, |state, _| {
         let list = &state.pane_ref(pane_id).unwrap().chat.list_state;
         assert!(!list.is_following_tail(), "the gesture over a tool must detach the transcript itself");
-        assert_ne!(list.logical_scroll_top(), outer_offset);
+        assert!(list.logical_scroll_top().item_ix < outer_offset.item_ix);
         list.logical_scroll_top()
     });
     cx.update_window_entity(&state, |state, _, cx| {

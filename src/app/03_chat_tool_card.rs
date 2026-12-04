@@ -4,7 +4,6 @@ fn chat_tool_card(
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
-    cx: &App,
     on_show_more: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     if chat_batch::is_batch(&tool.name) && chat_batch::known_count(tool).is_some() {
@@ -13,7 +12,7 @@ fn chat_tool_card(
             .min_w_0()
             .flex()
             .flex_col()
-            .child(chat_tool_header(pane_id, index, tool, tokens, host, cx));
+            .child(chat_tool_header(pane_id, index, tool, tokens, host));
         if tool.expanded {
             let details = chat_batch::details(
                 div()
@@ -30,11 +29,13 @@ fn chat_tool_card(
                 host,
             );
             calls = calls.child(details);
+        } else if let Some(preview) = tool_result_preview(tool, index, tokens) {
+            calls = calls.child(preview.pl(px(22.0)));
         }
         if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
             calls = calls.relative().child(marker);
         }
-        if !tool.output.is_empty()
+        if tool.expanded && !tool.output.is_empty()
             && let Some(marker) = tool_paint_marker(tool.id.as_deref(), true)
         {
             calls = calls.relative().child(marker);
@@ -46,7 +47,7 @@ fn chat_tool_card(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(chat_tool_header(pane_id, index, tool, tokens, host, cx));
+        .child(chat_tool_header(pane_id, index, tool, tokens, host));
 
     if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
         card = card.relative().child(marker);
@@ -63,8 +64,8 @@ fn chat_tool_card(
             tokens,
             on_show_more,
         ));
-    } else if let Some(preview) = shell_output_preview(tool, tokens) {
-        card = card.child(preview.pl(px(22.0)).text_size(px(12.0)));
+    } else if let Some(preview) = tool_result_preview(tool, index, tokens) {
+        card = card.child(preview.pl(px(22.0)));
     }
     card
 }
@@ -74,8 +75,8 @@ fn chat_thinking_row(
     index: usize,
     message: &ChatMessage,
     running: bool,
+    host: &UiHost,
     render: ChatRenderContext<'_>,
-    on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let ChatRenderContext {
         tokens,
@@ -116,7 +117,19 @@ fn chat_thinking_row(
         .items_center()
         .gap(px(6.0))
         .cursor(CursorStyle::PointingHand)
-        .on_mouse_down(MouseButton::Left, on_toggle)
+        .tab_index(0)
+        .role(gpui::Role::Button)
+        .aria_expanded(expanded)
+        .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_chat_message_expanded(pane_id, index, cx);
+        }))
+        .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+                this.toggle_chat_message_expanded(pane_id, index, cx);
+            }
+        }))
         .child(title);
 
     if !expanded && !heading.is_empty() {
@@ -130,17 +143,7 @@ fn chat_thinking_row(
         );
     }
 
-    header = header.child(div().flex_1()).child(
-        svg()
-            .path(if expanded {
-                "icons/chevron-down.svg"
-            } else {
-                "icons/chevron-right.svg"
-            })
-            .size(px(12.0))
-            .flex_shrink_0()
-            .text_color(tokens.text_muted),
-    );
+    header = header.child(tool_activity_chevron(expanded, tokens));
 
     let mut row = div()
         .w_full()
@@ -158,7 +161,7 @@ fn chat_thinking_row(
             .child(chat_markdown(
                 body_id,
                 markdown_source,
-                px(12.5),
+                px(13.0),
                 rems(0.4),
                 tokens.text_muted,
                 ChatRenderContext { tokens, window, cx, measurement_ready, markdown },
@@ -228,7 +231,7 @@ fn update_chat_tool(
     } else {
         Vec::new()
     };
-    let batch_result = (state == ToolState::Completed && chat_batch::is_batch(&name))
+    let batch_result = (state != ToolState::Failed && chat_batch::is_batch(&name))
         .then(|| chat_batch::BatchResult::parse(&output).map(Arc::new))
         .flatten();
     let failure_preview = (state == ToolState::Failed && chat_batch::is_batch(&name))
@@ -242,6 +245,11 @@ fn update_chat_tool(
         )
     } else {
         tool_output_fields(output)
+    };
+    let output_line = match &batch_result {
+        Some(result) => result.output_line().cloned(),
+        None if state == ToolState::Failed && chat_batch::is_batch(&name) => tool_result_line(&preview),
+        None => tool_result_line(&full),
     };
     if let Some(index) = existing {
         let message = Arc::make_mut(&mut messages[index]);
@@ -262,10 +270,14 @@ fn update_chat_tool(
                 _ => {}
             }
         }
-        tool.output = full;
-        tool.preview = preview;
-        tool.preview_truncated = truncated;
-        tool.batch_result = batch_result;
+        // Some backends send a terminal status without repeating the latest output.
+        if !full.is_empty() {
+            tool.output_line = output_line;
+            tool.output = full;
+            tool.preview = preview;
+            tool.preview_truncated = truncated;
+            tool.batch_result = batch_result;
+        }
         tool.state = state;
         if chat_batch::is_batch(&tool.name) && state != ToolState::Running {
             tool.expanded = false;
@@ -288,6 +300,7 @@ fn update_chat_tool(
                 output: full,
                 preview,
                 preview_truncated: truncated,
+                output_line,
                 batch_result,
                 codemode_report: None,
                 state,
@@ -742,6 +755,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     output: SharedString::from(""),
                     preview: SharedString::from(""),
                     preview_truncated: false,
+                    output_line: None,
                     batch_result: None,
                     codemode_report: None,
                     state: ToolState::Running,
@@ -1193,7 +1207,7 @@ enum ChatRow {
         has_details: bool,
         calls: usize,
         failed: usize,
-        last_shell: Option<Arc<ChatMessage>>,
+        last_result: Option<(usize, Arc<ChatMessage>)>,
     },
     Subagents {
         start: usize,

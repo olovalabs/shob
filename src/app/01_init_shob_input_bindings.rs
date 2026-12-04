@@ -212,6 +212,7 @@ struct ChatTool {
     /// never scans or copies the full result unless the reader expands it.
     preview: SharedString,
     preview_truncated: bool,
+    output_line: Option<SharedString>,
     batch_result: Option<Arc<chat_batch::BatchResult>>,
     codemode_report: Option<Arc<embedded::CodemodeReport>>,
     state: ToolState,
@@ -589,54 +590,23 @@ struct ToolDisplay {
     batch_calls: chat_batch::BatchCalls,
     activity_detail: Option<String>,
     shell_command: Option<SharedString>,
-    shell_preview: Option<SharedString>,
-    shell_truncated: bool,
-    show_raw_input: bool,
     input: SharedString,
-    input_preview: SharedString,
-    input_truncated: bool,
-    content_body: Option<SharedString>,
     change_counts: Option<(usize, usize)>,
-    content_preview: Option<SharedString>,
-    content_truncated: bool,
 }
 
 impl ToolDisplay {
     fn new(name: &str, input: &str) -> Self {
         let parsed = serde_json::from_str::<serde_json::Value>(input.trim()).ok();
-        let (input, input_preview, input_truncated) = tool_output_fields(input.to_owned());
-        let content_body = tool_content_body(name, parsed.as_ref()).map(SharedString::from);
-        let change_counts = content_body.as_deref().and_then(|body| tool_edit_counts(name, body));
-        let (content_preview, content_truncated) = match content_body.as_ref() {
-            Some(body) => {
-                let (end, truncated) = output_preview_len(body);
-                (
-                    Some(if truncated {
-                        SharedString::from(&body[..end])
-                    } else {
-                        body.clone()
-                    }),
-                    truncated,
-                )
-            }
-            None => (None, false),
-        };
-        let view = tool_view(name, &input, parsed.as_ref());
-        let shell = is_shell_tool(name)
-            .then(|| shell_command(&input, parsed.as_ref()))
-            .filter(|command| !command.is_empty());
-        let (shell_command, shell_preview, shell_truncated) = match shell {
-            Some(command) => {
-                let (full, preview, truncated) = tool_output_fields(command);
-                (Some(full), Some(preview), truncated)
-            }
-            None => (None, None, false),
-        };
-        let show_raw_input = content_body.is_none() && shell_command.is_none();
+        let view = tool_view(name, input, parsed.as_ref());
+        let change_counts = tool_input_change_counts(name, &view.title, parsed.as_ref(), input.len());
+        let shell_command = is_shell_tool(name)
+            .then(|| shell_command(input, parsed.as_ref()))
+            .filter(|command| !command.is_empty())
+            .map(SharedString::from);
         Self {
             view,
             batch_calls: if chat_batch::is_batch(name) {
-                chat_batch::calls(parsed.as_ref())
+                chat_batch::calls(parsed.as_ref(), input.len())
             } else {
                 chat_batch::BatchCalls::default()
             },
@@ -648,21 +618,13 @@ impl ToolDisplay {
                     .map(|path| clip_tool_text(first_line(path), 300).0)
             }),
             shell_command,
-            shell_preview,
-            shell_truncated,
-            show_raw_input,
-            input,
-            input_preview,
-            input_truncated,
-            content_body,
+            input: input.into(),
             change_counts,
-            content_preview,
-            content_truncated,
         }
     }
 }
 
-/// Parse the compact tool summary and its expanded arguments.
+/// Parse the compact tool summary.
 fn tool_view(name: &str, _input: &str, parsed: Option<&serde_json::Value>) -> ToolView {
     let object = parsed.and_then(|value| value.as_object());
     let field = |key: &str| {
@@ -739,21 +701,10 @@ fn tool_view(name: &str, _input: &str, parsed: Option<&serde_json::Value>) -> To
                     subtitle = path.to_owned();
                 }
             }
-            "batch" => {}
-            _ => {
-                subtitle = [
-                    "path",
-                    "file_path",
-                    "filePath",
-                    "url",
-                    "query",
-                    "description",
-                ]
-                .into_iter()
-                .find_map(field)
-                .unwrap_or_default()
-                .to_owned();
+            "skill" => {
+                subtitle = field("name").unwrap_or_default().to_owned();
             }
+            _ => {}
         }
     }
 
@@ -774,6 +725,8 @@ fn chat_copy_button(
     div()
         .id(id)
         .tab_index(0)
+        .role(gpui::Role::Button)
+        .aria_label(tip.clone())
         .size(px(22.0))
         .flex()
         .items_center()
@@ -862,12 +815,10 @@ mod compact_tool_tests {
         );
         assert_eq!(read.view.subtitle, "src/deep/main.rs");
         assert!(read.view.query.is_none());
-        assert!(read.show_raw_input);
         assert!(read.input.contains("offset"));
 
-        let custom = ToolDisplay::new("custom", r#"{"payload":{"nested":"value"}}"#);
+        let custom = ToolDisplay::new("custom", r#"{"query":"private","payload":{"nested":"value"}}"#);
         assert!(custom.view.subtitle.is_empty());
-        assert!(custom.show_raw_input);
 
         let shell = ToolDisplay::new("bash", r#"{"command":"echo hidden"}"#);
         assert!(shell.view.subtitle.is_empty());

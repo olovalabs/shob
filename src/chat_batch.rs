@@ -7,12 +7,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    ChatTool, ThemeTokens, ToolActivity, ToolState, UiHost, chat_copy_button, chat_output_expander,
+    ChatTool, ThemeTokens, ToolActivity, ToolState, UiHost, chat_output_expander,
     chat_tool_output_block, clip_tool_text, first_line, grep_count_label, grep_text_match_count,
-    is_shell_tool, shell_command, summarize_tool_activity, tool_activity_chevron,
-    tool_activity_file, tool_activity_icon, tool_activity_label, tool_activity_row,
-    tool_content_body, tool_edit_counts, tool_edit_stat, tool_failure_label, tool_output_fields,
-    tool_view,
+    summarize_tool_activity, tool_activity_chevron, tool_activity_file, tool_activity_icon,
+    tool_activity_label, tool_activity_row, tool_activity_target, tool_activity_title,
+    tool_edit_stat, tool_failure_label, tool_input_change_counts, tool_result_line, tool_view,
 };
 
 pub fn is_batch(name: &str) -> bool {
@@ -32,12 +31,9 @@ struct Call {
     subtitle: SharedString,
     query: Option<SharedString>,
     change_counts: Option<(usize, usize)>,
-    arguments: SharedString,
-    arguments_preview: SharedString,
-    arguments_truncated: bool,
 }
 
-pub fn calls(input: Option<&Value>) -> BatchCalls {
+pub fn calls(input: Option<&Value>, input_bytes: usize) -> BatchCalls {
     let Some(calls) = input
         .and_then(|input| input.get("calls"))
         .and_then(Value::as_array)
@@ -50,33 +46,13 @@ pub fn calls(input: Option<&Value>) -> BatchCalls {
         .map(|call| {
             let name = call.get("tool").and_then(Value::as_str).unwrap_or("tool");
             let view = tool_view(name, "", Some(call));
-            let arguments = call.as_object().map(|object| {
-                object
-                    .iter()
-                    .filter(|(key, _)| key.as_str() != "tool")
-                    .collect::<std::collections::BTreeMap<_, _>>()
-            });
-            let (arguments, arguments_preview, arguments_truncated) =
-                tool_output_fields(serde_json::to_string_pretty(&arguments).unwrap_or_default());
-            let change_counts = if !arguments_truncated
-                && matches!(view.title.as_str(), "Edit" | "Patch")
-            {
-                tool_content_body(name, Some(call)).and_then(|diff| tool_edit_counts(name, &diff))
-            } else {
-                None
-            };
+            let change_counts =
+                tool_input_change_counts(name, &view.title, Some(call), input_bytes);
             Call {
                 title: view.title.into(),
-                subtitle: if is_shell_tool(name) {
-                    clip_tool_text(&shell_command("", Some(call)), 300).0.into()
-                } else {
-                    view.subtitle.into()
-                },
+                subtitle: view.subtitle.into(),
                 query: view.query,
                 change_counts,
-                arguments,
-                arguments_preview,
-                arguments_truncated,
             }
         })
         .collect();
@@ -153,6 +129,7 @@ struct BatchItem {
     skipped: bool,
     output: SharedString,
     preview: SharedString,
+    output_line: Option<SharedString>,
     omitted_bytes: usize,
     match_count: Option<u64>,
 }
@@ -174,6 +151,14 @@ impl BatchResult {
 
     pub fn skipped_count(&self) -> usize {
         self.skipped
+    }
+
+    pub fn output_line(&self) -> Option<&SharedString> {
+        self.items
+            .iter()
+            .rev()
+            .flatten()
+            .find_map(|item| item.output_line.as_ref())
     }
 
     pub fn parse(output: &str) -> Option<Self> {
@@ -250,6 +235,7 @@ impl BatchResult {
                 title: crate::tool_title(&item.tool).into(),
                 failed: item.is_error && !skipped,
                 skipped,
+                output_line: tool_result_line(&output),
                 output,
                 preview,
                 omitted_bytes,
@@ -382,6 +368,7 @@ pub fn details(
         let status = match item {
             Some(item) if item.skipped => Some("Not run".into()),
             Some(item) if item.failed => Some(tool_failure_label(&title, &item.output)),
+            Some(_) if tool.state == ToolState::Running => Some("Done".into()),
             Some(_) => None,
             None if tool.state == ToolState::Running => None,
             None if tool.state == ToolState::Failed => Some("Not run".into()),
@@ -389,20 +376,16 @@ pub fn details(
         };
         let match_count = item.and_then(|item| item.match_count);
         let running = item.is_none() && tool.state == ToolState::Running;
-        let label = tool_activity_label(
-            &title,
-            call.map_or("", |call| call.subtitle.as_str()),
-            call.and_then(|call| call.query.as_deref())
-                .filter(|_| match_count.is_none()),
-            running,
-        );
-        let tooltip = label.clone();
+        let target = call.map_or("", |call| call.subtitle.as_str());
+        let tooltip = tool_activity_label(&title, target);
         let header = tool_activity_row(tokens)
             .id(SharedString::from(format!(
                 "tool-call-{pane_id}-{message_index}-{index}"
             )))
             .debug_selector(move || format!("tool-call-{message_index}-{index}"))
             .tab_index(0)
+            .role(gpui::Role::Button)
+            .aria_expanded(expanded)
             .hover(move |style| style.text_color(tokens.chat().foreground))
             .focus_visible(move |style| style.text_color(tokens.chat().foreground))
             .tooltip(move |window, cx| {
@@ -421,21 +404,30 @@ pub fn details(
                     this.toggle_chat_batch_call(pane_id, message_index, index, cx);
                 }
             }))
-            .child(tool_activity_icon(ToolActivity::from_title(&title).icon()))
             .child(
-                call.and_then(|call| {
+                tool_activity_icon(ToolActivity::from_title(&title).icon())
+                    .when(failed, |icon| icon.text_color(tokens.block_failure)),
+            )
+            .child(tool_activity_title(&title, tokens))
+            .when(!target.is_empty(), |row| {
+                row.child(
                     tool_activity_file(
                         pane_id,
                         format!("tool-file-{pane_id}-{message_index}-{index}").into(),
                         &title,
-                        &call.subtitle,
-                        running,
+                        target,
                         tokens,
                         host,
                     )
-                })
-                .unwrap_or_else(|| div().min_w_0().truncate().child(label)),
+                    .unwrap_or_else(|| tool_activity_target(target, tokens)),
+                )
+            })
+            .when_some(
+                call.and_then(|call| call.query.as_deref())
+                    .filter(|_| match_count.is_none()),
+                |row, query| row.child(tool_activity_target(query, tokens)),
             )
+            .when(running, |row| row.child("Running…"))
             .when_some(
                 item.filter(|item| !item.failed && !item.skipped)
                     .and(call.and_then(|call| call.change_counts)),
@@ -456,64 +448,9 @@ pub fn details(
                         .child(format!("· {status}")),
                 )
             })
-            .child(tool_activity_chevron(expanded, tokens))
-            .when_some(
-                item.filter(|item| expanded && !item.output.is_empty()),
-                |row, item| {
-                    row.child(
-                        div()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(chat_copy_button(
-                                format!("call-copy-{pane_id}-{message_index}-{index}").into(),
-                                item.output.clone(),
-                                "Copy output".into(),
-                                tokens,
-                            )),
-                    )
-                },
-            );
+            .child(tool_activity_chevron(expanded, tokens));
         let mut row = div().w_full().min_w_0().flex().flex_col().child(header);
         if expanded {
-            if let Some(call) =
-                call.filter(|call| !matches!(call.arguments.as_str(), "{}" | "null"))
-            {
-                row = row.child(
-                    div()
-                        .pl(px(20.0))
-                        .py(px(6.0))
-                        .debug_selector(move || {
-                            format!("tool-call-arguments-{message_index}-{index}")
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .text_size(px(11.0))
-                                .text_color(tokens.text_muted)
-                                .child("Arguments")
-                                .child(chat_copy_button(
-                                    format!(
-                                        "call-arguments-copy-{pane_id}-{message_index}-{index}"
-                                    )
-                                    .into(),
-                                    call.arguments.clone(),
-                                    "Copy arguments".into(),
-                                    tokens,
-                                )),
-                        )
-                        .child(chat_tool_output_block(
-                            format!("call-arguments-{pane_id}-{message_index}-{index}").into(),
-                            if tool.show_full {
-                                call.arguments.clone()
-                            } else {
-                                call.arguments_preview.clone()
-                            },
-                            false,
-                            tokens,
-                        )),
-                );
-            }
             if let Some(item) = item.filter(|item| !item.output.is_empty()) {
                 row = row.child(
                     div()
@@ -527,7 +464,13 @@ pub fn details(
                             } else {
                                 item.preview.clone()
                             },
-                            item.failed,
+                            item.output.clone(),
+                            if item.failed {
+                                ToolState::Failed
+                            } else {
+                                ToolState::Completed
+                            },
+                            ToolActivity::from_title(&title) == ToolActivity::Shell,
                             tokens,
                         )),
                 );
@@ -541,14 +484,7 @@ pub fn details(
                         .child("No output"),
                 );
             }
-            let hidden_bytes = call
-                .filter(|call| call.arguments_truncated)
-                .map_or(0, |call| {
-                    call.arguments
-                        .len()
-                        .saturating_sub(call.arguments_preview.len())
-                })
-                + item.map_or(0, |item| item.omitted_bytes);
+            let hidden_bytes = item.map_or(0, |item| item.omitted_bytes);
             if hidden_bytes > 0 {
                 row = row.child(chat_output_expander(
                     format!("call-more-{pane_id}-{message_index}-{index}").into(),
@@ -562,16 +498,31 @@ pub fn details(
                 ));
             }
         }
+        if !expanded
+            && let Some(item) = item
+            && let Some(text) = item.output_line.clone()
+        {
+            row = row.child(
+                div()
+                    .debug_selector(move || format!("tool-call-preview-{message_index}-{index}"))
+                    .pl(px(24.0))
+                    .min_w_0()
+                    .truncate()
+                    .line_height(px(18.0))
+                    .font_family(crate::MONO_FONT)
+                    .text_size(px(12.0))
+                    .text_color(if item.failed {
+                        tokens.block_failure
+                    } else {
+                        tokens.text_muted
+                    })
+                    .child(text),
+            );
+        }
         body = body.child(row);
     }
     if result.is_none() && tool.state != ToolState::Running && !tool.output.is_empty() {
         body = body
-            .child(div().flex().justify_end().child(chat_copy_button(
-                format!("calls-error-copy-{pane_id}-{message_index}").into(),
-                tool.output.clone(),
-                "Copy output".into(),
-                tokens,
-            )))
             .child(chat_tool_output_block(
                 format!("calls-error-{pane_id}-{message_index}").into(),
                 if tool.show_full {
@@ -579,7 +530,9 @@ pub fn details(
                 } else {
                     tool.preview.clone()
                 },
-                tool.state == ToolState::Failed,
+                tool.output.clone(),
+                tool.state,
+                false,
                 tokens,
             ))
             .when(tool.preview_truncated, |body| {
@@ -648,17 +601,12 @@ mod tests {
     }
 
     #[test]
-    fn batch_call_keeps_arguments_separate_from_its_target() {
-        let input =
-            serde_json::json!({"calls":[{"tool":"read","path":"src/deep/main.rs","offset":10}]});
-        let batch = calls(Some(&input));
-        let call = &batch.views[0];
-        assert_eq!(call.subtitle.as_str(), "src/deep/main.rs");
-        let arguments: Value = serde_json::from_str(&call.arguments).unwrap();
-        assert_eq!(
-            arguments,
-            serde_json::json!({"path":"src/deep/main.rs","offset":10})
-        );
+    fn batch_call_labels_keep_only_summary_fields() {
+        let input = r#"{"calls":[{"tool":"read","path":"src/deep/main.rs","offset":10},{"tool":"bash","command":"hidden"}]}"#;
+        let parsed = serde_json::from_str(input).unwrap();
+        let batch = calls(Some(&parsed), input.len());
+        assert_eq!(batch.views[0].subtitle.as_str(), "src/deep/main.rs");
+        assert!(batch.views[1].subtitle.is_empty());
     }
 
     #[test]
@@ -687,7 +635,7 @@ mod tests {
             {"tool": "read_file"}, {"tool": "shell"}
         ]});
         assert_eq!(
-            calls(Some(&input)).summary.as_str(),
+            calls(Some(&input), 0).summary.as_str(),
             "Read 2 files, wrote 1 file, ran 2 commands"
         );
         assert!(parsed.items[4].as_ref().unwrap().failed);

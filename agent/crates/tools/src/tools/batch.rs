@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 pub const MAX_CALLS: usize = 8;
 const MAX_CONCURRENCY: usize = 4;
 const MAX_ITEM_BYTES: usize = 128 * 1024;
+const MAX_PROGRESS_ITEM_BYTES: usize = 2 * 1024;
 pub const MAX_OUTPUT_BYTES: usize = MAX_CALLS * (MAX_ITEM_BYTES + 1) + 1;
 
 #[derive(Deserialize)]
@@ -306,7 +307,7 @@ impl AgentTool for BatchTool {
         tool_call_id: &str,
         params: Value,
         signal: CancellationToken,
-        _on_update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
+        on_update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
     ) -> Result<AgentToolResult, AgentError> {
         let input: BatchInput = serde_json::from_value(params)
             .map_err(|error| AgentError::Validation(format!("batch input invalid: {error}")))?;
@@ -364,13 +365,36 @@ impl AgentTool for BatchTool {
                     } else {
                         String::from_utf8(writer.0).expect("JSON is UTF-8")
                     };
-                    (index, text)
+                    let progress = if text.len() <= MAX_PROGRESS_ITEM_BYTES {
+                        text.clone()
+                    } else {
+                        json!({"index": index, "tool": name, "is_error": is_error, "skipped": skipped}).to_string()
+                    };
+                    (index, text, progress)
                 }
             })
             .collect::<Vec<_>>();
-        let collect = stream::iter(pending)
-            .buffer_unordered(MAX_CONCURRENCY)
-            .collect::<Vec<_>>();
+        let collect = async {
+            let count = pending.len();
+            let mut pending = stream::iter(pending).buffer_unordered(MAX_CONCURRENCY);
+            let mut results = Vec::with_capacity(count);
+            let mut progress = Vec::with_capacity(count.saturating_sub(1));
+            while let Some((index, text, item)) = pending.next().await {
+                results.push((index, text));
+                if results.len() < count {
+                    // The host may coalesce updates, so each snapshot includes earlier results.
+                    progress.push(item);
+                    on_update(ToolResultPartial {
+                        content: vec![TextContentOrImage::text(format!(
+                            "[{}]",
+                            progress.join(",")
+                        ))],
+                        ..Default::default()
+                    });
+                }
+            }
+            results
+        };
         let mut results = if projection.is_some() {
             tokio::select! {
                 _ = signal.cancelled() => return Err(AgentError::Abort),

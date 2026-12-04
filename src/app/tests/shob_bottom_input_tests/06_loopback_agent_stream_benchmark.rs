@@ -524,7 +524,7 @@ fn streaming_hot_path_microbench() {
     for _ in 0..10_000 {
         black_box(&cached.view);
         black_box(cached.shell_command.as_ref());
-        black_box(cached.content_body.as_ref());
+        black_box(cached.change_counts);
     }
     let new_tool = start.elapsed();
 

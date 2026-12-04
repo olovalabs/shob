@@ -815,12 +815,11 @@ fn oversized_tool_output_is_previewed_without_losing_the_full_text() {
 }
 
 #[test]
-fn tool_inputs_keep_full_text_and_bound_the_initial_preview() {
+fn tool_inputs_stay_available_to_session_context_without_entering_the_tool_header() {
     let input = format!(r#"{{"payload":"{}"}}"#, "x".repeat(20_000));
     let display = ToolDisplay::new("custom_tool", &input);
     assert_eq!(display.input.as_ref(), input);
-    assert!(display.input_truncated);
-    assert!(display.input_preview.len() <= TOOL_OUTPUT_PREVIEW_BYTES);
+    assert!(display.view.subtitle.is_empty());
 
     let shell = ToolDisplay::new("bash", r#"{"command":"false"}"#);
     assert_eq!(shell.shell_command.as_deref(), Some("false"));
@@ -832,9 +831,8 @@ fn tool_inputs_keep_full_text_and_bound_the_initial_preview() {
         &serde_json::json!({"command": long_command}).to_string(),
     );
     assert_eq!(shell.shell_command.as_deref(), Some(long_command.as_str()));
-    assert!(shell.shell_truncated);
-    assert!(shell.shell_preview.as_ref().unwrap().len() <= TOOL_OUTPUT_PREVIEW_BYTES);
-    assert!(ToolDisplay::new("shell", r#"{"unsupported":"value"}"#).show_raw_input);
+    assert!(shell.view.subtitle.is_empty());
+    assert!(ToolDisplay::new("shell", r#"{"unsupported":"value"}"#).view.subtitle.is_empty());
 
     let described = ToolDisplay::new(
         "powershell",
@@ -859,19 +857,12 @@ fn tool_inputs_keep_full_text_and_bound_the_initial_preview() {
         "write_file",
         r##"{"file_path":"a.rs","content":"# literal\n\tx < y"}"##,
     );
-    assert_eq!(write.content_body.as_deref(), Some("# literal\n\tx < y"));
-    assert!(!write.show_raw_input);
+    assert_eq!(write.view.subtitle, "a.rs");
     let edit = ToolDisplay::new(
         "edit",
         r#"{"path":"a.rs","edits":[{"oldText":"old\nline","newText":"new\nline"},{"oldText":"gone","newText":""}]}"#,
     );
-    let diff = edit.content_body.as_deref().expect("embedded edit diff");
     assert_eq!(edit.change_counts, Some((2, 3)));
-    assert!(diff.contains("-old\n-line\n+new\n+line"));
-    assert!(diff.contains("-gone"));
-    assert!(!edit.show_raw_input);
-    assert!(ToolDisplay::new("edit", r#"{"path":"a.rs","unsupported":"value"}"#).show_raw_input);
-    assert!(ToolDisplay::new("custom_tool", r#"{"payload":"raw"}"#).show_raw_input);
 }
 
 #[test]
@@ -911,7 +902,7 @@ fn concurrent_tool_snapshots_stay_with_their_original_calls() {
         AgentEvent::ToolEnd {
             id: Some("b".into()),
             name: "read".into(),
-            output: "result b".into(),
+            output: String::new(),
             failed: true,
         },
     );
@@ -919,7 +910,7 @@ fn concurrent_tool_snapshots_stay_with_their_original_calls() {
     let a = messages[0].tool.as_ref().unwrap();
     let b = messages[1].tool.as_ref().unwrap();
     assert!(a.output.as_ref() == "result a" && a.state == ToolState::Completed);
-    assert!(b.output.as_ref() == "result b" && b.state == ToolState::Failed);
+    assert!(b.output.as_ref() == "partial" && b.state == ToolState::Failed);
     assert!(messages[2].role == ChatRole::Thinking);
 }
 

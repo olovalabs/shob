@@ -82,11 +82,20 @@ async fn overlaps_independent_reads_preserving_order_and_structured_failures() {
     let calls: Vec<Value> = (0..5)
         .map(|index| json!({"tool":"read", "index":index}))
         .collect();
+    let progress = Arc::new(std::sync::Mutex::new(None));
     let execution = batch.execute(
         "batch-1",
         json!({"calls":calls}),
         CancellationToken::new(),
-        Arc::new(|_| {}),
+        Arc::new({
+            let progress = Arc::clone(&progress);
+            move |result| {
+                let TextContentOrImage::Text(text) = &result.content[0] else {
+                    panic!("text progress")
+                };
+                *progress.lock().unwrap() = Some(text.text.clone());
+            }
+        }),
     );
     tokio::pin!(execution);
     assert!(futures::poll!(&mut execution).is_pending());
@@ -94,6 +103,10 @@ async fn overlaps_independent_reads_preserving_order_and_structured_failures() {
     read.release.notify_waiters();
     assert!(futures::poll!(&mut execution).is_pending());
     assert_eq!(read.started.load(Ordering::Relaxed), 5);
+    let partial: Vec<Value> =
+        serde_json::from_str(progress.lock().unwrap().as_deref().unwrap()).unwrap();
+    assert_eq!(partial.len(), 4);
+    assert!(partial.iter().all(|item| item["index"] != 0));
     read.release_first.notify_one();
     let result = execution.await.unwrap();
     let TextContentOrImage::Text(text) = &result.content[0] else {

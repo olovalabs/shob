@@ -9,7 +9,7 @@ fn chat_output_expander(
         "Show less".to_string()
     } else {
         format!(
-            "Show full details ({} KiB hidden)",
+            "Show full output ({} KiB hidden)",
             hidden_bytes.div_ceil(1024).max(1)
         )
     };
@@ -105,144 +105,68 @@ impl gpui::RenderOnce for ToolPlainText {
     }
 }
 
-fn chat_console_section(
-    copy_id: SharedString,
-    display: SharedString,
-    copy_text: SharedString,
-    command: bool,
+fn chat_tool_output_block(
+    id: SharedString,
+    text: SharedString,
+    full: SharedString,
+    state: ToolState,
+    shell: bool,
     tokens: ThemeTokens,
 ) -> Div {
-    let tip: SharedString = if command {
-        "Copy command".into()
-    } else {
-        "Copy output".into()
-    };
     div()
+        .group("chat-tool-result")
         .w_full()
         .min_w_0()
         .flex()
         .items_start()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .gap(px(8.0))
+        .when(shell, |output| {
+            output
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(tokens.chat().border)
+                .bg(tokens.chat().surface)
+                .px(px(12.0))
+                .py(px(8.0))
+        })
+        .when(!shell, |output| {
+            output
+                .border_l_1()
+                .border_color(if state == ToolState::Failed {
+                    tokens.block_failure.opacity(0.5)
+                } else {
+                    tokens.chat().border
+                })
+                .pl(px(12.0))
+                .py(px(4.0))
+        })
         .whitespace_normal()
         .font_family(MONO_FONT)
         .text_size(px(12.0))
         .line_height(relative(1.5))
-        .text_color(if command {
-            tokens.text_primary
-        } else {
-            tokens.text_secondary
-        })
-        .when(command, |row| row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("$")))
-        .child(div().flex_1().min_w_0().child(ToolPlainText {
-            id: format!("{copy_id}-text").into(),
-            text: display,
-        }))
-        .child(chat_copy_button(copy_id, copy_text, tip, tokens))
-}
-
-#[derive(Clone)]
-struct ToolOutputView {
-    full: SharedString,
-    preview: SharedString,
-    truncated: bool,
-    show_full: bool,
-}
-
-fn chat_console_output(
-    pane_id: usize,
-    index: usize,
-    command: ToolOutputView,
-    output: ToolOutputView,
-    tokens: ThemeTokens,
-    on_show_more: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    let has_command = !command.full.is_empty();
-    let hidden = command.full.len().saturating_sub(command.preview.len())
-        + output.full.len().saturating_sub(output.preview.len());
-    let mut scroll = div().w_full().min_w_0();
-    if has_command {
-        scroll = scroll.child(chat_console_section(
-            SharedString::from(format!("copy-tool-cmd-{pane_id}-{index}")),
-            if command.show_full {
-                command.full.clone()
-            } else {
-                command.preview.clone()
-            },
-            command.full,
-            true,
-            tokens,
-        ));
-    }
-    if !output.full.is_empty() {
-        scroll = scroll.child(
-            div()
-                .w_full()
-                .min_w_0()
-                .child(chat_console_section(
-                    SharedString::from(format!("copy-tool-output-{pane_id}-{index}")),
-                    if output.show_full {
-                        output.full.clone()
-                    } else {
-                        output.preview.clone()
-                    },
-                    output.full,
-                    false,
-                    tokens,
-                )),
-        );
-    }
-    div()
-        .w_full()
-        .min_w_0()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(tokens.chat().border)
-        .bg(tokens.chat().foreground.opacity(0.025))
-        .overflow_hidden()
-        .flex()
-        .flex_col()
-        .child(scroll)
-        .when(command.truncated || output.truncated, |card| {
-            card.child(chat_output_expander(
-                SharedString::from(format!("tool-output-more-{pane_id}-{index}")),
-                hidden,
-                output.show_full,
-                tokens,
-                on_show_more,
-            ))
-        })
-}
-
-fn chat_tool_output_block(
-    id: SharedString,
-    text: SharedString,
-    is_error: bool,
-    tokens: ThemeTokens,
-) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(tokens.chat().border)
-        .bg(tokens.chat().foreground.opacity(0.025))
-        .px(px(12.0))
-        .py(px(8.0))
-        .whitespace_normal()
-        .font_family(MONO_FONT)
-        .text_size(px(12.0))
-        .line_height(relative(1.5))
-        .text_color(if is_error {
+        .text_color(if state == ToolState::Failed {
             tokens.block_failure
         } else {
             tokens.text_secondary
         })
-        .child(ToolPlainText {
+        .child(div().flex_1().min_w_0().child(ToolPlainText {
             id: format!("{id}-text").into(),
             text,
-        })
+        }))
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-actions")))
+                .flex_shrink_0()
+                .opacity(0.0)
+                .group_hover("chat-tool-result", |style| style.opacity(1.0))
+                .in_focus(|style| style.opacity(1.0))
+                .child(chat_copy_button(
+                    format!("{id}-copy").into(),
+                    full,
+                    "Copy output".into(),
+                    tokens,
+                )),
+        )
 }
 
 fn shell_command(input: &str, parsed: Option<&serde_json::Value>) -> String {
@@ -342,10 +266,17 @@ fn append_tool_edit(diff: &mut String, edit: &serde_json::Value) {
     }
 }
 
-fn tool_edit_counts(name: &str, diff: &str) -> Option<(usize, usize)> {
-    if diff.len() > TOOL_OUTPUT_PREVIEW_BYTES
-        || !matches!(tool_title(name).as_str(), "Edit" | "Patch")
-    {
+fn tool_input_change_counts(
+    name: &str,
+    title: &str,
+    input: Option<&serde_json::Value>,
+    input_bytes: usize,
+) -> Option<(usize, usize)> {
+    if input_bytes > TOOL_OUTPUT_PREVIEW_BYTES || !matches!(title, "Edit" | "Patch") {
+        return None;
+    }
+    let diff = tool_content_body(name, input)?;
+    if diff.len() > TOOL_OUTPUT_PREVIEW_BYTES {
         return None;
     }
     let mut counts = (0, 0);
@@ -403,27 +334,31 @@ fn tool_paint_marker(id: Option<&str>, output: bool) -> Option<impl IntoElement>
     )
 }
 
-fn shell_output_preview(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
-    tool.display.shell_command.as_ref()?;
-    // Bound both the scan and the text handed to GPUI, even for a single huge line.
-    let preview: String = tool
-        .output
-        .chars()
-        .take(256)
-        .skip_while(|ch| ch.is_whitespace())
-        .take_while(|ch| !matches!(*ch, '\r' | '\n'))
-        .filter(|ch| !ch.is_control())
-        .take(120)
-        .collect();
-    if preview.is_empty() {
-        return None;
-    }
+fn tool_result_line(output: &str) -> Option<SharedString> {
+    let start = output.ceil_char_boundary(output.len().saturating_sub(512));
+    output[start..].split(['\n', '\r']).rev().find_map(|line| {
+        let line: String = line.trim().chars().filter(|ch| !ch.is_control()).take(120).collect();
+        (!line.is_empty()).then(|| SharedString::from(line))
+    })
+}
+
+fn tool_result_preview(tool: &ChatTool, index: usize, tokens: ThemeTokens) -> Option<Div> {
+    let preview = tool.output_line.clone()?;
+    let shell = tool.display.view.title == "Shell";
     let mut line = div()
-        .debug_selector(|| "shell-output-preview".into())
+        .debug_selector(move || {
+            if shell { "shell-output-preview".into() } else { format!("tool-result-preview-{index}") }
+        })
         .min_w_0()
         .truncate()
+        .text_size(px(12.0))
+        .line_height(px(18.0))
         .font_family(MONO_FONT)
-        .text_color(tokens.text_muted)
+        .text_color(if tool.state == ToolState::Failed {
+            tokens.block_failure
+        } else {
+            tokens.text_muted
+        })
         .child(preview);
     if let Some(marker) = tool_paint_marker(tool.id.as_deref(), true) {
         line = line.relative().child(marker);
@@ -436,7 +371,11 @@ fn codemode_call_rows(report: &embedded::CodemodeReport, expanded: bool, state: 
     if report.calls.is_empty() {
         return None;
     }
-    let hidden = if expanded { 0 } else { report.calls.len().saturating_sub(3) };
+    let hidden = if expanded || state == ToolState::Running {
+        0
+    } else {
+        report.calls.len().saturating_sub(3)
+    };
     Some(div()
         .debug_selector(|| "codemode-calls".into())
         .w_full().min_w_0().pl(px(22.0)).pb(px(4.0))
@@ -483,159 +422,35 @@ fn chat_tool_content(
         body = body.relative().child(marker);
     }
 
-    if let Some(command) = tool.display.shell_command.as_ref() {
-        body = body
-            .child(chat_console_output(
-                pane_id,
-                index,
-                ToolOutputView {
-                    full: command.clone(),
-                    preview: tool
-                        .display
-                        .shell_preview
-                        .clone()
-                        .unwrap_or_else(|| command.clone()),
-                    truncated: tool.display.shell_truncated,
-                    show_full: tool.show_full,
-                },
-                ToolOutputView {
-                    full: tool.output.clone(),
-                    preview: tool.preview.clone(),
-                    truncated: tool.preview_truncated,
-                    show_full: tool.show_full,
-                },
-                tokens,
-                on_show_more,
-            ))
-            .when_some(shell_exit_code(&tool.output), |body, code| {
-                body.child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(tokens.text_muted)
-                        .child(format!("Exit code {code}")),
-                )
-            });
-    } else {
-        let section_header = |label: &'static str, suffix: &'static str, text: SharedString| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .text_size(px(11.0))
-                .text_color(tokens.text_muted)
-                .child(label)
-                .child(chat_copy_button(
-                    format!("copy-tool-{suffix}-{pane_id}-{index}").into(),
-                    text,
-                    format!("Copy {}", label.to_ascii_lowercase()).into(),
-                    tokens,
-                ))
+    if tool.output.is_empty() {
+        let (notice, color) = match tool.state {
+            ToolState::Running => ("Waiting for output…", tokens.text_muted),
+            ToolState::Completed => ("No output", tokens.text_muted),
+            ToolState::Failed => ("Tool execution failed.", tokens.block_failure),
+            ToolState::Unknown => ("Execution ended without a result.", tokens.text_muted),
         };
-        if tool.display.show_raw_input && !tool.display.input.is_empty() {
-            let input = if tool.show_full {
-                tool.display.input.clone()
-            } else {
-                tool.display.input_preview.clone()
-            };
-            body = body
-                .child(section_header(
-                    "Arguments",
-                    "input",
-                    tool.display.input.clone(),
-                ))
-                .child(chat_tool_output_block(
-                    format!("tool-input-{pane_id}-{index}").into(),
-                    input,
-                    false,
-                    tokens,
-                ));
-        }
-        if let Some(content) = tool.display.content_body.as_ref() {
-            let display = if tool.show_full {
-                content.clone()
-            } else {
-                tool.display
-                    .content_preview
-                    .clone()
-                    .unwrap_or_else(|| content.clone())
-            };
-            body = body
-                .child(section_header(
-                    match tool.display.view.title.as_str() {
-                        "Write" => "Content",
-                        "Codemode" => "Script",
-                        _ => "Changes",
-                    },
-                    "content",
-                    content.clone(),
-                ))
-                .child(chat_tool_output_block(
-                    format!("tool-content-{pane_id}-{index}").into(),
-                    display,
-                    false,
-                    tokens,
-                ));
-        }
-        if !tool.output.trim().is_empty() {
-            let display = if tool.show_full {
-                tool.output.clone()
-            } else {
-                tool.preview.clone()
-            };
-            body = body.child(section_header("Output", "output", tool.output.clone()));
-            body = body.child(chat_tool_output_block(
-                format!("tool-output-{pane_id}-{index}").into(),
-                display,
-                tool.state == ToolState::Failed,
-                tokens,
-            ));
-        }
-        if (tool.display.show_raw_input && tool.display.input_truncated)
-            || tool.display.content_truncated
-            || tool.preview_truncated
-        {
-            let hidden = if tool.display.show_raw_input {
-                tool.display
-                    .input
-                    .len()
-                    .saturating_sub(tool.display.input_preview.len())
-            } else {
-                0
-            } + tool.display.content_body.as_ref().map_or(0, |content| {
-                content.len().saturating_sub(
-                    tool.display
-                        .content_preview
-                        .as_ref()
-                        .map_or(0, |preview| preview.len()),
-                )
-            }) + tool.output.len().saturating_sub(tool.preview.len());
-            body = body.child(chat_output_expander(
-                SharedString::from(format!("tool-body-more-{pane_id}-{index}")),
-                hidden,
+        return body.child(div().text_size(px(12.0)).text_color(color).child(notice));
+    }
+
+    let display = if tool.show_full { tool.output.clone() } else { tool.preview.clone() };
+    body.debug_selector(move || format!("tool-output-{index}"))
+        .child(chat_tool_output_block(
+            format!("tool-output-{pane_id}-{index}").into(),
+            display,
+            tool.output.clone(),
+            tool.state,
+            is_shell_tool(&tool.name),
+            tokens,
+        ))
+        .when(tool.preview_truncated, |body| {
+            body.child(chat_output_expander(
+                format!("tool-body-more-{pane_id}-{index}").into(),
+                tool.output.len().saturating_sub(tool.preview.len()),
                 tool.show_full,
                 tokens,
                 on_show_more,
-            ));
-        }
-    }
-    let notice = match tool.state {
-        ToolState::Failed if tool.output.is_empty() => Some("Tool execution failed."),
-        ToolState::Unknown if tool.output.is_empty() => Some("Execution ended without a result."),
-        _ => None,
-    };
-    if let Some(notice) = notice {
-        body = body.child(
-            div()
-                .text_size(px(12.0))
-                .text_color(if tool.state == ToolState::Failed {
-                    tokens.block_failure
-                } else {
-                    tokens.text_muted
-                })
-                .child(notice),
-        );
-    }
-    body
+            ))
+        })
 }
 
 enum FaviconAsset {}
@@ -1171,43 +986,45 @@ impl ToolActivity {
     }
 }
 
-fn tool_activity_label(title: &str, target: &str, query: Option<&str>, running: bool) -> String {
-    let activity = ToolActivity::from_title(title);
-    let (present, past) = activity.verbs();
-    let mut label = if running { present } else { past }.to_owned();
-    if activity == ToolActivity::Other {
-        label.push(' ');
-        label.push_str(title);
-    }
-    if let Some(query) = query {
-        label.push(' ');
-        label.push_str(query);
-        if !target.is_empty() {
-            label.push_str(" in");
-        }
-    }
-    if !target.is_empty() {
-        label.push(' ');
-        label.push_str(target);
-    }
-    label
+fn tool_display_title(title: &str) -> &str {
+    if title == "rg" { "Grep" } else { title }
+}
+
+fn tool_activity_title(title: &str, tokens: ThemeTokens) -> Div {
+    div().flex_shrink_0().font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(tokens.chat().foreground).child(tool_display_title(title).to_owned())
+}
+
+fn tool_activity_target(target: &str, tokens: ThemeTokens) -> Div {
+    div().min_w_0().truncate().text_color(tokens.chat().muted).child(target.to_owned())
+}
+
+fn tool_activity_label(title: &str, target: &str) -> String {
+    let title = tool_display_title(title);
+    if target.is_empty() { title.to_owned() } else { format!("{title} {target}") }
 }
 
 fn tool_activity_sentence(tool: &ChatTool, show_query: bool) -> String {
     let view = &tool.display.view;
-    let command;
-    let target = if let Some(shell) = &tool.display.shell_command {
-        command = clip_tool_text(shell, 300).0;
-        first_line(&command)
-    } else {
-        &view.subtitle
-    };
-    tool_activity_label(
-        &view.title,
-        target,
-        view.query.as_deref().filter(|_| show_query),
-        tool.state == ToolState::Running,
-    )
+    let activity = ToolActivity::from_title(&view.title);
+    let (present, past) = activity.verbs();
+    let mut label = if tool.state == ToolState::Running { present } else { past }.to_owned();
+    if activity == ToolActivity::Other {
+        label.push(' ');
+        label.push_str(&view.title);
+    }
+    if let Some(query) = view.query.as_deref().filter(|_| show_query) {
+        label.push(' ');
+        label.push_str(query);
+        if !view.subtitle.is_empty() {
+            label.push_str(" in");
+        }
+    }
+    if !view.subtitle.is_empty() {
+        label.push(' ');
+        label.push_str(&view.subtitle);
+    }
+    label
 }
 
 fn tool_activity_file(
@@ -1215,7 +1032,6 @@ fn tool_activity_file(
     id: SharedString,
     title: &str,
     target: &str,
-    running: bool,
     tokens: ThemeTokens,
     host: &UiHost,
 ) -> Option<Div> {
@@ -1230,45 +1046,31 @@ fn tool_activity_file(
     }
     let path = PathBuf::from(target);
     let key_path = path.clone();
-    let (present, past) = activity.verbs();
-    Some(
+    Some(div().min_w_0().child(
         div()
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
+            .tab_index(0)
+            .role(gpui::Role::Link)
+            .aria_label(format!("Open {target}"))
             .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(if running { present } else { past }),
-            )
-            .child(
-                div()
-                    .id(id.clone())
-                    .debug_selector(move || id.to_string())
-                    .tab_index(0)
-                    .role(gpui::Role::Link)
-                    .aria_label(format!("Open {target}"))
-                    .min_w_0()
-                    .truncate()
-                    .underline()
-                    .hover(move |style| style.text_color(tokens.chat().foreground))
-                    .focus_visible(move |style| style.text_color(tokens.chat().foreground))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(host.listener(move |this, _, window, cx| {
-                        open_tool_activity_file(this, pane_id, &path, window, cx);
-                    }))
-                    .on_key_down(
-                        host.listener(move |this, event: &KeyDownEvent, window, cx| {
-                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                cx.stop_propagation();
-                                open_tool_activity_file(this, pane_id, &key_path, window, cx);
-                            }
-                        }),
-                    )
-                    .child(target.to_owned()),
-            ),
-    )
+            .truncate()
+            .underline()
+            .text_color(tokens.chat().muted)
+            .hover(move |style| style.text_color(tokens.chat().foreground))
+            .focus_visible(move |style| style.text_color(tokens.chat().foreground))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(host.listener(move |this, _, window, cx| {
+                open_tool_activity_file(this, pane_id, &path, window, cx);
+            }))
+            .on_key_down(host.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    open_tool_activity_file(this, pane_id, &key_path, window, cx);
+                }
+            }))
+            .child(file_name(target).to_owned()),
+    ))
 }
 
 fn open_tool_activity_file(
@@ -1343,10 +1145,10 @@ fn tool_activity_row(tokens: ThemeTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .h(px(24.0))
+        .h(px(28.0))
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .text_size(px(13.0))
         .text_color(tokens.text_secondary)
         .cursor_pointer()
@@ -1394,31 +1196,25 @@ fn tool_failure_label(title: &str, output: &str) -> String {
 
 const TOOL_FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
 
-fn tool_feedback_motion(tool: &ChatTool, tokens: ThemeTokens, cx: &App) -> Option<impl IntoElement> {
-    let start = tool.feedback_at?;
-    if cx.reduce_motion() || start.elapsed() >= TOOL_FEEDBACK_DURATION {
-        return None;
+#[derive(IntoElement)]
+struct ToolTitleFeedback {
+    title: Div,
+    started: std::time::Instant,
+    foreground: gpui::Hsla,
+    accent: gpui::Hsla,
+}
+
+impl gpui::RenderOnce for ToolTitleFeedback {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let elapsed = self.started.elapsed();
+        if cx.reduce_motion() || elapsed >= TOOL_FEEDBACK_DURATION {
+            return self.title;
+        }
+        let remaining = 1.0 - elapsed.as_secs_f32() / TOOL_FEEDBACK_DURATION.as_secs_f32();
+        window.request_animation_frame();
+        self.title
+            .text_color(self.foreground.blend(self.accent.opacity(remaining * remaining)))
     }
-    let color = match tool.state {
-        ToolState::Completed => tokens.block_success,
-        ToolState::Failed => tokens.block_failure,
-        _ => tokens.chat().foreground,
-    };
-    Some(
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let elapsed = start.elapsed();
-                if elapsed < TOOL_FEEDBACK_DURATION {
-                    let remaining = 1.0 - elapsed.as_secs_f32() / TOOL_FEEDBACK_DURATION.as_secs_f32();
-                    window.paint_quad(gpui::fill(bounds, color.opacity(0.12 * remaining * remaining)));
-                    window.request_animation_frame();
-                }
-            },
-        )
-        .absolute()
-        .inset_0(),
-    )
 }
 
 fn chat_tool_header(
@@ -1427,7 +1223,6 @@ fn chat_tool_header(
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
-    cx: &App,
 ) -> impl IntoElement {
     let view = &tool.display.view;
     let running = tool.state == ToolState::Running;
@@ -1436,23 +1231,33 @@ fn chat_tool_header(
         .then(|| grep_text_match_count(&tool.name, &tool.output))
         .flatten();
     let activity = ToolActivity::from_title(&view.title);
-    let label = if activity == ToolActivity::Batch {
-        let counts = chat_batch::counts(tool);
-        if counts.is_empty() { "Batch".into() } else { counts.to_string() }
-    } else if tool.name == "codemode" {
-        "Codemode".into()
-    } else {
-        tool_activity_sentence(tool, match_count.is_none())
+    let batch_summary = (activity == ToolActivity::Batch).then(|| chat_batch::counts(tool));
+    let target = batch_summary.as_deref().unwrap_or(&view.subtitle);
+    let tip = tool_activity_label(&view.title, target);
+    let title = tool_activity_title(&view.title, tokens);
+    let title = match tool
+        .feedback_at
+        .filter(|start| start.elapsed() < TOOL_FEEDBACK_DURATION)
+    {
+        Some(started) => ToolTitleFeedback {
+            title,
+            started,
+            foreground: tokens.chat().foreground,
+            accent: match tool.state {
+                ToolState::Completed => tokens.block_success,
+                ToolState::Failed => tokens.block_failure,
+                _ => tokens.ring,
+            },
+        }
+        .into_any_element(),
+        None => title.into_any_element(),
     };
-    let tip = label.clone();
     let row = tool_activity_row(tokens)
         .id(SharedString::from(format!("tool-row-{pane_id}-{index}")))
         .debug_selector(move || format!("tool-row-{index}"))
         .tab_index(0)
         .role(gpui::Role::Button)
-        .when_some(tool_feedback_motion(tool, tokens, cx), |row, feedback| {
-            row.relative().child(feedback)
-        })
+        .aria_expanded(tool.expanded)
         .hover(move |style| style.text_color(tokens.chat().foreground))
         .focus_visible(move |style| style.text_color(tokens.chat().foreground))
         .tooltip(move |window, cx| {
@@ -1471,51 +1276,23 @@ fn chat_tool_header(
                 this.toggle_chat_message_expanded(pane_id, index, cx);
             }
         }))
-        .child(tool_activity_icon(activity.icon()))
-        .child(if let Some(command) = &tool.display.shell_command {
-            let (present, past) = activity.verbs();
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(if running { present } else { past }),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .px(px(4.0))
-                        .rounded(px(4.0))
-                        .bg(tokens.chat().inline_code)
-                        .text_color(tokens.chat().foreground)
-                        .font_family(MONO_FONT)
-                        .text_size(px(12.0))
-                        .child(
-                            clip_tool_text(
-                                first_line(
-                                    &command
-                                        [..command.floor_char_boundary(command.len().min(1200))],
-                                ),
-                                300,
-                            )
-                            .0,
-                        ),
-                )
-        } else {
-            tool_activity_file(
+        .child(tool_activity_icon(activity.icon()).when(failed, |icon| icon.text_color(tokens.block_failure)))
+        .child(title)
+        .when(!target.is_empty(), |row| {
+            row.child(tool_activity_file(
                 pane_id,
                 format!("tool-file-{pane_id}-{index}").into(),
                 &view.title,
-                &view.subtitle,
-                running,
+                target,
                 tokens,
                 host,
-            )
-            .unwrap_or_else(|| div().min_w_0().truncate().child(label))
+            ).unwrap_or_else(|| tool_activity_target(target, tokens)))
+        })
+        .when_some(view.query.as_deref().filter(|_| match_count.is_none()), |row, query| {
+            row.child(tool_activity_target(query, tokens))
+        })
+        .when(running && activity != ToolActivity::Batch, |row| {
+            row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("Running…"))
         })
         .when_some(tool.codemode_report.as_ref(), |row, report| {
             let count = report.calls.len();

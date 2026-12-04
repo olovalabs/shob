@@ -661,18 +661,44 @@ fn update_event(update: &Value) -> Option<AgentEvent> {
                 .map(Value::to_string)
                 .unwrap_or_default(),
         }),
-        "tool_call_update" if matches!(update["status"].as_str(), Some("completed" | "failed")) => {
-            Some(AgentEvent::ToolEnd {
-                id: tool_id(),
-                name: name(),
-                output: update
-                    .get("rawOutput")
-                    .map(Value::to_string)
-                    .unwrap_or_default(),
-                failed: update["status"] == "failed",
-            })
+        "tool_call_update" => {
+            let id = Some(tool_id()?);
+            let output = tool_update_output(update);
+            match update["status"].as_str() {
+                Some("completed" | "failed") => Some(AgentEvent::ToolEnd {
+                    id,
+                    name: name(),
+                    output,
+                    failed: update["status"] == "failed",
+                }),
+                _ if !output.is_empty() => Some(AgentEvent::ToolUpdate {
+                    id,
+                    name: name(),
+                    output,
+                }),
+                _ => None,
+            }
         }
         _ => None,
+    }
+}
+
+fn tool_update_output(update: &Value) -> String {
+    let text = update["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "content" && block["content"]["type"] == "text")
+        .filter_map(|block| block["content"]["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !text.is_empty() {
+        return text;
+    }
+    match &update["rawOutput"] {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        output => output.to_string(),
     }
 }
 
@@ -824,6 +850,27 @@ mod tests {
         assert_eq!(
             format_prompt_error(opencode, "Invalid ACP response.".into()),
             "OpenCode: Invalid ACP response."
+        );
+    }
+
+    #[test]
+    fn acp_tool_updates_forward_output_without_forwarding_input() {
+        let mut update = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "tool-1",
+            "status": "in_progress",
+            "rawInput": {"command": "not output"},
+            "content": [{"type": "content", "content": {"type": "text", "text": "working"}}]
+        });
+        assert!(
+            matches!(update_event(&update), Some(AgentEvent::ToolUpdate { id: Some(id), output, .. }) if id == "tool-1" && output == "working")
+        );
+        update["content"] = Value::Null;
+        assert!(update_event(&update).is_none());
+        update["status"] = json!("completed");
+        update["rawOutput"] = json!("done");
+        assert!(
+            matches!(update_event(&update), Some(AgentEvent::ToolEnd { output, failed: false, .. }) if output == "done")
         );
     }
 

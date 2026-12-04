@@ -294,6 +294,20 @@ fn batch_tool_row_stays_visible_after_completion() {
         "every call is visible"
     );
     cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        let event = AgentEvent::ToolUpdate {
+            id: Some("batch-1".into()),
+            name: "batch".into(),
+            output: r#"[{"index":2,"tool":"read","is_error":false,"result":{"content":[{"text":"[package]"}]}}]"#.into(),
+        };
+        chat.observe_status(&event);
+        push_chat_event(chat.visible_messages_mut(), event);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-call-preview-0-2").is_some());
+    assert!(cx.debug_bounds("tool-call-preview-0-0").is_none());
+    cx.update_window_entity(&state, |s, _, cx| {
             let messages = s.pane_mut(pane_id).unwrap().chat.visible_messages_mut();
             push_chat_event(
                 messages,
@@ -336,6 +350,7 @@ fn batch_tool_row_stays_visible_after_completion() {
     cx.simulate_click(first.center(), Modifiers::none());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-call-output-0-0").is_some());
+    assert!(cx.debug_bounds("tool-call-arguments-0-0").is_none());
     assert!(cx.debug_bounds("tool-call-output-0-1").is_none());
     let second = cx.debug_bounds("tool-call-0-1").unwrap();
     cx.simulate_click(second.center(), Modifiers::none());
