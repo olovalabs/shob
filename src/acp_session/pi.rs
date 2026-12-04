@@ -6,7 +6,8 @@ use smol::channel::Receiver;
 use smol::future::race;
 
 use super::{
-    AUTH_MESSAGE, AgentEvent, CANCEL_TIMEOUT, MAX_MODELS, Model, Wire, emit, with_timeout,
+    AUTH_MESSAGE, AgentEvent, Approvals, CANCEL_TIMEOUT, Effort, MAX_MODELS, Model, Probe, Wire,
+    approval, emit, with_timeout,
 };
 
 use crate::agent_bridge::{RpcResponseModel, decode_usage_with_model};
@@ -14,25 +15,78 @@ use crate::agent_bridge::{RpcResponseModel, decode_usage_with_model};
 pub(super) struct Session {
     wire: Wire,
     model: Option<RpcResponseModel>,
+    pub(super) effort: Effort,
+    _gate: Option<tempfile::TempDir>,
 }
 
 impl Session {
     pub(super) async fn open(path: &Path, cwd: &Path) -> Result<Self, String> {
-        // Pi RPC does not send host tool permission requests.
-        let wire = Wire::spawn(
-            path,
-            &[
-                "--mode",
-                "rpc",
-                "--no-session",
-                "--no-tools",
-                "--no-mcp",
-                "--no-approve",
-            ],
-            cwd,
-        )
-        .await?;
-        Ok(Self { wire, model: None })
+        let gate = smol::unblock(|| -> std::io::Result<_> {
+            let dir = tempfile::tempdir()?;
+            std::fs::write(
+                dir.path().join("permissions.mjs"),
+                include_str!("../../assets/integrations/pi-permissions.mjs"),
+            )?;
+            Ok(dir)
+        })
+        .await
+        .map_err(super::error_string)?;
+        let mut args: Vec<std::ffi::OsString> = BASE_ARGS.iter().map(Into::into).collect();
+        args.extend([
+            "--tools".into(),
+            "read,grep,find,ls,bash,edit,write".into(),
+            "--extension".into(),
+            gate.path().join("permissions.mjs").into_os_string(),
+        ]);
+        let wire = Wire::spawn(path, args, cwd).await?;
+        let mut session = Self {
+            wire,
+            model: None,
+            effort: Effort::default(),
+            _gate: Some(gate),
+        };
+        let commands = session.call(json!({"type": "get_commands"})).await?;
+        if !commands["commands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|command| {
+                command["name"] == "shob-tool-permission-v1" && command["source"] == "extension"
+            })
+        {
+            return Err(
+                "Pi did not load Shob’s tool approval hook. Update Pi before using tools in Shob."
+                    .into(),
+            );
+        }
+        Ok(session)
+    }
+
+    pub(super) async fn open_probe(path: &Path, cwd: &Path) -> Result<Self, String> {
+        let args: Vec<_> = BASE_ARGS.iter().copied().chain(["--no-tools"]).collect();
+        let wire = Wire::spawn(path, args, cwd).await?;
+        Ok(Self {
+            wire,
+            model: None,
+            effort: Effort::default(),
+            _gate: None,
+        })
+    }
+
+    pub(super) async fn probe(path: &Path, cwd: &Path) -> Result<Probe, String> {
+        let mut session = Self::open_probe(path, cwd).await?;
+        let models = session.models().await?;
+        let state = session.discover_effort().await?;
+        let model = &state["model"];
+        let current = model["provider"]
+            .as_str()
+            .zip(model["id"].as_str())
+            .map(|(provider, id)| format!("{provider}/{id}"));
+        Ok(Probe {
+            models,
+            current,
+            effort: session.effort,
+        })
     }
 
     pub(super) async fn models(&mut self) -> Result<Vec<Model>, String> {
@@ -87,10 +141,55 @@ impl Session {
         Ok(())
     }
 
+    pub(super) async fn discover_effort(&mut self) -> Result<Value, String> {
+        let state = self.call(json!({"type": "get_state"})).await?;
+        let id = state["thinkingLevel"].as_str();
+        let available = self
+            .call(json!({"type": "get_available_thinking_levels"}))
+            .await
+            .unwrap_or_default();
+        let mut choices = Vec::new();
+        for level in available["levels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(16)
+        {
+            if let Some(level) = level.as_str().filter(|level| {
+                matches!(
+                    *level,
+                    "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+                )
+            }) {
+                choices.push(Model {
+                    id: level.into(),
+                    name: level.into(),
+                });
+            }
+        }
+        let current = id
+            .filter(|id| choices.iter().any(|choice| choice.id == *id))
+            .map(str::to_owned);
+        self.effort = Effort {
+            choices,
+            default: current.clone(),
+            current,
+        };
+        Ok(state)
+    }
+
+    pub(super) async fn set_effort(&mut self, level: &str) -> Result<(), String> {
+        self.call(json!({"type": "set_thinking_level", "level": level}))
+            .await?;
+        self.effort.current = Some(level.into());
+        Ok(())
+    }
+
     pub(super) async fn turn(
         &mut self,
         prompt: String,
         events: &EventQueue<AgentEvent>,
+        approvals: &Approvals,
         stop: &Receiver<()>,
     ) -> Result<(), String> {
         let id = with_timeout(
@@ -113,7 +212,28 @@ impl Session {
                 return Ok(());
             };
             let message = message?;
+            if let Some(params) = permission_request(&message) {
+                let outcome = race(async { Some(approval(&params, approvals).await) }, async {
+                    let _ = stop.recv().await;
+                    None
+                })
+                .await;
+                let confirmed = outcome
+                    .as_ref()
+                    .is_some_and(|outcome| outcome["optionId"] == "allow");
+                with_timeout(CANCEL_TIMEOUT, self.wire.write(json!({
+                    "type": "extension_ui_response", "id": message["id"], "confirmed": confirmed,
+                }))).await?;
+                if outcome.is_none() {
+                    with_timeout(CANCEL_TIMEOUT, self.call(json!({"type": "abort"}))).await?;
+                    return Ok(());
+                }
+                continue;
+            }
             self.dismiss_dialog(&message).await?;
+            if let Some(event) = tool_event(&message) {
+                emit(events, event).await;
+            }
             match message["type"].as_str() {
                 Some("response") if message["id"] == id => {
                     let data = result(message)?;
@@ -205,6 +325,70 @@ impl Session {
     }
 }
 
+const BASE_ARGS: &[&str] = &[
+    "--mode",
+    "rpc",
+    "--no-session",
+    "--no-extensions",
+    "--no-mcp",
+    "--no-approve",
+];
+
+fn permission_request(message: &Value) -> Option<Value> {
+    if message["type"] != "extension_ui_request"
+        || message["method"] != "confirm"
+        || message["title"] != "shob/tool-permission/v1"
+        || !message["id"].is_string()
+    {
+        return None;
+    }
+    let tool: Value = serde_json::from_str(message["message"].as_str()?).ok()?;
+    let name = tool["name"].as_str()?;
+    let kind = match name {
+        "read" | "ls" => "read",
+        "grep" | "find" => "search",
+        _ => "other",
+    };
+    Some(json!({
+        "toolCall": {"toolCallId": tool["id"].as_str()?, "title": name, "kind": kind,
+            "rawInput": tool["detail"]},
+        "options": [{"kind": "allow_once", "optionId": "allow"}, {"kind": "reject_once", "optionId": "deny"}]
+    }))
+}
+
+fn tool_event(message: &Value) -> Option<AgentEvent> {
+    let id = Some(message["toolCallId"].as_str()?.to_owned());
+    let name = message["toolName"].as_str()?.to_owned();
+    let output = |key: &str| {
+        message[key]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    match message["type"].as_str()? {
+        "tool_execution_start" => Some(AgentEvent::ToolStart {
+            id,
+            name,
+            input: message["args"].to_string(),
+        }),
+        "tool_execution_update" => Some(AgentEvent::ToolUpdate {
+            id,
+            name,
+            output: output("partialResult"),
+        }),
+        "tool_execution_end" => Some(AgentEvent::ToolEnd {
+            id,
+            name,
+            output: output("result"),
+            failed: message["isError"] == true,
+        }),
+        _ => None,
+    }
+}
+
 fn result(mut response: Value) -> Result<Value, String> {
     if response["success"] == true {
         Ok(response["data"].take())
@@ -227,16 +411,38 @@ fn short_error(value: &Value, fallback: &str) -> String {
 mod tests {
     use super::*;
     use crate::acp_agents::{PI_ID, by_id};
-    use crate::acp_session::{SETUP_TIMEOUT, probe};
+    use crate::acp_session::{PermissionMode, Response, SETUP_TIMEOUT, probe};
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn native_pi_rpc_discovers_and_selects_models_and_waits_for_the_settled_event() {
+    fn native_pi_rpc_refuses_a_session_without_the_approval_hook() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("pi");
+        std::fs::write(
+            &executable,
+            r#"#!/bin/sh
+IFS= read -r line
+case "$line" in *'"type":"get_commands"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"type":"response","id":"shob-1","success":true,"data":{"commands":[]}}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let result = smol::block_on(with_timeout(
+            SETUP_TIMEOUT,
+            Session::open(&executable, root.path()),
+        ));
+        assert!(
+            matches!(result, Err(error) if error.contains("did not load Shob’s tool approval hook"))
+        );
+    }
+
+    #[test]
+    fn native_pi_rpc_controls_effort_and_denies_unapproved_tools() {
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("pi");
         std::fs::write(&executable, r#"#!/bin/sh
 set -eu
-test "$*" = '--mode rpc --no-session --no-tools --no-mcp --no-approve'
 expect() {
     IFS= read -r line
     while [ "$#" -gt 0 ]; do
@@ -244,12 +450,30 @@ expect() {
         shift
     done
 }
-expect '"type":"get_available_models"' '"id":"shob-1"'
-printf '%s\n' '{"type":"response","command":"get_available_models","id":"shob-1","success":true,"data":{"models":[{"provider":"local","id":"team/example","name":"Example"}]}}'
+if [ "$*" = '--mode rpc --no-session --no-extensions --no-mcp --no-approve --no-tools' ]; then
+    expect '"type":"get_available_models"' '"id":"shob-1"'
+    printf '%s\n' '{"type":"response","command":"get_available_models","id":"shob-1","success":true,"data":{"models":[{"provider":"local","id":"team/example","name":"Example"}]}}'
+    expect '"type":"get_state"' '"id":"shob-2"'
+    printf '%s\n' '{"type":"response","id":"shob-2","success":true,"data":{"model":{"provider":"local","id":"team/example"},"thinkingLevel":"low"}}'
+    expect '"type":"get_available_thinking_levels"' '"id":"shob-3"'
+    printf '%s\n' '{"type":"response","id":"shob-3","success":true,"data":{"levels":["low","medium"]}}'
+    exit 0
+fi
+test "$#" -eq 10
+test "$5" = --no-mcp
+test "$7" = --tools
+test "$9" = --extension
+test -f "${10}"
+expect '"type":"get_commands"' '"id":"shob-1"'
+printf '%s\n' '{"type":"response","id":"shob-1","success":true,"data":{"commands":[{"name":"shob-tool-permission-v1","source":"extension"}]}}'
 expect '"type":"set_model"' '"provider":"local"' '"modelId":"team/example"'
 printf '%s\n' '{"type":"response","command":"set_model","id":"shob-2","success":true,"data":{"provider":"local","id":"team/example","name":"Example","contextWindow":1000}}'
+expect '"type":"set_thinking_level"' '"level":"medium"'
+printf '%s\n' '{"type":"response","command":"set_thinking_level","id":"shob-3","success":true}'
 expect '"type":"prompt"' '"message":"Hello"'
-printf '%s\n' '{"type":"response","command":"prompt","id":"shob-3","success":true,"data":{"disposition":"started"}}'
+printf '%s\n' '{"type":"response","command":"prompt","id":"shob-4","success":true,"data":{"disposition":"started"}}'
+printf '%s\n' '{"type":"extension_ui_request","id":"gate","method":"confirm","title":"shob/tool-permission/v1","message":"{\"id\":\"call\",\"name\":\"bash\",\"detail\":\"touch example\"}"}'
+expect '"type":"extension_ui_response"' '"id":"gate"' '"confirmed":false'
 printf '%s\n' '{"type":"agent_end"}'
 printf '%s\n' '{"type":"extension_ui_request","id":"dialog","method":"confirm"}'
 expect '"type":"extension_ui_response"' '"id":"dialog"' '"cancelled":true'
@@ -261,14 +485,24 @@ printf '%s\n' '{"type":"agent_settled"}'
 
         smol::block_on(with_timeout(SETUP_TIMEOUT, async {
             let agent = by_id(PI_ID).unwrap();
-            let models = probe(agent, executable.clone(), Some(root.path())).await?;
-            assert_eq!(models[0].id, "local/team/example");
+            let probe = probe(agent, executable.clone(), Some(root.path())).await?;
+            assert_eq!(probe.models[0].name, "Example (local)");
+            assert_eq!(probe.current.as_deref(), Some("local/team/example"));
+            assert_eq!(probe.effort.selected(None).unwrap().id, "low");
             let mut session = Session::open(&executable, root.path()).await?;
-            assert_eq!(session.models().await?[0].name, "Example (local)");
-            session.select(&models[0].id).await?;
+            session.select(&probe.models[0].id).await?;
+            session.set_effort("medium").await?;
             let events = EventQueue::default();
             let (_cancel, stop) = smol::channel::bounded(1);
-            session.turn("Hello".into(), &events, &stop).await?;
+            let (sender, requests) = smol::channel::bounded(1);
+            let (approvals, _changes) = Approvals::new(sender, PermissionMode::Auto);
+            let (result, ()) = smol::future::zip(session.turn("Hello".into(), &events, &approvals, &stop), async {
+                let request = requests.recv().await.unwrap();
+                assert_eq!(request.title, "bash");
+                assert_eq!(request.detail.as_deref(), Some("touch example"));
+                request.reply.try_send(Response::Deny).unwrap();
+            }).await;
+            result?;
             assert!(
                 matches!(&events.drain().0[..], [AgentEvent::Text(text), AgentEvent::Usage(usage)]
                     if text == "Pi reply" && usage.token_count() == 65 && usage.cost.is_none()

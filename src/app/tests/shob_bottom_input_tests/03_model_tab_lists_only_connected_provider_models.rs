@@ -140,10 +140,16 @@ fn model_tab_lists_only_connected_provider_models() {
         let cwd = s.agent_working_directory(s.pane_ref(id).unwrap());
         s.agent_catalog.acp_cwd = cwd.is_absolute().then_some(cwd);
         let (sender, receiver) = smol::channel::bounded(2);
-        assert!(sender.try_send((0, Some(Ok(vec![crate::acp_session::Model {
-            id: "provider/model".into(),
-            name: "ACP Model".into(),
-        }])))).is_ok());
+        use crate::acp_session::{Effort, Model, Probe};
+        assert!(sender.try_send((0, Some(Ok(Probe {
+            models: vec![Model { id: "provider/model".into(), name: "ACP Model".into() }],
+            current: Some("provider/model".into()),
+            effort: Effort {
+                choices: vec![Model { id: "normal".into(), name: "Normal".into() }, Model { id: "deep-v2".into(), name: "Extended".into() }],
+                current: Some("normal".into()),
+                default: Some("normal".into()),
+            },
+        })))).is_ok());
         sender.try_send((1, Some(Err("Needs sign-in".into())))).unwrap();
         sender.close();
         s.agent_catalog.acp_pending = Some((receiver, smol::spawn(async {})));
@@ -165,6 +171,13 @@ fn model_tab_lists_only_connected_provider_models() {
         assert!(chat.model_explicit);
         assert!(!s.settings.default_agent_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp));
     });
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.open_agent_auth(id, AgentDialogPage::Models, window, cx);
+        s.set_reasoning_effort(id, "deep-v2", cx);
+        assert_eq!(s.pane_ref(id).unwrap().chat.preferred_acp_effort(), Some("deep-v2"));
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("model-effort-slider").is_some());
 }
 
 #[test]

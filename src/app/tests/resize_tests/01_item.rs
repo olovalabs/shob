@@ -587,7 +587,11 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
                     id: format!("model-{index}"),
                     name: format!("Model {index}"),
                 }).collect();
-                s.agent_catalog.apply_acp_probe(index, Some(Ok(models)));
+                s.agent_catalog.apply_acp_probe(index, Some(Ok(crate::acp_session::Probe {
+                    models,
+                    current: None,
+                    effort: Default::default(),
+                })));
             }
             s.acp_agents = Discovery::Ready(Box::new(installed));
             s.set_theme_preference(ThemePreference::Dark, Some(window), cx);

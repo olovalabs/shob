@@ -151,6 +151,21 @@ impl PaneChat {
         }
     }
 
+    fn acp_effort<'a>(&'a self, catalog: &'a AgentCatalog, cwd: Option<&Path>) -> Option<&'a crate::acp_session::Effort> {
+        let model = self.selected_model.as_ref().filter(|model| model.is_acp())?;
+        if self.bridge_model.as_ref() == Some(model) && self.cwd.as_deref() == cwd
+            && let Some(effort) = self.acp_effort.as_ref() {
+            return Some(effort);
+        }
+        if catalog.acp_cwd.as_deref() != cwd { return None; }
+        catalog.acp_efforts.get(model).or_else(|| catalog.acp_model_effort.as_ref().filter(|(cached, _)| cached == model).map(|(_, effort)| effort))
+    }
+
+    fn preferred_acp_effort(&self) -> Option<&str> {
+        let model = self.selected_model.as_ref().filter(|model| model.is_acp())?;
+        self.thinking_by_model.get(&agent_model_selector(model)).map(String::as_str)
+    }
+
     fn mode_thinking_level(&self) -> &str {
         if let Some(model) = &self.selected_model {
             let key = agent_model_selector(model);
@@ -210,6 +225,7 @@ impl PaneChat {
             return Ok(());
         }
         self.bridge = None;
+        self.acp_effort = None;
         self.auth_refresh_pending = false;
         let selector = self.selected_model.as_ref().map(agent_model_selector);
         self.bridge_resume = self.shob_session_id.clone();
@@ -225,10 +241,10 @@ impl PaneChat {
             )?
         };
         if self.selected_model.as_ref().is_some_and(|model| {
-            model.supports_reasoning_effort()
+            !model.is_acp() && (model.supports_reasoning_effort()
                 || self
                     .thinking_by_model
-                    .contains_key(&agent_model_selector(model))
+                    .contains_key(&agent_model_selector(model)))
         }) {
             bridge.set_thinking_level(&self.effective_thinking_level())?;
         }

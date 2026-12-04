@@ -878,6 +878,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         agent_bridge::AgentEvent::Title(_)
         | agent_bridge::AgentEvent::Usage(_)
         | agent_bridge::AgentEvent::ContextUpdate(_)
+        | agent_bridge::AgentEvent::AcpEffort(_)
         | agent_bridge::AgentEvent::Done
         | agent_bridge::AgentEvent::Closed => return,
     };
@@ -916,8 +917,9 @@ struct AgentCatalogData {
     models: Vec<agent_auth::AgentModel>,
 }
 
-type AcpProbe = (usize, Option<Result<Vec<crate::acp_session::Model>, String>>);
+type AcpProbe = (usize, Option<Result<crate::acp_session::Probe, String>>);
 type AcpModelNames = std::collections::HashMap<String, std::collections::HashMap<String, String>>;
+type AcpEffortProbe = (agent_auth::AgentModel, smol::channel::Receiver<crate::acp_session::Effort>, smol::Task<()>);
 
 fn model_label<'a>(model: &'a agent_auth::AgentModel, acp_names: &'a AcpModelNames) -> &'a str {
     acp_names.get(&model.provider).and_then(|names| names.get(&model.id))
@@ -931,6 +933,9 @@ struct AgentCatalog {
     acp_cwd: Option<PathBuf>,
     acp_loaded: bool,
     acp_model_names: Rc<AcpModelNames>,
+    acp_efforts: HashMap<agent_auth::AgentModel, crate::acp_session::Effort>,
+    acp_model_effort: Option<(agent_auth::AgentModel, crate::acp_session::Effort)>,
+    acp_effort_pending: Option<AcpEffortProbe>,
     acp_errors: [Option<String>; crate::acp_agents::AGENTS.len()],
     acp_pending: Option<(smol::channel::Receiver<AcpProbe>, smol::Task<()>)>,
     loaded: bool,
@@ -975,6 +980,9 @@ impl AgentCatalog {
             self.acp_pending = None;
             self.acp_data = AgentCatalogData::default();
             self.acp_model_names = Rc::default();
+            self.acp_efforts.clear();
+            self.acp_model_effort = None;
+            self.acp_effort_pending = None;
             self.acp_errors = Default::default();
             self.acp_cwd = None;
             self.acp_loaded = false;
@@ -983,6 +991,8 @@ impl AgentCatalog {
             return;
         }
         self.acp_cwd.clone_from(&cwd);
+        self.acp_model_effort = None;
+        self.acp_effort_pending = None;
         use crate::acp_agents::AGENTS;
         let (sender, receiver) = smol::channel::bounded(AGENTS.len());
         let task = smol::spawn(async move {
@@ -1011,6 +1021,25 @@ impl AgentCatalog {
         self.acp_pending = Some((receiver, task));
     }
 
+    fn probe_acp_effort(&mut self, model: Option<agent_auth::AgentModel>) {
+        let Some(model) = model.filter(|model| model.is_acp() && !model.id.is_empty()) else { return; };
+        if self.acp_efforts.contains_key(&model)
+            || self.acp_model_effort.as_ref().is_some_and(|(cached, _)| cached == &model)
+            || self.acp_effort_pending.as_ref().is_some_and(|(pending, ..)| pending == &model) { return; }
+        let Some(cwd) = self.acp_cwd.clone() else { return; };
+        let Some(agent) = crate::acp_agents::by_id(&model.provider) else { return; };
+        let id = model.id.clone();
+        let (sender, receiver) = smol::channel::bounded(1);
+        let task = smol::spawn(async move {
+            if let Ok(effort) = crate::acp_session::probe_effort(agent, &cwd, &id).await {
+                let _ = sender.try_send(effort);
+            }
+            sender.close();
+            crate::agent_bridge::signal_wake();
+        });
+        self.acp_effort_pending = Some((model, receiver, task));
+    }
+
     fn invalidate_acp(&mut self) {
         self.acp_pending = None;
         self.acp_loaded = false;
@@ -1019,6 +1048,17 @@ impl AgentCatalog {
     fn poll_acp(&mut self) -> bool {
         use smol::channel::TryRecvError;
         let mut changed = false;
+        if let Some((model, receiver, _)) = &self.acp_effort_pending {
+            match receiver.try_recv() {
+                Ok(effort) => {
+                    self.acp_model_effort = Some((model.clone(), effort));
+                    self.acp_effort_pending = None;
+                    changed = true;
+                }
+                Err(TryRecvError::Closed) => self.acp_effort_pending = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         while let Some((receiver, _)) = &self.acp_pending {
             match receiver.try_recv() {
                 Ok((index, result)) => {
@@ -1036,15 +1076,16 @@ impl AgentCatalog {
         changed
     }
 
-    fn apply_acp_probe(&mut self, index: usize, result: Option<Result<Vec<crate::acp_session::Model>, String>>) {
+    fn apply_acp_probe(&mut self, index: usize, result: Option<Result<crate::acp_session::Probe, String>>) {
         let agent = &crate::acp_agents::AGENTS[index];
         self.acp_data.providers.retain(|provider| provider.id != agent.id);
         self.acp_data.models.retain(|model| model.provider != agent.id);
         let names = Rc::make_mut(&mut self.acp_model_names);
         names.remove(agent.id);
         self.acp_errors[index] = None;
-        let models = match result {
-            Some(Ok(models)) => models,
+        self.acp_efforts.retain(|model, _| model.provider != agent.id);
+        let probe = match result {
+            Some(Ok(probe)) => probe,
             Some(Err(error)) => { self.acp_errors[index] = Some(error); return; }
             None => return,
         };
@@ -1056,15 +1097,16 @@ impl AgentCatalog {
             source: Some("acp".into()),
         });
         let provider_names = names.entry(agent.id.into()).or_default();
+        let as_model = |id| agent_auth::AgentModel { provider: agent.id.into(), id, backend: agent_auth::ModelBackend::Acp };
+        if let Some(current) = probe.current {
+            self.acp_efforts.insert(as_model(current), probe.effort.clone());
+        }
+        self.acp_efforts.insert(as_model(String::new()), probe.effort);
         let start = self.acp_data.models.partition_point(|model| model.provider.as_str() < agent.id);
-        self.acp_data.models.splice(start..start, models.into_iter().map(|model| {
+        self.acp_data.models.splice(start..start, probe.models.into_iter().map(|model| {
             provider_names.insert(model.id.clone(), model.name);
             model.id
-        }).chain(std::iter::once(String::new())).map(|id| agent_auth::AgentModel {
-            provider: agent.id.into(),
-            id,
-            backend: agent_auth::ModelBackend::Acp,
-        }));
+        }).chain(std::iter::once(String::new())).map(as_model));
     }
 
     fn invalidate(&mut self) {

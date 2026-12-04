@@ -57,6 +57,7 @@ impl AppState {
             return;
         };
         let cwd = self.agent_working_directory(pane);
+        let model = pane.chat.selected_model.clone();
         self.focused_pane_id = Some(pane_id);
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter API key or credential"));
@@ -106,6 +107,7 @@ impl AppState {
         self.agent_catalog.refresh();
         if page == AgentDialogPage::Models {
             self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(auth.cwd.clone()), false);
+            self.agent_catalog.probe_acp_effort(model);
         }
         if page == AgentDialogPage::Auth {
             auth.discover_auth_methods();
@@ -168,7 +170,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let acp_cwd = (page == AgentDialogPage::Models).then(|| self.pane_ref(pane_id).map(|pane| self.agent_working_directory(pane))).flatten();
+        let acp = (page == AgentDialogPage::Models).then(|| self.pane_ref(pane_id).map(|pane| (self.agent_working_directory(pane), pane.chat.selected_model.clone()))).flatten();
         let Some(auth) = self
             .pane_mut(pane_id)
             .and_then(|pane| pane.chat.auth.as_mut())
@@ -203,8 +205,9 @@ impl AppState {
         }
         auth.page = page;
         auth.filter.update(cx, |state, cx| state.focus(window, cx));
-        if let Some(cwd) = acp_cwd {
+        if let Some((cwd, model)) = acp {
             self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(cwd), false);
+            self.agent_catalog.probe_acp_effort(model);
         }
         cx.notify();
     }
@@ -252,6 +255,9 @@ impl AppState {
             && (model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
                 || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp))
         {
+            let cwd = self.agent_working_directory(pane);
+            self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(cwd), false);
+            self.agent_catalog.probe_acp_effort(model.clone());
             if let Some(pane) = self.pane_mut(pane_id) {
                 pane.chat.startup_error = None;
                 pane.chat.model_explicit = true;

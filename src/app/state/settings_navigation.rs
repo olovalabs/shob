@@ -256,7 +256,7 @@ impl AppState {
             .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.0))
                 .child(div().flex().items_center().gap(px(6.0))
                     .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(agent.name))
-                    .when(agent.uses_pi_rpc(path), |name| name.child(acp_badge("Chat only", tokens.text_secondary))))
+                    .when(agent.uses_pi_rpc(path), |name| name.child(acp_badge("Native RPC", tokens.text_secondary))))
                 .child(div().id(("acp-executable", index)).truncate().text_size(px(11.0)).text_color(tokens.text_secondary)
                     .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx))
                     .child(path_label)));

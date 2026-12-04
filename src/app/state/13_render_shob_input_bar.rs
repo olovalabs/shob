@@ -32,25 +32,31 @@ impl AppState {
             && !agent_bridge::rpc_backend_requested();
         let model_pill = selected_model.map_or_else(|| "Select model".to_owned(), |model| model_label(model, &self.agent_catalog.acp_model_names).to_owned());
         let model_effort = selected_model.and_then(|model| {
-            let levels = model.thinking_levels();
-            (!levels.is_empty()).then(|| {
-                let level = PaneChat::resolve_thinking_level(pane.chat.mode_thinking_level(), &levels);
-                let font = gpui::font(cx.theme().font_family.clone());
-                let width = levels.iter().map(String::as_str).chain(["auto", "inherit"])
-                    .map(|level| {
-                        let label = picker_effort_label(level);
-                        window.text_system().layout_line(SharedString::from(label.to_owned()), px(13.0), &[gpui::TextRun {
-                            len: label.len(),
-                            font: font.clone(),
-                            color: tokens.model_picker_accent,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }], None).width.ceil()
-                    })
-                    .fold(px(0.0), Pixels::max);
-                (picker_effort_label(level).to_owned(), width)
-            })
+            let font = gpui::font(cx.theme().font_family.clone());
+            let width = |label: &str| window.text_system().layout_line(SharedString::from(label.to_owned()), px(13.0), &[gpui::TextRun {
+                len: label.len(),
+                font: font.clone(),
+                color: tokens.model_picker_accent,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }], None).width.ceil();
+            if model.is_acp() {
+                let effort = pane.chat.acp_effort(&self.agent_catalog, cwd)?;
+                if effort.choices.len() < 2 { return None; }
+                let choice = effort.selected(pane.chat.preferred_acp_effort())?;
+                let width = effort.choices.iter().map(|choice| width(&choice.name)).fold(px(0.0), Pixels::max).min(px(110.0));
+                Some((choice.name.clone(), width))
+            } else {
+                let levels = model.thinking_levels();
+                (!levels.is_empty()).then(|| {
+                    let level = PaneChat::resolve_thinking_level(pane.chat.mode_thinking_level(), &levels);
+                    let width = levels.iter().map(String::as_str).chain(["auto", "inherit"])
+                        .map(|level| width(picker_effort_label(level)))
+                        .fold(px(0.0), Pixels::max);
+                    (picker_effort_label(level).to_owned(), width)
+                })
+            }
         });
 
         let focused_bar_bg = tokens.chat().composer;
@@ -269,7 +275,7 @@ impl AppState {
                 .child(div().min_w_0().max_w(px(166.0)).truncate().child(model_pill))
                 .when_some(model_effort, |pill, (effort, width)| {
                     // Changing effort must not move this right-aligned popup anchor.
-                    pill.child(div().w(width).flex_shrink_0()
+                    pill.child(div().w(width).flex_shrink_0().truncate()
                         .text_color(tokens.model_picker_accent).child(effort))
                 })
                 .child(svg().path("icons/chevron-down.svg").size(px(12.0)).flex_shrink_0().text_color(tokens.text_secondary))

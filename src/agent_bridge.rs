@@ -148,6 +148,8 @@ pub enum AgentEvent {
     Usage(embedded::AgentUsage),
     /// A CLI session snapshot, not a billable per-response delta.
     ContextUpdate(ContextUpdate),
+    #[serde(skip)]
+    AcpEffort(crate::acp_session::Effort),
     Tool(String),
     ToolStart {
         id: Option<String>,
@@ -238,6 +240,15 @@ impl QueuedEvent for AgentEvent {
                                     .map_or(0, |path| path.as_os_str().len())
                         })
                         .sum::<usize>()
+            }
+            Self::AcpEffort(effort) => {
+                effort
+                    .choices
+                    .iter()
+                    .map(|choice| choice.id.len() + choice.name.len())
+                    .sum::<usize>()
+                    + effort.current.as_ref().map_or(0, String::len)
+                    + effort.default.as_ref().map_or(0, String::len)
             }
             Self::Done | Self::Closed => 0,
         }
@@ -637,9 +648,11 @@ impl AgentBridge {
     pub fn set_thinking_level(&self, level: &str) -> Result<(), String> {
         match &self.backend {
             Backend::Embedded(bridge) => bridge.session.set_thinking_level(level),
-            Backend::Rpc(_) | Backend::Acp(_) => {
-                Err("Live thinking controls require the embedded backend.".into())
+            Backend::Acp(bridge) => {
+                bridge.set_thinking_level(level);
+                Ok(())
             }
+            Backend::Rpc(_) => Err("Live thinking controls require the embedded backend.".into()),
         }
     }
 

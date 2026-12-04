@@ -340,18 +340,7 @@ impl AppState {
             _ => true,
         });
         let reasoning = reasoning_model.and_then(|model| {
-            let levels = model.thinking_levels();
-            (!levels.is_empty()).then(|| {
-                let provider = catalog.provider_name(&model.provider);
-                self.render_picker_effort(
-                    pane_id,
-                    chat,
-                    provider,
-                    levels,
-                    auth.effort_dragging.clone(),
-                    cx,
-                )
-            })
+            self.render_picker_effort(pane_id, chat, model, auth.effort_dragging.clone(), cx)
         });
         let list_height = (row_height * model_count as f32 + px(8.0))
             .max(px(80.0))
@@ -840,20 +829,33 @@ impl AppState {
         &self,
         pane_id: usize,
         chat: &PaneChat,
-        provider: String,
-        levels: Vec<String>,
+        model: &agent_auth::AgentModel,
         dragging: Rc<std::cell::Cell<bool>>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        let provider = self.agent_catalog.provider_name(&model.provider);
+        let acp = model.is_acp();
+        let (levels, current, label, can_reset) = if acp {
+            let pane = self.pane_ref(pane_id)?;
+            let effort = chat.acp_effort(&self.agent_catalog, Some(self.agent_working_directory_ref(pane)))?;
+            if effort.choices.len() < 2 { return None; }
+            let preferred = chat.preferred_acp_effort();
+            let choice = effort.selected(preferred).or_else(|| effort.choices.first())?;
+            (effort.choices.iter().map(|choice| choice.id.clone()).collect::<Vec<_>>(), choice.id.clone(), choice.name.clone(), preferred.is_some())
+        } else {
+            let levels = model.thinking_levels();
+            if levels.is_empty() { return None; }
+            let current = PaneChat::resolve_thinking_level(chat.mode_thinking_level(), &levels);
+            let label = picker_effort_label(current).to_owned();
+            let can_reset = chat.fast_mode || current != PaneChat::resolve_thinking_level("high", &levels);
+            let current = current.to_owned();
+            (levels, current, label, can_reset)
+        };
         let tokens = self.tokens(cx);
         let accent = tokens.model_picker_accent;
-        let current = PaneChat::resolve_thinking_level(chat.mode_thinking_level(), &levels);
-        let label = picker_effort_label(current).to_owned();
-        let default = PaneChat::resolve_thinking_level("high", &levels);
-        let can_reset = chat.fast_mode || current != default;
         let active = levels
             .iter()
-            .position(|level| level == current)
+            .position(|level| level == &current)
             .unwrap_or(0);
         let last = levels.len() - 1;
         let fraction = |index| {
@@ -877,7 +879,11 @@ impl AppState {
             if let Some(level) = pointer_levels.get(index)
                 && this
                     .pane_ref(pane_id)
-                    .is_some_and(|pane| pane.chat.effective_thinking_level() != *level)
+                    .is_some_and(|pane| if acp {
+                        pane.chat.acp_effort(&this.agent_catalog, Some(this.agent_working_directory_ref(pane)))
+                            .and_then(|effort| effort.selected(pane.chat.preferred_acp_effort()))
+                            .is_none_or(|choice| choice.id != *level)
+                    } else { pane.chat.effective_thinking_level() != *level })
             {
                 this.set_reasoning_effort(pane_id, level, cx);
             }
@@ -914,7 +920,7 @@ impl AppState {
             .role(gpui::Role::Slider)
             .aria_label(format!(
                 "Reasoning effort: {}",
-                picker_effort_label(current)
+                label
             ))
             .tab_index(0)
             .focus_visible(move |slider| slider.rounded_full().border_1().border_color(accent))
@@ -1019,7 +1025,7 @@ impl AppState {
                     this.set_reasoning_effort(pane_id, &levels[index], cx);
                 }
             }));
-        div()
+        Some(div()
             .id(("picker-reasoning", pane_id))
             .h(px(MODEL_PICKER_EFFORT_HEIGHT))
             .flex_shrink_0()
@@ -1037,7 +1043,7 @@ impl AppState {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .child(
+                    .when(!acp, |row| row.child(
                         button(
                             "icons/effort-bolt.svg",
                             if chat.fast_mode {
@@ -1060,7 +1066,7 @@ impl AppState {
                                 this.toggle_fast_mode(pane_id, cx);
                             }),
                         ),
-                    )
+                    ))
                     .child(
                         div()
                             .id(("picker-reasoning-name", pane_id))
@@ -1079,7 +1085,7 @@ impl AppState {
                             .debug_selector(|| "model-effort-reset".into())
                             .opacity(if can_reset { 1.0 } else { 0.55 })
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Reset effort and speed")
+                                gpui_component::tooltip::Tooltip::new("Reset reasoning effort")
                                     .build(window, cx)
                             })
                             .when(can_reset, |reset| {
@@ -1094,6 +1100,6 @@ impl AppState {
                     ),
             )
             .child(slider)
-            .into_any_element()
+            .into_any_element())
     }
 }

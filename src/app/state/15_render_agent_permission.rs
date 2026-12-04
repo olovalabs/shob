@@ -11,21 +11,22 @@ impl AppState {
         let pane_id = pane.id;
         let tokens = self.tokens(cx);
         let current = pane.chat.permission_mode;
+        let acp = pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
         let options = [
             (
                 PermissionMode::Ask,
                 "icons/permission-hand.svg",
-                "Ask before changes, commands, and other actions",
+                if acp { "Ask about every approval request from the agent" } else { "Ask before changes, commands, and other actions" },
             ),
             (
                 PermissionMode::Auto,
                 "icons/permission-auto.svg",
-                "Allow edits to existing workspace files; ask for other actions",
+                if acp { "Approve requests marked as reads or searches; ask about the rest" } else { "Allow edits to existing workspace files; ask for other actions" },
             ),
             (
                 PermissionMode::Full,
                 "icons/permission-full.svg",
-                "Run tools without approval prompts",
+                if acp { "Grant one-time tool approvals when the agent requests them" } else { "Run tools without approval prompts" },
             ),
         ];
         let icon = options[current as usize].1;
@@ -143,7 +144,7 @@ impl AppState {
                                     .pt(px(5.0))
                                     .pb(px(6.0))
                                     .text_color(tokens.text_muted)
-                                    .child("Approval mode applies to all agent chats"),
+                                    .child(if acp { "Applies to requests the agent sends to Shob" } else { "Approval mode applies to all agent chats" }),
                             )
                             .on_mouse_down_out(cx.listener(
                                 move |this, event: &MouseDownEvent, _, cx| {

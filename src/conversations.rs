@@ -416,6 +416,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::Title(text) => AgentEvent::Title(capped(text, 200)),
         AgentEvent::Usage(usage) => AgentEvent::Usage(usage.clone()),
         AgentEvent::ContextUpdate(update) => AgentEvent::ContextUpdate(update.clone()),
+        AgentEvent::AcpEffort(effort) => AgentEvent::AcpEffort(effort.clone()),
         AgentEvent::Done => AgentEvent::Done,
         AgentEvent::Closed => AgentEvent::Closed,
     }

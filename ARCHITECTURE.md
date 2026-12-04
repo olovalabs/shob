@@ -175,8 +175,9 @@ from the upstream library crates.
   model discovery runs separately so an unresponsive CLI cannot delay native
   models. ACP sessions use bounded stdio and project replies into the same host
   queue; the CLI owns authentication, and Shob never grants ACP approvals in discovery.
-  Pi can use the same transport through native RPC without an ACP adapter. Tools
-  are disabled in that path because Pi RPC does not ask the host for approvals.
+  Native Pi RPC loads only Shob’s approval extension and an allowlist of built-in
+  tools. The session must verify the extension loaded before sending a prompt;
+  the extension blocks execution without a positive approval response.
 - **Baseline.** `SHOB_AGENT_BACKEND=rpc` runs `shob --mode rpc` as a child process
   for before/after measurements; no separate agent executable is needed.
   `SHOB_STREAM_TIMINGS=1` reports startup, UI drain/apply, render, markdown parse

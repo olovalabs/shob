@@ -702,18 +702,17 @@ impl AppState {
     }
 
     fn set_reasoning_effort(&mut self, pane_id: usize, level: &str, cx: &mut Context<Self>) {
-        let Some(pane) = self.pane_mut(pane_id) else {
-            return;
+        let Some(pane) = self.pane_ref(pane_id) else { return; };
+        let Some(model) = pane.chat.selected_model.as_ref() else { return; };
+        let acp = model.is_acp();
+        let supported = if acp {
+            self.acp_effort_for_pane(pane).is_some_and(|effort| effort.choices.iter().any(|choice| choice.id == level))
+        } else {
+            model.thinking_levels().iter().any(|supported| supported == level)
         };
-        if !pane.chat.selected_model.as_ref().is_some_and(|model| {
-            model
-                .thinking_levels()
-                .iter()
-                .any(|supported| supported == level)
-        }) {
-            return;
-        }
-        if let Some(bridge) = pane.chat.bridge.as_mut()
+        if !supported { return; }
+        let Some(pane) = self.pane_mut(pane_id) else { return; };
+        if !acp && let Some(bridge) = pane.chat.bridge.as_mut()
             && let Err(error) = bridge.set_thinking_level(level)
         {
             pane.chat
@@ -722,7 +721,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        pane.chat.thinking_override = Some(level.to_owned());
+        if !acp { pane.chat.thinking_override = Some(level.to_owned()); }
         if let Some(model) = &pane.chat.selected_model {
             pane.chat
                 .thinking_by_model
@@ -732,8 +731,19 @@ impl AppState {
         cx.notify();
     }
 
+    fn acp_effort_for_pane<'a>(&'a self, pane: &'a TerminalPane) -> Option<&'a crate::acp_session::Effort> {
+        pane.chat.acp_effort(&self.agent_catalog, Some(self.agent_working_directory_ref(pane)))
+    }
+
     fn reset_picker_effort(&mut self, pane_id: usize, cx: &mut Context<Self>) {
-        self.set_fast_mode(pane_id, false, cx);
+        if let Some(pane) = self.pane_mut(pane_id)
+            && let Some(model) = pane.chat.selected_model.as_ref().filter(|model| model.is_acp()) {
+            pane.chat.thinking_by_model.remove(&agent_model_selector(model));
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        } else {
+            self.set_fast_mode(pane_id, false, cx);
+        }
     }
 
     fn toggle_fast_mode(&mut self, pane_id: usize, cx: &mut Context<Self>) {

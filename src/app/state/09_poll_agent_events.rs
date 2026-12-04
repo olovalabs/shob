@@ -198,7 +198,7 @@ impl AppState {
                                 && let Some(log) = pane.chat.conversation.as_mut()
                                 && !matches!(
                                     &event,
-                                    agent_bridge::AgentEvent::Title(_)
+                                    agent_bridge::AgentEvent::Title(_) | agent_bridge::AgentEvent::AcpEffort(_)
                                 )
                             {
                                 log.append_event_at(&event, event_at);
@@ -268,6 +268,10 @@ impl AppState {
                                 agent_bridge::AgentEvent::Error(_) if startup_error => {
                                     pane.chat.startup_error = pane.chat.recovery.clone();
                                     display_changed = true;
+                                }
+                                agent_bridge::AgentEvent::AcpEffort(effort) => {
+                                    pane.chat.acp_effort = Some(effort);
+                                    changed = true;
                                 }
                                 agent_bridge::AgentEvent::Title(title) => {
                                     pane.chat.set_agent_title(title);
@@ -694,6 +698,34 @@ impl AppState {
         };
         if pane.chat.worker_view.is_some() || pane.clipboard_image_pending {
             return;
+        }
+        if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+            && let Some(input) = pane.input_state.clone()
+        {
+            let command = input.read(cx).value().trim().to_owned();
+            if let Some(level) = command.strip_prefix("/thinking ").or_else(|| (command == "/thinking").then_some("")) {
+                let level = level.trim();
+                let effort = self.acp_effort_for_pane(pane);
+                let status = if level == "inherit" {
+                    self.reset_picker_effort(pane_id, cx);
+                    "Reasoning effort: agent default.".into()
+                } else if let Some(choice) = effort.and_then(|effort| effort.choices.iter().find(|choice| choice.id == level)) {
+                    let status = format!("Reasoning effort: {} (next prompt).", choice.name);
+                    self.set_reasoning_effort(pane_id, level, cx);
+                    status
+                } else if let Some(effort) = effort.filter(|effort| effort.choices.len() > 1) {
+                    let choices = effort.choices.iter().map(|choice| choice.id.as_str()).collect::<Vec<_>>().join("|");
+                    format!("Usage: /thinking inherit|{choices}.")
+                } else {
+                    "The selected agent/model has not reported adjustable reasoning effort.".into()
+                };
+                input.update(cx, |state, cx| state.set_value("", window, cx));
+                if let Some(pane) = self.pane_mut(pane_id) {
+                    pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Status, status)));
+                }
+                cx.notify();
+                return;
+            }
         }
         let cwd = self.agent_working_directory(pane);
         let Some(pane) = self.pane_mut(pane_id) else {

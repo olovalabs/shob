@@ -174,28 +174,26 @@ impl AppState {
         }
         // Capabilities may have loaded after a bridge was warmed. Queue the
         // effective choice before every prompt so the displayed tier is used.
-        if pane
-            .chat
-            .selected_model
-            .as_ref()
-            .is_some_and(agent_auth::AgentModel::supports_reasoning_effort)
-        {
-            let level = pane.chat.effective_thinking_level();
-            if let Err(error) = pane
+        let thinking = pane.chat.selected_model.as_ref().and_then(|model| {
+            if model.is_acp() {
+                Some(pane.chat.preferred_acp_effort().unwrap_or_default().to_owned())
+            } else {
+                model.supports_reasoning_effort().then(|| pane.chat.effective_thinking_level())
+            }
+        });
+        if let Some(level) = thinking
+            && let Err(error) = pane
                 .chat
                 .bridge
                 .as_ref()
                 .unwrap()
                 .set_thinking_level(&level)
-            {
-                pane.chat.recovery = Some(error.clone());
-                pane.chat.status = SessionStatus::Error;
-                pane.chat
-                    .messages
-                    .push(Arc::new(ChatMessage::new(ChatRole::Error, error)));
-                cx.notify();
-                return false;
-            }
+        {
+            pane.chat.recovery = Some(error.clone());
+            pane.chat.status = SessionStatus::Error;
+            pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Error, error)));
+            cx.notify();
+            return false;
         }
         let trace = pane.chat.bridge.as_ref().map(|bridge| bridge.trace_id());
         let warm = pane.chat.completed_turns > 0 && !pane.chat.bridge_needs_context;

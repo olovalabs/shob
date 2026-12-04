@@ -714,6 +714,7 @@ struct PaneChat {
     fast_mode: bool,
     thinking_override: Option<String>,
     thinking_by_model: HashMap<String, String>,
+    acp_effort: Option<crate::acp_session::Effort>,
     expanded_tool_groups: HashMap<String, HashSet<usize>>,
     // Restored completed turns start collapsed; expansion is transient view state.
     expanded_turns: HashMap<String, HashSet<usize>>,
@@ -784,6 +785,7 @@ impl Default for PaneChat {
             fast_mode: true,
             thinking_override: None,
             thinking_by_model: HashMap::new(),
+            acp_effort: None,
             expanded_tool_groups: HashMap::new(),
             expanded_turns: HashMap::new(),
             shob_session_id: None,
