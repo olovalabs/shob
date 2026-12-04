@@ -430,7 +430,7 @@ impl AppState {
                     tokens,
                     work_started_at,
                     &activity,
-                    false,
+                    true,
                     window,
                     cx,
                 ))
@@ -1194,17 +1194,7 @@ impl AppState {
                     cx,
                 ))
             })
-            .when(!failed && !animate && !cx.reduce_motion(), |status| {
-                use gpui::{Animation, AnimationExt};
-
-                let color = tokens.text_muted;
-                status.child(sidebar_loader(0.0, color).with_animation(
-                    SharedString::from(format!("chat-activity-wave-{work_started_at:?}-{label}")),
-                    Animation::new(std::time::Duration::from_millis(3250)).with_max_fps(15.0),
-                    move |_, phase| sidebar_loader((phase * 5.0).rem_euclid(1.0), color),
-                ))
-            })
-            .when(!failed && cx.reduce_motion(), |status| {
+            .when(!failed && (!animate || cx.reduce_motion()), |status| {
                 status.child(sidebar_loader(0.0, tokens.text_muted))
             })
             .child(

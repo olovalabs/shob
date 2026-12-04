@@ -450,13 +450,12 @@ fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
             true,
         );
     }
-    if messages
-        .last()
-        .is_some_and(|message| message.streaming && message.role == ChatRole::Assistant)
-    {
-        return ("Writing a response…".to_owned(), false);
-    }
-    ("Thinking…".to_owned(), false)
+    let label = match messages.last().filter(|message| message.streaming) {
+        Some(message) if message.role == ChatRole::Thinking => "Thinking…",
+        Some(message) if message.role == ChatRole::Assistant => "Writing a response…",
+        _ => "Waiting for the agent…",
+    };
+    (label.to_owned(), false)
 }
 
 #[cfg(test)]
@@ -546,7 +545,7 @@ mod chat_activity_tests {
     fn activity_tracks_current_turn_and_parallel_tools() {
         use agent_bridge::AgentEvent;
         let mut messages = vec![Arc::new(ChatMessage::new(ChatRole::User, "hello".into()))];
-        assert_eq!(chat_activity(&messages), "Thinking…");
+        assert_eq!(chat_activity(&messages), "Waiting for the agent…");
         push_chat_event(&mut messages, AgentEvent::Thinking("hmm".into()));
         assert_eq!(chat_activity(&messages), "Thinking…");
         push_chat_event(
@@ -599,11 +598,11 @@ mod chat_activity_tests {
                 failed: false,
             },
         );
-        assert_eq!(chat_activity(&messages), "Thinking…");
+        assert_eq!(chat_activity(&messages), "Waiting for the agent…");
         push_chat_event(&mut messages, AgentEvent::Text("answer".into()));
         assert_eq!(chat_activity(&messages), "Writing a response…");
         messages.push(Arc::new(ChatMessage::new(ChatRole::User, "next".into())));
-        assert_eq!(chat_activity(&messages), "Thinking…");
+        assert_eq!(chat_activity(&messages), "Waiting for the agent…");
         push_chat_event(&mut messages, AgentEvent::Text("answer".into()));
         assert_eq!(chat_activity(&messages), "Writing a response…");
         push_chat_event(

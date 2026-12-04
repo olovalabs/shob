@@ -30,6 +30,16 @@ pub(crate) fn requires_sign_in(error: &str) -> bool {
     error.ends_with(AUTH_MESSAGE)
 }
 
+fn format_prompt_error(agent: &Agent, error: String) -> String {
+    // OpenCode also reports provider/model access failures as ACP auth errors.
+    let error = if agent.id == "acp-opencode" && error == AUTH_MESSAGE {
+        "The provider refused access to the selected model. Try a model your plan includes, or check the provider sign-in in OpenCode.".into()
+    } else {
+        error
+    };
+    agent.format_error(error)
+}
+
 pub(crate) struct Model {
     pub(crate) id: String,
     pub(crate) name: String,
@@ -120,7 +130,11 @@ impl Bridge {
             };
             loop {
                 if let Err(error) = session.turn(prompt, &output, &approvals, &stop).await {
-                    emit(&output, AgentEvent::Error(agent.format_error(error))).await;
+                    emit(
+                        &output,
+                        AgentEvent::Error(format_prompt_error(agent, error)),
+                    )
+                    .await;
                     emit(&output, AgentEvent::Closed).await;
                     return;
                 }
@@ -793,6 +807,25 @@ fn rpc_result(mut message: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_prompt_auth_error_can_mean_model_access_was_denied() {
+        let opencode = crate::acp_agents::by_id("acp-opencode").unwrap();
+        let grok = crate::acp_agents::by_id("acp-grok").unwrap();
+        let auth_error = || {
+            rpc_result(json!({"error": {"code": -32000, "message": "Authentication required: provider authentication required"}}))
+                .unwrap_err()
+        };
+        assert!(requires_sign_in(&auth_error()));
+        let error = format_prompt_error(opencode, auth_error());
+        assert!(!requires_sign_in(&error));
+        assert!(error.contains("selected model"));
+        assert!(requires_sign_in(&format_prompt_error(grok, auth_error())));
+        assert_eq!(
+            format_prompt_error(opencode, "Invalid ACP response.".into()),
+            "OpenCode: Invalid ACP response."
+        );
+    }
 
     #[test]
     fn catalog_reads_legacy_model_ids_and_reports_required_authentication() {
