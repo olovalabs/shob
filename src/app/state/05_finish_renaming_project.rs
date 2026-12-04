@@ -111,9 +111,18 @@ impl AppState {
     }
 
     fn select_folder_and_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-            self.open_project_path(folder, window, cx);
-        }
+        // A synchronous picker pumps a nested Windows message loop while GPUI
+        // holds its App borrow; the next dispatched task panics and aborts.
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
+                return;
+            };
+            let path = folder.path().to_path_buf();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_project_path(path, window, cx);
+            });
+        })
+        .detach();
     }
 
     fn rebuild_session_index(&mut self) {
