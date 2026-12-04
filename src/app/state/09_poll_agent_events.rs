@@ -127,6 +127,7 @@ impl AppState {
                                     agent_bridge::AgentEvent::ToolStart { .. }
                                         | agent_bridge::AgentEvent::ToolUpdate { .. }
                                         | agent_bridge::AgentEvent::ToolEnd { .. }
+                                        | agent_bridge::AgentEvent::Codemode { .. }
                                         | agent_bridge::AgentEvent::Subagents { .. }
                                         | agent_bridge::AgentEvent::Done
                                         | agent_bridge::AgentEvent::Closed

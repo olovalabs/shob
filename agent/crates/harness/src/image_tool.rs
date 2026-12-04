@@ -19,6 +19,10 @@ impl AgentTool for ImageTool {
         self.0.schema()
     }
 
+    fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
+        self.0.model_tool_filter()
+    }
+
     fn validation_schema(&self) -> &Tool {
         self.0.validation_schema()
     }

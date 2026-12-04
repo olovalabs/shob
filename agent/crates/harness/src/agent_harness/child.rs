@@ -20,6 +20,10 @@ impl agent::AgentTool for ChildTool {
         self.tool.schema()
     }
 
+    fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
+        self.tool.model_tool_filter()
+    }
+
     fn validation_schema(&self) -> &ai::types::Tool {
         self.tool.validation_schema()
     }

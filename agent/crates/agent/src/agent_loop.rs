@@ -712,6 +712,11 @@ async fn stream_assistant_response(
     diagnostics.llm_messages = llm_messages.len();
 
     let context_build_started = diagnostics.enabled.then(Instant::now);
+    let tool_filters: Vec<_> = context
+        .tools
+        .iter()
+        .filter_map(|tool| tool.model_tool_filter())
+        .collect();
     let mut llm_context = ai::types::Context {
         system_prompt: if context.system_prompt.is_empty() {
             None
@@ -719,7 +724,13 @@ async fn stream_assistant_response(
             Some(context.system_prompt.clone())
         },
         messages: llm_messages,
-        tools: context.tools.iter().map(|t| t.schema().clone()).collect(),
+        tools: context
+            .tools
+            .iter()
+            .map(|tool| tool.schema())
+            .filter(|schema| tool_filters.iter().all(|keep| keep(&schema.name)))
+            .cloned()
+            .collect(),
     };
     if let Some(started) = context_build_started {
         diagnostics.context_build_ns = AssistantRequestDiagnostics::elapsed_ns(started);

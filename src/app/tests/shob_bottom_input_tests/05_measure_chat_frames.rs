@@ -540,9 +540,23 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     let marker = cwd.join("plan-marker.txt");
     let plan_events = run(TurnMode::Plan, "Plan the fixture change.");
     assert!(!marker.exists());
-    assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: true, output, .. } if name == "write" && output.contains("Plan Mode"))));
-    assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, output, .. } if name == "read" && output.contains("benchmark fixture"))));
+    assert!(!plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, .. } if name == "read" || name == "write")));
     assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, output, .. } if name == "codemode" && output.contains("benchmark fixture") && output.contains("Plan Mode"))));
+    let transcript = cwd.join("codemode-test.jsonl");
+    let mut log = conversations::Log::at_path(transcript.clone(), u64::MAX);
+    for event in &plan_events {
+        log.append_event(event);
+    }
+    log.flush();
+    let restored = conversations::restore(&transcript);
+    let report = restored.messages.iter().find_map(|message| message.tool.as_ref()?.codemode_report.as_deref()).expect("Codemode report restored");
+    assert!(report.elapsed_ms.is_some());
+    assert_eq!(report.calls.iter().map(|call| (call.name.as_str(), call.state)).collect::<Vec<_>>(), [
+        ("read", embedded::CodemodeCallState::Completed),
+        ("read", embedded::CodemodeCallState::Completed),
+        ("read", embedded::CodemodeCallState::Completed),
+        ("write", embedded::CodemodeCallState::Failed),
+    ]);
     let plan = plan_events.iter().find_map(|event| match event {
         AgentEvent::Plan(plan) => Some(plan),
         _ => None,
@@ -805,6 +819,7 @@ fn loopback_gemini_tool_round_trip() {
 #[ignore = "renders deterministic agent chat comparison images"]
 fn agent_chat_appearance_capture() {
     let output = std::env::var("SHOB_CHAT_CAPTURE_DIR").expect("SHOB_CHAT_CAPTURE_DIR");
+    let codemode = std::env::var_os("SHOB_CHAT_CAPTURE_CODEMODE").is_some();
     std::fs::create_dir_all(&output).unwrap();
     for (width, height) in [(819., 684.), (955., 955.), (420., 800.)] {
         for dark in [true, false] {
@@ -826,11 +841,34 @@ fn agent_chat_appearance_capture() {
                 let mut answer = chat.messages.pop().unwrap();
                 Arc::make_mut(&mut answer).source_timestamp = Some(3_500);
                 push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Thinking("Checking the renderer and the composer layout.".into()), Some(1_000));
-                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolStart { id: Some("appearance-read".into()), name: "read".into(), input: r#"{"path":"src/main.rs"}"#.into() }, Some(1_500));
-                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolEnd { id: Some("appearance-read".into()), name: "read".into(), output: "Read the agent chat entry point.".into(), failed: false }, Some(2_000));
+                let id = "appearance-read";
+                let (name, input) = if codemode {
+                    chat.selected_model = Some(agent_auth::AgentModel {
+                        provider: "openai".into(), id: "gpt-5".into(), backend: agent_auth::ModelBackend::Embedded,
+                    });
+                    ("codemode", r#"{"code":"return await Promise.all([tools.read({path: 'src/main.rs'}), tools.find({pattern: '*.rs'})]);"}"#)
+                } else {
+                    ("read", r#"{"path":"src/main.rs"}"#)
+                };
+                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolStart { id: Some(id.into()), name: name.into(), input: input.into() }, Some(1_500));
+                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolEnd { id: Some(id.into()), name: name.into(), output: "Read the agent chat entry point.".into(), failed: false }, Some(2_000));
+                if codemode {
+                    push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Codemode {
+                        tool_id: id.into(),
+                        report: embedded::CodemodeReport {
+                            calls: ["read", "find"].into_iter().map(|name| embedded::CodemodeCall {
+                                name: name.into(), state: embedded::CodemodeCallState::Completed, elapsed_ms: Some(12),
+                            }).collect(),
+                            elapsed_ms: Some(18),
+                        },
+                    }, Some(2_000));
+                }
                 chat.messages.push(answer);
                 Arc::make_mut(&mut chat.messages[0]).source_timestamp = Some(1_000);
                 finish_worked_turn(&mut chat.messages, Some(861_000));
+                if codemode {
+                    chat.expanded_turns.entry(chat.conversation_key.clone()).or_default().insert(1);
+                }
                 chat.info_open = Some(false);
                 chat.notify_content(cx);
             });

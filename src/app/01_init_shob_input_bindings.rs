@@ -213,6 +213,7 @@ struct ChatTool {
     preview: SharedString,
     preview_truncated: bool,
     batch_result: Option<Arc<chat_batch::BatchResult>>,
+    codemode_report: Option<Arc<embedded::CodemodeReport>>,
     state: ToolState,
     feedback_at: Option<std::time::Instant>,
     expanded_calls: [bool; embedded::MAX_BATCH_CALLS],

@@ -41,6 +41,9 @@ use cli::session::BuildError;
 use harness::agent_harness::AgentLane;
 use runtime::config::Credential;
 use runtime::{RuntimeConfig, RuntimeSettings, ValueSource};
+pub use tools::tools::codemode::{
+    CodemodeCall, CodemodeCallState, CodemodeReport, MAX_CALLS as MAX_CODEMODE_CALLS,
+};
 pub use tools::tools::external::ExternalToolDefinition;
 
 mod host_tools;
@@ -457,6 +460,10 @@ pub enum SessionEvent {
         output: String,
         failed: bool,
     },
+    Codemode {
+        id: String,
+        report: CodemodeReport,
+    },
     ToolDetails {
         id: String,
         name: String,
@@ -788,18 +795,38 @@ impl QueuedEvent for SessionEvent {
                 id, name, output, ..
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
             Self::ToolDetails { id, name, details } => id.len() + name.len() + json_bytes(details),
+            Self::Codemode { id, report } => {
+                id.len()
+                    + report
+                        .calls
+                        .iter()
+                        .map(|call| call.name.len() + 32)
+                        .sum::<usize>()
+            }
             Self::Usage(usage) => usage.retained_bytes(),
             Self::Done | Self::Closed => 0,
         }
     }
     fn is_snapshot(&self) -> bool {
-        matches!(self, Self::ToolUpdate { .. })
+        matches!(
+            self,
+            Self::ToolUpdate { .. }
+                | Self::Codemode {
+                    report: CodemodeReport {
+                        elapsed_ms: None,
+                        ..
+                    },
+                    ..
+                }
+        )
     }
     fn supersedes(&self, previous: &Self) -> bool {
         matches!((self, previous),
             (Self::ToolUpdate { id: Some(id), name, .. },
              Self::ToolUpdate { id: Some(old_id), name: old_name, .. })
                 if id == old_id && name == old_name)
+            || matches!((self, previous),
+                (Self::Codemode { id, .. }, Self::Codemode { id: old_id, report: CodemodeReport { elapsed_ms: None, .. } }) if id == old_id)
     }
 }
 
@@ -882,6 +909,17 @@ fn has_subagent_details(name: &str, details: &serde_json::Value) -> bool {
             || (name.eq_ignore_ascii_case("wait") && details.get("jobs").is_some()))
 }
 
+fn codemode_event(id: &str, name: &str, details: &serde_json::Value) -> Option<SessionEvent> {
+    if name != "codemode" {
+        return None;
+    }
+    let report = serde_json::from_value(details.get("codemode")?.clone()).ok()?;
+    Some(SessionEvent::Codemode {
+        id: id.to_owned(),
+        report,
+    })
+}
+
 impl PendingEvent {
     fn into_sessions(self) -> (SessionEvent, Option<SessionEvent>) {
         match self {
@@ -889,6 +927,9 @@ impl PendingEvent {
             Self::Update {
                 id, name, result, ..
             } => {
+                if let Some(event) = codemode_event(&id, &name, &result.details) {
+                    return (event, None);
+                }
                 let details = has_subagent_details(&name, &result.details).then(|| {
                     SessionEvent::ToolDetails {
                         id: id.clone(),
@@ -896,15 +937,7 @@ impl PendingEvent {
                         details: result.details.clone(),
                     }
                 });
-                let output = if name == "codemode" {
-                    let progress = &result.details["toolProgram"];
-                    match (progress["tool"].as_str(), progress["phase"].as_str()) {
-                        (Some(tool), Some(phase)) => format!("{tool}: {phase}"),
-                        _ => tool_result_text(&result),
-                    }
-                } else {
-                    tool_result_text(&result)
-                };
+                let output = tool_result_text(&result);
                 (
                     SessionEvent::ToolUpdate {
                         id: Some(id),
@@ -921,12 +954,14 @@ impl PendingEvent {
                 failed,
                 ..
             } => {
-                let details = has_subagent_details(&name, &result.details).then(|| {
-                    SessionEvent::ToolDetails {
-                        id: id.clone(),
-                        name: name.clone(),
-                        details: result.details.clone(),
-                    }
+                let details = codemode_event(&id, &name, &result.details).or_else(|| {
+                    has_subagent_details(&name, &result.details).then(|| {
+                        SessionEvent::ToolDetails {
+                            id: id.clone(),
+                            name: name.clone(),
+                            details: result.details.clone(),
+                        }
+                    })
                 });
                 (
                     SessionEvent::ToolEnd {
@@ -1933,6 +1968,9 @@ fn pending_event(event: ShobEvent) -> Option<PendingEvent> {
             partial_result,
             ..
         } => {
+            if tool_name == "codemode" && partial_result.details.get("toolProgram").is_some() {
+                return None;
+            }
             tool_output_arrived(&tool_call_id, &partial_result);
             let bytes = tool_call_id.len() + tool_name.len() + result_bytes(&partial_result);
             return Some(PendingEvent::Update {

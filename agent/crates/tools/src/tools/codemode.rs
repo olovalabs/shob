@@ -8,11 +8,12 @@ use agent::{
     AgentError, AgentTool, AgentToolResult, TextContentOrImage, ToolExecutionMode,
     ToolResultPartial,
 };
-use ai::types::{Schema, Tool};
+use ai::types::{ConstrainedSamplingConfig, GrammarFormat, ImageContent, Schema, Tool};
 use async_trait::async_trait;
+use base64::Engine;
 use futures::stream::{FuturesUnordered, StreamExt};
 use rquickjs::{CatchResultExt, Context, Ctx, Error, Exception, Function, Promise, Runtime, Value};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -21,24 +22,94 @@ pub const NAME: &str = "codemode";
 const CODE_BYTES: usize = 32 * 1024;
 const ARG_BYTES: usize = 64 * 1024;
 const OUTPUT_BYTES: usize = 32 * 1024;
-const MAX_CALLS: usize = 32;
+const IMAGE_BYTES: usize = 1024 * 1024;
+const CATALOG_BYTES: usize = 1024 * 1024;
+pub const MAX_CALLS: usize = 32;
+const MAX_OUTPUT_ITEMS: usize = 128;
 const TIMEOUT: Duration = Duration::from_secs(120);
 static WORKERS: Semaphore = Semaphore::const_new(2);
+const SOURCE_GRAMMAR: &str = r#"start: options_source | plain_source
+options_source: OPTIONS_LINE NEWLINE SOURCE
+plain_source: SOURCE
+OPTIONS_LINE: /[ \t]*\/\/ @options:[^\r\n]*/
+NEWLINE: /\r?\n/
+SOURCE: /[\s\S]+/"#;
 static SCHEMA: LazyLock<Tool> = LazyLock::new(|| {
     Tool {
     name: NAME.into(),
-    description: "Run an async JavaScript body in a sandbox. Use this to search, read based on the results, and return a compact summary in one model turn. Use await tools.read({path: 'README.md'}), Promise.all for independent calls, and return or text(value) for output. ALL_TOOLS lists callable names and describeTool(name) returns their argument schema. Only active tools are callable; normal approvals and Plan Mode restrictions apply. No direct filesystem, network, timers, or recursive scripts.".into(),
+    description: "Call workspace tools through an async JavaScript body in a sandbox. Group independent calls with Promise.all and await dependent calls in the same script where possible; return a compact summary. For example, await tools.read({path: 'README.md'}), then return or text(value) for output. ALL_TOOLS lists callable names; use searchTools(query) and describeTool(name) to discover arguments. Use image(value) for an image block and exit() to finish early. Only active tools are callable; normal approvals and Plan Mode restrictions apply. No direct filesystem, network, timers, or recursive scripts.".into(),
     parameters: Schema::new(json!({"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string","maxLength":CODE_BYTES,"description":"JavaScript async function body, without Markdown fences."}}})),
-    constrained_sampling: None,
+    constrained_sampling: Some(ConstrainedSamplingConfig::Grammar {
+        variants: [(GrammarFormat::OpenaiLark, SOURCE_GRAMMAR.into())].into(),
+    }),
 }
 });
 
 pub struct Codemode;
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CodemodeReport {
+    pub calls: Vec<CodemodeCall>,
+    pub elapsed_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CodemodeCall {
+    pub name: String,
+    pub state: CodemodeCallState,
+    pub elapsed_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum CodemodeCallState {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+struct CallTrace {
+    report: std::sync::Mutex<CodemodeReport>,
+    update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
+}
+
+impl CallTrace {
+    fn change<T>(&self, edit: impl FnOnce(&mut CodemodeReport) -> T) -> Option<T> {
+        let (result, snapshot) = {
+            let mut report = self.report.lock().unwrap();
+            if report.elapsed_ms.is_some() {
+                return None;
+            }
+            let result = edit(&mut report);
+            (result, json!({"codemode": *report}))
+        };
+        (self.update)(AgentToolResult {
+            details: snapshot,
+            ..Default::default()
+        });
+        Some(result)
+    }
+
+    fn finish(&self, started: Instant) -> Json {
+        let mut report = self.report.lock().unwrap();
+        report.elapsed_ms = Some(started.elapsed().as_millis() as u64);
+        for call in &mut report.calls {
+            if call.state == CodemodeCallState::Running {
+                call.state = CodemodeCallState::Cancelled;
+            }
+        }
+        json!({"codemode": *report})
+    }
+}
+
 #[async_trait]
 impl AgentTool for Codemode {
     fn schema(&self) -> &Tool {
         &SCHEMA
+    }
+
+    fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
+        Some(|name| name != "batch" && !script_tool(name))
     }
 
     fn label(&self) -> &str {
@@ -55,7 +126,7 @@ impl AgentTool for Codemode {
         _: &str,
         args: Json,
         signal: CancellationToken,
-        _: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
+        update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
     ) -> Result<AgentToolResult, AgentError> {
         let code = args["code"]
             .as_str()
@@ -63,11 +134,13 @@ impl AgentTool for Codemode {
         if code.len() > CODE_BYTES {
             return Err(AgentError::tool("codemode script exceeds 32 KiB"));
         }
-        let (code, timeout) = script_options(code).map_err(AgentError::tool)?;
-        let code = code.to_owned();
+        let (code, options) = script_options(code).map_err(AgentError::tool)?;
+        let code = code.into_owned();
+        let timeout = options.timeout_ms.map_or(TIMEOUT, Duration::from_millis);
         let program =
             tool_program::current().ok_or_else(|| AgentError::tool("no active tool program"))?;
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let deadline = started + timeout;
         let permit = tokio::select! {
             biased;
             _ = signal.cancelled() => return Err(AgentError::Abort),
@@ -76,68 +149,119 @@ impl AgentTool for Codemode {
                     .map_err(|_| AgentError::tool("codemode workers are unavailable"))?
             }
         };
-        let catalog = program
-            .handle(json!({"op":"list", "limit":128}))
-            .await
-            .map_err(AgentError::tool)?;
-        let mut schemas = serde_json::Map::new();
-        if let Some(tools) = catalog["tools"].as_array() {
-            for tool in tools {
-                if let Some(name) = tool["name"].as_str().filter(|name| script_tool(name)) {
-                    schemas.insert(name.into(), tool.clone());
-                }
-            }
-        }
-        let names = schemas.keys().cloned().collect();
         let host = tokio::runtime::Handle::current();
         let worker_signal = signal.child_token();
         let _cancel = worker_signal.clone().drop_guard();
-        let result = tokio::task::spawn_blocking(move || {
+        let trace = Arc::new(CallTrace {
+            report: Default::default(),
+            update,
+        });
+        let worker_trace = trace.clone();
+        let worker = tokio::task::spawn_blocking(move || {
+            // Dropping the join handle cannot interrupt a running QuickJS builtin.
             let _permit = permit;
+            let catalog = build_catalog(&program)?;
             run(
                 &code,
-                names,
-                Json::Object(schemas),
+                &catalog,
+                options.output_bytes(),
                 &host,
                 program,
                 worker_signal,
                 deadline,
+                &worker_trace,
             )
-        })
-        .await
-        .map_err(|error| AgentError::tool(format!("codemode worker failed: {error}")))?;
-        if signal.is_cancelled() {
-            return Err(AgentError::Abort);
+        });
+        let result = tokio::select! {
+            biased;
+            _ = signal.cancelled() => Err("Script cancelled".into()),
+            result = worker => result.unwrap_or_else(|error| Err(format!("codemode worker failed: {error}"))),
+            _ = tokio::time::sleep_until(deadline.into()) => Err("Script timed out".into()),
+        };
+        let details = trace.finish(started);
+        match result {
+            Ok(mut result) => {
+                result.details = details;
+                Ok(result)
+            }
+            Err(error) => Err(AgentError::StructuredTool(Box::new(AgentToolResult {
+                details,
+                ..AgentToolResult::text(error)
+            }))),
         }
-        result
-            .map(|text| AgentToolResult {
-                content: vec![TextContentOrImage::text(text)],
-                ..Default::default()
-            })
-            .map_err(AgentError::tool)
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScriptOptions {
     timeout_ms: Option<u64>,
+    max_output_tokens: Option<usize>,
 }
 
-fn script_options(code: &str) -> Result<(&str, Duration), String> {
+impl ScriptOptions {
+    fn output_bytes(&self) -> usize {
+        self.max_output_tokens.map_or(OUTPUT_BYTES, |tokens| {
+            tokens.saturating_mul(4).min(OUTPUT_BYTES)
+        })
+    }
+}
+
+fn script_options(code: &str) -> Result<(std::borrow::Cow<'_, str>, ScriptOptions), String> {
     let (first, body) = code.split_once('\n').unwrap_or((code, ""));
-    let Some(raw) = first.strip_prefix("// @options:") else {
-        return Ok((code, TIMEOUT));
+    if body
+        .lines()
+        .any(|line| line.trim_start().starts_with("// @options:"))
+    {
+        return Err("codemode options must be on the first line".into());
+    }
+    let Some(raw) = first.trim_start().strip_prefix("// @options:") else {
+        if code.trim().is_empty() {
+            return Err("codemode script is empty".into());
+        }
+        return Ok((code.into(), ScriptOptions::default()));
     };
+    if body.trim().is_empty() {
+        return Err("codemode options must be followed by a script".into());
+    }
     let options: ScriptOptions =
         serde_json::from_str(raw).map_err(|err| format!("invalid codemode options: {err}"))?;
-    match options.timeout_ms {
-        Some(ms) if ms > 0 && Duration::from_millis(ms) <= TIMEOUT => {
-            Ok((body, Duration::from_millis(ms)))
-        }
-        Some(_) => Err("codemode timeout_ms must be between 1 and 120000".into()),
-        None => Ok((body, TIMEOUT)),
+    if options
+        .timeout_ms
+        .is_some_and(|ms| ms == 0 || Duration::from_millis(ms) > TIMEOUT)
+    {
+        return Err("codemode timeout_ms must be between 1 and 120000".into());
     }
+    if options.max_output_tokens == Some(0) {
+        return Err("codemode max_output_tokens must be positive".into());
+    }
+    Ok((format!("\n{body}").into(), options))
+}
+
+fn build_catalog(program: &ToolProgram) -> Result<String, String> {
+    let mut catalog = String::from("[");
+    for (index, tool) in program
+        .callable_tools()
+        .filter(|tool| script_tool(&tool.name))
+        .enumerate()
+    {
+        if index == 4096 {
+            return Err("codemode tool catalog exceeds 4096 entries".into());
+        }
+        let schema = serde_json::to_string(
+            &json!({"name":tool.name,"description":tool.description,"parameters":tool.parameters}),
+        )
+        .map_err(|error| error.to_string())?;
+        if catalog.len() + schema.len() + 2 > CATALOG_BYTES {
+            return Err("codemode tool catalog exceeds 1 MiB".into());
+        }
+        if index > 0 {
+            catalog.push(',');
+        }
+        catalog.push_str(&schema);
+    }
+    catalog.push(']');
+    Ok(catalog)
 }
 
 fn script_tool(name: &str) -> bool {
@@ -146,6 +270,7 @@ fn script_tool(name: &str) -> bool {
         name,
         NAME | "batch"
             | "propose_plan"
+            | "preview_browser"
             | super::user_input::QUESTION
             | super::user_input::FORM
             | super::task_list::NAME
@@ -154,19 +279,42 @@ fn script_tool(name: &str) -> bool {
     )
 }
 
-const BOOTSTRAP: &str = r#"(enqueue, emit, names, schemas, code) => {
+const BOOTSTRAP: &str = r#"(enqueue, emit, emitImage, schemas, code) => {
     const stringify = JSON.stringify.bind(JSON);
     const display = value => typeof value === 'string' ? value : (stringify(value) ?? String(value));
     globalThis.text = value => emit(display(value));
     const log = (...values) => emit(values.map(display).join(' '));
     globalThis.console = Object.freeze({log, info: log, warn: log, error: log, debug: log});
-    const catalog = JSON.parse(schemas);
-    const toolNames = JSON.parse(names);
-    globalThis.ALL_TOOLS = Object.freeze(toolNames.map(name => Object.freeze({name, description: catalog[name]?.description ?? ''})));
-    globalThis.describeTool = name => Object.hasOwn(catalog, name) ? catalog[name] : undefined;
+    globalThis.image = value => emitImage(stringify(value));
+    const exited = {};
+    globalThis.exit = () => { throw exited; };
+    const entries = JSON.parse(schemas);
+    const catalog = new Map(entries.map(tool => [tool.name, tool]));
+    const identifier = name => name.replace(/[^a-zA-Z0-9_$]/g, '_').replace(/^[0-9]/, '_$&');
+    const tools = Object.create(null);
+    for (const {name} of entries) {
+        tools[name] = (args = {}) => new Promise((resolve, reject) => enqueue(name, stringify(args), resolve, reject));
+    }
+    const aliases = new Map();
+    const counts = new Map();
+    for (const {name} of entries) {
+        const key = identifier(name);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const {name} of entries) {
+        const key = identifier(name);
+        if (!Object.hasOwn(tools, key) && counts.get(key) === 1) {
+            tools[key] = tools[name];
+            aliases.set(key, name);
+        }
+    }
+    globalThis.tools = Object.freeze(tools);
+    const listed = Object.freeze(entries.map(({name, description}) => Object.freeze({name, description})));
+    globalThis.ALL_TOOLS = listed;
+    globalThis.describeTool = name => catalog.get(aliases.get(name) ?? name);
     globalThis.searchTools = async (query, {limit = 8} = {}) => {
         const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-        return ALL_TOOLS.map(tool => {
+        return listed.map(tool => {
             const name = tool.name.toLowerCase();
             const description = tool.description.toLowerCase();
             const score = words.reduce((n, word) => n + (name.includes(word) ? 2 : description.includes(word) ? 1 : 0), 0);
@@ -174,26 +322,116 @@ const BOOTSTRAP: &str = r#"(enqueue, emit, names, schemas, code) => {
         }).filter(entry => entry.score > 0).sort((a, b) => b.score - a.score)
           .slice(0, Math.min(Math.max(0, limit), 32)).map(entry => entry.tool);
     };
-    const tools = Object.create(null);
-    for (const name of toolNames) {
-        tools[name] = (args = {}) => new Promise((resolve, reject) => enqueue(name, stringify(args), resolve, reject));
-    }
-    globalThis.tools = Object.freeze(tools);
     const script = new (Object.getPrototypeOf(async function() {}).constructor)(code);
-    return script().then(value => { if (value !== undefined) emit(display(value)); });
+    return script().then(value => { if (value !== undefined) emit(display(value)); }, error => {
+        if (error !== exited) throw error;
+    });
 }"#;
 
 type Request<'js> = (String, String, Function<'js>, Function<'js>);
 
+struct ScriptOutput {
+    content: Vec<TextContentOrImage>,
+    remaining_text: usize,
+    remaining_images: usize,
+    remaining_items: usize,
+    truncated: bool,
+}
+
+impl ScriptOutput {
+    fn new(text_budget: usize) -> Self {
+        Self {
+            content: Vec::new(),
+            remaining_text: text_budget,
+            remaining_images: IMAGE_BYTES,
+            remaining_items: MAX_OUTPUT_ITEMS,
+            truncated: false,
+        }
+    }
+
+    fn push_text(&mut self, text: &str) {
+        let Some(remaining) = self.remaining_items.checked_sub(1) else {
+            self.truncated = true;
+            return;
+        };
+        self.remaining_items = remaining;
+        if self.remaining_text == 0 {
+            self.truncated = true;
+            return;
+        }
+        let mut end = (self.remaining_text - 1).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.truncated |= end < text.len();
+        self.remaining_text -= end + 1;
+        if let Some(TextContentOrImage::Text(previous)) = self.content.last_mut() {
+            previous.text.push_str(&text[..end]);
+            previous.text.push('\n');
+        } else {
+            self.content
+                .push(TextContentOrImage::text(format!("{}\n", &text[..end])));
+        }
+    }
+
+    fn push_image(&mut self, encoded: &str) -> Result<(), &'static str> {
+        if self.remaining_items == 0 || encoded.len() > self.remaining_images + 256 {
+            return Err("codemode image output budget exceeded");
+        }
+        let value: Json = serde_json::from_str(encoded).map_err(|_| "invalid image value")?;
+        let (mime, data) = if let Some(url) = value.as_str().or_else(|| value["image_url"].as_str())
+        {
+            url.strip_prefix("data:")
+                .and_then(|v| v.split_once(";base64,"))
+                .ok_or("expected a base64 image data URL")?
+        } else if value["type"] == "image" {
+            (
+                value["mimeType"]
+                    .as_str()
+                    .ok_or("image is missing mimeType")?,
+                value["data"].as_str().ok_or("image is missing data")?,
+            )
+        } else {
+            return Err("expected an image block or base64 image data URL");
+        };
+        if !matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
+            return Err("unsupported image format");
+        }
+        if data.len() > self.remaining_images {
+            return Err("codemode image output budget exceeded");
+        }
+        if data.is_empty()
+            || base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .is_err()
+        {
+            return Err("invalid base64 image data");
+        }
+        self.remaining_images -= data.len();
+        self.remaining_items -= 1;
+        self.content.push(TextContentOrImage::Image(ImageContent {
+            kind: Default::default(),
+            data: Arc::from(data),
+            mime_type: mime.into(),
+        }));
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run(
     code: &str,
-    names: Vec<String>,
-    schemas: Json,
+    catalog: &str,
+    text_budget: usize,
     host: &tokio::runtime::Handle,
     program: Arc<ToolProgram>,
     signal: CancellationToken,
     deadline: Instant,
-) -> Result<String, String> {
+    trace: &CallTrace,
+) -> Result<AgentToolResult, String> {
     let started = Instant::now();
     let rt = Runtime::new().map_err(|err| err.to_string())?;
     let interrupt = signal.clone();
@@ -204,51 +442,72 @@ fn run(
     })));
     let context = Context::full(&rt).map_err(|err| err.to_string())?;
     let (result, output) = context.with(|ctx| {
-        let output = Rc::new(RefCell::new(String::new()));
+        let output = Rc::new(RefCell::new(ScriptOutput::new(text_budget)));
         let result = drive(
             &ctx,
             code,
-            &names,
-            schemas,
+            catalog,
             host,
             program,
             &signal,
             deadline,
+            trace,
             output.clone(),
         );
-        (result, output.take())
+        (result, output.replace(ScriptOutput::new(0)))
     });
     let wall = started.elapsed().as_millis();
-    let output = if output.is_empty() {
-        "(no output)"
+    let mut content = output.content;
+    if content.is_empty() {
+        content.push(TextContentOrImage::text("(no output)"));
+    }
+    if output.truncated {
+        content.push(TextContentOrImage::text("[Codemode output truncated]"));
+    }
+    let result = if Instant::now() >= deadline {
+        Err("Script timed out".to_owned())
     } else {
-        &output
+        result
     };
-    if Instant::now() >= deadline {
-        return Err(format!("Script timed out\nOutput:\n{output}"));
+    if let Err(error) = result {
+        let output: String = content
+            .iter()
+            .filter_map(|item| match item {
+                TextContentOrImage::Text(text) => Some(text.text.as_str()),
+                TextContentOrImage::Image(_) => None,
+            })
+            .collect();
+        let error: String = error.chars().take(2048).collect();
+        return Err(format!(
+            "Script failed ({wall} ms)\n{output}\nScript error: {error}"
+        ));
     }
-    match result {
-        Ok(()) => Ok(format!("Script completed ({wall} ms)\n{output}")),
-        Err(error) => {
-            let error: String = error.chars().take(2048).collect();
-            Err(format!(
-                "Script failed ({wall} ms)\n{output}\nScript error: {error}"
-            ))
-        }
+    if let Some(TextContentOrImage::Text(text)) = content.first_mut() {
+        text.text
+            .insert_str(0, &format!("Script completed ({wall} ms)\n"));
+    } else {
+        content.insert(
+            0,
+            TextContentOrImage::text(format!("Script completed ({wall} ms)\n")),
+        );
     }
+    Ok(AgentToolResult {
+        content,
+        ..Default::default()
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn drive<'js>(
     ctx: &Ctx<'js>,
     code: &str,
-    names: &[String],
-    schemas: Json,
+    catalog: &str,
     host: &tokio::runtime::Handle,
     program: Arc<ToolProgram>,
     signal: &CancellationToken,
     deadline: Instant,
-    output: Rc<RefCell<String>>,
+    trace: &CallTrace,
+    output: Rc<RefCell<ScriptOutput>>,
 ) -> Result<(), String> {
     let requests = Rc::new(RefCell::new(Vec::<Request<'js>>::new()));
     let convert = |error: Error| Err::<(), _>(error).catch(ctx).unwrap_err().to_string();
@@ -285,28 +544,19 @@ fn drive<'js>(
     })
     .map_err(convert)?;
     let emit = Function::new(ctx.clone(), {
-        move |current: Ctx<'js>, text: String| {
-            let mut output = output.borrow_mut();
-            if output.len() + text.len() + 1 > OUTPUT_BYTES {
-                return Err(Exception::throw_message(
-                    &current,
-                    "codemode output exceeds 32 KiB; return a smaller summary",
-                ));
-            }
-            output.push_str(&text);
-            output.push('\n');
-            Ok(())
-        }
+        let output = output.clone();
+        move |text: String| output.borrow_mut().push_text(&text)
+    })
+    .map_err(convert)?;
+    let emit_image = Function::new(ctx.clone(), move |current: Ctx<'js>, value: String| {
+        output
+            .borrow_mut()
+            .push_image(&value)
+            .map_err(|error| Exception::throw_message(&current, error))
     })
     .map_err(convert)?;
     let root: Promise = run
-        .call((
-            enqueue,
-            emit,
-            json!(names).to_string(),
-            schemas.to_string(),
-            code,
-        ))
+        .call((enqueue, emit, emit_image, catalog, code))
         .map_err(convert)?;
     let permits = Semaphore::new(4);
     let mut pending = FuturesUnordered::new();
@@ -323,7 +573,29 @@ fn drive<'js>(
             let permits = &permits;
             pending.push(async move {
                 let _permit = permits.acquire().await.expect("private semaphore");
-                (resolve, reject, call(&program, name, &args).await)
+                let started = Instant::now();
+                let index = trace.change(|report| {
+                    let index = report.calls.len();
+                    report.calls.push(CodemodeCall {
+                        name: name.chars().take(96).collect(),
+                        state: CodemodeCallState::Running,
+                        elapsed_ms: None,
+                    });
+                    index
+                });
+                let result = call(&program, name, &args).await;
+                if let Some(index) = index {
+                    trace.change(|report| {
+                        let call = &mut report.calls[index];
+                        call.elapsed_ms = Some(started.elapsed().as_millis() as u64);
+                        call.state = if result.is_ok() {
+                            CodemodeCallState::Completed
+                        } else {
+                            CodemodeCallState::Failed
+                        };
+                    });
+                }
+                (resolve, reject, result)
             });
         }
         if pending.is_empty() {
@@ -340,8 +612,12 @@ fn drive<'js>(
             return Err("script cancelled or timed out".into());
         };
         match value {
-            Ok(value) => {
-                let value: Value = ctx.json_parse(value.to_string()).map_err(convert)?;
+            Ok(ScriptValue::Text(text)) => {
+                resolve.call::<_, ()>((text,)).map_err(convert)?;
+            }
+            Ok(ScriptValue::Image(image)) => {
+                let image = serde_json::to_string(&image).map_err(|error| error.to_string())?;
+                let value: Value = ctx.json_parse(image).map_err(convert)?;
                 resolve.call::<_, ()>((value,)).map_err(convert)?;
             }
             Err(error) => {
@@ -352,39 +628,114 @@ fn drive<'js>(
     }
 }
 
-async fn call(program: &Arc<ToolProgram>, name: String, args: &str) -> Result<Json, String> {
+enum ScriptValue {
+    Text(String),
+    Image(ImageContent),
+}
+
+async fn call(program: &Arc<ToolProgram>, name: String, args: &str) -> Result<ScriptValue, String> {
     let arguments: Json = serde_json::from_str(args).map_err(|error| error.to_string())?;
-    let started = program
-        .handle(json!({"op":"start", "name":name, "arguments":arguments, "timeoutMs":120000}))
-        .await?;
-    let id = started["requestId"]
-        .as_str()
-        .ok_or("nested request did not start")?;
-    let result = program.wait_result(id).await;
-    program
-        .handle(json!({"op":"dispose", "requestId":id}))
-        .await?;
-    let mut result = result?;
-    if let Some(error) = result["error"].as_str() {
-        return Err(error.to_owned());
+    let result = program.invoke_inline(name, arguments, 120_000).await?;
+    if !result.is_error {
+        if let Some(image) = result.content.iter().find_map(|item| match item {
+            TextContentOrImage::Image(image) => Some(image),
+            TextContentOrImage::Text(_) => None,
+        }) {
+            return Ok(ScriptValue::Image(image.clone()));
+        }
     }
-    let failed = result["isError"] == true;
-    let content = result["result"]["content"]
-        .as_array_mut()
-        .ok_or("nested result has no content")?;
-    let text = content
-        .iter()
-        .filter_map(|block| block["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if failed {
-        return Err(text);
+    let mut blocks = result.content.into_iter().filter_map(|block| match block {
+        TextContentOrImage::Text(text) => Some(text.text),
+        TextContentOrImage::Image(_) => None,
+    });
+    let mut text = blocks.next().unwrap_or_default();
+    for block in blocks {
+        text.push('\n');
+        text.push_str(&block);
     }
-    Ok(
-        if let Some(image) = content.iter_mut().find(|block| block["type"] == "image") {
-            image.take()
-        } else {
-            Json::String(text)
-        },
-    )
+    if result.is_error {
+        Err(text)
+    } else {
+        Ok(ScriptValue::Text(text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_are_bounded_and_preserve_the_source_line() {
+        let (code, options) =
+            script_options("// @options: {\"max_output_tokens\":9,\"timeout_ms\":3000}\nreturn 1")
+                .unwrap();
+        assert_eq!(code, "\nreturn 1");
+        assert_eq!(options.timeout_ms, Some(3000));
+        assert_eq!(options.output_bytes(), 36);
+        for invalid in [
+            " ",
+            "// @options: {}",
+            "\n// @options: {}\nreturn 1",
+            "// @options: {\"timeout_ms\":120001}\nreturn 1",
+            "// @options: {\"max_output_tokens\":0}\nreturn 1",
+        ] {
+            assert!(script_options(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn bootstrap_discovers_tools_beyond_one_page_without_shadowing_names() -> rquickjs::Result<()> {
+        let rt = Runtime::new()?;
+        let context = Context::full(&rt)?;
+        context.with(|ctx| {
+            let mut catalog: Vec<_> = (0..128)
+                .map(|n| json!({"name": format!("tool-{n}"), "description":"fixture"}))
+                .collect();
+            catalog.extend([
+                json!({"name":"last-tool","description":"find a needle"}),
+                json!({"name":"tool_0","description":"original"}),
+            ]);
+            let catalog = serde_json::to_string(&catalog).unwrap();
+            let run: Function = ctx.eval(BOOTSTRAP)?;
+            let enqueue = Function::new(
+                ctx.clone(),
+                |name: String, _: String, resolve: Function, _: Function| {
+                    resolve.call::<_, ()>((name,))
+                },
+            )?;
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let emit = Function::new(ctx.clone(), {
+                let seen = seen.clone();
+                move |text: String| seen.borrow_mut().push(text)
+            })?;
+            let ignore_image = Function::new(ctx.clone(), |_: String| ())?;
+            let code = r#"
+                const [match] = await searchTools('needle');
+                text(describeTool(match.name).name);
+                text(await tools.last_tool());
+                text(await tools.tool_0());
+                exit();
+                return 'unreachable';
+            "#;
+            let root: Promise = run.call((enqueue, emit, ignore_image, catalog, code))?;
+            root.finish::<()>()?;
+            assert_eq!(*seen.borrow(), ["last-tool", "last-tool", "tool_0"]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn output_preserves_order_and_truncates_at_utf8_boundaries() {
+        let mut output = ScriptOutput::new(6);
+        output.push_text("a");
+        assert!(output
+            .push_image("\"https://example.test/image.png\"")
+            .is_err());
+        output.push_image("\"data:image/png;base64,AA==\"").unwrap();
+        output.push_text("éé");
+        assert!(output.truncated);
+        assert!(
+            matches!(&output.content[..], [TextContentOrImage::Text(first), TextContentOrImage::Image(image), TextContentOrImage::Text(last)] if first.text == "a\n" && image.mime_type == "image/png" && last.text == "é\n")
+        );
+    }
 }

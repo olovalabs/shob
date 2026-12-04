@@ -52,6 +52,9 @@ fn chat_tool_card(
         card = card.relative().child(marker);
     }
 
+    if let Some(report) = &tool.codemode_report {
+        card = card.children(codemode_call_rows(report, tool.expanded, tool.state, tokens));
+    }
     if tool.expanded {
         card = card.child(chat_tool_content(
             pane_id,
@@ -286,6 +289,7 @@ fn update_chat_tool(
                 preview,
                 preview_truncated: truncated,
                 batch_result,
+                codemode_report: None,
                 state,
                 feedback_at: live.then(std::time::Instant::now),
                 expanded: false,
@@ -739,6 +743,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     preview: SharedString::from(""),
                     preview_truncated: false,
                     batch_result: None,
+                    codemode_report: None,
                     state: ToolState::Running,
                     feedback_at: live.then(std::time::Instant::now),
                     expanded,
@@ -783,6 +788,18 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 },
                 live,
             );
+            return;
+        }
+        agent_bridge::AgentEvent::Codemode { tool_id, mut report } => {
+            if let Some(message) = messages.iter_mut().rev().take_while(|message| message.role != ChatRole::User).find(|message| {
+                message.tool.as_ref().is_some_and(|tool| {
+                    tool.name == "codemode" && tool.id.as_ref() == Some(&tool_id)
+                        && (tool.state == ToolState::Running || report.elapsed_ms.is_some())
+                })
+            }) && let Some(tool) = Arc::make_mut(message).tool.as_mut() {
+                report.calls.truncate(embedded::MAX_CODEMODE_CALLS);
+                tool.codemode_report = Some(Arc::new(report));
+            }
             return;
         }
         agent_bridge::AgentEvent::Subagents { tool_id, workers } => {

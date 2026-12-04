@@ -165,6 +165,10 @@ pub enum AgentEvent {
         output: String,
         failed: bool,
     },
+    Codemode {
+        tool_id: String,
+        report: embedded::CodemodeReport,
+    },
     Subagents {
         tool_id: String,
         workers: Vec<crate::subagent_chat::Worker>,
@@ -211,6 +215,14 @@ impl QueuedEvent for AgentEvent {
             Self::ContextUpdate(update) => {
                 update.cost.as_ref().map_or(0, |cost| cost.currency.len())
             }
+            Self::Codemode { tool_id, report } => {
+                tool_id.len()
+                    + report
+                        .calls
+                        .iter()
+                        .map(|call| call.name.len() + 32)
+                        .sum::<usize>()
+            }
             Self::Subagents { tool_id, workers } => {
                 tool_id.len()
                     + workers
@@ -231,13 +243,24 @@ impl QueuedEvent for AgentEvent {
         }
     }
     fn is_snapshot(&self) -> bool {
-        matches!(self, Self::ToolUpdate { .. })
+        matches!(
+            self,
+            Self::ToolUpdate { .. }
+                | Self::Codemode {
+                    report: embedded::CodemodeReport {
+                        elapsed_ms: None,
+                        ..
+                    },
+                    ..
+                }
+        )
     }
     fn supersedes(&self, previous: &Self) -> bool {
         matches!((self, previous),
             (Self::ToolUpdate { id: Some(id), name, .. },
              Self::ToolUpdate { id: Some(old_id), name: old_name, .. })
                 if id == old_id && name == old_name)
+            || matches!((self, previous), (Self::Codemode { tool_id, .. }, Self::Codemode { tool_id: old_id, report: embedded::CodemodeReport { elapsed_ms: None, .. } }) if tool_id == old_id)
     }
 }
 
@@ -732,9 +755,10 @@ impl Drop for AgentBridge {
 }
 
 pub(crate) fn rpc_backend_requested() -> bool {
-    std::env::var("SHOB_AGENT_BACKEND")
-        .map(|backend| backend.eq_ignore_ascii_case("rpc"))
-        .unwrap_or(false)
+    static REQUESTED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("SHOB_AGENT_BACKEND").is_ok_and(|backend| backend.eq_ignore_ascii_case("rpc"))
+    });
+    *REQUESTED
 }
 
 impl EmbeddedBridge {
@@ -988,6 +1012,10 @@ impl EmbeddedBridge {
                         });
                     }
                 }
+                SessionEvent::Codemode { id, report } => events.push(AgentEvent::Codemode {
+                    tool_id: id,
+                    report,
+                }),
                 SessionEvent::ToolDetails { id, name, details } => {
                     let workers = crate::subagent_chat::structured(&name, &details, None);
                     if !workers.is_empty() {

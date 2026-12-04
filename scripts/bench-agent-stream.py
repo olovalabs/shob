@@ -74,12 +74,14 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         workload = TOOL_WORKLOADS.get(prompt)
         tools = workload if workload and messages[-1]["role"] != "tool" else None
         if "Plan the fixture change." in prompts:
+            advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
+            if not {"codemode", "propose_plan"} <= advertised or advertised & {"read", "grep", "write", "batch"}:
+                self.send_error(400, f"Unexpected Plan Mode tool declarations: {sorted(advertised)}")
+                return
             if messages[-1]["role"] == "tool":
                 tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
             else:
-                tools = [("read", {"path": "fixture.txt"}),
-                         ("write", {"path": "plan-marker.txt", "content": "written"}),
-                         ("codemode", {"code": (
+                tools = [("codemode", {"code": (
                              '// @options: {"timeout_ms": 5000}\n'
                              "if (!describeTool('read')?.parameters || !(await searchTools('read')).length) "
                              "throw Error('missing tool discovery'); "
@@ -93,7 +95,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                              "catch (error) { return error.message; }"
                          )})]
         elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts) and messages[-1]["role"] != "tool":
-            tools = [("write", {"path": "plan-marker.txt", "content": "written"})]
+            tools = [("codemode", {"code": "return await tools.write({path: 'plan-marker.txt', content: 'written'});"})]
         fail = any("Fail request." in prompt for prompt in prompts)
         if gemini and run_tools:
             fail = body.get("extra_body", {}).get("google", {}).get("thinking_config", {}).get("thinking_level") != "low"

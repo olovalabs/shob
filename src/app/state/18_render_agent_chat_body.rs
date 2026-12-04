@@ -675,7 +675,7 @@ impl AppState {
                 continue;
             }
             if message.role == ChatRole::Thinking || (message.role == ChatRole::Tool
-                && message.tool.as_ref().is_some_and(|tool| !chat_batch::is_batch(&tool.name)))
+                && message.tool.as_ref().is_some_and(|tool| tool.name != "codemode" && !chat_batch::is_batch(&tool.name)))
             {
                 let start = cursor;
                 let mut has_live_reasoning = false;
@@ -687,7 +687,7 @@ impl AppState {
                     if message.role == ChatRole::Thinking {
                         has_live_reasoning |= message.streaming;
                     } else if let Some(tool) = message.tool.as_ref().filter(|tool| {
-                        message.role == ChatRole::Tool && tool.workers.is_empty() && !chat_batch::is_batch(&tool.name)
+                        message.role == ChatRole::Tool && tool.workers.is_empty() && tool.name != "codemode" && !chat_batch::is_batch(&tool.name)
                     }) {
                         running_calls += usize::from(tool.state == ToolState::Running);
                         failed_calls += usize::from(tool.state == ToolState::Failed);

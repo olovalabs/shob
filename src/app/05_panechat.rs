@@ -384,6 +384,14 @@ impl PaneChat {
         }
         let mut from = tail;
         match event {
+            AgentEvent::Codemode { tool_id, .. } => {
+                if let Some(index) = self.messages.iter().rposition(|message| {
+                    message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
+                }) {
+                    from = from.min(index);
+                    self.dirty_messages.borrow_mut().insert(index);
+                }
+            }
             AgentEvent::Done | AgentEvent::Closed => {
                 cache.invalidate_workers();
                 from = self

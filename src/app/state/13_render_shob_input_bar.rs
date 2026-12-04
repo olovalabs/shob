@@ -27,6 +27,9 @@ impl AppState {
             self.pane_git_branch(pane)
         };
         let selected_model = pane.chat.selected_model.as_ref();
+        let codemode_enabled = pane.chat.active
+            && selected_model.is_some_and(|model| !model.is_acp())
+            && !agent_bridge::rpc_backend_requested();
         let model_pill = selected_model.map_or_else(|| "Select model".to_owned(), |model| model_label(model, &self.agent_catalog.acp_model_names).to_owned());
         let model_effort = selected_model.and_then(|model| {
             let levels = model.thinking_levels();
@@ -121,6 +124,14 @@ impl AppState {
                             .focus_bordered(false)
                             .cleanable(false)
                             .when(focused_composer, |input| input.text_size(agent_appearance::FONT_SIZE).font_family(cx.theme().font_family.clone()))
+                            .when(codemode_enabled, |input| input.suffix(
+                                div().id(("agent-codemode-default", pane_id))
+                                    .debug_selector(|| "agent-codemode-default".into())
+                                    .text_size(px(11.0)).text_color(tokens.text_secondary)
+                                    .px(px(6.0)).py(px(2.0)).rounded(px(4.0)).bg(tokens.chat().inline_code)
+                                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Workspace tools run through Codemode in native chat").build(window, cx))
+                                    .child("Codemode")
+                            ))
                             .px_0()
                             .py_0()
                             .when(browser_mentioned, |input| {

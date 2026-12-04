@@ -431,6 +431,36 @@ fn shell_output_preview(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
     Some(line)
 }
 
+fn codemode_call_rows(report: &embedded::CodemodeReport, expanded: bool, state: ToolState, tokens: ThemeTokens) -> Option<Div> {
+    use embedded::CodemodeCallState;
+    if report.calls.is_empty() {
+        return None;
+    }
+    let hidden = if expanded { 0 } else { report.calls.len().saturating_sub(3) };
+    Some(div()
+        .debug_selector(|| "codemode-calls".into())
+        .w_full().min_w_0().pl(px(22.0)).pb(px(4.0))
+        .flex().flex_col().gap(px(2.0))
+        .text_size(px(12.0)).text_color(tokens.text_muted)
+        .when(hidden > 0, |list| list.child(format!("{hidden} earlier {}", if hidden == 1 { "call" } else { "calls" })))
+        .children(report.calls.iter().skip(hidden).map(|call| {
+            let (status, color) = match call.state {
+                CodemodeCallState::Running if state == ToolState::Running => ("Running", tokens.text_secondary),
+                CodemodeCallState::Completed => ("Done", tokens.block_success),
+                CodemodeCallState::Failed => ("Failed", tokens.block_failure),
+                CodemodeCallState::Cancelled | CodemodeCallState::Running => ("Cancelled", tokens.text_muted),
+            };
+            div().flex().items_center().gap(px(8.0)).min_w_0()
+                .child(div().min_w_0().truncate().font_family(MONO_FONT).text_color(tokens.text_secondary).child(call.name.clone()))
+                .child(div().flex_shrink_0().text_color(color).child(status))
+                .children(call.elapsed_ms.map(|ms| div().flex_shrink_0().child(codemode_time(ms))))
+        })))
+}
+
+fn codemode_time(ms: u64) -> String {
+    if ms < 1000 { format!("{ms} ms") } else { format!("{:.1} s", ms as f64 / 1000.0) }
+}
+
 fn chat_tool_content(
     pane_id: usize,
     index: usize,
@@ -1409,6 +1439,8 @@ fn chat_tool_header(
     let label = if activity == ToolActivity::Batch {
         let counts = chat_batch::counts(tool);
         if counts.is_empty() { "Batch".into() } else { counts.to_string() }
+    } else if tool.name == "codemode" {
+        "Codemode".into()
     } else {
         tool_activity_sentence(tool, match_count.is_none())
     };
@@ -1484,6 +1516,11 @@ fn chat_tool_header(
                 host,
             )
             .unwrap_or_else(|| div().min_w_0().truncate().child(label))
+        })
+        .when_some(tool.codemode_report.as_ref(), |row, report| {
+            let count = report.calls.len();
+            row.child(div().flex_shrink_0().child(format!("· {count} {}", if count == 1 { "call" } else { "calls" })))
+                .when_some(report.elapsed_ms, |row, ms| row.child(div().flex_shrink_0().child(codemode_time(ms))))
         })
         .when_some(tool.display.change_counts.filter(|_| tool.state == ToolState::Completed), |row, counts| {
             row.child(tool_edit_stat(counts, tokens))

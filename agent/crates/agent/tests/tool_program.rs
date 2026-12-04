@@ -197,7 +197,9 @@ async fn catalog_subset_recursion_validation_hooks_and_finalized_result() {
                 assert_eq!(page["tools"][0]["name"], "effect");
                 assert!(page["tools"][0]["parameters"].is_object());
                 assert!(page["nextOffset"].is_null());
+                assert_eq!(p.callable_tools().map(|tool| tool.name.as_str()).collect::<Vec<_>>(), ["effect"]);
                 for name in ["codemode", "root-secret", "__shobRuntimeKey"] {
+                    assert!(p.invoke_inline(name.into(), json!({}), 30_000).await.is_err());
                     assert!(p
                         .handle(json!({"op":"start","name":name,"arguments":{}}))
                         .await
@@ -217,6 +219,9 @@ async fn catalog_subset_recursion_validation_hooks_and_finalized_result() {
                     assert_eq!(reply["status"], "done");
                     assert_eq!(reply["isError"], true);
                 }
+                let blocked = p.invoke_inline("effect".into(), json!({"value":"blocked"}), 30_000).await.unwrap();
+                assert!(blocked.is_error);
+                assert!(matches!(&blocked.content[..], [agent::TextContentOrImage::Text(text)] if text.text.contains("approval denied")));
                 let id = start(&p).await;
                 let reply = poll(&p, &id).await;
                 assert_eq!(reply["isError"], false);
@@ -251,12 +256,23 @@ async fn sequential_parent_does_not_deadlock_parallel_requests_and_stale_capabil
                 assert_ne!(a, b);
                 assert_eq!(poll(&p, &a).await["status"], "done");
                 assert_eq!(poll(&p, &b).await["status"], "done");
+                let (a, b) = tokio::join!(
+                    p.invoke_inline("effect".into(), json!({"value":"ok"}), 30_000),
+                    p.invoke_inline("effect".into(), json!({"value":"ok"}), 30_000),
+                );
+                for result in [a.unwrap(), b.unwrap()] {
+                    assert!(!result.is_error);
+                    assert!(matches!(
+                        &result.content[..],
+                        [agent::TextContentOrImage::Text(_)]
+                    ));
+                }
                 *out.lock().unwrap() = Some(p);
             })
         }),
         cfg,
         count.clone(),
-        2,
+        4,
     )
     .await;
     let p = saved.lock().unwrap().take().unwrap();
@@ -265,7 +281,7 @@ async fn sequential_parent_does_not_deadlock_parallel_requests_and_stale_capabil
         .handle(json!({"op":"start","name":"effect","arguments":{}}))
         .await
         .is_err());
-    assert_eq!(count.load(Ordering::SeqCst), 2);
+    assert_eq!(count.load(Ordering::SeqCst), 4);
 }
 #[tokio::test]
 async fn cancellation_timeout_retention_active_limits_and_cleanup() {

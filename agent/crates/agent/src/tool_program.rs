@@ -67,7 +67,17 @@ impl Drop for InvocationLifetime {
 
 struct Request {
     signal: CancellationToken,
-    result: Option<Value>,
+    result: Option<Reply>,
+}
+
+enum Reply {
+    Wire(Value),
+    Native(Result<InlineResult, String>),
+}
+
+pub struct InlineResult {
+    pub is_error: bool,
+    pub content: Vec<TextContentOrImage>,
 }
 #[derive(Default)]
 struct State {
@@ -183,6 +193,15 @@ impl ToolProgram {
             .map(|t| t.schema().name.clone())
             .collect()
     }
+    /// The effective catalog, excluding this program's ancestors.
+    pub fn callable_tools(&self) -> impl Iterator<Item = &ai::types::Tool> {
+        self.context
+            .tools
+            .iter()
+            .map(|tool| tool.schema())
+            .filter(|schema| !self.ancestors.contains(&schema.name))
+    }
+
     /// Cancellation stops admission. Cleanup/poll remain available to the binding.
     pub fn cancel_all(&self) {
         self.signal.cancel();
@@ -214,13 +233,50 @@ impl ToolProgram {
         self.state.lock().unwrap().accounting.merge(result)
     }
     pub async fn wait_result(&self, id: &str) -> Result<Value, String> {
+        match self.await_result(id, false).await? {
+            Reply::Wire(value) => Ok(value),
+            Reply::Native(_) => unreachable!(),
+        }
+    }
+
+    /// Native callers use the same invocation path without encoding the result envelope.
+    pub async fn invoke_inline(
+        self: &Arc<Self>,
+        name: String,
+        arguments: Value,
+        timeout_ms: u64,
+    ) -> Result<InlineResult, String> {
+        let started = self
+            .handle_inner(
+                json!({"op":"start","name":name,"arguments":arguments,"timeoutMs":timeout_ms}),
+                true,
+            )
+            .await?;
+        let id = started["requestId"]
+            .as_str()
+            .ok_or("nested request did not start")?;
+        match self.await_result(id, true).await? {
+            Reply::Native(result) => result,
+            Reply::Wire(_) => unreachable!(),
+        }
+    }
+
+    async fn await_result(&self, id: &str, native: bool) -> Result<Reply, String> {
         loop {
             let completed = self.completed.notified();
             {
-                let state = self.state.lock().unwrap();
-                let request = state.requests.get(id).ok_or("unknown nested request")?;
-                if let Some(result) = &request.result {
-                    return Ok(result.clone());
+                let mut state = self.state.lock().unwrap();
+                let request = state.requests.get_mut(id).ok_or("unknown nested request")?;
+                match &request.result {
+                    Some(Reply::Wire(value)) if !native => return Ok(Reply::Wire(value.clone())),
+                    Some(Reply::Native(_)) if native => {
+                        let request = state.requests.remove(id).unwrap();
+                        drop(state);
+                        request.signal.cancel();
+                        return Ok(request.result.unwrap());
+                    }
+                    Some(_) => return Err("nested result is not available in this mode".into()),
+                    None => {}
                 }
             }
             tokio::select! {
@@ -233,9 +289,13 @@ impl ToolProgram {
 
     pub fn handle(self: &Arc<Self>, args: Value) -> BoxFuture<'static, Result<Value, String>> {
         let this = self.clone();
-        Box::pin(async move { this.handle_inner(args).await })
+        Box::pin(async move { this.handle_inner(args, false).await })
     }
-    async fn handle_inner(self: &Arc<Self>, args: Value) -> Result<Value, String> {
+    async fn handle_inner(
+        self: &Arc<Self>,
+        mut args: Value,
+        native: bool,
+    ) -> Result<Value, String> {
         bounded(&args)?;
         let op = args["op"].as_str().ok_or("op is required")?;
         if matches!(op, "list" | "start")
@@ -247,17 +307,12 @@ impl ToolProgram {
             "list" => {
                 let offset = integer(&args, "offset", 0, 0, 4096)? as usize;
                 let limit = integer(&args, "limit", 32, 1, 128)? as usize;
-                let tools: Vec<_> = self
-                    .context
-                    .tools
-                    .iter()
-                    .filter(|t| !self.ancestors.contains(&t.schema().name))
-                    .collect();
+                let tools: Vec<_> = self.callable_tools().collect();
                 if tools.len() > 4096 {
                     return Err("tool catalog exceeds 4096 entries".into());
                 }
                 // Bound the complete catalog as well as each page.
-                let all:Vec<_> = tools.iter().map(|t|json!({"name":t.schema().name,"description":t.schema().description,"parameters":t.schema().parameters})).collect();
+                let all:Vec<_> = tools.iter().map(|t|json!({"name":t.name,"description":t.description,"parameters":t.parameters})).collect();
                 bounded(&json!(all))?;
                 let end = offset.saturating_add(limit).min(all.len());
                 let page = all.get(offset..end).unwrap_or(&[]);
@@ -295,10 +350,10 @@ impl ToolProgram {
                 let sequential = self.config.tool_execution == ToolExecutionMode::Sequential
                     || tool.execution_mode() == ToolExecutionMode::Sequential;
                 let arguments = args
-                    .get("arguments")
+                    .get_mut("arguments")
                     .filter(|v| v.is_object())
-                    .ok_or("arguments must be an object")?
-                    .clone();
+                    .map(Value::take)
+                    .ok_or("arguments must be an object")?;
                 let timeout = integer(&args, "timeoutMs", 30000, 1, 120000)?;
                 let permit = self
                     .active
@@ -357,25 +412,27 @@ impl ToolProgram {
                         .observer
                         .as_ref()
                         .map(|_| Arc::new(Mutex::new(None::<String>)));
-                    let publish = |result: Result<Value, String>| {
+                    let publish = |result: Result<Reply, String>| {
                         this.report(
                             &request_id,
                             &progress_name,
-                            if result.is_ok() {
-                                if result.as_ref().is_ok_and(|r| r["isError"] == true) {
-                                    "failed"
-                                } else {
-                                    "completed"
-                                }
-                            } else {
-                                "failed"
+                            match &result {
+                                Ok(Reply::Wire(value)) if value["isError"] != true => "completed",
+                                Ok(Reply::Native(Ok(value))) if !value.is_error => "completed",
+                                _ => "failed",
                             },
                             updates.load(Ordering::Relaxed),
                             &signal,
                         );
-                        let reply = result.unwrap_or_else(
-                            |error| json!({"requestId":request_id,"status":"failed","error":error}),
-                        );
+                        let reply = result.unwrap_or_else(|error| {
+                            if native {
+                                Reply::Native(Err(error))
+                            } else {
+                                Reply::Wire(
+                                    json!({"requestId":request_id,"status":"failed","error":error}),
+                                )
+                            }
+                        });
                         if let Some(request) =
                             this.state.lock().unwrap().requests.get_mut(&request_id)
                         {
@@ -495,21 +552,41 @@ impl ToolProgram {
                             {
                                 return Err(error);
                             }
-                            let reply = if reference {
+                            let reply = if native {
+                                let content = finalized.result.content;
+                                if content.len() > 4096 {
+                                    return Err("nested result has too many content blocks".into());
+                                }
+                                let size = content.iter().fold(0usize, |total, block| {
+                                    total.saturating_add(match block {
+                                        TextContentOrImage::Text(text) => text.text.len(),
+                                        TextContentOrImage::Image(image) => {
+                                            image.data.len().saturating_add(image.mime_type.len())
+                                        }
+                                    })
+                                });
+                                if size > MAX_BYTES {
+                                    return Err("nested tool content exceeds 1 MiB".into());
+                                }
+                                Reply::Native(Ok(InlineResult {
+                                    is_error: finalized.is_error,
+                                    content,
+                                }))
+                            } else if reference {
                                 let encoded =
                                     serde_json::to_string(result).map_err(|e| e.to_string())?;
-                                this.retain_result(
+                                Reply::Wire(this.retain_result(
                                     &request_id,
                                     finalized.result,
                                     finalized.is_error,
                                     encoded,
-                                )?
+                                )?)
                             } else {
                                 let payload =
                                     serde_json::to_value(result).map_err(|e| e.to_string())?;
                                 let reply = json!({"requestId":request_id,"status":"done","isError":finalized.is_error,"result":payload});
                                 bounded(&reply)?;
-                                reply
+                                Reply::Wire(reply)
                             };
                             Ok::<_, String>(reply)
                         };
@@ -530,7 +607,7 @@ impl ToolProgram {
                         };
                         if drain {
                             // Publish promptly, but retain native execution and permits.
-                            publish(result.clone());
+                            publish(Err(result.as_ref().err().unwrap().clone()));
                             signal.cancel();
                             if (&mut work).await.is_err() && this.observer.is_some() {
                                 // A writer may panic only after cancellation won
@@ -613,10 +690,13 @@ impl ToolProgram {
                     request.signal.cancel();
                     Ok(json!({"requestId":id,"status":"cancelled"}))
                 } else {
-                    Ok(request
-                        .result
-                        .clone()
-                        .unwrap_or_else(|| json!({"requestId":id,"status":"running"})))
+                    match &request.result {
+                        Some(Reply::Wire(reply)) => Ok(reply.clone()),
+                        Some(Reply::Native(_)) => {
+                            Err("nested result is not available in this mode".into())
+                        }
+                        None => Ok(json!({"requestId":id,"status":"running"})),
+                    }
                 }
             }
             _ => Err("unknown ToolProgram operation".into()),
