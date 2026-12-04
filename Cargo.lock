@@ -8726,6 +8726,7 @@ dependencies = [
  "chrono",
  "cli",
  "directories",
+ "embed-resource",
  "embedded",
  "gpui-component 0.5.1",
  "gpui-fast",

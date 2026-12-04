@@ -203,6 +203,12 @@ cargo build --release
 
 To install the command from source, run `cargo install --path . --locked` and make sure Cargo’s `bin` directory is on your `PATH`. For a portable download, put the `shob` executable or AppImage (named `shob`) in a directory on your `PATH`.
 
+### Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Shob's [repository contributors](https://github.com/olovalabs/shob/graphs/contributors) develop the source; release requests require approval from the approvers configured in the [Shob SignPath project](https://app.signpath.io/Web/61cfd03f-8ef9-4901-b822-eeb51545687f/Projects).
+
+Native agent chat sends requests to the model provider you select. Third-party agents and tools are subject to their own privacy policies.
+
 ## Connect Your Agents
 
 Install and authenticate your preferred AI coding agent CLIs.

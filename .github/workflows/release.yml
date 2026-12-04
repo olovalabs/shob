@@ -13,6 +13,7 @@
 name: Release
 
 permissions:
+  actions: read
   contents: write
 
 on:
@@ -39,6 +40,8 @@ jobs:
     with:
       runner: windows-latest
       target: x86_64-pc-windows-msvc
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
 
   build-other-portables:
     name: ${{ matrix.target }}
@@ -58,6 +61,8 @@ jobs:
     with:
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ endsWith(matrix.target, '-windows-msvc') && secrets.SIGNPATH_API_TOKEN || '' }}
 
   # MSI installer for Windows, built from the zip that build-windows
   # already uploaded. Needs ONLY build-windows, so a queued macOS or
@@ -67,7 +72,7 @@ jobs:
     needs: build-windows
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
 
@@ -107,17 +112,19 @@ jobs:
         shell: pwsh
 
       - name: Build MSI installer
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
           $extract = Join-Path $env:TEMP "shob-msi"
-          $exe = Get-ChildItem "$extract/shob.exe" -Recurse | Select-Object -First 1
-          if (-not $exe) { Write-Error "shob.exe not found in zip"; exit 1 }
+          $exe = Get-Item -LiteralPath "$extract/shob-x86_64-pc-windows-msvc/shob.exe"
+          ./scripts/verify-windows-signature.ps1 $exe.FullName
           $wixDir = "${{ steps.wix.outputs.wixDir }}"
           $candle = Join-Path $wixDir "candle.exe"
           $light = Join-Path $wixDir "light.exe"
           if (-not (Test-Path $candle)) { Write-Error "candle.exe not found at $candle"; exit 1 }
           if (-not (Test-Path $light)) { Write-Error "light.exe not found at $light"; exit 1 }
 
-          $ver = "${{ github.ref_name }}".TrimStart("v")
+          $ver = ($env:TAG.Substring(1) -split '[-+]', 2)[0]
 
           # Generate the WiX source file for the installer
           $wxs = @"
@@ -152,10 +159,39 @@ jobs:
 
           # Build the MSI the WiX v3 way: candle (compile) then light (link).
           & $candle "$extract\shob.wxs" -out "$extract\shob.wixobj"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $light "$extract\shob.wixobj" -out "shob-x86_64-pc-windows-msvc.msi"
-          $msiHash = (Get-FileHash "shob-x86_64-pc-windows-msvc.msi" -Algorithm SHA256).Hash.ToLower()
-          "$msiHash  shob-x86_64-pc-windows-msvc.msi`n" | Out-File -FilePath "shob-x86_64-pc-windows-msvc.msi.sha256" -NoNewline -Encoding ascii
-          Get-ChildItem "shob-x86_64-pc-windows-msvc.msi*"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload unsigned MSI
+        id: unsigned-msi
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-msi-${{ github.run_attempt }}
+          path: shob-x86_64-pc-windows-msvc.msi
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Sign Windows MSI
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 61cfd03f-8ef9-4901-b822-eeb51545687f
+          project-slug: shob
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows-msi
+          github-artifact-id: ${{ steps.unsigned-msi.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-msi
+
+      - name: Verify signed MSI and write checksum
+        shell: pwsh
+        run: |
+          $msi = 'shob-x86_64-pc-windows-msvc.msi'
+          ./scripts/verify-windows-signature.ps1 "signed-msi/$msi"
+          Copy-Item -LiteralPath "signed-msi/$msi" -Destination $msi -Force
+          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          "$hash  $msi`n" | Out-File -FilePath "$msi.sha256" -NoNewline -Encoding ascii
 
       - name: Upload MSI to the release
         if: startsWith(github.ref, 'refs/tags/v')

@@ -9,15 +9,19 @@ on:
       target:
         required: true
         type: string
+    secrets:
+      SIGNPATH_API_TOKEN:
+        required: false
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
   build:
     name: ${{ inputs.target }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ endsWith(inputs.target, '-windows-msvc') && 150 || 90 }}
     env:
       CARGO_BUILD_TARGET: ${{ inputs.target }}
     steps:
@@ -41,10 +45,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Check tag matches Cargo version
+        id: version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
-          test "${GITHUB_REF_NAME#v}" = "$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)"
+          version=$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)
+          test "${GITHUB_REF_NAME#v}" = "$version"
+          echo "number=$version" >> "$GITHUB_OUTPUT"
 
       - name: Build
         env:
@@ -71,6 +78,37 @@ jobs:
           else
             sha256sum "shob-$target.tar.gz" > "shob-$target.tar.gz.sha256"
           fi
+
+      - name: Upload unsigned Windows executable
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        id: unsigned-exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe-${{ inputs.target }}-${{ github.run_attempt }}
+          path: target/${{ inputs.target }}/release/shob.exe
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Sign Windows executable
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 61cfd03f-8ef9-4901-b822-eeb51545687f
+          project-slug: shob
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows-exe
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          parameters: 'version: ${{ toJSON(steps.version.outputs.number) }}'
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-exe
+
+      - name: Verify and apply signed Windows executable
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          ./scripts/verify-windows-signature.ps1 signed-exe/shob.exe
+          Copy-Item -LiteralPath signed-exe/shob.exe -Destination "target/$env:CARGO_BUILD_TARGET/release/shob.exe" -Force
 
       - name: Package Windows build
         if: runner.os == 'Windows'
