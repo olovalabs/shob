@@ -72,7 +72,8 @@ gpui-component-macros = { path = "components/macros" }
 opt-level = 1
 debug = 1
 split-debuginfo = "unpacked"
-incremental = false
+# Reuse compiler work across local edits and test runs.
+incremental = true
 
 [profile.dev.package."*"]
 opt-level = 3
