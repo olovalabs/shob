@@ -270,14 +270,11 @@ impl AppState {
                         cx.stop_propagation();
                         this.open_sidebar_thread_menu(row, event.position, window, cx);
                     }))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "f2" {
-                            this.start_sidebar_thread_rename(session_id, window, cx);
-                            cx.stop_propagation();
-                        } else if sidebar_context_key(&event.keystroke) {
+                    .on_key_down(|event: &KeyDownEvent, _, cx| {
+                        if sidebar_context_key(&event.keystroke) {
                             cx.stop_propagation();
                         }
-                    }))
+                    })
                     .on_key_up(cx.listener(move |this, event: &gpui::KeyUpEvent, window, cx| {
                         if sidebar_context_key(&event.keystroke) {
                             let position = this.sidebar_row_bounds(key).map(|bounds| bounds.center())

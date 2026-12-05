@@ -6,7 +6,7 @@ use gpui::{
     KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
     ParentElement, Pixels, Point, Rems, Render, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, StyledImage as _, StyledText, Window, WindowDecorations,
-    WindowOptions, actions, canvas, deferred, div, img, list, px, relative, rems, rgba, size, svg,
+    WindowOptions, canvas, deferred, div, img, list, px, relative, rems, rgba, size, svg,
 };
 #[cfg(target_os = "linux")]
 use gpui_component::TitleBar;
@@ -94,6 +94,7 @@ mod settings;
 mod shell_history;
 #[path = "blocks/shell_integration.rs"]
 mod shell_integration;
+mod shortcuts;
 mod skills;
 mod sound;
 mod status;

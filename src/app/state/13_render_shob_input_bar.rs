@@ -80,7 +80,6 @@ impl AppState {
                     MONO_FONT.into()
                 })
                 .text_size(px(14.0))
-                .key_context(SHOB_INPUT_CONTEXT)
                 .capture_action(cx.listener(
                     move |this, _: &gpui_component::input::Paste, _, cx| {
                         if this.paste_composer_image(pane_id, cx) {
@@ -88,12 +87,6 @@ impl AppState {
                         }
                     },
                 ))
-                .on_action(cx.listener(move |this, _: &CompleteCommand, window, cx| {
-                    cx.stop_propagation();
-                    if !this.pane_ref(pane_id).is_some_and(|pane| pane.chat.active) {
-                        this.start_completion(pane_id, window, cx);
-                    }
-                }))
                 .on_action(cx.listener(
                     move |this, _: &gpui_component::input::Escape, window, cx| {
                         if this
@@ -119,8 +112,14 @@ impl AppState {
                         }
                     },
                 ))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    this.handle_pane_input_key(pane_id, event, window, cx);
+                .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, _| {
+                    let key = &event.keystroke;
+                    if !key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform
+                        && (key.key_char.is_some() || matches!(key.key.as_str(), "backspace" | "delete"))
+                        && let Some(pane) = this.pane_mut(pane_id)
+                    {
+                        pane.history_index = None;
+                    }
                 }))
                 .child(
                     div().flex_1().flex().items_center().child(
@@ -556,7 +555,7 @@ impl AppState {
                         .text_size(px(10.0))
                         .text_color(tokens.text_muted)
                         .child(
-                            "Tab complete · ↑↓ history · Ctrl+R search · Shift+Enter newline · Drop or paste images",
+                            "Drop or paste images · Customize prompt keys in Settings → Shortcuts",
                         ),
                 )
             }))

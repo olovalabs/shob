@@ -1,3 +1,5 @@
+const DEFAULT_TERMINAL_FONT_SIZE: Pixels = px(13.5);
+
 impl AppState {
     fn spawn_terminal_view(
         dir: Option<&PathBuf>,
@@ -95,7 +97,7 @@ impl AppState {
 
         let config = TerminalConfig {
             font_family: MONO_FONT.into(),
-            font_size: px(13.5),
+            font_size: DEFAULT_TERMINAL_FONT_SIZE,
             cols: 80,
             rows: 24,
             scrollback: scrollback_lines.max(1),
@@ -128,6 +130,7 @@ impl AppState {
         let terminal = cx.new(|cx| {
             let mut view =
                 TerminalView::new_with_scrollback(writer, reader, config, scrollback, cx)
+                    .with_host_shortcuts()
                     .with_resize_callback(resize_callback)
                     .with_start_callback(move || start_control.start())
                     .with_link_callback(move |window, cx, link| {

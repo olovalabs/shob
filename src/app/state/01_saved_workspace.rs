@@ -311,6 +311,7 @@ impl AppState {
     /// quits. Writes settings, workspace, scrollback and conversation logs so a
     /// normal close never loses the last few seconds of work.
     fn save_all_sync(&mut self, window: Option<&Window>, cx: &mut App) {
+        self.flush_shortcut_edits();
         if !self.startup_loaded {
             return;
         }
@@ -917,7 +918,7 @@ impl AppState {
             .change_scheme(self.palette_scheme, scheme);
         self.palette_scheme = scheme;
         if self.persistence_path.is_some()
-            && let Err(error) = settings::save_atomic(&self.saved_settings())
+            && let Err(error) = settings::save_with_theme(&self.saved_settings())
         {
             eprintln!("failed to save theme: {error}");
         }
@@ -936,7 +937,7 @@ impl AppState {
         }
         self.theme_preference = preference;
         if self.persistence_path.is_some()
-            && let Err(error) = settings::save_atomic(&self.saved_settings())
+            && let Err(error) = settings::save_with_theme(&self.saved_settings())
         {
             eprintln!("failed to save theme preference: {error}");
         }

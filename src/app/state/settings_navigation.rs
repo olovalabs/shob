@@ -7,7 +7,7 @@ struct SettingsPage {
 
 impl SettingsSection {
     const GROUPS: [(&str, &[Self]); 3] = [
-        ("Personal", &[Self::Appearance, Self::Themes, Self::Skills]),
+        ("Personal", &[Self::Appearance, Self::Themes, Self::Skills, Self::Shortcuts]),
         ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
         ("Application", &[Self::Browser, Self::Acp, Self::Updates]),
     ];
@@ -25,6 +25,12 @@ impl SettingsSection {
                 "Themes",
                 "Choose a palette for Shob and the terminal.",
                 "icons/palette.svg",
+            ),
+            Self::Shortcuts => (
+                "settings-nav-shortcuts",
+                "Shortcuts",
+                "Customize keyboard shortcuts for Shob, the agent, and the terminal.",
+                "icons/command.svg",
             ),
             Self::Restore => (
                 "settings-nav-restore",
@@ -103,7 +109,10 @@ impl AppState {
     }
 
     fn enter_settings_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_shortcut_recording();
+        self.shortcut_map.cancel();
         match self.settings_section {
+            SettingsSection::Shortcuts => self.enter_shortcut_settings(window, cx),
             SettingsSection::Skills => self.enter_skills_settings(window, cx),
             SettingsSection::Acp => self.refresh_acp_agents(false, cx),
             _ => {}
@@ -280,6 +289,8 @@ impl AppState {
     }
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_shortcut_recording();
+        self.shortcut_map.cancel();
         self.clear_data_confirm = false;
         self.active_view = ActiveView::Workspace;
         if let Some(pane_id) = self.focused_pane_id {
@@ -300,6 +311,7 @@ impl AppState {
         let page = section.page();
         let content = match section {
             SettingsSection::Appearance => self.render_appearance_section(narrow_content, cx),
+            SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
             SettingsSection::Themes => self.render_themes_section(narrow_content, cx),
             SettingsSection::Restore => self.render_restore_section(cx),
             SettingsSection::Archive => self.render_archive_section(cx),
@@ -373,19 +385,6 @@ impl AppState {
             .flex_col()
             .bg(tokens.window_bg)
             .text_color(tokens.text_primary)
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let key = &event.keystroke;
-                let shortcut =
-                    key.modifiers.control || cfg!(target_os = "macos") && key.modifiers.platform;
-                if key.key == "escape" && this.clear_data_confirm {
-                    this.clear_data_confirm = false;
-                    cx.stop_propagation();
-                    cx.notify();
-                } else if key.key == "escape" || shortcut && !key.modifiers.alt && key.key == "," {
-                    cx.stop_propagation();
-                    this.close_settings(window, cx);
-                }
-            }))
             .child(titlebar)
             .child(
                 div()

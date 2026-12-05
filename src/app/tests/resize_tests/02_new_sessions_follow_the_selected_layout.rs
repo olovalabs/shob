@@ -234,16 +234,21 @@ fn agent_composer_queues_follow_up_without_touching_transcript() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, window, cx| {
+        s.edit_shortcut(Shortcut::Submit, Some("ctrl+enter".into()), cx);
         let pane = &mut s.projects[0].sessions[0].panes[0];
         let id = pane.id;
         pane.chat.active = true;
         pane.chat.running = true;
         let input = pane.input_state.clone().unwrap();
         input.update(cx, |input, cx| {
-            input.set_value("Check the tests next", window, cx)
+            input.set_value("Check the tests next", window, cx);
         });
-        s.submit_agent_prompt(id, window, cx);
-        let pane = s.pane_ref(id).unwrap();
+        s.focus_pane_input(id, window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    state.read_with(&cx, |s, cx| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        let input = pane.input_state.as_ref().unwrap();
         assert_eq!(
             pane.chat.follow_ups.front().map(String::as_str),
             Some("Check the tests next")

@@ -493,7 +493,7 @@ impl Render for FilesSurface {
                     div()
                         .id("save-file")
                         .cursor_pointer()
-                        .child("Save  Ctrl/Cmd+S")
+                        .child("Save")
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| this.save_selected(cx)),
@@ -507,14 +507,7 @@ impl Render for FilesSurface {
             .flex_col()
             .bg(cx.theme().editor_background())
             .text_color(tokens.text_primary)
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
-                    && event.keystroke.key == "s"
-                {
-                    cx.stop_propagation();
-                    this.save_selected(cx);
-                }
-            }))
+            .key_context("ShobFiles")
             .child(
                 div().flex_1().min_h_0().flex().child(sidebar).child(
                     div()

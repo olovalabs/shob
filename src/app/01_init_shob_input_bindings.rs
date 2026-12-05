@@ -1,23 +1,5 @@
 use theme::{PaletteScheme, ThemePreference, ThemeTokens};
 
-/// Key context of the Shob input bar.
-///
-/// Tab has to be bound here rather than handled from `on_key_down`: the input
-/// component binds `tab` to `IndentInline` and `gpui-component` binds it at the
-/// `Root` context for focus traversal, which would otherwise consume the key
-/// before the completion handler runs.
-const SHOB_INPUT_CONTEXT: &str = "ShobInput";
-
-actions!(shob_input, [CompleteCommand, IgnoreKey]);
-
-fn init_shob_input_bindings(cx: &mut App) {
-    cx.bind_keys([
-        gpui::KeyBinding::new("tab", CompleteCommand, Some(SHOB_INPUT_CONTEXT)),
-        // Keep Shift+Tab from running the Root context's focus traversal.
-        gpui::KeyBinding::new("shift-tab", IgnoreKey, Some(SHOB_INPUT_CONTEXT)),
-    ]);
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ActiveView {
     #[default]
@@ -37,6 +19,7 @@ enum SettingsSection {
     Skills,
     Acp,
     Updates,
+    Shortcuts,
 }
 
 use assets::{CombinedAssets, MONO_FONT, load_embedded_fonts, sync_component_fonts};

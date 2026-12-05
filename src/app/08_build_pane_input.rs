@@ -325,7 +325,6 @@ fn run_gui() -> Result<()> {
             // defaults) and leave its action-registering inits alone.
             gpui_kit::component::theme::init(cx);
             gpui_kit::component::GlobalState::init(cx);
-            init_shob_input_bindings(cx);
             load_embedded_fonts(cx);
 
             std::thread::spawn(|| {
@@ -443,6 +442,8 @@ fn run_gui() -> Result<()> {
                         last_window_bounds: app_settings.window,
                         persistence_enabled: std::env::var_os("SHOB_DISABLE_RESTORE").is_none(),
                         settings_section: SettingsSection::default(),
+                        shortcut_map: shortcuts::Keymap::new(&app_settings.keybinds),
+                        shortcuts_ui: ShortcutsUi::default(),
                         acp_agents: crate::acp_agents::Discovery::default(),
                         skills: SkillsUi::default(),
                         settings_focus: cx.focus_handle(),
@@ -451,6 +452,7 @@ fn run_gui() -> Result<()> {
                         clear_data_confirm: false,
                     });
                     app_state.update(cx, |state, cx| {
+                        state.install_shortcuts(window, cx);
                         state.ensure_sidebar_search(window, cx);
                         state.observe_appearance(window, cx);
                         state.refresh_project_editors(cx);

@@ -649,12 +649,13 @@ fn history_and_readline_keys_flow_through_the_action_pipeline() {
 }
 
 #[test]
-fn enter_key_executes_once_through_the_action_pipeline() {
+fn rebound_submit_shortcut_executes_once_through_the_action_pipeline() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("draw initial frame");
 
     cx.update_window_entity(&app_state, |state, window, cx| {
+        state.edit_shortcut(Shortcut::Submit, Some("ctrl+enter".into()), cx);
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
         input.update(cx, |inp, cx| {
@@ -665,6 +666,13 @@ fn enter_key_executes_once_through_the_action_pipeline() {
     cx.draw_frame().expect("draw frame with command");
 
     cx.simulate_keystrokes("enter");
+    cx.update_window_entity(&app_state, |state, window, cx| {
+        let pane = &state.projects[0].sessions[0].panes[0];
+        assert!(!pane.command_history.iter().any(|entry| entry == "echo dispatched"));
+        let input = pane.input_state.as_ref().unwrap();
+        input.update(cx, |input, cx| input.set_value("echo dispatched", window, cx));
+    });
+    cx.simulate_keystrokes("ctrl-enter");
     cx.run_until_parked();
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
     wait_for_terminal_submission(&mut cx, &app_state, pane_id);
@@ -674,8 +682,8 @@ fn enter_key_executes_once_through_the_action_pipeline() {
         let input = pane.input_state.as_ref().unwrap();
         assert_eq!(input.read(cx).value().as_str(), "");
         assert_eq!(
-            pane.command_history.last().map(String::as_str),
-            Some("echo dispatched")
+            pane.command_history.iter().filter(|entry| *entry == "echo dispatched").count(),
+            1
         );
     });
 }
@@ -688,31 +696,21 @@ fn tab_key_dispatches_completion_not_indentation() {
 
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
-        let input = pane.input_state.as_ref().unwrap();
-        input.update(cx, |inp, cx| {
-            inp.set_value("cat Cargo", window, cx);
-            inp.focus(window, cx);
+        pane.command_history.push("echo history entry".into());
+        let id = pane.id;
+        pane.input_state.as_ref().unwrap().update(cx, |input, cx| {
+            input.set_value("echo history e", window, cx);
         });
+        state.focus_pane_input(id, window, cx);
     });
     cx.draw_frame().expect("draw frame with input focused");
 
-    // Goes through the real keybinding (`IndentInline` in the Input
-    // context) and then bubbles to the wrapper's completion handler.
+    // Completion must win before Input's own indentation action.
     cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
-
     app_state.read_with(&cx, |state, cx| {
         let pane = &state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
-        assert_eq!(
-            input.read(cx).value().as_str(),
-            "cat Cargo",
-            "Tab must not insert indentation into the prompt"
-        );
-        assert!(
-            pane.completion_menu.is_some(),
-            "Tab must open the completion menu through the action pipeline"
-        );
+        assert_eq!(input.read(cx).value().as_str(), "echo history entry");
     });
 }
 

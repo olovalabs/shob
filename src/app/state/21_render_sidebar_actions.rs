@@ -15,11 +15,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = if open { "sidebar-toggle-btn" } else { "terminal-sidebar-toggle-btn" };
-        let label = if cfg!(target_os = "macos") {
-            "Toggle main sidebar (⌘B)"
-        } else {
-            "Toggle main sidebar (Ctrl+B)"
-        };
+        let label = "Toggle main sidebar";
         let button = sidebar_icon_action(id, "icons/panel-left.svg", "Toggle main sidebar", false, tokens)
             .aria_expanded(open)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)));
@@ -92,11 +88,7 @@ impl AppState {
         if !search_query.is_empty() {
             self.reset_sidebar_motion();
         }
-        let new_thread_tooltip = if cfg!(target_os = "macos") {
-            "New thread (⌘N)"
-        } else {
-            "New thread (Ctrl+N)"
-        };
+        let new_thread_tooltip = "New thread";
         let mut sidebar = div()
             .id("sidebar-actions")
             .debug_selector(|| "sidebar-actions".into())

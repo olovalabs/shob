@@ -535,13 +535,15 @@ impl AppState {
             .size_full()
             .bg(tokens.window_bg)
             .text_color(tokens.text_primary)
-            .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_move(cx.listener(Self::on_sidebar_resize_move))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.finish_sidebar_resize(cx)),
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.shortcuts_ui.consumed {
+                    return;
+                }
                 let keystroke = &event.keystroke;
                 if this.bot_form.is_some() {
                     if keystroke.key == "escape" {
@@ -594,23 +596,6 @@ impl AppState {
                     this.sidebar_selection = SidebarSelection::default();
                     cx.stop_propagation();
                     cx.notify();
-                    return;
-                }
-                let shortcut = if cfg!(target_os = "macos") {
-                    keystroke.modifiers.platform
-                } else {
-                    keystroke.modifiers.control
-                };
-                if shortcut
-                    && keystroke.modifiers.alt
-                    && !keystroke.modifiers.shift
-                    && keystroke.key == "n"
-                    && this.open_agent_auth_pane().is_none()
-                {
-                    if !event.is_held {
-                        this.choose_new_session_target(NewSessionTarget::NoProject, window, cx);
-                    }
-                    cx.stop_propagation();
                     return;
                 }
                 if let Some(mode) = this.sidebar_project_picker.as_ref().map(|picker| picker.mode) {
@@ -670,61 +655,6 @@ impl AppState {
                         _ => return,
                     }
                 }
-                if this.open_agent_auth_pane().is_none()
-                    && this.sidebar_keyboard_command(event, window, cx)
-                {
-                    cx.stop_propagation();
-                    return;
-                }
-                if (shortcut || keystroke.modifiers.control)
-                    && !keystroke.modifiers.alt
-                    && keystroke.key == ","
-                    && this.open_agent_auth_pane().is_none()
-                {
-                    this.open_settings(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                if shortcut && !keystroke.modifiers.alt {
-                    match keystroke.key.as_str() {
-                        "n" | "o" if keystroke.key == "n" || keystroke.modifiers.shift => {
-                            let local = keystroke.key == "n" && keystroke.modifiers.shift;
-                            this.handle_sidebar_new_session(local, window, cx);
-                            cx.stop_propagation();
-                            return;
-                        }
-                        "k" if !keystroke.modifiers.shift => {
-                            this.open_sidebar_search(window, cx);
-                            cx.stop_propagation();
-                            return;
-                        }
-                        "b" if !keystroke.modifiers.shift => {
-                            if keystroke.modifiers.control
-                                && this
-                                    .focused_pane_id
-                                    .and_then(|pane_id| this.pane_ref(pane_id))
-                                    .is_some_and(|pane| {
-                                        pane.terminal.read(cx).focus_handle().is_focused(window)
-                                    })
-                            {
-                                return;
-                            }
-                            this.toggle_sidebar(window, cx);
-                            cx.stop_propagation();
-                            return;
-                        }
-                        "b" if keystroke.modifiers.shift => {
-                            this.open_sidebar_project_picker(
-                                SidebarProjectPickerMode::Scope,
-                                window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                            return;
-                        }
-                        _ => {}
-                    }
-                }
                 if this.sidebar_search_handles_key(&keystroke.key, window, cx) {
                     return;
                 }
@@ -781,7 +711,8 @@ impl AppState {
                 // don't turn their Ctrl+V into an attachment.
                 if this
                     .pane_ref(pane_id)
-                    .is_some_and(|pane| pane.terminal.read(cx).is_alt_screen())
+                    .is_some_and(|pane| pane.terminal.read(cx).is_alt_screen()
+                        || pane.terminal.read(cx).focus_handle().is_focused(window))
                 {
                     return;
                 }

@@ -596,6 +596,8 @@ struct AppState {
     /// writes to the saved state (read-only troubleshooting mode).
     persistence_enabled: bool,
     settings_section: SettingsSection,
+    shortcut_map: shortcuts::Keymap,
+    shortcuts_ui: ShortcutsUi,
     acp_agents: crate::acp_agents::Discovery,
     skills: SkillsUi,
     settings_focus: gpui::FocusHandle,
@@ -731,6 +733,9 @@ include!("state/sidebar_folders.rs");
 include!("state/sidebar_message_search.rs");
 include!("state/sidebar_presentation.rs");
 include!("state/settings_navigation.rs");
+include!("state/shortcuts.rs");
+include!("state/shortcut_settings.rs");
+include!("state/command_palette.rs");
 include!("state/skills.rs");
 include!("state/23_render_settings_page.rs");
 include!("state/24_toggle_restore_option.rs");

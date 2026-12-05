@@ -120,6 +120,22 @@ Customize Shob to match your workflow.
 - Custom light and dark colors in `settings.json`; use **Reload theme** in Settings → Themes to apply edits
 - Flexible terminal layouts
 
+### Keyboard shortcuts
+
+Open **Settings → Shortcuts** to search and rebind desktop commands for threads, panes, agent chat, the prompt, files, and the terminal. Click a binding and press a key to record it. Use **+** to add another stroke (up to four), **Unbind** to disable a command, or **Reset** to restore its default. The command palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on macOS) runs available commands even when they have no shortcut.
+
+You can also set `keybinds` in Shob’s `settings.json` and choose **Reload from file** in Shortcuts:
+
+```jsonc
+"keybinds": {
+  "prompt.submit": "mod+enter",
+  "pane.splitRight": "mod+; right, f8",
+  "terminal.copy": "none"
+}
+```
+
+`mod` is Command on macOS and Control elsewhere. `+` combines modifiers with a key, spaces separate consecutive strokes, commas separate alternatives, and `none` unbinds an action. Use `comma` or `plus` to bind those literal keys. Shortcuts apply only in their relevant views; ordinary editor input, shell commands, and the standalone `shob tui` keep their own key handling.
+
 ## Getting Started
 
 Download Shob from [GitHub Releases](https://github.com/olovalabs/shob/releases) or build it from source.

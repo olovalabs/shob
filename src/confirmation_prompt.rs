@@ -136,6 +136,7 @@ impl Render for ConfirmationPrompt {
             .child(
                 div()
                     .id("confirmation-prompt")
+                    .key_context("ShobConfirmation")
                     .role(Role::Dialog)
                     .aria_label(self.title.clone())
                     .track_focus(&self.focus)

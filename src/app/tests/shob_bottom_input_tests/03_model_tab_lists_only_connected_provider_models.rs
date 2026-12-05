@@ -609,56 +609,29 @@ fn plus_menu_and_message_placeholder() {
 }
 
 #[test]
-fn terminal_shortcuts_work_in_read_only() {
+fn terminal_shortcuts_replace_native_bindings() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("draw initial frame");
-
-    let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
-
-    // Ctrl+A selects all
-    cx.update_window_entity(&app_state, |state, window, cx| {
+    let terminal = cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
-        pane.terminal.update(cx, |term, cx| {
-            let ev = gpui::KeyDownEvent {
-                keystroke: gpui::Keystroke::parse("ctrl-a").unwrap(),
-                is_held: false,
-                prefer_character_input: false,
-            };
-            term.dispatch_key(&ev, window, cx);
-        });
+        pane.bottom_input_visible = false;
+        let id = pane.id;
+        let terminal = pane.terminal.clone();
+        state.focus_pane(id, window, cx);
+        terminal
     });
 
-    // Ctrl+C with no selection sends SIGINT (\x03)
-    cx.update_window_entity(&app_state, |state, window, cx| {
-        let pane = &mut state.projects[0].sessions[0].panes[0];
-        pane.terminal.update(cx, |term, cx| {
-            term.clear_selection(cx);
-            let ev = gpui::KeyDownEvent {
-                keystroke: gpui::Keystroke::parse("ctrl-c").unwrap(),
-                is_held: false,
-                prefer_character_input: false,
-            };
-            term.dispatch_key(&ev, window, cx);
-        });
+    cx.simulate_keystrokes("ctrl-shift-a");
+    assert!(terminal.read_with(&cx, |term, _| term.has_selection()));
+    cx.update_window_entity(&app_state, |state, _, cx| {
+        state.edit_shortcut(Shortcut::SelectAll, Some("f8".into()), cx);
+        terminal.update(cx, |term, cx| term.clear_selection(cx));
     });
-
-    // In bottom input: Ctrl+Z, Ctrl+D, Ctrl+L work
-    cx.update_window_entity(&app_state, |state, window, cx| {
-        let ev_z = gpui::KeyDownEvent {
-            keystroke: gpui::Keystroke::parse("ctrl-z").unwrap(),
-            is_held: false,
-            prefer_character_input: false,
-        };
-        state.handle_pane_input_key(pane_id, &ev_z, window, cx);
-
-        let ev_l = gpui::KeyDownEvent {
-            keystroke: gpui::Keystroke::parse("ctrl-l").unwrap(),
-            is_held: false,
-            prefer_character_input: false,
-        };
-        state.handle_pane_input_key(pane_id, &ev_l, window, cx);
-    });
+    cx.simulate_keystrokes("ctrl-shift-a");
+    assert!(!terminal.read_with(&cx, |term, _| term.has_selection()));
+    cx.simulate_keystrokes("f8");
+    assert!(terminal.read_with(&cx, |term, _| term.has_selection()));
 }
 
 #[test]

@@ -238,59 +238,30 @@ impl AppState {
         }
     }
 
-    fn sidebar_keyboard_command(
+    fn navigate_thread_shortcut(
         &mut self,
-        event: &KeyDownEvent,
+        command: Shortcut,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let stroke = &event.keystroke;
-        if stroke.key == "f6" && !stroke.modifiers.alt {
-            if self.sidebar_focus.contains_focused(window, cx) {
-                if let Some(pane) = self.focused_pane_id {
-                    self.focus_workspace_pane(pane, window, cx);
-                }
-            } else {
-                self.open_sidebar_search(window, cx);
-            }
-            return true;
-        }
-        let modified = if cfg!(target_os = "macos") {
-            stroke.modifiers.platform
-        } else {
-            stroke.modifiers.control
-        };
-        if !modified || stroke.modifiers.alt {
-            return false;
-        }
-        let key = stroke.key.as_str();
-        if !matches!(key, "[" | "]") && !(key == "s" && stroke.modifiers.shift) {
-            return false;
-        }
-        if self.focused_pane_id.and_then(|id| self.pane_ref(id))
-            .is_some_and(|pane| pane.terminal.read(cx).focus_handle().is_focused(window))
-        {
-            return false;
-        }
-        if key == "s" {
+    ) {
+        if command == Shortcut::Settle {
             if let Some((project, session)) = self.sidebar_active_thread_key() {
                 self.settle_sidebar_thread(project, session, cx);
             }
-        } else if stroke.modifiers.shift {
+        } else if matches!(command, Shortcut::PreviousThread | Shortcut::NextThread) {
             let mut ids: Vec<_> = self.sidebar_navigation.borrow().order.iter().filter_map(|key| match key {
                 SidebarNavKey::Thread(id) => Some(*id),
                 _ => None,
             }).collect();
-            if key == "[" { ids.reverse(); }
+            if command == Shortcut::PreviousThread { ids.reverse(); }
             let id = self.active_session().and_then(|current| ids.iter().position(|id| *id == current.id))
                 .and_then(|index| ids.get(index + 1)).or_else(|| ids.first());
             if let Some(&(project, session)) = id.and_then(|id| self.session_index.get(id)) {
                 self.select_session(project, session, window, cx);
             }
-        } else if let Some((position, project, session)) = self.navigation_target(key == "[") {
+        } else if let Some((position, project, session)) = self.navigation_target(command == Shortcut::Back) {
             self.navigation_position = position;
             self.select_session(project, session, window, cx);
         }
-        true
     }
 }

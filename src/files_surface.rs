@@ -1,6 +1,6 @@
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, IntoElement, KeyDownEvent, MouseButton, Render,
-    Subscription, Task, WeakEntity, Window, div, prelude::*, px, relative, svg, uniform_list,
+    App, AppContext, Context, Entity, EventEmitter, IntoElement, MouseButton, Render, Subscription,
+    Task, WeakEntity, Window, div, prelude::*, px, relative, svg, uniform_list,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -717,7 +717,7 @@ impl FilesSurface {
             editor.input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
-    fn save_selected(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_selected(&mut self, cx: &mut Context<Self>) {
         if self.operation.is_some() || self.diff.is_some() {
             return;
         }

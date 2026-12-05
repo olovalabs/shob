@@ -294,6 +294,7 @@ pub struct TerminalView {
     hovered_link: Option<HoveredLink>,
 
     cursor_visible: bool,
+    host_shortcuts: bool,
     was_focused: bool,
     title: Option<String>,
     exit_status: Option<i32>,
@@ -717,6 +718,7 @@ impl TerminalView {
             regex_searches: None,
             hovered_link: None,
             cursor_visible: true,
+            host_shortcuts: false,
             was_focused: false,
             title: None,
             exit_status: None,
@@ -930,6 +932,12 @@ impl TerminalView {
         callback: impl Fn(&mut Window, &mut Context<TerminalView>, &HyperlinkMatch) -> bool + 'static,
     ) -> Self {
         self.link_callback = Some(Box::new(callback));
+        self
+    }
+
+    /// Let the host handle shortcuts before terminal input dispatch.
+    pub fn with_host_shortcuts(mut self) -> Self {
+        self.host_shortcuts = true;
         self
     }
 
@@ -1624,96 +1632,98 @@ impl TerminalView {
         // The cursor should be solid while the user is actively typing.
         self.cursor_visible = true;
 
-        // --- clipboard shortcuts -------------------------------------------
-        if modifiers.control && modifiers.shift && !modifiers.alt {
-            match key.as_str() {
-                "c" => {
-                    self.copy_selection(cx);
-                    return;
-                }
-                "v" => {
-                    self.paste_from_clipboard(cx);
-                    return;
-                }
-                "a" => {
-                    self.select_all(cx);
-                    return;
-                }
-                "f" => {
-                    // Leave search UI to the embedder but make the intent
-                    // observable by clearing stale highlights.
-                    self.clear_search(cx);
-                    return;
-                }
-                "space" => {
-                    self.toggle_vi_mode(cx);
-                    return;
-                }
-                _ => {}
-            }
-        }
-
-        if modifiers.control && !modifiers.shift && !modifiers.alt {
-            match key.as_str() {
-                "c" => {
-                    // Ctrl-C copies when there is a selection, otherwise it sends SIGINT.
-                    if self.state.has_selection() {
+        if !self.host_shortcuts {
+            // --- clipboard shortcuts -------------------------------------------
+            if modifiers.control && modifiers.shift && !modifiers.alt {
+                match key.as_str() {
+                    "c" => {
                         self.copy_selection(cx);
-                        self.state.clear_selection();
-                        return;
-                    } else {
-                        self.write_to_pty(b"\x03");
                         return;
                     }
+                    "v" => {
+                        self.paste_from_clipboard(cx);
+                        return;
+                    }
+                    "a" => {
+                        self.select_all(cx);
+                        return;
+                    }
+                    "f" => {
+                        // Leave search UI to the embedder but make the intent
+                        // observable by clearing stale highlights.
+                        self.clear_search(cx);
+                        return;
+                    }
+                    "space" => {
+                        self.toggle_vi_mode(cx);
+                        return;
+                    }
+                    _ => {}
                 }
-                "z" => {
-                    self.write_to_pty(b"\x1a");
-                    return;
-                }
-                "\\" => {
-                    self.write_to_pty(b"\x1c");
-                    return;
-                }
-                "d" => {
-                    self.write_to_pty(b"\x04");
-                    return;
-                }
-                "l" => {
-                    self.write_to_pty(b"\x0c");
-                    return;
-                }
-                "a" => {
-                    self.select_all(cx);
-                    return;
-                }
-                _ => {}
             }
-        }
 
-        if modifiers.shift && !modifiers.control && !modifiers.alt && key == "insert" {
-            self.paste_from_clipboard(cx);
-            return;
-        }
-        if modifiers.control && !modifiers.shift && !modifiers.alt && key == "insert" {
-            self.copy_selection(cx);
-            return;
-        }
+            if modifiers.control && !modifiers.shift && !modifiers.alt {
+                match key.as_str() {
+                    "c" => {
+                        // Ctrl-C copies when there is a selection, otherwise it sends SIGINT.
+                        if self.state.has_selection() {
+                            self.copy_selection(cx);
+                            self.state.clear_selection();
+                            return;
+                        } else {
+                            self.write_to_pty(b"\x03");
+                            return;
+                        }
+                    }
+                    "z" => {
+                        self.write_to_pty(b"\x1a");
+                        return;
+                    }
+                    "\\" => {
+                        self.write_to_pty(b"\x1c");
+                        return;
+                    }
+                    "d" => {
+                        self.write_to_pty(b"\x04");
+                        return;
+                    }
+                    "l" => {
+                        self.write_to_pty(b"\x0c");
+                        return;
+                    }
+                    "a" => {
+                        self.select_all(cx);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
 
-        // --- scrollback navigation -----------------------------------------
-        if !modifiers.control && !modifiers.alt {
-            let scroll = match key.as_str() {
-                "pageup" => Some(GridScroll::PageUp),
-                "pagedown" => Some(GridScroll::PageDown),
-                "home" if modifiers.shift || self.read_only => Some(GridScroll::Top),
-                "end" if modifiers.shift || self.read_only => Some(GridScroll::Bottom),
-                _ => None,
-            };
+            if modifiers.shift && !modifiers.control && !modifiers.alt && key == "insert" {
+                self.paste_from_clipboard(cx);
+                return;
+            }
+            if modifiers.control && !modifiers.shift && !modifiers.alt && key == "insert" {
+                self.copy_selection(cx);
+                return;
+            }
 
-            if let Some(scroll) = scroll {
-                if modifiers.shift || self.read_only {
-                    self.state.scroll(scroll);
-                    cx.notify();
-                    return;
+            // --- scrollback navigation -----------------------------------------
+            if !modifiers.control && !modifiers.alt {
+                let scroll = match key.as_str() {
+                    "pageup" => Some(GridScroll::PageUp),
+                    "pagedown" => Some(GridScroll::PageDown),
+                    "home" if modifiers.shift || self.read_only => Some(GridScroll::Top),
+                    "end" if modifiers.shift || self.read_only => Some(GridScroll::Bottom),
+                    _ => None,
+                };
+
+                if let Some(scroll) = scroll {
+                    if modifiers.shift || self.read_only {
+                        self.state.scroll(scroll);
+                        cx.notify();
+                        return;
+                    }
                 }
             }
         }

@@ -534,6 +534,45 @@ mod settings_and_theme_tests {
             cx.draw_frame().unwrap();
             assert_eq!(app_state.read_with(&cx, |s, _| s.active_view), ActiveView::Workspace);
         }
+
+        cx.update_window_entity(&app_state, |state, window, cx| {
+            state.run_shortcut(Shortcut::Shortcuts, window, cx);
+            state.shortcuts_ui.recording = Some((Shortcut::Settings, String::new()));
+            cx.notify();
+        });
+        cx.simulate_keystrokes("escape");
+        app_state.read_with(&cx, |state, _| {
+            assert_eq!(state.active_view, ActiveView::Settings);
+            assert!(state.shortcuts_ui.recording.is_none());
+        });
+        cx.update_window_entity(&app_state, |state, _, cx| {
+            state.shortcuts_ui.recording = Some((Shortcut::Settings, String::new()));
+            cx.notify();
+        });
+        cx.simulate_keystrokes("f6");
+        app_state.read_with(&cx, |state, _| {
+            assert!(state.shortcuts_ui.recording.is_some());
+            assert!(state.shortcuts_ui.message.is_some());
+        });
+        cx.simulate_keystrokes("f8");
+        app_state.read_with(&cx, |state, _| {
+            assert_eq!(state.shortcut_map.display(Shortcut::Settings), "f8");
+            assert_eq!(state.active_view, ActiveView::Settings);
+        });
+        cx.simulate_keystrokes("f8");
+        assert_eq!(app_state.read_with(&cx, |s, _| s.active_view), ActiveView::Workspace);
+        cx.simulate_keystrokes(shortcut);
+        assert_eq!(app_state.read_with(&cx, |s, _| s.active_view), ActiveView::Workspace);
+
+        let palette = if cfg!(target_os = "macos") { "cmd-shift-p" } else { "ctrl-shift-p" };
+        cx.simulate_keystrokes(palette);
+        cx.draw_frame().unwrap();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        cx.simulate_input("open shortcut settings");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(app_state.read_with(&cx, |s, _| (s.active_view, s.settings_section)),
+            (ActiveView::Settings, SettingsSection::Shortcuts));
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
     }
 
     #[test]

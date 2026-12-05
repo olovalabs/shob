@@ -207,6 +207,8 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         last_window_bounds: None,
         persistence_enabled: false,
         settings_section: SettingsSection::default(),
+        shortcut_map: shortcuts::Keymap::new(&Default::default()),
+        shortcuts_ui: ShortcutsUi::default(),
         acp_agents: crate::acp_agents::Discovery::default(),
         skills: SkillsUi::default(),
         settings_focus: cx.focus_handle(),
@@ -223,7 +225,6 @@ pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Ap
         gpui_component::init(cx);
         gpui_kit::component::theme::init(cx);
         gpui_kit::component::GlobalState::init(cx);
-        init_shob_input_bindings(cx);
         let mode = gpui_component::ThemeMode::Dark;
         let tokens = ThemeTokens::from_mode_with_scheme(mode, PaletteScheme::default());
         theme::apply_component_theme(mode, tokens, None, cx);
@@ -247,6 +248,7 @@ pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Ap
                 },
                 |window, cx| {
                     state.update(cx, |state, cx| {
+                        state.install_shortcuts(window, cx);
                         state.ensure_sidebar_search(window, cx);
                         state.observe_appearance(window, cx);
                     });

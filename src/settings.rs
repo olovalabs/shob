@@ -228,6 +228,8 @@ pub struct AppSettings {
     pub token_efficiency: crate::token_efficiency::TokenEfficiencySettings,
     /// Idle-session reclamation. Missing in older files, so it defaults on.
     pub memory: MemorySettings,
+    #[serde(skip_serializing_if = "crate::shortcuts::Overrides::is_empty")]
+    pub keybinds: crate::shortcuts::Overrides,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -255,6 +257,7 @@ impl Default for AppSettings {
             restore: RestoreOptions::default(),
             token_efficiency: crate::token_efficiency::TokenEfficiencySettings::default(),
             memory: MemorySettings::default(),
+            keybinds: Default::default(),
         }
     }
 }
@@ -368,7 +371,7 @@ fn save_unlocked(path: &Path, settings: &AppSettings) -> io::Result<()> {
     Ok(())
 }
 
-/// Preserve theme edits made by an external editor during routine autosaves.
+/// Preserve manually edited theme and shortcuts during routine autosaves.
 pub fn save_preserving_theme(settings: &AppSettings) -> io::Result<()> {
     save_preserving_theme_in(&paths::settings_path(), settings, None)
 }
@@ -396,8 +399,32 @@ fn save_preserving_theme_in(
             merged.theme_colors = disk.theme_colors;
             merged.theme = disk.theme;
             merged.palette_scheme = disk.palette_scheme;
+            merged.keybinds = disk.keybinds;
         }
         merged
+    })
+}
+
+pub(crate) fn save_with_theme(settings: &AppSettings) -> io::Result<()> {
+    update_settings_in(&paths::settings_path(), None, |disk| {
+        let mut merged = settings.clone();
+        if let Some(disk) = disk {
+            merged.keybinds = disk.keybinds;
+        }
+        merged
+    })
+}
+
+pub(crate) fn save_keybinds_if_current(
+    path: &Path,
+    keybinds: &crate::shortcuts::Overrides,
+    generation: &AtomicU64,
+    expected: u64,
+) -> io::Result<()> {
+    update_settings_in(path, Some((generation, expected)), |disk| {
+        let mut settings = disk.unwrap_or_default();
+        settings.keybinds.clone_from(keybinds);
+        settings
     })
 }
 
@@ -501,6 +528,11 @@ mod tests {
     fn settings_roundtrip() {
         let settings = AppSettings {
             preferred_editor: Some("Zed".into()),
+            keybinds: [
+                ("prompt.submit".into(), "mod+enter, f8 enter".into()),
+                ("terminal.copy".into(), "none".into()),
+            ]
+            .into(),
             project_scripts: [(
                 PathBuf::from("/tmp/project"),
                 vec![ProjectScript {
@@ -552,6 +584,7 @@ mod tests {
         let path = dir.path().join("settings.json");
         let current = AppSettings {
             theme: ThemePreference::Dark,
+            keybinds: [("app.settings".into(), "f8".into())].into(),
             restore: RestoreOptions {
                 sessions: false,
                 ..Default::default()
@@ -562,10 +595,15 @@ mod tests {
         let generation = AtomicU64::new(2);
         save_preserving_theme_in(&path, &current, None).unwrap();
         save_preserving_theme_in(&path, &stale, Some((&generation, 1))).unwrap();
-        assert_eq!(load_from(&path), Some(current));
+        assert_eq!(load_from(&path), Some(current.clone()));
+        save_keybinds_if_current(&path, &stale.keybinds, &generation, 1).unwrap();
         save_preserving_theme_in(&path, &stale, Some((&generation, 2))).unwrap();
-        assert_eq!(load_from(&path).unwrap().theme, ThemePreference::Dark);
-        assert_eq!(load_from(&path).unwrap().restore, stale.restore);
+        let restored = load_from(&path).unwrap();
+        assert_eq!(restored.theme, ThemePreference::Dark);
+        assert_eq!(restored.restore, stale.restore);
+        assert_eq!(restored.keybinds, current.keybinds);
+        save_keybinds_if_current(&path, &stale.keybinds, &generation, 2).unwrap();
+        assert!(load_from(&path).unwrap().keybinds.is_empty());
     }
 
     #[test]

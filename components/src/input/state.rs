@@ -1473,11 +1473,15 @@ impl InputState {
         window.show_character_palette();
     }
 
-    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        let selected_text = self.text.slice(self.selected_range.clone()).to_string();
-        if !selected_text.is_empty() {
+    pub fn copy_selection(&self, cx: &mut App) {
+        if !self.selected_range.is_empty() {
+            let selected_text = self.text.slice(self.selected_range.clone()).to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
         }
+    }
+
+    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
         // Copy must not swallow the key: a terminal prompt uses `Ctrl+C` to
         // interrupt the foreground job whether or not text is selected.
         cx.propagate();
