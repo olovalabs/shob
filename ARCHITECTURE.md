@@ -174,7 +174,9 @@ from the upstream library crates.
   are driven in-process through the embedded provider configuration. Opt-in ACP
   model discovery runs separately so an unresponsive CLI cannot delay native
   models. ACP sessions use bounded stdio and project replies into the same host
-  queue; the CLI owns authentication, and Shob never grants ACP approvals in discovery.
+  queue; prepared sessions are cached briefly per agent and working directory so
+  model changes and first prompts reuse the initialized connection. The CLI owns
+  authentication, and Shob never grants ACP approvals in discovery.
   Native Pi RPC loads only Shob’s approval extension and an allowlist of built-in
   tools. The session must verify the extension loaded before sending a prompt;
   the extension blocks execution without a positive approval response.

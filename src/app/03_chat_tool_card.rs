@@ -936,6 +936,7 @@ struct AgentCatalog {
     acp_efforts: HashMap<agent_auth::AgentModel, crate::acp_session::Effort>,
     acp_model_effort: Option<(agent_auth::AgentModel, crate::acp_session::Effort)>,
     acp_effort_pending: Option<AcpEffortProbe>,
+    acp_effort_queued: Option<agent_auth::AgentModel>,
     acp_errors: [Option<String>; crate::acp_agents::AGENTS.len()],
     acp_pending: Option<(smol::channel::Receiver<AcpProbe>, smol::Task<()>)>,
     loaded: bool,
@@ -974,7 +975,13 @@ impl AgentCatalog {
         });
     }
 
-    fn refresh_acp(&mut self, enabled: bool, cwd: Option<PathBuf>, force: bool) {
+    fn refresh_acp(
+        &mut self,
+        enabled: bool,
+        cwd: Option<PathBuf>,
+        force: bool,
+        preferred: Option<&agent_auth::AgentModel>,
+    ) {
         let cwd = cwd.filter(|path| path.is_absolute());
         if !enabled || self.acp_cwd != cwd {
             self.acp_pending = None;
@@ -983,9 +990,16 @@ impl AgentCatalog {
             self.acp_efforts.clear();
             self.acp_model_effort = None;
             self.acp_effort_pending = None;
+            self.acp_effort_queued = None;
             self.acp_errors = Default::default();
             self.acp_cwd = None;
             self.acp_loaded = false;
+        }
+        if force {
+            self.acp_pending = None;
+            self.acp_effort_pending = None;
+            self.acp_effort_queued = None;
+            crate::acp_session::clear_cached_sessions();
         }
         if !enabled || self.acp_pending.is_some() || (!force && self.acp_loaded) {
             return;
@@ -993,7 +1007,9 @@ impl AgentCatalog {
         self.acp_cwd.clone_from(&cwd);
         self.acp_model_effort = None;
         self.acp_effort_pending = None;
+        self.acp_effort_queued = None;
         use crate::acp_agents::AGENTS;
+        let preferred_provider = preferred.map(|model| model.provider.clone());
         let (sender, receiver) = smol::channel::bounded(AGENTS.len());
         let task = smol::spawn(async move {
             let paths = smol::unblock(crate::acp_agents::discover).await;
@@ -1001,10 +1017,20 @@ impl AgentCatalog {
             let worker = |offset| {
                 let paths = &paths;
                 let sender = &sender;
+                let preferred_provider = preferred_provider.clone();
                 async move {
                     for (index, path) in paths.iter().enumerate().skip(offset).step_by(3) {
                         let result = match path {
-                            Some(path) => Some(crate::acp_session::probe(&AGENTS[index], path.clone(), cwd).await),
+                            Some(path) => {
+                                let retain = preferred_provider.as_deref() == Some(AGENTS[index].id);
+                                Some(crate::acp_session::probe_with_cache(
+                                    &AGENTS[index],
+                                    path.clone(),
+                                    cwd,
+                                    retain,
+                                )
+                                .await)
+                            }
                             None => None,
                         };
                         if sender.try_send((index, result)).is_err() {
@@ -1021,17 +1047,37 @@ impl AgentCatalog {
         self.acp_pending = Some((receiver, task));
     }
 
-    fn probe_acp_effort(&mut self, model: Option<agent_auth::AgentModel>) {
+    fn probe_acp_effort(&mut self, model: Option<agent_auth::AgentModel>, needs_session: bool) {
+        if !needs_session {
+            return;
+        }
         let Some(model) = model.filter(|model| model.is_acp() && !model.id.is_empty()) else { return; };
-        if self.acp_efforts.contains_key(&model)
-            || self.acp_model_effort.as_ref().is_some_and(|(cached, _)| cached == &model)
-            || self.acp_effort_pending.as_ref().is_some_and(|(pending, ..)| pending == &model) { return; }
         let Some(cwd) = self.acp_cwd.clone() else { return; };
         let Some(agent) = crate::acp_agents::by_id(&model.provider) else { return; };
+        let effort_known = self.acp_efforts.contains_key(&model)
+            || self.acp_model_effort.as_ref().is_some_and(|(cached, _)| cached == &model)
+            || crate::acp_session::cached_probe(agent, &cwd)
+                .is_some_and(|probe| probe.current.as_deref() == Some(model.id.as_str()));
+        let session_ready = crate::acp_session::cached_session_model(agent, &cwd)
+            .as_deref()
+            == Some(model.id.as_str());
+        if effort_known && session_ready {
+            return;
+        }
+        if self.acp_effort_pending.as_ref().is_some_and(|(pending, ..)| pending == &model) {
+            self.acp_effort_queued = None;
+            return;
+        }
+        // Keep one preparation worker alive across rapid model changes. It
+        // reuses the cached ACP session instead of canceling and reconnecting.
+        if self.acp_effort_pending.is_some() {
+            self.acp_effort_queued = Some(model);
+            return;
+        }
         let id = model.id.clone();
         let (sender, receiver) = smol::channel::bounded(1);
         let task = smol::spawn(async move {
-            if let Ok(effort) = crate::acp_session::probe_effort(agent, &cwd, &id).await {
+            if let Ok(effort) = crate::acp_session::prepare_selected(agent, &cwd, &id).await {
                 let _ = sender.try_send(effort);
             }
             sender.close();
@@ -1042,22 +1088,34 @@ impl AgentCatalog {
 
     fn invalidate_acp(&mut self) {
         self.acp_pending = None;
+        self.acp_effort_pending = None;
+        self.acp_effort_queued = None;
         self.acp_loaded = false;
+        crate::acp_session::clear_cached_sessions();
     }
 
     fn poll_acp(&mut self) -> bool {
         use smol::channel::TryRecvError;
         let mut changed = false;
-        if let Some((model, receiver, _)) = &self.acp_effort_pending {
+        let mut next_effort = None;
+        if let Some((model, receiver, task)) = self.acp_effort_pending.take() {
             match receiver.try_recv() {
                 Ok(effort) => {
-                    self.acp_model_effort = Some((model.clone(), effort));
-                    self.acp_effort_pending = None;
+                    self.acp_efforts.insert(model.clone(), effort.clone());
+                    self.acp_model_effort = Some((model, effort));
+                    next_effort = self.acp_effort_queued.take();
                     changed = true;
                 }
-                Err(TryRecvError::Closed) => self.acp_effort_pending = None,
-                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Closed) => {
+                    next_effort = self.acp_effort_queued.take();
+                }
+                Err(TryRecvError::Empty) => {
+                    self.acp_effort_pending = Some((model, receiver, task));
+                }
             }
+        }
+        if let Some(next) = next_effort {
+            self.probe_acp_effort(Some(next), true);
         }
         while let Some((receiver, _)) = &self.acp_pending {
             match receiver.try_recv() {

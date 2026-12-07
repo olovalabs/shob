@@ -1,8 +1,9 @@
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use embedded::EventQueue;
 use serde_json::{Value, json};
@@ -23,6 +24,8 @@ const MAX_FRAME: usize = 2 * 1024 * 1024;
 const MAX_MODELS: usize = 512;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(12);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(3);
+const CACHED_SESSION_TTL: Duration = Duration::from_secs(10 * 60);
+const MAX_CACHED_SESSIONS: usize = 8;
 const AUTH_REQUIRED: i64 = -32000;
 const AUTH_MESSAGE: &str = "Sign-in required. Open Settings → ACP Agents to sign in.";
 
@@ -40,13 +43,13 @@ fn format_prompt_error(agent: &Agent, error: String) -> String {
     agent.format_error(error)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Model {
     pub(crate) id: String,
     pub(crate) name: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Effort {
     pub(crate) choices: Vec<Model>,
     pub(crate) current: Option<String>,
@@ -137,11 +140,10 @@ impl Bridge {
         let events = Arc::new(EventQueue::default());
         let output = events.clone();
         let task = smol::spawn(async move {
-            let Ok(mut prompt) = incoming.recv().await else {
-                return;
-            };
+            // Open eagerly so process startup overlaps the host handing us the
+            // first prompt. Prepared model-picker sessions are reused here.
             let opened = race(
-                async { Some(open_selected(agent, &cwd, &model).await) },
+                async { Some(open_or_cached(agent, &cwd, &model).await) },
                 async {
                     let _ = stop.recv().await;
                     None
@@ -160,6 +162,16 @@ impl Bridge {
                     emit(&output, AgentEvent::Closed).await;
                     return;
                 }
+            };
+            let Some(mut prompt) = race(async { incoming.recv().await.ok() }, async {
+                let _ = stop.recv().await;
+                emit(&output, AgentEvent::Done).await;
+                emit(&output, AgentEvent::Closed).await;
+                None
+            })
+            .await
+            else {
+                return;
             };
             let mut had_override = false;
             loop {
@@ -197,16 +209,19 @@ impl Bridge {
                         AgentEvent::Error(format_prompt_error(agent, error)),
                     )
                     .await;
-                    emit(&output, AgentEvent::Closed).await;
-                    return;
+                    break;
                 }
                 let _ = stop.try_recv();
                 emit(&output, AgentEvent::Done).await;
                 let Some(text) = session.next_prompt(&incoming, &output).await else {
+                    if !stop.is_closed() && stop.try_recv().is_err() {
+                        emit(&output, AgentEvent::Closed).await;
+                    }
                     return;
                 };
                 prompt = text;
             }
+            emit(&output, AgentEvent::Closed).await;
         });
         Self {
             prompts,
@@ -252,12 +267,13 @@ impl Bridge {
     }
 
     pub(crate) fn poll_requests(&self) -> Vec<Request> {
-        self.requests
-            .try_recv()
-            .ok()
-            .into_iter()
-            .filter(Request::alive)
-            .collect()
+        let mut requests = Vec::new();
+        while let Ok(request) = self.requests.try_recv() {
+            if request.alive() {
+                requests.push(request);
+            }
+        }
+        requests
     }
 }
 
@@ -274,11 +290,30 @@ async fn emit(events: &EventQueue<AgentEvent>, event: AgentEvent) {
     }
 }
 
-pub(crate) async fn probe(
+pub(crate) async fn probe_with_cache(
     agent: &'static Agent,
     path: PathBuf,
     cwd: Option<&Path>,
+    retain: bool,
 ) -> Result<Probe, String> {
+    let retain = retain && cwd.is_some();
+    let mut preparing = None;
+    if retain {
+        let cwd = cwd.unwrap();
+        if let Some(cached) = cached_probe_at(agent, &path, cwd) {
+            return Ok(cached);
+        }
+        let key = session_key(agent, cwd);
+        if let Some(guard) = begin_preparing(&key) {
+            preparing = Some(guard);
+        } else {
+            wait_for_preparation(agent, &path, cwd).await;
+            if let Some(cached) = cached_probe_at(agent, &path, cwd) {
+                return Ok(cached);
+            }
+            preparing = begin_preparing(&key);
+        }
+    }
     let scratch = if cwd.is_none() {
         Some(
             smol::unblock(tempfile::tempdir)
@@ -291,16 +326,27 @@ pub(crate) async fn probe(
     let cwd = cwd
         .or_else(|| scratch.as_ref().map(tempfile::TempDir::path))
         .unwrap();
+    let _preparing = preparing;
     let result = with_timeout(SETUP_TIMEOUT, async {
         if agent.uses_pi_rpc(&path) {
-            return pi::Session::probe(&path, cwd).await;
+            if !retain {
+                return pi::Session::probe(&path, cwd).await;
+            }
+            let mut session = pi::Session::open(&path, cwd).await?;
+            let probe = session.discover_probe().await?;
+            cache_session(agent, &path, cwd, CliSession::Pi(session));
+            return Ok(probe);
         }
         let (session, catalog) = Session::open(agent, &path, cwd).await?;
-        Ok(Probe {
-            models: catalog.models,
-            current: catalog.current,
-            effort: session.effort,
-        })
+        let probe = Probe {
+            models: catalog.models.clone(),
+            current: catalog.current.clone(),
+            effort: session.effort.clone(),
+        };
+        if retain {
+            cache_session(agent, &path, cwd, CliSession::Acp(session));
+        }
+        Ok(probe)
     })
     .await;
     if let Some(scratch) = scratch {
@@ -309,7 +355,91 @@ pub(crate) async fn probe(
     result.map_err(|error| agent.format_error(error))
 }
 
-pub(crate) async fn probe_effort(
+fn with_live_cache<T>(
+    key: &SessionKey,
+    executable: Option<&Path>,
+    read: impl FnOnce(&CachedSession) -> T,
+) -> Option<T> {
+    let mut expired = None;
+    let result = {
+        let mut cache = SESSION_CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let alive = cache.get_mut(key).is_some_and(|cached| {
+            cached.idle_since.elapsed() <= CACHED_SESSION_TTL
+                && executable.is_none_or(|path| cached.executable == path)
+                && cached.session.is_alive()
+        });
+        if alive {
+            cache.get(key).map(read)
+        } else {
+            expired = cache.remove(key).map(|cached| cached.session);
+            None
+        }
+    };
+    if let Some(session) = expired {
+        let _ = std::thread::spawn(move || drop(session));
+    }
+    result
+}
+
+fn has_cached_session(agent: &Agent, path: &Path, cwd: &Path) -> bool {
+    with_live_cache(&session_key(agent, cwd), Some(path), |_| ()).is_some()
+}
+
+pub(crate) fn cached_session_model(agent: &Agent, cwd: &Path) -> Option<String> {
+    with_live_cache(&session_key(agent, cwd), None, |cached| {
+        match &cached.session {
+            CliSession::Acp(session) => session.catalog.current.clone(),
+            CliSession::Pi(session) => session.selected_model().map(str::to_owned),
+        }
+    })
+    .flatten()
+}
+
+fn cached_probe_at(agent: &Agent, path: &Path, cwd: &Path) -> Option<Probe> {
+    with_live_cache(
+        &session_key(agent, cwd),
+        Some(path),
+        |cached| match &cached.session {
+            CliSession::Acp(session) => Some(Probe {
+                models: session.catalog.models.clone(),
+                current: session.catalog.current.clone(),
+                effort: session.effort.clone(),
+            }),
+            CliSession::Pi(session) => session.cached_probe(),
+        },
+    )
+    .flatten()
+}
+
+pub(crate) fn cached_probe(agent: &Agent, cwd: &Path) -> Option<Probe> {
+    with_live_cache(&session_key(agent, cwd), None, |cached| {
+        match &cached.session {
+            CliSession::Acp(session) => Some(Probe {
+                models: session.catalog.models.clone(),
+                current: session.catalog.current.clone(),
+                effort: session.effort.clone(),
+            }),
+            CliSession::Pi(session) => session.cached_probe(),
+        }
+    })
+    .flatten()
+}
+
+pub(crate) fn clear_cached_sessions() {
+    let previous = {
+        let mut cache = SESSION_CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        std::mem::take(&mut *cache)
+    };
+    let _ = std::thread::spawn(move || drop(previous));
+}
+
+pub(crate) async fn prepare_selected(
     agent: &'static Agent,
     cwd: &Path,
     model: &str,
@@ -317,24 +447,63 @@ pub(crate) async fn probe_effort(
     let path = smol::unblock(move || agent.detect())
         .await
         .ok_or("ACP agent no longer installed.")?;
-    with_timeout(SETUP_TIMEOUT, async {
-        if agent.uses_pi_rpc(&path) {
-            let mut session = pi::Session::open_probe(&path, cwd).await?;
-            session.select(model).await?;
-            session.discover_effort().await?;
-            return Ok(session.effort);
+    prepare_selected_at(agent, &path, cwd, model).await
+}
+
+async fn prepare_selected_at(
+    agent: &'static Agent,
+    path: &Path,
+    cwd: &Path,
+    model: &str,
+) -> Result<Effort, String> {
+    let key = session_key(agent, cwd);
+    let mut _preparing = None;
+    for _ in 0..2 {
+        if let Some(guard) = begin_preparing(&key) {
+            _preparing = Some(guard);
+            break;
         }
-        let (mut session, catalog) = Session::open(agent, &path, cwd).await?;
-        session.select(&catalog, model).await?;
-        Ok(session.effort)
+        wait_for_preparation(agent, path, cwd).await;
+    }
+    with_timeout(SETUP_TIMEOUT, async {
+        let session = match take_cached_session(agent, path, cwd) {
+            Some(mut session) => {
+                if session.select(model).await.is_err() {
+                    drop(session);
+                    open_selected_at(agent, path, cwd, model).await?
+                } else {
+                    session
+                }
+            }
+            None => open_selected_at(agent, path, cwd, model).await?,
+        };
+        let effort = session.effort().clone();
+        cache_session(agent, path, cwd, session);
+        Ok(effort)
     })
     .await
+    .map_err(|error| agent.format_error(error))
 }
 
 enum CliSession {
     Acp(Session),
     Pi(pi::Session),
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SessionKey {
+    agent: &'static str,
+    cwd: PathBuf,
+}
+
+struct CachedSession {
+    session: CliSession,
+    executable: PathBuf,
+    idle_since: Instant,
+}
+
+static SESSION_CACHE: OnceLock<Mutex<HashMap<SessionKey, CachedSession>>> = OnceLock::new();
+static PREPARING: OnceLock<Mutex<HashSet<SessionKey>>> = OnceLock::new();
 
 impl CliSession {
     async fn next_prompt(
@@ -358,10 +527,10 @@ impl CliSession {
                         .await
                         .is_err()
                         {
-                            break;
+                            return None;
                         }
                     }
-                    Err(Err(_)) => break,
+                    Err(Err(_)) => return None,
                 }
             }
         }
@@ -411,6 +580,27 @@ impl CliSession {
         }
     }
 
+    async fn select(&mut self, id: &str) -> Result<(), String> {
+        match self {
+            Self::Acp(session) => session.select(id).await,
+            Self::Pi(session) => {
+                if session.selected_model() == Some(id) {
+                    return Ok(());
+                }
+                session.select(id).await?;
+                session.discover_effort().await?;
+                Ok(())
+            }
+        }
+    }
+
+    fn is_alive(&mut self) -> bool {
+        match self {
+            Self::Acp(session) => session.wire.is_alive(),
+            Self::Pi(session) => session.is_alive(),
+        }
+    }
+
     async fn turn(
         &mut self,
         prompt: String,
@@ -425,26 +615,182 @@ impl CliSession {
     }
 }
 
-async fn open_selected(agent: &'static Agent, cwd: &Path, id: &str) -> Result<CliSession, String> {
+fn session_key(agent: &Agent, cwd: &Path) -> SessionKey {
+    SessionKey {
+        agent: agent.id,
+        cwd: cwd.to_owned(),
+    }
+}
+
+fn cache_session(agent: &Agent, path: &Path, cwd: &Path, session: CliSession) {
+    let mut session = session;
+    if !session.is_alive() {
+        return;
+    }
+    let key = session_key(agent, cwd);
+    let mut discarded = Vec::new();
+    {
+        let mut cache = SESSION_CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let keys: Vec<_> = cache.keys().cloned().collect();
+        for key in keys {
+            let expired = cache.get_mut(&key).is_some_and(|cached| {
+                cached.idle_since.elapsed() > CACHED_SESSION_TTL || !cached.session.is_alive()
+            });
+            if expired && let Some(cached) = cache.remove(&key) {
+                discarded.push(cached.session);
+            }
+        }
+        if cache.len() >= MAX_CACHED_SESSIONS && !cache.contains_key(&key) {
+            let oldest = cache
+                .iter()
+                .min_by_key(|(_, cached)| cached.idle_since)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                if let Some(cached) = cache.remove(&oldest) {
+                    discarded.push(cached.session);
+                }
+            }
+        }
+        if let Some(previous) = cache.insert(
+            key,
+            CachedSession {
+                session,
+                executable: path.to_owned(),
+                idle_since: Instant::now(),
+            },
+        ) {
+            discarded.push(previous.session);
+        }
+    }
+    if !discarded.is_empty() {
+        let _ = std::thread::spawn(move || drop(discarded));
+    }
+}
+
+fn take_cached_session(agent: &Agent, path: &Path, cwd: &Path) -> Option<CliSession> {
+    let mut expired = Vec::new();
+    let session = {
+        let key = session_key(agent, cwd);
+        let mut cache = SESSION_CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let alive = cache.get_mut(&key).is_some_and(|cached| {
+            cached.idle_since.elapsed() <= CACHED_SESSION_TTL
+                && cached.executable == path
+                && cached.session.is_alive()
+        });
+        if alive {
+            cache.remove(&key).map(|cached| cached.session)
+        } else {
+            expired.extend(cache.remove(&key).map(|cached| cached.session));
+            None
+        }
+    };
+    if !expired.is_empty() {
+        let _ = std::thread::spawn(move || drop(expired));
+    }
+    session
+}
+
+struct PreparingGuard(SessionKey);
+
+impl Drop for PreparingGuard {
+    fn drop(&mut self) {
+        if let Some(preparing) = PREPARING.get() {
+            preparing
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&self.0);
+        }
+    }
+}
+
+fn begin_preparing(key: &SessionKey) -> Option<PreparingGuard> {
+    let mut preparing = PREPARING
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if preparing.insert(key.clone()) {
+        Some(PreparingGuard(key.clone()))
+    } else {
+        None
+    }
+}
+
+fn is_preparing(key: &SessionKey) -> bool {
+    PREPARING.get().is_some_and(|preparing| {
+        preparing
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(key)
+    })
+}
+
+async fn wait_for_preparation(agent: &Agent, path: &Path, cwd: &Path) {
+    let key = session_key(agent, cwd);
+    let deadline = Instant::now() + SETUP_TIMEOUT;
+    while is_preparing(&key) && !has_cached_session(agent, path, cwd) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        smol::Timer::after(Duration::from_millis(25)).await;
+    }
+}
+
+async fn open_selected_at(
+    agent: &'static Agent,
+    path: &Path,
+    cwd: &Path,
+    id: &str,
+) -> Result<CliSession, String> {
+    with_timeout(SETUP_TIMEOUT, async {
+        let mut session = if agent.uses_pi_rpc(path) {
+            CliSession::Pi(pi::Session::open(path, cwd).await?)
+        } else {
+            let (session, _) = Session::open(agent, path, cwd).await?;
+            CliSession::Acp(session)
+        };
+        session.select(id).await?;
+        Ok(session)
+    })
+    .await
+    .map_err(|error| agent.format_error(error))
+}
+
+async fn open_or_cached(agent: &'static Agent, cwd: &Path, id: &str) -> Result<CliSession, String> {
     let path = smol::unblock(move || agent.detect()).await.ok_or_else(|| {
         format!(
             "{} is no longer installed. Check Settings → ACP Agents.",
             agent.name
         )
     })?;
-    with_timeout(SETUP_TIMEOUT, async {
-        if agent.uses_pi_rpc(&path) {
-            let mut session = pi::Session::open(&path, cwd).await?;
-            session.select(id).await?;
-            session.discover_effort().await?;
-            return Ok(CliSession::Pi(session));
+    open_or_cached_at(agent, &path, cwd, id).await
+}
+
+async fn open_or_cached_at(
+    agent: &'static Agent,
+    path: &Path,
+    cwd: &Path,
+    id: &str,
+) -> Result<CliSession, String> {
+    let key = session_key(agent, cwd);
+    if is_preparing(&key) {
+        wait_for_preparation(agent, path, cwd).await;
+    }
+    if let Some(mut session) = take_cached_session(agent, path, cwd) {
+        if with_timeout(SETUP_TIMEOUT, session.select(id))
+            .await
+            .is_ok()
+        {
+            return Ok(session);
         }
-        let (mut session, catalog) = Session::open(agent, &path, cwd).await?;
-        session.select(&catalog, id).await?;
-        Ok(CliSession::Acp(session))
-    })
-    .await
-    .map_err(|error| agent.format_error(error))
+        drop(session);
+    }
+    open_selected_at(agent, path, cwd, id).await
 }
 
 async fn with_timeout<T>(
@@ -462,6 +808,7 @@ fn error_string(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+#[derive(Clone)]
 struct Catalog {
     models: Vec<Model>,
     current: Option<String>,
@@ -552,6 +899,7 @@ fn existing_auth_method(
 struct Session {
     wire: Wire,
     id: String,
+    catalog: Catalog,
     effort: Effort,
     effort_id: Option<String>,
 }
@@ -634,25 +982,27 @@ impl Session {
             .ok_or("The ACP agent did not return a session ID.")?
             .to_owned();
         let (effort_id, effort) = effort_option(&response["configOptions"]);
+        let catalog = Catalog::from_session(&response);
         Ok((
             Self {
                 wire,
                 id,
+                catalog: catalog.clone(),
                 effort,
                 effort_id,
             },
-            Catalog::from_session(&response),
+            catalog,
         ))
     }
 
-    async fn select(&mut self, catalog: &Catalog, id: &str) -> Result<(), String> {
-        if id.is_empty() || catalog.current.as_deref() == Some(id) {
+    async fn select(&mut self, id: &str) -> Result<(), String> {
+        if id.is_empty() || self.catalog.current.as_deref() == Some(id) {
             return Ok(());
         }
-        if !catalog.models.iter().any(|model| model.id == id) {
+        if !self.catalog.models.iter().any(|model| model.id == id) {
             return Err("The selected model is no longer available in the ACP agent.".into());
         }
-        let (method, params) = match &catalog.config_id {
+        let (method, params) = match &self.catalog.config_id {
             Some(config_id) => (
                 "session/set_config_option",
                 json!({"sessionId": self.id, "configId": config_id, "value": id}),
@@ -662,7 +1012,10 @@ impl Session {
                 json!({"sessionId": self.id, "modelId": id}),
             ),
         };
-        self.configure(method, params, true).await
+        let response = self.configure(method, params, true).await?;
+        let selected = Catalog::from_session(&response);
+        self.catalog.current = Some(selected.current.unwrap_or_else(|| id.to_owned()));
+        Ok(())
     }
 
     async fn set_effort(&mut self, target: &str) -> Result<(), String> {
@@ -674,6 +1027,7 @@ impl Session {
             false,
         )
         .await
+        .map(|_| ())
     }
 
     fn update_options(&mut self, options: &Value, selecting_model: bool) {
@@ -697,13 +1051,14 @@ impl Session {
         method: &str,
         params: Value,
         selecting_model: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Value, String> {
         let id = self.wire.start_call(method, params).await?;
         loop {
             let message = self.wire.read().await?;
             if message.get("method").is_none() && message["id"] == id {
-                self.update_options(&rpc_result(message)?["configOptions"], selecting_model);
-                return Ok(());
+                let response = rpc_result(message)?;
+                self.update_options(&response["configOptions"], selecting_model);
+                return Ok(response);
             }
             if let Some(options) = self.options_update(&message) {
                 self.update_options(options, selecting_model);
@@ -1008,6 +1363,10 @@ impl Wire {
         })
     }
 
+    fn is_alive(&mut self) -> bool {
+        matches!(self._child.try_status(), Ok(None))
+    }
+
     async fn write(&mut self, message: Value) -> Result<(), String> {
         let mut frame = serde_json::to_vec(&message).map_err(error_string)?;
         if frame.len() >= MAX_FRAME {
@@ -1170,6 +1529,37 @@ mod tests {
     }
 
     #[test]
+    fn bridge_polls_all_pending_requests() {
+        let (prompts, _incoming) = smol::channel::bounded(1);
+        let (cancel, _stop) = smol::channel::bounded(1);
+        let (request_sender, requests) = smol::channel::bounded(2);
+        let (approvals, mode_changed) = Approvals::new(request_sender, PermissionMode::Ask);
+        let (first, _first_reply) =
+            agent_interaction::request("First".into(), None, Vec::new(), true);
+        let (second, _second_reply) =
+            agent_interaction::request("Second".into(), None, Vec::new(), true);
+        approvals.requests.try_send(first).unwrap();
+        approvals.requests.try_send(second).unwrap();
+        let bridge = Bridge {
+            prompts,
+            effort: Mutex::default(),
+            cancel,
+            events: Arc::new(EventQueue::default()),
+            requests,
+            mode: approvals.mode,
+            mode_changed,
+            _task: smol::spawn(async {}),
+        };
+        let titles: Vec<_> = bridge
+            .poll_requests()
+            .into_iter()
+            .map(|request| request.title)
+            .collect();
+        assert_eq!(titles, ["First".to_owned(), "Second".to_owned()]);
+        assert!(bridge.poll_requests().is_empty());
+    }
+
+    #[test]
     fn acp_approvals_follow_the_current_mode_without_installing_always_allow_rules() {
         smol::block_on(async {
             let params = json!({
@@ -1209,6 +1599,77 @@ mod tests {
             assert_eq!(smol::future::poll_once(pending).await, Some(allowed));
             assert!(!request.alive());
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepared_acp_sessions_are_reused_without_reinitializing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        clear_cached_sessions();
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("fixture-acp-reuse");
+        let starts = root.path().join("starts");
+        let starts_literal = starts.to_string_lossy().replace('\'', "'\\''");
+        std::fs::write(
+            &executable,
+            format!(
+                r#"#!/bin/sh
+set -eu
+printf 'start\n' >> '{starts_literal}'
+expect() {{
+    IFS= read -r line
+    for pattern in "$@"; do
+        case "$line" in *"$pattern"*) ;; *) exit 1 ;; esac
+    done
+}}
+expect '"method":"initialize"' '"protocolVersion":1'
+printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1}}}}'
+expect '"method":"session/new"'
+printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"reuse","configOptions":[{{"id":"model","type":"select","category":"model","currentValue":"p/first","options":[{{"value":"p/first","name":"First"}},{{"value":"p/second","name":"Second"}}]}},{{"id":"verbosity","type":"select","category":"thought_level","currentValue":"base","options":[{{"value":"base","name":"Base"}},{{"value":"deep-v2","name":"Extended"}}]}}]}}}}'
+expect '"method":"session/set_config_option"' '"value":"p/second"'
+printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{"configOptions":[{{"id":"verbosity","type":"select","category":"thought_level","currentValue":"base","options":[{{"value":"base","name":"Base"}},{{"value":"deep-v2","name":"Extended"}}]}}]}}}}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+            printf '%s\n' "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let agent = crate::acp_agents::by_id("acp-droid").unwrap();
+        smol::block_on(with_timeout(SETUP_TIMEOUT, async {
+            let discovered =
+                probe_with_cache(agent, executable.clone(), Some(root.path()), true).await?;
+            assert_eq!(discovered.current.as_deref(), Some("p/first"));
+            let first = prepare_selected_at(agent, &executable, root.path(), "p/second").await?;
+            assert_eq!(first.current.as_deref(), Some("base"));
+            let second = prepare_selected_at(agent, &executable, root.path(), "p/second").await?;
+            assert_eq!(second, first);
+            let cached = cached_probe_at(agent, &executable, root.path()).unwrap();
+            assert_eq!(cached.current.as_deref(), Some("p/second"));
+            assert_eq!(cached.models.len(), 2);
+            let other = tempfile::tempdir().unwrap();
+            assert!(!has_cached_session(agent, &executable, other.path()));
+            assert!(cached_probe_at(agent, &executable, other.path()).is_none());
+            let session = open_or_cached_at(agent, &executable, root.path(), "p/second").await?;
+            drop(session);
+            assert!(!has_cached_session(agent, &executable, root.path()));
+            Ok::<(), String>(())
+        }))
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(starts).unwrap().lines().count(),
+            1,
+            "model preparation and first-prompt setup should share one ACP process"
+        );
+        clear_cached_sessions();
     }
 
     #[cfg(unix)]
@@ -1262,12 +1723,12 @@ printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{"stopReason":"cancelled"}}'
 
         smol::block_on(with_timeout(SETUP_TIMEOUT, async {
             let agent = crate::acp_agents::by_id("acp-droid").unwrap();
-            let probe = probe(agent, executable.clone(), Some(root.path())).await?;
+            let probe = probe_with_cache(agent, executable.clone(), Some(root.path()), false).await?;
             assert_eq!(probe.models[1].id, "p/second");
             assert!(probe.effort.choices.is_empty());
             let (mut session, catalog) = Session::open(agent, &executable, root.path()).await?;
             assert_eq!(catalog.models[1].name, "Second");
-            session.select(&catalog, "p/second").await?;
+            session.select("p/second").await?;
             assert_eq!(session.effort.selected(Some("deep-v2")).unwrap().name, "Extended");
             let events = EventQueue::default();
             let mut session = CliSession::Acp(session);
