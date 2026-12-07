@@ -440,7 +440,7 @@ fn short_error(value: &Value, fallback: &str) -> String {
 mod tests {
     use super::*;
     use crate::acp_agents::{PI_ID, by_id};
-    use crate::acp_session::{PermissionMode, Response, SETUP_TIMEOUT, probe};
+    use crate::acp_session::{PermissionMode, Response, SETUP_TIMEOUT, probe_with_cache};
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -514,7 +514,7 @@ printf '%s\n' '{"type":"agent_settled"}'
 
         smol::block_on(with_timeout(SETUP_TIMEOUT, async {
             let agent = by_id(PI_ID).unwrap();
-            let probe = probe(agent, executable.clone(), Some(root.path())).await?;
+            let probe = probe_with_cache(agent, executable.clone(), Some(root.path()), false).await?;
             assert_eq!(probe.models[0].name, "Example (local)");
             assert_eq!(probe.current.as_deref(), Some("local/team/example"));
             assert_eq!(probe.effort.selected(None).unwrap().id, "low");

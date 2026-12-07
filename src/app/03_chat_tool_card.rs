@@ -1017,6 +1017,7 @@ impl AgentCatalog {
             let worker = |offset| {
                 let paths = &paths;
                 let sender = &sender;
+                let preferred_provider = preferred_provider.clone();
                 async move {
                     for (index, path) in paths.iter().enumerate().skip(offset).step_by(3) {
                         let result = match path {

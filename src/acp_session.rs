@@ -466,7 +466,7 @@ async fn prepare_selected_at(
         wait_for_preparation(agent, path, cwd).await;
     }
     with_timeout(SETUP_TIMEOUT, async {
-        let mut session = match take_cached_session(agent, path, cwd) {
+        let session = match take_cached_session(agent, path, cwd) {
             Some(mut session) => {
                 if session.select(model).await.is_err() {
                     drop(session);
