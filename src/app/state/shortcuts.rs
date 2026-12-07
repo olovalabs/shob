@@ -132,6 +132,10 @@ impl AppState {
             }
         });
         let workspace = self.active_view == ActiveView::Workspace;
+        let overlay = event
+            .context_stack
+            .iter()
+            .any(|context| context.contains("Popover") || context.contains("PopupMenu"));
         let sidebar = self.sidebar_focus.contains_focused(window, cx);
         let editable = event
             .context_stack
@@ -210,7 +214,7 @@ impl AppState {
             },
         );
         match match_result {
-            ShortcutMatch::None if escape && !workspace => {
+            ShortcutMatch::None if escape && !workspace && !overlay => {
                 self.close_settings(window, cx);
                 self.consume_shortcut(cx);
             }

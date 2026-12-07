@@ -210,6 +210,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
         acp_agents: crate::acp_agents::Discovery::default(),
+        acp_collapsed: [false; 2],
         skills: SkillsUi::default(),
         settings_focus: cx.focus_handle(),
         browser_install: BrowserInstallState::NotInstalled,
@@ -599,13 +600,19 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
             s.acp_agents = Discovery::Ready(Box::new(installed));
             s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
         });
-        cx.draw_frame().unwrap();
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.draw_frame().unwrap();
+        }
         screenshot(&mut cx, "acp-agents-dark.png");
         cx.simulate_resize(size(px(420.0), px(720.0)));
         cx.update_window_entity(&state, |s, window, cx| {
             s.set_theme_preference(ThemePreference::Light, Some(window), cx);
         });
-        cx.draw_frame().unwrap();
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.draw_frame().unwrap();
+        }
         screenshot(&mut cx, "acp-agents-compact-light.png");
         cx.simulate_resize(size(px(1200.0), px(780.0)));
         cx.draw_frame().unwrap();
@@ -620,6 +627,78 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         assert_eq!(s.active_view, ActiveView::Workspace);
         assert_eq!(s.focused_pane_id, Some(1));
     });
+}
+
+#[test]
+fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
+    use crate::acp_agents::{AGENTS, Discovery};
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let index = |id: &str| AGENTS.iter().position(|agent| agent.id == id).unwrap();
+    let (opencode, antigravity, codex, claude) = (index("acp-opencode"), index("acp-antigravity"), index("acp-codex"), index("acp-claude"));
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.open_settings(window, cx);
+        s.settings_section = SettingsSection::Acp;
+        s.settings.acp_agents_enabled = true;
+        let mut installed = std::array::from_fn(|_| None);
+        installed[opencode] = Some(PathBuf::from("/home/demo/.opencode/bin/opencode"));
+        installed[antigravity] = Some(PathBuf::from("/home/demo/.local/bin/agy"));
+        s.agent_catalog.apply_acp_probe(opencode, Some(Ok(crate::acp_session::Probe {
+            models: vec![crate::acp_session::Model { id: "model-0".into(), name: "Model 0".into() }],
+            current: None,
+            effort: Default::default(),
+        })));
+        s.agent_catalog.apply_acp_probe(antigravity, Some(Err("Sign-in required. Open Settings → ACP Agents to sign in.".into())));
+        s.acp_agents = Discovery::Ready(Box::new(installed));
+        cx.notify();
+    });
+    let name = |prefix: &str, index: usize| -> &'static str { Box::leak(format!("{prefix}-{index}").into_boxed_str()) };
+    let agent = |cx: &mut VisualTestContext, index: usize| cx.debug_bounds(name("acp-agent", index));
+    cx.draw_frame().unwrap();
+    let (first, second, third, fourth) = (
+        agent(&mut cx, opencode).unwrap(),
+        agent(&mut cx, antigravity).unwrap(),
+        agent(&mut cx, codex).unwrap(),
+        agent(&mut cx, claude).unwrap(),
+    );
+    assert!(first.right() < second.left() && first.top() == second.top(), "installed agents fill a row left to right");
+    assert!(third.top() > second.bottom(), "available agents start below the installed group");
+    assert!(third.right() < fourth.left() && third.top() == fourth.top(), "available agents fill a row left to right");
+    assert!(cx.debug_bounds(name("acp-manage", opencode)).is_some());
+    assert!(cx.debug_bounds(name("acp-connect", antigravity)).is_some(), "sign-in is the primary action");
+    assert!(cx.debug_bounds(name("acp-manage", antigravity)).is_none());
+    assert!(cx.debug_bounds(name("acp-connect", claude)).is_some());
+
+    cx.simulate_resize(size(px(420.0), px(720.0)));
+    cx.draw_frame().unwrap();
+    assert!(agent(&mut cx, claude).unwrap().top() > agent(&mut cx, opencode).unwrap().bottom(), "narrow windows stack every agent");
+    cx.simulate_resize(size(px(1200.0), px(780.0)));
+    cx.draw_frame().unwrap();
+
+    for (group, hidden) in [(0, opencode), (1, claude)] {
+        let header = cx.debug_bounds(name("acp-group", group)).unwrap();
+        cx.simulate_click(header.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        assert!(agent(&mut cx, hidden).is_none(), "group {group} should collapse");
+        cx.simulate_click(header.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        assert!(agent(&mut cx, hidden).is_some(), "group {group} should expand again");
+    }
+
+    let toggle = cx.debug_bounds("toggle-acp-agents").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, _| assert!(!s.settings.acp_agents_enabled));
+
+    let manage = cx.debug_bounds(name("acp-manage", opencode)).unwrap();
+    cx.simulate_click(manage.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("settings-navigation").is_some(), "escape dismisses the row menu, not Settings");
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("settings-navigation").is_none(), "escape still closes Settings once the menu is gone");
 }
 
 #[test]

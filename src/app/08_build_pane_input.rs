@@ -445,6 +445,7 @@ fn run_gui() -> Result<()> {
                         shortcut_map: shortcuts::Keymap::new(&app_settings.keybinds),
                         shortcuts_ui: ShortcutsUi::default(),
                         acp_agents: crate::acp_agents::Discovery::default(),
+                        acp_collapsed: [false; 2],
                         skills: SkillsUi::default(),
                         settings_focus: cx.focus_handle(),
                         browser_install: BrowserInstallState::Checking,

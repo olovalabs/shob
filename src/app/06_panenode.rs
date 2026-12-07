@@ -599,6 +599,8 @@ struct AppState {
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
     acp_agents: crate::acp_agents::Discovery,
+    /// Collapsed state of the ACP settings groups: [installed, available].
+    acp_collapsed: [bool; 2],
     skills: SkillsUi,
     settings_focus: gpui::FocusHandle,
     browser_install: BrowserInstallState,
