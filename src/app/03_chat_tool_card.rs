@@ -1451,6 +1451,21 @@ impl ChatRowCache {
             .map_or(self.state.cursor, |worker| worker.index);
         self.invalidate_from(first);
     }
+
+    fn release_cached(&mut self) -> Self {
+        let conversation = self.conversation.take();
+        let scroll_rows = std::mem::take(&mut self.scroll_rows);
+        std::mem::replace(
+            self,
+            Self {
+                conversation,
+                scroll_rows,
+                dirty: true,
+                workers_dirty: true,
+                ..Default::default()
+            },
+        )
+    }
 }
 
 /// Row storage is shared with list callbacks; invalidation drops mutable

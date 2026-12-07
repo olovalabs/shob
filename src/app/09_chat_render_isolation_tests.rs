@@ -174,6 +174,7 @@ mod chat_render_isolation_tests {
         let first_view = state.read_with(&cx, |state, _| {
             let chat = &state.pane_ref(1).unwrap().chat;
             assert!(!chat.row_cache.borrow().rows.is_empty());
+            assert_eq!(chat.list_state.item_count(), 1);
             chat.view.borrow().as_ref().unwrap().entity_id()
         });
         cx.update_window_entity(&state, |state, window, cx| {
@@ -217,6 +218,7 @@ mod chat_render_isolation_tests {
                 first_view
             );
             assert!(!pane.chat.row_cache.borrow().rows.is_empty());
+            assert_eq!(pane.chat.list_state.item_count(), 1);
             assert_eq!(pane.chat.messages[0].text, "A **saved** answer.");
             assert_eq!(pane.chat.shob_session_id.as_deref(), Some("saved-session"));
             assert_eq!(pane.chat.agent_draft, "Unsent draft");
@@ -226,6 +228,65 @@ mod chat_render_isolation_tests {
             state.release_inactive_resources(cx);
             assert!(state.pane_ref(1).unwrap().chat.view.borrow().is_none());
         });
+    }
+
+    #[test]
+    fn inactive_idle_unload_keeps_transcript_scroll_range_and_anchor() {
+        let mut app = TestAppContext::new();
+        let (mut cx, state) = open_app(&mut app);
+        let count = 80;
+        cx.update_window_entity(&state, |state, _, cx| {
+            let pane = state.pane_mut(1).unwrap();
+            pane.chat.active = true;
+            pane.chat.messages.extend((0..count).map(|index| {
+                Arc::new(ChatMessage::new(ChatRole::Status, format!("Status {index}")))
+            }));
+            cx.notify();
+        });
+        draw(&mut cx);
+        let target = gpui::ListOffset {
+            item_ix: 10,
+            offset_in_item: px(4.0),
+        };
+        cx.update_window_entity(&state, |state, _, cx| {
+            let chat = &state.pane_ref(1).unwrap().chat;
+            chat.list_state.scroll_to(target);
+            chat.notify_content(cx);
+        });
+        draw(&mut cx);
+        let (anchor, max_before) = state.read_with(&cx, |state, _| {
+            let list = &state.pane_ref(1).unwrap().chat.list_state;
+            assert_eq!(list.item_count(), count);
+            assert!(list.max_offset_for_scrollbar().y > px(0.0));
+            (list.logical_scroll_top(), list.max_offset_for_scrollbar().y)
+        });
+        assert_eq!(anchor, target);
+
+        for cycle in 0..3 {
+            cx.update_window_entity(&state, |state, window, cx| {
+                if cycle == 0 {
+                    state.create_project_session(0, SessionKind::Terminal, window, cx);
+                } else {
+                    state.projects[0].active_session_idx = 1;
+                }
+                state.release_inactive_resources(cx);
+                let pane = state.pane_ref(1).unwrap();
+                assert!(pane.chat.view.borrow().is_none());
+                assert!(pane.chat.row_cache.borrow().rows.is_empty());
+            });
+            draw(&mut cx);
+            cx.update_window_entity(&state, |state, _, cx| {
+                state.projects[0].active_session_idx = 0;
+                cx.notify();
+            });
+            draw(&mut cx);
+            state.read_with(&cx, |state, _| {
+                let list = &state.pane_ref(1).unwrap().chat.list_state;
+                assert_eq!(list.item_count(), count);
+                assert_eq!(list.logical_scroll_top(), anchor);
+                assert!((list.max_offset_for_scrollbar().y - max_before).abs() <= px(1.0));
+            });
+        }
     }
 
     #[test]

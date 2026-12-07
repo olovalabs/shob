@@ -393,6 +393,51 @@ mod chat_row_cache_tests {
         build(&chat);
         assert!(snapshot.borrow().rows.is_empty());
     }
+
+    #[test]
+    fn releasing_row_cache_preserves_list_count_and_scroll_anchor() {
+        let mut chat = PaneChat::default();
+        for i in 0..4 {
+            chat.messages.push(Arc::new(ChatMessage::new(
+                ChatRole::Status,
+                format!("Status {i}"),
+            )));
+        }
+        let key = 42;
+        build(&chat);
+        chat.list_source(false).sync_rows(4, key);
+        let anchor = gpui::ListOffset {
+            item_ix: 2,
+            offset_in_item: px(9.0),
+        };
+        chat.list_state.scroll_to(anchor);
+
+        let dropped = chat.row_cache.borrow_mut().release_cached();
+        assert_eq!(dropped.rows.len(), 4);
+        assert!(chat.row_cache.borrow().rows.is_empty());
+
+        build(&chat);
+        chat.list_source(false).sync_rows(4, key);
+        assert_eq!(chat.list_state.item_count(), 4);
+        assert_eq!(chat.list_state.logical_scroll_top(), anchor);
+
+        // Appending while cached rows are released splices only the new rows.
+        drop(chat.row_cache.borrow_mut().release_cached());
+        chat.messages.push(Arc::new(ChatMessage::new(
+            ChatRole::Status,
+            "Status 4".into(),
+        )));
+        build(&chat);
+        chat.list_source(false).sync_rows(5, key);
+        assert_eq!(chat.list_state.item_count(), 5);
+        assert_eq!(chat.list_state.logical_scroll_top(), anchor);
+
+        // Replacing the cache without changing list_key resets instead of prepending duplicates.
+        *chat.row_cache.borrow_mut() = ChatRowCache::default();
+        build(&chat);
+        chat.list_source(false).sync_rows(5, key);
+        assert_eq!(chat.list_state.item_count(), 5);
+    }
 }
 
 fn worker_status_label(label: &str) -> &'static str {

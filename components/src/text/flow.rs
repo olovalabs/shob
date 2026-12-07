@@ -402,6 +402,9 @@ impl Element for FlowElement {
             }
             index += 1;
         }
+        if anchored && anchor_index == *count && changed {
+            correction = flow.lock().unwrap().prefix(*count) - anchor_origin;
+        }
         if changed || correction != 0. {
             let view = window.current_view();
             if let Some(row) = self.list_row.clone().filter(|row| row.preserve_anchor) {

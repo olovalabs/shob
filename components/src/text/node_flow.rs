@@ -21,25 +21,109 @@ enum FlowWrapper {
     },
 }
 
+const PROSE_LINE_HEIGHT: f32 = 23.0;
+const PROSE_CHARS_PER_LINE: usize = 90;
+
+fn estimate_wrapped_lines(paragraph: &Paragraph, chars_per_line: usize) -> usize {
+    let mut lines = 0;
+    let mut current = 0;
+    for node in &paragraph.children {
+        for ch in node.text.chars() {
+            if ch == '\n' {
+                lines += current.max(1).div_ceil(chars_per_line);
+                current = 0;
+            } else {
+                current += 1;
+            }
+        }
+    }
+    if current > 0 || lines == 0 {
+        lines += current.max(1).div_ceil(chars_per_line);
+    }
+    lines
+}
+
+fn estimate_table_height(table: &Table) -> f32 {
+    let columns = table
+        .children
+        .first()
+        .map_or(1, |row| row.children.len().max(1));
+    let lines: usize = table
+        .children
+        .iter()
+        .map(|row| {
+            row.children
+                .iter()
+                .enumerate()
+                .map(|(col, cell)| {
+                    let fraction = table
+                        .column_fractions
+                        .as_ref()
+                        .and_then(|fractions| fractions.get(col))
+                        .copied()
+                        .unwrap_or(1.0 / columns as f32);
+                    let width = (PROSE_CHARS_PER_LINE as f32 * fraction).round() as usize;
+                    estimate_wrapped_lines(&cell.children, width.max(16))
+                })
+                .max()
+                .unwrap_or(1)
+        })
+        .sum();
+    if lines <= 1 {
+        32.0
+    } else {
+        PROSE_LINE_HEIGHT * lines as f32 + 12.0
+    }
+}
+
 impl FlowFragment {
     pub(crate) fn is_heading(&self) -> bool {
         self.wrappers.is_empty() && matches!(self.node, Node::Heading { .. })
+    }
+
+    fn in_list(&self) -> bool {
+        self.wrappers
+            .iter()
+            .any(|wrapper| matches!(wrapper, FlowWrapper::Item { .. }))
     }
 
     pub(crate) fn selected_text(&self) -> String {
         self.node.selected_text()
     }
 
-    pub(crate) fn estimated_height(&self) -> f32 {
-        let Node::CodeBlock(code) = &self.node else {
+    fn estimate_prose_height(&self, paragraph: &Paragraph) -> f32 {
+        let lines = estimate_wrapped_lines(paragraph, PROSE_CHARS_PER_LINE);
+        if lines <= 1 {
             return 32.0;
+        }
+        let gap = if self.continuation || self.in_list() {
+            0.0
+        } else {
+            9.0
         };
-        // Count the fragment's lines, not the full fence retained for Copy.
-        let lines = code.state.lock().unwrap().text.split('\n').count();
-        let (first, last) = code.flow_edges.unwrap_or((true, true));
-        let header = if first && code.wrap.is_some() { 28.0 } else { 0.0 };
-        let edges = 22.0 * (u8::from(first) + u8::from(last)) as f32;
-        CODE_LINE_HEIGHT.as_f32() * lines as f32 + header + edges
+        PROSE_LINE_HEIGHT * lines as f32 + gap
+    }
+
+    pub(crate) fn estimated_height(&self) -> f32 {
+        match &self.node {
+            Node::CodeBlock(code) => {
+                // Count the fragment's lines, not the full fence retained for Copy.
+                let lines = code.state.lock().unwrap().text.split('\n').count();
+                let (first, last) = code.flow_edges.unwrap_or((true, true));
+                let header = if first && code.wrap.is_some() {
+                    28.0
+                } else {
+                    0.0
+                };
+                let edges = 22.0 * (u8::from(first) + u8::from(last)) as f32;
+                CODE_LINE_HEIGHT.as_f32() * lines as f32 + header + edges
+            }
+            Node::Paragraph(text) | Node::Heading { children: text, .. } => {
+                self.estimate_prose_height(text)
+            }
+            Node::Table(table) => estimate_table_height(table),
+            _ => 32.0,
+        }
     }
 
     pub(crate) fn render(
@@ -58,10 +142,7 @@ impl FlowFragment {
                 is_first: is_first && self.wrappers.is_empty(),
                 is_last: self.continuation,
                 after_heading: after_heading && self.wrappers.is_empty(),
-                in_list: self
-                    .wrappers
-                    .iter()
-                    .any(|wrapper| matches!(wrapper, FlowWrapper::Item { .. })),
+                in_list: self.in_list(),
                 ..Default::default()
             },
             context,
@@ -562,5 +643,31 @@ mod tests {
                 .iter()
                 .all(|cell| cell.children.is_empty())
         );
+    }
+
+    #[test]
+    fn estimated_height_scales_with_wrapped_prose_and_tables() {
+        let short = "Paragraph 500 **bold**.";
+        let long = "The scroll range should reserve wrapped lines before layout. ".repeat(14);
+        let table = format!("| col | tag |\n| --- | --- |\n| {long} | short |\n");
+        let source = format!("{short}\n\n{long}\n\n{table}");
+        let mut context = NodeContext::default();
+        let root = crate::text::format::markdown::parse(
+            &source,
+            &TextViewStyle::default(),
+            &mut context,
+            &HighlightTheme::default_light(),
+        )
+        .unwrap();
+        let fragments = root.flow_fragments();
+        assert!((fragments[0].estimated_height() - 32.0).abs() < f32::EPSILON);
+        assert!(fragments[1].estimated_height() > 150.0);
+        let body_row = fragments
+            .iter()
+            .find(|fragment| {
+                matches!(&fragment.node, Node::Table(table) if !table.children[0].header)
+            })
+            .expect("table body row fragment");
+        assert!(body_row.estimated_height() > 150.0);
     }
 }
