@@ -26,7 +26,7 @@ const PROSE_CHARS_PER_LINE: usize = 90;
 
 fn estimate_wrapped_lines(paragraph: &Paragraph, chars_per_line: usize) -> usize {
     let mut lines = 0;
-    let mut current = 0;
+    let mut current = 0usize;
     for node in &paragraph.children {
         for ch in node.text.chars() {
             if ch == '\n' {
