@@ -15,6 +15,8 @@ use crate::agent_bridge::{RpcResponseModel, decode_usage_with_model};
 pub(super) struct Session {
     wire: Wire,
     model: Option<RpcResponseModel>,
+    selected: Option<String>,
+    models: Option<Vec<Model>>,
     pub(super) effort: Effort,
     _gate: Option<tempfile::TempDir>,
 }
@@ -42,6 +44,8 @@ impl Session {
         let mut session = Self {
             wire,
             model: None,
+            selected: None,
+            models: None,
             effort: Effort::default(),
             _gate: Some(gate),
         };
@@ -68,24 +72,43 @@ impl Session {
         Ok(Self {
             wire,
             model: None,
+            selected: None,
+            models: None,
             effort: Effort::default(),
             _gate: None,
         })
     }
 
+    pub(super) fn is_alive(&mut self) -> bool {
+        self.wire.is_alive()
+    }
+
     pub(super) async fn probe(path: &Path, cwd: &Path) -> Result<Probe, String> {
         let mut session = Self::open_probe(path, cwd).await?;
-        let models = session.models().await?;
-        let state = session.discover_effort().await?;
+        session.discover_probe().await
+    }
+
+    pub(super) async fn discover_probe(&mut self) -> Result<Probe, String> {
+        self.models().await?;
+        let state = self.discover_effort().await?;
         let model = &state["model"];
         let current = model["provider"]
             .as_str()
             .zip(model["id"].as_str())
             .map(|(provider, id)| format!("{provider}/{id}"));
+        self.selected = current;
         Ok(Probe {
-            models,
-            current,
-            effort: session.effort,
+            models: self.models.clone().unwrap_or_default(),
+            current: self.selected.clone(),
+            effort: self.effort.clone(),
+        })
+    }
+
+    pub(super) fn cached_probe(&self) -> Option<Probe> {
+        Some(Probe {
+            models: self.models.clone()?,
+            current: self.selected.clone(),
+            effort: self.effort.clone(),
         })
     }
 
@@ -126,11 +149,12 @@ impl Session {
         if models.is_empty() {
             return Err(AUTH_MESSAGE.into());
         }
+        self.models = Some(models.clone());
         Ok(models)
     }
 
     pub(super) async fn select(&mut self, id: &str) -> Result<(), String> {
-        if id.is_empty() {
+        if id.is_empty() || self.selected.as_deref() == Some(id) {
             return Ok(());
         }
         let (provider, model_id) = id.split_once('/').ok_or("Invalid Pi model ID.")?;
@@ -138,7 +162,12 @@ impl Session {
             .call(json!({"type": "set_model", "provider": provider, "modelId": model_id}))
             .await?;
         self.model = RpcResponseModel::from_pi_model(&model);
+        self.selected = Some(id.to_owned());
         Ok(())
+    }
+
+    pub(super) fn selected_model(&self) -> Option<&str> {
+        self.selected.as_deref()
     }
 
     pub(super) async fn discover_effort(&mut self) -> Result<Value, String> {

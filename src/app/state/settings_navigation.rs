@@ -122,7 +122,7 @@ impl AppState {
     fn refresh_acp_agents(&mut self, force: bool, cx: &mut Context<Self>) {
         use crate::acp_agents::Discovery;
         let cwd = self.focused_pane_id.and_then(|id| self.pane_ref(id)).map(|pane| self.agent_working_directory(pane));
-        self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, cwd, force);
+        self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, cwd, force, None);
         if matches!(self.acp_agents, Discovery::Checking(_)) || (!force && self.acp_agents.paths().is_some()) {
             return;
         }
