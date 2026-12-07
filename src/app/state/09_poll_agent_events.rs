@@ -578,7 +578,7 @@ impl AppState {
                             pane.screen_scratch = Vec::new();
                             pane.chat.view.borrow_mut().take();
                             pane.chat.focused_scrollbar.borrow_mut().take();
-                            let rows = std::mem::take(&mut *pane.chat.row_cache.borrow_mut());
+                            let rows = pane.chat.row_cache.borrow_mut().release_cached();
                             let persist = persist_scrollback.then(|| {
                                 let counter = self.scrollback_generation.clone();
                                 let generation = counter.load(Ordering::SeqCst);
@@ -625,7 +625,7 @@ impl AppState {
                         pane.chat.view.borrow_mut().take();
                         pane.chat.focused_scrollbar.borrow_mut().take();
                         pane.screen_scratch = Vec::new();
-                        Some(std::mem::take(&mut *pane.chat.row_cache.borrow_mut()))
+                        Some(pane.chat.row_cache.borrow_mut().release_cached())
                     } else {
                         None
                     };

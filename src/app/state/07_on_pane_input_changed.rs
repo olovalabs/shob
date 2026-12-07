@@ -655,17 +655,32 @@ impl AppState {
     }
 
     fn toggle_worked_turn(&mut self, pane_id: usize, start: usize, cx: &mut Context<Self>) {
-        let Some(pane) = self.pane_mut(pane_id) else { return; };
+        let Some(pane) = self.pane_mut(pane_id) else {
+            return;
+        };
         if let Some(view) = &mut pane.chat.worker_view {
-            let turns = view.expanded_turns.entry(view.conversation_key.clone()).or_default();
-            if !turns.remove(&start) { turns.insert(start); }
+            let turns = view
+                .expanded_turns
+                .entry(view.conversation_key.clone())
+                .or_default();
+            if !turns.remove(&start) {
+                turns.insert(start);
+                view.list_state.pause_following_tail();
+            }
             view.invalidate_message_row(start);
             pane.chat.notify_worker_view(cx);
             cx.notify();
             return;
         }
-        let turns = pane.chat.expanded_turns.entry(pane.chat.conversation_key.clone()).or_default();
-        if !turns.remove(&start) { turns.insert(start); }
+        let turns = pane
+            .chat
+            .expanded_turns
+            .entry(pane.chat.conversation_key.clone())
+            .or_default();
+        if !turns.remove(&start) {
+            turns.insert(start);
+            pane.chat.list_state.pause_following_tail();
+        }
         pane.chat.invalidate_message_row(start);
         cx.notify();
     }

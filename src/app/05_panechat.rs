@@ -512,7 +512,7 @@ impl ChatRowCache {
     fn sync_scroll_rows(&mut self, list: &ListState, count: usize, reset: bool) {
         let rows = &self.rows[..count];
         let old = self.scroll_rows.len();
-        if reset {
+        if reset || old != list.item_count() {
             list.reset_with_uniform_height(count, CHAT_ROW_HEIGHT_HINT);
             list.set_follow_mode(FollowMode::Tail);
             self.scroll_rows.clear();
