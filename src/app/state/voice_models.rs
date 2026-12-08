@@ -1,9 +1,18 @@
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum VoiceTab {
+    #[default]
+    Models,
+    Cleanup,
+}
+
 #[derive(Default)]
 struct VoiceModelsUi {
     installed: Option<Vec<bool>>,
     scanning: bool,
     job: Option<VoiceModelJob>,
     message: Option<String>,
+    tab: VoiceTab,
+    search: Option<(Entity<InputState>, gpui::Subscription)>,
 }
 
 struct VoiceModelJob {
@@ -30,6 +39,23 @@ fn voice_download_bytes(bytes: u64) -> String {
 }
 
 impl AppState {
+    fn enter_voice_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.voice_models.search.is_none() {
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
+            let subscription = cx.subscribe(&search, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+            self.voice_models.search = Some((search, subscription));
+        }
+        self.scan_voice_models(cx);
+        self.agent_catalog.refresh();
+        if self.settings.acp_agents_enabled {
+            self.refresh_acp_agents(false, cx);
+        }
+    }
+
     fn scan_voice_models(&mut self, cx: &mut Context<Self>) {
         use crate::speech_models::{CATALOG, directory};
         if self.voice_models.scanning || self.voice_models.job.is_some() {
@@ -127,10 +153,11 @@ impl AppState {
         .detach();
     }
 
-    fn render_dictation_cleanup_setting(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> Div {
+    fn render_dictation_cleanup_setting(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         use crate::acp_agents::{AGENTS, DictationCleanup};
         use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
+        let tokens = self.tokens(cx);
         let selected = self.settings.dictation_cleanup_model.as_ref();
         let label = selected.map_or_else(
             || "Off".to_owned(),
@@ -143,12 +170,24 @@ impl AppState {
             },
         );
         let state = cx.entity().downgrade();
-        div().flex().flex_col().gap(px(6.0)).p(px(10.0)).rounded(px(8.0))
-            .border_1().border_color(tokens.titlebar_border)
-            .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM).child("Transcript cleanup"))
-            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                .child("When enabled, the draft stays unchanged while you speak. After Stop, Shob sends only the dictated text to your chosen provider and inserts the finished rewrite once."))
-            .child(div().flex().child(Button::new("dictation-cleanup-model").small().label(label)
+        div()
+            .id("voice-cleanup")
+            .debug_selector(|| "voice-cleanup".into())
+            .flex()
+            .gap(px(12.0))
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(tokens.card_border)
+            .bg(tokens.card_bg)
+            .when(narrow, |row| row.flex_col().items_start())
+            .when(!narrow, |row| row.items_center().justify_between())
+            .child(div().min_w_0().flex().flex_col().gap(px(2.0))
+                .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Transcript cleanup"))
+                .child(div().text_size(px(11.0)).text_color(tokens.text_secondary)
+                    .child("Sends the transcript to this model after you stop dictating.")))
+            .child(Button::new("dictation-cleanup-model").small().dropdown_caret(true).label(label)
                 .dropdown_menu_with_anchor(gpui::Anchor::TopLeft, move |menu, _, cx| {
                     let Some(state) = state.upgrade() else { return menu; };
                     let app = state.read(cx);
@@ -203,7 +242,7 @@ impl AppState {
                         menu = menu.item(model_item(model));
                     }
                     menu
-                })))
+                }))
     }
 
     fn set_dictation_cleanup_model(
@@ -217,97 +256,370 @@ impl AppState {
     }
 
     fn render_voice_models(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
-        use crate::speech_models::{CATALOG, Engine};
+        let tokens = self.tokens(cx);
+        let cleanup = crate::voice_dictation::supported_platform();
+        let tab = if cleanup { self.voice_models.tab } else { VoiceTab::Models };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .when(cleanup, |page| page.child(self.render_voice_tabs(tab, cx)))
+            .child(match tab {
+                VoiceTab::Models => self.render_voice_model_grid(narrow, cx).into_any_element(),
+                VoiceTab::Cleanup => self.render_dictation_cleanup_setting(narrow, cx).into_any_element(),
+            })
+            .when(cleanup, |page| {
+                page.child(
+                    div()
+                        .pt(px(14.0))
+                        .border_t_1()
+                        .border_color(tokens.card_border)
+                        .text_size(px(12.0))
+                        .text_color(tokens.text_secondary)
+                        .child("Audio is transcribed on this device and never leaves it. Set a downloaded model as default to show the mic in the agent composer; larger models may only add text after a pause."),
+                )
+            })
+    }
+
+    fn render_voice_tabs(&self, active: VoiceTab, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let tokens = self.tokens(cx);
+        div()
+            .id("voice-tabs")
+            .role(gpui::Role::TabList)
+            .flex()
+            .items_center()
+            .gap(px(18.0))
+            .border_b_1()
+            .border_color(tokens.card_border)
+            .children(
+                [(VoiceTab::Models, "Models"), (VoiceTab::Cleanup, "Cleanup")]
+                    .map(|(tab, label)| self.render_voice_tab(tab, label, tab == active, cx)),
+            )
+    }
+
+    fn render_voice_tab(
+        &self,
+        tab: VoiceTab,
+        label: &'static str,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let tokens = self.tokens(cx);
+        div()
+            .id(("voice-tab", tab as usize))
+            .debug_selector(move || format!("voice-tab-{label}"))
+            .role(gpui::Role::Tab)
+            .aria_label(label)
+            .aria_selected(selected)
+            .tab_index(0)
+            .relative()
+            .px(px(2.0))
+            .pb(px(9.0))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(if selected { tokens.text_primary } else { tokens.text_secondary })
+            .hover(move |el| el.text_color(tokens.text_primary))
+            .focus_visible(move |el| el.bg(tokens.card_hover))
+            .when(selected, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(-1.0))
+                        .h(px(2.0))
+                        .rounded_full()
+                        .bg(tokens.ring),
+                )
+            })
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.voice_models.tab = tab;
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.voice_models.tab = tab;
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn render_voice_model_grid(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+        use crate::speech_models::CATALOG;
 
         let tokens = self.tokens(cx);
+        let (query, needle) = self.voice_models.search.as_ref().map_or_else(
+            || (String::new(), String::new()),
+            |(input, _)| {
+                let query = input.read(cx).value().trim().to_owned();
+                let needle = query.to_lowercase();
+                (query, needle)
+            },
+        );
+        let matches: Vec<_> = CATALOG
+            .iter()
+            .enumerate()
+            .filter(|(_, model)| needle.is_empty() || model.name.to_lowercase().contains(&needle))
+            .collect();
         let page = div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .when(crate::voice_dictation::supported_platform(), |page| {
-                page.child(self.render_dictation_cleanup_setting(tokens, cx))
-            });
+            .gap(px(10.0))
+            .when_some(self.voice_models.search.as_ref(), |page, (input, _)| {
+                page.child(
+                    div()
+                        .w_full()
+                        .max_w(px(320.0))
+                        .child(Input::new(input).small().cleanable(true)),
+                )
+            })
+            .when(!crate::voice_dictation::supported_platform(), |page| {
+                page.child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(tokens.text_secondary)
+                        .child("Composer dictation requires Linux with PipeWire."),
+                )
+            })
+            .children(self.voice_models.message.as_ref().map(|message| {
+                div()
+                    .text_size(px(12.0))
+                    .text_color(tokens.block_failure)
+                    .child(message.clone())
+            }));
         let Some(installed) = &self.voice_models.installed else {
             return page.child(
                 div()
+                    .text_size(px(13.0))
                     .text_color(tokens.text_secondary)
                     .child("Checking downloaded models…"),
             );
         };
-        let busy = self.voice_models.scanning || self.voice_models.job.is_some();
-        page
-            .child(div().text_size(px(13.0)).text_color(tokens.text_secondary)
-                .child(if crate::voice_dictation::supported_platform() {
-                    "Set a downloaded model as the default to show the composer mic. Larger models may only update after a pause."
-                } else {
-                    "Models can be downloaded here. Composer dictation currently requires Linux with PipeWire."
+        page.child(if matches.is_empty() {
+            div()
+                .id("voice-models-empty")
+                .debug_selector(|| "voice-models-empty".into())
+                .text_size(px(13.0))
+                .text_color(tokens.text_secondary)
+                .child(format!("No models match “{query}”."))
+                .into_any_element()
+        } else {
+            div()
+                .grid()
+                .grid_cols(if narrow { 1 } else { 2 })
+                .gap(px(10.0))
+                .children(matches.into_iter().map(|(index, model)| {
+                    self.render_voice_model_card(index, model, installed[index], cx)
                 }))
-            .children(self.voice_models.message.as_ref().map(|message| {
-                div().text_size(px(13.0)).child(message.clone())
-            }))
-            .children(CATALOG.iter().enumerate().map(|(index, model)| {
-                let selected = installed[index] && self.settings.default_voice_model.as_deref() == Some(&model.id);
-                let job = self.voice_models.job.as_ref().filter(|job| job.index == index);
-                let size = if model.size >= 1_000_000_000 {
-                    format!("{:.1} GB", model.size as f64 / 1e9)
+                .into_any_element()
+        })
+    }
+
+    fn render_voice_model_card(
+        &self,
+        index: usize,
+        model: &'static crate::speech_models::Model,
+        installed: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::speech_models::Engine;
+
+        let tokens = self.tokens(cx);
+        let busy = self.voice_models.scanning || self.voice_models.job.is_some();
+        let selected = installed && self.settings.default_voice_model.as_deref() == Some(&model.id);
+        let job = self.voice_models.job.as_ref().filter(|job| job.index == index);
+        let progress = job.and_then(|job| job.progress.as_ref());
+        let size = if model.size >= 1_000_000_000 {
+            format!("{:.1} GB", model.size as f64 / 1e9)
+        } else {
+            format!("{} MB", model.size.div_ceil(1_000_000))
+        };
+        let languages = if model.languages == ["en"] {
+            "English".into()
+        } else if model.languages.len() == 1 {
+            model.languages[0].clone()
+        } else {
+            format!("{} languages", model.languages.len())
+        };
+        let engine = match model.engine {
+            Engine::Tstt => "tstt",
+            Engine::TranscribeCpp => "transcribe.cpp",
+        };
+        let mode = if model.supports_streaming { "Streaming" } else { "Batch" };
+        let detail: SharedString = format!("{mode} · {engine} · {}", model.license).into();
+        let meta = if model.supports_streaming {
+            format!("{size} · {languages} · {mode}")
+        } else {
+            format!("{size} · {languages}")
+        };
+        let status = match progress {
+            Some(progress) => {
+                let bytes = progress.bytes_written();
+                let percent = bytes * 100 / model.size;
+                let label = if progress.is_cancelled() {
+                    "Cancelling…"
+                } else if bytes == model.size {
+                    "Verifying…"
                 } else {
-                    format!("{} MB", model.size.div_ceil(1_000_000))
+                    "Downloading…"
                 };
-                let engine = match model.engine {
-                    Engine::Tstt => "tstt",
-                    Engine::TranscribeCpp => "transcribe.cpp",
-                };
-                let mode = if model.supports_streaming { "Streaming-capable" } else { "Batch" };
-                let languages = if model.languages == ["en"] { "English".into() } else if model.languages.len() == 1 {
-                    model.languages[0].clone()
-                } else {
-                    format!("{} languages", model.languages.len())
-                };
-                div().p(px(10.0)).rounded(px(8.0)).border_1().border_color(tokens.titlebar_border)
-                    .flex().gap(px(8.0))
-                    .when(narrow, |row| row.flex_col())
-                    .when(!narrow, |row| row.items_center().justify_between())
-                    .child(div().min_w_0().flex().flex_col().gap(px(2.0))
-                        .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM).child(model.name.clone()))
-                        .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                            .child(format!("{size} · {languages} · {mode} · {engine} · {}", model.license))))
-                    .child(div().flex().items_center().gap(px(6.0))
-                        .when(job.is_some(), |actions| {
-                            if let Some(progress) = job.and_then(|job| job.progress.as_ref()) {
-                                let cancelling = progress.is_cancelled();
-                                let bytes = progress.bytes_written();
-                                let status = if cancelling { "Cancelling…" } else if bytes == model.size { "Verifying…" } else { "Downloading…" };
-                                let percent = bytes * 100 / model.size;
-                                actions.child(div().flex().flex_col().text_size(px(12.0))
-                                    .child(status)
-                                    .child(format!("{} / {} ({percent}%)", voice_download_bytes(bytes), voice_download_bytes(model.size))))
-                                    .child(Button::new(("voice-cancel", index)).label("Cancel").disabled(cancelling)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(progress) = this.voice_models.job.as_ref()
-                                                .filter(|job| job.index == index).and_then(|job| job.progress.as_ref()) {
-                                                progress.cancel();
-                                                cx.notify();
-                                            }
-                                        })))
-                            } else {
-                                actions.child(div().text_size(px(12.0)).child("Removing…"))
-                            }
-                        })
-                        .when(job.is_none() && !installed[index], |actions| {
-                            actions.child(Button::new(("voice-download", index)).label("Download").disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| this.change_voice_model(index, false, cx))))
-                        })
-                        .when(job.is_none() && installed[index], |actions| {
-                            actions.child(Button::new(("voice-default", index)).label(if selected { "Default" } else { "Set default" })
-                                .disabled(busy || selected)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.settings.default_voice_model = Some(model.id.clone());
-                                    this.schedule_workspace_save(cx);
-                                    cx.notify();
-                                })))
-                                .child(Button::new(("voice-remove", index)).label("Remove").disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| this.change_voice_model(index, true, cx))))
-                        }))
-            }))
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .text_size(px(12.0))
+                            .child(div().text_color(tokens.text_secondary).child(label))
+                            .child(
+                                div()
+                                    .text_color(tokens.text_muted)
+                                    .child(format!(
+                                        "{} / {}",
+                                        voice_download_bytes(bytes),
+                                        voice_download_bytes(model.size)
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("voice-model-progress", index))
+                            .role(gpui::Role::ProgressIndicator)
+                            .aria_label("Download progress")
+                            .aria_value(format!("{percent}%"))
+                            .h(px(4.0))
+                            .w_full()
+                            .rounded_full()
+                            .bg(tokens.pill_inactive_bg)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(percent as f32 / 100.0))
+                                    .rounded_full()
+                                    .bg(tokens.ring),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            None if job.is_some() => div()
+                .text_size(px(12.0))
+                .text_color(tokens.text_secondary)
+                .child("Removing…")
+                .into_any_element(),
+            None => div()
+                .id(("voice-model-meta", index))
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(tokens.text_secondary)
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+                })
+                .child(meta)
+                .into_any_element(),
+        };
+        let actions = div().flex().items_center().gap(px(6.0));
+        let actions = match progress {
+            Some(progress) => actions.child(
+                Button::new(("voice-cancel", index))
+                    .small()
+                    .label("Cancel")
+                    .disabled(progress.is_cancelled())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(progress) = this
+                            .voice_models
+                            .job
+                            .as_ref()
+                            .filter(|job| job.index == index)
+                            .and_then(|job| job.progress.as_ref())
+                        {
+                            progress.cancel();
+                            cx.notify();
+                        }
+                    })),
+            ),
+            None if job.is_some() => actions,
+            None if !installed => actions.child(
+                Button::new(("voice-download", index))
+                    .small()
+                    .label("Download")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_voice_model(index, false, cx)
+                    })),
+            ),
+            None => actions
+                .when(!selected, |actions| {
+                    actions.child(
+                        Button::new(("voice-default", index))
+                            .small()
+                            .label("Set default")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.settings.default_voice_model = Some(model.id.clone());
+                                this.schedule_workspace_save(cx);
+                                cx.notify();
+                            })),
+                    )
+                })
+                .when(selected, |actions| {
+                    actions.child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .rounded_full()
+                            .bg(tokens.ring.opacity(0.12))
+                            .text_color(tokens.ring)
+                            .text_size(px(11.0))
+                            .child("Default"),
+                    )
+                })
+                .child(
+                    Button::new(("voice-remove", index))
+                        .small()
+                        .label("Remove")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.change_voice_model(index, true, cx)
+                        })),
+                ),
+        };
+        div()
+            .id(("voice-model", index))
+            .debug_selector(move || format!("voice-model-{index}"))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(12.0))
+            .p(px(12.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(tokens.card_border)
+            .bg(tokens.card_bg)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(model.name.clone()),
+                    )
+                    .child(status),
+            )
+            .child(actions)
     }
 }

@@ -74,9 +74,9 @@ impl SettingsSection {
             ),
             Self::Voice => (
                 "settings-nav-voice",
-                "Voice Models",
-                "Download and manage local speech-to-text models.",
-                "icons/download.svg",
+                "Voice",
+                "",
+                "icons/mic.svg",
             ),
             Self::Updates => (
                 "settings-nav-updates",
@@ -139,13 +139,7 @@ impl AppState {
             SettingsSection::Shortcuts => self.enter_shortcut_settings(window, cx),
             SettingsSection::Skills => self.enter_skills_settings(window, cx),
             SettingsSection::Acp => self.refresh_acp_agents(false, cx),
-            SettingsSection::Voice => {
-                self.scan_voice_models(cx);
-                self.agent_catalog.refresh();
-                if self.settings.acp_agents_enabled {
-                    self.refresh_acp_agents(false, cx);
-                }
-            }
+            SettingsSection::Voice => self.enter_voice_settings(window, cx),
             _ => {}
         }
     }
@@ -574,12 +568,14 @@ impl AppState {
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .child(page.title),
                                                 )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(13.0))
-                                                        .text_color(tokens.text_secondary)
-                                                        .child(page.description),
-                                                ),
+                                                .when(!page.description.is_empty(), |header| {
+                                                    header.child(
+                                                        div()
+                                                            .text_size(px(13.0))
+                                                            .text_color(tokens.text_secondary)
+                                                            .child(page.description),
+                                                    )
+                                                }),
                                         )
                                         .child(content),
                                 ),

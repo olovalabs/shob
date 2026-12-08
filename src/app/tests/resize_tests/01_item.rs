@@ -704,6 +704,72 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
 }
 
 #[test]
+fn voice_settings_pairs_models_searches_and_routes_tabs() {
+    use crate::speech_models::CATALOG;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.open_settings(window, cx);
+        s.settings_section = SettingsSection::Voice;
+        s.enter_voice_settings(window, cx);
+    });
+    cx.run_until_parked();
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.voice_models.installed = Some(vec![false; CATALOG.len()]);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let (first, second, third) = (
+        cx.debug_bounds("voice-model-0").unwrap(),
+        cx.debug_bounds("voice-model-1").unwrap(),
+        cx.debug_bounds("voice-model-2").unwrap(),
+    );
+    assert!(first.right() < second.left() && first.top() == second.top(), "models fill a row two at a time");
+    assert!(third.top() > second.bottom(), "the third model starts the next row");
+
+    let whisper = CATALOG.iter().position(|model| model.name == "Whisper Medium").unwrap();
+    let card = |index: usize| -> &'static str { Box::leak(format!("voice-model-{index}").into_boxed_str()) };
+    let search = |cx: &mut VisualTestContext, value: &str| {
+        cx.update_window_entity(&state, |s, window, cx| {
+            let (input, _) = s.voice_models.search.as_ref().expect("search input");
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        });
+        cx.draw_frame().unwrap();
+    };
+    search(&mut cx, "WHISPER");
+    assert!(cx.debug_bounds(card(0)).is_none(), "search hides non-matching models");
+    assert!(cx.debug_bounds(card(whisper)).is_some(), "search ignores case");
+    search(&mut cx, "no such model");
+    assert!(cx.debug_bounds("voice-models-empty").is_some());
+    assert!(cx.debug_bounds(card(whisper)).is_none());
+    search(&mut cx, "");
+    assert!(cx.debug_bounds(card(0)).is_some());
+    assert!(cx.debug_bounds("voice-models-empty").is_none());
+
+    cx.simulate_resize(size(px(420.0), px(780.0)));
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds(card(1)).unwrap().top() > cx.debug_bounds(card(0)).unwrap().bottom(), "narrow windows stack every model");
+    cx.simulate_resize(size(px(1200.0), px(780.0)));
+    cx.draw_frame().unwrap();
+
+    if crate::voice_dictation::supported_platform() {
+        let cleanup = cx.debug_bounds("voice-tab-Cleanup").unwrap();
+        cx.simulate_click(cleanup.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("voice-cleanup").is_some());
+        assert!(cx.debug_bounds(card(0)).is_none(), "cleanup hides the model grid");
+
+        let models = cx.debug_bounds("voice-tab-Models").unwrap();
+        cx.simulate_click(models.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds(card(0)).is_some());
+        assert!(cx.debug_bounds("voice-cleanup").is_none());
+    } else {
+        assert!(cx.debug_bounds("voice-tabs").is_none(), "platforms without dictation hide the cleanup tab");
+    }
+}
+
+#[test]
 fn theme_picker_keeps_all_palettes_reachable_at_narrow_width() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
