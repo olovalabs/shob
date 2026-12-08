@@ -29,15 +29,8 @@ fn chat_tool_card(
                 host,
             );
             calls = calls.child(details);
-        } else if let Some(preview) = tool_result_preview(tool, index, tokens) {
-            calls = calls.child(preview.pl(px(22.0)));
         }
         if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
-            calls = calls.relative().child(marker);
-        }
-        if tool.expanded && !tool.output.is_empty()
-            && let Some(marker) = tool_paint_marker(tool.id.as_deref(), true)
-        {
             calls = calls.relative().child(marker);
         }
         return calls;
@@ -67,14 +60,6 @@ fn chat_tool_card(
         if calls.is_empty() || tool.expanded_output {
             card = card.child(chat_tool_content(pane_id, index, tool, tokens, on_show_more));
         }
-    } else if (calls.len() == 1 || tool.state != ToolState::Running)
-        && let Some(error) = calls.iter().find_map(|call| call.error.as_deref())
-    {
-        card = card.child(codemode_call_error(error, tokens));
-    } else if calls.is_empty()
-        && let Some(preview) = tool_result_preview(tool, index, tokens)
-    {
-        card = card.child(preview.pl(px(22.0)));
     }
     card
 }
@@ -279,11 +264,6 @@ fn update_chat_tool(
     } else {
         tool_output_fields(output)
     };
-    let output_line = match &batch_result {
-        Some(result) => result.output_line().cloned(),
-        None if state == ToolState::Failed && chat_batch::is_batch(&name) => tool_result_line(&preview),
-        None => tool_result_line(&full),
-    };
     if let Some(index) = existing {
         let message = Arc::make_mut(&mut messages[index]);
         let tool = message.tool.as_mut().expect("matched a tool message");
@@ -305,7 +285,6 @@ fn update_chat_tool(
         }
         // Some backends send a terminal status without repeating the latest output.
         if !full.is_empty() {
-            tool.output_line = output_line;
             tool.output = full;
             tool.preview = preview;
             tool.preview_truncated = truncated;
@@ -333,7 +312,6 @@ fn update_chat_tool(
                 output: full,
                 preview,
                 preview_truncated: truncated,
-                output_line,
                 batch_result,
                 codemode_report: None,
                 state,
@@ -795,7 +773,6 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     output: SharedString::from(""),
                     preview: SharedString::from(""),
                     preview_truncated: false,
-                    output_line: None,
                     batch_result: None,
                     codemode_report: None,
                     state: ToolState::Running,
@@ -1348,7 +1325,6 @@ enum ChatRow {
         has_details: bool,
         calls: usize,
         failed: usize,
-        last_result: Option<(usize, Arc<ChatMessage>)>,
     },
     Subagents {
         start: usize,

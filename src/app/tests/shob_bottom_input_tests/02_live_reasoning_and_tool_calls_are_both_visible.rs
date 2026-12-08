@@ -64,7 +64,7 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
     );
     assert!(cx.debug_bounds("thinking-row-0").is_some());
     let read = cx.debug_bounds("tool-row-1").expect("read row");
-    assert!(cx.debug_bounds("tool-result-preview-1").is_some(), "read output appears before the tool ends or is opened");
+    assert!(cx.debug_bounds("tool-result-preview-1").is_none(), "live results stay hidden until opened");
     assert!(cx.debug_bounds("tool-output-1").is_none());
     let shell = cx.debug_bounds("tool-row-2").expect("running shell row");
     let label = cx.debug_bounds("tool-label-2").expect("long shell label");
@@ -77,6 +77,8 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
         Modifiers::default(),
     );
     cx.draw_frame().expect("draw expanded read");
+    assert!(cx.debug_bounds("tool-output-1").is_some());
+    capture_chat_test(&mut cx, "tool-row-open.png");
     let read = cx.debug_bounds("tool-row-1").expect("expanded read header");
     let shell = cx
         .debug_bounds("tool-row-2")

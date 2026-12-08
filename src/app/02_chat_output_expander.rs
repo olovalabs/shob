@@ -334,38 +334,6 @@ fn tool_paint_marker(id: Option<&str>, output: bool) -> Option<impl IntoElement>
     )
 }
 
-fn tool_result_line(output: &str) -> Option<SharedString> {
-    let start = output.ceil_char_boundary(output.len().saturating_sub(512));
-    output[start..].split(['\n', '\r']).rev().find_map(|line| {
-        let line: String = line.trim().chars().filter(|ch| !ch.is_control()).take(120).collect();
-        (!line.is_empty()).then(|| SharedString::from(line))
-    })
-}
-
-fn tool_result_preview(tool: &ChatTool, index: usize, tokens: ThemeTokens) -> Option<Div> {
-    let preview = tool.output_line.clone()?;
-    let shell = tool.display.activity() == ToolActivity::Shell;
-    let mut line = div()
-        .debug_selector(move || {
-            if shell { "shell-output-preview".into() } else { format!("tool-result-preview-{index}") }
-        })
-        .min_w_0()
-        .truncate()
-        .text_size(px(12.0))
-        .line_height(px(18.0))
-        .font_family(MONO_FONT)
-        .text_color(if tool.state == ToolState::Failed {
-            tokens.block_failure
-        } else {
-            tokens.text_muted
-        })
-        .child(preview);
-    if let Some(marker) = tool_paint_marker(tool.id.as_deref(), true) {
-        line = line.relative().child(marker);
-    }
-    Some(line)
-}
-
 fn codemode_call_rows(pane_id: usize, index: usize, calls: &[embedded::CodemodeCall], tool: &ChatTool, tokens: ThemeTokens, host: &UiHost) -> Div {
     div().ml(px(8.0)).pl(px(10.0)).min_w_0().flex().flex_col()
         .border_l_1().border_color(tokens.chat().border)
@@ -459,10 +427,6 @@ fn codemode_call_status(call: &embedded::CodemodeCall, tokens: ThemeTokens) -> O
         _ => return None,
     };
     Some(div().flex_shrink_0().text_color(color).child(status))
-}
-
-fn codemode_call_error(error: &str, tokens: ThemeTokens) -> Div {
-    div().pl(px(24.0)).min_w_0().truncate().text_size(px(12.0)).text_color(tokens.block_failure).child(error.to_owned())
 }
 
 fn chat_tool_content(

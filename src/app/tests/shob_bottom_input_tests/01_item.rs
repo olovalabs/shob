@@ -907,10 +907,6 @@ fn shell_status_metadata_does_not_replace_output() {
         let tool = messages[0].tool.as_ref().unwrap();
         assert!(tool.state == ToolState::Completed);
         assert_eq!(tool.output.as_ref(), expected);
-        assert_eq!(
-            tool.output_line.as_deref(),
-            (!expected.is_empty()).then_some(expected)
-        );
     }
 }
 

@@ -11,7 +11,7 @@ use crate::{
     chat_tool_output_block, clip_tool_text, first_line, grep_count_label, grep_text_match_count,
     summarize_tool_activity, tool_activity_chevron, tool_activity_file, tool_activity_icon,
     tool_activity_label, tool_activity_row, tool_activity_target, tool_activity_title,
-    tool_edit_stat, tool_failure_label, tool_input_change_counts, tool_result_line, tool_view,
+    tool_edit_stat, tool_failure_label, tool_input_change_counts, tool_paint_marker, tool_view,
 };
 
 pub fn is_batch(name: &str) -> bool {
@@ -129,7 +129,6 @@ struct BatchItem {
     skipped: bool,
     output: SharedString,
     preview: SharedString,
-    output_line: Option<SharedString>,
     omitted_bytes: usize,
     match_count: Option<u64>,
 }
@@ -151,14 +150,6 @@ impl BatchResult {
 
     pub fn skipped_count(&self) -> usize {
         self.skipped
-    }
-
-    pub fn output_line(&self) -> Option<&SharedString> {
-        self.items
-            .iter()
-            .rev()
-            .flatten()
-            .find_map(|item| item.output_line.as_ref())
     }
 
     pub fn parse(output: &str) -> Option<Self> {
@@ -235,7 +226,6 @@ impl BatchResult {
                 title: crate::tool_title(&item.tool).into(),
                 failed: item.is_error && !skipped,
                 skipped,
-                output_line: tool_result_line(&output),
                 output,
                 preview,
                 omitted_bytes,
@@ -356,6 +346,7 @@ pub fn details(
     host: &UiHost,
 ) -> Div {
     let result = tool.batch_result.as_ref();
+    let mut showing_output = false;
     for index in 0..known_count(tool).unwrap_or(0).min(MAX_BATCH_CALLS) {
         let call = tool.display.batch_calls.views.get(index);
         let item = result.and_then(|result| result.items[index].as_ref());
@@ -452,6 +443,7 @@ pub fn details(
         let mut row = div().w_full().min_w_0().flex().flex_col().child(header);
         if expanded {
             if let Some(item) = item.filter(|item| !item.output.is_empty()) {
+                showing_output = true;
                 row = row.child(
                     div()
                         .pl(px(20.0))
@@ -498,30 +490,10 @@ pub fn details(
                 ));
             }
         }
-        if !expanded
-            && let Some(item) = item
-            && let Some(text) = item.output_line.clone()
-        {
-            row = row.child(
-                div()
-                    .debug_selector(move || format!("tool-call-preview-{message_index}-{index}"))
-                    .pl(px(24.0))
-                    .min_w_0()
-                    .truncate()
-                    .line_height(px(18.0))
-                    .font_family(crate::MONO_FONT)
-                    .text_size(px(12.0))
-                    .text_color(if item.failed {
-                        tokens.block_failure
-                    } else {
-                        tokens.text_muted
-                    })
-                    .child(text),
-            );
-        }
         body = body.child(row);
     }
     if result.is_none() && tool.state != ToolState::Running && !tool.output.is_empty() {
+        showing_output = true;
         body = body
             .child(chat_tool_output_block(
                 format!("calls-error-{pane_id}-{message_index}").into(),
@@ -547,6 +519,9 @@ pub fn details(
                     }),
                 ))
             });
+    }
+    if showing_output && let Some(marker) = tool_paint_marker(tool.id.as_deref(), true) {
+        body = body.relative().child(marker);
     }
     let notice = match result {
         Some(result) if !result.complete => {

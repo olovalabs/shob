@@ -201,7 +201,6 @@ struct ChatTool {
     /// never scans or copies the full result unless the reader expands it.
     preview: SharedString,
     preview_truncated: bool,
-    output_line: Option<SharedString>,
     batch_result: Option<Arc<chat_batch::BatchResult>>,
     codemode_report: Option<Arc<embedded::CodemodeReport>>,
     state: ToolState,

@@ -586,7 +586,6 @@ impl AppState {
                 checkpoints.push(checkpoint);
                 let details = &visible[cursor..message.worked_end];
                 let (mut calls, mut failed, mut has_details) = (0, 0, false);
-                let mut last_result = None;
                 let mut stopped = false;
                 for (offset, detail) in details.iter().enumerate() {
                     has_details |= Some(cursor + offset) != message.worked_answer
@@ -601,9 +600,6 @@ impl AppState {
                             calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
                             failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
                                 .max(usize::from(tool.state == ToolState::Failed));
-                        }
-                        if !open && tool.output_line.is_some() {
-                            last_result = Some((cursor + offset, detail.clone()));
                         }
                     }
                 }
@@ -625,7 +621,6 @@ impl AppState {
                     has_details,
                     calls,
                     failed,
-                    last_result,
                 });
                 worked = Some(WorkedRange {
                     start: cursor,
@@ -855,7 +850,6 @@ impl AppState {
                 has_details,
                 calls,
                 failed,
-                last_result,
             } => {
                 let start = *start;
                 let pane_id = snapshot.pane_id;
@@ -905,12 +899,6 @@ impl AppState {
                             .child(format!("· {failed} failed")),
                     ))
                     .when(*has_details, |header| header.child(tool_activity_chevron(*open, tokens)))
-                    .when_some(last_result.as_ref(), |header, (index, message)| {
-                        let tool = message.tool.as_ref().expect("last tool result");
-                        header
-                            .when_some(tool_paint_marker(tool.id.as_deref(), false), |header, marker| header.relative().child(marker))
-                            .children(tool_result_preview(tool, *index, tokens))
-                    })
                     .child(div().ml(px(4.0)).flex_1().h(px(1.0)).bg(tokens.chat().border))
                     .into_any_element()
             }
@@ -950,15 +938,10 @@ impl AppState {
                 let start = *start;
                 let mut group = div().w_full().min_w_0().flex().flex_col();
                 if !live {
-                    let mut last_result = None;
                     if !*open {
-                        for (offset, message) in messages.iter().enumerate() {
-                            let Some(tool) = message.tool.as_ref() else { continue };
-                            if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
+                        for message in messages.iter() {
+                            if let Some(marker) = tool_paint_marker(message.tool.as_ref().and_then(|tool| tool.id.as_deref()), false) {
                                 group = group.relative().child(marker);
-                            }
-                            if tool.output_line.is_some() {
-                                last_result = Some((start + offset, tool));
                             }
                         }
                     }
@@ -999,9 +982,6 @@ impl AppState {
                             })
                             .child(tool_activity_chevron(*open, tokens)),
                     );
-                    if let Some((index, tool)) = last_result {
-                        group = group.children(tool_result_preview(tool, index, tokens).map(|preview| preview.pl(px(22.0))));
-                    }
                 } else {
                     group = group.child(
                         tool_activity_row(tokens)

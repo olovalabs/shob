@@ -305,8 +305,9 @@ fn batch_tool_row_stays_visible_after_completion() {
         chat.notify_content(cx);
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("tool-call-preview-0-2").is_some());
-    assert!(cx.debug_bounds("tool-call-preview-0-0").is_none());
+    assert!(cx.debug_bounds("tool-call-0-2").is_some());
+    assert!(cx.debug_bounds("tool-call-preview-0-2").is_none());
+    assert!(cx.debug_bounds("tool-call-output-0-2").is_none());
     cx.update_window_entity(&state, |s, _, cx| {
             let messages = s.pane_mut(pane_id).unwrap().chat.visible_messages_mut();
             push_chat_event(
@@ -435,8 +436,19 @@ fn replay_shell_feedback(samples: usize, history: usize) {
             s.poll_agent_events(cx);
         });
         cx.draw_frame().unwrap();
-        assert!(cx.debug_bounds("shell-output-preview").is_some());
-        assert!(!timing::tool_paint_due(&id, true), "visible preview was painted");
+        assert!(cx.debug_bounds("shell-output-preview").is_none());
+        if let Some(row) = row.filter(|_| history == 0) {
+            let output_selector = "tool-output-1";
+            assert!(cx.debug_bounds(output_selector).is_none());
+            let header = cx.debug_bounds(row).unwrap();
+            cx.simulate_click(header.center(), Modifiers::none());
+            cx.draw_frame().unwrap();
+            assert!(cx.debug_bounds(output_selector).is_some());
+            assert!(!timing::tool_paint_due(&id, true), "expanded output was painted");
+            cx.simulate_click(header.center(), Modifiers::none());
+            cx.draw_frame().unwrap();
+            assert!(cx.debug_bounds(output_selector).is_none());
+        }
 
         timing::tool_finished(&id);
         cx.update_window_entity(&state, |s, _, cx| {
@@ -464,7 +476,7 @@ fn replay_shell_feedback(samples: usize, history: usize) {
         if sample == 0 {
             let worked = if history == 0 { "worked-turn-1" } else { "worked-turn-2001" };
             assert!(cx.debug_bounds(worked).is_some(), "settled turn summary");
-            assert!(cx.debug_bounds("shell-output-preview").is_some());
+            assert!(cx.debug_bounds("shell-output-preview").is_none());
         }
     }
 }
