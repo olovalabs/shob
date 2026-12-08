@@ -198,6 +198,18 @@ fn startup_mark(label: &str) {
 }
 
 fn main() -> Result<ExitCode> {
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        let mut worker_args = std::env::args_os().skip(1);
+        if worker_args.next().as_deref() == Some(std::ffi::OsStr::new("--voice-worker")) {
+            let library = worker_args.next().ok_or_else(|| anyhow::anyhow!("Missing speech engine path"))?;
+            let model = worker_args.next().ok_or_else(|| anyhow::anyhow!("Missing speech model path"))?;
+            let budget = worker_args.next().and_then(|value| value.to_str()?.parse().ok())
+                .ok_or_else(|| anyhow::anyhow!("Missing speech worker memory limit"))?;
+            crate::voice_cpp::worker_main(Path::new(&library), Path::new(&model), budget)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     startup_mark("process entry");
     let mut args = std::env::args().skip(1).peekable();
     match args.peek().map(String::as_str) {
@@ -445,6 +457,8 @@ fn run_gui() -> Result<()> {
                         shortcut_map: shortcuts::Keymap::new(&app_settings.keybinds),
                         shortcuts_ui: ShortcutsUi::default(),
                         acp_agents: crate::acp_agents::Discovery::default(),
+                        voice_models: VoiceModelsUi::default(),
+                        voice_dictation: VoiceDictationUi::default(),
                         acp_collapsed: [false; 2],
                         skills: SkillsUi::default(),
                         settings_focus: cx.focus_handle(),
@@ -458,6 +472,9 @@ fn run_gui() -> Result<()> {
                         state.observe_appearance(window, cx);
                         state.refresh_project_editors(cx);
                         state.check_browser_install(cx);
+                        if state.settings.default_voice_model.is_some() {
+                            state.scan_voice_models(cx);
+                        }
                     });
 
                     // Close button / window-manager close: flush everything

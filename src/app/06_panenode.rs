@@ -599,6 +599,8 @@ struct AppState {
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
     acp_agents: crate::acp_agents::Discovery,
+    voice_models: VoiceModelsUi,
+    voice_dictation: VoiceDictationUi,
     /// Collapsed state of the ACP settings groups: [installed, available].
     acp_collapsed: [bool; 2],
     skills: SkillsUi,
@@ -735,6 +737,8 @@ include!("state/sidebar_folders.rs");
 include!("state/sidebar_message_search.rs");
 include!("state/sidebar_presentation.rs");
 include!("state/settings_navigation.rs");
+include!("state/voice_models.rs");
+include!("state/voice_dictation.rs");
 include!("state/shortcuts.rs");
 include!("state/shortcut_settings.rs");
 include!("state/command_palette.rs");

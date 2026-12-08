@@ -1,5 +1,6 @@
 impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.stop_hidden_dictation(window);
         let inset = window_chrome::titlebar_inset(window);
         let content = self.render_app(window, cx);
         let content = if inset > px(0.0) {
@@ -12,12 +13,15 @@ impl Render for AppState {
         } else {
             content
         };
-        if let Some(dialogs) = Root::render_dialog_layer(window, cx) {
-            div().relative().size_full().child(content)
-                .child(gpui::deferred(dialogs).with_priority(1)).into_any_element()
-        } else {
-            content
+        let toast = self.render_dictation_toast(window, cx);
+        let dialogs = Root::render_dialog_layer(window, cx);
+        if toast.is_none() && dialogs.is_none() {
+            return content;
         }
+        div().relative().size_full().child(content)
+            .children(toast)
+            .children(dialogs.map(|dialogs| gpui::deferred(dialogs).with_priority(1)))
+            .into_any_element()
     }
 }
 

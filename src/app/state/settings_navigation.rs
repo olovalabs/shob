@@ -9,7 +9,7 @@ impl SettingsSection {
     const GROUPS: [(&str, &[Self]); 3] = [
         ("Personal", &[Self::Appearance, Self::Themes, Self::Skills, Self::Shortcuts]),
         ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
-        ("Application", &[Self::Browser, Self::Acp, Self::Updates]),
+        ("Application", &[Self::Browser, Self::Acp, Self::Voice, Self::Updates]),
     ];
 
     fn page(self) -> SettingsPage {
@@ -72,6 +72,12 @@ impl SettingsSection {
                 "Connect coding agents installed on this device.",
                 "icons/terminal.svg",
             ),
+            Self::Voice => (
+                "settings-nav-voice",
+                "Voice Models",
+                "Download and manage local speech-to-text models.",
+                "icons/download.svg",
+            ),
             Self::Updates => (
                 "settings-nav-updates",
                 "Updates",
@@ -133,6 +139,7 @@ impl AppState {
             SettingsSection::Shortcuts => self.enter_shortcut_settings(window, cx),
             SettingsSection::Skills => self.enter_skills_settings(window, cx),
             SettingsSection::Acp => self.refresh_acp_agents(false, cx),
+            SettingsSection::Voice => self.scan_voice_models(cx),
             _ => {}
         }
     }
@@ -457,6 +464,7 @@ impl AppState {
             SettingsSection::Browser => self.render_browser_section(cx),
             SettingsSection::Skills => self.render_skills_section(narrow_content, cx),
             SettingsSection::Acp => self.render_acp_settings(narrow_content, cx),
+            SettingsSection::Voice => self.render_voice_models(narrow_content, cx),
             SettingsSection::Updates => self.render_updates(cx),
         };
         let titlebar = self

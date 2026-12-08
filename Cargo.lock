@@ -2404,6 +2404,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "earshot"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "afea66474c4036a7e5fa4b072a3b0a09cd0b01f00134da3115d76b7cc5899f03"
+
+[[package]]
 name = "ed25519-compact"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8726,8 +8732,10 @@ dependencies = [
  "chrono",
  "cli",
  "directories",
+ "earshot",
  "embed-resource",
  "embedded",
+ "flate2",
  "gpui-component 0.5.1",
  "gpui-fast",
  "gpui-fast-platform",
@@ -8737,6 +8745,7 @@ dependencies = [
  "image",
  "jsonc-parser",
  "libc",
+ "libloading",
  "notify 8.2.2",
  "objc2-app-kit 0.3.2",
  "parking_lot",

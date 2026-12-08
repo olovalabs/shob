@@ -38,6 +38,10 @@ With `shob` on your `PATH`, run `shob` for the terminal UI or `shob gui` for the
 
 See the guide for [building from source](docs/guide.md#prerequisites), [connecting existing agents](docs/guide.md#connect-your-agents), and [configuration](docs/guide.md#configuration).
 
+### Voice dictation
+
+On Linux x86-64 and ARM64 with PipeWire’s `pw-record` installed, download a model in **Settings → Voice Models** and set it as the default to show the mic in the agent composer. The first use downloads the model’s local engine. Audio is transcribed locally, and text goes into the draft without sending it. Larger models need more RAM and may only add text after a pause.
+
 ## Contributing
 
 Read the [contributing guide](CONTRIBUTING.md) to get started or the [architecture overview](ARCHITECTURE.md) to see how Shob works.

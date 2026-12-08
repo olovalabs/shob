@@ -690,6 +690,7 @@ impl AppState {
     }
 
     fn submit_agent_prompt(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.abort_dictation(pane_id);
         let browser_available =
             crate::browser_automation::SUPPORTED || self.browser_install.path().is_some();
 

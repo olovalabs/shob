@@ -702,6 +702,146 @@ fn workspace_switcher_renders_context_strip_and_dropdown_only_in_one_mode() {
     assert!(cx.debug_bounds("agent-composer-input").is_some());
 }
 
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[test]
+fn composer_dictation_button_requires_installed_supported_default() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    use crate::speech_models::CATALOG;
+    for (agent, selected, installed, visible) in [
+        (true, None, Some(true), false),
+        (true, Some(0), Some(false), false),
+        (true, Some(0), Some(true), true),
+        (true, Some(2), Some(true), true),
+        (true, Some(2), None, true),
+        (false, Some(0), Some(true), false),
+    ] {
+        cx.update_window_entity(&state, |s, _, cx| {
+            s.projects[0].sessions[0].kind = if agent { SessionKind::Agent } else { SessionKind::Terminal };
+            s.projects[0].sessions[0].panes[0].chat.active = agent;
+            s.settings.default_voice_model = selected.map(|i: usize| CATALOG[i].id.clone());
+            s.voice_models.installed = installed.map(|installed| vec![installed; CATALOG.len()]);
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        assert_eq!(cx.debug_bounds("agent-dictation").is_some(), visible);
+    }
+
+    let (stop, _stopped) = smol::channel::bounded(1);
+    let waveform = cx.update_window_entity(&state, |s, _, cx| {
+        let terminal = cx.new(|cx| TerminalView::new(std::io::sink(), std::io::empty(), TerminalConfig::default(), cx));
+        let session = &mut s.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        let pane = &mut session.panes[0];
+        pane.terminal = terminal;
+        pane.terminal_subscription = None;
+        pane.chat.active = true;
+        s.focused_pane_id = Some(pane.id);
+        let waveform = cx.new(|_| DictationWaveform::default());
+        s.voice_dictation.session = Some(ComposerDictation {
+            pane: pane.id,
+            generation: pane.generation.clone(),
+            stop,
+            abort: smol::channel::bounded(1).0,
+            accepting: true,
+            waveform: waveform.clone(),
+            committed: String::new(),
+            rendered: String::new(),
+        });
+        cx.notify();
+        waveform
+    });
+    cx.draw_frame().unwrap();
+    let pill = cx.debug_bounds("agent-dictation-wave").unwrap();
+    let composer = cx.debug_bounds("shob-input-bar").unwrap();
+    let send = cx.debug_bounds("agent-send").unwrap();
+    assert!(pill.top() >= composer.top() && pill.bottom() <= composer.bottom());
+    assert_eq!(pill.center().y, send.center().y);
+    assert!(pill.right() < send.left());
+    assert!(cx.debug_bounds("agent-dictation").is_none());
+
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let roots = APP_ROOT_RENDERS.with(|count| count.get());
+    for level in [200, 400, 2000, 800, 400, 0, 0, 0] {
+        cx.update(|_, cx| {
+            waveform.update(cx, |waveform, cx| {
+                if waveform.push([level; crate::voice_dictation::METER_BINS], level > 0, std::time::Instant::now()) {
+                    cx.notify();
+                }
+            });
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+    }
+    assert_eq!(APP_ROOT_RENDERS.with(|count| count.get()), roots);
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane = s.voice_dictation.session.as_ref().unwrap().pane;
+        s.toggle_composer_dictation(pane, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    let processing = cx.debug_bounds("agent-dictation-wave").unwrap();
+    assert!(processing.size.width > pill.size.width);
+    assert_eq!(processing.right(), pill.right());
+    assert_eq!(processing.center().y, pill.center().y);
+    assert!(waveform.read_with(&cx, |waveform, _| waveform.processing));
+
+    let composer = cx.debug_bounds("shob-input-bar").unwrap();
+    let viewport = cx.update(|window, _| window.viewport_size());
+    cx.update_window_entity(&state, |s, _, cx| s.show_dictation_toast("No speech recognized".into(), cx));
+    cx.draw_frame().unwrap();
+    let toast = cx.debug_bounds("dictation-toast").unwrap();
+    assert!((px(0.0)..px(30.0)).contains(&(viewport.width - toast.right())));
+    assert!((px(0.0)..px(30.0)).contains(&(viewport.height - toast.bottom())));
+    assert_eq!(cx.debug_bounds("shob-input-bar"), Some(composer));
+    let dismiss = cx.debug_bounds("dismiss-dictation-toast").unwrap();
+    cx.simulate_click(dismiss.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("dictation-toast").is_none());
+    crate::stream_timing::report_now();
+}
+
+#[test]
+fn dictation_preview_revises_only_its_own_text() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |state, window, cx| {
+        let pane_id = state.projects[0].sessions[0].panes[0].id;
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
+        let (input, generation) = {
+            let pane = state.pane_mut(pane_id).unwrap();
+            pane.chat.active = true;
+            (pane.input_state.clone().unwrap(), pane.generation.clone())
+        };
+        state.focus_pane_input(pane_id, window, cx);
+        input.update(cx, |input, cx| input.set_value("Typed draft:", window, cx));
+        state.voice_dictation.session = Some(ComposerDictation {
+            pane: pane_id,
+            generation,
+            stop: smol::channel::bounded(1).0,
+            abort: smol::channel::bounded(1).0,
+            accepting: true,
+            waveform: cx.new(|_| DictationWaveform::default()),
+            committed: "Typed draft:".into(),
+            rendered: "Typed draft:".into(),
+        });
+        for (text, final_segment, expected) in [
+            ("hello", false, "Typed draft: hello"),
+            ("hello world", true, "Typed draft: hello world"),
+            ("next", false, "Typed draft: hello world next"),
+        ] {
+            state.apply_dictation(text.into(), final_segment, window, cx);
+            assert_eq!(input.read(cx).value().as_ref(), expected);
+        }
+        input.update(cx, |input, cx| input.set_value("Edited by hand", window, cx));
+        state.apply_dictation("late update".into(), true, window, cx);
+        assert_eq!(input.read(cx).value().as_ref(), "Edited by hand");
+        assert!(!state.voice_dictation.session.as_ref().unwrap().accepting);
+    });
+}
+
 #[test]
 fn workspace_switcher_creates_switches_worktree_and_preserves_chat() {
     let temp = tempfile::tempdir().unwrap();

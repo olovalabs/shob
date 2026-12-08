@@ -48,6 +48,9 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 async-process = "2"
+earshot = "1.2.2"
+flate2 = "1"
+libloading = "0.8"
 base64-simd = "0.8"
 tar = "0.4"
 zstd = { version = "0.13", default-features = false }

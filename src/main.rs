@@ -97,6 +97,7 @@ mod shell_integration;
 mod shortcuts;
 mod skills;
 mod sound;
+mod speech_models;
 mod status;
 #[cfg(unix)]
 mod status_bus;
@@ -106,6 +107,12 @@ mod system_detection;
 mod theme;
 mod token_efficiency;
 mod updater;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod voice_cpp;
+mod voice_dictation;
 mod window_chrome;
 mod workspace_state;
 use workspace_state::SessionKind;

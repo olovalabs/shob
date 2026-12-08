@@ -210,6 +210,8 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
         acp_agents: crate::acp_agents::Discovery::default(),
+        voice_models: VoiceModelsUi::default(),
+        voice_dictation: VoiceDictationUi::default(),
         acp_collapsed: [false; 2],
         skills: SkillsUi::default(),
         settings_focus: cx.focus_handle(),

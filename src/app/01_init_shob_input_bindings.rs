@@ -20,6 +20,7 @@ enum SettingsSection {
     Acp,
     Updates,
     Shortcuts,
+    Voice,
 }
 
 use assets::{CombinedAssets, MONO_FONT, load_embedded_fonts, sync_component_fonts};

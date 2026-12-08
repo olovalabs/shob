@@ -12,6 +12,11 @@ impl AppState {
                 .and_then(|pane| pane.input_state.clone())
             {
                 let value = input.read(cx).text().to_string();
+                if self.voice_dictation.session.as_ref().is_some_and(|session| {
+                    session.pane == pane_id && session.accepting && session.rendered != value
+                }) {
+                    self.abort_dictation(pane_id);
+                }
                 self.update_agent_completions(pane_id, value, cx);
                 if input.read(cx).inline_completion_text().is_some() {
                     input.update(cx, |state, cx| state.clear_inline_completion(cx));

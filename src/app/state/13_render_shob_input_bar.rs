@@ -427,7 +427,11 @@ impl AppState {
                     ))
                     .when(pane.chat.active, |row| row.child(div().flex_1().min_w_0()))
                     .children(model_selector)
-                    .when(pane.chat.active && pane.chat.visible_running(), |row| row.child(
+                    .when(pane.chat.active, |row| row.child(div().ml_auto().flex().flex_shrink_0().items_center().gap(px(6.0))
+                    .when(pane.chat.worker_view.is_none() && pane.chat.auth.is_none(), |actions| {
+                        actions.children(self.render_dictation_button(pane_id, tokens, cx))
+                    })
+                    .when(pane.chat.visible_running(), |row| row.child(
                         div().id(("agent-stop", pane_id))
                             .size(px(30.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
@@ -451,7 +455,7 @@ impl AppState {
                                 this.handle_pane_ctrl_c(pane_id, window, cx);
                             })),
                     ))
-                    .when(pane.chat.active && !pane.chat.visible_running(), |row| row.child(
+                    .when(!pane.chat.visible_running(), |row| row.child(
                         div().id(("agent-send", pane_id)).debug_selector(|| "agent-send".into())
                             .size(px(30.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
@@ -473,6 +477,7 @@ impl AppState {
                                 cx.stop_propagation();
                                 this.submit_agent_prompt(pane_id, window, cx);
                             })),
+                    ))
                     ))
                     // Agent metadata lives in the right-side info drawer.
                     .when(!pane.chat.active, |row| row.child(
