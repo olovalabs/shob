@@ -20,6 +20,84 @@ use crate::agent_interaction::{self, Request, Response};
 
 mod pi;
 
+pub(crate) async fn clean_up_dictation(
+    provider: &str,
+    model: &str,
+    transcript: &str,
+) -> Option<String> {
+    if transcript.trim().is_empty() || transcript.len() > embedded::MAX_DICTATION_BYTES {
+        return None;
+    }
+    use crate::acp_agents::DictationCleanup;
+
+    let agent = crate::acp_agents::by_id(provider)?;
+    if agent.dictation_cleanup == DictationCleanup::Unavailable {
+        return None;
+    }
+    with_timeout(Duration::from_secs(10), async {
+        let (path, scratch) = smol::unblock(move || {
+            let path = agent.detect();
+            let scratch = tempfile::tempdir();
+            (path, scratch)
+        })
+        .await;
+        let path = path.ok_or("This ACP executable does not support transcript cleanup.")?;
+        let scratch = scratch.map_err(error_string)?;
+        match agent.cleanup_mode(&path) {
+            DictationCleanup::PiRpc => {
+                pi::Session::open_probe(&path, scratch.path())
+                    .await?
+                    .clean_up_dictation(model, transcript)
+                    .await
+            }
+            DictationCleanup::OmpRpc => {
+                pi::Session::open_omp_cleanup(&path, scratch.path(), model)
+                    .await?
+                    .clean_up_dictation(model, transcript)
+                    .await
+            }
+            DictationCleanup::OpenCodeAcp => {
+                let config = scratch.path().join("opencode.json");
+                let document = json!({
+                    "default_agent": "shob-dictation",
+                    "share": "disabled",
+                    "update": "disable",
+                    "agents": {"shob-dictation": {
+                        "mode": "primary",
+                        "system": embedded::DICTATION_CLEANUP_INSTRUCTIONS,
+                        "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
+                    }}
+                });
+                smol::fs::write(&config, document.to_string())
+                    .await
+                    .map_err(error_string)?;
+                let wire = Wire::spawn_with_env(
+                    &path,
+                    agent.args,
+                    scratch.path(),
+                    vec![
+                        ("OPENCODE_CONFIG", config.into_os_string()),
+                        ("OPENCODE_CONFIG_CONTENT", document.to_string().into()),
+                        ("OPENCODE_CONFIG_DIR", scratch.path().as_os_str().to_owned()),
+                        ("XDG_CONFIG_HOME", scratch.path().as_os_str().to_owned()),
+                        ("OPENCODE_DISABLE_PROJECT_CONFIG", "1".into()),
+                        ("OPENCODE_DISABLE_CLAUDE_CODE", "1".into()),
+                    ],
+                )
+                .await?;
+                let (mut session, _) =
+                    Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation")).await?;
+                session.clean_up_dictation(model, transcript).await
+            }
+            DictationCleanup::Unavailable => {
+                Err("This ACP agent does not support transcript cleanup.".into())
+            }
+        }
+    })
+    .await
+    .ok()
+}
+
 const MAX_FRAME: usize = 2 * 1024 * 1024;
 const MAX_MODELS: usize = 512;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(12);
@@ -648,10 +726,10 @@ fn cache_session(agent: &Agent, path: &Path, cwd: &Path, session: CliSession) {
                 .iter()
                 .min_by_key(|(_, cached)| cached.idle_since)
                 .map(|(key, _)| key.clone());
-            if let Some(oldest) = oldest {
-                if let Some(cached) = cache.remove(&oldest) {
-                    discarded.push(cached.session);
-                }
+            if let Some(oldest) = oldest
+                && let Some(cached) = cache.remove(&oldest)
+            {
+                discarded.push(cached.session);
             }
         }
         if let Some(previous) = cache.insert(
@@ -950,7 +1028,16 @@ fn effort_option(options: &Value) -> (Option<String>, Effort) {
 
 impl Session {
     async fn open(agent: &Agent, path: &Path, cwd: &Path) -> Result<(Self, Catalog), String> {
-        let mut wire = Wire::spawn(path, agent.args, cwd).await?;
+        let wire = Wire::spawn(path, agent.args, cwd).await?;
+        Self::open_wire(agent, wire, cwd, None).await
+    }
+
+    async fn open_wire(
+        agent: &Agent,
+        mut wire: Wire,
+        cwd: &Path,
+        required_mode: Option<&str>,
+    ) -> Result<(Self, Catalog), String> {
         let init = wire
             .call(
                 "initialize",
@@ -976,6 +1063,15 @@ impl Session {
             response = wire.call("session/new", params).await;
         }
         let response = response?;
+        if let Some(mode) = required_mode
+            && !response["configOptions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|option| option["category"] == "mode" && option["currentValue"] == mode)
+        {
+            return Err("The ACP agent did not activate the isolated cleanup mode.".into());
+        }
         let id = response["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -1074,6 +1170,79 @@ impl Session {
             && params["sessionId"] == self.id
             && params["update"]["sessionUpdate"] == "config_option_update")
             .then_some(&params["update"]["configOptions"])
+    }
+
+    async fn clean_up_dictation(
+        &mut self,
+        model: &str,
+        transcript: &str,
+    ) -> Result<String, String> {
+        self.select(model).await?;
+        if self.effort_id.is_some() {
+            let off = ["off", "none", "disabled"]
+                .into_iter()
+                .find(|level| self.effort.supports(level))
+                .ok_or("This model does not expose a reasoning-off setting.")?;
+            self.set_effort(off).await?;
+            if self.effort.current.as_deref() != Some(off) {
+                return Err("The ACP agent did not turn reasoning off.".into());
+            }
+        }
+        let id = self
+            .wire
+            .start_call(
+                "session/prompt",
+                json!({
+                    "sessionId": self.id,
+                    "prompt": [{"type": "text", "text": format!("Raw transcript:\n{transcript}")}],
+                }),
+            )
+            .await?;
+        let mut text = String::new();
+        loop {
+            let message = self.wire.read().await?;
+            match message["method"].as_str() {
+                Some("session/update") if message["params"]["sessionId"] == self.id => {
+                    let update = &message["params"]["update"];
+                    match update["sessionUpdate"].as_str() {
+                        Some("agent_message_chunk") if update["content"]["type"] == "text" => {
+                            if let Some(part) = update["content"]["text"].as_str() {
+                                if text.len().saturating_add(part.len())
+                                    > embedded::MAX_DICTATION_BYTES
+                                {
+                                    return Err("ACP cleanup response was too long.".into());
+                                }
+                                text.push_str(part);
+                            }
+                        }
+                        Some("tool_call" | "tool_call_update") => {
+                            return Err(
+                                "The ACP agent attempted to use a tool during cleanup.".into()
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                Some(_) => {
+                    self.wire.reject(&message).await?;
+                    if message.get("id").is_some() {
+                        return Err(
+                            "The ACP agent requested an unexpected action during cleanup.".into(),
+                        );
+                    }
+                }
+                None if message["id"] == id => {
+                    let response = rpc_result(message)?;
+                    let text = text.trim();
+                    return if response["stopReason"] == "end_turn" && !text.is_empty() {
+                        Ok(text.to_owned())
+                    } else {
+                        Err("The ACP agent did not finish the cleanup response.".into())
+                    };
+                }
+                _ => {}
+            }
+        }
     }
 
     async fn turn(
@@ -1338,11 +1507,21 @@ impl Wire {
         args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>> + Send + 'static,
         cwd: &Path,
     ) -> Result<Self, String> {
+        Self::spawn_with_env(path, args, cwd, Vec::new()).await
+    }
+
+    async fn spawn_with_env(
+        path: &Path,
+        args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>> + Send + 'static,
+        cwd: &Path,
+        env: Vec<(&'static str, std::ffi::OsString)>,
+    ) -> Result<Self, String> {
         let path = path.to_owned();
         let cwd = cwd.to_owned();
         let mut child = smol::unblock(move || {
             Command::new(path)
                 .args(args)
+                .envs(env)
                 .current_dir(cwd)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -1599,6 +1778,50 @@ mod tests {
             assert_eq!(smol::future::poll_once(pending).await, Some(allowed));
             assert!(!request.alive());
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn acp_dictation_requires_cleanup_mode_and_buffers_only_the_reply() {
+        let scratch = tempfile::tempdir().unwrap();
+        let script = r#"
+set -eu
+expect() {
+    IFS= read -r line
+    for pattern in "$@"; do
+        case "$line" in *"$pattern"*) ;; *) exit 1 ;; esac
+    done
+}
+expect '"method":"initialize"'
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+expect '"method":"session/new"'
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[{"category":"mode","currentValue":"shob-dictation"},{"id":"effort","type":"select","category":"thought_level","currentValue":"high","options":[{"value":"high"},{"value":"none"}]}]}}'
+expect '"method":"session/set_config_option"' '"value":"none"'
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"id":"effort","type":"select","category":"thought_level","currentValue":"none","options":[{"value":"high"},{"value":"none"}]}]}}'
+expect '"method":"session/prompt"' 'Raw transcript:\nhello world'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Not the reply"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello, "}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"world!"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+"#;
+        smol::block_on(with_timeout(SETUP_TIMEOUT, async {
+            let agent = crate::acp_agents::by_id(crate::acp_agents::OPENCODE_ID).unwrap();
+            let wire = Wire::spawn(Path::new("/bin/sh"), ["-c", script], scratch.path()).await?;
+            assert!(
+                Session::open_wire(agent, wire, scratch.path(), Some("wrong-mode"))
+                    .await
+                    .is_err()
+            );
+            let wire = Wire::spawn(Path::new("/bin/sh"), ["-c", script], scratch.path()).await?;
+            let (mut session, _) =
+                Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation")).await?;
+            assert_eq!(
+                session.clean_up_dictation("", "hello world").await?,
+                "Hello, world!"
+            );
+            Ok(())
+        }))
+        .unwrap();
     }
 
     #[cfg(unix)]

@@ -339,6 +339,57 @@ enum DictationSignal {
     Audible,
 }
 
+#[derive(Default)]
+struct BufferedDictation {
+    text: String,
+    capped: bool,
+}
+
+impl BufferedDictation {
+    fn push(&mut self, text: &str, final_segment: bool) {
+        const MAX_BYTES: usize = 64 * 1024;
+        let text = text.trim();
+        if !final_segment || text.is_empty() || self.capped {
+            return;
+        }
+        let separator = !self.text.is_empty();
+        if self.text.len() + usize::from(separator) + text.len() > MAX_BYTES {
+            self.capped = true;
+            return;
+        }
+        if separator {
+            self.text.push(' ');
+        }
+        self.text.push_str(text);
+    }
+}
+
+#[test]
+fn buffered_dictation_keeps_final_segments_only_and_stops_at_its_cap() {
+    let mut buffer = BufferedDictation::default();
+    buffer.push("preview", false);
+    assert!(buffer.text.is_empty());
+    buffer.push(" hello ", true);
+    buffer.push("changing preview", false);
+    buffer.push("world", true);
+    assert_eq!(buffer.text, "hello world");
+    buffer.push(&"x".repeat(64 * 1024), true);
+    buffer.push("out of sequence", true);
+    assert!(buffer.capped);
+    assert_eq!(buffer.text, "hello world");
+}
+
+fn append_dictated_text(base: &str, text: &str) -> String {
+    let mut value = base.to_owned();
+    if !text.is_empty() {
+        if !value.is_empty() && !value.ends_with(char::is_whitespace) {
+            value.push(' ');
+        }
+        value.push_str(text);
+    }
+    value
+}
+
 impl Drop for ComposerDictation {
     fn drop(&mut self) {
         self.abort.close();
@@ -422,7 +473,17 @@ impl AppState {
         let Some(input) = &pane.input_state else {
             return;
         };
-        let committed = input.read(cx).value().to_string();
+        let original = input.read(cx).value().to_string();
+        let cleanup = self
+            .settings
+            .dictation_cleanup_model
+            .clone()
+            .filter(|model| match model.backend {
+                agent_auth::ModelBackend::Embedded => true,
+                agent_auth::ModelBackend::Acp => self.settings.acp_agents_enabled,
+                _ => false,
+            })
+            .map(|model| (model, self.agent_working_directory(pane)));
         let generation = pane.generation.clone();
         self.focus_pane_input(pane_id, window, cx);
         let (stop, stopped) = smol::channel::bounded(1);
@@ -439,19 +500,22 @@ impl AppState {
             abort,
             accepting: true,
             waveform,
-            rendered: committed.clone(),
-            committed,
+            rendered: original.clone(),
+            committed: original.clone(),
         });
         cx.notify();
         let handle = window.window_handle();
+        let cleanup_aborted = aborted.clone();
+        let live_preview = cleanup.is_none();
         let worker = cx.background_executor().spawn(smol::future::race(
             async move {
                 let _ = aborted.recv().await;
                 Ok(())
             },
-            crate::voice_dictation::run(model, stopped, sender),
+            crate::voice_dictation::run(model, live_preview, stopped, sender),
         ));
         cx.spawn(async move |this, cx| {
+            let mut buffer = BufferedDictation::default();
             while let Ok(update) = updates.recv().await {
                 use crate::voice_dictation::Event;
                 let (text, final_segment) = match update {
@@ -476,6 +540,10 @@ impl AppState {
                         final_segment,
                     } => (text, final_segment),
                 };
+                if !live_preview {
+                    buffer.push(&text, final_segment);
+                    continue;
+                }
                 if handle
                     .update(cx, |_, window, cx| {
                         this.update(cx, |state, cx| {
@@ -489,12 +557,91 @@ impl AppState {
             }
             drop(updates);
             let result = worker.await;
+            let BufferedDictation {
+                text: transcript,
+                capped: transcript_capped,
+            } = buffer;
+            let mut cleanup_failed = false;
+            if let Some((model, cwd)) = cleanup
+                && !transcript.is_empty()
+                && !cleanup_aborted.is_closed()
+                && this
+                    .update(cx, |state, cx| {
+                        state
+                            .voice_dictation
+                            .session
+                            .as_ref()
+                            .is_some_and(|session| {
+                                session.accepting
+                                    && state.dictation_target_is_active(session)
+                                    && state
+                                        .pane_ref(session.pane)
+                                        .and_then(|pane| pane.input_state.as_ref())
+                                        .is_some_and(|input| {
+                                            input.read(cx).value().as_ref() == original
+                                        })
+                            })
+                    })
+                    .unwrap_or(false)
+            {
+                let polished = if result.is_ok() && recording.is_closed() && !transcript_capped {
+                    let output = smol::future::race(
+                        async {
+                            let _ = cleanup_aborted.recv().await;
+                            None
+                        },
+                        async {
+                            if model.is_acp() {
+                                crate::acp_session::clean_up_dictation(
+                                    &model.provider,
+                                    &model.id,
+                                    &transcript,
+                                )
+                                .await
+                            } else {
+                                embedded::clean_up_dictation(
+                                    cwd,
+                                    model.provider,
+                                    model.id,
+                                    transcript.clone(),
+                                )
+                                .await
+                            }
+                        },
+                    )
+                    .await;
+                    cleanup_failed = output.is_none();
+                    output
+                } else {
+                    None
+                };
+                if !cleanup_aborted.is_closed() {
+                    let text = polished.as_deref().unwrap_or(&transcript);
+                    let _ = handle.update(cx, |_, window, cx| {
+                        this.update(cx, |state, cx| {
+                            state.replace_dictated_text(&original, text, window, cx);
+                        })
+                    });
+                }
+            }
             let _ = this.update(cx, |state, cx| {
                 if let Some(session) = state.voice_dictation.session.take()
                     && session.accepting
-                    && let Err(error) = result
                 {
-                    state.show_dictation_toast(error.to_string(), cx);
+                    if let Err(error) = result {
+                        state.show_dictation_toast(error.to_string(), cx);
+                    } else if transcript_capped {
+                        state.show_dictation_toast(
+                            "Dictation was too long. Inserted the text that fit without cleanup."
+                                .into(),
+                            cx,
+                        );
+                    } else if cleanup_failed {
+                        state.show_dictation_toast(
+                            "Couldn’t clean up dictation. Kept the original text.".into(),
+                            cx,
+                        );
+                    }
                 }
                 cx.notify();
             });
@@ -520,6 +667,36 @@ impl AppState {
         &mut self,
         text: String,
         final_segment: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_dictation_draft(
+            final_segment,
+            |session| append_dictated_text(&session.committed, &text),
+            window,
+            cx,
+        );
+    }
+
+    fn replace_dictated_text(
+        &mut self,
+        original: &str,
+        polished: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_dictation_draft(
+            true,
+            |_| append_dictated_text(original, polished),
+            window,
+            cx,
+        );
+    }
+
+    fn update_dictation_draft(
+        &mut self,
+        final_segment: bool,
+        value: impl FnOnce(&ComposerDictation) -> String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -550,13 +727,7 @@ impl AppState {
         let Some(session) = self.voice_dictation.session.as_mut() else {
             return;
         };
-        let mut value = session.committed.clone();
-        if !text.is_empty() {
-            if !value.is_empty() && !value.ends_with(char::is_whitespace) {
-                value.push(' ');
-            }
-            value.push_str(&text);
-        }
+        let value = value(session);
         if final_segment {
             session.committed.clone_from(&value);
         }

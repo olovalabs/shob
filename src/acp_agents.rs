@@ -1,6 +1,16 @@
 use std::path::{Path, PathBuf};
 
 pub(crate) const PI_ID: &str = "acp-pi";
+pub(crate) const OMP_ID: &str = "acp-omp";
+pub(crate) const OPENCODE_ID: &str = "acp-opencode";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DictationCleanup {
+    Unavailable,
+    PiRpc,
+    OmpRpc,
+    OpenCodeAcp,
+}
 
 pub(crate) struct Agent {
     pub(crate) id: &'static str,
@@ -10,18 +20,20 @@ pub(crate) struct Agent {
     pub(crate) login: &'static str,
     pub(crate) icon: &'static str,
     pub(crate) adapter: bool,
+    pub(crate) dictation_cleanup: DictationCleanup,
     pub(crate) auth: &'static [(&'static str, &'static [&'static str])],
 }
 
 pub(crate) static AGENTS: [Agent; 10] = [
     Agent {
-        id: "acp-opencode",
+        id: OPENCODE_ID,
         name: "OpenCode",
         command: "opencode",
         args: &["acp"],
         login: "opencode auth login",
         icon: "icons/acp/opencode.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::OpenCodeAcp,
         auth: &[],
     },
     Agent {
@@ -32,6 +44,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "agy",
         icon: "icons/acp/antigravity.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[("gemini-api-key", &["GEMINI_API_KEY"])],
     },
     Agent {
@@ -42,6 +55,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "codex login",
         icon: "icons/acp/openai-codex.svg",
         adapter: true,
+        dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[],
     },
     Agent {
@@ -52,6 +66,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "claude auth login",
         icon: "icons/acp/claudeai.svg",
         adapter: true,
+        dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[],
     },
     Agent {
@@ -62,6 +77,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "cursor-agent login",
         icon: "icons/acp/cursor-ai.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[],
     },
     Agent {
@@ -72,6 +88,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "devin auth login",
         icon: "icons/acp/devin.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[
             ("windsurf-api-key", &["WINDSURF_API_KEY"]),
             ("cached_token", &[]),
@@ -91,6 +108,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "grok login",
         icon: "icons/acp/grok.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[
             ("xai.api_key", &["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"]),
             ("cached_token", &[]),
@@ -104,6 +122,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "droid",
         icon: "icons/acp/factory.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[("factory-api-key", &["FACTORY_API_KEY"])],
     },
     Agent {
@@ -114,16 +133,18 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "pi",
         icon: "icons/acp/pi.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::PiRpc,
         auth: &[],
     },
     Agent {
-        id: "acp-omp",
+        id: OMP_ID,
         name: "Oh My Pi",
         command: "omp",
         args: &["acp"],
         login: "omp",
         icon: "icons/acp/omp.svg",
         adapter: false,
+        dictation_cleanup: DictationCleanup::OmpRpc,
         auth: &[("agent", &[])],
     },
 ];
@@ -153,6 +174,15 @@ impl Agent {
 
     pub(crate) fn uses_pi_rpc(&self, executable: &Path) -> bool {
         self.id == PI_ID && executable.file_stem() == Some(std::ffi::OsStr::new("pi"))
+    }
+
+    pub(crate) fn cleanup_mode(&self, executable: &Path) -> DictationCleanup {
+        match self.dictation_cleanup {
+            DictationCleanup::PiRpc if !self.uses_pi_rpc(executable) => {
+                DictationCleanup::Unavailable
+            }
+            mode => mode,
+        }
     }
 
     pub(crate) fn format_error(&self, error: String) -> String {
@@ -283,5 +313,15 @@ mod tests {
             [&opencode, &agy, &codex, &native]
         );
         assert!(pi.uses_pi_rpc(&native));
+        assert_eq!(pi.cleanup_mode(&adapter), DictationCleanup::Unavailable);
+        assert_eq!(pi.cleanup_mode(&native), DictationCleanup::PiRpc);
+        assert_eq!(
+            by_id(OPENCODE_ID).unwrap().cleanup_mode(&opencode),
+            DictationCleanup::OpenCodeAcp,
+        );
+        assert_eq!(
+            by_id("acp-codex").unwrap().cleanup_mode(&codex),
+            DictationCleanup::Unavailable,
+        );
     }
 }

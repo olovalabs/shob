@@ -79,6 +79,39 @@ impl Session {
         })
     }
 
+    pub(super) async fn open_omp_cleanup(
+        path: &Path,
+        cwd: &Path,
+        model: &str,
+    ) -> Result<Self, String> {
+        let mut args = [
+            "--mode=rpc",
+            "--no-session",
+            "--no-tools",
+            "--approval-mode=always-ask",
+            "--no-extensions",
+            "--no-skills",
+            "--no-rules",
+            "--no-context-files",
+            "--no-title",
+            "--no-prewalk",
+            "--thinking=off",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        if !model.is_empty() {
+            args.push(format!("--model={model}"));
+        }
+        Ok(Self {
+            wire: Wire::spawn(path, args, cwd).await?,
+            model: None,
+            selected: (!model.is_empty()).then(|| model.to_owned()),
+            models: None,
+            effort: Effort::default(),
+            _gate: None,
+        })
+    }
+
     pub(super) fn is_alive(&mut self) -> bool {
         self.wire.is_alive()
     }
@@ -212,6 +245,73 @@ impl Session {
             .await?;
         self.effort.current = Some(level.into());
         Ok(())
+    }
+
+    pub(super) async fn clean_up_dictation(
+        &mut self,
+        id: &str,
+        transcript: &str,
+    ) -> Result<String, String> {
+        self.select(id).await?;
+        self.set_effort("off").await?;
+        let state = self.call(json!({"type": "get_state"})).await?;
+        let model = &state["model"];
+        let model_matches = if id.is_empty() {
+            model["id"].as_str().is_some_and(|id| !id.is_empty())
+        } else {
+            id.split_once('/')
+                .is_some_and(|(provider, id)| model["provider"] == provider && model["id"] == id)
+        };
+        if state["thinkingLevel"] != "off" || !model_matches {
+            return Err("The agent could not select this model with thinking off.".into());
+        }
+        let prompt = format!(
+            "{}\n\nRaw transcript:\n{transcript}",
+            embedded::DICTATION_CLEANUP_INSTRUCTIONS,
+        );
+        let id = self
+            .start(json!({"type": "prompt", "message": prompt}))
+            .await?;
+        let mut accepted = false;
+        let mut settled = false;
+        let mut cleaned = None;
+        while !accepted || !settled {
+            let message = self.wire.read().await?;
+            match message["type"].as_str() {
+                Some("response") if message["id"] == id => {
+                    result(message)?;
+                    accepted = true;
+                }
+                Some("message_end") if message["message"]["role"] == "assistant" => {
+                    let reply = &message["message"];
+                    if reply["stopReason"] != "stop" {
+                        return Err("Pi did not finish the cleanup response.".into());
+                    }
+                    let mut text = String::new();
+                    for block in reply["content"].as_array().into_iter().flatten() {
+                        if block["type"] == "text"
+                            && let Some(part) = block["text"].as_str()
+                        {
+                            if text.len().saturating_add(part.len()) > embedded::MAX_DICTATION_BYTES
+                            {
+                                return Err("Pi's cleanup response was too long.".into());
+                            }
+                            text.push_str(part);
+                        }
+                    }
+                    cleaned = Some(text);
+                }
+                Some("extension_ui_request" | "tool_execution_start") => {
+                    return Err("Pi requested an unexpected action during cleanup.".into());
+                }
+                Some("agent_settled") => settled = true,
+                _ => {}
+            }
+        }
+        cleaned
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "Pi returned no cleaned transcript.".into())
     }
 
     pub(super) async fn turn(
@@ -480,7 +580,26 @@ expect() {
     done
 }
 if [ "$*" = '--mode rpc --no-session --no-extensions --no-mcp --no-approve --no-tools' ]; then
-    expect '"type":"get_available_models"' '"id":"shob-1"'
+    IFS= read -r first
+    case "$first" in
+        *'"type":"set_model"'*)
+            case "$first" in *'"modelId":"team/example"'*) ;; *) exit 1 ;; esac
+            case "$first" in *'"provider":"local"'*) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"type":"response","id":"shob-1","success":true,"data":{"provider":"local","id":"team/example"}}'
+            expect '"type":"set_thinking_level"' '"level":"off"'
+            printf '%s\n' '{"type":"response","id":"shob-2","success":true}'
+            expect '"type":"get_state"'
+            printf '%s\n' '{"type":"response","id":"shob-3","success":true,"data":{"model":{"provider":"local","id":"team/example"},"thinkingLevel":"off"}}'
+            expect '"type":"prompt"' 'Raw transcript:\nhello world'
+            printf '%s\n' '{"type":"response","id":"shob-4","success":true}'
+            printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Not the final response"}}'
+            printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Hello, world!"}]}}'
+            printf '%s\n' '{"type":"agent_settled"}'
+            exit 0
+            ;;
+        *'"type":"get_available_models"'*) ;;
+        *) exit 1 ;;
+    esac
     printf '%s\n' '{"type":"response","command":"get_available_models","id":"shob-1","success":true,"data":{"models":[{"provider":"local","id":"team/example","name":"Example"}]}}'
     expect '"type":"get_state"' '"id":"shob-2"'
     printf '%s\n' '{"type":"response","id":"shob-2","success":true,"data":{"model":{"provider":"local","id":"team/example"},"thinkingLevel":"low"}}'
@@ -518,6 +637,11 @@ printf '%s\n' '{"type":"agent_settled"}'
             assert_eq!(probe.models[0].name, "Example (local)");
             assert_eq!(probe.current.as_deref(), Some("local/team/example"));
             assert_eq!(probe.effort.selected(None).unwrap().id, "low");
+            let mut cleanup = Session::open_probe(&executable, root.path()).await?;
+            assert_eq!(
+                cleanup.clean_up_dictation(&probe.models[0].id, "hello world").await?,
+                "Hello, world!",
+            );
             let mut session = Session::open(&executable, root.path()).await?;
             session.select(&probe.models[0].id).await?;
             session.set_effort("medium").await?;

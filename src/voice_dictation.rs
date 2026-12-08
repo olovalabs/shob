@@ -27,6 +27,7 @@ pub enum Event {
 )))]
 pub async fn run(
     _: &'static Model,
+    _: bool,
     _: smol::channel::Receiver<()>,
     _: smol::channel::Sender<Event>,
 ) -> anyhow::Result<()> {
@@ -69,6 +70,7 @@ mod linux {
 
     pub async fn run(
         model: &'static Model,
+        live_preview: bool,
         stop: channel::Receiver<()>,
         updates: channel::Sender<Event>,
     ) -> Result<()> {
@@ -80,7 +82,8 @@ mod linux {
         let Some(mut engine) = prepared else {
             return Ok(());
         };
-        let preview = model.engine == Engine::Tstt || model.size <= 256 * 1024 * 1024;
+        let preview =
+            live_preview && (model.engine == Engine::Tstt || model.size <= 256 * 1024 * 1024);
         let (frames, input) = channel::bounded(4_000 / FRAME_MS);
         future::try_zip(
             capture(stop, frames, &updates),

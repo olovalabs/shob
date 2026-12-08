@@ -139,7 +139,13 @@ impl AppState {
             SettingsSection::Shortcuts => self.enter_shortcut_settings(window, cx),
             SettingsSection::Skills => self.enter_skills_settings(window, cx),
             SettingsSection::Acp => self.refresh_acp_agents(false, cx),
-            SettingsSection::Voice => self.scan_voice_models(cx),
+            SettingsSection::Voice => {
+                self.scan_voice_models(cx);
+                self.agent_catalog.refresh();
+                if self.settings.acp_agents_enabled {
+                    self.refresh_acp_agents(false, cx);
+                }
+            }
             _ => {}
         }
     }

@@ -127,17 +127,115 @@ impl AppState {
         .detach();
     }
 
+    fn render_dictation_cleanup_setting(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> Div {
+        use crate::acp_agents::{AGENTS, DictationCleanup};
+        use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+
+        let selected = self.settings.dictation_cleanup_model.as_ref();
+        let label = selected.map_or_else(
+            || "Off".to_owned(),
+            |model| {
+                format!(
+                    "{} / {}",
+                    self.agent_catalog.provider_name(&model.provider),
+                    model.display_id()
+                )
+            },
+        );
+        let state = cx.entity().downgrade();
+        div().flex().flex_col().gap(px(6.0)).p(px(10.0)).rounded(px(8.0))
+            .border_1().border_color(tokens.titlebar_border)
+            .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM).child("Transcript cleanup"))
+            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                .child("When enabled, the draft stays unchanged while you speak. After Stop, Shob sends only the dictated text to your chosen provider and inserts the finished rewrite once."))
+            .child(div().flex().child(Button::new("dictation-cleanup-model").small().label(label)
+                .dropdown_menu_with_anchor(gpui::Anchor::TopLeft, move |menu, _, cx| {
+                    let Some(state) = state.upgrade() else { return menu; };
+                    let app = state.read(cx);
+                    let selected = app.settings.dictation_cleanup_model.as_ref();
+                    let model_item = |model: &agent_auth::AgentModel| {
+                        let weak = state.downgrade();
+                        let checked = selected == Some(model);
+                        let label = format!("{} / {}", app.agent_catalog.provider_name(&model.provider), model.display_id());
+                        let model = model.clone();
+                        PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |app, cx| app.set_dictation_cleanup_model(Some(model.clone()), cx));
+                        })
+                    };
+                    let weak = state.downgrade();
+                    let mut menu = menu.scrollable(true).max_h(px(320.0))
+                        .item(PopupMenuItem::new("Off").checked(selected.is_none()).on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |app, cx| app.set_dictation_cleanup_model(None, cx));
+                        }));
+                    if app.settings.acp_agents_enabled {
+                        let weak = state.downgrade();
+                        menu = menu.separator().item(PopupMenuItem::label("ACP models"))
+                            .item(PopupMenuItem::new("Rescan ACP agents").on_click(move |_, _, cx| {
+                                let _ = weak.update(cx, |app, cx| app.refresh_acp_agents(true, cx));
+                            }));
+                        if let Some(paths) = app.acp_agents.paths() {
+                            for (agent, path) in AGENTS.iter().zip(paths) {
+                                let Some(path) = path else { continue; };
+                                let mode = agent.cleanup_mode(path);
+                                let mut models = app.agent_catalog.acp_data.models.iter().filter(|model| {
+                                    model.provider == agent.id && (!model.id.is_empty() || mode == DictationCleanup::OmpRpc)
+                                }).peekable();
+                                if mode == DictationCleanup::Unavailable {
+                                    menu = menu.item(PopupMenuItem::new(format!("{} · tool-free cleanup unavailable", agent.name)).disabled(true));
+                                } else if models.peek().is_none() {
+                                    menu = menu.item(PopupMenuItem::new(format!("{} · no models found yet", agent.name)).disabled(true));
+                                } else {
+                                    for model in models {
+                                        menu = menu.item(model_item(model));
+                                    }
+                                }
+                            }
+                        } else {
+                            menu = menu.item(PopupMenuItem::label("Checking for installed ACP agents…"));
+                        }
+                    }
+                    menu = menu.separator().item(PopupMenuItem::label("Connected providers"));
+                    let data = &app.agent_catalog.data;
+                    for model in data.models.iter().filter(|model| {
+                        model.provider != embedded::ANTIGRAVITY
+                            && data.providers.iter().any(|p| p.id == model.provider && p.ready)
+                    }) {
+                        menu = menu.item(model_item(model));
+                    }
+                    menu
+                })))
+    }
+
+    fn set_dictation_cleanup_model(
+        &mut self,
+        model: Option<agent_auth::AgentModel>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.dictation_cleanup_model = model;
+        self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
     fn render_voice_models(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         use crate::speech_models::{CATALOG, Engine};
 
         let tokens = self.tokens(cx);
+        let page = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .when(crate::voice_dictation::supported_platform(), |page| {
+                page.child(self.render_dictation_cleanup_setting(tokens, cx))
+            });
         let Some(installed) = &self.voice_models.installed else {
-            return div()
-                .text_color(tokens.text_secondary)
-                .child("Checking downloaded models…");
+            return page.child(
+                div()
+                    .text_color(tokens.text_secondary)
+                    .child("Checking downloaded models…"),
+            );
         };
         let busy = self.voice_models.scanning || self.voice_models.job.is_some();
-        div().flex().flex_col().gap(px(8.0))
+        page
             .child(div().text_size(px(13.0)).text_color(tokens.text_secondary)
                 .child(if crate::voice_dictation::supported_platform() {
                     "Set a downloaded model as the default to show the composer mic. Larger models may only update after a pause."

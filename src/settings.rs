@@ -213,6 +213,7 @@ pub struct AppSettings {
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
     pub default_voice_model: Option<String>,
+    pub dictation_cleanup_model: Option<AgentModel>,
     pub permission_mode: crate::agent_bridge::PermissionMode,
     #[serde(alias = "enabled_agent_models")]
     pub favorite_agent_models: Vec<AgentModel>,
@@ -249,6 +250,7 @@ impl Default for AppSettings {
             default_agent_model: None,
             acp_agents_enabled: false,
             default_voice_model: None,
+            dictation_cleanup_model: None,
             permission_mode: crate::agent_bridge::PermissionMode::Ask,
             favorite_agent_models: Vec::new(),
             trusted_shob_workspaces: Vec::new(),
@@ -618,6 +620,11 @@ mod tests {
             theme: ThemePreference::Dark,
             preferred_editor: Some("Zed".into()),
             default_voice_model: Some("tstt/tiny".into()),
+            dictation_cleanup_model: Some(AgentModel {
+                provider: "anthropic".into(),
+                id: "claude-haiku-4-5".into(),
+                backend: crate::agent_auth::ModelBackend::Embedded,
+            }),
             restore: RestoreOptions {
                 sessions: false,
                 ..Default::default()
@@ -665,6 +672,7 @@ mod tests {
             serde_json::from_str(r#"{"version":1,"theme":"dark"}"#).unwrap();
         assert!(settings.trusted_shob_workspaces.is_empty());
         assert!(settings.default_voice_model.is_none());
+        assert!(settings.dictation_cleanup_model.is_none());
         assert_eq!(
             settings.permission_mode,
             crate::agent_bridge::PermissionMode::Ask

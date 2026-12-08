@@ -78,10 +78,10 @@ pub fn install_runtime() -> Result<PathBuf> {
         extracted.join("libtranscribe.so").is_file(),
         "Missing GGUF runtime library"
     );
-    if let Err(error) = fs::rename(extracted, &install) {
-        if !library.is_file() {
-            return Err(error).context("Install GGUF runtime");
-        }
+    if let Err(error) = fs::rename(extracted, &install)
+        && !library.is_file()
+    {
+        return Err(error).context("Install GGUF runtime");
     }
     Ok(library)
 }

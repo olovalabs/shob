@@ -835,8 +835,11 @@ fn dictation_preview_revises_only_its_own_text() {
             state.apply_dictation(text.into(), final_segment, window, cx);
             assert_eq!(input.read(cx).value().as_ref(), expected);
         }
+        state.replace_dictated_text("Typed draft:", "Hello, world!", window, cx);
+        assert_eq!(input.read(cx).value().as_ref(), "Typed draft: Hello, world!");
+        assert_eq!(state.pane_ref(pane_id).unwrap().pending_draft, "Typed draft: Hello, world!");
         input.update(cx, |input, cx| input.set_value("Edited by hand", window, cx));
-        state.apply_dictation("late update".into(), true, window, cx);
+        state.replace_dictated_text("Typed draft:", "Late cleanup", window, cx);
         assert_eq!(input.read(cx).value().as_ref(), "Edited by hand");
         assert!(!state.voice_dictation.session.as_ref().unwrap().accepting);
     });
