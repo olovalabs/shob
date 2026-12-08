@@ -182,6 +182,11 @@ struct StreamView {
 }
 
 const STREAM_LIVE_BYTES: usize = 8 * 1024;
+const MAX_CHAT_TOOL_DETAILS: usize = if embedded::MAX_BATCH_CALLS > embedded::MAX_CODEMODE_CALLS {
+    embedded::MAX_BATCH_CALLS
+} else {
+    embedded::MAX_CODEMODE_CALLS
+};
 
 #[derive(Clone)]
 struct ChatTool {
@@ -201,7 +206,8 @@ struct ChatTool {
     codemode_report: Option<Arc<embedded::CodemodeReport>>,
     state: ToolState,
     feedback_at: Option<std::time::Instant>,
-    expanded_calls: [bool; embedded::MAX_BATCH_CALLS],
+    expanded_calls: [bool; MAX_CHAT_TOOL_DETAILS],
+    expanded_output: bool,
     expanded: bool,
     /// Argument and output derivatives computed once when the tool starts.
     /// Rendering must not re-parse JSON or re-serialize arguments per frame.
@@ -546,7 +552,7 @@ fn tool_title(name: &str) -> String {
         "todowrite" | "todo_write" | "todos" => "Todos".into(),
         "browser" | "preview_browser" => "Browser".into(),
         "batch" => "Batch".into(),
-        "codemode" => "Codemode".into(),
+        "codemode" => "Tools".into(),
         _ => title_case(name),
     }
 }
@@ -571,6 +577,7 @@ struct ToolView {
 #[derive(Clone)]
 struct ToolDisplay {
     view: ToolView,
+    acp_kind: Option<crate::acp_session::ToolKind>,
     batch_calls: chat_batch::BatchCalls,
     activity_detail: Option<String>,
     shell_command: Option<SharedString>,
@@ -595,6 +602,7 @@ impl ToolDisplay {
         }
         Self {
             view,
+            acp_kind: None,
             batch_calls: if chat_batch::is_batch(name) {
                 chat_batch::calls(parsed.as_ref(), input.len())
             } else {
@@ -610,6 +618,22 @@ impl ToolDisplay {
             shell_command,
             input: input.into(),
             change_counts,
+        }
+    }
+
+    fn activity(&self) -> ToolActivity {
+        use crate::acp_session::ToolKind;
+        match self.acp_kind {
+            Some(ToolKind::Read) => ToolActivity::Read,
+            Some(ToolKind::Edit) => ToolActivity::Edit,
+            Some(ToolKind::Delete) => ToolActivity::Delete,
+            Some(ToolKind::Move) => ToolActivity::Move,
+            Some(ToolKind::Search) => ToolActivity::Search,
+            Some(ToolKind::Execute) => ToolActivity::Shell,
+            Some(ToolKind::Think) => ToolActivity::Plan,
+            Some(ToolKind::Fetch) => ToolActivity::Fetch,
+            Some(ToolKind::SwitchMode) => ToolActivity::Other,
+            None => ToolActivity::from_title(&self.view.title),
         }
     }
 }

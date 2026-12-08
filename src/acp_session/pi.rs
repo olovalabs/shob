@@ -330,6 +330,7 @@ impl Session {
         let mut settled = false;
         let mut streamed_text = false;
         let mut error = None;
+        let mut previews = NestedPreviews::default();
         loop {
             let message = race(async { Some(self.wire.read().await) }, async {
                 let _ = stop.recv().await;
@@ -360,6 +361,9 @@ impl Session {
                 continue;
             }
             self.dismiss_dialog(&message).await?;
+            if let Some(event) = previews.observe(&message) {
+                emit(events, event).await;
+            }
             if let Some(event) = tool_event(&message) {
                 emit(events, event).await;
             }
@@ -485,6 +489,99 @@ fn permission_request(message: &Value) -> Option<Value> {
     }))
 }
 
+#[derive(Default)]
+struct NestedPreviews(Vec<NestedPreview>);
+
+struct NestedPreview {
+    parent: String,
+    id: String,
+    preview: String,
+}
+
+impl NestedPreviews {
+    fn observe(&mut self, message: &Value) -> Option<AgentEvent> {
+        const MAX_PENDING_PREVIEWS: usize = 4 * embedded::MAX_CODEMODE_CALLS;
+        let id = message["toolCallId"].as_str()?;
+        if message["type"] == "tool_execution_end" {
+            if let Some(parent) = message["parentToolCallId"].as_str() {
+                if message["isError"] != true
+                    && parent.len() <= 512
+                    && id.len() <= 512
+                    && self.0.len() < MAX_PENDING_PREVIEWS
+                    && let Some(preview) = message["result"]["content"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|item| item["text"].as_str())
+                        .find_map(embedded::CodemodeCall::output_preview)
+                {
+                    self.0.push(NestedPreview {
+                        parent: parent.into(),
+                        id: id.into(),
+                        preview,
+                    });
+                }
+                return None;
+            }
+            let report = codemode_report(message, &self.0);
+            self.0.retain(|entry| entry.parent != id);
+            return report;
+        }
+        codemode_report(message, &self.0)
+    }
+}
+
+fn codemode_report(message: &Value, previews: &[NestedPreview]) -> Option<AgentEvent> {
+    use embedded::{CodemodeCall, CodemodeCallState, CodemodeReport, MAX_CODEMODE_CALLS};
+
+    if message["toolName"] != "codemode" || message["parentToolCallId"].is_string() {
+        return None;
+    }
+    let (key, elapsed_ms) = match message["type"].as_str()? {
+        "tool_execution_update" => ("partialResult", None),
+        "tool_execution_end" => ("result", Some(message["durationMs"].as_u64().unwrap_or(0))),
+        _ => return None,
+    };
+    let parent_id = message["toolCallId"].as_str()?;
+    let calls = message[key]["details"]["calls"]
+        .as_array()?
+        .iter()
+        .take(MAX_CODEMODE_CALLS)
+        .filter_map(|call| {
+            let state = match call["status"].as_str()? {
+                "running" if elapsed_ms.is_none() => CodemodeCallState::Running,
+                "ok" => CodemodeCallState::Completed,
+                "error" => CodemodeCallState::Failed,
+                "cancelled" | "running" => CodemodeCallState::Cancelled,
+                _ => return None,
+            };
+            let arguments = call["args"]
+                .as_str()
+                .and_then(|args| serde_json::from_str(args).ok());
+            let mut call_report = CodemodeCall::running(call["name"].as_str()?, arguments.as_ref());
+            call_report.state = state;
+            call_report.elapsed_ms = call["durationMs"].as_u64();
+            if state == CodemodeCallState::Completed
+                && let Some(id) = call["id"].as_str()
+                && let Some(entry) = previews
+                    .iter()
+                    .find(|entry| entry.parent == parent_id && entry.id == id)
+            {
+                call_report.preview = Some(entry.preview.clone());
+            }
+            if state == CodemodeCallState::Failed
+                && let Some(error) = call["error"].as_str()
+            {
+                call_report.set_error(error);
+            }
+            Some(call_report)
+        })
+        .collect();
+    Some(AgentEvent::Codemode {
+        tool_id: parent_id.to_owned(),
+        report: CodemodeReport { calls, elapsed_ms },
+    })
+}
+
 fn tool_event(message: &Value) -> Option<AgentEvent> {
     if message["parentToolCallId"].is_string() {
         return None;
@@ -492,11 +589,26 @@ fn tool_event(message: &Value) -> Option<AgentEvent> {
     let id = Some(message["toolCallId"].as_str()?.to_owned());
     let name = message["toolName"].as_str()?.to_owned();
     let output = |key: &str| {
-        message[key]["content"]
+        let result = &message[key];
+        let has_shell = name == "codemode"
+            && result["details"]["calls"].as_array().is_some_and(|calls| {
+                calls
+                    .iter()
+                    .take(embedded::MAX_CODEMODE_CALLS)
+                    .any(|call| call["name"] == "bash")
+            });
+        result["content"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|part| part["text"].as_str())
+            .map(|text| {
+                if has_shell {
+                    codemode_output(text)
+                } else {
+                    text.into()
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -506,19 +618,78 @@ fn tool_event(message: &Value) -> Option<AgentEvent> {
             name,
             input: message["args"].to_string(),
         }),
-        "tool_execution_update" => Some(AgentEvent::ToolUpdate {
-            id,
-            name,
-            output: output("partialResult"),
-        }),
-        "tool_execution_end" => Some(AgentEvent::ToolEnd {
-            id,
-            name,
-            output: output("result"),
-            failed: message["isError"] == true,
-        }),
+        "tool_execution_update" => {
+            let output = output("partialResult");
+            (name != "codemode" || !output.is_empty()).then_some(AgentEvent::ToolUpdate {
+                id,
+                name,
+                output,
+            })
+        }
+        "tool_execution_end" => {
+            let output = output("result");
+            Some(AgentEvent::ToolEnd {
+                id,
+                name,
+                output,
+                failed: message["isError"] == true,
+            })
+        }
         _ => None,
     }
+}
+
+fn codemode_output(text: &str) -> std::borrow::Cow<'_, str> {
+    fn shell_output(line: &str) -> Option<String> {
+        let line = line.trim();
+        if line.len() > 128 * 1024 || !line.starts_with('{') || !line.ends_with('}') {
+            return None;
+        }
+        let mut result: Value = serde_json::from_str(line).ok()?;
+        let exit = result["exit_code"].as_i64()?;
+        result["wall_time_seconds"].as_f64()?;
+        let Value::String(mut output) = result["output"].take() else {
+            return None;
+        };
+        output.truncate(output.trim_end_matches(['\r', '\n']).len());
+        if exit != 0 {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(&format!("Exit code: {exit}"));
+        }
+        if result["truncated"] == true {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str("Shell output was truncated.");
+            if let Some(path) = result["full_output_path"].as_str() {
+                output.push_str(" Full output: ");
+                output.push_str(path);
+            }
+        }
+        Some(output)
+    }
+
+    let mut normalized = String::new();
+    let mut copied = 0;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        if let Some(output) = shell_output(line) {
+            normalized.push_str(&text[copied..offset]);
+            normalized.push_str(output.trim_end_matches('\n'));
+            if line.ends_with('\n') {
+                normalized.push('\n');
+            }
+            copied = offset + line.len();
+        }
+        offset += line.len();
+    }
+    if copied == 0 {
+        return text.into();
+    }
+    normalized.push_str(&text[copied..]);
+    normalized.into()
 }
 
 fn result(mut response: Value) -> Result<Value, String> {
@@ -545,6 +716,53 @@ mod tests {
     use crate::acp_agents::{PI_ID, by_id};
     use crate::acp_session::{PermissionMode, Response, SETUP_TIMEOUT, probe_with_cache};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn pi_codemode_previews_follow_call_identity_not_completion_order() {
+        let mut previews = NestedPreviews::default();
+        for (parent, id, text) in [
+            ("other", "first", "unrelated"),
+            ("script", "second", "beta"),
+            ("script", "first", "alpha"),
+        ] {
+            assert!(
+                previews
+                    .observe(&json!({
+                        "type": "tool_execution_end", "parentToolCallId": parent, "toolCallId": id,
+                        "result": {"content": [{"type": "text", "text": text}]}
+                    }))
+                    .is_none()
+            );
+        }
+        let event = previews.observe(&json!({
+            "type": "tool_execution_end", "toolName": "codemode", "toolCallId": "script",
+            "result": {"details": {"calls": [
+                {"id": "first", "name": "read", "status": "ok"},
+                {"id": "second", "name": "read", "status": "ok"}
+            ]}}
+        }));
+        assert!(matches!(event, Some(AgentEvent::Codemode { report, .. })
+            if report.calls.iter().map(|call| call.preview.as_deref()).eq([Some("alpha"), Some("beta")])));
+        assert_eq!(previews.0.len(), 1);
+    }
+
+    #[test]
+    fn pi_codemode_shell_snapshot_displays_stdout_without_unwrapping_other_json() {
+        let message = json!({
+            "type": "tool_execution_end", "toolName": "codemode", "toolCallId": "script",
+            "result": {
+                "details": {"calls": [{"name": "bash"}]},
+                "content": [{"text": "Script completed\n{\"output\":\"lint\\nbuild\\n\",\"exit_code\":3,\"wall_time_seconds\":0.2}\n{\"output\":\"unrelated\"}"}]
+            }
+        });
+        let Some(AgentEvent::ToolEnd { output, .. }) = tool_event(&message) else {
+            panic!("expected final Codemode tool event");
+        };
+        assert_eq!(
+            output,
+            "Script completed\nlint\nbuild\nExit code: 3\n{\"output\":\"unrelated\"}"
+        );
+    }
 
     #[test]
     fn native_pi_rpc_refuses_a_session_without_the_approval_hook() {
@@ -629,7 +847,7 @@ printf '%s\n' '{"type":"tool_execution_start","toolCallId":"script/1","parentToo
 printf '%s\n' '{"type":"extension_ui_request","id":"gate","method":"confirm","title":"shob/tool-permission/v1","message":"{\"id\":\"script/1\",\"name\":\"write\",\"detail\":\"example\"}"}'
 expect '"type":"extension_ui_response"' '"id":"gate"' '"confirmed":false'
 printf '%s\n' '{"type":"tool_execution_end","toolCallId":"script/1","parentToolCallId":"script","toolName":"write","isError":true}'
-printf '%s\n' '{"type":"tool_execution_end","toolCallId":"script","toolName":"codemode","isError":true,"result":{"content":[{"type":"text","text":"Script failed: Tool call not approved in Shob"}]}}'
+printf '%s\n' '{"type":"tool_execution_end","toolCallId":"script","toolName":"codemode","isError":true,"durationMs":20,"result":{"content":[{"type":"text","text":"Script failed: Tool call not approved in Shob"}],"details":{"calls":[{"name":"write","args":"{\"path\":\"example\"}","status":"error","durationMs":10,"error":"Tool call not approved in Shob"}]}}}'
 printf '%s\n' '{"type":"agent_end"}'
 printf '%s\n' '{"type":"extension_ui_request","id":"dialog","method":"confirm"}'
 expect '"type":"extension_ui_response"' '"id":"dialog"' '"cancelled":true'
@@ -665,8 +883,11 @@ printf '%s\n' '{"type":"agent_settled"}'
             }).await;
             result?;
             assert!(
-                matches!(&events.drain().0[..], [AgentEvent::ToolStart { name, .. }, AgentEvent::ToolEnd { name: end, failed: true, output, .. }, AgentEvent::Text(text), AgentEvent::Usage(usage)]
+                matches!(&events.drain().0[..], [AgentEvent::ToolStart { name, .. }, AgentEvent::Codemode { tool_id, report }, AgentEvent::ToolEnd { name: end, failed: true, output, .. }, AgentEvent::Text(text), AgentEvent::Usage(usage)]
                     if name == "codemode" && end == name && output.contains("not approved")
+                        && tool_id == "script" && report.elapsed_ms == Some(20)
+                        && matches!(&report.calls[..], [call] if call.name == "write" && call.state == embedded::CodemodeCallState::Failed && call.elapsed_ms == Some(10)
+                            && call.target.as_deref() == Some("example") && call.error.as_deref() == Some("Tool call not approved in Shob"))
                         && text == "Pi reply" && usage.token_count() == 65 && usage.cost.is_none()
                         && usage.response.as_ref().is_some_and(|model| model.context_limit == Some(1000)))
             );

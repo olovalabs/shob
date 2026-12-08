@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use embedded::EventQueue;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
@@ -937,6 +938,22 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             }
         }
         "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
+            if record["toolName"] == "codemode"
+                && let Some(id) = record["toolCallId"].as_str()
+                && let Some(payload) = record.get(if record["type"] == "tool_execution_end" {
+                    "result"
+                } else {
+                    "partialResult"
+                })
+                && let Ok(mut report) =
+                    embedded::CodemodeReport::deserialize(&payload["details"]["codemode"])
+            {
+                report.calls.truncate(embedded::MAX_CODEMODE_CALLS);
+                events.push(AgentEvent::Codemode {
+                    tool_id: id.to_owned(),
+                    report,
+                });
+            }
             if let Some(event) = decode_tool_event(record) {
                 events.push(event);
             }
@@ -1031,7 +1048,7 @@ mod tests {
         assert_eq!(usage.response.unwrap().context_limit, None);
     }
     #[test]
-    fn rpc_tool_rejection_keeps_call_id_and_error_output() {
+    fn rpc_tool_results_keep_call_details_and_error_output() {
         let output = "Invalid arguments for read. Correct the path and call the tool again.";
         let events = decode_event(&json!({
             "type": "tool_execution_end",
@@ -1043,6 +1060,23 @@ mod tests {
         assert!(matches!(&events[..], [
             AgentEvent::ToolEnd { id: Some(id), name, output: text, failed: true }
         ] if id == "call-1" && name == "read" && text == output));
+
+        let events = decode_event(&json!({
+            "type": "tool_execution_end",
+            "toolCallId": "script",
+            "toolName": "codemode",
+            "result": {
+                "content": [{"type": "text", "text": "contents"}],
+                "details": {"codemode": {
+                    "calls": [{"name": "read", "state": "Completed", "elapsed_ms": 5}],
+                    "elapsed_ms": 9
+                }}
+            }
+        }));
+        assert!(matches!(&events[..], [
+            AgentEvent::Codemode { tool_id, report },
+            AgentEvent::ToolEnd { output, .. },
+        ] if tool_id == "script" && report.calls[0].name == "read" && output == "contents"));
     }
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};

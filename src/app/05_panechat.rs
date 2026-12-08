@@ -427,7 +427,8 @@ impl PaneChat {
                     from = from.min(index);
                 }
             }
-            AgentEvent::ToolStart { id: Some(id), .. } => {
+            AgentEvent::ToolStart { id: Some(id), .. }
+            | AgentEvent::AcpToolStart { id: Some(id), .. } => {
                 if let Some(index) = self.messages.iter().rposition(|message| {
                     message.tool.as_ref().is_some_and(|tool| {
                         tool.id.as_ref() == Some(id) && !tool.workers.is_empty()

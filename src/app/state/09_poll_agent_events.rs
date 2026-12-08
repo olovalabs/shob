@@ -125,6 +125,7 @@ impl AppState {
                                 && matches!(
                                     event,
                                     agent_bridge::AgentEvent::ToolStart { .. }
+                                        | agent_bridge::AgentEvent::AcpToolStart { .. }
                                         | agent_bridge::AgentEvent::ToolUpdate { .. }
                                         | agent_bridge::AgentEvent::ToolEnd { .. }
                                         | agent_bridge::AgentEvent::Codemode { .. }

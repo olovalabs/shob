@@ -594,9 +594,14 @@ impl AppState {
                     stopped |=
                         detail.role == ChatRole::Status && detail.text == STOPPED_TURN_STATUS;
                     if let Some(tool) = &detail.tool {
-                        calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
-                        failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
-                            .max(usize::from(tool.state == ToolState::Failed));
+                        if let Some(report) = &tool.codemode_report {
+                            calls += report.calls.len();
+                            failed += report.calls.iter().filter(|call| call.state == embedded::CodemodeCallState::Failed).count();
+                        } else {
+                            calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
+                            failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
+                                .max(usize::from(tool.state == ToolState::Failed));
+                        }
                         if !open && tool.output_line.is_some() {
                             last_result = Some((cursor + offset, detail.clone()));
                         }
@@ -715,11 +720,11 @@ impl AppState {
                     });
                 } else {
                     let messages = &visible[start..cursor];
-                    let (icon, label) = summarize_tool_activity(
+                    let (icon, label) = summarize_tool_kinds(
                         messages
                             .iter()
                             .filter_map(|message| message.tool.as_ref())
-                            .map(|tool| tool.display.view.title.as_str()),
+                            .map(|tool| tool.display.activity()),
                     );
                     rows.push(ChatRow::ToolGroup {
                         start,

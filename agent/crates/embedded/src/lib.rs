@@ -884,14 +884,7 @@ impl QueuedEvent for SessionEvent {
                 id, name, output, ..
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
             Self::ToolDetails { id, name, details } => id.len() + name.len() + json_bytes(details),
-            Self::Codemode { id, report } => {
-                id.len()
-                    + report
-                        .calls
-                        .iter()
-                        .map(|call| call.name.len() + 32)
-                        .sum::<usize>()
-            }
+            Self::Codemode { id, report } => id.len() + report.retained_bytes(),
             Self::Usage(usage) => usage.retained_bytes(),
             Self::Done | Self::Closed => 0,
         }

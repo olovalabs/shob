@@ -156,6 +156,12 @@ pub enum AgentEvent {
         name: String,
         input: String,
     },
+    AcpToolStart {
+        id: Option<String>,
+        name: String,
+        input: String,
+        kind: crate::acp_session::ToolKind,
+    },
     ToolUpdate {
         id: Option<String>,
         name: String,
@@ -205,9 +211,10 @@ impl QueuedEvent for AgentEvent {
             | Self::Tool(text)
             | Self::Error(text)
             | Self::Title(text) => text.len(),
-            Self::ToolStart { id, name, input } => {
-                id.as_ref().map_or(0, String::len) + name.len() + input.len()
-            }
+            Self::ToolStart { id, name, input }
+            | Self::AcpToolStart {
+                id, name, input, ..
+            } => id.as_ref().map_or(0, String::len) + name.len() + input.len(),
             Self::ToolUpdate { id, name, output }
             | Self::ToolEnd {
                 id, name, output, ..
@@ -217,14 +224,7 @@ impl QueuedEvent for AgentEvent {
             Self::ContextUpdate(update) => {
                 update.cost.as_ref().map_or(0, |cost| cost.currency.len())
             }
-            Self::Codemode { tool_id, report } => {
-                tool_id.len()
-                    + report
-                        .calls
-                        .iter()
-                        .map(|call| call.name.len() + 32)
-                        .sum::<usize>()
-            }
+            Self::Codemode { tool_id, report } => tool_id.len() + report.retained_bytes(),
             Self::Subagents { tool_id, workers } => {
                 tool_id.len()
                     + workers

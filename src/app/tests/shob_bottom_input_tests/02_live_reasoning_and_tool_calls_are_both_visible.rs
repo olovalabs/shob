@@ -3,7 +3,9 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.simulate_resize(gpui::size(px(660.0), px(650.0)));
     cx.update_window_entity(&state, |s, window, cx| {
+        s.sidebar_visible = false;
         s.set_chat_mode(pane_id, true, window, cx);
         let pane = s.pane_mut(pane_id).unwrap();
         pane.chat.running = true;
@@ -30,14 +32,19 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
                 output: "reading file…\nfile contents".into(),
             },
         );
-        push_chat_event(
-            &mut pane.chat.messages,
-            agent_bridge::AgentEvent::ToolStart {
-                id: Some("t2".into()),
-                name: "bash".into(),
-                input: r#"{"command":"cargo check"}"#.into(),
-            },
-        );
+        let command = format!("cargo check {}", "--package example-package ".repeat(30));
+        let event = crate::acp_session::update_event(&serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "t2",
+            "kind": "execute",
+            "title": command,
+            "rawInput": { "command": command },
+        })).unwrap();
+        let stored = serde_json::to_string(&event).unwrap();
+        push_chat_event(&mut pane.chat.messages, serde_json::from_str(&stored).unwrap());
+        let tool = pane.chat.messages.last().unwrap().tool.as_ref().unwrap();
+        assert!(tool.display.activity() == ToolActivity::Shell);
+        assert!(tool.display.view.title.starts_with("Cargo check"));
     });
     cx.draw_frame().expect("draw reasoning header");
     let reasoning = cx.debug_bounds("thinking-row-0").expect("reasoning header");
@@ -59,7 +66,11 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
     let read = cx.debug_bounds("tool-row-1").expect("read row");
     assert!(cx.debug_bounds("tool-result-preview-1").is_some(), "read output appears before the tool ends or is opened");
     assert!(cx.debug_bounds("tool-output-1").is_none());
-    assert!(cx.debug_bounds("tool-row-2").is_some(), "running shell row");
+    let shell = cx.debug_bounds("tool-row-2").expect("running shell row");
+    let label = cx.debug_bounds("tool-label-2").expect("long shell label");
+    assert_eq!(shell.right(), read.right());
+    assert!(label.right() < shell.right(), "long tool title must leave room for status and disclosure: {label:?}, {shell:?}");
+    capture_chat_test(&mut cx, "tool-row-truncated.png");
 
     cx.simulate_click(
         read.origin + point(px(20.0), px(10.0)),
@@ -1113,8 +1124,19 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
         user.source_timestamp = Some(1_000);
         chat.messages.push(Arc::new(user));
         push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text("I will inspect the files.".into()));
-        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::ToolStart { id: Some("read".into()), name: "read".into(), input: "{}".into() });
-        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::ToolEnd { id: Some("read".into()), name: "read".into(), output: "contents".into(), failed: false });
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::ToolStart { id: Some("script".into()), name: "codemode".into(), input: "{}".into() });
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Codemode {
+            tool_id: "script".into(),
+            report: embedded::CodemodeReport {
+                calls: [("alpha.txt", "alpha contents"), ("beta.txt", "beta contents")].into_iter().map(|(path, text)| embedded::CodemodeCall {
+                    state: embedded::CodemodeCallState::Completed,
+                    preview: Some(text.into()),
+                    ..embedded::CodemodeCall::running("read", Some(&serde_json::json!({ "path": path })))
+                }).collect(),
+                elapsed_ms: Some(2),
+            },
+        });
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::ToolEnd { id: Some("script".into()), name: "codemode".into(), output: "combined contents".into(), failed: false });
         push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text("The final answer.".into()));
         finish_chat_streaming(&mut chat.messages);
         finish_worked_turn(&mut chat.messages, Some(10_000));
@@ -1133,6 +1155,16 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
     assert!(cx.debug_bounds("chat-message-2").is_some());
     assert!(cx.debug_bounds("chat-message-3").is_some());
     capture_chat_test(&mut cx, "worked-expanded.png");
+    let group = cx.debug_bounds("tool-row-2").expect("activity group");
+    cx.simulate_click(group.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    let second = cx.debug_bounds("tool-detail-2-1").expect("second call");
+    cx.simulate_click(second.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-detail-output-2-1").is_some());
+    assert!(cx.debug_bounds("tool-detail-output-2-0").is_none());
+    assert!(cx.debug_bounds("tool-output-2").is_none(), "combined output has its own disclosure");
+    capture_chat_test(&mut cx, "codemode-call-expanded.png");
     let header = cx.debug_bounds("worked-turn-1").unwrap();
     cx.simulate_click(header.center(), Modifiers::default());
     cx.draw_frame().unwrap();

@@ -1418,7 +1418,37 @@ async fn approval(params: &Value, approvals: &Approvals) -> Value {
     }
 }
 
-fn update_event(update: &Value) -> Option<AgentEvent> {
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ToolKind {
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    SwitchMode,
+}
+
+impl ToolKind {
+    fn from_wire(kind: &Value) -> Option<Self> {
+        Some(match kind.as_str()? {
+            "read" => Self::Read,
+            "edit" => Self::Edit,
+            "delete" => Self::Delete,
+            "move" => Self::Move,
+            "search" => Self::Search,
+            "execute" => Self::Execute,
+            "think" => Self::Think,
+            "fetch" => Self::Fetch,
+            "switch_mode" => Self::SwitchMode,
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn update_event(update: &Value) -> Option<AgentEvent> {
     let string = |key: &str| update[key].as_str().map(str::to_owned);
     let text = || update["content"]["text"].as_str().map(str::to_owned);
     let tool_id = || string("toolCallId");
@@ -1431,14 +1461,23 @@ fn update_event(update: &Value) -> Option<AgentEvent> {
             size: update["size"].as_u64()?,
             cost: context_cost(&update["cost"]),
         })),
-        "tool_call" => Some(AgentEvent::ToolStart {
-            id: tool_id(),
-            name: name(),
-            input: update
+        "tool_call" => {
+            let id = tool_id();
+            let name = name();
+            let input = update
                 .get("rawInput")
                 .map(Value::to_string)
-                .unwrap_or_default(),
-        }),
+                .unwrap_or_default();
+            Some(match ToolKind::from_wire(&update["kind"]) {
+                Some(kind) => AgentEvent::AcpToolStart {
+                    id,
+                    name,
+                    input,
+                    kind,
+                },
+                None => AgentEvent::ToolStart { id, name, input },
+            })
+        }
         "tool_call_update" => {
             let id = Some(tool_id()?);
             let output = tool_update_output(update);

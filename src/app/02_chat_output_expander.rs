@@ -344,7 +344,7 @@ fn tool_result_line(output: &str) -> Option<SharedString> {
 
 fn tool_result_preview(tool: &ChatTool, index: usize, tokens: ThemeTokens) -> Option<Div> {
     let preview = tool.output_line.clone()?;
-    let shell = tool.display.view.title == "Shell";
+    let shell = tool.display.activity() == ToolActivity::Shell;
     let mut line = div()
         .debug_selector(move || {
             if shell { "shell-output-preview".into() } else { format!("tool-result-preview-{index}") }
@@ -366,38 +366,103 @@ fn tool_result_preview(tool: &ChatTool, index: usize, tokens: ThemeTokens) -> Op
     Some(line)
 }
 
-fn codemode_call_rows(report: &embedded::CodemodeReport, expanded: bool, state: ToolState, tokens: ThemeTokens) -> Option<Div> {
-    use embedded::CodemodeCallState;
-    if report.calls.is_empty() {
-        return None;
-    }
-    let hidden = if expanded || state == ToolState::Running {
-        0
-    } else {
-        report.calls.len().saturating_sub(3)
-    };
-    Some(div()
-        .debug_selector(|| "codemode-calls".into())
-        .w_full().min_w_0().pl(px(22.0)).pb(px(4.0))
-        .flex().flex_col().gap(px(2.0))
-        .text_size(px(12.0)).text_color(tokens.text_muted)
-        .when(hidden > 0, |list| list.child(format!("{hidden} earlier {}", if hidden == 1 { "call" } else { "calls" })))
-        .children(report.calls.iter().skip(hidden).map(|call| {
-            let (status, color) = match call.state {
-                CodemodeCallState::Running if state == ToolState::Running => ("Running", tokens.text_secondary),
-                CodemodeCallState::Completed => ("Done", tokens.block_success),
-                CodemodeCallState::Failed => ("Failed", tokens.block_failure),
-                CodemodeCallState::Cancelled | CodemodeCallState::Running => ("Cancelled", tokens.text_muted),
-            };
-            div().flex().items_center().gap(px(8.0)).min_w_0()
-                .child(div().min_w_0().truncate().font_family(MONO_FONT).text_color(tokens.text_secondary).child(call.name.clone()))
-                .child(div().flex_shrink_0().text_color(color).child(status))
-                .children(call.elapsed_ms.map(|ms| div().flex_shrink_0().child(codemode_time(ms))))
-        })))
+fn codemode_call_rows(pane_id: usize, index: usize, calls: &[embedded::CodemodeCall], tool: &ChatTool, tokens: ThemeTokens, host: &UiHost) -> Div {
+    div().ml(px(8.0)).pl(px(10.0)).min_w_0().flex().flex_col()
+        .border_l_1().border_color(tokens.chat().border)
+        .children(calls.iter().enumerate().map(|(child, call)| {
+            let title = tool_title(&call.name);
+            let activity = ToolActivity::from_title(&title);
+            let row = tool_activity_row(tokens)
+                .cursor(CursorStyle::Arrow)
+                .child(tool_activity_icon(activity.icon()))
+                .child(tool_activity_target(codemode_call_label(call, &title), tokens))
+                .children(codemode_call_query(call, tokens))
+                .when_some(call.target.as_deref(), |row, target| {
+                    row.child(tool_activity_file(pane_id, format!("tool-file-{pane_id}-{index}-{child}").into(), &title, target, tokens, host)
+                        .unwrap_or_else(|| tool_activity_target(target, tokens)))
+                })
+                .children(codemode_call_status(call, tokens));
+            let mut step = div().min_w_0();
+            if call.detail().is_some() {
+                let expanded = tool.expanded_calls.get(child).copied().unwrap_or(false);
+                step = step.child(codemode_detail_button(row, pane_id, index, Some(child), expanded, tokens, host));
+                if expanded {
+                    step = step.children(codemode_call_detail(pane_id, index, child, call, tokens));
+                }
+            } else {
+                step = step.child(row);
+            }
+            step
+        }))
 }
 
-fn codemode_time(ms: u64) -> String {
-    if ms < 1000 { format!("{ms} ms") } else { format!("{:.1} s", ms as f64 / 1000.0) }
+fn codemode_detail_button(
+    row: Div, pane_id: usize, index: usize, child: Option<usize>, expanded: bool, tokens: ThemeTokens, host: &UiHost,
+) -> impl IntoElement {
+    let selector = child.map_or_else(|| format!("script-output-{index}"), |child| format!("tool-detail-{index}-{child}"));
+    row.id(SharedString::from(format!("{pane_id}-{selector}")))
+        .debug_selector(move || selector.clone())
+        .cursor_pointer()
+        .tab_index(0)
+        .role(gpui::Role::Button)
+        .aria_expanded(expanded)
+        .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_chat_tool_detail(pane_id, index, child, cx);
+        }))
+        .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+                this.toggle_chat_tool_detail(pane_id, index, child, cx);
+            }
+        }))
+        .child(tool_activity_chevron(expanded, tokens))
+}
+
+fn codemode_call_detail(pane_id: usize, index: usize, child: usize, call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
+    let text = SharedString::from(call.detail()?.to_owned());
+    let state = if call.state == embedded::CodemodeCallState::Failed { ToolState::Failed } else { ToolState::Completed };
+    Some(div().pl(px(24.0)).pb(px(6.0)).min_w_0()
+        .debug_selector(move || format!("tool-detail-output-{index}-{child}"))
+        .child(chat_tool_output_block(format!("tool-detail-output-{pane_id}-{index}-{child}").into(), text.clone(), text, state, is_shell_tool(&call.name), tokens)))
+}
+
+fn codemode_call_label<'a>(call: &embedded::CodemodeCall, title: &'a str) -> &'a str {
+    let running = call.state == embedded::CodemodeCallState::Running;
+    let activity = ToolActivity::from_title(title);
+    if matches!(call.state, embedded::CodemodeCallState::Failed | embedded::CodemodeCallState::Cancelled)
+        || activity == ToolActivity::Other
+    {
+        return tool_display_title(title);
+    }
+    match (activity, running, call.query.is_some()) {
+        (ToolActivity::Search, false, true) => "Searched for",
+        (ToolActivity::Search, true, true) => "Searching for",
+        (ToolActivity::WebSearch, false, true) => "Searched the web for",
+        (ToolActivity::WebSearch, true, true) => "Searching the web for",
+        _ if running => activity.verbs().0,
+        _ => activity.verbs().1,
+    }
+}
+
+fn codemode_call_query(call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
+    let query = call.query.as_deref()?;
+    let text = if call.target.is_some() { format!("{query} in") } else { query.to_owned() };
+    Some(div().min_w_0().truncate().text_color(tokens.chat().muted).child(text))
+}
+
+fn codemode_call_status(call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
+    use embedded::CodemodeCallState;
+    let (status, color) = match call.state {
+        CodemodeCallState::Failed => ("Failed", tokens.block_failure),
+        CodemodeCallState::Cancelled => ("Cancelled", tokens.chat().muted),
+        _ => return None,
+    };
+    Some(div().flex_shrink_0().text_color(color).child(status))
+}
+
+fn codemode_call_error(error: &str, tokens: ThemeTokens) -> Div {
+    div().pl(px(24.0)).min_w_0().truncate().text_size(px(12.0)).text_color(tokens.block_failure).child(error.to_owned())
 }
 
 fn chat_tool_content(
@@ -907,6 +972,9 @@ enum ToolActivity {
     Shell,
     Edit,
     Write,
+    Delete,
+    Move,
+    Plan,
     Agent,
     Batch,
     Other,
@@ -928,6 +996,7 @@ impl ToolActivity {
             "Shell" => Self::Shell,
             "Edit" | "Patch" => Self::Edit,
             "Write" => Self::Write,
+            "Todos" | "Update_steps" | "Update_plan" => Self::Plan,
             "Batch" => Self::Batch,
             title if title == "Agent" || title.ends_with(" Agent") => Self::Agent,
             _ => Self::Other,
@@ -939,10 +1008,14 @@ impl ToolActivity {
         match self {
             Self::Read => IconName::BookOpen,
             Self::List => IconName::FolderClosed,
-            Self::Search => IconName::Search,
-            Self::WebSearch | Self::Fetch | Self::Browse => IconName::Globe,
+            Self::Search | Self::WebSearch => IconName::Search,
+            Self::Fetch | Self::Browse => IconName::Globe,
             Self::Shell => IconName::SquareTerminal,
-            Self::Edit | Self::Write => IconName::Replace,
+            Self::Edit => IconName::Replace,
+            Self::Write => IconName::File,
+            Self::Delete => IconName::Delete,
+            Self::Move => IconName::ArrowRight,
+            Self::Plan => IconName::Check,
             Self::Agent => IconName::Bot,
             Self::Batch => IconName::GalleryVerticalEnd,
             Self::Other => IconName::Settings2,
@@ -960,6 +1033,9 @@ impl ToolActivity {
             Self::Shell => ("Running", "Ran"),
             Self::Edit => ("Editing", "Edited"),
             Self::Write => ("Writing", "Wrote"),
+            Self::Delete => ("Deleting", "Deleted"),
+            Self::Move => ("Moving", "Moved"),
+            Self::Plan => ("Planning", "Updated"),
             Self::Agent => ("Delegating", "Delegated"),
             Self::Batch | Self::Other => ("Running", "Ran"),
         }
@@ -967,7 +1043,8 @@ impl ToolActivity {
 
     fn summary(self, count: usize) -> String {
         let unit = match self {
-            Self::Read | Self::Edit | Self::Write => "file",
+            Self::Read | Self::Edit | Self::Write | Self::Delete | Self::Move => "file",
+            Self::Plan => "plan",
             Self::List => "directory",
             Self::Search | Self::WebSearch | Self::Browse => "time",
             Self::Fetch => "page",
@@ -991,7 +1068,7 @@ fn tool_display_title(title: &str) -> &str {
 }
 
 fn tool_activity_title(title: &str, tokens: ThemeTokens) -> Div {
-    div().flex_shrink_0().font_weight(gpui::FontWeight::MEDIUM)
+    div().min_w_0().truncate().font_weight(gpui::FontWeight::MEDIUM)
         .text_color(tokens.chat().foreground).child(tool_display_title(title).to_owned())
 }
 
@@ -1006,10 +1083,10 @@ fn tool_activity_label(title: &str, target: &str) -> String {
 
 fn tool_activity_sentence(tool: &ChatTool, show_query: bool) -> String {
     let view = &tool.display.view;
-    let activity = ToolActivity::from_title(&view.title);
+    let activity = tool.display.activity();
     let (present, past) = activity.verbs();
     let mut label = if tool.state == ToolState::Running { present } else { past }.to_owned();
-    if activity == ToolActivity::Other {
+    if activity == ToolActivity::Other || tool.display.acp_kind.is_some() {
         label.push(' ');
         label.push_str(&view.title);
     }
@@ -1110,10 +1187,13 @@ fn tool_edit_stat(counts: (usize, usize), tokens: ThemeTokens) -> Div {
 fn summarize_tool_activity<'a>(
     titles: impl IntoIterator<Item = &'a str>,
 ) -> (gpui_component::IconName, String) {
+    summarize_tool_kinds(titles.into_iter().map(ToolActivity::from_title))
+}
+
+fn summarize_tool_kinds(activities: impl Iterator<Item = ToolActivity>) -> (gpui_component::IconName, String) {
     use gpui_component::IconName;
     let mut kinds = Vec::<(ToolActivity, usize)>::new();
-    for title in titles {
-        let kind = ToolActivity::from_title(title);
+    for kind in activities {
         if let Some((_, count)) = kinds.iter_mut().find(|(existing, _)| *existing == kind) {
             *count += 1;
         } else {
@@ -1147,6 +1227,7 @@ fn tool_activity_row(tokens: ThemeTokens) -> Div {
         .min_w_0()
         .h(px(28.0))
         .flex()
+        .overflow_hidden()
         .items_center()
         .gap(px(8.0))
         .text_size(px(13.0))
@@ -1157,8 +1238,9 @@ fn tool_activity_row(tokens: ThemeTokens) -> Div {
 fn tool_activity_icon(icon: gpui_component::IconName) -> Div {
     use gpui_component::{Icon, IconName};
     let icon = match icon {
-        IconName::BookOpen => Icon::default().path("ui_icons/file-text.svg"),
         IconName::Replace => Icon::default().path("icons/pencil.svg"),
+        IconName::File => Icon::default().path("icons/file-plus.svg"),
+        IconName::Check => Icon::default().path("icons/list-checks.svg"),
         _ => Icon::new(icon),
     };
     div().size(px(16.0)).flex_shrink_0().flex().items_center().justify_center()
@@ -1230,11 +1312,34 @@ fn chat_tool_header(
     let match_count = (tool.state == ToolState::Completed)
         .then(|| grep_text_match_count(&tool.name, &tool.output))
         .flatten();
-    let activity = ToolActivity::from_title(&view.title);
+    let calls = tool.codemode_report.as_ref().map_or(&[][..], |report| report.calls.as_slice());
+    let single = if let [call] = calls { Some(call) } else { None };
+    let call_title = single.map(|call| tool_title(&call.name));
+    let activity = call_title.as_deref().map_or_else(|| tool.display.activity(), ToolActivity::from_title);
+    let summary = (calls.len() > 1).then(|| {
+        let mut completed = calls.iter().filter(|call| call.state == embedded::CodemodeCallState::Completed)
+            .map(|call| ToolActivity::from_title(&tool_title(&call.name))).peekable();
+        if completed.peek().is_some() {
+            summarize_tool_kinds(completed)
+        } else {
+            (ToolActivity::Other.icon(), "Tool activity".into())
+        }
+    });
+    let expanded = tool.expanded || (summary.is_some() && running);
+    let (icon, label) = if let Some((icon, label)) = &summary {
+        (icon.clone(), label.as_str())
+    } else if let Some((call, title)) = single.zip(call_title.as_deref()) {
+        (activity.icon(), codemode_call_label(call, title))
+    } else {
+        (activity.icon(), view.title.as_str())
+    };
+    let failed_calls = calls.iter().filter(|call| call.state == embedded::CodemodeCallState::Failed).count();
     let batch_summary = (activity == ToolActivity::Batch).then(|| chat_batch::counts(tool));
-    let target = batch_summary.as_deref().unwrap_or(&view.subtitle);
-    let tip = tool_activity_label(&view.title, target);
-    let title = tool_activity_title(&view.title, tokens);
+    let target = single.and_then(|call| call.target.as_deref()).or(batch_summary.as_deref()).unwrap_or(&view.subtitle);
+    let tip = tool_activity_label(label, target);
+    let title = tool_activity_title(label, tokens)
+        .debug_selector(move || format!("tool-label-{index}"))
+        .when(!calls.is_empty(), |title| title.text_color(tokens.chat().muted));
     let title = match tool
         .feedback_at
         .filter(|start| start.elapsed() < TOOL_FEEDBACK_DURATION)
@@ -1257,7 +1362,7 @@ fn chat_tool_header(
         .debug_selector(move || format!("tool-row-{index}"))
         .tab_index(0)
         .role(gpui::Role::Button)
-        .aria_expanded(tool.expanded)
+        .aria_expanded(expanded)
         .hover(move |style| style.text_color(tokens.chat().foreground))
         .focus_visible(move |style| style.text_color(tokens.chat().foreground))
         .tooltip(move |window, cx| {
@@ -1276,13 +1381,14 @@ fn chat_tool_header(
                 this.toggle_chat_message_expanded(pane_id, index, cx);
             }
         }))
-        .child(tool_activity_icon(activity.icon()).when(failed, |icon| icon.text_color(tokens.block_failure)))
+        .child(tool_activity_icon(icon).when(failed || failed_calls > 0, |icon| icon.text_color(tokens.block_failure)))
         .child(title)
+        .children(single.and_then(|call| codemode_call_query(call, tokens)))
         .when(!target.is_empty(), |row| {
             row.child(tool_activity_file(
                 pane_id,
                 format!("tool-file-{pane_id}-{index}").into(),
-                &view.title,
+                call_title.as_deref().unwrap_or(&view.title),
                 target,
                 tokens,
                 host,
@@ -1291,21 +1397,19 @@ fn chat_tool_header(
         .when_some(view.query.as_deref().filter(|_| match_count.is_none()), |row, query| {
             row.child(tool_activity_target(query, tokens))
         })
-        .when(running && activity != ToolActivity::Batch, |row| {
+        .when(single.is_none() && running && activity != ToolActivity::Batch, |row| {
             row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("Running…"))
         })
-        .when_some(tool.codemode_report.as_ref(), |row, report| {
-            let count = report.calls.len();
-            row.child(div().flex_shrink_0().child(format!("· {count} {}", if count == 1 { "call" } else { "calls" })))
-                .when_some(report.elapsed_ms, |row, ms| row.child(div().flex_shrink_0().child(codemode_time(ms))))
-        })
+        .children(single.and_then(|call| codemode_call_status(call, tokens)))
         .when_some(tool.display.change_counts.filter(|_| tool.state == ToolState::Completed), |row, counts| {
             row.child(tool_edit_stat(counts, tokens))
         })
-        .when(activity == ToolActivity::Shell && tool.state == ToolState::Completed, |row| {
+        .when(single.is_none() && activity == ToolActivity::Shell && tool.state == ToolState::Completed, |row| {
             row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("· Succeeded"))
         })
-        .when(failed, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
+        .when(calls.len() > 1 && failed_calls > 0, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
+            .child(format!("· {failed_calls} failed"))))
+        .when(failed && failed_calls == 0, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
             .child(format!("· {}", tool_failure_label(&view.title, &tool.output)))))
         .when(tool.state == ToolState::Unknown, |row| {
             row.child(div().flex_shrink_0().child("· No result"))
@@ -1388,7 +1492,7 @@ fn chat_tool_header(
                         )),
                 )
         })
-        .child(tool_activity_chevron(tool.expanded, tokens));
+        .child(tool_activity_chevron(expanded, tokens));
 
     row.into_any_element()
 }

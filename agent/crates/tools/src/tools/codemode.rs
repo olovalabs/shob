@@ -53,11 +53,116 @@ pub struct CodemodeReport {
     pub elapsed_ms: Option<u64>,
 }
 
+impl CodemodeReport {
+    pub fn retained_bytes(&self) -> usize {
+        self.calls.capacity() * std::mem::size_of::<CodemodeCall>()
+            + self
+                .calls
+                .iter()
+                .map(|call| {
+                    call.name.capacity()
+                        + call.target.as_ref().map_or(0, String::capacity)
+                        + call.query.as_ref().map_or(0, String::capacity)
+                        + call.error.as_ref().map_or(0, String::capacity)
+                        + call.preview.as_ref().map_or(0, String::capacity)
+                })
+                .sum::<usize>()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CodemodeCall {
     pub name: String,
     pub state: CodemodeCallState,
     pub elapsed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+}
+
+impl CodemodeCall {
+    pub fn running(name: &str, arguments: Option<&Json>) -> Self {
+        let field = |key| {
+            arguments
+                .and_then(|args| args.get(key))
+                .and_then(Json::as_str)
+        };
+        let path = || field("path");
+        let (target, query) = match name {
+            "read" | "write" | "edit" | "apply_patch" => (path(), None),
+            "ls" => (path().or(Some(".")), None),
+            "grep" | "find" => (path(), field("pattern")),
+            "web_search" | "websearch" => (None, field("query")),
+            "web_fetch" | "webfetch" => (None, field("url")),
+            "bash" | "powershell" => (None, field("command")),
+            _ => (None, None),
+        };
+        Self {
+            name: name.chars().take(96).collect(),
+            state: CodemodeCallState::Running,
+            elapsed_ms: None,
+            target: target.and_then(|text| call_label(text, 300)),
+            query: query.and_then(|text| call_label(text, 120)),
+            error: None,
+            preview: None,
+        }
+    }
+
+    pub fn output_preview(text: &str) -> Option<String> {
+        const MAX_BYTES: usize = 768;
+        const MAX_LINES: usize = 12;
+        const OMITTED: &str = "\n[More output omitted]";
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let end = text
+            .match_indices('\n')
+            .nth(MAX_LINES - 1)
+            .map_or(text.len(), |(at, _)| at);
+        if end == text.len() && end <= MAX_BYTES {
+            return Some(text.to_owned());
+        }
+        let mut end = end.min(MAX_BYTES - OMITTED.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut preview = String::with_capacity(end + OMITTED.len());
+        preview.push_str(&text[..end]);
+        preview.push_str(OMITTED);
+        Some(preview)
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        self.error.as_deref().or(self.preview.as_deref())
+    }
+
+    pub fn set_error(&mut self, message: &str) {
+        self.error = call_label(message, 240);
+    }
+}
+
+fn call_label(text: &str, limit: usize) -> Option<String> {
+    let line = text.trim_start().lines().next()?.trim_end();
+    if line.is_empty() {
+        return None;
+    }
+    if line.len() <= limit {
+        return Some(line.to_owned());
+    }
+    let mut end = limit - '…'.len_utf8();
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut label = String::with_capacity(end + '…'.len_utf8());
+    label.push_str(&line[..end]);
+    label.push('…');
+    Some(label)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -578,24 +683,32 @@ fn drive<'js>(
             pending.push(async move {
                 let _permit = permits.acquire().await.expect("private semaphore");
                 let started = Instant::now();
+                let arguments = serde_json::from_str(&args);
                 let index = trace.change(|report| {
                     let index = report.calls.len();
-                    report.calls.push(CodemodeCall {
-                        name: name.chars().take(96).collect(),
-                        state: CodemodeCallState::Running,
-                        elapsed_ms: None,
-                    });
+                    report
+                        .calls
+                        .push(CodemodeCall::running(&name, arguments.as_ref().ok()));
                     index
                 });
-                let result = call(&program, name, &args).await;
+                let result = match arguments {
+                    Ok(arguments) => call(&program, name, arguments).await,
+                    Err(error) => Err(error.to_string()),
+                };
                 if let Some(index) = index {
                     trace.change(|report| {
                         let call = &mut report.calls[index];
                         call.elapsed_ms = Some(started.elapsed().as_millis() as u64);
-                        call.state = if result.is_ok() {
-                            CodemodeCallState::Completed
-                        } else {
-                            CodemodeCallState::Failed
+                        call.state = match &result {
+                            Ok(ScriptValue::Text(text)) => {
+                                call.preview = CodemodeCall::output_preview(text);
+                                CodemodeCallState::Completed
+                            }
+                            Ok(ScriptValue::Image(_)) => CodemodeCallState::Completed,
+                            Err(error) => {
+                                call.set_error(error);
+                                CodemodeCallState::Failed
+                            }
                         };
                     });
                 }
@@ -637,8 +750,11 @@ enum ScriptValue {
     Image(ImageContent),
 }
 
-async fn call(program: &Arc<ToolProgram>, name: String, args: &str) -> Result<ScriptValue, String> {
-    let arguments: Json = serde_json::from_str(args).map_err(|error| error.to_string())?;
+async fn call(
+    program: &Arc<ToolProgram>,
+    name: String,
+    arguments: Json,
+) -> Result<ScriptValue, String> {
     let result = program.invoke_inline(name, arguments, 120_000).await?;
     if !result.is_error {
         if let Some(image) = result.content.iter().find_map(|item| match item {

@@ -572,6 +572,10 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
         ("read", embedded::CodemodeCallState::Completed),
         ("write", embedded::CodemodeCallState::Failed),
     ]);
+    assert_eq!(report.calls.iter().map(|call| call.target.as_deref().unwrap()).collect::<Vec<_>>(), ["alpha.txt", "beta.txt", "fixture.txt", "plan-marker.txt"]);
+    assert!(report.calls[3].error.as_deref().unwrap().contains("Plan Mode"));
+    assert_eq!(report.calls[0].preview.as_deref(), Some("113"));
+    assert_eq!(report.calls[1].preview.as_deref(), Some("127"));
     let plan = plan_events.iter().find_map(|event| match event {
         AgentEvent::Plan(plan) => Some(plan),
         _ => None,
@@ -964,8 +968,12 @@ fn agent_chat_appearance_capture() {
                     push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Codemode {
                         tool_id: id.into(),
                         report: embedded::CodemodeReport {
-                            calls: ["read", "find"].into_iter().map(|name| embedded::CodemodeCall {
-                                name: name.into(), state: embedded::CodemodeCallState::Completed, elapsed_ms: Some(12),
+                            calls: [
+                                ("read", serde_json::json!({"path":"src/main.rs"})),
+                                ("find", serde_json::json!({"pattern":"*.rs", "path":"src"})),
+                            ].into_iter().map(|(name, args)| embedded::CodemodeCall {
+                                state: embedded::CodemodeCallState::Completed, elapsed_ms: Some(12),
+                                ..embedded::CodemodeCall::running(name, Some(&args))
                             }).collect(),
                             elapsed_ms: Some(18),
                         },
@@ -976,6 +984,9 @@ fn agent_chat_appearance_capture() {
                 finish_worked_turn(&mut chat.messages, Some(861_000));
                 if codemode {
                     chat.expanded_turns.entry(chat.conversation_key.clone()).or_default().insert(1);
+                    if let Some(tool) = chat.messages.iter_mut().find_map(|message| Arc::get_mut(message).and_then(|message| message.tool.as_mut())) {
+                        tool.expanded = true;
+                    }
                 }
                 chat.info_open = Some(false);
                 chat.notify_content(cx);

@@ -378,6 +378,17 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
             name: name.clone(),
             input: capped(input, MAX_ENTRY_BYTES),
         },
+        AgentEvent::AcpToolStart {
+            id,
+            name,
+            input,
+            kind,
+        } => AgentEvent::AcpToolStart {
+            id: id.clone(),
+            name: capped(name, MAX_ENTRY_BYTES),
+            input: capped(input, MAX_ENTRY_BYTES),
+            kind: *kind,
+        },
         AgentEvent::ToolUpdate { id, name, output } => AgentEvent::ToolUpdate {
             id: id.clone(),
             name: name.clone(),

@@ -395,13 +395,13 @@ pub fn details(
                 MouseButton::Left,
                 host.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_chat_batch_call(pane_id, message_index, index, cx);
+                    this.toggle_chat_tool_detail(pane_id, message_index, Some(index), cx);
                 }),
             )
             .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    this.toggle_chat_batch_call(pane_id, message_index, index, cx);
+                    this.toggle_chat_tool_detail(pane_id, message_index, Some(index), cx);
                 }
             }))
             .child(

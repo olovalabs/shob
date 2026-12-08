@@ -578,11 +578,11 @@ impl AppState {
         }
     }
 
-    fn toggle_chat_batch_call(
+    fn toggle_chat_tool_detail(
         &mut self,
         pane_id: usize,
         index: usize,
-        call: usize,
+        call: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         let Some(pane) = self.pane_mut(pane_id) else {
@@ -600,8 +600,12 @@ impl AppState {
         let Some(tool) = Arc::make_mut(message).tool.as_mut() else {
             return;
         };
-        let Some(expanded) = tool.expanded_calls.get_mut(call) else {
-            return;
+        let expanded = match call {
+            Some(call) => {
+                let Some(expanded) = tool.expanded_calls.get_mut(call) else { return; };
+                expanded
+            }
+            None => &mut tool.expanded_output,
         };
         *expanded = !*expanded;
         let opened = *expanded;

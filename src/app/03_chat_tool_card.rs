@@ -42,29 +42,38 @@ fn chat_tool_card(
         }
         return calls;
     }
+    let calls = tool.codemode_report.as_ref().map_or(&[][..], |report| report.calls.as_slice());
     let mut card = div()
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
         .child(chat_tool_header(pane_id, index, tool, tokens, host));
+    if calls.len() > 1 && (tool.expanded || tool.state == ToolState::Running) {
+        card = card.child(codemode_call_rows(pane_id, index, calls, tool, tokens, host));
+    }
 
     if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
         card = card.relative().child(marker);
     }
-
-    if let Some(report) = &tool.codemode_report {
-        card = card.children(codemode_call_rows(report, tool.expanded, tool.state, tokens));
-    }
     if tool.expanded {
-        card = card.child(chat_tool_content(
-            pane_id,
-            index,
-            tool,
-            tokens,
-            on_show_more,
-        ));
-    } else if let Some(preview) = tool_result_preview(tool, index, tokens) {
+        if let [call] = calls {
+            card = card.children(codemode_call_detail(pane_id, index, 0, call, tokens));
+        }
+        if !calls.is_empty() && !tool.output.is_empty() {
+            let row = tool_activity_row(tokens).pl(px(24.0)).child("Combined output");
+            card = card.child(codemode_detail_button(row, pane_id, index, None, tool.expanded_output, tokens, host));
+        }
+        if calls.is_empty() || tool.expanded_output {
+            card = card.child(chat_tool_content(pane_id, index, tool, tokens, on_show_more));
+        }
+    } else if (calls.len() == 1 || tool.state != ToolState::Running)
+        && let Some(error) = calls.iter().find_map(|call| call.error.as_deref())
+    {
+        card = card.child(codemode_call_error(error, tokens));
+    } else if calls.is_empty()
+        && let Some(preview) = tool_result_preview(tool, index, tokens)
+    {
         card = card.child(preview.pl(px(22.0)));
     }
     card
@@ -330,7 +339,8 @@ fn update_chat_tool(
                 state,
                 feedback_at: live.then(std::time::Instant::now),
                 expanded: false,
-                expanded_calls: [false; embedded::MAX_BATCH_CALLS],
+                expanded_calls: [false; MAX_CHAT_TOOL_DETAILS],
+                expanded_output: false,
                 display,
                 show_full: false,
             }),
@@ -737,6 +747,10 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
     if is_task_list_event(&event) {
         return;
     }
+    let acp_kind = match &event {
+        agent_bridge::AgentEvent::AcpToolStart { kind, .. } => Some(*kind),
+        _ => None,
+    };
     let (role, text) = match event {
         agent_bridge::AgentEvent::Plan(plan) => {
             finish_chat_streaming(messages);
@@ -745,13 +759,16 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             messages.push(Arc::new(message));
             return;
         }
-        agent_bridge::AgentEvent::ToolStart { id, name, input } => {
+        agent_bridge::AgentEvent::ToolStart { id, name, input }
+        | agent_bridge::AgentEvent::AcpToolStart { id, name, input, .. } => {
             if let Some(id) = id.as_deref() {
                 crate::stream_timing::tool_applied(id);
             }
             // Finalize the streaming block before the tool card becomes the
             // newest message; finalization only looks at the tail.
             finish_chat_streaming(messages);
+            let mut display = ToolDisplay::new(&name, &input);
+            display.acp_kind = acp_kind;
             if let Some(id) = id.as_deref()
                 && let Some(tool) = messages.iter_mut().rev().find_map(|message| {
                     let tool = message.tool.as_ref()?;
@@ -761,11 +778,10 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     Arc::make_mut(message).tool.as_mut()
                 })
             {
-                tool.display = ToolDisplay::new(&name, &input);
+                tool.display = display;
                 tool.name = name;
                 return;
             }
-            let display = ToolDisplay::new(&name, &input);
             let expanded = chat_batch::is_batch(&name);
             messages.push(Arc::new(ChatMessage {
                 role: ChatRole::Tool,
@@ -785,7 +801,8 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     state: ToolState::Running,
                     feedback_at: live.then(std::time::Instant::now),
                     expanded,
-                    expanded_calls: [false; embedded::MAX_BATCH_CALLS],
+                    expanded_calls: [false; MAX_CHAT_TOOL_DETAILS],
+                    expanded_output: false,
                     display,
                     show_full: false,
                 }),

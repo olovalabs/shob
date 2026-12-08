@@ -57,6 +57,16 @@ mod chat_row_cache_tests {
         apply(&mut chat, AgentEvent::ToolEnd { id: Some("read".into()), name: "read".into(), output: "contents".into(), failed: true });
         apply(&mut chat, AgentEvent::ToolStart { id: Some("check".into()), name: "bash".into(), input: r#"{"command":"cargo check"}"#.into() });
         apply(&mut chat, AgentEvent::ToolEnd { id: Some("check".into()), name: "bash".into(), output: "finished".into(), failed: false });
+        apply(&mut chat, AgentEvent::ToolStart { id: Some("script".into()), name: "codemode".into(), input: "{}".into() });
+        apply(&mut chat, AgentEvent::Codemode {
+            tool_id: "script".into(),
+            report: embedded::CodemodeReport {
+                calls: [("read", embedded::CodemodeCallState::Completed), ("write", embedded::CodemodeCallState::Failed)]
+                    .into_iter().map(|(name, state)| embedded::CodemodeCall { state, elapsed_ms: Some(1), ..embedded::CodemodeCall::running(name, None) }).collect(),
+                elapsed_ms: Some(2),
+            },
+        });
+        apply(&mut chat, AgentEvent::ToolEnd { id: Some("script".into()), name: "codemode".into(), output: "output".into(), failed: true });
         apply(&mut chat, AgentEvent::Text("final answer".into()));
         let cache = build(&chat);
         assert!(cache.borrow().rows.iter().any(|row| matches!(row, ChatRow::Message { message, .. } if message.text == "progress")));
@@ -64,12 +74,12 @@ mod chat_row_cache_tests {
         apply(&mut chat, AgentEvent::Done);
         build(&chat);
         assert_eq!(cache.borrow().rows.len(), 3);
-        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: false, has_details: true, elapsed_ms: Some(9_000), calls: 2, failed: 1, .. }));
-        assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { index: 4, message, .. } if message.text == "final answer"));
+        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: false, has_details: true, elapsed_ms: Some(9_000), calls: 4, failed: 2, .. }));
+        assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { index: 5, message, .. } if message.text == "final answer"));
         chat.expanded_turns.entry(chat.conversation_key.clone()).or_default().insert(1);
         chat.invalidate_message_row(1);
         build(&chat);
-        assert_eq!(cache.borrow().rows.len(), 5);
+        assert_eq!(cache.borrow().rows.len(), 6);
         assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { message, .. } if message.text == "progress"));
         assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: false, .. } if messages.len() == 2));
         chat.expanded_tool_groups.entry(chat.conversation_key.clone()).or_default().insert(2);
@@ -465,6 +475,12 @@ fn chat_row_contains(row: &ChatRow, message_index: usize) -> bool {
     }
 }
 
+fn script_activity(tool: &ChatTool) -> &'static str {
+    tool.codemode_report.as_ref()
+        .and_then(|report| report.calls.iter().rev().find(|call| call.state == embedded::CodemodeCallState::Running))
+        .map_or("Running tools…", |call| tool_activity(&call.name))
+}
+
 /// Describe only activity supported by events from the current turn.
 fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
     let mut tools = messages
@@ -474,6 +490,9 @@ fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
         .filter_map(|message| message.tool.as_ref());
     let latest = tools.clone().next();
     if let Some(tool) = tools.find(|tool| tool.state == ToolState::Running) {
+        if tool.name == "codemode" {
+            return (script_activity(tool).into(), false);
+        }
         if let Some(count) = chat_batch::known_count(tool) {
             return (
                 format!(
@@ -529,6 +548,9 @@ fn chat_activity_tooltip(messages: &[Arc<ChatMessage>], label: &str) -> String {
         .map(|tool| {
             if chat_batch::is_batch(&tool.name) {
                 return chat_batch::activity_details(tool);
+            }
+            if tool.name == "codemode" {
+                return script_activity(tool).to_owned();
             }
             let detail = tool
                 .display
