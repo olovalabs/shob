@@ -36,7 +36,7 @@ impl Session {
         let mut args: Vec<std::ffi::OsString> = BASE_ARGS.iter().map(Into::into).collect();
         args.extend([
             "--tools".into(),
-            "read,grep,find,ls,bash,edit,write".into(),
+            "read,grep,find,ls,bash,edit,write,codemode".into(),
             "--extension".into(),
             gate.path().join("permissions.mjs").into_os_string(),
         ]);
@@ -486,6 +486,9 @@ fn permission_request(message: &Value) -> Option<Value> {
 }
 
 fn tool_event(message: &Value) -> Option<AgentEvent> {
+    if message["parentToolCallId"].is_string() {
+        return None;
+    }
     let id = Some(message["toolCallId"].as_str()?.to_owned());
     let name = message["toolName"].as_str()?.to_owned();
     let output = |key: &str| {
@@ -610,6 +613,7 @@ fi
 test "$#" -eq 10
 test "$5" = --no-mcp
 test "$7" = --tools
+test "$8" = read,grep,find,ls,bash,edit,write,codemode
 test "$9" = --extension
 test -f "${10}"
 expect '"type":"get_commands"' '"id":"shob-1"'
@@ -620,8 +624,12 @@ expect '"type":"set_thinking_level"' '"level":"medium"'
 printf '%s\n' '{"type":"response","command":"set_thinking_level","id":"shob-3","success":true}'
 expect '"type":"prompt"' '"message":"Hello"'
 printf '%s\n' '{"type":"response","command":"prompt","id":"shob-4","success":true,"data":{"disposition":"started"}}'
-printf '%s\n' '{"type":"extension_ui_request","id":"gate","method":"confirm","title":"shob/tool-permission/v1","message":"{\"id\":\"call\",\"name\":\"bash\",\"detail\":\"touch example\"}"}'
+printf '%s\n' '{"type":"tool_execution_start","toolCallId":"script","toolName":"codemode","args":{"code":"return await tools.write({path: \"example\", content: \"x\"});"}}'
+printf '%s\n' '{"type":"tool_execution_start","toolCallId":"script/1","parentToolCallId":"script","toolName":"write"}'
+printf '%s\n' '{"type":"extension_ui_request","id":"gate","method":"confirm","title":"shob/tool-permission/v1","message":"{\"id\":\"script/1\",\"name\":\"write\",\"detail\":\"example\"}"}'
 expect '"type":"extension_ui_response"' '"id":"gate"' '"confirmed":false'
+printf '%s\n' '{"type":"tool_execution_end","toolCallId":"script/1","parentToolCallId":"script","toolName":"write","isError":true}'
+printf '%s\n' '{"type":"tool_execution_end","toolCallId":"script","toolName":"codemode","isError":true,"result":{"content":[{"type":"text","text":"Script failed: Tool call not approved in Shob"}]}}'
 printf '%s\n' '{"type":"agent_end"}'
 printf '%s\n' '{"type":"extension_ui_request","id":"dialog","method":"confirm"}'
 expect '"type":"extension_ui_response"' '"id":"dialog"' '"cancelled":true'
@@ -651,14 +659,15 @@ printf '%s\n' '{"type":"agent_settled"}'
             let (approvals, _changes) = Approvals::new(sender, PermissionMode::Auto);
             let (result, ()) = smol::future::zip(session.turn("Hello".into(), &events, &approvals, &stop), async {
                 let request = requests.recv().await.unwrap();
-                assert_eq!(request.title, "bash");
-                assert_eq!(request.detail.as_deref(), Some("touch example"));
+                assert_eq!(request.title, "write");
+                assert_eq!(request.detail.as_deref(), Some("example"));
                 request.reply.try_send(Response::Deny).unwrap();
             }).await;
             result?;
             assert!(
-                matches!(&events.drain().0[..], [AgentEvent::Text(text), AgentEvent::Usage(usage)]
-                    if text == "Pi reply" && usage.token_count() == 65 && usage.cost.is_none()
+                matches!(&events.drain().0[..], [AgentEvent::ToolStart { name, .. }, AgentEvent::ToolEnd { name: end, failed: true, output, .. }, AgentEvent::Text(text), AgentEvent::Usage(usage)]
+                    if name == "codemode" && end == name && output.contains("not approved")
+                        && text == "Pi reply" && usage.token_count() == 65 && usage.cost.is_none()
                         && usage.response.as_ref().is_some_and(|model| model.context_limit == Some(1000)))
             );
             Ok(())

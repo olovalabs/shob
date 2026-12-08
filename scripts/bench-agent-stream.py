@@ -66,10 +66,9 @@ def workflow_reply(messages, sample, variant):
     results = [message for message in turn if message["role"] == "tool"]
     if not results:
         grep = {"pattern": "workflow_marker", "literal": True, "glob": f"workflow-{sample}-*.txt"}
-        if variant == "separate":
-            return [("grep", grep)], None
-        if variant == "context":
-            grep["afterContext"] = 1
+        if variant in {"separate", "context"}:
+            if variant == "context":
+                grep["afterContext"] = 1
             return [("codemode", {"code": f"return await tools.grep({json.dumps(grep)});"})], None
         script = (
             '// @options: {"timeout_ms":5000}\n'
@@ -94,14 +93,14 @@ def workflow_reply(messages, sample, variant):
         paths = sorted(path for path, line in hits if line == "1")
         if paths == sorted(files):
             if len(results) == 1:
-                return [("read", {"path": path}) for path in paths], None
-            calls = {call["id"]: json.loads(call["function"]["arguments"])["path"]
-                     for message in turn for call in message.get("tool_calls", [])
-                     if call["function"]["name"] == "read"}
-            if len(results) == 3 and {
-                calls[result["tool_call_id"]]: result["content"].strip() for result in results[1:]
-            } == {path: "workflow_marker\n" + value for path, value in files.items()}:
-                return None, answer
+                script = f"return await Promise.all({json.dumps(paths)}.map(path => tools.read({{path}})));"
+                return [("codemode", {"code": script})], None
+            if len(results) == 2:
+                output = re.sub(r"^Script completed \(\d+ ms\)\n", "", results[1]["content"])
+                if [part.strip() for part in json.loads(output)] == [
+                    "workflow_marker\n" + files[path] for path in paths
+                ]:
+                    return None, answer
     raise ValueError(f"Unexpected workflow evidence: {results!r}")
 
 
@@ -151,6 +150,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             if not {"codemode", "propose_plan"} <= advertised or advertised & {"read", "grep", "write", "batch"}:
                 self.send_error(400, f"Unexpected Plan Mode tool declarations: {sorted(advertised)}")
                 return
+            system = "\n".join(message["content"] for message in messages if message["role"] == "system")
+            standalone, _, _ = system.partition("\nGuidelines:")
+            tool_lines = {line.partition(" — ")[0].strip() for line in standalone.splitlines()}
+            if tool_lines & {"- read", "- grep", "- write", "- batch"}:
+                self.send_error(400, "System prompt lists Codemode tools as standalone tools")
+                return
             if messages[-1]["role"] == "tool":
                 tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
             else:
@@ -167,8 +172,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                              "try { await tools.write({path: 'plan-marker.txt', content: 'unauthorized'}); } "
                              "catch (error) { return error.message; }"
                          )})]
-        elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts) and messages[-1]["role"] != "tool":
-            tools = [("codemode", {"code": "return await tools.write({path: 'plan-marker.txt', content: 'written'});"})]
+        elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts):
+            if messages[-1]["role"] != "tool":
+                # Simulate a model using a stale direct tool name despite the declarations.
+                tools = [("write", {"path": "direct-marker.txt", "content": "must not run"})]
+            elif "Use codemode" in messages[-1]["content"]:
+                tools = [("codemode", {"code": "return await tools.write({path: 'plan-marker.txt', content: 'written'});"})]
         fail = any("Fail request." in prompt for prompt in prompts)
         if gemini and run_tools:
             fail = body.get("extra_body", {}).get("google", {}).get("thinking_config", {}).get("thinking_level") != "low"
@@ -396,7 +405,7 @@ def main():
         if args.plan_mode:
             subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
                             "--ignored", "--nocapture"], env=env, check=True, timeout=60)
-            assert len(server.requests) == 4, server.requests
+            assert len(server.requests) == 5, server.requests
             return
         if args.tool_workflow:
             for sample in range(WORKFLOW_SAMPLES):
@@ -412,6 +421,8 @@ def main():
             for variant, count in WORKFLOW_PROMPTS.values():
                 print(f"workflow variant={variant} provider_requests_per_turn={count} samples={WORKFLOW_SAMPLES}")
             return
+        # Keep the direct-tool latency and protocol baselines independent of Codemode.
+        (config / "settings.json").write_text(json.dumps({"defaultTools": ["read", "bash"]}))
         if args.tools_only:
             benchmark_tools(args.test_executable, env, server)
             return

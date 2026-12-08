@@ -177,9 +177,10 @@ from the upstream library crates.
   queue; prepared sessions are cached briefly per agent and working directory so
   model changes and first prompts reuse the initialized connection. The CLI owns
   authentication, and Shob never grants ACP approvals in discovery.
-  Native Pi RPC loads only Shob’s approval extension and an allowlist of built-in
-  tools. The session must verify the extension loaded before sending a prompt;
-  the extension blocks execution without a positive approval response.
+  Native Pi RPC loads Pi's built-in Codemode and Shob's approval extension.
+  Only Codemode is declared to the model; Shob registers the allowlisted workspace
+  tools as script-only and applies its approval policy to each nested call. The
+  session verifies the approval hook loaded before sending a prompt.
 - **Baseline.** `SHOB_AGENT_BACKEND=rpc` runs `shob --mode rpc` as a child process
   for before/after measurements; no separate agent executable is needed.
   `SHOB_STREAM_TIMINGS=1` reports startup, UI drain/apply, render, markdown parse

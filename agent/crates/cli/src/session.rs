@@ -177,7 +177,7 @@ pub fn default_system_prompt_with_tool_prompts(
     let codemode = tools::tools::codemode::NAME;
     let uses_codemode =
         tools.iter().any(|name| name == codemode) && !overrides.contains_key(codemode);
-    let in_prompt = |name: &&String| !uses_codemode || *name != "batch";
+    let is_direct = |name: &&String| !uses_codemode || tools::tools::codemode::is_direct_tool(name);
     let metadata: BTreeMap<_, _> = tools
         .iter()
         .map(|name| {
@@ -215,7 +215,7 @@ pub fn default_system_prompt_with_tool_prompts(
     // particular, do not repeat extension tool names without a prompt snippet.
     let tool_lines = tools
         .iter()
-        .filter(in_prompt)
+        .filter(is_direct)
         .filter_map(|name| {
             metadata
                 .get(name.as_str())?
@@ -262,7 +262,7 @@ pub fn default_system_prompt_with_tool_prompts(
     let mut seen = HashSet::new();
     let tool_rules = tools
         .iter()
-        .filter(in_prompt)
+        .filter(|name| !uses_codemode || name.as_str() != "batch")
         .flat_map(|name| &metadata[name.as_str()].prompt_guidelines)
         .map(String::as_str);
     let core_rules = guidelines
@@ -318,7 +318,7 @@ pub use tools::tools::{task_list, user_input};
 fn builtin_tool_guideline(name: &str) -> Option<&'static str> {
     Some(match name {
         "batch" => "Use batch for independent read-only calls. Put each tool's fields directly in its calls entry. Send shell commands and mutations as separate top-level calls, never as batch entries.",
-        tools::tools::codemode::NAME => "Use codemode to call workspace tools, even for a single action. Group independent calls in one script with Promise.all (or Promise.allSettled to preserve successes on failure), and await dependent steps in the same script when possible. For code lookups, use grep with beforeContext or afterContext when nearby lines are enough; otherwise search and read the relevant ranges in the same script. Return key snippets with paths and line numbers. Call interactive tools separately.",
+        tools::tools::codemode::NAME => "Use codemode to call workspace tools via tools.<name>(args), even for a single action. Group independent calls in one script with Promise.all (or Promise.allSettled to preserve successes on failure), and await dependent steps in the same script when possible. For code lookups, use tools.grep with beforeContext or afterContext when nearby lines are enough; otherwise search and read the relevant ranges in the same script. Return key snippets with paths and line numbers. Call interactive tools separately.",
         "grep" => "Use the built-in ripgrep search for repository text searches. Use rg if a shell pipeline needs search.",
         "bash" | "powershell" => "For noisy builds and tests, request output_mode=compact. Keep raw output when exact text matters.",
         "output" => "Inspect the saved log with output before rerunning a command for missing details.",
@@ -5009,16 +5009,23 @@ mod tests {
     fn default_prompt_mentions_cwd_and_tools() {
         let p = default_system_prompt_with_tools("/tmp/proj", false, &default_prompt_tools());
         assert!(p.contains("/tmp/proj"));
-        assert!(p.contains("read"));
-        assert!(p.contains("bash"));
-        assert!(p.contains("edit"));
-        assert!(p.contains("write"));
-        assert!(p.contains("docs"));
-        assert!(p.contains("- grep"));
-        assert!(p.contains("- find"));
-        assert!(p.contains("- ls"));
-        assert!(!p.contains("- powershell"));
-        assert!(p.contains("Bash/POSIX syntax, also on Windows"));
+        let (tools, _) = p.split_once("\nGuidelines:").unwrap();
+        assert!(tools.contains("- codemode —"));
+        for name in [
+            "read",
+            "bash",
+            "edit",
+            "write",
+            "docs",
+            "grep",
+            "find",
+            "ls",
+            "powershell",
+            "batch",
+        ] {
+            assert!(!tools.contains(&format!("- {name}")), "{name} in {tools}");
+        }
+        assert!(p.contains("tools.grep"));
     }
 
     #[test]

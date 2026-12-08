@@ -1574,6 +1574,21 @@ async fn prepare_tool_call(
             };
         }
     };
+    if crate::tool_program::nested_parent().is_none()
+        && current_context
+            .tools
+            .iter()
+            .filter_map(|tool| tool.model_tool_filter())
+            .any(|keep| !keep(&tool_call.name))
+    {
+        return Prepared::Immediate {
+            result: create_error_tool_result(
+                "This tool is not available as a direct call. Use codemode to call workspace tools.",
+            ),
+            is_error: true,
+        };
+    }
+
     let (prepared_tool_call, validated_args) = match early
         .and_then(|early| early.take(tool_call, &tool))
         .unwrap_or_else(|| prepare_tool_arguments(tool.as_ref(), tool_call))

@@ -576,7 +576,9 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
         AgentEvent::Plan(plan) => Some(plan),
         _ => None,
     }).expect("structured proposal received");
-    run(TurnMode::ImplementPlan, &plan.implementation_prompt());
+    let implementation = run(TurnMode::ImplementPlan, &plan.implementation_prompt());
+    assert!(implementation.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: true, output, .. } if name == "write" && output.contains("Use codemode"))));
+    assert!(!cwd.join("direct-marker.txt").exists());
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "written");
 }
 
@@ -734,7 +736,7 @@ fn loopback_tool_workflow_benchmark() {
         (
             "separate",
             "Benchmark separate search and read.",
-            ["grep", "read", "read"].as_slice(),
+            ["codemode", "codemode"].as_slice(),
         ),
         (
             "grouped",

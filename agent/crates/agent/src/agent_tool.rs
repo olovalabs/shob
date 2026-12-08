@@ -30,7 +30,7 @@ pub trait AgentTool: Send + Sync {
     /// The provider-facing tool definition (name, description, parameters schema).
     fn schema(&self) -> &Tool;
 
-    /// Restrict provider declarations while keeping tools available to nested execution.
+    /// Restrict provider declarations and direct calls without restricting nested execution.
     fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
         None
     }

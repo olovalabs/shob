@@ -109,7 +109,7 @@ impl AgentTool for Codemode {
     }
 
     fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
-        Some(|name| name != "batch" && !script_tool(name))
+        Some(is_direct_tool)
     }
 
     fn label(&self) -> &str {
@@ -262,6 +262,10 @@ fn build_catalog(program: &ToolProgram) -> Result<String, String> {
     }
     catalog.push(']');
     Ok(catalog)
+}
+
+pub fn is_direct_tool(name: &str) -> bool {
+    name != "batch" && !script_tool(name)
 }
 
 fn script_tool(name: &str) -> bool {

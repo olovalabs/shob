@@ -1,7 +1,15 @@
+import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
+
 const marker = "shob/tool-permission/v1";
 
 export default function (pi) {
+  createCodemodeExtension({ mode: "only", models: false })(pi);
+
   pi.on("tool_call", async (event, ctx) => {
+    if (event.toolName === "codemode" && !event.parentToolCallId) return;
+    if (!event.parentToolCallId) {
+      return { block: true, reason: "Call workspace tools through codemode in Shob" };
+    }
     try {
       if (ctx.mode === "rpc" && ctx.hasUI && !ctx.signal?.aborted) {
         const input = JSON.stringify(event.input);
