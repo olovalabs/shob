@@ -625,7 +625,7 @@ impl AppState {
         });
         let mut pane = TerminalPane::new(
             id,
-            status_bus::new_generation(),
+            Self::new_pane_generation(id),
             terminal,
             "browser".into(),
             "Browser".into(),

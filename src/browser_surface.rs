@@ -1615,12 +1615,9 @@ mod tests {
     #[test]
     fn browser_address_reconciles_commits_on_blur_without_replacing_drafts() {
         use super::*;
-        use crate::resize_tests::TestAppContext;
-        use gpui::VisualContext as _;
 
-        let mut app = TestAppContext::new();
-        let (mut app, root) = crate::resize_tests::open_app(&mut app);
-        app.update_window_entity(&root, |_, window, cx| {
+        let mut app = gpui::TestAppContext::single();
+        app.add_empty_window().update(|window, cx| {
             let view = cx.new(|cx| {
                 BrowserSurface::new(
                     SavedBrowser {
@@ -1660,12 +1657,10 @@ mod tests {
     #[test]
     fn browser_startup_keeps_motion_out_and_sends_latest_size() {
         use super::*;
-        use crate::resize_tests::TestAppContext;
-        use gpui::{MouseDownEvent, VisualContext as _, point, size};
+        use gpui::{MouseDownEvent, point, size};
 
-        let mut app = TestAppContext::new();
-        let (mut app, root) = crate::resize_tests::open_app(&mut app);
-        app.update_window_entity(&root, |_, window, cx| {
+        let mut app = gpui::TestAppContext::single();
+        app.add_empty_window().update(|window, cx| {
             let (outbox, commands) = smol::channel::bounded(16);
             let engine = Rc::new(Engine {
                 outbox,

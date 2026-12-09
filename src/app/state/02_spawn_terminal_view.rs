@@ -1,6 +1,17 @@
 const DEFAULT_TERMINAL_FONT_SIZE: Pixels = px(13.5);
 
 impl AppState {
+    fn new_pane_generation(_pane_id: usize) -> String {
+        #[cfg(unix)]
+        {
+            status_bus::new_generation()
+        }
+        #[cfg(not(unix))]
+        {
+            format!("pane-{_pane_id}-{}", std::process::id())
+        }
+    }
+
     fn spawn_terminal_view(
         dir: Option<&PathBuf>,
         palette: ColorPalette,
@@ -15,17 +26,16 @@ impl AppState {
         String,
         gpui::Subscription,
     )> {
-        #[cfg(unix)]
-        let generation = status_bus::new_generation();
-        #[cfg(not(unix))]
-        let generation = format!("pane-{pane_id}-{}", std::process::id());
+        let generation = Self::new_pane_generation(pane_id);
         #[cfg(unix)]
         if let Some(bus) = STATUS_BUS.as_ref() {
             shob_compat::register(&bus.app_id, pane_id, &generation);
         }
+        #[cfg(unix)]
         let startup_generation = generation.clone();
         let dir = dir.cloned();
         let pending = pty_session::PendingPty::deferred(move || {
+            #[cfg(unix)]
             let generation = startup_generation;
             let (shell_cmd, shell_name) = detect_shell();
             let pair = native_pty_system()

@@ -879,12 +879,8 @@ mod tests {
 
     #[test]
     fn agent_tabs_exclude_manual_reclaimed_and_hidden_pages() {
-        use crate::resize_tests::TestAppContext;
-        use gpui::VisualContext as _;
-
-        let mut app = TestAppContext::new();
-        let (mut app, root) = crate::resize_tests::open_app(&mut app);
-        app.update_window_entity(&root, |_, window, cx| {
+        let mut app = gpui::TestAppContext::single();
+        app.add_empty_window().update(|window, cx| {
             let saved = SavedBrowser {
                 tabs: vec!["https://manual.example/".into()],
                 active: 0,
