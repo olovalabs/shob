@@ -1,13 +1,10 @@
-# Simple release workflow: each platform builds its binary and uploads it
-# straight to the GitHub Release. There is deliberately no plan / global /
-# host barrier, so a slow or long-queued runner (usually macOS) can never hold
-# up the other platforms -- Linux and Windows go live as soon as they are
-# built, macOS follows whenever its runner frees up.
+# Run full CI before building release artifacts. Once CI passes, each
+# platform ships independently without waiting for the other builds.
 #
 # Cutting a release:
 #   1. bump `version` in Cargo.toml and commit
 #   2. git tag v<version> && git push --follow-tags
-# Pushing the tag creates the release and starts every job below.
+# Pushing the tag starts verification before anything is published.
 # `workflow_dispatch` saves portable packages as workflow artifacts without publishing a release.
 
 name: Release
@@ -27,8 +24,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Full CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   build-linux:
     name: Linux x64
+    needs: verify
     uses: ./.github/workflows/portable-release.yml
     with:
       runner: ubuntu-22.04
@@ -36,6 +40,7 @@ jobs:
 
   build-windows:
     name: Windows x64
+    needs: verify
     uses: ./.github/workflows/portable-release.yml
     with:
       runner: windows-latest
@@ -45,6 +50,7 @@ jobs:
 
   build-other-portables:
     name: ${{ matrix.target }}
+    needs: verify
     strategy:
       fail-fast: false
       matrix:

@@ -1,4 +1,4 @@
-# CI for every push to main and every pull request.
+# CI for main pushes and PRs, with full runs nightly, on demand, and before releases.
 
 name: CI
 
@@ -9,13 +9,55 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+  workflow_call:
 
-# Cancel superseded runs on the same ref so force-pushed PRs don't queue up.
+# A docs-only push must not cancel the native checks for a preceding code push.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Detect Rust changes
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.changes.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Check the range built by CI
+        id: changes
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            BASE_SHA=HEAD^1
+          elif [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+               ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
+          fi
+
+          # Only skip Rust checks when every changed path is known not to affect them.
+          if [[ -n "$BASE_SHA" ]] && git diff --quiet --no-renames "$BASE_SHA" HEAD -- . \
+              ':(exclude)cli/**' ':(exclude)docs/**' \
+              ':(exclude)ARCHITECTURE.md' ':(exclude)CHANGELOG.md' \
+              ':(exclude)CLAUDE.md' ':(exclude)CODE_OF_CONDUCT.md' \
+              ':(exclude)CONTRIBUTING.md' ':(exclude)README.md' \
+              ':(exclude)SECURITY.md'; then
+            echo 'rust=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'rust=true' >> "$GITHUB_OUTPUT"
+          fi
+
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
@@ -50,6 +92,8 @@ jobs:
 
   check:
     name: cargo check
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -95,6 +139,8 @@ jobs:
 
   desktop-browser:
     name: Desktop browser (${{ matrix.os }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -111,6 +157,8 @@ jobs:
 
   codemode:
     name: Codemode (${{ matrix.os }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -129,6 +177,8 @@ jobs:
 
   clippy:
     name: clippy
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     continue-on-error: true

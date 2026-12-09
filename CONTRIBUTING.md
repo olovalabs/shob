@@ -74,6 +74,11 @@ Ensure your machine has the required toolchains and dependencies installed:
 
 Every change must be validated through our automated test suites and relevant smoke tests:
 
+CI always checks Rust formatting and the npm launcher on PRs and pushes to `main`.
+Documentation-only and launcher-only changes skip the Rust build and test jobs.
+The full matrix runs nightly, on demand via **Actions → CI → Run workflow**,
+and before release artifacts are built and published.
+
 ### 1. Cargo Test Suites
 Run the core application and terminal component tests:
 
