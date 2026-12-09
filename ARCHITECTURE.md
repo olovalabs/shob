@@ -77,7 +77,7 @@ graph TD
 The terminal widget is implemented in the `terminal` sub-crate:
 - **PTY Management**: Shell preparation and I/O threads start on first render or explicit input. Already-started shells remain live when hidden; idle cache eviction never closes a PTY or discards its grid.
 - **Throughput Protection**: Uncontrolled terminal streams (e.g., fast compiler output or large file dumps) can overwhelm desktop UI threads. Shob employs an adaptive **1 ms stream coalescer** and a **128 KiB parse cap per frame**. This ensures UI responsiveness even at stream rates exceeding 40 MB/s.
-- **Rendering**: Terminal glyphs and styling (bold, italic, 24-bit RGB true color) are painted directly via GPUI primitives using embedded monospace fonts (`Mononoki`).
+- **Rendering**: GPUI paints the terminal cell grid using embedded monospace fonts (`Mononoki`). The visible renderer reuses prepared rows using Alacritty’s accumulated damage. Only that renderer consumes damage so hidden panes keep their pending changes until the next paint.
 - **Scrollback search**: Snapshot the live grid in bounded UI slices, then scan the snapshot off-thread. A search result can only apply to the same viewport and grid revision; keep regex scans off the live-grid lock.
 
 ### 2.2 Status Bus & IPC (`src/status_bus.rs`, `src/status.rs`)

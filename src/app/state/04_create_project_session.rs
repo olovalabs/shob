@@ -541,6 +541,31 @@ impl AppState {
         }
     }
 
+    fn sidebar_thread_accessible_description(
+        &self,
+        row: SidebarThreadRef,
+        status: SessionStatus,
+        in_search: bool,
+        snippet: Option<(&str, &str)>,
+    ) -> String {
+        let project = &self.projects[row.project_idx].name;
+        let current = if row.revealed_active { ", current thread" } else { "" };
+        let section = match row.section {
+            _ if in_search => ", search result",
+            SidebarSection::Pinned => ", pinned",
+            SidebarSection::Snoozed => ", snoozed",
+            SidebarSection::Settled => ", settled",
+            SidebarSection::Active => "",
+        };
+        let mut description = format!("{project}, {}{current}{section}", status.label());
+        if let Some((speaker, text)) = snippet {
+            description.push_str(". ");
+            description.push_str(speaker);
+            description.push_str(text);
+        }
+        description
+    }
+
     fn toggle_sidebar_thread_pin(
         &mut self,
         project_idx: usize,

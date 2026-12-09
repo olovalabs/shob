@@ -1,6 +1,7 @@
 impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.stop_hidden_dictation(window);
+        let announcement = self.drain_attention_alerts(window, cx);
         let inset = window_chrome::titlebar_inset(window);
         let content = self.render_app(window, cx);
         let content = if inset > px(0.0) {
@@ -15,10 +16,22 @@ impl Render for AppState {
         };
         let toast = self.render_dictation_toast(window, cx);
         let dialogs = Root::render_dialog_layer(window, cx);
-        if toast.is_none() && dialogs.is_none() {
-            return content;
-        }
-        div().relative().size_full().child(content)
+        let accessible = window.is_a11y_active();
+        div()
+            .id("desktop-view")
+            .when(accessible, |root| {
+                root.role(gpui::Role::Group).a11y_synthetic_children(move |tree| {
+                    let mut status = gpui::accesskit::Node::new(gpui::Role::Status);
+                    status.set_live(gpui::accesskit::Live::Polite);
+                    if let Some(message) = announcement {
+                        status.set_label(message.to_string());
+                    }
+                    tree.push_child(tree.synthetic_node_id("attention-announcement"), status);
+                })
+            })
+            .relative()
+            .size_full()
+            .child(content)
             .children(toast)
             .children(dialogs.map(|dialogs| gpui::deferred(dialogs).with_priority(1)))
             .into_any_element()
@@ -26,6 +39,91 @@ impl Render for AppState {
 }
 
 impl AppState {
+    fn drain_attention_alerts(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<SharedString> {
+        if !self.startup_loaded {
+            return None;
+        }
+        let alerts = std::mem::take(&mut self.pending_alerts);
+        let announcement = if window.is_a11y_active() {
+            use std::fmt::Write as _;
+
+            let state = window.use_keyed_state("attention-announcement", cx, |_, _| {
+                None::<(SharedString, gpui::Task<()>)>
+            });
+            if !alerts.is_empty() {
+                let mut message = String::new();
+                for (index, alert) in alerts.iter().take(3).enumerate() {
+                    if index > 0 {
+                        message.push(' ');
+                    }
+                    let status = match alert.kind {
+                        attention::AlertKind::Blocked => "needs attention",
+                        attention::AlertKind::Done => "finished",
+                    };
+                    let _ = write!(message, "{} {status}.", alert.place);
+                }
+                if alerts.len() > 3 {
+                    let _ = write!(message, " Plus {} more alerts.", alerts.len() - 3);
+                }
+                let target = state.downgrade();
+                let timer = cx.background_executor().timer(std::time::Duration::from_secs(2));
+                let clear = cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |_, cx| {
+                        let _ = target.update(cx, |announcement, _| {
+                            if let Some((_, clear)) = announcement.take() {
+                                clear.detach();
+                            }
+                        });
+                        cx.notify();
+                    });
+                });
+                state.update(cx, |announcement, _| *announcement = Some((message.into(), clear)));
+            }
+            state.read(cx).as_ref().map(|(message, _)| message.clone())
+        } else {
+            None
+        };
+
+        if !alerts.is_empty() {
+            let weak = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                for alert in alerts {
+                    crate::sound::play(alert.kind);
+                    if alert.kind == attention::AlertKind::Blocked && alert.looking {
+                        continue;
+                    }
+                    let (title, kind) = match alert.kind {
+                        attention::AlertKind::Blocked => {
+                            (format!("{} needs you", alert.name), NotificationType::Error)
+                        }
+                        attention::AlertKind::Done => {
+                            (format!("{} finished", alert.name), NotificationType::Info)
+                        }
+                    };
+                    let weak = weak.clone();
+                    let pane_id = alert.pane_id;
+                    let note = Notification::new()
+                        .title(title)
+                        .message(alert.place)
+                        .with_type(kind)
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.reveal_tool_panel_chat(pane_id, cx);
+                                this.focus_pane(pane_id, window, cx);
+                            });
+                        });
+                    window.push_notification(note, cx);
+                }
+            });
+        }
+        announcement
+    }
+
     fn render_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         #[cfg(test)]
         APP_ROOT_RENDERS.with(|count| count.set(count.get() + 1));
@@ -126,43 +224,6 @@ impl AppState {
         }
         #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
         self.sync_browser_visibility(_window, cx);
-
-        // Drain alerts here, where a window exists to take notifications and
-        // sounds; the poller has none. A blocked transition while looking only
-        // rings (no toast), and a missed finish rings only when it happened.
-        let alerts = std::mem::take(&mut self.pending_alerts);
-        if !alerts.is_empty() {
-            let weak = cx.entity().downgrade();
-            _window.defer(cx, move |window, cx| {
-                for alert in alerts {
-                    crate::sound::play(alert.kind);
-                    if alert.kind == attention::AlertKind::Blocked && alert.looking {
-                        continue;
-                    }
-                    let (title, kind) = match alert.kind {
-                        attention::AlertKind::Blocked => {
-                            (format!("{} needs you", alert.name), NotificationType::Error)
-                        }
-                        attention::AlertKind::Done => {
-                            (format!("{} finished", alert.name), NotificationType::Info)
-                        }
-                    };
-                    let weak = weak.clone();
-                    let pane_id = alert.pane_id;
-                    let note = Notification::new()
-                        .title(title)
-                        .message(alert.place)
-                        .with_type(kind)
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.reveal_tool_panel_chat(pane_id, cx);
-                                this.focus_pane(pane_id, window, cx);
-                            });
-                        });
-                    window.push_notification(note, cx);
-                }
-            });
-        }
 
         if let Some((owner, _)) = self.tool_panel_chat_drag
             && (!workspace
@@ -728,7 +789,7 @@ impl AppState {
                         .h_full()
                         .flex_shrink_0()
                         .relative()
-                        .child(self.render_sidebar(tokens, cx))
+                        .child(self.render_sidebar(tokens, _window.is_a11y_active(), cx))
                         .child(self.render_sidebar_resize_handle(tokens, cx)),
                 )
             })
@@ -773,7 +834,7 @@ impl AppState {
                                 .h_full()
                                 .w((_window.viewport_size().width - px(12.0)).max(px(0.0)))
                                 .occlude()
-                                .child(self.render_sidebar(tokens, cx)),
+                                .child(self.render_sidebar(tokens, _window.is_a11y_active(), cx)),
                         ),
                 )
             })

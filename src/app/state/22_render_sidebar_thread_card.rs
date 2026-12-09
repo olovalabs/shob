@@ -209,11 +209,15 @@ impl AppState {
         row: SidebarThreadRef,
         session: &Session,
         tokens: ThemeTokens,
+        snippet: Option<(&str, &str)>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let session_id = session.id;
         let key = SidebarNavKey::Thread(session_id);
-        let in_search = self.sidebar_navigation.borrow().search;
+        let (in_search, accessible) = {
+            let navigation = self.sidebar_navigation.borrow();
+            (navigation.search, navigation.accessible)
+        };
         let parent = if in_search {
             None
         } else if !self.settings.sidebar.project_folders && session.status == SessionStatus::Working
@@ -234,7 +238,9 @@ impl AppState {
         element
             .role(gpui::Role::Button)
             .aria_label(self.sidebar_thread_title(session).clone())
-            .when(row.revealed_active, |row| row.aria_description("Current thread"))
+            .when(accessible, |element| {
+                element.aria_description(self.sidebar_thread_accessible_description(row, session.status, in_search, snippet))
+            })
             .aria_selected(row.revealed_active || selected)
             .when(selected, |row| row.bg(tokens.sidebar_item_active).text_color(tokens.sidebar_item_active_fg))
             .border_1()
@@ -266,6 +272,21 @@ impl AppState {
                             this.select_session(row.project_idx, row.session_idx, window, cx);
                         }
                     }))
+                    .when(accessible, |element| {
+                        let activate = cx.listener(move |this, _: &(), window, cx| {
+                            if !this.sidebar_thread_rename.as_ref().is_some_and(|r| r.session_id == session_id)
+                                && let Some(&(project, session)) = this.session_index.get(&session_id)
+                            {
+                                this.select_session(project, session, window, cx);
+                            }
+                        });
+                        let focus = cx.listener(move |this, _: &(), window, cx| {
+                            this.focus_sidebar_row(key, window, cx);
+                        });
+                        element
+                            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
+                            .on_a11y_action(gpui::AccessibleAction::Focus, move |_, window, cx| focus(&(), window, cx))
+                    })
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.open_sidebar_thread_menu(row, event.position, window, cx);
@@ -415,7 +436,7 @@ impl AppState {
                         .child(session_logo_icon(session.logo.clone(), tokens.sidebar_icon)),
                 )
             });
-        self.sidebar_row_interactions(element, row, session, tokens, cx)
+        self.sidebar_row_interactions(element, row, session, tokens, None, cx)
     }
 
     fn render_sidebar_thread_slim(
@@ -532,7 +553,7 @@ impl AppState {
                 tokens,
                 cx,
             ));
-        self.sidebar_row_interactions(element, row, session, tokens, cx)
+        self.sidebar_row_interactions(element, row, session, tokens, None, cx)
     }
 
     fn sidebar_session_git(&self, project: &Project, session: &Session) -> Option<&git_workspace::GitWorkspaceSnapshot> {
@@ -1172,7 +1193,7 @@ impl AppState {
             )
     }
 
-    fn render_sidebar(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_sidebar(&self, tokens: ThemeTokens, accessible: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
             .id("sidebar-root")
             .track_focus(&self.sidebar_focus)
@@ -1190,7 +1211,7 @@ impl AppState {
             .text_color(tokens.sidebar_fg)
             .border_r_1()
             .border_color(tokens.sidebar_border)
-            .child(self.render_sidebar_actions(tokens, cx))
+            .child(self.render_sidebar_actions(tokens, accessible, cx))
             .when(self.integration_panel_visible, |this| {
                 this.child(self.render_integrations_panel(cx))
             })

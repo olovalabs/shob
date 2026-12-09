@@ -217,7 +217,7 @@ impl AppState {
                 None => self.render_sidebar_thread_slim(thread, active, now, tokens, cx),
             };
             list = list.child(row
-                .when(selected == Some(session_id), |row| row.bg(tokens.sidebar_item_active).border_color(tokens.ring))
+                .when(selected == Some(session_id), |row| row.bg(tokens.sidebar_item_active).border_color(tokens.ring).aria_selected(true))
                 .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| {
                     if let Some(search) = this.sidebar_search.as_mut()
                         && search.selected != Some(session_id)
@@ -279,10 +279,7 @@ impl AppState {
                 )
             })
             .child(self.sidebar_thread_status_menu(thread, status, color, tokens, cx));
-        self.sidebar_row_interactions(row, thread, session, tokens, cx)
-            .aria_description(format!("{}{}. {}{}",
-                if thread.revealed_active { "Current thread. " } else { "" },
-                project.name, label, hit.snippet))
+        self.sidebar_row_interactions(row, thread, session, tokens, Some((label, &hit.snippet)), cx)
     }
 }
 

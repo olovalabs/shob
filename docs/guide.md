@@ -42,6 +42,8 @@ Choose **Terminal** in the same picker to open a standalone shell as a sidebar s
 
 `Ctrl/Cmd+Shift+N` starts a thread in the current context, `Ctrl/Cmd+K` searches titles and saved conversation messages, and `Ctrl/Cmd+B` toggles the sidebar. Use `F6` to move between the sidebar and workspace. Double-click the resize edge to reset its width. Labels, ordering, and shelf state survive restart; the current multi-selection does not.
 
+Desktop screen readers can find, focus, and open sidebar sessions. Each session exposes its title and agent status without the changing elapsed-time label.
+
 In the **New thread** picker, choose **Create bot** below **No project**. The bot’s projectless chat can be renamed independently of the bot profile and follows the same drag ordering, pins, and shelves as other threads. Profiles are saved in `workspace.json`; chats follow the session and history restore settings. Editing instructions applies to the next turn. Deleting a bot also deletes its dedicated chat.
 
 ### Themes
@@ -229,7 +231,7 @@ In native Agent chat, choose **Plan Mode** from the `/` menu before describing t
 
 Native Agent chat remembers your last selected model and approval mode across tabs and restarts, even when session restore is off. They stay selected until you change them. Disconnecting a provider keeps the model selected; reconnect the provider or pick another model to use it again.
 
-Terminal-based agents manage their own permissions independently.
+Desktop screen readers can read Shob’s approval prompts and choose **Deny**, **Allow once**, or **Allow exact action for this session** when offered. Terminal-based agents manage their own permissions independently.
 
 > **Note:** The legacy `SHOB_AGENT_BACKEND=rpc` backend does not enforce Shob's approval modes.
 

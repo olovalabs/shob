@@ -2414,6 +2414,7 @@ impl TerminalView {
         renderer.font_size = config.font_size;
         renderer.line_height_multiplier = config.line_height_multiplier;
         renderer.palette = config.colors.clone();
+        renderer.invalidate_paint_cache();
         self.screen_revision.fetch_add(1, Ordering::Relaxed);
         // Applications may query OSC 11 immediately after the palette report.
         *self.palette_handle.lock() = config.colors.clone();
@@ -2598,7 +2599,6 @@ impl Render for TerminalView {
                         let paint_ctx = PaintContext {
                             selection: if resized { None } else { selection },
                             search_matches: (!resized).then_some(&search_matches),
-                            screen_revision: Some(screen_revision.load(Ordering::Relaxed)),
                             active_match: if resized {
                                 None
                             } else {
@@ -2614,7 +2614,15 @@ impl Render for TerminalView {
                             active_match_color,
                         };
 
-                        renderer.paint(bounds, padding, &term, &paint_ctx, window, cx);
+                        renderer.paint_tracked(
+                            bounds,
+                            padding,
+                            &mut term,
+                            screen_revision.load(Ordering::Relaxed),
+                            &paint_ctx,
+                            window,
+                            cx,
+                        );
                         crate::diagnostics::output_painted(&pending_output);
                     },
                 )

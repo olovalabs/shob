@@ -387,6 +387,8 @@ impl InteractiveElement for Button {
     }
 }
 
+impl gpui::StatefulInteractiveElement for Button {}
+
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style: ButtonVariant = self.variant;

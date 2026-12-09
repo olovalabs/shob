@@ -63,17 +63,32 @@ jobs:
             pkg-config \
             libxkbcommon-x11-dev \
             libxkbcommon-dev \
-            libfontconfig1-dev \
             libfreetype6-dev \
-            libxcb1-dev
+            libxcb1-dev \
+            fonts-dejavu-core \
+            libvulkan1 \
+            mesa-vulkan-drivers
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      # --all-targets also type-checks the test suite in tests, which no
-      # other job compiles on pull requests.
       - name: Check
         run: cargo check --workspace --all-targets --locked
+
+      - name: Run headless workspace UI regressions
+        env:
+          GPUI_A11Y_ACTIVE: "1"
+          SHOB_DATA_DIR: ${{ runner.temp }}/shob-ui
+          SHOB_DISABLE_RESTORE: "1"
+          SHOB_NO_SOUND: "1"
+          XDG_RUNTIME_DIR: ${{ runner.temp }}/shob-ui-runtime
+        run: |
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          cargo test --locked --bin shob -- --include-ignored \
+            legacy_workspace_restores_terminal_splits_and_native_agent_draft \
+            native_agent_sidebar_lifecycle_ignores_hidden_shell \
+            new_sidebar_thread_search_filters_projects_from_keyboard_input \
+            desktop_accessibility_tree
 
       - name: Check standalone terminal lockfile
         run: cargo metadata --locked --manifest-path terminal/Cargo.toml --format-version 1 > /dev/null

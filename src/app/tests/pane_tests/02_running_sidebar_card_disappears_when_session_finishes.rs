@@ -22,6 +22,118 @@ fn running_sidebar_card_disappears_when_session_finishes() {
 }
 
 #[test]
+#[ignore = "requires GPUI_A11Y_ACTIVE=1"]
+fn desktop_accessibility_tree_sidebar_rows_and_attention() {
+    use resize_tests::{desktop_accessibility_tree, press_accessible_control};
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    desktop_accessibility_tree(&mut cx);
+    cx.update_window_entity(&state, |state, _, cx| {
+        let project = &mut state.projects[0];
+        state.settings.sidebar.project_scope = Some(project.path.clone());
+        state.settings.sidebar.project_folders = false;
+        project.sessions.push(Session {
+            id: 2,
+            uid: paths::uid("s"),
+            kind: SessionKind::Terminal,
+            title: "Release notes".into(),
+            display_title: "Release notes".into(),
+            scratch_dir: None,
+            logo: logos::default_logo(),
+            pane_tree: None,
+            maximized_pane_id: None,
+            panes: Vec::new(),
+            status: SessionStatus::Blocked,
+        });
+        state.rebuild_session_index();
+        state.pending_alerts.push(attention::AppAlert {
+            pane_id: 1,
+            kind: attention::AlertKind::Blocked,
+            name: "Agent".into(),
+            place: "shob · Release notes".into(),
+            looking: true,
+        });
+        cx.notify();
+    });
+
+    let tree = desktop_accessibility_tree(&mut cx);
+    let nodes = tree["nodes"].as_object().unwrap();
+    let release = nodes
+        .values()
+        .find(|node| node["aria"]["label"] == "Release notes")
+        .unwrap();
+    assert_eq!(release["aria"]["role"], "Button");
+    assert_eq!(release["aria"]["description"], "shob, blocked");
+    assert_eq!(release["aria"]["selected"], false);
+    let actions = release["aria"]["on_action"].as_array().unwrap();
+    assert!(actions.iter().any(|action| action == "Focus"));
+    assert!(actions.iter().any(|action| action == "Click"));
+    assert!(nodes.values().any(|node| node["aria"]["label"] == "Projects: shob"));
+    assert!(
+        nodes.values().any(|node| {
+            node["aria"]["role"] == "Status"
+                && node["aria"]["label"] == "shob · Release notes needs attention."
+        }),
+        "attention status nodes: {:?}",
+        nodes.values().filter(|node| node["aria"]["role"] == "Status").collect::<Vec<_>>(),
+    );
+
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.settings.sidebar.project_folders = true;
+        state.projects[0].sessions[1].status = SessionStatus::Done;
+        state.pending_alerts.push(attention::AppAlert {
+            pane_id: 1,
+            kind: attention::AlertKind::Done,
+            name: "Agent".into(),
+            place: "shob · Release notes".into(),
+            looking: false,
+        });
+        cx.notify();
+    });
+    let tree = desktop_accessibility_tree(&mut cx);
+    let nodes = tree["nodes"].as_object().unwrap();
+    assert!(nodes.values().any(|node| {
+        node["aria"]["label"] == "Release notes" && node["aria"]["description"] == "shob, done"
+    }));
+    assert!(nodes.values().any(|node| {
+        node["aria"]["role"] == "Status"
+            && node["aria"]["label"] == "shob · Release notes finished."
+    }));
+    cx.background_executor.advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.open_sidebar_search(window, cx);
+    });
+    cx.simulate_input("Release notes");
+    let tree = desktop_accessibility_tree(&mut cx);
+    let nodes = tree["nodes"].as_object().unwrap();
+    assert!(nodes.values().any(|node| {
+        node["aria"]["label"] == "Release notes"
+            && node["aria"]["description"] == "shob, done, search result"
+    }));
+    assert!(!nodes.values().any(|node| {
+        node["aria"]["role"] == "Status" && node["aria"]["label"].as_str().is_some()
+    }));
+
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.focus_sidebar_row(SidebarNavKey::Thread(2), window, cx);
+    });
+    let tree = desktop_accessibility_tree(&mut cx);
+    let focus = tree["gpui_focus"].as_str().unwrap();
+    assert_eq!(tree["nodes"][focus]["aria"]["label"], "Release notes");
+    press_accessible_control(&mut cx);
+    state.read_with(&cx, |state, _| {
+        assert_eq!(state.active_session().unwrap().id, 2);
+    });
+    let tree = desktop_accessibility_tree(&mut cx);
+    assert!(tree["nodes"].as_object().unwrap().values().any(|node| {
+        node["aria"]["label"] == "Release notes" && node["aria"]["selected"] == true
+    }));
+}
+
+#[test]
 fn sidebar_renders_collapsed_and_expanded_projects() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);

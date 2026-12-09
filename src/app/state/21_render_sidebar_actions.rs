@@ -76,6 +76,7 @@ impl AppState {
     fn render_sidebar_actions(
         &self,
         tokens: ThemeTokens,
+        accessible: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let picker_mode = self
@@ -84,7 +85,7 @@ impl AppState {
             .map(|picker| picker.mode);
         let scoped = self.sidebar_scope_indices();
         let search_query = self.sidebar_search_query(cx);
-        self.sidebar_navigation_begin(!search_query.is_empty());
+        self.sidebar_navigation_begin(!search_query.is_empty(), accessible);
         if !search_query.is_empty() {
             self.reset_sidebar_motion();
         }
@@ -206,7 +207,10 @@ impl AppState {
                         } else {
                             format!("Projects: {}", scoped.iter().map(|&index| self.projects[index].name.as_str()).collect::<Vec<_>>().join(", ")).into()
                         };
-                        header.child(self.sidebar_tooltip(button, "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx))
+                        header.child(self.sidebar_tooltip(
+                            button.aria_label(label.clone()).aria_expanded(picker_mode == Some(SidebarProjectPickerMode::Scope)),
+                            "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx,
+                        ))
                     })
                     .child(
                         self.sidebar_tooltip(sidebar_icon_action(

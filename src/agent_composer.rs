@@ -44,6 +44,33 @@ fn queue_icon_button(
         .child(svg().path(icon).size(px(16.0)))
 }
 
+fn approval_text(
+    element: gpui::Div,
+    id: &'static str,
+    text: &str,
+    accessible: bool,
+) -> gpui::Stateful<gpui::Div> {
+    const MAX_ACCESSIBLE_BYTES: usize = 16 * 1024;
+
+    let text: SharedString = text.to_owned().into();
+    element
+        .id(id)
+        .when(accessible, |element| {
+            let label = if text.len() <= MAX_ACCESSIBLE_BYTES {
+                text.clone()
+            } else {
+                let end = text.floor_char_boundary(MAX_ACCESSIBLE_BYTES);
+                format!(
+                    "{}\nAdditional text is not exposed in the accessibility tree.",
+                    &text[..end]
+                )
+                .into()
+            };
+            element.role(gpui::Role::Label).aria_label(label)
+        })
+        .child(text)
+}
+
 impl AppState {
     pub(super) fn render_agent_request(
         &self,
@@ -59,6 +86,12 @@ impl AppState {
             .filter(|request| request.alive())?;
         let pane_id = pane.id;
         let id = request.id;
+        let approval = request.approval;
+        let accessible = approval && window.is_a11y_active();
+        let panel_focus = window
+            .use_keyed_state(("agent-request-focus", id), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         let draft = window.use_keyed_state(("agent-request-draft", id), cx, |window, cx| {
             let fields = request
                 .fields
@@ -86,11 +119,12 @@ impl AppState {
         });
         let mut content = div().flex().flex_col().gap(px(9.0));
         if let Some(detail) = &request.detail {
-            content = content.child(
-                div()
-                    .text_color(tokens.text_secondary)
-                    .child(detail.clone()),
-            );
+            content = content.child(approval_text(
+                div().text_color(tokens.text_secondary),
+                "agent-request-detail",
+                detail,
+                accessible,
+            ));
         }
         for (index, field) in request.fields.iter().enumerate() {
             let state = &draft.read(cx).fields[index];
@@ -203,24 +237,49 @@ impl AppState {
             content = content.child(row);
         }
 
-        let action = |key, title, response: Response| {
-            Button::new(key).small().label(title).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.answer_agent_request(pane_id, id, response.clone(), window, cx);
-                },
-            ))
+        let action = |key, title, accessible_title, response: Response| {
+            let activate = || {
+                let panel_focus = panel_focus.clone();
+                let response = response.clone();
+                cx.listener(move |this, _: &(), window, cx| {
+                    this.answer_agent_request(
+                        pane_id,
+                        id,
+                        response.clone(),
+                        &panel_focus,
+                        window,
+                        cx,
+                    );
+                })
+            };
+            let click = activate();
+            Button::new(key)
+                .small()
+                .label(title)
+                .when(approval, |button| {
+                    button.role(gpui::Role::Button).aria_label(accessible_title)
+                })
+                .when(accessible, |button| {
+                    let invoke = activate();
+                    button.on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                        invoke(&(), window, cx);
+                    })
+                })
+                .on_click(move |_, window, cx| click(&(), window, cx))
         };
         let mut actions = div().flex().flex_wrap().justify_end().gap(px(5.0)).child(
             action(
                 "agent-request-dismiss",
                 if request.approval { "Deny" } else { "Skip" },
+                "Deny",
                 Response::Deny,
             )
             .ghost(),
         );
         let submit = |draft: Entity<Draft>| {
+            let panel_focus = panel_focus.clone();
             cx.listener(move |this, _, window, cx| {
-                this.submit_agent_request(pane_id, id, &draft, window, cx);
+                this.submit_agent_request(pane_id, id, &draft, &panel_focus, window, cx);
             })
         };
         if request.approval {
@@ -229,13 +288,21 @@ impl AppState {
                     action(
                         "agent-request-session",
                         "Allow exact action for this session",
+                        "Allow exact action for this session",
                         Response::AllowSession,
                     )
                     .outline(),
                 );
             }
-            actions = actions
-                .child(action("agent-request-allow", "Allow once", Response::AllowOnce).primary());
+            actions = actions.child(
+                action(
+                    "agent-request-allow",
+                    "Allow once",
+                    "Allow once",
+                    Response::AllowOnce,
+                )
+                .primary(),
+            );
         } else {
             actions = actions.child(
                 div()
@@ -250,12 +317,19 @@ impl AppState {
                     ),
             );
         }
+        let close = action("agent-request-close", "×", "Close and deny", Response::Deny).ghost();
 
-        let panel_focus = window
-            .use_keyed_state(("agent-request-focus", id), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        if self.focused_pane_id == Some(pane_id) {
+        let original_focus = window.focused(cx);
+        if self.focused_pane_id == Some(pane_id)
+            && !window.has_active_prompt()
+            && !window.has_active_dialog(cx)
+            && (original_focus.is_none()
+                || pane
+                    .input_state
+                    .as_ref()
+                    .is_some_and(|input| input.read(cx).focus_handle().is_focused(window))
+                || pane.chat.transcript_focused(window, cx))
+        {
             let focus_input =
                 draft
                     .read(cx)
@@ -276,10 +350,14 @@ impl AppState {
                 let panel_focus = panel_focus.clone();
                 window.defer(cx, move |window, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        if this
-                            .pane_ref(pane_id)
-                            .and_then(|pane| pane.chat.requests.front())
-                            .is_some_and(|request| request.id == id)
+                        if window.focused(cx) == original_focus
+                            && !window.has_active_prompt()
+                            && !window.has_active_dialog(cx)
+                            && this.focused_pane_id == Some(pane_id)
+                            && this
+                                .pane_ref(pane_id)
+                                .and_then(|pane| pane.chat.requests.front())
+                                .is_some_and(|request| request.id == id && request.alive())
                         {
                             if let Some(input) = focus_input {
                                 input.update(cx, |input, cx| input.focus(window, cx));
@@ -293,7 +371,9 @@ impl AppState {
         }
 
         let key_draft = draft.clone();
-        let approval = request.approval;
+        let escape_focus = panel_focus.clone();
+        let cancel_focus = panel_focus.clone();
+        let submit_focus = panel_focus.clone();
         Some(
             div().pb(px(8.0)).child(
                 panel(tokens)
@@ -304,24 +384,54 @@ impl AppState {
                     .bg(tokens.card_bg)
                     .id(("agent-request", id))
                     .debug_selector(|| "agent-request-panel".into())
+                    .when(approval, |panel| {
+                        panel
+                            .role(gpui::Role::Dialog)
+                            .aria_label("Approval required")
+                            .aria_description(
+                                "Review the requested action before choosing a response.",
+                            )
+                    })
                     .track_focus(&panel_focus)
+                    .tab_stop(false)
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         if event.keystroke.key == "escape" {
                             cx.stop_propagation();
-                            this.answer_agent_request(pane_id, id, Response::Deny, window, cx);
+                            this.answer_agent_request(
+                                pane_id,
+                                id,
+                                Response::Deny,
+                                &escape_focus,
+                                window,
+                                cx,
+                            );
                         }
                     }))
                     .on_action(cx.listener(
                         move |this, _: &gpui_component::input::Escape, window, cx| {
                             cx.stop_propagation();
-                            this.answer_agent_request(pane_id, id, Response::Deny, window, cx);
+                            this.answer_agent_request(
+                                pane_id,
+                                id,
+                                Response::Deny,
+                                &cancel_focus,
+                                window,
+                                cx,
+                            );
                         },
                     ))
                     .on_action(cx.listener(
                         move |this, _: &gpui_component::input::Enter, window, cx| {
                             if !approval {
                                 cx.stop_propagation();
-                                this.submit_agent_request(pane_id, id, &key_draft, window, cx);
+                                this.submit_agent_request(
+                                    pane_id,
+                                    id,
+                                    &key_draft,
+                                    &submit_focus,
+                                    window,
+                                    cx,
+                                );
                             }
                         },
                     ))
@@ -350,27 +460,14 @@ impl AppState {
                                     )
                                     .child(if approval { "Approval" } else { "Question" }),
                             )
-                            .child(
-                                Button::new("agent-request-close")
-                                    .small()
-                                    .ghost()
-                                    .label("×")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.answer_agent_request(
-                                            pane_id,
-                                            id,
-                                            Response::Deny,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            ),
+                            .child(close),
                     )
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(request.title.clone()),
-                    )
+                    .child(approval_text(
+                        div().font_weight(gpui::FontWeight::MEDIUM),
+                        "agent-request-title",
+                        &request.title,
+                        accessible,
+                    ))
                     .child(
                         div()
                             .id(("agent-request-scroll", id))
@@ -400,6 +497,7 @@ impl AppState {
         pane_id: usize,
         id: u64,
         draft: &Entity<Draft>,
+        panel_focus: &gpui::FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -429,6 +527,7 @@ impl AppState {
                 pane_id,
                 id,
                 Response::Submit(serde_json::Value::Array(values)),
+                panel_focus,
                 window,
                 cx,
             ),
@@ -444,29 +543,28 @@ impl AppState {
         pane_id: usize,
         id: u64,
         response: Response,
+        panel_focus: &gpui::FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let restore_focus = panel_focus.contains_focused(window, cx);
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
-        if !pane
-            .chat
-            .requests
-            .front()
-            .is_some_and(|request| request.id == id)
-        {
+        if !pane.chat.requests.front().is_some_and(|request| {
+            request.id == id
+                && request.alive()
+                && (!matches!(response, Response::AllowSession) || request.allow_session)
+        }) {
             return;
         }
         let request = pane.chat.requests.pop_front().unwrap();
         let _ = request.reply.try_send(response);
-        if pane.chat.requests.is_empty() {
-            if pane.chat.running {
-                pane.chat.status = SessionStatus::Working;
-            }
-            if let Some(input) = &pane.input_state {
-                input.update(cx, |input, cx| input.focus(window, cx));
-            }
+        if pane.chat.requests.is_empty() && pane.chat.running {
+            pane.chat.status = SessionStatus::Working;
+        }
+        if restore_focus && let Some(input) = &pane.input_state {
+            input.update(cx, |input, cx| input.focus(window, cx));
         }
         cx.notify();
     }

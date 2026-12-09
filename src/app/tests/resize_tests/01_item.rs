@@ -76,6 +76,25 @@ impl DrawFrame for VisualTestContext {
     }
 }
 
+pub(super) fn desktop_accessibility_tree(cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.draw_commands();
+    cx.update(|window, _| {
+        serde_json::from_str(
+            &window
+                .debug_a11y_tree_json()
+                .expect("run with GPUI_A11Y_ACTIVE=1"),
+        )
+        .expect("GPUI accessibility tree JSON")
+    })
+}
+
+pub(super) fn press_accessible_control(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+}
+
 /// One project with a live terminal session for the visual fixtures.
 fn build_app_state(cx: &mut Context<AppState>) -> AppState {
     let palette = ColorPalette::default();

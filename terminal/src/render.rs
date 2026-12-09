@@ -7,7 +7,7 @@ use alacritty_terminal::selection::SelectionRange;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::search::Match;
-use alacritty_terminal::term::{Term, TermMode};
+use alacritty_terminal::term::{Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 use gpui::{
     App, Bounds, Edges, Font, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point,
@@ -26,8 +26,6 @@ pub struct PaintContext<'a> {
     pub selection: Option<SelectionRange>,
     /// All search matches to highlight.
     pub search_matches: Option<&'a Arc<[Match]>>,
-    /// A revision supplied by the grid owner; omit it when painting an untracked grid.
-    pub screen_revision: Option<u64>,
     /// The currently focused search match, highlighted more strongly.
     pub active_match: Option<&'a Match>,
     /// Range of the hyperlink under the mouse, underlined while hovered.
@@ -48,7 +46,6 @@ impl Default for PaintContext<'_> {
         Self {
             selection: None,
             search_matches: None,
-            screen_revision: None,
             active_match: None,
             hovered_link: None,
             is_focused: true,
@@ -459,23 +456,123 @@ pub(crate) fn rasterize_box_or_block(
     }
 }
 
-fn clear_for_reuse<T>(buffer: &mut Vec<T>, expected_capacity: usize) {
-    buffer.clear();
+fn trim_excess<T>(buffer: &mut Vec<T>, expected_capacity: usize) {
     let target = expected_capacity.max(64);
     if buffer.capacity() > target.saturating_mul(4) {
         buffer.shrink_to(target);
     }
 }
 
-struct PaintStamp {
-    revision: u64,
+fn clear_for_reuse<T>(buffer: &mut Vec<T>, expected_capacity: usize) {
+    buffer.clear();
+    trim_excess(buffer, expected_capacity);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct PaintGeometry {
     origin: Point<Pixels>,
     display_offset: usize,
+    alt_screen: bool,
+    lines: usize,
+    cols: usize,
+    cell_width: Pixels,
+    cell_height: Pixels,
+    default_bg: Hsla,
+}
+
+impl PaintGeometry {
+    fn buffer_line(self, row: usize) -> i32 {
+        row as i32 - self.display_offset as i32
+    }
+}
+
+enum PaintSource<'a> {
+    Untracked(&'a Term<GpuiEventProxy>),
+    Tracked(&'a mut Term<GpuiEventProxy>, u64),
+}
+
+struct PaintStamp {
+    revision: u64,
+    geometry: PaintGeometry,
     selection: Option<SelectionRange>,
     matches: Option<Arc<[Match]>>,
     active_match: Option<Match>,
     link: Option<RangeInclusive<GridPoint>>,
     highlight_colors: [Hsla; 3],
+}
+
+impl PaintStamp {
+    fn new(geometry: PaintGeometry, revision: u64, ctx: &PaintContext<'_>) -> Self {
+        Self {
+            revision,
+            geometry,
+            selection: ctx.selection,
+            matches: ctx.search_matches.cloned(),
+            active_match: ctx.active_match.cloned(),
+            link: ctx.hovered_link.cloned(),
+            highlight_colors: [ctx.selection_color, ctx.match_color, ctx.active_match_color],
+        }
+    }
+
+    fn same_matches(&self, ctx: &PaintContext<'_>) -> bool {
+        match (self.matches.as_ref(), ctx.search_matches) {
+            (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn same_overlays(&self, ctx: &PaintContext<'_>) -> bool {
+        self.selection == ctx.selection
+            && self.same_matches(ctx)
+            && self.active_match.as_ref() == ctx.active_match
+            && self.link.as_ref() == ctx.hovered_link
+            && self.highlight_colors
+                == [ctx.selection_color, ctx.match_color, ctx.active_match_color]
+    }
+
+    fn mark_overlay_damage(&self, ctx: &PaintContext<'_>, dirty: &mut [bool]) {
+        let selection_changed =
+            self.selection != ctx.selection || self.highlight_colors[0] != ctx.selection_color;
+        let link_changed = self.link.as_ref() != ctx.hovered_link;
+        let active_changed = self.active_match.as_ref() != ctx.active_match;
+        let matches_changed = !self.same_matches(ctx);
+        let match_colors_changed =
+            self.highlight_colors[1..] != [ctx.match_color, ctx.active_match_color];
+        let old_matches = self.matches.as_deref().unwrap_or_default();
+        let new_matches: &[Match] = ctx.search_matches.map_or(&[], AsRef::as_ref);
+
+        for (row, dirty) in dirty.iter_mut().enumerate() {
+            if *dirty {
+                continue;
+            }
+            let line = self.geometry.buffer_line(row);
+            let intersects = |range: &RangeInclusive<GridPoint>| {
+                range.start().line.0 <= line && line <= range.end().line.0
+            };
+            *dirty = (selection_changed
+                && [self.selection, ctx.selection]
+                    .into_iter()
+                    .flatten()
+                    .any(|range| range.start.line.0 <= line && line <= range.end.line.0))
+                || (link_changed
+                    && [self.link.as_ref(), ctx.hovered_link]
+                        .into_iter()
+                        .flatten()
+                        .any(intersects))
+                || (active_changed
+                    && [self.active_match.as_ref(), ctx.active_match]
+                        .into_iter()
+                        .flatten()
+                        .any(intersects));
+
+            if !*dirty && (matches_changed || match_colors_changed) {
+                let new = &new_matches[row_match_range(new_matches, line)];
+                *dirty = (match_colors_changed && !new.is_empty())
+                    || (matches_changed && &old_matches[row_match_range(old_matches, line)] != new);
+            }
+        }
+    }
 }
 
 struct PreparedTextRun {
@@ -486,16 +583,38 @@ struct PreparedTextRun {
 }
 
 #[derive(Default)]
-struct PaintScratch {
-    stamp: Option<PaintStamp>,
-    row_backgrounds: Vec<BackgroundRect>,
-    text_runs: Vec<BatchedTextRun>,
-    prepared_text: Vec<PreparedTextRun>,
+struct PreparedRow {
+    backgrounds: Vec<BackgroundRect>,
+    text: Vec<PreparedTextRun>,
     text_bytes: usize,
     block_rects: Vec<BlockElementRect>,
     selection_rects: Vec<BlockElementRect>,
     match_rects: Vec<BlockElementRect>,
     decoration_rects: Vec<BlockElementRect>,
+    leading_wide_spacer: bool,
+}
+
+impl PreparedRow {
+    fn memory_usage(&self) -> usize {
+        self.backgrounds.capacity() * std::mem::size_of::<BackgroundRect>()
+            + self.text.capacity() * std::mem::size_of::<PreparedTextRun>()
+            + self.text_bytes
+            + (self.block_rects.capacity()
+                + self.selection_rects.capacity()
+                + self.match_rects.capacity()
+                + self.decoration_rects.capacity())
+                * std::mem::size_of::<BlockElementRect>()
+    }
+}
+
+#[derive(Default)]
+struct PaintScratch {
+    stamp: Option<PaintStamp>,
+    rows: Vec<PreparedRow>,
+    dirty_rows: Vec<bool>,
+    merged_backgrounds: Vec<BackgroundRect>,
+    row_backgrounds: Vec<BackgroundRect>,
+    text_runs: Vec<BatchedTextRun>,
 }
 
 #[derive(Clone)]
@@ -543,20 +662,25 @@ impl TerminalRenderer {
         *self.paint_scratch.lock() = PaintScratch::default();
     }
 
+    pub(crate) fn invalidate_paint_cache(&self) {
+        self.paint_scratch.lock().stamp = None;
+    }
+
     /// Bytes held by the reusable paint scratch. This is the render cache a
     /// hibernated pane releases, and it is reported so the diagnostics line
     /// does not have to guess.
     pub fn memory_usage(&self) -> usize {
         let scratch = self.paint_scratch.lock();
-        scratch.row_backgrounds.capacity() * std::mem::size_of::<BackgroundRect>()
+        scratch.rows.capacity() * std::mem::size_of::<PreparedRow>()
+            + scratch
+                .rows
+                .iter()
+                .map(PreparedRow::memory_usage)
+                .sum::<usize>()
+            + scratch.dirty_rows.capacity() * std::mem::size_of::<bool>()
+            + (scratch.merged_backgrounds.capacity() + scratch.row_backgrounds.capacity())
+                * std::mem::size_of::<BackgroundRect>()
             + scratch.text_runs.capacity() * std::mem::size_of::<BatchedTextRun>()
-            + scratch.prepared_text.capacity() * std::mem::size_of::<PreparedTextRun>()
-            + scratch.text_bytes
-            + (scratch.block_rects.capacity()
-                + scratch.selection_rects.capacity()
-                + scratch.match_rects.capacity()
-                + scratch.decoration_rects.capacity())
-                * std::mem::size_of::<BlockElementRect>()
     }
 
     pub fn measure_cell(&mut self, window: &mut Window) {
@@ -835,43 +959,155 @@ impl TerminalRenderer {
         term: &Term<GpuiEventProxy>,
         ctx: &PaintContext<'_>,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
-        let diag_paint = crate::diagnostics::paint_start();
-        let grid = term.grid();
-        let num_lines = grid.screen_lines();
-        let num_cols = grid.columns();
-        let colors = term.colors();
-        let mode = *term.mode();
-
-        let default_bg = self
-            .palette
-            .resolve(Color::Named(NamedColor::Background), colors);
-
-        window.paint_quad(quad(
+        self.paint_viewport(
             bounds,
-            px(0.0),
+            padding,
+            PaintSource::Untracked(term),
+            ctx,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_tracked(
+        &self,
+        bounds: Bounds<Pixels>,
+        padding: Edges<Pixels>,
+        term: &mut Term<GpuiEventProxy>,
+        revision: u64,
+        ctx: &PaintContext<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.paint_viewport(
+            bounds,
+            padding,
+            PaintSource::Tracked(term, revision),
+            ctx,
+            window,
+            cx,
+        );
+    }
+
+    fn paint_geometry(&self, term: &Term<GpuiEventProxy>, origin: Point<Pixels>) -> PaintGeometry {
+        let alt_screen = term.mode().contains(TermMode::ALT_SCREEN);
+        PaintGeometry {
+            origin,
+            display_offset: if alt_screen {
+                0
+            } else {
+                term.grid().display_offset()
+            },
+            alt_screen,
+            lines: term.screen_lines(),
+            cols: term.columns(),
+            cell_width: self.cell_width,
+            cell_height: self.cell_height,
+            default_bg: self
+                .palette
+                .resolve(Color::Named(NamedColor::Background), term.colors()),
+        }
+    }
+
+    fn prepare_tracked(
+        &self,
+        scratch: &mut PaintScratch,
+        term: &mut Term<GpuiEventProxy>,
+        geometry: PaintGeometry,
+        revision: u64,
+        ctx: &PaintContext<'_>,
+    ) -> usize {
+        let previous = scratch.stamp.as_ref();
+        let mut all = previous.is_none_or(|stamp| stamp.geometry != geometry);
+        let grid_changed = previous.is_none_or(|stamp| stamp.revision != revision);
+        let overlay_changed = previous.is_some_and(|stamp| !stamp.same_overlays(ctx));
+        if !all && !grid_changed && !overlay_changed {
+            return 0;
+        }
+
+        scratch.dirty_rows.resize(geometry.lines, false);
+        scratch.dirty_rows.fill(false);
+        trim_excess(&mut scratch.dirty_rows, geometry.lines);
+        if all || grid_changed {
+            match term.damage() {
+                TermDamage::Full => all = true,
+                TermDamage::Partial(lines) if !all => {
+                    for line in lines {
+                        scratch.dirty_rows[line.line] = true;
+                    }
+                }
+                TermDamage::Partial(_) => {}
+            }
+
+            if !all {
+                // Overwriting a wide glyph can remove the preceding row's
+                // leading spacer without marking that row as damaged.
+                for (row, previous) in scratch.rows.iter().enumerate() {
+                    if previous.leading_wide_spacer && !scratch.dirty_rows[row] {
+                        let point = GridPoint::new(
+                            GridLine(geometry.buffer_line(row)),
+                            GridColumn(geometry.cols - 1),
+                        );
+                        scratch.dirty_rows[row] = !term.grid()[point]
+                            .flags
+                            .contains(Flags::LEADING_WIDE_CHAR_SPACER);
+                    }
+                }
+            }
+        }
+
+        if !all
+            && overlay_changed
+            && let Some(previous) = previous
+        {
+            previous.mark_overlay_damage(ctx, &mut scratch.dirty_rows);
+        }
+
+        let prepared = self.prepare_rows(scratch, term, geometry, ctx, all);
+        if all || grid_changed {
+            term.reset_damage();
+        }
+        if all || overlay_changed {
+            scratch.stamp = Some(PaintStamp::new(geometry, revision, ctx));
+        } else if let Some(stamp) = scratch.stamp.as_mut() {
+            stamp.revision = revision;
+        }
+        prepared
+    }
+
+    fn prepare_untracked(
+        &self,
+        scratch: &mut PaintScratch,
+        term: &Term<GpuiEventProxy>,
+        geometry: PaintGeometry,
+        ctx: &PaintContext<'_>,
+    ) -> usize {
+        scratch.stamp = None;
+        self.prepare_rows(scratch, term, geometry, ctx, true)
+    }
+
+    fn prepare_rows(
+        &self,
+        scratch: &mut PaintScratch,
+        term: &Term<GpuiEventProxy>,
+        geometry: PaintGeometry,
+        ctx: &PaintContext<'_>,
+        all: bool,
+    ) -> usize {
+        let PaintGeometry {
+            origin,
+            cols: num_cols,
+            lines: num_lines,
+            cell_width,
+            cell_height,
             default_bg,
-            Edges::<Pixels>::default(),
-            transparent_black(),
-            Default::default(),
-        ));
-
-        let origin = Point {
-            x: bounds.origin.x + padding.left,
-            y: bounds.origin.y + padding.top,
-        };
-
-        // In the alternate screen there is no scrollback, so the viewport is
-        // always pinned to the active grid.
-        let display_offset = if mode.contains(TermMode::ALT_SCREEN) {
-            0
-        } else {
-            grid.display_offset()
-        };
-
-        let cell_width = self.cell_width;
-        let cell_height = self.cell_height;
+            ..
+        } = geometry;
+        let colors = term.colors();
+        let grid = term.grid();
 
         let cell_rect = move |col: usize, row: usize, span: usize, color: Hsla| BlockElementRect {
             bounds: Bounds {
@@ -906,62 +1142,50 @@ impl TerminalRenderer {
             color,
         };
 
-        // Reuse all frame-local vectors across paints. Capacity is retained for
-        // stable terminal sizes, but exceptionally large windows/searches do not
-        // pin that high-water allocation after the view shrinks.
-        let cell_count = num_lines.saturating_mul(num_cols);
-        let mut scratch = self.paint_scratch.lock();
-        let highlight_colors = [ctx.selection_color, ctx.match_color, ctx.active_match_color];
-        let reuse = scratch.stamp.as_ref().is_some_and(|stamp| {
-            ctx.screen_revision == Some(stamp.revision)
-                && stamp.origin == origin
-                && stamp.display_offset == display_offset
-                && stamp.selection == ctx.selection
-                && match (stamp.matches.as_ref(), ctx.search_matches) {
-                    (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
-                    (None, None) => true,
-                    _ => false,
-                }
-                && stamp.active_match.as_ref() == ctx.active_match
-                && stamp.link.as_ref() == ctx.hovered_link
-                && stamp.highlight_colors == highlight_colors
-        });
-        if !reuse {
-            scratch.stamp = ctx.screen_revision.map(|revision| PaintStamp {
-                revision,
-                origin,
-                display_offset,
-                selection: ctx.selection,
-                matches: ctx.search_matches.cloned(),
-                active_match: ctx.active_match.cloned(),
-                link: ctx.hovered_link.cloned(),
-                highlight_colors,
-            });
-        }
         let PaintScratch {
-            stamp: _,
+            rows,
+            dirty_rows,
+            merged_backgrounds,
             row_backgrounds,
             text_runs: batched_text_runs,
-            prepared_text,
-            text_bytes,
-            block_rects,
-            selection_rects,
-            match_rects,
-            decoration_rects,
-        } = &mut *scratch;
-        if !reuse {
-            let search_matches: &[Match] = ctx.search_matches.map_or(&[], |matches| matches);
-            clear_for_reuse(row_backgrounds, cell_count);
-            clear_for_reuse(batched_text_runs, cell_count);
-            clear_for_reuse(block_rects, cell_count);
-            clear_for_reuse(selection_rects, cell_count);
-            clear_for_reuse(match_rects, cell_count);
-            clear_for_reuse(decoration_rects, cell_count);
+            ..
+        } = scratch;
+        let mut backgrounds_changed = rows.len() != num_lines;
+        rows.resize_with(num_lines, PreparedRow::default);
+        trim_excess(rows, num_lines);
+        let mut prepared = 0;
+        if all || dirty_rows.iter().any(|dirty| *dirty) {
+            let search_matches: &[Match] = ctx.search_matches.map_or(&[], AsRef::as_ref);
+            let font_features = FontFeatures::disable_ligatures();
+            clear_for_reuse(batched_text_runs, num_cols);
+            clear_for_reuse(row_backgrounds, num_cols);
 
             let underline_thickness = ((f32::from(self.font_size) * 0.07).round()).max(1.0);
 
-            for line_idx in 0..num_lines {
-                let buffer_line = (line_idx as i32) - (display_offset as i32);
+            for (line_idx, row) in rows.iter_mut().enumerate() {
+                if !all && !dirty_rows[line_idx] {
+                    continue;
+                }
+                prepared += 1;
+                let buffer_line = geometry.buffer_line(line_idx);
+                let cells = &grid[GridLine(buffer_line)];
+                let PreparedRow {
+                    backgrounds,
+                    text,
+                    text_bytes,
+                    block_rects,
+                    selection_rects,
+                    match_rects,
+                    decoration_rects,
+                    leading_wide_spacer,
+                } = row;
+                *leading_wide_spacer = cells[GridColumn(num_cols - 1)]
+                    .flags
+                    .contains(Flags::LEADING_WIDE_CHAR_SPACER);
+                clear_for_reuse(block_rects, num_cols);
+                clear_for_reuse(selection_rects, num_cols);
+                clear_for_reuse(match_rects, num_cols);
+                clear_for_reuse(decoration_rects, num_cols);
 
                 // A binary-search range preserves multiline matches crossing this
                 // row, while ignoring thousands of offscreen scrollback matches.
@@ -979,7 +1203,7 @@ impl TerminalRenderer {
 
                 for col_idx in 0..num_cols {
                     let point = GridPoint::new(GridLine(buffer_line), GridColumn(col_idx));
-                    let cell = &grid[point];
+                    let cell = &cells[GridColumn(col_idx)];
                     let ch = if cell.c == ' ' || cell.c == '\0' {
                         ' '
                     } else {
@@ -1370,74 +1594,136 @@ impl TerminalRenderer {
                 if let Some(run) = current_run {
                     batched_text_runs.push(run);
                 }
-            }
-            Self::merge_backgrounds_2d_in_place(row_backgrounds);
-            clear_for_reuse(prepared_text, batched_text_runs.len());
-            *text_bytes = 0;
-            let font_family = &self.font_family;
-            let font_features = FontFeatures::disable_ligatures();
-            for run in batched_text_runs.drain(..) {
-                let x = origin.x + self.cell_width * (run.start_col as f32);
-                let y = origin.y + self.cell_height * (run.row as f32);
-
-                let font = Font {
-                    family: font_family.clone(),
-                    features: font_features.clone(),
-                    fallbacks: None,
-                    weight: if run.bold {
-                        FontWeight::BOLD
-                    } else {
-                        FontWeight::NORMAL
-                    },
-                    style: if run.italic {
-                        FontStyle::Italic
-                    } else {
-                        FontStyle::Normal
-                    },
-                };
-
-                let char_len = run.text.len();
-                let text_run = TextRun {
-                    len: char_len,
-                    font,
-                    color: run.fg_color,
-                    background_color: None,
-                    underline: if run.underline {
-                        Some(UnderlineStyle {
-                            thickness: px(underline_thickness),
-                            color: Some(run.fg_color),
-                            wavy: run.wavy_underline,
-                        })
-                    } else {
-                        None
-                    },
-                    strikethrough: if run.strikethrough {
-                        Some(StrikethroughStyle {
-                            thickness: px(underline_thickness),
-                            color: Some(run.fg_color),
-                        })
-                    } else {
-                        None
-                    },
-                };
-
-                let force_width = if run.cell_count > 1 || run.char_count != run.cell_count {
-                    None
-                } else {
-                    Some(self.cell_width)
-                };
-                *text_bytes += char_len;
-                prepared_text.push(PreparedTextRun {
-                    text: run.text.into(),
-                    style: text_run,
-                    origin: Point { x, y },
-                    force_width,
-                });
+                if *backgrounds != *row_backgrounds {
+                    std::mem::swap(backgrounds, row_backgrounds);
+                    backgrounds_changed = true;
+                }
+                trim_excess(backgrounds, num_cols);
+                row_backgrounds.clear();
+                *text_bytes = self.prepare_text(
+                    batched_text_runs,
+                    text,
+                    &font_features,
+                    origin,
+                    underline_thickness,
+                );
             }
         }
 
+        if backgrounds_changed {
+            let rect_count = rows.iter().map(|row| row.backgrounds.len()).sum();
+            clear_for_reuse(merged_backgrounds, rect_count);
+            merged_backgrounds.extend(rows.iter().flat_map(|row| row.backgrounds.iter().copied()));
+            Self::merge_backgrounds_2d_in_place(merged_backgrounds);
+        }
+        prepared
+    }
+
+    fn prepare_text(
+        &self,
+        batched: &mut Vec<BatchedTextRun>,
+        prepared: &mut Vec<PreparedTextRun>,
+        font_features: &FontFeatures,
+        origin: Point<Pixels>,
+        thickness: f32,
+    ) -> usize {
+        clear_for_reuse(prepared, batched.len());
+        let mut bytes = 0;
+        for run in batched.drain(..) {
+            let font = Font {
+                family: self.font_family.clone(),
+                features: font_features.clone(),
+                fallbacks: None,
+                weight: if run.bold {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                },
+                style: if run.italic {
+                    FontStyle::Italic
+                } else {
+                    FontStyle::Normal
+                },
+            };
+            let len = run.text.len();
+            bytes += len;
+            let style = TextRun {
+                len,
+                font,
+                color: run.fg_color,
+                background_color: None,
+                underline: run.underline.then_some(UnderlineStyle {
+                    thickness: px(thickness),
+                    color: Some(run.fg_color),
+                    wavy: run.wavy_underline,
+                }),
+                strikethrough: run.strikethrough.then_some(StrikethroughStyle {
+                    thickness: px(thickness),
+                    color: Some(run.fg_color),
+                }),
+            };
+            let force_width =
+                (run.cell_count == 1 && run.char_count == 1).then_some(self.cell_width);
+            prepared.push(PreparedTextRun {
+                text: run.text.into(),
+                style,
+                origin: Point {
+                    x: origin.x + self.cell_width * run.start_col as f32,
+                    y: origin.y + self.cell_height * run.row as f32,
+                },
+                force_width,
+            });
+        }
+        bytes
+    }
+
+    fn paint_viewport(
+        &self,
+        bounds: Bounds<Pixels>,
+        padding: Edges<Pixels>,
+        source: PaintSource<'_>,
+        ctx: &PaintContext<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let diag_paint = crate::diagnostics::paint_start();
+        let origin = Point {
+            x: bounds.origin.x + padding.left,
+            y: bounds.origin.y + padding.top,
+        };
+        let mut scratch = self.paint_scratch.lock();
+        let (term, geometry) = match source {
+            PaintSource::Untracked(term) => {
+                let geometry = self.paint_geometry(term, origin);
+                self.prepare_untracked(&mut scratch, term, geometry, ctx);
+                (term, geometry)
+            }
+            PaintSource::Tracked(term, revision) => {
+                let geometry = self.paint_geometry(term, origin);
+                self.prepare_tracked(&mut scratch, term, geometry, revision, ctx);
+                (&*term, geometry)
+            }
+        };
+        let PaintGeometry {
+            display_offset,
+            lines: num_lines,
+            default_bg,
+            ..
+        } = geometry;
+        let grid = term.grid();
+        let colors = term.colors();
+
+        window.paint_quad(quad(
+            bounds,
+            px(0.0),
+            default_bg,
+            Edges::<Pixels>::default(),
+            transparent_black(),
+            Default::default(),
+        ));
+
         // -- paint order: cell backgrounds, blocks, search, selection, text --
-        for bg in row_backgrounds.iter().copied() {
+        for bg in scratch.merged_backgrounds.iter().copied() {
             let x = origin.x + self.cell_width * (bg.start_col as f32);
             let y = origin.y + self.cell_height * (bg.row as f32);
             let width = self.cell_width * ((bg.end_col - bg.start_col) as f32);
@@ -1456,7 +1742,7 @@ impl TerminalRenderer {
             ));
         }
 
-        for block in block_rects.iter() {
+        for block in scratch.rows.iter().flat_map(|row| &row.block_rects) {
             window.paint_quad(quad(
                 block.bounds,
                 px(0.0),
@@ -1467,7 +1753,12 @@ impl TerminalRenderer {
             ));
         }
 
-        for rect in match_rects.iter().chain(selection_rects.iter()) {
+        for rect in scratch
+            .rows
+            .iter()
+            .flat_map(|row| &row.match_rects)
+            .chain(scratch.rows.iter().flat_map(|row| &row.selection_rects))
+        {
             window.paint_quad(quad(
                 rect.bounds,
                 px(0.0),
@@ -1478,7 +1769,7 @@ impl TerminalRenderer {
             ));
         }
 
-        for run in prepared_text.iter() {
+        for run in scratch.rows.iter().flat_map(|row| &row.text) {
             let shaped_line = window.text_system().shape_line(
                 run.text.clone(),
                 self.font_size,
@@ -1492,11 +1783,11 @@ impl TerminalRenderer {
                 gpui::TextAlign::Left,
                 None,
                 window,
-                _cx,
+                cx,
             );
         }
 
-        for rect in decoration_rects.iter() {
+        for rect in scratch.rows.iter().flat_map(|row| &row.decoration_rects) {
             window.paint_quad(quad(
                 rect.bounds,
                 px(0.0),
@@ -1506,6 +1797,7 @@ impl TerminalRenderer {
                 Default::default(),
             ));
         }
+        drop(scratch);
 
         // -- cursor ----------------------------------------------------------
         self.paint_cursor(term, ctx, origin, display_offset, num_lines, colors, window);
@@ -1678,6 +1970,235 @@ impl TerminalRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal::TermDimensions;
+    use alacritty_terminal::grid::Scroll;
+    use alacritty_terminal::vte::ansi::Processor;
+
+    fn cache_term(cols: usize, lines: usize) -> Term<GpuiEventProxy> {
+        let (tx, _) = std::sync::mpsc::channel();
+        Term::new(
+            Default::default(),
+            &TermDimensions::new(cols, lines),
+            GpuiEventProxy::new(tx),
+        )
+    }
+
+    fn cache_renderer() -> TerminalRenderer {
+        TerminalRenderer::new("monospace".into(), px(14.0), 1.2, ColorPalette::default())
+    }
+
+    fn prepare(
+        renderer: &TerminalRenderer,
+        scratch: &mut PaintScratch,
+        term: &mut Term<GpuiEventProxy>,
+        revision: u64,
+        ctx: &PaintContext<'_>,
+    ) -> usize {
+        let geometry = renderer.paint_geometry(term, Point::default());
+        renderer.prepare_tracked(scratch, term, geometry, revision, ctx)
+    }
+
+    #[test]
+    fn row_cache_updates_one_row_and_preserves_viewport_background_batching() {
+        let renderer = cache_renderer();
+        let mut term = cache_term(8, 3);
+        let mut scratch = PaintScratch::default();
+        let mut parser: Processor = Processor::new();
+        let ctx = PaintContext::default();
+        parser.advance(&mut term, b"\x1b[41ma\x1b[3;1Hc\x1b[2;1Hb\r");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 1, &ctx), 3);
+        assert_eq!(scratch.merged_backgrounds.len(), 1);
+        assert_eq!(scratch.merged_backgrounds[0].end_row, 3);
+
+        parser.advance(&mut term, b"B\r");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 2, &ctx), 1);
+        assert_eq!(scratch.rows[0].text[0].text, "a");
+        assert_eq!(scratch.rows[1].text[0].text, "B");
+        assert_eq!(scratch.rows[2].text[0].text, "c");
+        assert_eq!(scratch.merged_backgrounds.len(), 1);
+
+        parser.advance(&mut term, b"\x1b[0mB\r");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 3, &ctx), 1);
+        assert_eq!(scratch.merged_backgrounds.len(), 2);
+        assert_eq!(scratch.merged_backgrounds[0].end_row, 1);
+        assert_eq!(scratch.merged_backgrounds[1].row, 2);
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 3, &ctx), 0);
+
+        // Output can accumulate across many parse batches while the view is hidden.
+        parser.advance(&mut term, b"\x1b[1;1HA");
+        parser.advance(&mut term, b"\x1b[3;1HC");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 5, &ctx), 3);
+        assert_eq!(scratch.rows[0].text[0].text, "A");
+        assert_eq!(scratch.rows[2].text[0].text, "C");
+
+        // Combining marks and tabs can rely on cursor movement to report damage.
+        parser.advance(&mut term, "\u{301}\x1b[2;2H\t\x1b[1;1H".as_bytes());
+        prepare(&renderer, &mut scratch, &mut term, 6, &ctx);
+        assert_eq!(scratch.rows[2].text[0].text, "C\u{301}");
+        assert_eq!(scratch.rows[1].text[0].text, "B\t");
+    }
+
+    #[test]
+    fn row_cache_invalidates_content_when_the_viewport_or_palette_changes() {
+        let renderer = cache_renderer();
+        let mut term = cache_term(8, 3);
+        let mut scratch = PaintScratch::default();
+        let mut parser: Processor = Processor::new();
+        let ctx = PaintContext::default();
+        parser.advance(&mut term, b"old\r\none\r\ntwo\r\nthree");
+        prepare(&renderer, &mut scratch, &mut term, 1, &ctx);
+        assert_eq!(scratch.rows[0].text[0].text, "one");
+
+        term.scroll_display(Scroll::Top);
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 1, &ctx), 3);
+        assert_eq!(scratch.rows[0].text[0].text, "old");
+
+        parser.advance(&mut term, b"\x1b[1;1HONE");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 2, &ctx), 1);
+        assert_eq!(scratch.rows[0].text[0].text, "old");
+        assert_eq!(scratch.rows[1].text[0].text, "ONE");
+
+        parser.advance(&mut term, b"\x1b]10;#ff0000\x07");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 3, &ctx), 3);
+        assert_eq!(
+            scratch.rows[0].text[0].style.color,
+            Hsla::from(gpui::rgb(0xff0000))
+        );
+
+        parser.advance(&mut term, b"\x1b[?1049h\x1b[Halt");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 4, &ctx), 3);
+        assert_eq!(scratch.rows[0].text[0].text, "alt");
+        parser.advance(&mut term, b"\x1b[?1049l");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 5, &ctx), 3);
+        assert_eq!(scratch.rows[1].text[0].text, "ONE");
+
+        term.resize(TermDimensions::new(8, 4));
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 6, &ctx), 4);
+        let geometry = renderer.paint_geometry(&term, Point::default());
+        let point = GridPoint::new(GridLine(geometry.buffer_line(0)), GridColumn(0));
+        term.grid_mut()[point].c = 'U';
+        renderer.prepare_untracked(&mut scratch, &term, geometry, &ctx);
+        assert!(scratch.rows[0].text[0].text.starts_with('U'));
+
+        term.grid_mut()[point].c = 'V';
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 6, &ctx), 4);
+        assert!(scratch.rows[0].text[0].text.starts_with('V'));
+    }
+
+    #[test]
+    fn row_cache_updates_only_rows_touched_by_overlay_changes() {
+        let renderer = cache_renderer();
+        let mut term = cache_term(8, 4);
+        let mut scratch = PaintScratch::default();
+        let point = |row, col| GridPoint::new(GridLine(row), GridColumn(col));
+        let selection = SelectionRange::new(point(2, 1), point(2, 3), true);
+        let matches: Arc<[Match]> =
+            Arc::from([point(0, 4)..=point(1, 1), point(3, 0)..=point(3, 2)]);
+        let link = point(1, 3)..=point(1, 6);
+        let initial = PaintContext {
+            selection: Some(selection),
+            search_matches: Some(&matches),
+            active_match: Some(&matches[0]),
+            hovered_link: Some(&link),
+            ..PaintContext::default()
+        };
+        prepare(&renderer, &mut scratch, &mut term, 0, &initial);
+        assert_eq!(
+            scratch.rows[1].match_rects[0].color,
+            initial.active_match_color
+        );
+        assert!(!scratch.rows[1].decoration_rects.is_empty());
+        assert_eq!(
+            scratch.rows[2].selection_rects[0].color,
+            initial.selection_color
+        );
+
+        let remaining: Arc<[Match]> = Arc::from([matches[1].clone()]);
+        let next = PaintContext {
+            search_matches: Some(&remaining),
+            ..PaintContext::default()
+        };
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 0, &next), 3);
+        assert!(scratch.rows[0].match_rects.is_empty());
+        assert!(scratch.rows[1].match_rects.is_empty());
+        assert!(scratch.rows[1].decoration_rects.is_empty());
+        assert!(scratch.rows[2].selection_rects.is_empty());
+        assert_eq!(scratch.rows[3].match_rects[0].color, next.match_color);
+    }
+
+    #[test]
+    fn row_cache_refreshes_a_removed_leading_wide_spacer() {
+        let renderer = cache_renderer();
+        let mut term = cache_term(4, 3);
+        let mut scratch = PaintScratch::default();
+        let mut parser: Processor = Processor::new();
+        let ctx = PaintContext::default();
+        parser.advance(&mut term, "abc\x1b[4m界".as_bytes());
+        prepare(&renderer, &mut scratch, &mut term, 1, &ctx);
+        assert_eq!(scratch.rows[0].text.len(), 1);
+
+        parser.advance(&mut term, b"\x1b[2;1Hx");
+        assert_eq!(prepare(&renderer, &mut scratch, &mut term, 2, &ctx), 2);
+        let last = scratch.rows[0].text.last().unwrap();
+        assert_eq!(last.text, " ");
+        assert!(last.style.underline.is_some());
+    }
+
+    #[test]
+    #[ignore = "measurement; run with --release --ignored --nocapture"]
+    fn sparse_terminal_row_preparation_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let renderer = cache_renderer();
+        let mut term = cache_term(120, 48);
+        let mut parser: Processor = Processor::new();
+        for _ in 0..47 {
+            parser.advance(
+                &mut term,
+                b"\x1b[41m status  \x1b[0m unchanged viewport text\r\n",
+            );
+        }
+        parser.advance(&mut term, b"\x1b[24;25H");
+        let ctx = PaintContext::default();
+        let geometry = renderer.paint_geometry(&term, Point::default());
+        let mut full = PaintScratch::default();
+        let mut incremental = PaintScratch::default();
+        renderer.prepare_untracked(&mut full, &term, geometry, &ctx);
+        renderer.prepare_tracked(&mut incremental, &mut term, geometry, 0, &ctx);
+        let mut full_samples = Vec::with_capacity(101);
+        let mut incremental_samples = Vec::with_capacity(101);
+        for revision in 1..=101 {
+            let update = [b'0' + (revision % 10) as u8, 8];
+            parser.advance(&mut term, &update);
+
+            let start = Instant::now();
+            let prepared = renderer.prepare_tracked(
+                black_box(&mut incremental),
+                &mut term,
+                geometry,
+                revision,
+                &ctx,
+            );
+            incremental_samples.push(start.elapsed().as_nanos());
+            assert_eq!(prepared, 1);
+
+            let start = Instant::now();
+            let prepared = renderer.prepare_untracked(black_box(&mut full), &term, geometry, &ctx);
+            full_samples.push(start.elapsed().as_nanos());
+            assert_eq!(prepared, 48);
+            assert_eq!(
+                incremental.rows[23].text[0].text,
+                full.rows[23].text[0].text
+            );
+        }
+        full_samples.sort_unstable();
+        incremental_samples.sort_unstable();
+        eprintln!(
+            "120x48 viewport, one changed row: full p50={}ns p95={}ns; incremental p50={}ns p95={}ns",
+            full_samples[50], full_samples[95], incremental_samples[50], incremental_samples[95]
+        );
+    }
 
     #[test]
     fn row_match_ranges_preserve_multiline_and_scrollback_boundaries() {
@@ -1839,26 +2360,22 @@ mod tests {
             TerminalRenderer::new("monospace".into(), px(14.0), 1.2, ColorPalette::default());
         let retained = renderer.clone();
         let metrics = (renderer.cell_width, renderer.cell_height);
-        {
-            let mut scratch = renderer.paint_scratch.lock();
-            scratch.row_backgrounds.reserve(256);
-            scratch.text_runs.reserve(256);
-            scratch.block_rects.reserve(256);
-            scratch.selection_rects.reserve(256);
-            scratch.match_rects.reserve(256);
-            scratch.decoration_rects.reserve(256);
-        }
+        let mut term = cache_term(8, 3);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"\x1b[41;4mretained");
+        prepare(
+            &renderer,
+            &mut renderer.paint_scratch.lock(),
+            &mut term,
+            0,
+            &PaintContext::default(),
+        );
+        assert!(renderer.memory_usage() > 0);
         renderer.release_idle_resources();
         renderer.release_idle_resources();
         assert_eq!((renderer.cell_width, renderer.cell_height), metrics);
         assert_eq!(renderer.font_family, "monospace");
-        let scratch = retained.paint_scratch.lock();
-        assert_eq!(scratch.row_backgrounds.capacity(), 0);
-        assert_eq!(scratch.text_runs.capacity(), 0);
-        assert_eq!(scratch.block_rects.capacity(), 0);
-        assert_eq!(scratch.selection_rects.capacity(), 0);
-        assert_eq!(scratch.match_rects.capacity(), 0);
-        assert_eq!(scratch.decoration_rects.capacity(), 0);
+        assert_eq!(retained.memory_usage(), 0);
     }
 
     #[test]

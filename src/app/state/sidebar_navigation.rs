@@ -25,6 +25,7 @@ struct SidebarNavigation {
     order: Vec<SidebarNavKey>,
     frame: u64,
     search: bool,
+    accessible: bool,
 }
 
 #[derive(Default)]
@@ -65,11 +66,12 @@ impl SidebarSelection {
 }
 
 impl AppState {
-    fn sidebar_navigation_begin(&self, search: bool) {
+    fn sidebar_navigation_begin(&self, search: bool, accessible: bool) {
         let mut navigation = self.sidebar_navigation.borrow_mut();
         navigation.frame = navigation.frame.wrapping_add(1);
         navigation.order.clear();
         navigation.search = search;
+        navigation.accessible = accessible;
     }
 
     fn sidebar_navigation_finish(&self) {

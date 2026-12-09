@@ -142,6 +142,104 @@ fn selecting_a_model_updates_all_panes_and_new_panes() {
 }
 
 #[test]
+#[ignore = "requires GPUI_A11Y_ACTIVE=1"]
+fn desktop_accessibility_tree_approval_context_and_actions() {
+    use crate::agent_interaction::{self, Response};
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.draw_commands();
+    let (request, reply) = agent_interaction::request(
+        "Write release notes?".into(),
+        Some("Create docs/release-notes.md".into()),
+        Vec::new(),
+        true,
+    );
+    let (mut next, next_reply) = agent_interaction::request(
+        "Read diagnostics?".into(),
+        None,
+        Vec::new(),
+        true,
+    );
+    next.allow_session = false;
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.focus_sidebar_row(SidebarNavKey::Thread(1), window, cx);
+        state.projects[0].sessions[0].title = "Review session".into();
+        let chat = &mut state.projects[0].sessions[0].panes[0].chat;
+        chat.active = true;
+        chat.running = true;
+        chat.requests.extend([request, next]);
+        cx.notify();
+    });
+    let tree = desktop_accessibility_tree(&mut cx);
+    let focus = tree["gpui_focus"].as_str().unwrap();
+    assert_eq!(tree["nodes"][focus]["aria"]["label"], "Review session");
+    let nodes = tree["nodes"].as_object().unwrap();
+    let (dialog_id, dialog) = nodes
+        .iter()
+        .find(|(_, node)| node["aria"]["role"] == "Dialog")
+        .unwrap();
+    assert_eq!(dialog["aria"]["label"], "Approval required");
+    let children = dialog["children"].as_array().unwrap();
+    for label in ["Write release notes?", "Create docs/release-notes.md"] {
+        assert!(children.iter().any(|child| {
+            let aria = &nodes[child.as_str().unwrap()]["aria"];
+            aria["role"] == "Label" && aria["label"] == label
+        }));
+    }
+    for label in [
+        "Close and deny",
+        "Deny",
+        "Allow once",
+        "Allow exact action for this session",
+    ] {
+        assert!(children.iter().any(|child| {
+            let aria = &nodes[child.as_str().unwrap()]["aria"];
+            aria["role"] == "Button"
+                && aria["label"] == label
+                && aria["on_action"].as_array().unwrap().iter().any(|action| action == "Click")
+        }));
+    }
+    assert!(!tree.to_string().contains("Read diagnostics?"));
+
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.projects[0].sessions[0].panes[0]
+            .input_state
+            .as_ref()
+            .unwrap()
+            .update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    });
+    cx.draw_commands();
+    cx.run_until_parked();
+    let tree = desktop_accessibility_tree(&mut cx);
+    let focus = tree["gpui_focus"].as_str().unwrap();
+    assert_eq!(tree["nodes"][focus]["aria"]["label"], "Approval required");
+    assert_eq!(tree["nodes"][focus]["accesskit_id"], nodes[dialog_id]["accesskit_id"]);
+    cx.update(|window, cx| {
+        for _ in 0..3 {
+            window.focus_next(cx);
+        }
+    });
+    let tree = desktop_accessibility_tree(&mut cx);
+    let focus = tree["gpui_focus"].as_str().unwrap();
+    assert_eq!(tree["nodes"][focus]["aria"]["label"], "Allow exact action for this session");
+    press_accessible_control(&mut cx);
+    assert!(matches!(reply.try_recv(), Ok(Response::AllowSession)));
+    assert!(matches!(next_reply.try_recv(), Err(smol::channel::TryRecvError::Empty)));
+
+    cx.draw_commands();
+    cx.run_until_parked();
+    let tree = desktop_accessibility_tree(&mut cx);
+    assert!(!tree.to_string().contains("Allow exact action for this session"));
+    cx.simulate_keystrokes("escape");
+    assert!(matches!(next_reply.try_recv(), Ok(Response::Deny)));
+    let tree = desktop_accessibility_tree(&mut cx);
+    assert!(!tree["nodes"].as_object().unwrap().values()
+        .any(|node| node["aria"]["label"] == "Approval required"));
+}
+
+#[test]
 fn agent_composer_question_collects_a_response_and_hides() {
     use crate::agent_interaction::{self, Field, Kind, Response};
     let mut app = TestAppContext::new();
