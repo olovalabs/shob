@@ -198,7 +198,10 @@ fn startup_mark(label: &str) {
 }
 
 fn main() -> Result<ExitCode> {
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(any(
+        all(any(target_os = "linux", target_os = "macos"), any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(windows, target_arch = "x86_64"),
+    ))]
     {
         let mut worker_args = std::env::args_os().skip(1);
         if worker_args.next().as_deref() == Some(std::ffi::OsStr::new("--voice-worker")) {

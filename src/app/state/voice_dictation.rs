@@ -406,7 +406,7 @@ impl AppState {
             .iter()
             .enumerate()
             .find_map(|(index, model)| {
-                (model.id == id
+                (model.id == id && model.supports_dictation()
                     && self
                         .voice_models
                         .installed
@@ -507,12 +507,13 @@ impl AppState {
         let handle = window.window_handle();
         let cleanup_aborted = aborted.clone();
         let live_preview = cleanup.is_none();
+        let device = self.settings.voice_input_device.clone();
         let worker = cx.background_executor().spawn(smol::future::race(
             async move {
                 let _ = aborted.recv().await;
                 Ok(())
             },
-            crate::voice_dictation::run(model, live_preview, stopped, sender),
+            crate::voice_dictation::run(model, live_preview, device, stopped, sender),
         ));
         cx.spawn(async move |this, cx| {
             let mut buffer = BufferedDictation::default();

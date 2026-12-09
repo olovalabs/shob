@@ -121,6 +121,8 @@ to `shob gui install`. Older Shob builds may still register a desktop entry on l
 
 Install [Rust](https://www.rust-lang.org/tools/install) version 1.94.1 or newer.
 
+For native Windows ARM64 builds, install the x64 MSVC build tools and run `rustup target add x86_64-pc-windows-msvc` as well.
+
 **Linux dependencies (Ubuntu/Debian)**
 
 ```bash

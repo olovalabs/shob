@@ -213,6 +213,7 @@ pub struct AppSettings {
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
     pub default_voice_model: Option<String>,
+    pub voice_input_device: Option<String>,
     pub dictation_cleanup_model: Option<AgentModel>,
     pub permission_mode: crate::agent_bridge::PermissionMode,
     #[serde(alias = "enabled_agent_models")]
@@ -250,6 +251,7 @@ impl Default for AppSettings {
             default_agent_model: None,
             acp_agents_enabled: false,
             default_voice_model: None,
+            voice_input_device: None,
             dictation_cleanup_model: None,
             permission_mode: crate::agent_bridge::PermissionMode::Ask,
             favorite_agent_models: Vec::new(),
@@ -532,6 +534,7 @@ mod tests {
     fn settings_roundtrip() {
         let settings = AppSettings {
             preferred_editor: Some("Zed".into()),
+            voice_input_device: Some("test-usb-microphone".into()),
             keybinds: [
                 ("prompt.submit".into(), "mod+enter, f8 enter".into()),
                 ("terminal.copy".into(), "none".into()),
@@ -672,6 +675,7 @@ mod tests {
             serde_json::from_str(r#"{"version":1,"theme":"dark"}"#).unwrap();
         assert!(settings.trusted_shob_workspaces.is_empty());
         assert!(settings.default_voice_model.is_none());
+        assert!(settings.voice_input_device.is_none());
         assert!(settings.dictation_cleanup_model.is_none());
         assert_eq!(
             settings.permission_mode,

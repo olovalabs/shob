@@ -108,11 +108,12 @@ mod theme;
 mod token_efficiency;
 mod updater;
 #[cfg(all(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod voice_cpp;
 mod voice_dictation;
+mod voice_input;
 mod window_chrome;
 mod workspace_state;
 use workspace_state::SessionKind;

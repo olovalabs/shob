@@ -44,6 +44,10 @@ jobs:
           targets: ${{ inputs.target }}
       - uses: Swatinem/rust-cache@v2
 
+      - name: Install x64 Rust target for the Windows ARM64 voice worker
+        if: inputs.target == 'aarch64-pc-windows-msvc'
+        run: rustup target add x86_64-pc-windows-msvc
+
       - name: Check tag matches Cargo version
         id: version
         if: startsWith(github.ref, 'refs/tags/v')

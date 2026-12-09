@@ -3,6 +3,7 @@ enum VoiceTab {
     #[default]
     Models,
     Cleanup,
+    InputDevice,
 }
 
 #[derive(Default)]
@@ -13,6 +14,8 @@ struct VoiceModelsUi {
     message: Option<String>,
     tab: VoiceTab,
     search: Option<(Entity<InputState>, gpui::Subscription)>,
+    inputs: Option<Result<Vec<crate::voice_input::InputDevice>, String>>,
+    input_scan: Option<gpui::Task<()>>,
 }
 
 struct VoiceModelJob {
@@ -50,10 +53,126 @@ impl AppState {
             self.voice_models.search = Some((search, subscription));
         }
         self.scan_voice_models(cx);
+        self.watch_voice_inputs(cx);
         self.agent_catalog.refresh();
         if self.settings.acp_agents_enabled {
             self.refresh_acp_agents(false, cx);
         }
+    }
+
+    fn voice_inputs_visible(&self) -> bool {
+        self.active_view == ActiveView::Settings
+            && self.settings_section == SettingsSection::Voice
+            && self.voice_models.tab == VoiceTab::InputDevice
+    }
+
+    fn watch_voice_inputs(&mut self, cx: &mut Context<Self>) {
+        if !self.voice_inputs_visible() || self.voice_models.input_scan.is_some() {
+            return;
+        }
+        self.voice_models.input_scan = Some(cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            while this.update(cx, |this, _| this.voice_inputs_visible()).unwrap_or(false) {
+                let inputs = executor.spawn(crate::voice_input::devices()).await.map_err(|err| err.to_string());
+                if !this.update(cx, |this, cx| {
+                    if !this.voice_inputs_visible() {
+                        return false;
+                    }
+                    if this.voice_models.inputs.as_ref() != Some(&inputs) {
+                        this.voice_models.inputs = Some(inputs);
+                        cx.notify();
+                    }
+                    true
+                }).unwrap_or(false) {
+                    break;
+                }
+                executor.timer(std::time::Duration::from_secs(2)).await;
+            }
+            let _ = this.update(cx, |this, _| this.voice_models.input_scan = None);
+        }));
+    }
+
+    fn select_voice_tab(&mut self, tab: VoiceTab, cx: &mut Context<Self>) {
+        self.voice_models.tab = tab;
+        self.watch_voice_inputs(cx);
+        cx.notify();
+    }
+
+    fn render_voice_input_settings(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let tokens = self.tokens(cx);
+        let selected = self.settings.voice_input_device.as_deref();
+        let inputs = self.voice_models.inputs.as_ref();
+        let status = match inputs {
+            None => Some("Checking for input devices…"),
+            Some(Err(error)) => Some(error.as_str()),
+            Some(Ok(devices)) if selected.is_some_and(|id| !devices.iter().any(|device| device.id == id)) => {
+                Some("The selected input device is unavailable. Reconnect it or choose another input.")
+            }
+            Some(Ok(devices)) if devices.is_empty() => Some("No input devices found."),
+            Some(Ok(_)) => None,
+        };
+        let devices = inputs.and_then(|result| result.as_ref().ok());
+        div()
+            .id("voice-input-devices")
+            .debug_selector(|| "voice-input-devices".into())
+            .flex().flex_col().gap(px(10.0))
+            .px(px(14.0)).py(px(12.0))
+            .rounded(px(8.0)).border_1().border_color(tokens.card_border).bg(tokens.card_bg)
+            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Microphone"))
+            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                .child("Choose the input for voice dictation. Changes apply the next time you record."))
+            .child(self.render_voice_input_choice(None, "System Default", selected.is_none(), cx))
+            .children(devices.into_iter().flatten().map(|device| {
+                self.render_voice_input_choice(
+                    Some(&device.id),
+                    &device.name,
+                    selected == Some(device.id.as_str()),
+                    cx,
+                )
+            }))
+            .children(status.map(|text| {
+                div().id("voice-input-status")
+                    .debug_selector(|| "voice-input-status".into())
+                    .text_size(px(12.0)).text_color(tokens.text_secondary).child(text.to_owned())
+            }))
+    }
+
+    fn set_voice_input_device(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        if self.settings.voice_input_device.as_deref() != id {
+            self.settings.voice_input_device = id.map(str::to_owned);
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        }
+    }
+
+    fn render_voice_input_choice(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_component::radio::Radio {
+        use gpui_component::radio::Radio;
+        let key: SharedString = id.map_or_else(
+            || "voice-input-default".into(),
+            |id| format!("voice-input-device-{id}").into(),
+        );
+        let id = id.map(SharedString::from);
+        let keyboard_id = id.clone();
+        Radio::new(key.clone())
+            .debug_selector(move || key.to_string())
+            .role(gpui::Role::RadioButton)
+            .label(name.to_owned())
+            .checked(selected)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.set_voice_input_device(keyboard_id.as_deref(), cx);
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_voice_input_device(id.as_deref(), cx);
+            }))
     }
 
     fn scan_voice_models(&mut self, cx: &mut Context<Self>) {
@@ -267,6 +386,7 @@ impl AppState {
             .child(match tab {
                 VoiceTab::Models => self.render_voice_model_grid(narrow, cx).into_any_element(),
                 VoiceTab::Cleanup => self.render_dictation_cleanup_setting(narrow, cx).into_any_element(),
+                VoiceTab::InputDevice => self.render_voice_input_settings(cx).into_any_element(),
             })
             .when(cleanup, |page| {
                 page.child(
@@ -292,8 +412,11 @@ impl AppState {
             .border_b_1()
             .border_color(tokens.card_border)
             .children(
-                [(VoiceTab::Models, "Models"), (VoiceTab::Cleanup, "Cleanup")]
-                    .map(|(tab, label)| self.render_voice_tab(tab, label, tab == active, cx)),
+                [
+                    (VoiceTab::Models, "Models"),
+                    (VoiceTab::Cleanup, "Cleanup"),
+                    (VoiceTab::InputDevice, "Input Device"),
+                ].map(|(tab, label)| self.render_voice_tab(tab, label, tab == active, cx)),
             )
     }
 
@@ -335,15 +458,11 @@ impl AppState {
                 )
             })
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.voice_models.tab = tab;
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_voice_tab(tab, cx)))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    this.voice_models.tab = tab;
-                    cx.notify();
+                    this.select_voice_tab(tab, cx);
                 }
             }))
     }
@@ -382,7 +501,7 @@ impl AppState {
                     div()
                         .text_size(px(13.0))
                         .text_color(tokens.text_secondary)
-                        .child("Composer dictation requires Linux with PipeWire."),
+                        .child("Voice dictation is unavailable on this platform."),
                 )
             })
             .children(self.voice_models.message.as_ref().map(|message| {
@@ -547,6 +666,9 @@ impl AppState {
                     })),
             ),
             None if job.is_some() => actions,
+            None if !installed && !model.supports_dictation() => actions.child(
+                div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Unavailable on this platform"),
+            ),
             None if !installed => actions.child(
                 Button::new(("voice-download", index))
                     .small()
@@ -557,7 +679,7 @@ impl AppState {
                     })),
             ),
             None => actions
-                .when(!selected, |actions| {
+                .when(!selected && model.supports_dictation(), |actions| {
                     actions.child(
                         Button::new(("voice-default", index))
                             .small()

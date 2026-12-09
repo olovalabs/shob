@@ -101,6 +101,16 @@ impl DownloadProgress {
 }
 
 impl Model {
+    pub(crate) const fn supports_dictation(&self) -> bool {
+        let supported_arch = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
+        let supported_unix = cfg!(any(target_os = "linux", target_os = "macos"));
+        supported_arch
+            && match self.engine {
+                Engine::Tstt => supported_unix,
+                Engine::TranscribeCpp => supported_unix || cfg!(windows),
+            }
+    }
+
     pub fn source(&self) -> String {
         match self.engine {
             Engine::Tstt => format!(
@@ -214,23 +224,35 @@ fn copy_verified(
 }
 
 #[cfg(all(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "macos"),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub fn tstt_executable() -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     let (file, size, checksum) = (
         "tstt-linux-x86_64",
         360_368,
         "973d4a87634bb1aaa10a2db7342637620e4f2ec3cad1115b398ef16bf14ca840",
     );
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     let (file, size, checksum) = (
         "tstt-linux-arm64",
         247_104,
         "9438be84b8cd8225945bfba5839ab80185fd303c747f3519735c6c7d65bef441",
+    );
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    let (file, size, checksum) = (
+        "tstt-macos-x86_64",
+        289_632,
+        "148cecd21adb539ab35ca8f1f831b45163b21d5c112a0d9794383104a556d58f",
+    );
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let (file, size, checksum) = (
+        "tstt-macos-arm64",
+        221_816,
+        "1a84d9a688cdcb6d2a6420f633b54639cde251dc61639347f50ba7d4b0fdb405",
     );
     let mut artifact = tstt("runtime", "tstt runtime", size, checksum);
     artifact.filename = file.into();

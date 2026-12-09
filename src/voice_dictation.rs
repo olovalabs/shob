@@ -2,7 +2,7 @@ use crate::speech_models::Model;
 
 pub const fn supported_platform() -> bool {
     cfg!(all(
-        target_os = "linux",
+        any(target_os = "linux", target_os = "macos", windows),
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))
 }
@@ -22,12 +22,13 @@ pub enum Event {
 }
 
 #[cfg(not(all(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 )))]
 pub async fn run(
     _: &'static Model,
     _: bool,
+    _: Option<String>,
     _: smol::channel::Receiver<()>,
     _: smol::channel::Sender<Event>,
 ) -> anyhow::Result<()> {
@@ -35,30 +36,29 @@ pub async fn run(
 }
 
 #[cfg(all(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-pub use linux::run;
+pub use desktop::run;
 
 #[cfg(all(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-mod linux {
+mod desktop {
     use super::{Event, METER_BINS, Model};
+    use crate::voice_input::{Capture, FRAME_SAMPLES, Frame};
     use crate::{speech_models::Engine, voice_cpp};
     use anyhow::{Context as _, Result, bail, ensure};
+    #[cfg(not(windows))]
     use async_process::{Command, Stdio};
-    use smol::{Timer, channel, future, io::AsyncReadExt};
-    use std::{
-        collections::VecDeque,
-        path::{Path, PathBuf},
-        time::Duration,
-    };
+    use smol::{Timer, channel, future};
+    #[cfg(not(windows))]
+    use std::path::{Path, PathBuf};
+    use std::{collections::VecDeque, time::Duration};
 
     const FRAME_MS: usize = 16;
-    const FRAME_SAMPLES: usize = 256;
-    const FRAME_BYTES: usize = FRAME_SAMPLES * 2;
+    const FRAME_BYTES: usize = size_of::<Frame>();
     const PREVIEW_FRAMES: usize = 300usize.div_ceil(FRAME_MS);
     const MIN_VOICED_FRAMES: usize = 80usize.div_ceil(FRAME_MS);
     const PRE_ROLL_FRAMES: usize = 192 / FRAME_MS;
@@ -66,11 +66,11 @@ mod linux {
     const SILENCE_FRAMES: usize = 560 / FRAME_MS;
     const MAX_SEGMENT_FRAMES: usize = 10_000 / FRAME_MS;
     const MAX_RECORDING_FRAMES: usize = 300_000 / FRAME_MS;
-    type Frame = [u8; FRAME_BYTES];
 
     pub async fn run(
         model: &'static Model,
         live_preview: bool,
+        device: Option<String>,
         stop: channel::Receiver<()>,
         updates: channel::Sender<Event>,
     ) -> Result<()> {
@@ -86,7 +86,7 @@ mod linux {
             live_preview && (model.engine == Engine::Tstt || model.size <= 256 * 1024 * 1024);
         let (frames, input) = channel::bounded(4_000 / FRAME_MS);
         future::try_zip(
-            capture(stop, frames, &updates),
+            capture(device, stop, frames, &updates),
             decode(&mut engine, preview, input, &updates),
         )
         .await?;
@@ -94,6 +94,7 @@ mod linux {
     }
 
     enum Decoder {
+        #[cfg(not(windows))]
         Tstt {
             engine: PathBuf,
             model: PathBuf,
@@ -113,6 +114,7 @@ mod linux {
         })
         .await?;
         match model.engine {
+            #[cfg(not(windows))]
             Engine::Tstt => {
                 smol::unblock(move || {
                     Ok(Decoder::Tstt {
@@ -123,6 +125,8 @@ mod linux {
                 })
                 .await
             }
+            #[cfg(windows)]
+            Engine::Tstt => bail!("The selected speech model is unavailable on this platform"),
             Engine::TranscribeCpp => {
                 let (library, budget) = smol::unblock(move || {
                     let budget = voice_cpp::memory_budget(model.size)?;
@@ -139,6 +143,7 @@ mod linux {
     impl Decoder {
         async fn transcribe(&mut self, samples: &[u8]) -> Result<String> {
             match self {
+                #[cfg(not(windows))]
                 Self::Tstt {
                     engine,
                     model,
@@ -158,63 +163,42 @@ mod linux {
     }
 
     async fn capture(
+        device: Option<String>,
         stop: channel::Receiver<()>,
         frames: channel::Sender<(Frame, bool)>,
         updates: &channel::Sender<Event>,
     ) -> Result<()> {
-        let mut child = Command::new("pw-record")
-            .args([
-                "--raw",
-                "--rate",
-                "16000",
-                "--channels",
-                "1",
-                "--format",
-                "s16",
-                "--latency",
-                "32ms",
-                "--properties",
-                "{ application.name = Shob node.description = \"Shob Dictation\" }",
-                "-",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .context("Could not open the microphone. Install PipeWire’s pw-record tool")?;
-        let mut audio = child
-            .stdout
-            .take()
-            .context("Missing microphone audio stream")?;
+        let audio = future::race(
+            async { Capture::open(device.as_deref()).await.map(Some) },
+            async {
+                let _ = stop.recv().await;
+                Ok(None)
+            },
+        )
+        .await?;
+        let Some(mut audio) = audio else {
+            return Ok(());
+        };
         let mut detector = SpeechDetector::default();
         let mut meter = [0; METER_BINS];
         let mut speech = false;
         for index in 0..MAX_RECORDING_FRAMES {
-            let mut frame = [0; FRAME_BYTES];
-            let received = future::race(
+            let frame = future::race(
                 async {
                     let _ = stop.recv().await;
-                    Ok(false)
+                    Ok(None)
                 },
-                future::race(
-                    async {
-                        audio
-                            .read_exact(&mut frame)
-                            .await
-                            .context("Microphone stream ended; check the default input device")?;
-                        Ok(true)
-                    },
-                    async {
-                        Timer::after(Duration::from_secs(5)).await;
-                        bail!("No audio from the microphone; check the default input device")
-                    },
-                ),
+                future::race(async { audio.read().await.map(Some) }, async {
+                    Timer::after(Duration::from_secs(5)).await;
+                    bail!(
+                        "No audio from the microphone. Check the input device in Settings → Voice."
+                    )
+                }),
             )
             .await?;
-            if !received {
+            let Some(frame) = frame else {
                 break;
-            }
+            };
             let bytes = frame.as_chunks::<2>().0;
             let samples = std::array::from_fn(|index| i16::from_le_bytes(bytes[index]));
             let voiced = detector.predict(&samples);
@@ -229,7 +213,7 @@ mod linux {
             }
             frames
                 .try_send((frame, voiced))
-                .context("Dictation could not keep up; try the Tiny model")?;
+                .context("Dictation could not keep up; try a smaller voice model")?;
         }
         Ok(())
     }
@@ -381,6 +365,7 @@ mod linux {
         Ok(())
     }
 
+    #[cfg(not(windows))]
     async fn transcribe_tstt(
         engine: &Path,
         model: &Path,

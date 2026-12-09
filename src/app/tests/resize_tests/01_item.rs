@@ -801,10 +801,45 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
         assert!(cx.debug_bounds("voice-cleanup").is_some());
         assert!(cx.debug_bounds(card(0)).is_none(), "cleanup hides the model grid");
 
+        cx.update_window_entity(&state, |s, _, cx| {
+            s.voice_models.input_scan = Some(cx.spawn(async |_, _| std::future::pending().await));
+        });
+        let devices = cx.debug_bounds("voice-tab-Input Device").unwrap();
+        cx.simulate_click(devices.center(), Modifiers::default());
+        cx.update_window_entity(&state, |s, _, cx| {
+            s.voice_models.inputs = Some(Ok(vec![crate::voice_input::InputDevice {
+                id: "test-usb".into(),
+                name: "USB Microphone".into(),
+            }]));
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("voice-input-devices").is_some());
+        assert!(cx.debug_bounds("voice-cleanup").is_none());
+        let device = cx.debug_bounds("voice-input-device-test-usb").unwrap();
+        cx.simulate_click(device.center(), Modifiers::default());
+        state.read_with(&cx, |s, _| {
+            assert_eq!(s.saved_settings().voice_input_device.as_deref(), Some("test-usb"));
+        });
+        cx.update_window_entity(&state, |s, _, cx| {
+            s.voice_models.inputs = Some(Ok(Vec::new()));
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("voice-input-device-test-usb").is_none());
+        assert!(cx.debug_bounds("voice-input-status").is_some());
+        state.read_with(&cx, |s, _| {
+            assert_eq!(s.settings.voice_input_device.as_deref(), Some("test-usb"));
+        });
+        let system = cx.debug_bounds("voice-input-default").unwrap();
+        cx.simulate_click(system.center(), Modifiers::default());
+        state.read_with(&cx, |s, _| assert!(s.saved_settings().voice_input_device.is_none()));
+
         let models = cx.debug_bounds("voice-tab-Models").unwrap();
         cx.simulate_click(models.center(), Modifiers::default());
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds(card(0)).is_some());
+        assert!(cx.debug_bounds("voice-input-devices").is_none());
         assert!(cx.debug_bounds("voice-cleanup").is_none());
     } else {
         assert!(cx.debug_bounds("voice-tabs").is_none(), "platforms without dictation hide the cleanup tab");
