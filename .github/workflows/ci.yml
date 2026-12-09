@@ -1,4 +1,4 @@
-# CI for main pushes and PRs, with full runs nightly, on demand, and before releases.
+# Core checks for main pushes and PRs, also used by full CI.
 
 name: CI
 
@@ -9,13 +9,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: "17 4 * * *"
-  workflow_dispatch:
   workflow_call:
     inputs:
-      full:
-        description: Run the native and integration test matrix
+      headless_ui:
+        description: Run headless workspace UI tests after cargo check
         type: boolean
         default: false
 
@@ -85,7 +82,7 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
       - name: Run headless workspace UI regressions
-        if: inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: inputs.headless_ui
         env:
           GPUI_A11Y_ACTIVE: "1"
           SHOB_DATA_DIR: ${{ runner.temp }}/shob-ui
@@ -102,42 +99,6 @@ jobs:
 
       - name: Check standalone terminal lockfile
         run: cargo metadata --locked --manifest-path terminal/Cargo.toml --format-version 1 > /dev/null
-
-  desktop-browser:
-    name: Desktop browser (${{ matrix.os }})
-    if: inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, windows-latest]
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: >-
-          cargo test --locked --bin shob --
-          browser_engine:: browser_surface:: browser_automation::
-
-  codemode:
-    name: Codemode (${{ matrix.os }})
-    if: inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        # Hosted macOS ARM64 jobs can be cancelled before a runner picks them up.
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: agent
-      - run: cargo test --locked --manifest-path agent/Cargo.toml -p tools --lib codemode
-      - run: cargo test --locked --manifest-path agent/Cargo.toml -p agent --test tool_program
 
   clippy:
     name: clippy

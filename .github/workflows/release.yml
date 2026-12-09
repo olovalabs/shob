@@ -26,9 +26,7 @@ concurrency:
 jobs:
   verify:
     name: Full CI
-    uses: ./.github/workflows/ci.yml
-    with:
-      full: true
+    uses: ./.github/workflows/full-ci.yml
     permissions:
       contents: read
 

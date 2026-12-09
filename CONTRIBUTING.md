@@ -76,8 +76,8 @@ Every change must be validated through our automated test suites and relevant sm
 
 PRs and pushes to `main` run Rust formatting, Linux `cargo check`, Clippy, and
 the npm launcher checks. The Windows/macOS Browser tests, Codemode matrix, and
-headless workspace UI tests run nightly, on demand via **Actions → CI → Run
-workflow**, and before release artifacts are built and published.
+headless workspace UI tests run nightly, before release builds, and on demand
+via **Actions → Full CI → Run workflow**.
 
 ### 1. Cargo Test Suites
 Run the core application and terminal component tests:
