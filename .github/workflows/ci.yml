@@ -93,6 +93,22 @@ jobs:
       - name: Check standalone terminal lockfile
         run: cargo metadata --locked --manifest-path terminal/Cargo.toml --format-version 1 > /dev/null
 
+  desktop-browser:
+    name: Desktop browser (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: >-
+          cargo test --locked --bin shob --
+          browser_engine:: browser_surface:: browser_automation::
+
   codemode:
     name: Codemode (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

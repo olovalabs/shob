@@ -646,13 +646,13 @@ fn diff_counts(
     }
 }
 
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(embedded_browser)]
 enum ToolPanelBrowser {
     Saved(workspace_state::SavedBrowser),
     Mounted(MountedBrowser),
 }
 
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(embedded_browser)]
 struct MountedBrowser {
     view: Entity<crate::browser_surface::BrowserSurface>,
     focus: gpui::FocusHandle,
@@ -661,17 +661,17 @@ struct MountedBrowser {
 
 impl TerminalPane {
     fn is_browser(&self) -> bool {
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         {
             self.browser.is_some()
         }
-        #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+        #[cfg(not(embedded_browser))]
         {
             false
         }
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn mounted_browser(&self) -> Option<&MountedBrowser> {
         match self.browser.as_ref()? {
             ToolPanelBrowser::Saved(_) => None,
@@ -706,7 +706,7 @@ pub struct TerminalPane {
     files_surface: Option<(Entity<files_surface::FilesSurface>, gpui::Subscription)>,
     files_active: bool,
     files_restore: Option<files_surface::SavedFiles>,
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     browser: Option<ToolPanelBrowser>,
     /// Agent pane that owns this reusable preview. Preview panes reuse themselves.
     preview_owner: Option<usize>,
@@ -923,7 +923,7 @@ impl TerminalPane {
             files_surface: None,
             files_active: false,
             files_restore: None,
-            #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+            #[cfg(embedded_browser)]
             browser: None,
             preview_owner: None,
             legacy_chat: false,

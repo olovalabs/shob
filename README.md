@@ -38,6 +38,10 @@ With `shob` on your `PATH`, run `shob` for the terminal UI or `shob gui` for the
 
 See the guide for [building from source](docs/guide.md#prerequisites), [connecting existing agents](docs/guide.md#connect-your-agents), and [configuration](docs/guide.md#configuration).
 
+### Browser
+
+Open **Browser** from an agent thread’s right panel on Linux, macOS, or Windows. See the [Browser setup requirements](docs/guide.md#right-panel-and-git).
+
 ### Voice dictation
 
 Download a model in **Settings → Voice → Models** and set it as the default to show the mic in the agent composer. **Settings → Voice → Input Device** lists connected microphones and updates when devices are plugged in or removed. **System Default** follows your OS; choosing a specific microphone saves that preference. If it disconnects, reconnect it or choose another input before recording.

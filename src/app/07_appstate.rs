@@ -148,7 +148,7 @@ impl AppState {
         static FIRST_RENDER: std::sync::Once = std::sync::Once::new();
         FIRST_RENDER.call_once(|| startup_mark("first root render started"));
         if !self.startup_loaded {
-            #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+            #[cfg(embedded_browser)]
             self.sync_browser_visibility(_window, cx);
             return div()
                 .id("startup-splash")
@@ -189,7 +189,7 @@ impl AppState {
                 self.close_sidebar_search(_window, cx);
                 self.reset_sidebar_motion();
             }
-            #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+            #[cfg(embedded_browser)]
             if let Some(id) = self.focused_browser_pane(_window, cx) {
                 self.focused_pane_id = Some(id);
             }
@@ -222,7 +222,7 @@ impl AppState {
                 .and_then(|s| s.panes.first())
                 .map(|p| p.id);
         }
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         self.sync_browser_visibility(_window, cx);
 
         if let Some((owner, _)) = self.tool_panel_chat_drag
@@ -753,7 +753,7 @@ impl AppState {
                     return;
                 }
 
-                #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+                #[cfg(embedded_browser)]
                 if this.focused_browser_pane(window, cx).is_some() {
                     return;
                 }

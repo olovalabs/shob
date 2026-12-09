@@ -115,14 +115,14 @@ impl AppState {
                                             saved
                                         })
                                         .or_else(|| pane.files_restore.clone()),
-                                    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+                                    #[cfg(embedded_browser)]
                                     browser: pane.browser.as_ref().map(|browser| match browser {
                                         ToolPanelBrowser::Saved(saved) => saved.clone(),
                                         ToolPanelBrowser::Mounted(browser) => {
                                             browser.view.read(cx).snapshot()
                                         }
                                     }),
-                                    #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+                                    #[cfg(not(embedded_browser))]
                                     browser: None,
                                     chat: workspace_state::SavedChat {
                                         fast_mode: pane.chat.fast_mode,
@@ -471,7 +471,7 @@ impl AppState {
                         .clone()
                         .filter(|cwd| cwd.is_dir())
                         .unwrap_or_else(|| session_dir.clone());
-                    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+                    #[cfg(embedded_browser)]
                     if let Some(owner) = saved_pane.tool_panel_owner
                         && let Some(browser) = saved_pane.browser
                     {

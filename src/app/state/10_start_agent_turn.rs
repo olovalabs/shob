@@ -1,5 +1,5 @@
 impl AppState {
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn start_browser_access(
         &self,
         pane_id: usize,
@@ -115,7 +115,7 @@ impl AppState {
             .path()
             .filter(|_| uses_browser && !crate::browser_automation::SUPPORTED)
             .map(Path::to_path_buf);
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         let browser_access = uses_browser.then(|| self.start_browser_access(pane_id, cx));
         let bot_prompt = self.bot_for_pane(pane_id).map(|bot| Arc::clone(&bot.system_prompt));
         let generate_title = bot_prompt.is_none();
@@ -134,7 +134,7 @@ impl AppState {
             cx.notify();
             return false;
         }
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         let browser_sender = match browser_access.transpose() {
             Ok(sender) => sender,
             Err(error) => {
@@ -212,7 +212,7 @@ impl AppState {
                 .iter()
                 .any(|message| message.role == ChatRole::User);
         let bridge = pane.chat.bridge.as_mut().unwrap();
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         bridge.set_browser_sender(browser_sender);
         let submitted_at = chat_timestamp_ms();
         let turn = agent_bridge::TurnPrompt {

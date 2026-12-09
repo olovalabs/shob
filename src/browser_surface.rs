@@ -988,7 +988,12 @@ impl BrowserSurface {
         } else if self.pages[self.selected].owner.is_agent() {
             return;
         }
-        if key.modifiers.control && !key.modifiers.alt {
+        let shortcut = if cfg!(target_os = "macos") {
+            key.modifiers.platform
+        } else {
+            key.modifiers.control
+        };
+        if shortcut && !key.modifiers.alt {
             let id = self.pages[self.selected].id;
             match key.key.as_str() {
                 "l" => {

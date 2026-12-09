@@ -394,7 +394,7 @@ fn run_gui() -> Result<()> {
                         git_worktree_creating: HashSet::new(),
                         palette,
                         focused_pane_id: None,
-                        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+                        #[cfg(embedded_browser)]
                         visible_browser: None,
                         sidebar_visible: app_settings.sidebar.visible,
                         compact_sidebar_open: false,

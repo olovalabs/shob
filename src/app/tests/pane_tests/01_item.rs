@@ -130,7 +130,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
     assert!(cx.debug_bounds("tool-panel-chooser").is_some());
     assert_eq!(
         cx.debug_bounds("tool-panel-choose-browser").is_some(),
-        cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))
+        cfg!(embedded_browser)
     );
     app_state.read_with(&cx, |state, _| {
         assert_eq!(state.active_session().unwrap().panes.len(), 1)
@@ -159,7 +159,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         assert!(!visible.contains(&first));
         assert!(visible.contains(&second));
     });
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     let browser = {
         click(&mut cx, "add-tool-panel-surface");
         cx.draw_frame().unwrap();
@@ -206,7 +206,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
     click(&mut cx, "tool-panel-choose-files");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("files-workspace").is_some());
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     app_state.read_with(&cx, |state, _| assert!(state.visible_browser.is_none()));
     let files = app_state.read_with(&cx, |state, _| state.focused_pane_id.unwrap());
     click(&mut cx, "hide-tool-panel");
@@ -234,7 +234,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         tabs: vec!["https://example.com".into(), "https://example.org".into()],
         active: 1,
     };
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     let browser_pane = {
         let saved_browser = workspace.projects[0].sessions[0]
             .panes
@@ -255,7 +255,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         saved_browser.browser = Some(expected.clone());
         browser
     };
-    #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    #[cfg(not(embedded_browser))]
     let browser_pane = {
         let legacy_browser = workspace.projects[0].sessions[0]
             .panes
@@ -286,7 +286,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
             .find(|pane| pane.id == browser_pane)
             .unwrap()
             .browser;
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         {
             assert_eq!(pane.display_title.as_ref(), "Browser");
             assert!(pane.input_state.is_none());
@@ -297,7 +297,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
             ));
             assert_eq!(saved_browser.as_ref(), Some(&expected));
         }
-        #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+        #[cfg(not(embedded_browser))]
         {
             assert_eq!(pane.display_title.as_ref(), "Terminal");
             assert!(saved_browser.is_none());
@@ -308,12 +308,12 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
     click(&mut cx, "open-tool-panel");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("files-workspace").is_some());
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     app_state.read_with(&cx, |state, _| {
         assert!(state.visible_browser.is_none());
         assert!(state.pane_ref(browser).unwrap().mounted_browser().is_none());
     });
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = state.pane_mut(browser).unwrap();
         let browser = AppState::mount_browser(pane, window, cx).unwrap();
@@ -407,7 +407,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         assert_eq!(state.focused_pane_id, Some(second));
         state.close_pane(second, window, cx);
         assert_eq!(state.focused_pane_id, Some(first));
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         {
             state.close_pane(browser, window, cx);
             assert!(state.pane_ref(browser).is_none());

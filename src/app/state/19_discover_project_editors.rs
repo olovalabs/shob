@@ -818,7 +818,7 @@ impl AppState {
                 "C",
                 Self::show_context_tab,
             ),
-            #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+            #[cfg(embedded_browser)]
             (
                 "tool-panel-choose-browser",
                 "Browser",
@@ -1143,7 +1143,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(embedded_browser)]
         if let Some(browser) = pane.mounted_browser() {
             return div()
                 .id(("tool-panel-browser", pane.id))

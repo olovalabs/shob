@@ -658,7 +658,7 @@ fn browser_completion_inserts_mention_without_sending() {
     });
 }
 
-#[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+#[cfg(not(embedded_browser))]
 #[test]
 fn browser_agent_without_native_pane_opens_helper_setup() {
     let mut app = TestAppContext::new();
@@ -679,7 +679,7 @@ fn browser_agent_without_native_pane_opens_helper_setup() {
     assert!(cx.debug_bounds("browser-install-action").is_some());
 }
 
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(embedded_browser)]
 #[test]
 fn browser_agent_routes_to_the_visible_thread_without_taking_focus() {
     use crate::browser_automation::Command;

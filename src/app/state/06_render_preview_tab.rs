@@ -723,7 +723,7 @@ impl AppState {
                 if let Some(session) = p.sessions.get_mut(s_idx)
                     && let Some(pane) = session.panes.iter_mut().find(|p| p.id == pane_id)
                 {
-                    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+                    #[cfg(embedded_browser)]
                     if let Some(browser) = Self::mount_browser(pane, window, cx) {
                         browser.view.update(cx, |view, cx| view.focus_address(window, cx));
                         self.dirty = true;

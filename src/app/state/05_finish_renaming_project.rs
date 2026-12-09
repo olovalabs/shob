@@ -600,7 +600,7 @@ impl AppState {
         cx.notify();
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn new_browser_pane(
         id: usize,
         owner: usize,
@@ -638,14 +638,14 @@ impl AppState {
         pane
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn open_tool_panel_browser(&mut self, owner: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.ensure_tool_panel_browser(owner, cx) {
             self.select_tool_panel_tab(owner, id, window, cx);
         }
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn ensure_tool_panel_browser(&mut self, owner: usize, cx: &mut Context<Self>) -> Option<usize> {
         if self.tool_panel_owner(owner) != Some(owner) {
             return None;
@@ -677,7 +677,7 @@ impl AppState {
         Some(id)
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn mount_browser<'a>(
         pane: &'a mut TerminalPane,
         window: &mut Window,
@@ -699,7 +699,7 @@ impl AppState {
         pane.mounted_browser()
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn active_browser_pane(&self) -> Option<&TerminalPane> {
         let session = self.active_session()?;
         if !self.startup_loaded
@@ -713,7 +713,7 @@ impl AppState {
             .filter(|pane| pane.is_browser())
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn focused_browser_pane(&self, window: &Window, cx: &App) -> Option<usize> {
         let pane = self.active_browser_pane()?;
         pane.mounted_browser()?
@@ -722,7 +722,7 @@ impl AppState {
             .then_some(pane.id)
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn sync_browser_visibility(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.active_browser_pane();
         let mounted_id = pane
@@ -754,7 +754,7 @@ impl AppState {
         }
     }
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(embedded_browser)]
     fn browser_tool_target(
         &mut self,
         owner: usize,

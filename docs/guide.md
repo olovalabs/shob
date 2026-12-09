@@ -12,7 +12,7 @@ Running commands, blocked agents, and queued work stay live. Already-started she
 
 ### Right panel and Git
 
-An empty right panel in Agent mode opens a surface picker for Terminal, Files, Diff, and Browser (Linux x86-64 and ARM64). **+** opens the same picker from an existing tab. Terminal tabs take input directly at the shell prompt. Hiding the panel keeps its shells running; restarting Shob restores the tabs and their selection, not the shell processes.
+An empty right panel in Agent mode opens a surface picker for Terminal, Files, Diff, and Browser. **+** opens the same picker from an existing tab. Terminal tabs take input directly at the shell prompt. Hiding the panel keeps its shells running; restarting Shob restores the tabs and their selection, not the shell processes.
 
 Drag the divider between chat and the surface to resize them. Drag it far left to hide chat completely, then drag right from the surface’s left edge to bring chat back.
 
@@ -28,9 +28,9 @@ If several chats share a branch, use **Link pull request** in the chat menu or t
 
 **Clear saved sessions & history** leaves live shells open but pauses workspace and scrollback saves until you restart Shob. Settings are kept.
 
-The Browser address bar opens HTTP and HTTPS URLs directly, including local development servers, and sends keywords to Google Search. The first page downloads and verifies the OpenCode Rune Chromium engine (about 130 MB). Install `bubblewrap` and enable unprivileged user namespaces to run it: Shob isolates that engine from your home directory and desktop session because the upstream Linux bundle disables Chromium's own sandbox. The engine shares host networking for localhost access. Shob caps the browser render resolution at roughly 2 megapixels to limit frame memory and keep large panes responsive. Pages can appear softer in a very large pane. Tabs you open yourself and their site data restore from Shob's workspace and browser profile; back/forward history does not.
+Browser runs on x64 and ARM64 Linux, macOS, and Windows. The address bar opens HTTP and HTTPS URLs, including local development servers, and sends keywords to Google Search. The first page downloads and verifies the OpenCode Rune Chromium engine. On Linux, install `bubblewrap` and enable unprivileged user namespaces: Shob isolates this engine from your home directory and desktop session because the upstream Linux bundle disables Chromium's sandbox. Windows may require the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Shob caps Browser frames at roughly two megapixels; pages can look softer in large panes. Your tabs and site data restore; back/forward history does not.
 
-Browser audio plays through the local PulseAudio server or PipeWire’s PulseAudio compatibility service. The sandbox can play sound but cannot record from your microphone or system audio.
+On Linux, Browser audio plays through PulseAudio or PipeWire’s PulseAudio compatibility service. The Linux sandbox can play sound but cannot record from your microphone or system audio.
 
 ### Sidebar
 
@@ -193,7 +193,7 @@ The Context panel shows usage reported by the CLI; fields the CLI doesn’t repo
 
 The context ring in a native chat shows tokens used, the context limit, and the percentage full. It updates when a model step reports usage, including steps that finish before the chat turn ends. Click it to open the **Context** tab in the right sidebar. Cost covers the recorded conversation, and unavailable values show as `—`. You can inspect Shob's raw transcript records and export the conversation as JSON.
 
-On Linux x86-64 and ARM64, start an Agent chat request with `@browser`, for example `@browser Open http://localhost:3000 and check that the sign-in form renders`. The agent can open tabs in the right-hand Browser pane, inspect visible page content, take screenshots, click, type, and scroll. Browser actions follow the chat's approval mode. The agent can only use its own private tabs in the visible thread; it cannot access your browser tabs or saved sign-ins. Hiding the Browser pauses access, and interacting with an agent tab takes it over from the agent. Agent tabs are not restored after restarting Shob.
+With the Browser pane available, start an Agent chat request with `@browser`, for example `@browser Open http://localhost:3000 and check that the sign-in form renders`. The agent can open tabs in the right-hand Browser pane, inspect visible page content, take screenshots, click, type, and scroll. Browser actions follow the chat's approval mode. The agent can only use its own private tabs in the visible thread; it cannot access your browser tabs or saved sign-ins. Hiding the Browser pauses access, and interacting with an agent tab takes it over from the agent. Agent tabs are not restored after restarting Shob.
 
 On platforms without the Browser pane, **Settings → Browser → Install browser** offers the separate `agent-browser` helper where supported. It downloads Chrome for Testing; removing the helper leaves the shared Chrome installation intact.
 

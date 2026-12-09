@@ -5,10 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::{Host, Url};
 
-pub(crate) const SUPPORTED: bool = cfg!(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-));
+pub(crate) const SUPPORTED: bool = cfg!(embedded_browser);
 pub(crate) const TOOL: &str = "preview_browser";
 const MAX_PENDING: usize = 4;
 const SELECTOR_BYTES: usize = 1024;
