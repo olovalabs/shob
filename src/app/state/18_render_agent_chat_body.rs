@@ -18,59 +18,8 @@ impl Render for ChatWorkTimer {
     }
 }
 
-fn chat_needs_scroll_to_bottom(list: &ListState) -> bool {
-    let at_end = list.is_scrolled_to_end();
-    !list.is_following_tail() && at_end != Some(true)
-}
-
-#[derive(Clone, Default)]
-struct ChatWheelOffset(Rc<std::cell::Cell<Option<Pixels>>>);
-
-impl ChatWheelOffset {
-    fn capture(&self, bounds: Bounds<Pixels>, list: &ListState, window: &mut Window) {
-        let before = self.clone();
-        let list = list.clone();
-        window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, _, _| {
-            if phase.capture() && bounds.contains(&event.position) {
-                before.0.set(Some(list.scroll_px_offset_for_scrollbar().y));
-            }
-        });
-    }
-
-    fn finish(
-        &self,
-        list: &ListState,
-        event: &gpui::ScrollEvent,
-        view: gpui::EntityId,
-        cx: &mut App,
-    ) {
-        let Some(before) = self.0.take() else {
-            return;
-        };
-        let max = list.max_offset_for_scrollbar().y;
-        let before = before.clamp(-max, px(0.0));
-        let delta = event.delta.pixel_delta(px(20.0)).y;
-        let target = (before + delta).clamp(-max, px(0.0));
-        // GPUI applies its accumulated delta to the last painted anchor. Reconcile
-        // against the actual pre-event position so reversals and clamping compose.
-        if max == px(0.0) || (delta < px(0.0) && target == -max) {
-            if !list.is_following_tail() {
-                list.set_follow_mode(FollowMode::Tail);
-                cx.notify(view);
-            }
-        } else if list.scroll_px_offset_for_scrollbar().y != target {
-            set_chat_list_offset(list, target, max);
-            cx.notify(view);
-        }
-    }
-}
-
-fn set_chat_list_offset(list: &ListState, target: Pixels, max: Pixels) {
-    if target > -max && target <= -max + px(1.0) {
-        // GPUI's absolute setter otherwise treats the last pixel as a drag to the end.
-        list.set_follow_mode(FollowMode::Normal);
-    }
-    list.set_offset_from_scrollbar(gpui::point(px(0.0), target));
+fn chat_needs_scroll_to_bottom(list: &TranscriptListState) -> bool {
+    !list.is_following_tail() && list.is_scrolled_to_end() == Some(false)
 }
 
 fn worker_detail(text: &str) -> Option<SharedString> {
@@ -168,11 +117,9 @@ impl AppState {
         let agent_layout = self.pane_uses_agent_layout(pane_id);
         let conversation = source.conversation_key;
         let row_start = std::time::Instant::now();
-        let activity_changed = source.row_cache.borrow().running != source.running;
         let row_cache = Self::build_chat_rows_from(&source);
         let cached = row_cache.borrow();
         let rows = &cached.rows;
-        let active_row = cached.state.active_row;
         crate::stream_timing::record_since("ui.render_rows", row_start);
 
         let activity = match rows.last() {
@@ -193,41 +140,6 @@ impl AppState {
         std::hash::Hash::hash(conversation, &mut hasher);
         drop(cached);
         source.sync_rows(row_count, std::hash::Hasher::finish(&hasher));
-        let cached = row_cache.borrow();
-        let rows = &cached.rows;
-        if worker && activity_changed && row_count > 0 {
-            source.remeasure_row(row_count - 1);
-        }
-        for index in source.dirty_messages.take() {
-            if let Some(row) = rows.iter().position(|row| chat_row_contains(row, index)) {
-                source.remeasure_row(row);
-            }
-        }
-        if source.active_dirty.replace(false) {
-            let latest_content = active_row.or_else(|| {
-                rows.iter()
-                    .rposition(|row| !matches!(row, ChatRow::Running(_)))
-            });
-            if source.activity_dirty.replace(false) {
-                for (index, row) in rows.iter().enumerate().rev() {
-                    if matches!(row, ChatRow::Message { message, .. } if message.role == ChatRole::User)
-                    {
-                        break;
-                    }
-                    // A section can fold or receive more output after the reply starts.
-                    if (matches!(row, ChatRow::ToolGroup { .. } | ChatRow::Subagents { .. })
-                        || matches!(row, ChatRow::Message { message, .. } if message.tool.as_ref().is_some_and(|tool| tool.expanded || tool.display.shell_command.is_some())))
-                        && Some(index) != latest_content
-                    {
-                        source.remeasure_row(index);
-                    }
-                }
-            }
-            if let Some(row) = latest_content {
-                source.remeasure_row(row);
-            }
-        }
-        drop(cached);
         let host = UiHost::new(cx.weak_entity());
         let snapshot = Rc::new(ChatSnapshot {
             markdown: self.pane_ref(pane_id).map(|pane| {
@@ -242,20 +154,19 @@ impl AppState {
             conversation: conversation.into(),
             tokens,
             rows: row_cache,
-            unready_row: std::cell::Cell::new(None),
             list_state: Some(source.list_state.clone()),
             preserve_anchor: !source.list_state.is_following_tail(),
             host,
         });
         let list_state = source.list_state.clone();
-        let measurement = Rc::downgrade(&snapshot);
-        list_state.set_item_measurement_readiness(move |index, _| {
-            measurement.upgrade().is_none_or(|snapshot| snapshot.unready_row.get() != Some(index))
-        });
         let view = window.current_view();
-        let wheel_offset = ChatWheelOffset::default();
-        let capture_offset = wheel_offset.clone();
-        let capture_list = list_state.clone();
+        let focused_scrollbar = self
+            .pane_ref(pane_id)
+            .filter(|_| !worker && agent_layout)
+            .and_then(|pane| {
+                let scrollbar = pane.chat.focused_scrollbar.borrow();
+                Some((scrollbar.as_ref()?.entity_id(), pane.chat.scrollbar_metrics.clone()))
+            });
         let chat_view = div()
             .id(id)
             .debug_selector(move || debug_name.to_string())
@@ -263,55 +174,10 @@ impl AppState {
             .bg(tokens.chat().background)
             .flex()
             .justify_center()
-            .tab_index(0)
-            .aria_label("Agent transcript")
-            .on_key_down({
-                let list = list_state.clone();
-                move |event, _, cx| {
-                    let key = event.keystroke.key.as_str();
-                    match key {
-                        "home" => list.scroll_to(gpui::ListOffset::default()),
-                        "end" => list.set_follow_mode(FollowMode::Tail),
-                        "pageup" | "pagedown" => {
-                            let max = list.max_offset_for_scrollbar().y;
-                            if max > px(0.0) {
-                                let page = list.viewport_bounds().size.height;
-                                let current = list.scroll_px_offset_for_scrollbar().y.clamp(-max, px(0.0));
-                                let target = if key == "pageup" { current + page } else { current - page };
-                                if target <= -max {
-                                    list.set_follow_mode(FollowMode::Tail);
-                                } else {
-                                    set_chat_list_offset(&list, target.min(px(0.0)), max);
-                                }
-                            }
-                        }
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                    cx.notify(view);
-                }
-            })
-            .on_scroll({
-                let list = list_state.clone();
-                move |event, _, cx| {
-                    wheel_offset.finish(&list, event, view, cx);
-                }
-            })
-            .child(
-                list(list_state.clone(), move |index, window, cx| {
-                    Self::render_transcript_row(&snapshot, index, worker, window, cx)
-                })
-                .size_full(),
-            )
-            .child(
-                canvas(|_, _, _| (), move |bounds, _, window, _| {
-                    capture_offset.capture(bounds, &capture_list, window);
-                })
-                .absolute()
-                .inset_0(),
-            );
+            .child(transcript_list(list_state.clone(), move |index, window, cx| {
+                Self::render_transcript_row(&snapshot, index, worker, window, cx)
+            }));
 
-        let previous_width = list_state.viewport_bounds().size.width;
         let show_jump = chat_needs_scroll_to_bottom(&list_state);
         let scroll_to_bottom_btn = if show_jump {
             let btn_id = if worker {
@@ -377,7 +243,7 @@ impl AppState {
                         move |event, _, cx| {
                             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                                 cx.stop_propagation();
-                                list.set_follow_mode(FollowMode::Tail);
+                                list.follow_tail();
                                 cx.notify(view);
                             }
                         }
@@ -388,7 +254,7 @@ impl AppState {
                             let list = list_state.clone();
                             move |_, _, cx| {
                                 cx.stop_propagation();
-                                list.set_follow_mode(FollowMode::Tail);
+                                list.follow_tail();
                                 cx.notify(view);
                             }
                         },
@@ -444,20 +310,18 @@ impl AppState {
             .child(chat_view)
             .child(
                 canvas(
-                    move |_, window, cx| {
-                        let width = list_state.viewport_bounds().size.width;
-                        // GPUI discards offscreen height hints on the first layout and after a reflow.
-                        let restore_hints = width > px(0.0)
-                            && width != previous_width
-                            && row_count > 0
-                            && list_state.is_scrolled_to_end().is_none();
-                        if restore_hints || chat_needs_scroll_to_bottom(&list_state) != show_jump {
-                            window.defer(cx, move |_, cx| {
-                                if restore_hints {
-                                    list_state.with_uniform_item_height(CHAT_ROW_HEIGHT_HINT);
-                                }
-                                cx.notify(view);
-                            });
+                    move |_, _, cx| {
+                        if let Some((scrollbar, metrics)) = focused_scrollbar {
+                            let geometry = (
+                                list_state.scroll_px_offset_for_scrollbar(),
+                                list_state.max_offset_for_scrollbar(),
+                            );
+                            if metrics.replace(geometry) != geometry {
+                                cx.notify(scrollbar);
+                            }
+                        }
+                        if chat_needs_scroll_to_bottom(&list_state) != show_jump {
+                            cx.notify(view);
                         }
                     },
                     |_, _, _, _| {},
@@ -567,7 +431,6 @@ impl AppState {
             mut cursor,
             mut turn_start,
             mut last_assistant_row,
-            mut active_row,
             mut worked,
         } = *state;
         let mut worker_index = workers.partition_point(|worker| worker.index < cursor);
@@ -576,7 +439,6 @@ impl AppState {
                 cursor,
                 turn_start,
                 last_assistant_row,
-                active_row,
                 worked,
             };
             if worked.is_some_and(|range| cursor >= range.end) { worked = None; }
@@ -666,9 +528,6 @@ impl AppState {
                         block.push(worker);
                         worker_index += 1;
                     }
-                    if block.iter().any(WorkerRowSnapshot::is_active) {
-                        active_row = Some(rows.len());
-                    }
                     checkpoints.push(checkpoint);
                     rows.push(ChatRow::Subagents { start, rows: block });
                 }
@@ -702,9 +561,6 @@ impl AppState {
                         .expanded_tool_groups
                         .get(source.conversation_key)
                         .is_some_and(|groups| groups.contains(&start));
-                if running && cursor == visible.len() {
-                    active_row = Some(rows.len());
-                }
                 checkpoints.push(checkpoint);
                 if cursor == start + 1 && (message.tool.is_some() || worked.is_some()) {
                     rows.push(ChatRow::Message {
@@ -742,9 +598,6 @@ impl AppState {
                                 live,
                             });
                         }
-                        if live && cursor == visible.len() {
-                            active_row = Some(rows.len() - 1);
-                        }
                     }
                 }
                 continue;
@@ -765,14 +618,6 @@ impl AppState {
                 None
             };
             let live = running && cursor + 1 == visible.len();
-            if message.streaming
-                || message
-                    .tool
-                    .as_ref()
-                    .is_some_and(|tool| tool.state == ToolState::Running)
-            {
-                active_row = Some(rows.len());
-            }
             checkpoints.push(checkpoint);
             rows.push(ChatRow::Message {
                 index: cursor,
@@ -786,7 +631,6 @@ impl AppState {
             cursor,
             turn_start,
             last_assistant_row,
-            active_row,
             worked,
         };
         if running {
@@ -821,7 +665,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        Self::render_transcript_row(snapshot, index, false, window, cx)
+        Self::render_transcript_row(snapshot, index, false, window, cx).0
     }
 
     fn render_transcript_row(
@@ -830,10 +674,10 @@ impl AppState {
         worker: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> AnyElement {
+    ) -> (AnyElement, bool) {
         let cached = snapshot.rows.borrow();
         let Some(row) = cached.rows.get(index) else {
-            return div().into_any_element();
+            return (div().into_any_element(), true);
         };
         let tokens = snapshot.tokens;
         let measurement = ChatRowMeasurement {
@@ -1060,7 +904,6 @@ impl AppState {
             )
             .into_any_element(),
         };
-        snapshot.unready_row.set((!measurement.ready.get()).then_some(index));
         let live_tools = matches!(row, ChatRow::ToolGroup { live: true, .. });
         let focused_user = snapshot.focused_layout
             && matches!(row, ChatRow::Message { message, .. } if message.role == ChatRole::User);
@@ -1101,15 +944,18 @@ impl AppState {
         } else {
             content = content.pb(px(row_gap));
         }
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            // Keep the insets in the measured content so the scrollbar and wheel share endpoints.
-            .when(index == 0, |row| row.pt(px(8.0)))
-            .when(index + 1 == cached.list_item_count(), |row| row.pb(px(20.0)))
-            .child(content)
-            .into_any_element()
+        (
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                // Keep the insets in the measured content so the scrollbar and wheel share endpoints.
+                .when(index == 0, |row| row.pt(px(8.0)))
+                .when(index + 1 == cached.list_item_count(), |row| row.pb(px(20.0)))
+                .child(content)
+                .into_any_element(),
+            measurement.ready.get(),
+        )
     }
 
     fn render_chat_activity(

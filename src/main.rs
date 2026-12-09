@@ -2,11 +2,11 @@ use anyhow::Result;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardEntry, Context, CursorStyle, Div, Edges,
-    ElementId, Entity, ExternalPaths, FollowMode, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
+    ElementId, Entity, ExternalPaths, Hsla, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
     ParentElement, Pixels, Point, Rems, Render, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, StyledImage as _, StyledText, Window, WindowDecorations,
-    WindowOptions, canvas, deferred, div, img, list, px, relative, rems, rgba, size, svg,
+    WindowOptions, canvas, deferred, div, img, px, relative, rems, rgba, size, svg,
 };
 #[cfg(target_os = "linux")]
 use gpui_component::TitleBar;
@@ -16,7 +16,7 @@ use gpui_component::highlighter::HighlightTheme;
 use gpui_component::input::{Input, InputEvent, InputState, RopeExt as _};
 use gpui_component::notification::{Notification, NotificationType};
 use gpui_component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::{ScrollableElement as _, TranscriptListState, transcript_list};
 use gpui_component::text::{MarkdownBlocks, TextView};
 use gpui_component::{ActiveTheme as _, Root, Sizable as _};
 use gpui_kit::base::{Scrollbar as KitScrollbar, VirtualListScrollHandle, v_virtual_list};

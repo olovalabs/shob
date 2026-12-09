@@ -44,6 +44,13 @@ impl PaneChat {
         count
     }
 
+    fn transcript_focused(&self, window: &Window, cx: &App) -> bool {
+        self.active
+            && self.transcript_focus.get().is_some_and(|focus| {
+                focus.is_focused(window) || focus.contains_focused(window, cx)
+            })
+    }
+
     /// Called once per drained content batch, never from rendering itself.
     fn notify_content(&self, cx: &mut App) {
         if self.view_visible.get()
@@ -367,8 +374,6 @@ impl PaneChat {
 
     /// Refresh snapshots after a mutation without a known message index.
     fn mark_active_dirty(&self) {
-        self.active_dirty.set(true);
-        self.activity_dirty.set(true);
         let mut cache = self.row_cache.borrow_mut();
         cache.invalidate_workers();
         cache.invalidate_from(0);
@@ -377,7 +382,6 @@ impl PaneChat {
 
     /// A row's height changed because the reader toggled a message.
     fn invalidate_message_row(&self, index: usize) {
-        self.dirty_messages.borrow_mut().insert(index);
         self.row_cache.borrow_mut().invalidate_from(index);
     }
 
@@ -405,7 +409,6 @@ impl PaneChat {
                     message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {
                     from = from.min(index);
-                    self.dirty_messages.borrow_mut().insert(index);
                 }
             }
             AgentEvent::Done | AgentEvent::Closed => {
@@ -461,7 +464,6 @@ impl PaneChat {
                 {
                     let index = self.messages.len() - 1 - offset;
                     from = from.min(index);
-                    self.dirty_messages.borrow_mut().insert(index);
                 }
                 if matches!(event, AgentEvent::ToolEnd { .. })
                     && (is_agent_tool(name) || name.eq_ignore_ascii_case("wait"))
@@ -472,10 +474,6 @@ impl PaneChat {
             _ => {}
         }
         cache.invalidate_from(from);
-        self.active_dirty.set(true);
-        if !same_stream {
-            self.activity_dirty.set(true);
-        }
     }
 
     fn list_source(&self, running: bool) -> ChatListSource<'_> {
@@ -486,9 +484,6 @@ impl PaneChat {
             list_state: &self.list_state,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
-            active_dirty: &self.active_dirty,
-            activity_dirty: &self.activity_dirty,
-            dirty_messages: &self.dirty_messages,
             expanded_tool_groups: &self.expanded_tool_groups,
             expanded_turns: &self.expanded_turns,
         }
@@ -499,23 +494,19 @@ impl PaneChat {
     }
 }
 
-// GPUI needs a nonzero estimate for unmeasured rows. Seed compact rows near
-// their typical height, including spacing, so history doesn't invent travel.
-const CHAT_ROW_HEIGHT_HINT: Pixels = px(44.0);
+// Keep cold history navigable before its rows have been laid out.
+const CHAT_ROW_HEIGHT_HINT: Pixels = px(40.0);
 
-fn new_chat_list() -> ListState {
-    let list = ListState::new(0, ListAlignment::Top, px(2048.0));
-    list.set_follow_mode(FollowMode::Tail);
-    list
+fn new_chat_list() -> TranscriptListState {
+    TranscriptListState::new(CHAT_ROW_HEIGHT_HINT)
 }
 
 impl ChatRowCache {
-    fn sync_scroll_rows(&mut self, list: &ListState, count: usize, reset: bool) {
+    fn sync_scroll_rows(&mut self, list: &TranscriptListState, count: usize, reset: bool) {
         let rows = &self.rows[..count];
         let old = self.scroll_rows.len();
         if reset || old != list.item_count() {
-            list.reset_with_uniform_height(count, CHAT_ROW_HEIGHT_HINT);
-            list.set_follow_mode(FollowMode::Tail);
+            list.reset(count);
             self.scroll_rows.clear();
             self.scroll_rows.extend(rows.iter().map(ChatRow::scroll_key));
         } else {
@@ -538,15 +529,8 @@ impl ChatRowCache {
             let anchor = list.logical_scroll_top();
             let moved_anchor = (!list.is_following_tail() && (first..old_end).contains(&anchor.item_ix))
                 .then(|| self.scroll_rows[anchor.item_ix]);
-            // Splice at the changed rows, not the end: GPUI then keeps the measurements
-            // and scroll anchor of surviving rows on either side of a fold.
+            // Splice rows by identity so unchanged history keeps its measurements.
             list.splice(first..old_end, new_end - first);
-            // Small splices are measured by the list's overdraw. A bulk load
-            // needs a pixel map before the newly inserted history is visited.
-            let inserted = new_end - first;
-            if inserted > 16 || (old == 0 && inserted > 0) {
-                list.clone().with_uniform_item_height(CHAT_ROW_HEIGHT_HINT);
-            }
             if let Some(key) = moved_anchor.filter(|_| count > 0) {
                 let (item_ix, offset_in_item) = match rows.binary_search_by_key(&key, ChatRow::scroll_key) {
                     Ok(index) => (index, anchor.offset_in_item),
@@ -556,11 +540,6 @@ impl ChatRowCache {
                     }
                 };
                 list.scroll_to(gpui::ListOffset { item_ix, offset_in_item });
-            }
-            if first == old && first > 0 {
-                list.remeasure_items(first - 1..first);
-            } else if first == count && count > 0 {
-                list.remeasure_items(count - 1..count);
             }
             self.scroll_rows.splice(first..old_end, rows[first..new_end].iter().map(ChatRow::scroll_key));
         }
@@ -583,15 +562,11 @@ impl WorkerView {
             list_state: new_chat_list(),
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
-            active_dirty: std::cell::Cell::new(false),
-            activity_dirty: std::cell::Cell::new(false),
-            dirty_messages: std::cell::RefCell::new(HashSet::new()),
             _load: Some(load),
         }
     }
 
     fn invalidate_message_row(&self, index: usize) {
-        self.dirty_messages.borrow_mut().insert(index);
         self.row_cache.borrow_mut().invalidate_from(index);
     }
 
@@ -603,9 +578,6 @@ impl WorkerView {
             list_state: &self.list_state,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
-            active_dirty: &self.active_dirty,
-            activity_dirty: &self.activity_dirty,
-            dirty_messages: &self.dirty_messages,
             expanded_tool_groups: &self.expanded_tool_groups,
             expanded_turns: &self.expanded_turns,
         }
@@ -613,10 +585,6 @@ impl WorkerView {
 }
 
 impl ChatListSource<'_> {
-    fn remeasure_row(&self, row: usize) {
-        self.list_state.remeasure_items(row..row + 1);
-    }
-
     fn sync_rows(&self, count: usize, key: u64) {
         let reset = self.list_key.replace(key) != key;
         self.row_cache.borrow_mut().sync_scroll_rows(self.list_state, count, reset);

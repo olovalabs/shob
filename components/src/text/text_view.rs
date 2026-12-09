@@ -935,7 +935,12 @@ impl TextView {
     }
 
     /// Anchor virtualized Markdown blocks to the enclosing list without adding a nested vertical scroll.
-    pub fn anchor_to_list_row(mut self, list: &ListState, index: usize, preserve_anchor: bool) -> Self {
+    pub fn anchor_to_list_row(
+        mut self,
+        list: &crate::scroll::TranscriptListState,
+        index: usize,
+        preserve_anchor: bool,
+    ) -> Self {
         self.enclosing_list_row = Some(FlowListRow { list: list.clone(), index, preserve_anchor });
         self
     }

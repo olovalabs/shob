@@ -110,7 +110,7 @@ impl AppState {
                     .input_state
                     .as_ref()
                     .is_some_and(|input| input.read(cx).focus_handle().is_focused(_window));
-                if is_term_focused || is_input_focused {
+                if is_term_focused || is_input_focused || pane.chat.transcript_focused(_window, cx) {
                     focused_pane = Some(pane.id);
                     break;
                 }

@@ -643,8 +643,6 @@ impl AppState {
             cache.invalidate_from(0);
             cache.activity = None;
         }
-        view.active_dirty.set(true);
-        view.activity_dirty.set(true);
     }
 
     fn render_worker_view(
@@ -899,9 +897,41 @@ impl AppState {
                 renders: 0,
             })
         });
-        let chat = view
-            .clone()
-            .cached(StyleRefinement::default().size_full())
+        let focus = pane
+            .chat
+            .transcript_focus
+            .get_or_init(|| cx.focus_handle().tab_stop(true));
+        let pane_id = pane.id;
+        let transcript = view.entity_id();
+        let chat = div()
+            .id(("transcript-focus", pane_id))
+            .size_full()
+            .track_focus(focus)
+            .aria_label("Agent transcript")
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(pane) = this.pane_ref(pane_id) else {
+                    return;
+                };
+                let list = pane.chat.worker_view.as_ref()
+                    .map_or(&pane.chat.list_state, |worker| &worker.list_state);
+                match event.keystroke.key.as_str() {
+                    "home" => list.scroll_to(gpui::ListOffset::default()),
+                    "end" => list.follow_tail(),
+                    "pageup" => {
+                        list.scroll_by(-list.viewport_bounds().size.height);
+                    }
+                    "pagedown" => {
+                        list.scroll_by(list.viewport_bounds().size.height);
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+                App::notify(cx, transcript);
+            }))
+            .child(view.clone().cached(StyleRefinement::default().size_full()))
             .into_any_element();
         if !pane.chat.editing_files() {
             return chat;

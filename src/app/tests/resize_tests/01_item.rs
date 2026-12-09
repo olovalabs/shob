@@ -1271,6 +1271,27 @@ fn focused_chat_scrolls_from_both_side_margins() {
         0,
         "release must use the final pointer position"
     );
+
+    let viewport = cx.debug_bounds("agent-chat").unwrap();
+    cx.simulate_click(point(viewport.left() + px(8.), viewport.center().y), Modifiers::none());
+    cx.draw_commands();
+    cx.update_window_entity(&state, |s, window, _| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        assert!(pane.chat.transcript_focus.get().unwrap().is_focused(window));
+    });
+    cx.simulate_keystrokes("pagedown");
+    cx.draw_frame().unwrap();
+    let page = scroll_top(&cx);
+    assert!((1..40).contains(&page), "page down should move into history, got row {page}");
+    cx.simulate_keystrokes("pageup");
+    cx.draw_frame().unwrap();
+    assert_eq!(scroll_top(&cx), 0);
+    cx.simulate_keystrokes("end");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("scroll-to-bottom-btn").is_none());
+    cx.simulate_keystrokes("home");
+    cx.draw_frame().unwrap();
+    assert_eq!(scroll_top(&cx), 0);
 }
 
 #[test]

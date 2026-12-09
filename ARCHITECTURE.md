@@ -276,21 +276,17 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
   tail together. The background worker parses only new settled chunks and the
   bounded tail; the previous result stays visible until both are ready.
   Completion parses the canonical document once to resolve cross-block
-  references. Small completed replies use the outer list's normal row layout;
-  the ancestor-viewport flow index is needed for long replies and the settled
-  prefix of a live stream. Neither introduces a nested vertical scroll region.
-  Unmeasured code reserves
-  height from its line count; measured heights survive unmounts and serve as
-  estimates after width changes. Prepaint clips to
-  the height reserved by the outer list and feeds corrections back into the
-  next layout, preserving the reader's logical anchor. When a turn folds,
-  the transcript reconciles rows by identity so surviving rows keep their
-  measurements and anchors. Chat resolves each wheel delta against the
-  position immediately before the event, not the last painted anchor, so
-  trackpad reversals within a frame don't discard movement. Expanded activity
-  contributes keyed rows to the transcript instead of using a second vertical
-  viewport. Large tool output is paged inline to bound layout work without
-  trapping wheel input.
+  references. Long replies use a block index inside a variable-height
+  transcript. GPUI lays blocks out against the actual viewport: a retained
+  whole-row scroll layer cannot translate a clipped fragment of a large
+  message and reveal blocks that were never painted. There is one vertical
+  viewport for the transcript, including expanded activity and paged tool
+  output. A detached reader is anchored by row identity and inset, with
+  block-height corrections applied by the enclosing viewport. Appending or
+  resizing keeps offscreen heights as estimates, so neither requires
+  remounting history. Wheel input bubbles from nested horizontal scrollers
+  and updates the current position once per event; content changes never
+  reattach a detached reader.
 - `components/src/text/text_view.rs` parses Markdown/HTML and highlights code
   on the background executor, including the first parse. Initial Markdown has
   an immediate selectable native-text view. One desired document, one active

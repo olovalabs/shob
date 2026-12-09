@@ -1258,12 +1258,9 @@ struct WorkerView {
     full_output: HashSet<usize>,
     expanded_tool_groups: HashMap<String, HashSet<usize>>,
     expanded_turns: HashMap<String, HashSet<usize>>,
-    list_state: ListState,
+    list_state: TranscriptListState,
     list_key: std::cell::Cell<u64>,
     row_cache: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
-    active_dirty: std::cell::Cell<bool>,
-    activity_dirty: std::cell::Cell<bool>,
-    dirty_messages: std::cell::RefCell<HashSet<usize>>,
     _load: Option<gpui::Task<()>>,
 }
 
@@ -1271,12 +1268,9 @@ struct ChatListSource<'a> {
     conversation_key: &'a str,
     messages: &'a [Arc<ChatMessage>],
     running: bool,
-    list_state: &'a ListState,
+    list_state: &'a TranscriptListState,
     list_key: &'a std::cell::Cell<u64>,
     row_cache: &'a std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
-    active_dirty: &'a std::cell::Cell<bool>,
-    activity_dirty: &'a std::cell::Cell<bool>,
-    dirty_messages: &'a std::cell::RefCell<HashSet<usize>>,
     expanded_tool_groups: &'a HashMap<String, HashSet<usize>>,
     expanded_turns: &'a HashMap<String, HashSet<usize>>,
 }
@@ -1382,7 +1376,6 @@ struct ChatRowCheckpoint {
     cursor: usize,
     turn_start: usize,
     last_assistant_row: Option<usize>,
-    active_row: Option<usize>,
     worked: Option<WorkedRange>,
 }
 
@@ -1471,8 +1464,7 @@ struct ChatSnapshot {
     conversation: SharedString,
     tokens: ThemeTokens,
     rows: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
-    unready_row: std::cell::Cell<Option<usize>>,
-    list_state: Option<ListState>,
+    list_state: Option<TranscriptListState>,
     preserve_anchor: bool,
     host: UiHost,
 }
