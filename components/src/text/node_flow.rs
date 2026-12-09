@@ -77,9 +77,12 @@ fn estimate_table_height(table: &Table) -> f32 {
 }
 
 impl FlowFragment {
-    pub(crate) fn streamed_code(fragment: StreamingCodeFragment) -> Self {
+    pub(crate) fn streamed_code(
+        fragment: StreamingCodeFragment,
+        theme: &crate::highlighter::HighlightTheme,
+    ) -> Self {
         Self {
-            node: Node::CodeBlock(CodeBlock::streamed(fragment)),
+            node: Node::CodeBlock(CodeBlock::streamed(fragment, Some(theme))),
             wrappers: Vec::new(),
             continuation: false,
         }
@@ -115,6 +118,9 @@ impl FlowFragment {
     pub(crate) fn estimated_height(&self) -> f32 {
         match &self.node {
             Node::CodeBlock(code) => {
+                if let Some(block) = &code.fenced_block {
+                    return block.estimated_height();
+                }
                 // Count the fragment's lines, not the full fence retained for Copy.
                 let lines = code.state.lock().unwrap().text.split('\n').count();
                 let (first, last) = code.flow_edges.unwrap_or((true, true));
@@ -189,13 +195,14 @@ impl FlowFragment {
                         ..Default::default()
                     },
                     *checked,
+                    context,
                     cx,
                 )
                 .into_any_element(),
-                FlowWrapper::Item { marker: false, .. } => div()
+                FlowWrapper::Item { index, ordered, checked, marker: false } => div()
                     .w_full()
                     .min_w_0()
-                    .pl(rems(1.))
+                    .pl(Node::list_marker_width(*index, *ordered, *checked))
                     .child(element)
                     .into_any_element(),
             };
@@ -327,7 +334,7 @@ impl Node {
                             part.wrappers.insert(
                                 0,
                                 FlowWrapper::Item {
-                                    index: start.saturating_sub(1) + index,
+                                    index: start + index,
                                     ordered,
                                     checked,
                                     marker: part_index == 0,
@@ -349,6 +356,7 @@ impl Node {
                 .into_iter()
                 .map(|children| Node::Heading { level, children })
                 .collect(),
+            Node::CodeBlock(code) if code.fenced_block.is_some() => vec![Node::CodeBlock(code)],
             Node::CodeBlock(code) => {
                 let full = code.code();
                 let ranges = text_ranges(&full);
@@ -371,6 +379,7 @@ impl Node {
                             copy_source: Some(CodeCopy::Full(full.clone())),
                             wrap: code.wrap.clone(),
                             flow_edges: Some((index == 0, index + 1 == count)),
+                            fenced_block: None,
                         })
                     })
                     .collect()

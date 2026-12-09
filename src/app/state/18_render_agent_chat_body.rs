@@ -185,59 +185,30 @@ impl AppState {
             } else {
                 ("scroll-to-bottom-btn", pane_id)
             };
-            Some(
-                div()
+            let chat = tokens.chat();
+            let button = div()
                     .id(btn_id)
                     .debug_selector(|| "scroll-to-bottom-btn".to_string())
-                    .absolute()
-                    .bottom(px(if agent_layout { 10.0 } else { 16.0 }))
-                    .when(worker && agent_layout, |button| {
-                        button
-                            .left(relative(0.5))
-                            .ml(-px(16.0))
-                            .size(px(32.0))
-                            .justify_center()
-                    })
-                    .when(!worker && agent_layout, |button| {
-                        button
-                            .left(relative(0.5))
-                            .ml(-px(64.0))
-                            .w(px(128.0))
-                            .justify_center()
-                    })
-                    .when(!agent_layout, |button| button.right(px(24.0)))
-                    .when(!worker || !agent_layout, |button| {
-                        button.gap(px(5.0)).px(px(10.0)).py(px(5.0))
-                    })
+                    .occlude()
                     .tab_index(0)
-                    .cursor(CursorStyle::PointingHand)
+                    .role(gpui::Role::Button)
+                    .cursor_pointer()
                     .flex()
                     .items_center()
+                    .gap(px(4.0))
+                    .h(px(24.0))
+                    .px(px(8.0))
                     .rounded_full()
-                    .bg(tokens.pane_header_bg)
+                    .bg(chat.background)
                     .border_1()
-                    .border_color(tokens.border)
+                    .border_color(chat.border)
                     .shadow_md()
-                    .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(tokens.text_primary)
+                    .text_size(px(12.0))
+                    .text_color(chat.foreground)
                     .hover(|s| s.bg(tokens.sidebar_item_hover))
-                    .child(
-                        svg()
-                            .path(if agent_layout {
-                                "icons/arrow-down.svg"
-                            } else {
-                                "icons/chevron-down.svg"
-                            })
-                            .size(px(if worker && agent_layout { 16.0 } else { 11.0 }))
-                            .text_color(tokens.text_primary),
-                    )
-                    .when(!worker || !agent_layout, |button| {
-                        button.child(if worker { "Scroll to bottom" } else { "Jump to latest" })
-                    })
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(if worker { "Scroll to bottom" } else { "Jump to latest" }).build(window, cx)
-                    })
+                    .focus_visible(move |s| s.border_color(chat.foreground))
+                    .child(svg().path("icons/chevron-down.svg").size(px(14.0)))
+                    .child("Scroll to end")
                     .on_key_down({
                         let list = list_state.clone();
                         move |event, _, cx| {
@@ -258,8 +229,8 @@ impl AppState {
                                 cx.notify(view);
                             }
                         },
-                    ),
-            )
+                    );
+            Some(div().absolute().left_0().right_0().bottom(px(10.0)).flex().justify_center().child(button))
         } else {
             None
         };

@@ -180,6 +180,7 @@ struct StreamView {
     settled: MarkdownBlocks,
     tail: SharedString,
     plain_tail: bool,
+    artifact_pending: bool,
     fence: Option<StreamFence>,
     code_tail: Option<StreamingCodeFragment>,
     shown: usize,
@@ -207,9 +208,10 @@ impl StreamFence {
             .split_ascii_whitespace()
             .next()
             .unwrap_or_default();
-        if !language
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_+.#-".contains(&b))
+        if stream_artifact::is_artifact_language(language)
+            || !language
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_+.#-".contains(&b))
         {
             return None;
         }
@@ -223,12 +225,12 @@ impl StreamFence {
 
     /// Keep the final content line mutable so closing the fence does not add
     /// an empty row or require revisiting the last settled fragment.
-    fn advance(&mut self, text: &str, blocks: &MarkdownBlocks) -> bool {
+    fn advance(&mut self, text: &str, blocks: &MarkdownBlocks, at_end: bool) -> bool {
         let mut end = 0;
         let mut chunk = 0;
         let mut lines = 0;
         for line in text.split_inclusive('\n') {
-            if !line.ends_with('\n') {
+            if !at_end && !line.ends_with('\n') {
                 break;
             }
             let start = end;
@@ -416,6 +418,9 @@ fn scan_streaming_markdown(text: &str, stream_code: bool) -> (usize, Option<(usi
     let mut last_blank: Option<usize> = None;
     let mut offset = 0usize;
     let mut html_line = false;
+    let mut list = false;
+    let mut list_blank = None;
+    let mut block_end = None;
 
     for line in text.split_inclusive('\n') {
         let start = offset;
@@ -431,6 +436,40 @@ fn scan_streaming_markdown(text: &str, stream_code: bool) -> (usize, Option<(usi
                 boundary = Some(offset);
                 last_blank = None;
             }
+            continue;
+        }
+
+        if let Some(end) = block_end {
+            if trimmed.trim_end() == end && line.ends_with('\n') {
+                block_end = None;
+                boundary = Some(offset);
+                last_blank = None;
+            }
+            continue;
+        }
+
+        if list {
+            if blank {
+                list_blank.get_or_insert(start);
+                continue;
+            }
+            if indent > 0 || line.starts_with('\t') || list_marker_len(trimmed).is_some() {
+                list_blank = None;
+                continue;
+            }
+            let Some(blank_at) = list_blank.filter(|_| line.ends_with('\n')) else { continue };
+            list = false;
+            list_blank = None;
+            last_blank = Some(blank_at);
+            boundary = last_blank;
+        }
+
+        if indent == 0 && let Some(end) = match trimmed.trim_end() {
+            "<details>" | "<details open>" => Some("</details>"),
+            "\\[" => Some("\\]"),
+            _ => None,
+        } {
+            block_end = Some(end);
             continue;
         }
 
@@ -456,7 +495,8 @@ fn scan_streaming_markdown(text: &str, stream_code: bool) -> (usize, Option<(usi
 
         if indent <= 3 {
             if list_marker_len(trimmed).is_some() {
-                break;
+                list = true;
+                continue;
             }
             if trimmed.starts_with('<') {
                 html_line = true;
@@ -555,6 +595,18 @@ fn chat_markdown(
     color: Hsla,
     render: ChatRenderContext<'_>,
 ) -> TextView {
+    chat_markdown_view(id, text, base, paragraph_gap, color, render, false)
+}
+
+fn chat_markdown_view(
+    id: SharedString,
+    text: impl Into<ChatMarkdown>,
+    base: Pixels,
+    paragraph_gap: Rems,
+    color: Hsla,
+    render: ChatRenderContext<'_>,
+    artifacts: bool,
+) -> TextView {
     let ChatRenderContext {
         tokens,
         window,
@@ -565,6 +617,13 @@ fn chat_markdown(
     let dark = cx.theme().is_dark();
     let themed_id: SharedString = format!("{id}-{}", if dark { "dark" } else { "light" }).into();
 
+    let mut style = tokens.chat().markdown(dark, false, cx.theme().highlight_theme.clone())
+        .heading_font_size(move |level, _| base * agent_appearance::heading_scale(level))
+        .paragraph_gap(paragraph_gap)
+        .agent_context(markdown);
+    if artifacts {
+        style.fenced_block = Some(stream_artifact::parse);
+    }
     let mut view = match text.into() {
         ChatMarkdown::Text(text) => TextView::markdown(themed_id, text, window, cx),
         ChatMarkdown::Blocks(blocks) => TextView::markdown_blocks(themed_id, blocks, window, cx),
@@ -577,12 +636,7 @@ fn chat_markdown(
             TextView::streaming_markdown(themed_id, blocks, tail, literal, code_tail, window, cx)
         }
     }
-    .style(
-        tokens.chat().markdown(dark, false, cx.theme().highlight_theme.clone())
-            .heading_font_size(move |level, _| base * agent_appearance::heading_scale(level))
-            .paragraph_gap(paragraph_gap)
-            .agent_context(markdown),
-    )
+    .style(style)
     .selectable(true)
     .w_full()
     .text_size(base)

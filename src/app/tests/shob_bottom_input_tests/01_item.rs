@@ -376,6 +376,36 @@ fn oversized_live_preview_copies_full_message_and_finalizes_to_markdown() {
 }
 
 #[test]
+fn streaming_prose_grows_on_the_frame_that_publishes_it() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.running = true;
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text("Before ".into()));
+        cx.notify();
+    });
+    cx.draw_commands();
+    cx.run_until_parked();
+    cx.draw_commands();
+    let initial = cx.debug_bounds("agent-chat-row").expect("live reply row").size.height;
+
+    cx.update_window_entity(&state, |state, window, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        assert!(append_chat_stream_delta(
+            &mut chat.messages, ChatRole::Assistant, &"more plain text ".repeat(80), true,
+        ));
+        AppState::queue_chat_stream_frame(window, cx.weak_entity(), Rc::new(std::cell::Cell::new(false)));
+    });
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.draw_commands();
+    let updated = cx.debug_bounds("agent-chat-row").expect("same reply row").size.height;
+    assert!(updated > initial, "new words should wrap before the parser runs again");
+}
+
+#[test]
 fn streaming_fence_stays_visible_while_the_settled_parse_is_pending() {
     use agent_bridge::AgentEvent;
     let mut cx = TestAppContext::new();
@@ -449,13 +479,13 @@ fn streaming_fence_virtualizes_long_code_and_copies_the_latest_published_body() 
     );
     cx.update_window_entity(&state, |state, _, cx| {
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;
-        push_chat_event(&mut chat.messages, AgentEvent::Text("\r\n\r\n**After**".into()));
+        finish_chat_streaming(&mut chat.messages);
         chat.notify_content(cx);
     });
     cx.draw_frame().unwrap();
     cx.run_until_parked();
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("chat-code-unwrap").is_some(), "wrap survives appends and closure");
+    assert!(cx.debug_bounds("chat-code-unwrap").is_some(), "completion preserves wrap even if the closing fence has no newline");
     capture_chat_test(&mut cx, "streaming-code.png");
 }
 
@@ -636,10 +666,13 @@ fn wide_markdown_table_scrolls_without_moving_the_transcript() {
     let pane = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     let headings = (0..12).map(|i| format!("Column {i}")).collect::<Vec<_>>().join(" | ");
     let row = (0..12).map(|i| format!("`very_long_unbroken_identifier_in_cell_{i:02}`")).collect::<Vec<_>>().join(" | ");
-    let markdown = format!("| {headings} |\n| {} |\n| {row} |\n", ["---"; 12].join(" | "));
+    let markdown = format!("Here are the results.\n\n| {headings} |\n| {} |\n| {row} |\n", ["---"; 12].join(" | "));
     cx.update_window_entity(&state, |s, window, cx| {
         s.set_chat_mode(pane, true, window, cx);
-        s.pane_mut(pane).unwrap().chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, markdown)));
+        let chat = &mut s.pane_mut(pane).unwrap().chat;
+        chat.running = true;
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text(markdown));
+        assert!(chat.messages.last().unwrap().streaming);
         cx.notify();
     });
     cx.draw_frame().unwrap();
@@ -666,6 +699,16 @@ fn wide_markdown_table_scrolls_without_moving_the_transcript() {
     assert!(revealed.left() >= viewport.left());
     assert_eq!(revealed.left(), header.left(), "header and body must scroll together");
     assert_eq!(revealed.top(), right.top());
+
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane).unwrap().chat;
+        finish_chat_streaming(&mut chat.messages);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.debug_bounds("markdown-table-column-11"), Some(revealed), "completion must not reformat or reset the table");
 
     cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),

@@ -25,6 +25,7 @@ struct Source {
     chunks: Vec<MarkdownChunk>,
     bytes: usize,
     complete: Option<gpui::SharedString>,
+    reuse_stream_prefix: bool,
     layout: Arc<Mutex<FlowLayoutCache>>,
 }
 
@@ -78,15 +79,24 @@ impl MarkdownBlocks {
     }
 
     pub fn finish(&self, text: gpui::SharedString) {
+        self.complete_with(text, false);
+    }
+
+    pub fn finish_stream(&self, text: gpui::SharedString) {
+        self.complete_with(text, true);
+    }
+
+    fn complete_with(&self, text: gpui::SharedString, reuse_stream_prefix: bool) {
         let mut source = self.0.lock().unwrap();
         if source.complete.is_none() {
-            source.bytes = text.len();
+            source.reuse_stream_prefix = reuse_stream_prefix;
             source.complete = Some(text);
         }
     }
 
     pub fn len(&self) -> usize {
-        self.0.lock().unwrap().bytes
+        let source = self.0.lock().unwrap();
+        source.complete.as_ref().map_or(source.bytes, |text| text.len())
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -124,8 +134,17 @@ impl MarkdownBlocks {
     pub(crate) fn complete(&self) -> Option<gpui::SharedString> {
         self.0.lock().unwrap().complete.clone()
     }
+    pub(super) fn reusable_prefix(&self) -> Option<(usize, usize)> {
+        let source = self.0.lock().unwrap();
+        source.reuse_stream_prefix.then_some((source.chunks.len(), source.bytes))
+    }
+
     pub(crate) fn release_chunks(&self) {
-        let chunks = std::mem::take(&mut self.0.lock().unwrap().chunks);
+        let chunks = {
+            let mut source = self.0.lock().unwrap();
+            source.reuse_stream_prefix = false;
+            std::mem::take(&mut source.chunks)
+        };
         drop(chunks);
     }
     pub(crate) fn copy_text(&self, revision: (usize, bool), tail: &str) -> String {
@@ -270,21 +289,36 @@ impl Flow {
         }
         index
     }
-    pub(crate) fn append(&mut self, content: ParsedContent) {
+    fn parsed_blocks(content: ParsedContent) -> impl Iterator<Item = Block> {
         let context = Arc::new(content.node_cx);
-        for node in content.root_node.flow_fragments() {
-            self.push(Block {
-                node,
-                context: context.clone(),
-            });
+        Arc::unwrap_or_clone(content.root_node).flow_fragments().into_iter().map(move |node| Block {
+            node,
+            context: context.clone(),
+        })
+    }
+
+    pub(crate) fn append(&mut self, content: ParsedContent) {
+        for block in Self::parsed_blocks(content) {
+            self.push(block);
         }
     }
 
-    pub(super) fn append_code(&mut self, code: StreamingCodeFragment, context: Arc<NodeContext>) {
-        self.push(Block {
-            node: FlowFragment::streamed_code(code),
-            context,
-        });
+    pub(super) fn append_shared(flow: &Mutex<Self>, content: ParsedContent) {
+        let blocks = Self::parsed_blocks(content);
+        let mut flow = flow.lock().unwrap();
+        for block in blocks {
+            flow.push(block);
+        }
+    }
+
+    pub(super) fn append_code(
+        flow: &Mutex<Self>,
+        code: StreamingCodeFragment,
+        context: Arc<NodeContext>,
+        theme: &crate::highlighter::HighlightTheme,
+    ) {
+        let node = FlowFragment::streamed_code(code, theme);
+        flow.lock().unwrap().push(Block { node, context });
     }
 }
 
@@ -524,10 +558,11 @@ mod tests {
         )
         .unwrap();
         ParsedContent {
-            root_node,
+            root_node: Arc::new(root_node),
             node_cx: context,
             flow: None,
             literal_tail: false,
+            live_prefix: None,
         }
     }
 

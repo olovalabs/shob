@@ -276,8 +276,9 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
   tail together. The background worker parses only new settled Markdown and
   the bounded tail; the previous result stays visible until both are ready.
   Top-level fences with simple language labels go straight into the virtualized
-  flow as immutable line groups and one mutable tail. Completion parses the
-  canonical document once for syntax highlighting and cross-block references.
+  flow as immutable line groups and one mutable tail. Completion retains settled
+  blocks and reuses the last parsed tail when it matches. A full parse is reserved
+  for a truncated preview, an open code fence, or cross-block references.
   Long replies use a block index inside a variable-height transcript. GPUI lays
   blocks out against the actual viewport: a retained
   whole-row scroll layer cannot translate a clipped fragment of a large

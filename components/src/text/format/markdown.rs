@@ -34,11 +34,18 @@ pub(super) fn parse_with_options(
     options: &ParseOptions,
 ) -> Result<node::Node, SharedString> {
     markdown::to_mdast(raw, options)
-        .map(|root| {
-            collect_definitions(&root, cx);
-            ast_to_node(root, style, cx, highlight_theme)
-        })
+        .map(|root| from_mdast(root, style, cx, highlight_theme))
         .map_err(|e| e.to_string().into())
+}
+
+pub(super) fn from_mdast(
+    root: Node,
+    style: &TextViewStyle,
+    cx: &mut NodeContext,
+    highlight_theme: &HighlightTheme,
+) -> node::Node {
+    collect_definitions(&root, cx);
+    ast_to_node(root, style, cx, highlight_theme)
 }
 
 fn local_url(target: &str, cx: &NodeContext) -> Option<url::Url> {
@@ -328,12 +335,33 @@ fn ast_to_node(
             }
         }
         Node::Break(_) => node::Node::Break { html: false },
-        Node::Code(raw) => node::Node::CodeBlock(CodeBlock::new(
+        Node::Code(raw) => {
+            if style.agent_markdown == super::super::AgentMarkdown::Assistant
+                && !cx.inside_details
+                && matches!(raw.lang.as_deref(), Some("shob-details" | "shob-details-open"))
+                && raw.value.len() <= 32 * 1024
+                && let Some((title, body)) = raw.value.split_once('\n')
+            {
+                let mut nested_context = cx.clone();
+                nested_context.inside_details = true;
+                if let Ok(body) = super::agent_markdown::parse(body, style, &mut nested_context, highlight_theme) {
+                    cx.link_refs = nested_context.link_refs;
+                    static NEXT_DETAILS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                    return node::Node::Details {
+                        id: NEXT_DETAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                        title: title.into(),
+                        body: Box::new(body),
+                        open: raw.lang.as_deref() == Some("shob-details-open"),
+                    };
+                }
+            }
+            node::Node::CodeBlock(CodeBlock::new(
             raw.value.into(),
             raw.lang.map(|s| s.into()),
             style,
             highlight_theme,
-        )),
+        ))
+        }
         Node::Heading(val) => {
             let mut paragraph = Paragraph::default();
             val.children.iter().for_each(|c| {

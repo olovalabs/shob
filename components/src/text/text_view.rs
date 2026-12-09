@@ -146,7 +146,7 @@ impl RenderOnce for TextViewElement {
                         };
                         this.when(
                             content.flow.is_none()
-                                || !matches!(&content.root_node, node::Node::Root { children } if children.is_empty()),
+                                || !matches!(content.root_node.as_ref(), node::Node::Root { children } if children.is_empty()),
                             |this| {
                                 let root = content.root_node.render_root(
                                     self.list_state.clone(), &content.node_cx, window, cx,
@@ -205,11 +205,13 @@ pub struct TextView {
     enclosing_list_row: Option<FlowListRow>,
 }
 
+#[derive(Clone)]
 pub(crate) struct ParsedContent {
-    pub(crate) root_node: node::Node,
+    pub(crate) root_node: Arc<node::Node>,
     pub(crate) node_cx: node::NodeContext,
     pub(crate) flow: Option<FlowSnapshot>,
     pub(crate) literal_tail: bool,
+    pub(crate) live_prefix: Option<(MarkdownBlocks, usize)>,
 }
 
 impl PartialEq for ParsedContent {
@@ -225,6 +227,41 @@ impl PartialEq for ParsedContent {
                 _ => false,
             }
     }
+}
+
+impl ParsedContent {
+    fn refresh_live_prose(&mut self, source: &BlockSource) {
+        let Some((document, chunks)) = &self.live_prefix else { return };
+        if source.revision != (*chunks, false)
+            || !document.same(&source.document)
+            || source.code_tail.is_some()
+            || source.tail.is_empty()
+            || source.tail.len() > 8 * 1024
+            || (!source.literal && !is_plain_streaming_prose(&source.tail))
+        {
+            return;
+        }
+        if let node::Node::Root { children } = self.root_node.as_ref()
+            && let [node::Node::Paragraph(paragraph)] = children.as_slice()
+            && let [text] = paragraph.children.as_slice()
+            && text.text == source.tail
+        {
+            return;
+        }
+        self.root_node = Arc::new(plain_root(source.tail.clone()));
+        self.literal_tail = source.literal;
+    }
+}
+
+fn is_plain_streaming_prose(text: &str) -> bool {
+    let trimmed = text.trim_start_matches(' ');
+    text.len() - trimmed.len() < 4
+        && !trimmed.starts_with(['-', '+', '#'])
+        && !trimmed.starts_with(|ch: char| ch.is_ascii_digit())
+        && !trimmed.contains("www.")
+        && trimmed.bytes().all(|byte| {
+            !byte.is_ascii() || byte.is_ascii_alphanumeric() || b" .,!?'\"()-".contains(&byte)
+        })
 }
 
 /// The type of the text view.
@@ -405,13 +442,110 @@ fn same_style(left: &TextViewStyle, right: &TextViewStyle) -> bool {
     left == right && left.code_block == right.code_block && left.is_dark == right.is_dark
 }
 
+#[derive(Default)]
+struct BlockParseState {
+    chunks: usize,
+    flow: Arc<Mutex<Flow>>,
+    has_definitions: bool,
+    tail: Option<(SharedString, ParsedContent)>,
+    finished: Option<ParsedContent>,
+}
+
+impl BlockParseState {
+    fn append_chunks(
+        &mut self,
+        request: &ParseRequest,
+        blocks: &MarkdownBlocks,
+        count: usize,
+    ) -> Result<bool, SharedString> {
+        let mut code_context = None;
+        while self.chunks < count {
+            let Some(chunk) = blocks.parse_chunk(self.chunks) else {
+                return Ok(false);
+            };
+            let previous_tail = self.tail.take();
+            match chunk {
+                MarkdownChunk::Markdown(chunk) => {
+                    let content = match previous_tail {
+                        Some((source, content)) if source.trim_end_matches(['\r', '\n'])
+                            == chunk.trim_end_matches(['\r', '\n']) => content,
+                        _ => parse_content(request.type_, &chunk, request.style.clone(), &request.highlight_theme, &None)?,
+                    };
+                    self.has_definitions |= !content.node_cx.link_refs.is_empty() || chunk.contains("[^");
+                    Flow::append_shared(&self.flow, content);
+                }
+                MarkdownChunk::FenceDelimiter(_) => {}
+                MarkdownChunk::Code(code) => {
+                    let context = code_context.get_or_insert_with(|| Arc::new(NodeContext {
+                        style: request.style.clone(), ..Default::default()
+                    }));
+                    Flow::append_code(&self.flow, code, context.clone(), &request.highlight_theme);
+                }
+            }
+            self.chunks += 1;
+        }
+        Ok(true)
+    }
+
+    fn complete(&mut self, request: &ParseRequest, blocks: &MarkdownBlocks) -> ParsedContentResult {
+        if let Some(content) = &self.finished {
+            return Ok(content.clone());
+        }
+        let text = blocks.complete().expect("final source cannot be unset");
+        let parse = |text: &str| {
+            parse_content(request.type_, text, request.style.clone(), &request.highlight_theme, &None)
+        };
+        let incremental = if let Some((count, bytes)) = blocks.reusable_prefix()
+            && let Some(tail) = text.get(bytes..)
+            && self.append_chunks(request, blocks, count)?
+            && !self.has_definitions
+            && !tail.contains("[^")
+        {
+            let mut content = match self.tail.take() {
+                Some((source, content)) if source.as_str() == tail => content,
+                _ => parse(tail)?,
+            };
+            if content.node_cx.link_refs.is_empty() {
+                content.flow = Some(FlowSnapshot::new(&self.flow, false));
+                Some(content)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let content = if let Some(content) = incremental {
+            content
+        } else {
+            let mut flow = Flow::for_completed_document(blocks);
+            flow.append(parse(&text)?);
+            let mut content = empty_content(request);
+            content.flow = Some(FlowSnapshot::new(&Arc::new(Mutex::new(flow)), text.len() <= 8 * 1024));
+            content
+        };
+        self.finished = Some(content.clone());
+        blocks.release_chunks();
+        Ok(content)
+    }
+}
+
+fn empty_content(request: &ParseRequest) -> ParsedContent {
+    ParsedContent {
+        root_node: Arc::new(node::Node::Root { children: Vec::new() }),
+        node_cx: NodeContext { style: request.style.clone(), ..Default::default() },
+        flow: None,
+        literal_tail: false,
+        live_prefix: None,
+    }
+}
+
 async fn parse_updates(
     mailbox: Arc<Mutex<ParseMailbox>>,
     wake: smol::channel::Receiver<()>,
     result_wake: smol::channel::Sender<()>,
 ) {
     let mut last_generation = None;
-    let mut blocks_state: Option<(MarkdownBlocks, u64, usize, Arc<Mutex<Flow>>, bool)> = None;
+    let mut blocks_state: Option<(MarkdownBlocks, u64, BlockParseState)> = None;
     while wake.recv().await.is_ok() {
         // Capacity is one. Consume its token before snapshotting, so an update
         // arriving during a parse always schedules another pass. The mailbox
@@ -436,122 +570,46 @@ async fn parse_updates(
             let (chunk_count, complete) = source.revision;
             if blocks_state
                 .as_ref()
-                .is_none_or(|(previous, previous_epoch, _, _, _)| {
+                .is_none_or(|(previous, previous_epoch, _)| {
                     !previous.same(blocks) || *previous_epoch != epoch
                 })
             {
-                blocks_state = Some((
-                    blocks.clone(),
-                    epoch,
-                    0,
-                    Arc::new(Mutex::new(Flow::default())),
-                    false,
-                ));
+                blocks_state = Some((blocks.clone(), epoch, BlockParseState::default()));
             }
-            let (_, _, parsed_chunks, flow, finalized) = blocks_state.as_mut().unwrap();
-            let parsed = if *finalized {
-                Ok(())
-            } else if complete {
-                let complete = blocks.complete().expect("final source cannot be unset");
-                // One authoritative parse resolves references/footnotes across
-                // settled chunks, then immutable layout fragments replace them.
-                parse_content(
-                    request.type_,
-                    &complete,
-                    request.style.clone(),
-                    &request.highlight_theme,
-                    &None,
-                )
-                .map(|content| {
-                    let mut final_flow = Flow::for_completed_document(blocks);
-                    final_flow.append(content);
-                    let final_flow = Arc::new(Mutex::new(final_flow));
-                    *flow = final_flow;
-                    *finalized = true;
-                    blocks.release_chunks();
-                })
+            let (_, _, state) = blocks_state.as_mut().unwrap();
+            if complete {
+                state.complete(&request, blocks)
             } else {
-                let mut result = Ok(());
-                let mut code_context = None;
-                while *parsed_chunks < chunk_count {
-                    let Some(chunk) = blocks.parse_chunk(*parsed_chunks) else {
-                        break;
-                    };
-                    match chunk {
-                        MarkdownChunk::Markdown(chunk) => match parse_content(
-                            request.type_,
-                            &chunk,
-                            request.style.clone(),
-                            &request.highlight_theme,
-                            &None,
-                        ) {
-                            Ok(content) => flow.lock().unwrap().append(content),
-                            Err(error) => {
-                                result = Err(error);
-                                break;
-                            }
-                        },
-                        MarkdownChunk::FenceDelimiter(_) => {}
-                        MarkdownChunk::Code(code) => {
-                            let context = code_context.get_or_insert_with(|| {
-                                Arc::new(NodeContext {
-                                    style: request.style.clone(),
-                                    ..Default::default()
-                                })
-                            });
-                            flow.lock().unwrap().append_code(code, context.clone());
-                        }
-                    }
-                    *parsed_chunks += 1;
-                }
-                result
-            };
-            parsed.map(|()| {
-                let code_tail = source.code_tail.as_ref().filter(|_| !complete);
-                let mut content = if let Some(code) = code_tail {
-                    ParsedContent {
-                        root_node: node::Node::Root {
-                            children: vec![node::Node::CodeBlock(CodeBlock::streamed(code.clone()))],
-                        },
-                        node_cx: NodeContext {
-                            style: request.style.clone(),
-                            ..Default::default()
-                        },
-                        flow: None,
-                        literal_tail: false,
-                    }
-                } else if !complete && !source.tail.is_empty() {
-                    if source.literal {
+                state.append_chunks(&request, blocks, chunk_count).map(|caught_up| {
+                    let mut content = if let Some(code) = &source.code_tail {
+                        let mut content = empty_content(&request);
+                        content.root_node = Arc::new(node::Node::Root {
+                            children: vec![node::Node::CodeBlock(CodeBlock::streamed(code.clone(), None))],
+                        });
+                        content
+                    } else if source.tail.is_empty() {
+                        empty_content(&request)
+                    } else if source.literal {
                         plain_content(source.tail.clone(), request.style.clone(), None)
                     } else {
-                        parse_content(
-                            request.type_,
-                            &source.tail,
-                            request.style.clone(),
-                            &request.highlight_theme,
-                            &None,
-                        )
-                        .unwrap_or_else(|_| {
-                            plain_content(source.tail.clone(), request.style.clone(), None)
-                        })
-                    }
-                } else {
-                    ParsedContent {
-                        root_node: node::Node::Root { children: Vec::new() },
-                        node_cx: NodeContext {
-                            style: request.style.clone(),
-                            ..Default::default()
-                        },
-                        flow: None,
-                        literal_tail: false,
-                    }
-                };
-                // Small completed replies need only the outer transcript virtualizer.
-                let compact_document = complete && blocks.len() <= 8 * 1024;
-                content.flow = Some(FlowSnapshot::new(flow, compact_document));
-                content.literal_tail = source.literal;
-                content
-            })
+                        let mut style = request.style.clone();
+                        style.fenced_block = None;
+                        match parse_content(request.type_, &source.tail, style, &request.highlight_theme, &None) {
+                            Ok(content) => {
+                                if !source.tail.contains("```") && !source.tail.contains("~~~") {
+                                    state.tail = Some((source.tail.clone(), content.clone()));
+                                }
+                                content
+                            }
+                            Err(_) => plain_content(source.tail.clone(), request.style.clone(), None),
+                        }
+                    };
+                    content.live_prefix = caught_up.then(|| (blocks.clone(), chunk_count));
+                    content.flow = Some(FlowSnapshot::new(&state.flow, false));
+                    content.literal_tail = source.literal;
+                    content
+                })
+            }
         } else {
             parse_content(
                 request.type_,
@@ -701,7 +759,7 @@ impl TextViewState {
                 ));
             }
             if let Some(Ok(content)) = &self.parsed_result
-                && let node::Node::Root { children } = &content.root_node
+                && let node::Node::Root { children } = content.root_node.as_ref()
                 && let [node::Node::Paragraph(paragraph)] = children.as_slice()
                 && let [inline] = paragraph.children.as_slice()
             {
@@ -1045,7 +1103,7 @@ impl Element for TextView {
             self.state.update(cx, |state, _| {
                 let unchanged = state.parsed_result.as_ref().is_some_and(|content| {
                     let Ok(content) = content else { return false };
-                    let node::Node::Root { children } = &content.root_node else {
+                    let node::Node::Root { children } = content.root_node.as_ref() else {
                         return false;
                     };
                     let [node::Node::Paragraph(paragraph)] = children.as_slice() else {
@@ -1108,7 +1166,10 @@ impl Element for TextView {
                             .is_none_or(|source| source.revision == (0, false)))
                     .then(|| {
                         let mut content = plain_content(text, style, self.code_block_actions.clone());
-                        content.literal_tail = self.blocks.as_ref().is_some_and(|source| source.literal);
+                        if let Some(source) = &self.blocks {
+                            content.literal_tail = source.literal;
+                            content.live_prefix = Some((source.document.clone(), 0));
+                        }
                         Ok(content)
                     });
                     state.tx = Some(tx);
@@ -1151,12 +1212,21 @@ impl Element for TextView {
         self.state.update(cx, |state, _| {
             state.parent_entity = Some(parent);
             if let Some(tx) = &state.tx {
-                let mut mailbox = tx.mailbox.lock().unwrap_or_else(|error| error.into_inner());
-                mailbox.code_block_actions = self.code_block_actions.clone();
+                let (parse_pending, heading_font_size) = {
+                    let mut mailbox = tx.mailbox.lock().unwrap_or_else(|error| error.into_inner());
+                    mailbox.code_block_actions = self.code_block_actions.clone();
+                    (mailbox.last_applied != Some(mailbox.generation), mailbox.request.style.heading_font_size.clone())
+                };
+                if !state.is_selecting && !state.has_selection()
+                    && parse_pending
+                    && let Some(source) = &self.blocks
+                    && let Some(Ok(content)) = &mut state.parsed_result
+                {
+                    content.refresh_live_prose(source);
+                }
                 if let Some(Ok(content)) = &mut state.parsed_result {
                     content.node_cx.code_block_actions = self.code_block_actions.clone();
-                    content.node_cx.style.heading_font_size =
-                        mailbox.request.style.heading_font_size.clone();
+                    content.node_cx.style.heading_font_size = heading_font_size;
                 }
             }
         });
@@ -1346,6 +1416,15 @@ impl Element for TextView {
 
 /// Constant-size native-node construction; the source string is shared, not
 /// copied, and existing inline selection/measurement caches remain in use.
+fn plain_root(text: SharedString) -> node::Node {
+    node::Node::Root {
+        children: vec![node::Node::Paragraph(node::Paragraph {
+            children: vec![node::InlineNode::new(text)],
+            ..Default::default()
+        })],
+    }
+}
+
 fn plain_content(
     text: SharedString,
     style: TextViewStyle,
@@ -1354,12 +1433,8 @@ fn plain_content(
     ParsedContent {
         flow: None,
         literal_tail: false,
-        root_node: node::Node::Root {
-            children: vec![node::Node::Paragraph(node::Paragraph {
-                children: vec![node::InlineNode::new(text)],
-                ..Default::default()
-            })],
-        },
+        live_prefix: None,
+        root_node: Arc::new(plain_root(text)),
         node_cx: NodeContext {
             style,
             code_block_actions,
@@ -1392,10 +1467,11 @@ fn parse_content(
         TextViewType::Html => super::format::html::parse(text, &mut node_cx),
     };
     res.map(move |root_node| ParsedContent {
-        root_node,
+        root_node: Arc::new(root_node),
         node_cx,
         flow: None,
         literal_tail: false,
+        live_prefix: None,
     })
 }
 
@@ -1581,7 +1657,7 @@ mod tests {
     fn test_streaming_plain_fallback_preserves_source_and_native_state() {
         let source: SharedString = "# Heading\n\n*literal* <tag> & >\n\tλ  aligned\n".into();
         let content = plain_content(source.clone(), TextViewStyle::default(), None);
-        let node::Node::Root { children } = &content.root_node else {
+        let node::Node::Root { children } = content.root_node.as_ref() else {
             panic!("root")
         };
         let node::Node::Paragraph(paragraph) = &children[0] else {
@@ -1852,7 +1928,7 @@ mod tests {
                 let first = UpdateHandle::take_result(&mailbox).unwrap().unwrap();
                 let first_flow = first.flow.unwrap();
                 assert_eq!(first_flow.count, 1);
-                assert!(matches!(first.root_node, node::Node::Root { children } if children.len() == 1));
+                assert!(matches!(first.root_node.as_ref(), node::Node::Root { children } if children.len() == 1));
                 blocks.push(format!("{tail}\n\n").into());
                 let settled = |blocks| Update::Blocks(BlockSource::new(blocks, SharedString::default(), false, None));
                 handle.send(settled(blocks.clone()));
@@ -1862,8 +1938,8 @@ mod tests {
                 assert!(Arc::ptr_eq(&first_flow.flow, &second_flow.flow));
                 assert_eq!(first_flow.count, 1, "the old result still owns its tail");
                 assert_eq!(second_flow.count, 2);
-                assert!(matches!(second.root_node, node::Node::Root { children } if children.is_empty()));
-                blocks.finish("First **paragraph**.\n\nSecond [link][target].\n\n[target]: https://example.com\n".into());
+                assert!(matches!(second.root_node.as_ref(), node::Node::Root { children } if children.is_empty()));
+                blocks.finish_stream("First **paragraph**.\n\nSecond [link][target].\n\n[target]: https://example.com\n".into());
                 handle.send(settled(blocks.clone()));
                 results.recv().await.unwrap();
                 let final_flow = UpdateHandle::take_result(&mailbox)

@@ -38,6 +38,10 @@ With `shob` on your `PATH`, run `shob` for the terminal UI or `shob gui` for the
 
 See the guide for [building from source](docs/guide.md#prerequisites), [connecting existing agents](docs/guide.md#connect-your-agents), and [configuration](docs/guide.md#configuration).
 
+### Charts and diagrams
+
+In desktop agent chat, ask for an inline stacked bar chart. For example: “Chart weekly merged PRs by model, with switches for PR count and lines added.” Shob renders `shob-chart` blocks as interactive cards, `mermaid` blocks as expandable diagrams, and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and carousel selections are temporary. Diagrams render locally without JavaScript, and unsupported Mermaid blocks remain readable as source.
+
 ### Browser
 
 Open **Browser** from an agent thread’s right panel on Linux, macOS, or Windows. See the [Browser setup requirements](docs/guide.md#right-panel-and-git).

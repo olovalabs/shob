@@ -1,9 +1,9 @@
 use std::iter::Peekable;
 
-use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div, px};
 use pulldown_latex::{
     Parser, Storage,
-    event::{Content, Event, Grouping, ScriptType, Visual},
+    event::{Content, EnvironmentFlow, Event, Grouping, ScriptType, Visual},
 };
 
 use crate::{ActiveTheme, h_flex, v_flex};
@@ -12,6 +12,7 @@ use crate::{ActiveTheme, h_flex, v_flex};
 pub(crate) enum Formula {
     Text(SharedString),
     Row(Vec<Self>),
+    Grid(Vec<Vec<Self>>),
     Fraction(Box<Self>, Box<Self>),
     Root(Box<Self>, Option<Box<Self>>),
     Script(Box<Self>, Option<Box<Self>>, Option<Box<Self>>),
@@ -50,11 +51,12 @@ impl Formula {
         depth: usize,
     ) -> Option<Self> {
         let mut children = Vec::new();
-        while events
-            .peek()
-            .is_some_and(|event| !matches!(event, Event::End))
-        {
-            children.push(Self::next(events, depth)?);
+        while let Some(event) = events.peek() {
+            match event {
+                Event::End => break,
+                Event::StateChange(_) => { events.next(); }
+                _ => children.push(Self::next(events, depth)?),
+            }
         }
         Some(Self::Row(children))
     }
@@ -66,7 +68,7 @@ impl Formula {
         if depth > 24 {
             return None;
         }
-        let event = events.next()?;
+        let event = events.find(|event| !matches!(event, Event::StateChange(_)))?;
         let mut child = || Self::next(events, depth + 1).map(Box::new);
         Some(match event {
             Event::Content(content) => {
@@ -93,6 +95,19 @@ impl Formula {
                 let row = Self::row(events, depth + 1)?;
                 matches!(events.next(), Some(Event::End)).then_some(row)?
             }
+            Event::Begin(Grouping::LeftRight(open, close)) => {
+                let row = Self::row(events, depth + 1)?;
+                if !matches!(events.next(), Some(Event::End)) { return None; }
+                Self::delimited(row, open, close)
+            }
+            Event::Begin(group) => {
+                let grid = Self::grid(events, depth + 1)?;
+                match group {
+                    Grouping::Cases { left: true } => Self::delimited(grid, Some('{'), None),
+                    Grouping::Cases { left: false } => Self::delimited(grid, None, Some('}')),
+                    _ => grid,
+                }
+            }
             Event::Visual(Visual::Fraction(None)) => Self::Fraction(child()?, child()?),
             Event::Visual(Visual::SquareRoot) => Self::Root(child()?, None),
             Event::Visual(Visual::Root) => Self::Root(child()?, Some(child()?)),
@@ -110,10 +125,42 @@ impl Formula {
         })
     }
 
+    fn delimited(inner: Self, open: Option<char>, close: Option<char>) -> Self {
+        let delimiter = |c: char| Self::Text(c.to_string().into());
+        Self::Row(open.map(delimiter).into_iter().chain([inner]).chain(close.map(delimiter)).collect())
+    }
+
+    fn grid<'a>(events: &mut Peekable<impl Iterator<Item = Event<'a>>>, depth: usize) -> Option<Self> {
+        let mut rows = Vec::new();
+        let mut row = Vec::new();
+        let mut cell = Vec::new();
+        loop {
+            match events.peek()? {
+                Event::EnvironmentFlow(EnvironmentFlow::Alignment) => {
+                    events.next();
+                    row.push(Self::Row(std::mem::take(&mut cell)));
+                    if row.len() >= 16 { return None; }
+                }
+                Event::EnvironmentFlow(EnvironmentFlow::NewLine { .. }) | Event::End => {
+                    let end = matches!(events.next(), Some(Event::End));
+                    if !end || !cell.is_empty() || !row.is_empty() || rows.is_empty() {
+                        row.push(Self::Row(std::mem::take(&mut cell)));
+                        rows.push(std::mem::take(&mut row));
+                    }
+                    if end { return Some(Self::Grid(rows)); }
+                    if rows.len() >= 32 { return None; }
+                }
+                Event::StateChange(_) => { events.next(); }
+                _ => cell.push(Self::next(events, depth)?),
+            }
+        }
+    }
+
     pub(crate) fn inline(&self) -> String {
         match self {
             Self::Text(text) => text.to_string(),
             Self::Row(children) => children.iter().map(Self::inline).collect(),
+            Self::Grid(rows) => rows.iter().map(|row| row.iter().map(Self::inline).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("; "),
             Self::Fraction(numerator, denominator) => {
                 format!("({})⁄({})", numerator.inline(), denominator.inline())
             }
@@ -166,6 +213,15 @@ impl Formula {
                 .items_center()
                 .children(children.iter().map(|child| child.render(size, cx)))
                 .into_any_element(),
+            Self::Grid(rows) => {
+                let columns = rows.iter().map(Vec::len).max().unwrap_or(1);
+                div().debug_selector(|| "chat-markdown-math-grid".into())
+                    .grid().grid_cols_max_content(columns as u16).gap_x(px(8.)).gap_y(px(3.))
+                    .children(rows.iter().flat_map(|row| (0..columns).map(move |i| {
+                        h_flex().items_center().justify_center().children(row.get(i).map(|cell| cell.render(size, cx)))
+                    })))
+                    .into_any_element()
+            }
             Self::Fraction(numerator, denominator) => v_flex()
                 .mx(px(2.))
                 .items_center()

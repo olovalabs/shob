@@ -107,6 +107,9 @@ mod workspace_state;
 use workspace_state::SessionKind;
 mod workspace_switcher;
 
+#[path = "strem-ui/mod.rs"]
+mod stream_artifact;
+
 include!("app/01_init_shob_input_bindings.rs");
 include!("app/02_chat_output_expander.rs");
 include!("app/03_chat_tool_card.rs");

@@ -1,8 +1,15 @@
 use std::{path::Path, sync::Arc};
 
-use gpui::{Pixels, Rems, StyleRefinement, px, rems};
+use gpui::{AnyElement, App, Pixels, Rems, StyleRefinement, Window, px, rems};
 
 use crate::highlighter::HighlightTheme;
+
+pub trait FencedBlock: std::fmt::Debug + Send + Sync {
+    fn estimated_height(&self) -> f32;
+    fn render(&self, style: &TextViewStyle, window: &mut Window, cx: &mut App) -> AnyElement;
+}
+
+type FencedBlockParser = fn(&str, &str, &TextViewStyle) -> Option<Arc<dyn FencedBlock>>;
 
 #[derive(Clone)]
 pub struct TextViewStyle {
@@ -19,6 +26,7 @@ pub struct TextViewStyle {
     pub highlight_theme: Arc<HighlightTheme>,
     /// The style refinement for code blocks.
     pub code_block: StyleRefinement,
+    pub fenced_block: Option<FencedBlockParser>,
     pub is_dark: bool,
 }
 
@@ -44,6 +52,11 @@ impl PartialEq for TextViewStyle {
             && self.colors == other.colors
             && self.heading_base_font_size == other.heading_base_font_size
             && self.highlight_theme == other.highlight_theme
+            && match (self.fenced_block, other.fenced_block) {
+                (None, None) => true,
+                (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
+                _ => false,
+            }
     }
 }
 
@@ -58,6 +71,7 @@ impl Default for TextViewStyle {
             heading_font_size: None,
             highlight_theme: HighlightTheme::default_light().clone(),
             code_block: StyleRefinement::default(),
+            fenced_block: None,
             is_dark: false,
         }
     }

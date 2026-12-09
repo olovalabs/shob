@@ -1107,6 +1107,171 @@ fn capture_chat_test(cx: &mut gpui::VisualTestContext, name: &str) {
 }
 
 #[test]
+fn streamed_chart_waits_for_the_fence_and_switches_views_inline() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(860.0), px(750.0)));
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let open_chart = concat!(
+        "Here is the measured activity.\n\n```shob-chart\n",
+        r#"{"title":"Weekly merged PRs by model","series":["Model A","Model B","Model C"],"controls":[["PRs","Lines added"],["Count","Share"]],"views":[{"groups":[{"label":"Nov 1","values":[12,2,10]},{"label":"Nov 8","values":[18,6,14]},{"label":"Nov 15","values":[16,8,12]}],"annotation":{"at":1,"label":"Nov 8: New model enabled"}},{"scale":"percent","groups":[{"label":"Nov 1","values":[12,2,10]}]},{"groups":[{"label":"Nov 1","values":[40,20,50]}]},{"scale":"percent","groups":[{"label":"Nov 1","values":[40,20,50]}]}]}"#,
+        "\n",
+    );
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        s.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text(open_chart.into()));
+        // Larger than a normal Markdown tail, but still within the chart schema's limit.
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text(format!("{}\n", " ".repeat(STREAM_LIVE_BYTES + 100))));
+        publish_chat_stream(chat.messages.last_mut().unwrap());
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("shob-chart").is_none());
+    assert!(cx.debug_bounds("chat-stream-artifact-pending").is_some());
+    assert!(cx.debug_bounds("stream-live-preview").is_none());
+
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text("```\n\nAnd the rest continues.".into()));
+        publish_chat_stream(chat.messages.last_mut().unwrap());
+        let view = chat.messages.last().unwrap().stream.as_ref().unwrap();
+        assert_eq!(view.tail.as_str(), "And the rest continues.");
+        assert!(!view.artifact_pending && !view.plain_tail);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("shob-chart-view-0").is_some());
+    capture_chat_test(&mut cx, "shob-chart-dark.png");
+
+    for (option, view) in [("shob-chart-option-1-1", "shob-chart-view-1"), ("shob-chart-option-0-1", "shob-chart-view-3")] {
+        let button = cx.debug_bounds(option).expect("visible chart control");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds(view).is_some());
+    }
+
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        finish_chat_streaming(&mut chat.messages);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("shob-chart-view-3").is_some(), "completion must preserve the active chart");
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_theme_preference(ThemePreference::Light, Some(window), cx);
+    });
+    capture_chat_test(&mut cx, "shob-chart-light.png");
+}
+
+#[test]
+fn streamed_rich_markdown_renders_carousel_math_tasks_and_disclosure() {
+    use agent_bridge::AgentEvent;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(850.), px(920.)));
+    let pane = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        s.set_chat_mode(pane, true, window, cx);
+        let chat = &mut s.pane_mut(pane).unwrap().chat;
+        push_chat_event(&mut chat.messages, AgentEvent::Text(concat!(
+            "### Results\n\n",
+            "- [x] Measure `renderer`\n  - Nested bullet\n- [ ] Run again\n\n",
+            "0. First item\n1. Second item\n\n",
+            "$$\\frac{52,119,456}{1024^2} \\approx 49.70$$\n\n",
+            "\\[\n\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}\n\\]\n\n",
+            "<details>\n<summary>Observed totals</summary>\n\n- **Blitz:** `7.79 MiB`\n\n</details>\n\n",
+            "```carousel\n**Slide 1 — Blitz**\nHTML layout.\n<!-- slide -->\n**Slide 2 — Boa**\n- Runtime details\n<!-- slide -->\n**Slide 3 — Vello**\nRasterizes the scene.\n",
+        ).into()));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-stream-artifact-pending").is_some());
+    assert!(cx.debug_bounds("chat-carousel").is_none());
+    for selector in ["markdown-task-true", "markdown-task-false", "markdown-list-bullet", "markdown-list-0", "markdown-list-1", "chat-markdown-math", "chat-markdown-math-grid", "chat-details-summary"] {
+        assert!(cx.debug_bounds(selector).is_some(), "missing {selector}");
+    }
+    assert!(cx.debug_bounds("chat-details-body").is_none());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane).unwrap().chat;
+        push_chat_event(&mut chat.messages, AgentEvent::Text("```\n".into()));
+        publish_chat_stream(chat.messages.last_mut().unwrap());
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-carousel-slide-0").is_some());
+    for (button, slide) in [("chat-carousel-next", "chat-carousel-slide-1"), ("chat-carousel-next", "chat-carousel-slide-2"), ("chat-carousel-prev", "chat-carousel-slide-1")] {
+        let button = cx.debug_bounds(button).unwrap().center();
+        cx.simulate_click(button, Modifiers::none());
+        cx.draw_frame().unwrap();
+        cx.run_until_parked();
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds(slide).is_some());
+    }
+    let summary = cx.debug_bounds("chat-details-summary").unwrap().center();
+    cx.simulate_click(summary, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-details-body").is_some());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane).unwrap().chat;
+        finish_chat_streaming(&mut chat.messages);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-details-body").is_some());
+    assert!(cx.debug_bounds("chat-carousel-slide-1").is_some());
+    capture_chat_test(&mut cx, "chat-carousel-math-tasks.png");
+}
+
+#[test]
+fn mermaid_reply_opens_a_larger_diagram_from_the_transcript() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(900.0), px(720.0)));
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        s.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant,
+            "Here's the review flow.\n\n```mermaid\nflowchart LR\n  A[Open PR] --> B{Checks pass?}\n  B -->|Yes| C[Merge]\n  B -->|No| D[Revise]\n```\n".into(),
+        )));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    for show_source in [true, false] {
+        let toggle = cx.debug_bounds("mermaid-toggle-source").expect("source toggle");
+        cx.simulate_click(toggle.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert_eq!(cx.debug_bounds("mermaid-source").is_some(), show_source);
+    }
+    let expand = cx.debug_bounds("mermaid-expand").expect("diagram is ready to expand");
+    capture_chat_test(&mut cx, "shob-mermaid-inline.png");
+    cx.simulate_click(expand.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("mermaid-expanded").is_some());
+    capture_chat_test(&mut cx, "shob-mermaid-expanded.png");
+}
+
+#[test]
 fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);

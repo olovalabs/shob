@@ -119,7 +119,10 @@ impl AppState {
         let browser_access = uses_browser.then(|| self.start_browser_access(pane_id, cx));
         let bot_prompt = self.bot_for_pane(pane_id).map(|bot| Arc::clone(&bot.system_prompt));
         let generate_title = bot_prompt.is_none();
-        let system_prompt_suffix = self.skills.catalog.system_suffix(bot_prompt);
+        let system_prompt_suffix = Some(match self.skills.catalog.system_suffix(bot_prompt) {
+            Some(suffix) => Arc::from(format!("{suffix}\n\n{}", stream_artifact::INSTRUCTIONS)),
+            None => Arc::from(stream_artifact::INSTRUCTIONS),
+        });
         let skill_input = if mode != agent_bridge::TurnMode::ImplementPlan {
             self.skills.catalog.expand(&prompt)
         } else {

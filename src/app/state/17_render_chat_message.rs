@@ -238,14 +238,24 @@ impl AppState {
 
                 let stream = message.stream.as_ref().filter(|_| message.streaming);
                 let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
-                body = body.child(chat_markdown(
+                body = body.child(chat_markdown_view(
                     id,
                     markdown_source,
                     px(14.0),
                     rems(0.65),
                     markdown_text_color,
                     ChatRenderContext { tokens, window, cx, measurement_ready, markdown },
+                    true,
                 ));
+                if stream.is_some_and(|view| view.artifact_pending) {
+                    let chat = tokens.chat();
+                    body = body.child(div()
+                        .debug_selector(|| "chat-stream-artifact-pending".into())
+                        .w_full().rounded(px(8.0)).border_1().border_color(chat.border)
+                        .bg(chat.surface).px(px(12.0)).py(px(8.0))
+                        .text_size(px(12.0)).text_color(chat.muted)
+                        .child("Receiving interactive preview…"));
+                }
                 if stream.is_some_and(|view| view.plain_tail) {
                     body = body.child(chat_stream_preview_notice(tokens))
                         .child(chat_stream_copy(host, pane_id, index, tokens));

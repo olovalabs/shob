@@ -507,10 +507,7 @@ fn agent_model_selector(model: &agent_auth::AgentModel) -> String {
     format!("{}/{}", model.provider, model.id)
 }
 
-/// Assistant text stops streaming whenever the agent moves on to thinking,
-/// activity, a tool call, an error, or the end of the turn. The next text
-/// event starts a fresh streaming message, so completed text gets the full
-/// markdown render again. Completed thinking folds into its compact header.
+/// End the live tail at an agent event boundary without replacing settled blocks.
 fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
     // Only the newest message can be streaming: every other role calls this
     // before pushing, so scanning the whole transcript here is wasted work.
@@ -519,9 +516,21 @@ fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
     {
         let message = Arc::make_mut(message);
         message.streaming = false;
-        if let Some(view) = message.stream.take() {
-            view.settled
-                .finish(SharedString::from(message.text.clone()));
+        if let Some(mut view) = message.stream.take() {
+            if !view.plain_tail
+                && let Some(fence) = &mut view.fence
+            {
+                let tail = &message.text[view.settled.len()..];
+                if tail.len() <= STREAM_CODE_BATCH_BYTES && fence.advance(tail, &view.settled, true) {
+                    view.fence = None;
+                }
+            }
+            let text = SharedString::from(message.text.clone());
+            if view.plain_tail || view.fence.is_some() {
+                view.settled.finish(text);
+            } else {
+                view.settled.finish_stream(text);
+            }
             let _ = message.markdown.set(view.settled);
         }
         if message.role == ChatRole::Thinking {
@@ -537,10 +546,12 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
         let _ = message.markdown.take();
     }
     let text = message.text.as_str();
+    let artifacts = message.role == ChatRole::Assistant;
     let view = message.stream.get_or_insert_with(|| StreamView {
         settled: MarkdownBlocks::default(),
         tail: SharedString::default(),
         plain_tail: false,
+        artifact_pending: false,
         fence: None,
         code_tail: None,
         shown: 0,
@@ -549,7 +560,7 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
     if scan && !view.plain_tail && text.len() - at <= STREAM_CODE_BATCH_BYTES {
         loop {
             if let Some(fence) = view.fence.as_mut() {
-                let closed = fence.advance(&text[at..], &view.settled);
+                let closed = fence.advance(&text[at..], &view.settled, false);
                 at = view.settled.len();
                 if !closed {
                     break;
@@ -557,6 +568,16 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
                 view.fence = None;
             } else {
                 let remaining = &text[at..];
+                view.artifact_pending = false;
+                if artifacts && let Some((marker, length, body)) = stream_artifact::fence_opener(remaining) {
+                    if let Some(end) = stream_artifact::fence_end(remaining, marker, length, body) {
+                        view.settled.push(remaining[..end].into());
+                        at += end;
+                        continue;
+                    }
+                    view.artifact_pending = true;
+                    break;
+                }
                 let probe = &remaining[..remaining.floor_char_boundary(STREAM_LIVE_BYTES)];
                 let (prefix, opener) = scan_streaming_markdown(probe, true);
                 if let Some((opener_len, fence)) = opener {
@@ -568,9 +589,15 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
                     at += prefix + opener_len;
                     view.fence = Some(fence);
                 } else {
-                    if prefix > 0 && remaining.len() <= STREAM_LIVE_BYTES {
-                        view.settled.push(remaining[..prefix].into());
-                        at += prefix;
+                    if prefix > 0 {
+                        let next_is_artifact = artifacts && stream_artifact::fence_opener(&remaining[prefix..]).is_some();
+                        if next_is_artifact || remaining.len() <= STREAM_LIVE_BYTES {
+                            view.settled.push(remaining[..prefix].into());
+                            at += prefix;
+                            if next_is_artifact {
+                                continue;
+                            }
+                        }
                     }
                     break;
                 }
@@ -578,14 +605,21 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
         }
     }
 
-    if text.len() - at > STREAM_LIVE_BYTES {
+    if text.len() - at > STREAM_CODE_BATCH_BYTES {
+        view.artifact_pending = false;
+    }
+    if !view.artifact_pending && text.len() - at > STREAM_LIVE_BYTES {
         view.plain_tail = true;
         if let Some(fence) = view.fence.take() {
             fence.code.truncate();
         }
         at = text.ceil_char_boundary(text.len() - STREAM_LIVE_BYTES);
     }
-    let tail = SharedString::from(&text[at..]);
+    let tail = if view.artifact_pending {
+        SharedString::default()
+    } else {
+        SharedString::from(&text[at..])
+    };
     view.code_tail = view.fence.as_ref().map(|fence| fence.preview(&tail));
     view.tail = tail;
     view.shown = text.len();

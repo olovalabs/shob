@@ -262,6 +262,7 @@ impl Element for Inline {
                 .is_some_and(|code| code.contains(&range.start))
             {
                 style.font_family = cx.theme().mono_font_family.clone();
+                style.background_color = Some(self.code_background);
             }
             runs.push(style.to_run(range.len()));
             ix = range.end;
@@ -309,56 +310,6 @@ impl Element for Inline {
         let mut state = self.state.lock().unwrap();
 
         let text_layout = self.styled_text.layout().clone();
-        if !self.code_ranges.is_empty() {
-            let line_height = text_layout.line_height();
-            let mut origin = bounds.origin;
-            let mut offset = 0;
-            let mut ranges = self.code_ranges.iter().peekable();
-            for line in text_layout.line_layouts() {
-                let layout = &line.unwrapped_layout;
-                let mut start = 0;
-                for end in line
-                    .wrap_boundaries()
-                    .iter()
-                    .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
-                    .chain(std::iter::once(line.len()))
-                {
-                    while ranges
-                        .peek()
-                        .is_some_and(|range| range.end <= offset + start)
-                    {
-                        ranges.next();
-                    }
-                    let line_x = layout.x_for_index(start);
-                    for range in ranges
-                        .clone()
-                        .take_while(|range| range.start < offset + end)
-                    {
-                        let from = range.start.max(offset + start) - offset;
-                        let to = range.end.min(offset + end) - offset;
-                        if from >= to {
-                            continue;
-                        }
-                        let left = origin.x + layout.x_for_index(from) - line_x;
-                        let right = origin.x + layout.x_for_index(to) - line_x;
-                        window.paint_quad(quad(
-                            Bounds::from_corners(
-                                point(left - px(2.), origin.y + px(3.)),
-                                point(right + px(2.), origin.y + line_height - px(3.)),
-                            ),
-                            px(3.),
-                            self.code_background,
-                            Edges::default(),
-                            gpui::transparent_black(),
-                            BorderStyle::default(),
-                        ));
-                    }
-                    origin.y += line_height;
-                    start = end;
-                }
-                offset += line.len() + 1;
-            }
-        }
         self.styled_text
             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
 

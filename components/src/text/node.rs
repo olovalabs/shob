@@ -8,16 +8,17 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight, Half,
+    AnyElement, App, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
     HighlightStyle, Hsla, InteractiveElement as _, IntoElement, ListState, ObjectFit,
     ParentElement, ScrollHandle, SharedString, SharedUri, StatefulInteractiveElement, Styled, StyledImage as _,
-    Window, div, img, prelude::FluentBuilder as _, px, relative, rems, rgb, rgba,
+    Window, div, img, prelude::FluentBuilder as _, px, relative, rgb, rgba,
 };
 use markdown::mdast;
 use ropey::Rope;
 
 use crate::{
     ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt, h_flex,
+    button::{Button, ButtonVariants},
     highlighter::{HighlightTheme, SyntaxHighlighter},
     scroll::ScrollableElement as _,
     text::{
@@ -429,6 +430,7 @@ pub struct CodeBlock {
     copy_source: Option<CodeCopy>,
     wrap: Option<Arc<AtomicBool>>,
     flow_edges: Option<(bool, bool)>,
+    fenced_block: Option<Arc<dyn super::FencedBlock>>,
 }
 
 #[derive(Debug, Clone)]
@@ -448,7 +450,13 @@ impl CodeCopy {
 
 impl PartialEq for CodeBlock {
     fn eq(&self, other: &Self) -> bool {
-        self.lang == other.lang && self.styles == other.styles
+        self.lang == other.lang
+            && self.styles == other.styles
+            && match (&self.fenced_block, &other.fenced_block) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                _ => false,
+            }
     }
 }
 
@@ -471,8 +479,12 @@ impl CodeBlock {
         style: &TextViewStyle,
         highlight_theme: &HighlightTheme,
     ) -> Self {
+        let fenced_block = style
+            .fenced_block
+            .zip(lang.as_deref())
+            .and_then(|(parse, lang)| parse(lang, &code, style));
         let mut styles = vec![];
-        if let Some(lang) = &lang {
+        if fenced_block.is_none() && let Some(lang) = &lang {
             let mut highlighter = SyntaxHighlighter::new(&lang);
             highlighter.update(None, &Rope::from_str(code.as_str()));
             styles = highlighter.styles(&(0..code.len()), highlight_theme);
@@ -489,19 +501,34 @@ impl CodeBlock {
             wrap: (style.agent_markdown != super::AgentMarkdown::Off)
                 .then(Arc::<AtomicBool>::default),
             flow_edges: None,
+            fenced_block,
         }
     }
 
-    pub(super) fn streamed(fragment: StreamingCodeFragment) -> Self {
+    pub(super) fn streamed(
+        fragment: StreamingCodeFragment,
+        highlight_theme: Option<&HighlightTheme>,
+    ) -> Self {
+        let display = fragment.display_text();
+        let lang = fragment.code.language();
+        let mut styles = Vec::new();
+        if fragment.first && fragment.last
+            && let (Some(lang), Some(theme)) = (&lang, highlight_theme)
+        {
+            let mut highlighter = SyntaxHighlighter::new(lang);
+            highlighter.update(None, &Rope::from_str(&display));
+            styles = highlighter.styles(&(0..display.len()), theme);
+        }
         let mut state = InlineState::default();
-        state.set_text(fragment.display_text());
+        state.set_text(display);
         Self {
-            lang: fragment.code.language(),
-            styles: Vec::new(),
+            lang,
+            styles,
             state: Arc::new(Mutex::new(state)),
             wrap: Some(fragment.code.wrap()),
             copy_source: Some(CodeCopy::Live(fragment.code)),
             flow_edges: Some((fragment.first, fragment.last)),
+            fenced_block: None,
         }
     }
 
@@ -523,6 +550,15 @@ impl CodeBlock {
         cx: &mut App,
     ) -> AnyElement {
         let style = &node_cx.style;
+        if let Some(block) = &self.fenced_block {
+            return div()
+                .w_full()
+                .min_w_0()
+                .my(px(4.0))
+                .id(("fenced-block", options.ix))
+                .child(block.render(style, window, cx))
+                .into_any_element();
+        }
         let colors = MarkdownColors::for_context(node_cx, cx);
         let is_shell = style.agent_markdown == super::AgentMarkdown::Off
             && is_shell_language(self.lang.as_deref());
@@ -700,6 +736,7 @@ pub(crate) struct NodeContext {
     pub(crate) link_refs: Arc<HashMap<SharedString, LinkMark>>,
     pub(crate) style: TextViewStyle,
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+    pub(crate) inside_details: bool,
 }
 
 impl NodeContext {
@@ -787,6 +824,12 @@ pub(crate) enum Node {
         checked: Option<bool>,
     },
     CodeBlock(CodeBlock),
+    Details {
+        id: usize,
+        title: SharedString,
+        body: Box<Node>,
+        open: bool,
+    },
     Math {
         source: SharedString,
         formula: super::format::agent_math::Formula,
@@ -896,6 +939,7 @@ impl Node {
                     text.push('\n');
                 }
             }
+            Node::Details { body, .. } => text.push_str(&body.selected_text()),
             Node::Definition { .. }
             | Node::Break { .. }
             | Node::Divider
@@ -1105,7 +1149,6 @@ struct NodeRenderOptions {
     /// Index of this block among its siblings; used to keep element IDs unique.
     ix: usize,
     in_list: bool,
-    todo: bool,
     ordered: bool,
     depth: usize,
     is_first: bool,
@@ -1281,6 +1324,10 @@ impl Node {
                 }
             }
             Node::Divider => "---".to_string(),
+            Node::Details { title, body, open, .. } => {
+                let flag = if *open { " open" } else { "" };
+                format!("<details{flag}>\n<summary>{title}</summary>\n\n{}\n</details>", body.to_markdown())
+            }
             Node::Math { source, .. } => format!("$$\n{source}\n$$"),
             Node::Definition {
                 identifier,
@@ -1301,14 +1348,21 @@ impl Node {
 }
 
 impl Node {
+    fn list_marker_width(index: usize, ordered: bool, checked: Option<bool>) -> gpui::Pixels {
+        px(if checked.is_some() { 21. } else if ordered { 16. + 8. * (index.checked_ilog10().unwrap_or(0) + 1) as f32 } else { 17. })
+    }
+
     fn render_list_item_row(
         content: AnyElement,
         ix: usize,
         options: NodeRenderOptions,
         checked: Option<bool>,
+        node_cx: &NodeContext,
         cx: &mut App,
     ) -> Div {
-        let colors = MarkdownColors::for_theme(cx.theme().is_dark());
+        let colors = MarkdownColors::for_context(node_cx, cx);
+        let prefix = list_item_prefix(ix, options.ordered, options.depth);
+        let width = Self::list_marker_width(ix, options.ordered, checked);
         h_flex()
             .w_full()
             .flex_1()
@@ -1316,33 +1370,19 @@ impl Node {
             .relative()
             .items_start()
             .content_start()
-            .when(!options.todo && checked.is_none(), |this| {
-                this.child(
-                    div()
-                        .min_w(px(16.))
-                        .text_color(colors.text_muted)
-                        .child(list_item_prefix(ix, options.ordered, options.depth)),
-                )
-            })
-            .when_some(checked, |this, checked| {
-                this.child(
-                    div()
-                        .flex()
-                        .mt(rems(0.4))
-                        .mr_1p5()
-                        .size(rems(0.875))
-                        .items_center()
-                        .justify_center()
-                        .rounded(cx.theme().radius.half())
-                        .border_1()
-                        .border_color(cx.theme().primary)
+            .child(div().w(width).flex_shrink_0().text_color(colors.text_muted).child(
+                if let Some(checked) = checked {
+                    div().debug_selector(move || format!("markdown-task-{checked}"))
+                        .flex().mt(px(5.)).size(px(14.)).items_center().justify_center()
+                        .rounded(px(3.)).border_1().border_color(cx.theme().primary)
                         .text_color(cx.theme().primary_foreground)
-                        .when(checked, |this| {
-                            this.bg(cx.theme().primary)
-                                .child(Icon::new(IconName::Check).size_2().text_xs())
-                        }),
-                )
-            })
+                        .when(checked, |this| this.bg(cx.theme().primary)
+                            .child(Icon::new(IconName::Check).size_2()))
+                } else {
+                    div().debug_selector(move || if options.ordered { format!("markdown-list-{ix}") } else { "markdown-list-bullet".into() })
+                        .whitespace_nowrap().child(prefix)
+                }
+            ))
             .child(div().flex_1().min_w_0().overflow_hidden().child(content))
     }
 
@@ -1359,110 +1399,25 @@ impl Node {
                 children,
                 spread,
                 checked,
-            } => v_flex()
-                .id(("li", options.ix))
-                .w_full()
-                .min_w_0()
-                .when(*spread, |this| this.child(div()))
-                .children({
-                    let mut items: Vec<Div> = Vec::with_capacity(children.len());
-
-                    for (child_ix, child) in children.iter().enumerate() {
-                        match child {
-                            Node::Paragraph(_) => {
-                                let text = child.render_block(
-                                    NodeRenderOptions {
-                                        ix: child_ix,
-                                        depth: options.depth + 1,
-                                        todo: checked.is_some(),
-                                        is_last: true,
-                                        ..options
-                                    },
-                                    node_cx,
-                                    window,
-                                    cx,
-                                );
-
-                                // Continuation paragraph: stack below the previous row,
-                                // indented to align with the text column past the marker.
-                                if child_ix > 0 {
-                                    if let Some(preceding_row) = items.pop() {
-                                        items.push(
-                                            v_flex().child(preceding_row).child(
-                                                div()
-                                                    .w_full()
-                                                    .pt(px(8.))
-                                                    .pl(rems(1.))
-                                                    .overflow_hidden()
-                                                    .child(text),
-                                            ),
-                                        );
-                                        continue;
-                                    }
-                                }
-
-                                items.push(Self::render_list_item_row(
-                                    text, ix, options, *checked, cx,
-                                ));
-                            }
-                            Node::List {
-                                ordered: nested_ordered,
-                                ..
-                            } => {
-                                let indent = if *nested_ordered { px(28.) } else { px(16.) };
-                                items.push(div().my(px(4.)).pl(indent).child(child.render_block(
-                                    NodeRenderOptions {
-                                        ix: child_ix,
-                                        depth: options.depth + 1,
-                                        todo: checked.is_some(),
-                                        is_last: true,
-                                        ..options
-                                    },
-                                    node_cx,
-                                    window,
-                                    cx,
-                                )));
-                            }
-                            Node::Root { .. }
-                            | Node::Heading { .. }
-                            | Node::Blockquote { .. }
-                            | Node::CodeBlock(_)
-                            | Node::Table(_)
-                            | Node::Divider => {
-                                let block = child.render_block(
-                                    NodeRenderOptions {
-                                        ix: child_ix,
-                                        depth: options.depth + 1,
-                                        todo: checked.is_some(),
-                                        is_last: true,
-                                        ..options
-                                    },
-                                    node_cx,
-                                    window,
-                                    cx,
-                                );
-
-                                if child_ix == 0 {
-                                    items.push(Self::render_list_item_row(
-                                        block, ix, options, *checked, cx,
-                                    ));
-                                } else {
-                                    items.push(
-                                        div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .pl(rems(1.))
-                                            .overflow_hidden()
-                                            .child(block),
-                                    );
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    items
-                })
-                .into_any_element(),
+            } => {
+                let body = v_flex().w_full().min_w_0().gap(px(if *spread { 8. } else { 2. }))
+                    .children(children.iter().enumerate().map(|(child_ix, child)| child.render_block(
+                        NodeRenderOptions {
+                            ix: child_ix,
+                            depth: options.depth + 1,
+                            is_first: child_ix == 0,
+                            is_last: true,
+                            in_list: true,
+                            ..options
+                        },
+                        node_cx,
+                        window,
+                        cx,
+                    )));
+                Self::render_list_item_row(body.into_any_element(), ix, options, *checked, node_cx, cx)
+                    .id(("li", options.ix))
+                    .into_any_element()
+            },
             _ => div().into_any_element(),
         }
     }
@@ -1493,6 +1448,15 @@ impl Node {
                     computed = table_column_fractions(&lengths);
                     &computed
                 };
+                let compact_columns = column_fractions.len() <= 5;
+                let column_min = |index| {
+                    if compact_columns && table.column_align(index) == ColumnumnAlign::Right {
+                        px(90.)
+                    } else {
+                        px(MIN_COLUMN)
+                    }
+                };
+                let min_table_width = (0..column_fractions.len()).map(column_min).sum::<gpui::Pixels>() + px(1.);
                 let colors = MarkdownColors::for_context(node_cx, cx);
                 let is_first_fragment = table.flow_edges.is_none_or(|(first, _)| first);
                 let is_last_fragment = table.flow_edges.is_none_or(|(_, last)| last);
@@ -1536,16 +1500,16 @@ impl Node {
                                         })
                                         .flex()
                                         .flex_col()
-                                        .min_w(px(MIN_COLUMN))
-                                        .flex_basis(px(MIN_COLUMN))
+                                        .min_w(column_min(ix))
+                                        .flex_basis(column_min(ix))
                                         .flex_grow(weight)
                                         .flex_shrink_0()
                                         .overflow_hidden()
                                         .whitespace_normal()
                                         .when(align == ColumnumnAlign::Center, |this| this.text_center())
                                         .when(align == ColumnumnAlign::Right, |this| this.text_right())
-                                        .px(px(12.))
-                                        .py(if is_header { px(8.) } else { px(10.) })
+                                        .px(px(if compact_columns { 9. } else { 12. }))
+                                        .py(px(if compact_columns || is_header { 8. } else { 10. }))
                                         .children(row.children.get(ix).map(|cell| cell.children.render(node_cx, window, cx))),
                                 )
                             }
@@ -1573,7 +1537,7 @@ impl Node {
                 let content = div()
                     .id("table")
                     .w_full()
-                    .min_w(px(MIN_COLUMN * column_fractions.len() as f32 + 1.))
+                    .min_w(min_table_width)
                     .flex_shrink_0()
                     .bg(colors.table_frame_bg)
                     .border(px(0.5))
@@ -1844,10 +1808,9 @@ impl Node {
                     options.depth == 0 && !options.is_last && !options.in_list,
                     |this| this.pb(px(12.)),
                 )
-                .when(options.depth == 0, |this| this.pl(px(16.)))
                 .children({
                     let mut items = Vec::with_capacity(children.len());
-                    let mut item_index = start.saturating_sub(1);
+                    let mut item_index = *start;
                     for (child_ix, item) in children.into_iter().enumerate() {
                         let is_item = item.is_list_item();
 
@@ -1872,6 +1835,33 @@ impl Node {
                 })
                 .into_any_element(),
             Node::CodeBlock(code_block) => code_block.render(&options, node_cx, window, cx),
+            Node::Details { id, title, body, open } => {
+                let state = window.use_keyed_state(("markdown-details", *id), cx, |_, _| *open);
+                let expanded = *state.read(cx);
+                div()
+                    .id(("markdown-details", *id))
+                    .w_full()
+                    .min_w_0()
+                    .my(px(4.))
+                    .border_1()
+                    .border_color(colors.border_base)
+                    .rounded(px(6.))
+                    .p(px(4.))
+                    .child(div().debug_selector(|| "chat-details-summary".into()).child(
+                        Button::new(("details-summary", *id)).small().ghost()
+                            .icon(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                            .label(title.clone())
+                            .on_click(move |_, _, cx| state.update(cx, |expanded, cx| {
+                                *expanded = !*expanded;
+                                cx.notify();
+                            })),
+                    ))
+                    .when(expanded, |el| el.child(div()
+                        .debug_selector(|| "chat-details-body".into())
+                        .w_full().px(px(8.)).py(px(4.))
+                        .child(body.render_root(None, node_cx, window, cx))))
+                    .into_any_element()
+            }
             Node::Math { formula, .. } => div()
                 .id(("markdown-math", options.ix))
                 .debug_selector(|| "chat-markdown-math".into())
