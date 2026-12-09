@@ -115,12 +115,19 @@ impl ToolProgram {
         signal: CancellationToken,
         on_update: Arc<dyn Fn(crate::ToolResultPartial) + Send + Sync>,
         emit: &Arc<dyn AgentEmitter>,
+        program_begun: bool,
     ) -> Arc<Self> {
         // Closing this composition must not cancel its containing native tool:
         // wrappers may still need that tool's signal for result postprocessing.
         // Caller cancellation still propagates down into the program and children.
         let signal = signal.child_token();
-        let previous = current();
+        // Chain onto the containing program only when this call was begun
+        // through a program invocation, so the journal mapping identity's
+        // parent_id points at exists. Agent-loop calls (for example a child
+        // session's tools under the parent's CURRENT program) were never
+        // begun, and chaining would make begin() fail with
+        // "missing native child parent" on the first nested invocation.
+        let previous = current().filter(|_| program_begun);
         let mut ancestors = previous
             .as_ref()
             .map(|p| p.ancestors.clone())
@@ -510,6 +517,7 @@ impl ToolProgram {
                                         &config,
                                         &emit,
                                         None,
+                                        true,
                                     ),
                                 ),
                             );

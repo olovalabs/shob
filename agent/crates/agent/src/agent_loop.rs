@@ -1171,6 +1171,7 @@ async fn execute_tool_calls_sequential(
             config,
             emit,
             Some(early),
+            false,
         )
         .await?;
 
@@ -1338,7 +1339,7 @@ async fn execute_tool_calls_parallel(
                     };
                     let execute = std::panic::AssertUnwindSafe(async move {
                         let executed =
-                            execute_prepared_tool_call(&tc, &tool, &args, &cfg, &emit, &ctx, &am)
+                            execute_prepared_tool_call(&tc, &tool, &args, &cfg, &emit, &ctx, &am, false)
                                 .await;
                         drop(permit);
                         if let Some(order) = &order {
@@ -1480,6 +1481,7 @@ pub(crate) async fn run_one_tool_call(
     config: &Arc<AgentLoopConfig>,
     emit: &Arc<dyn AgentEmitter>,
     early: Option<&mut EarlyToolPreparation>,
+    program_begun: bool,
 ) -> Result<FinalizedToolCall, AgentError> {
     match prepare_tool_call(current_context, assistant_message, tool_call, config, early).await {
         Prepared::Immediate { result, is_error } => Ok(FinalizedToolCall {
@@ -1496,6 +1498,7 @@ pub(crate) async fn run_one_tool_call(
                 emit,
                 current_context,
                 assistant_message,
+                program_begun,
             )
             .await;
             Ok(finalize_executed_tool_call(
@@ -1950,6 +1953,7 @@ async fn execute_prepared_tool_call(
     emit: &Arc<dyn AgentEmitter>,
     current_context: &Arc<AgentContext>,
     assistant_message: &Arc<AssistantMessage>,
+    program_begun: bool,
 ) -> ExecutedToolCallOutcome {
     let child_token = config.signal.child_token();
     // Retire the native invocation after execute (including adapter image
@@ -1995,6 +1999,7 @@ async fn execute_prepared_tool_call(
         child_token.clone(),
         on_update.clone(),
         emit,
+        program_begun,
     );
     let _lifetime = crate::tool_program::InvocationLifetime(capability.signal.clone());
     let execute_started = agent_diagnostics_enabled().then(Instant::now);
