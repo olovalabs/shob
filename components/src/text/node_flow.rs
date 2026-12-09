@@ -77,6 +77,14 @@ fn estimate_table_height(table: &Table) -> f32 {
 }
 
 impl FlowFragment {
+    pub(crate) fn streamed_code(fragment: StreamingCodeFragment) -> Self {
+        Self {
+            node: Node::CodeBlock(CodeBlock::streamed(fragment)),
+            wrappers: Vec::new(),
+            continuation: false,
+        }
+    }
+
     pub(crate) fn is_heading(&self) -> bool {
         self.wrappers.is_empty() && matches!(self.node, Node::Heading { .. })
     }
@@ -360,7 +368,7 @@ impl Node {
                             lang: code.lang.clone(),
                             styles,
                             state,
-                            copy_source: Some(full.clone()),
+                            copy_source: Some(CodeCopy::Full(full.clone())),
                             wrap: code.wrap.clone(),
                             flow_edges: Some((index == 0, index + 1 == count)),
                         })

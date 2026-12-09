@@ -119,7 +119,7 @@ fn streaming_split_keeps_fenced_blocks_whole() {
     assert_eq!(tail, "tail");
 
     let (settled, tail) = split_streaming_markdown("Equation\n\n$$\n\\frac{1}{2}\n\n");
-    assert_eq!(settled, "Equation\n");
+    assert_eq!(settled, "Equation\n\n");
     assert!(tail.starts_with("$$\n"));
     let (settled, tail) = split_streaming_markdown("Equation\n\n$$\n\\frac{1}{2}\n$$\nResult");
     assert!(settled.ends_with("$$\n"));
@@ -200,7 +200,7 @@ fn streaming_frame_publishes_latest_utf8_markdown_and_flushes_on_tool_start() {
 #[test]
 fn oversized_streaming_markdown_bounds_live_work_and_preserves_final_code() {
     use agent_bridge::AgentEvent;
-    for delta in ["let value = \"世界🦀\";\n", "世界🦀"] {
+    for (delta, multiline) in [("let value = \"世界🦀\";\n", true), ("世界🦀", false)] {
         let mut messages = Vec::new();
         push_chat_event(&mut messages, AgentEvent::Text("Intro\n\n```rust\n".into()));
         for _ in 0..2_048 {
@@ -211,12 +211,20 @@ fn oversized_streaming_markdown_bounds_live_work_and_preserves_final_code() {
             assert!(message.text.ends_with(view.tail.as_ref()));
             assert_eq!(view.settled.chunk(0).as_deref(), Some("Intro\n\n"));
         }
-        assert!(messages[0].stream.as_ref().unwrap().plain_tail);
+        let view = messages[0].stream.as_ref().unwrap();
+        assert_eq!(view.plain_tail, !multiline);
+        if multiline {
+            assert!(view.code_tail.is_some());
+            assert!(view.settled.len() > STREAM_LIVE_BYTES);
+            assert!(view.tail.len() <= delta.len() * STREAM_CODE_CHUNK_LINES);
+        }
         push_chat_event(&mut messages, AgentEvent::Text("\n```\n\nAfter".into()));
-        assert!(
-            messages[0].stream.as_ref().unwrap().plain_tail,
-            "closing an oversized fence must not submit the entire block to the live parser"
-        );
+        let view = messages[0].stream.as_ref().unwrap();
+        assert_eq!(view.plain_tail, !multiline);
+        if multiline {
+            assert!(view.code_tail.is_none());
+            assert_eq!(view.tail.as_str(), "After");
+        }
         let complete = messages[0].text.clone();
         finish_chat_streaming(&mut messages);
         assert!(!messages[0].streaming);
@@ -259,6 +267,35 @@ fn oversized_streaming_markdown_bounds_live_work_and_preserves_final_code() {
     assert!(view.plain_tail);
     assert!(view.settled.is_empty());
     assert!(view.tail.len() <= STREAM_LIVE_BYTES);
+}
+
+#[test]
+fn streaming_code_batch_recognizes_only_top_level_fence_delimiters() {
+    let code = "let value = \"世界🦀\";\r\n".repeat(600);
+    let source = format!("Intro\r\n~~~~rust example\r\n{code}~~~\r\n    ~~~~\r\n ~~~~~ \t\r\n\r\n**After**\r\n\r\n```text\r\nNext");
+    let mut message = ChatMessage::new(ChatRole::Assistant, source.clone());
+    refresh_stream_view(&mut message, true);
+    let view = message.stream.as_ref().unwrap();
+    assert!(!view.plain_tail);
+    assert!(view.code_tail.is_some());
+    assert_eq!(view.tail.as_str(), "Next");
+    let prefix: String = (0..)
+        .map_while(|index| view.settled.chunk(index))
+        .map(|chunk| chunk.to_string())
+        .collect();
+    assert_eq!(prefix + view.tail.as_str(), source);
+
+    for source in [
+        "Intro\n\n- item\n\n  ```text\n  nested\n  ```\n",
+        "Intro\n\n-\titem\n\n  ```text\n  nested\n  ```\n",
+        "Intro\n\n<pre>\n\n```text\nliteral\n```\n</pre>\n",
+        "Intro\n\n<div>\n```text\nliteral\n```\n</div>\n",
+        "Intro\n\n> ```text\n> quoted\n> ```\n",
+        "Intro\n\n$$\n\\frac{x}{2}\n$$\n",
+    ] {
+        let (_, fence) = scan_streaming_markdown(source, true);
+        assert!(fence.is_none(), "{source}");
+    }
 }
 
 #[test]
@@ -368,6 +405,58 @@ fn streaming_fence_stays_visible_while_the_settled_parse_is_pending() {
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("chat-code-copy").is_some(), "the settled fence replaces the old result");
+}
+
+#[test]
+fn streaming_fence_virtualizes_long_code_and_copies_the_latest_published_body() {
+    use agent_bridge::AgentEvent;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+    let code = "let value = \"世界🦀\";\r\n".repeat(420);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.running = true;
+        push_chat_event(&mut chat.messages, AgentEvent::Text(format!("```rust\r\n{code}")));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.list_state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: px(0.) });
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("stream-live-preview").is_none());
+    assert!(cx.debug_bounds("markdown-flow-block-0").is_some());
+    assert!(cx.debug_bounds("markdown-flow-block-20").is_none(), "offscreen code must not build elements");
+    let wrap = cx.debug_bounds("chat-code-wrap").expect("live fence wrap action");
+    cx.simulate_click(wrap.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+
+    // Publish more code without rendering again before pressing the retained header.
+    cx.update_window_entity(&state, |state, _, _| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        push_chat_event(&mut chat.messages, AgentEvent::Text("let newest = true;\r\n```".into()));
+    });
+    let copy = cx.debug_bounds("chat-code-copy").expect("live fence copy action");
+    cx.simulate_click(copy.center(), Modifiers::default());
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some(code.replace("\r\n", "\n") + "let newest = true;")
+    );
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        push_chat_event(&mut chat.messages, AgentEvent::Text("\r\n\r\n**After**".into()));
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-code-unwrap").is_some(), "wrap survives appends and closure");
+    capture_chat_test(&mut cx, "streaming-code.png");
 }
 
 #[test]
@@ -647,7 +736,7 @@ fn streamed_markdown_preserves_content_and_block_boundaries_across_chunkings() {
                     .map(|chunk| chunk.to_string())
                     .collect();
                 assert_eq!(format!("{settled}{}", view.tail), message.text);
-                if delta.contains('\n') {
+                if delta.contains('\n') && view.code_tail.is_none() {
                     let (_, tail) = split_streaming_markdown(&message.text);
                     assert_eq!(
                         view.tail.as_ref(),

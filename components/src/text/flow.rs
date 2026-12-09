@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::{
+    StreamingCodeFragment,
     node::{FlowFragment, NodeContext},
     text_view::ParsedContent,
 };
@@ -21,10 +22,26 @@ pub struct MarkdownBlocks(Arc<Mutex<Source>>);
 
 #[derive(Default)]
 struct Source {
-    chunks: Vec<gpui::SharedString>,
+    chunks: Vec<MarkdownChunk>,
     bytes: usize,
     complete: Option<gpui::SharedString>,
     layout: Arc<Mutex<FlowLayoutCache>>,
+}
+
+#[derive(Clone)]
+pub(super) enum MarkdownChunk {
+    Markdown(gpui::SharedString),
+    FenceDelimiter(gpui::SharedString),
+    Code(StreamingCodeFragment),
+}
+
+impl MarkdownChunk {
+    fn raw(&self) -> &gpui::SharedString {
+        match self {
+            Self::Markdown(raw) | Self::FenceDelimiter(raw) => raw,
+            Self::Code(fragment) => &fragment.raw,
+        }
+    }
 }
 
 /// Session-local geometry belongs to the document, not the mounted text view.
@@ -42,10 +59,22 @@ struct BlockMeasurement {
 
 impl MarkdownBlocks {
     pub fn push(&self, text: gpui::SharedString) {
+        self.push_chunk(MarkdownChunk::Markdown(text));
+    }
+
+    pub fn push_fence_delimiter(&self, text: gpui::SharedString) {
+        self.push_chunk(MarkdownChunk::FenceDelimiter(text));
+    }
+
+    pub fn push_code(&self, fragment: StreamingCodeFragment) {
+        self.push_chunk(MarkdownChunk::Code(fragment));
+    }
+
+    fn push_chunk(&self, chunk: MarkdownChunk) {
         let mut source = self.0.lock().unwrap();
         assert!(source.complete.is_none(), "completed Markdown is immutable");
-        source.bytes += text.len();
-        source.chunks.push(text);
+        source.bytes += chunk.raw().len();
+        source.chunks.push(chunk);
     }
 
     pub fn finish(&self, text: gpui::SharedString) {
@@ -81,6 +110,15 @@ impl MarkdownBlocks {
         )
     }
     pub fn chunk(&self, index: usize) -> Option<gpui::SharedString> {
+        self.0
+            .lock()
+            .unwrap()
+            .chunks
+            .get(index)
+            .map(|chunk| chunk.raw().clone())
+    }
+
+    pub(super) fn parse_chunk(&self, index: usize) -> Option<MarkdownChunk> {
         self.0.lock().unwrap().chunks.get(index).cloned()
     }
     pub(crate) fn complete(&self) -> Option<gpui::SharedString> {
@@ -99,7 +137,7 @@ impl MarkdownBlocks {
             .chunks
             .iter()
             .take(revision.0)
-            .map(|chunk| chunk.as_str())
+            .map(|chunk| chunk.raw().as_str())
             .chain(std::iter::once(tail))
             .collect()
     }
@@ -111,7 +149,7 @@ impl MarkdownBlocks {
             .unwrap()
             .chunks
             .iter()
-            .map(|s| s.as_str())
+            .map(|chunk| chunk.raw().as_str())
             .collect()
     }
 }
@@ -240,6 +278,13 @@ impl Flow {
                 context: context.clone(),
             });
         }
+    }
+
+    pub(super) fn append_code(&mut self, code: StreamingCodeFragment, context: Arc<NodeContext>) {
+        self.push(Block {
+            node: FlowFragment::streamed_code(code),
+            context,
+        });
     }
 }
 

@@ -11,7 +11,8 @@ use gpui::{
     StyleRefinement, Styled, Window, div, px,
 };
 
-use super::flow::{Flow, FlowElement, FlowListRow, FlowSnapshot, MarkdownBlocks};
+use super::StreamingCodeFragment;
+use super::flow::{Flow, FlowElement, FlowListRow, FlowSnapshot, MarkdownBlocks, MarkdownChunk};
 use crate::highlighter::HighlightTheme;
 use crate::menu::{ContextMenuExt, PopupMenuItem};
 use crate::scroll::ScrollableElement;
@@ -255,17 +256,24 @@ struct BlockSource {
     document: MarkdownBlocks,
     revision: (usize, bool),
     tail: SharedString,
+    code_tail: Option<StreamingCodeFragment>,
     literal: bool,
 }
 
 impl BlockSource {
-    fn new(document: MarkdownBlocks, tail: SharedString, literal: bool) -> Self {
+    fn new(
+        document: MarkdownBlocks,
+        tail: SharedString,
+        literal: bool,
+        code_tail: Option<StreamingCodeFragment>,
+    ) -> Self {
         let revision = document.revision();
         Self {
             document,
             revision,
             tail,
             literal,
+            code_tail,
         }
     }
 }
@@ -464,21 +472,34 @@ async fn parse_updates(
                 })
             } else {
                 let mut result = Ok(());
+                let mut code_context = None;
                 while *parsed_chunks < chunk_count {
-                    let Some(chunk) = blocks.chunk(*parsed_chunks) else {
+                    let Some(chunk) = blocks.parse_chunk(*parsed_chunks) else {
                         break;
                     };
-                    match parse_content(
-                        request.type_,
-                        &chunk,
-                        request.style.clone(),
-                        &request.highlight_theme,
-                        &None,
-                    ) {
-                        Ok(content) => flow.lock().unwrap().append(content),
-                        Err(error) => {
-                            result = Err(error);
-                            break;
+                    match chunk {
+                        MarkdownChunk::Markdown(chunk) => match parse_content(
+                            request.type_,
+                            &chunk,
+                            request.style.clone(),
+                            &request.highlight_theme,
+                            &None,
+                        ) {
+                            Ok(content) => flow.lock().unwrap().append(content),
+                            Err(error) => {
+                                result = Err(error);
+                                break;
+                            }
+                        },
+                        MarkdownChunk::FenceDelimiter(_) => {}
+                        MarkdownChunk::Code(code) => {
+                            let context = code_context.get_or_insert_with(|| {
+                                Arc::new(NodeContext {
+                                    style: request.style.clone(),
+                                    ..Default::default()
+                                })
+                            });
+                            flow.lock().unwrap().append_code(code, context.clone());
                         }
                     }
                     *parsed_chunks += 1;
@@ -486,7 +507,20 @@ async fn parse_updates(
                 result
             };
             parsed.map(|()| {
-                let mut content = if !complete && !source.tail.is_empty() {
+                let code_tail = source.code_tail.as_ref().filter(|_| !complete);
+                let mut content = if let Some(code) = code_tail {
+                    ParsedContent {
+                        root_node: node::Node::Root {
+                            children: vec![node::Node::CodeBlock(CodeBlock::streamed(code.clone()))],
+                        },
+                        node_cx: NodeContext {
+                            style: request.style.clone(),
+                            ..Default::default()
+                        },
+                        flow: None,
+                        literal_tail: false,
+                    }
+                } else if !complete && !source.tail.is_empty() {
                     if source.literal {
                         plain_content(source.tail.clone(), request.style.clone(), None)
                     } else {
@@ -855,7 +889,7 @@ impl TextView {
         cx: &mut App,
     ) -> Self {
         let raw = blocks.complete().unwrap_or_default();
-        let source = BlockSource::new(blocks, SharedString::default(), false);
+        let source = BlockSource::new(blocks, SharedString::default(), false, None);
         Self::markdown_source(id.into(), raw, Some(source), window, cx)
     }
 
@@ -865,10 +899,11 @@ impl TextView {
         blocks: MarkdownBlocks,
         tail: SharedString,
         literal: bool,
+        code_tail: Option<StreamingCodeFragment>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let source = BlockSource::new(blocks, tail.clone(), literal);
+        let source = BlockSource::new(blocks, tail.clone(), literal, code_tail);
         Self::markdown_source(id.into(), tail, Some(source), window, cx)
     }
 
@@ -1808,6 +1843,7 @@ mod tests {
             blocks.clone(),
             tail.into(),
             false,
+            None,
         )));
         smol::block_on(smol::future::zip(
             parse_updates(mailbox.clone(), wake, result_wake),
@@ -1818,7 +1854,7 @@ mod tests {
                 assert_eq!(first_flow.count, 1);
                 assert!(matches!(first.root_node, node::Node::Root { children } if children.len() == 1));
                 blocks.push(format!("{tail}\n\n").into());
-                let settled = |blocks| Update::Blocks(BlockSource::new(blocks, SharedString::default(), false));
+                let settled = |blocks| Update::Blocks(BlockSource::new(blocks, SharedString::default(), false, None));
                 handle.send(settled(blocks.clone()));
                 results.recv().await.unwrap();
                 let second = UpdateHandle::take_result(&mailbox).unwrap().unwrap();
@@ -1861,6 +1897,7 @@ mod tests {
             blocks,
             SharedString::default(),
             false,
+            None,
         )));
         let mut state = TextViewState {
             parent_entity: None,

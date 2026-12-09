@@ -159,8 +159,7 @@ struct ChatMessage {
     tool: Option<ChatTool>,
     plan_id: Option<String>,
     expanded: bool,
-    /// Settled Markdown keeps its render cache; oversized live blocks use a
-    /// bounded plain preview until the complete message is finalized.
+    /// Settled blocks retain their render cache as the unfinished tail changes.
     streaming: bool,
     /// Cached split refreshed when a delta arrives, never during rendering.
     /// Only the unfinished suffix needs boundary scanning.
@@ -181,10 +180,103 @@ struct StreamView {
     settled: MarkdownBlocks,
     tail: SharedString,
     plain_tail: bool,
+    fence: Option<StreamFence>,
+    code_tail: Option<StreamingCodeFragment>,
     shown: usize,
 }
 
 const STREAM_LIVE_BYTES: usize = 8 * 1024;
+const STREAM_CODE_BATCH_BYTES: usize = 32 * 1024;
+const STREAM_CODE_CHUNK_BYTES: usize = 1024;
+const STREAM_CODE_CHUNK_LINES: usize = 16;
+
+#[derive(Clone)]
+struct StreamFence {
+    marker: u8,
+    length: usize,
+    code: StreamingCode,
+    first: bool,
+}
+
+impl StreamFence {
+    fn open(line: &str, marker: u8, length: usize) -> Option<Self> {
+        if marker == b'$' || !line.ends_with('\n') {
+            return None;
+        }
+        let language = line[length..]
+            .split_ascii_whitespace()
+            .next()
+            .unwrap_or_default();
+        if !language
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_+.#-".contains(&b))
+        {
+            return None;
+        }
+        Some(Self {
+            marker,
+            length,
+            code: StreamingCode::new((!language.is_empty()).then(|| language.into())),
+            first: true,
+        })
+    }
+
+    /// Keep the final content line mutable so closing the fence does not add
+    /// an empty row or require revisiting the last settled fragment.
+    fn advance(&mut self, text: &str, blocks: &MarkdownBlocks) -> bool {
+        let mut end = 0;
+        let mut chunk = 0;
+        let mut lines = 0;
+        for line in text.split_inclusive('\n') {
+            if !line.ends_with('\n') {
+                break;
+            }
+            let start = end;
+            end += line.len();
+            let trimmed = line.trim_start_matches(' ');
+            if self.closes(line, trimmed) {
+                self.settle(&text[chunk..start], true, blocks);
+                blocks.push_fence_delimiter(line.into());
+                return true;
+            }
+            if start > chunk
+                && (lines == STREAM_CODE_CHUNK_LINES
+                    || start - chunk >= STREAM_CODE_CHUNK_BYTES
+                    || end - chunk > STREAM_LIVE_BYTES)
+            {
+                self.settle(&text[chunk..start], false, blocks);
+                chunk = start;
+                lines = 0;
+            }
+            if line.len() > STREAM_LIVE_BYTES {
+                break;
+            }
+            lines += 1;
+        }
+        false
+    }
+
+    fn closes(&self, line: &str, trimmed: &str) -> bool {
+        line.len() - trimmed.len() <= 3 && fence_close(trimmed, self.marker, self.length)
+    }
+
+    fn preview(&self, raw: &SharedString) -> StreamingCodeFragment {
+        let start = raw.rfind('\n').map_or(0, |at| at + 1);
+        let last = &raw[start..];
+        let body = if self.closes(last, last.trim_start_matches(' ')) {
+            raw[..start].into()
+        } else {
+            raw.clone()
+        };
+        self.code.preview(body, self.first)
+    }
+
+    fn settle(&mut self, text: &str, last: bool, blocks: &MarkdownBlocks) {
+        blocks.push_code(self.code.settle(text.into(), self.first, last));
+        self.first = false;
+    }
+}
+
 const MAX_CHAT_TOOL_DETAILS: usize = if embedded::MAX_BATCH_CALLS > embedded::MAX_CODEMODE_CALLS {
     embedded::MAX_BATCH_CALLS
 } else {
@@ -288,9 +380,10 @@ fn fence_close(line: &str, marker: u8, len: usize) -> bool {
 }
 
 fn list_marker_len(line: &str) -> Option<usize> {
-    let bytes = line.as_bytes();
+    let bytes = line.trim_end_matches(['\r', '\n']).as_bytes();
+    let separator = |at| matches!(bytes.get(at), Some(b' ' | b'\t'));
     match bytes.first()? {
-        b'-' | b'*' | b'+' if bytes.get(1) == Some(&b' ') => Some(1),
+        b'-' | b'*' | b'+' if separator(1) => Some(1),
         b'0'..=b'9' => {
             let mut digits = 0;
             while bytes.get(digits).is_some_and(u8::is_ascii_digit) {
@@ -298,7 +391,7 @@ fn list_marker_len(line: &str) -> Option<usize> {
             }
             if (1..=9).contains(&digits)
                 && matches!(bytes.get(digits), Some(b'.') | Some(b')'))
-                && bytes.get(digits + 1) == Some(&b' ')
+                && separator(digits + 1)
             {
                 Some(digits + 1)
             } else {
@@ -309,14 +402,20 @@ fn list_marker_len(line: &str) -> Option<usize> {
     }
 }
 
-/// Never partition a fence or list: nested/lazy list continuations can depend on
-/// earlier items, so a list and everything after it stays live until completion.
-/// Callers bound this scan and switch oversized live content to a plain preview.
+#[cfg(test)]
 fn split_streaming_markdown(text: &str) -> (&str, &str) {
+    let (at, _) = scan_streaming_markdown(text, false);
+    (&text[..at], &text[at..])
+}
+
+/// Lists and multiline HTML can retain context across a blank line. Leave
+/// those in the generic tail instead of detaching a nested fence.
+fn scan_streaming_markdown(text: &str, stream_code: bool) -> (usize, Option<(usize, StreamFence)>) {
     let mut fence: Option<(u8, usize)> = None;
     let mut boundary: Option<usize> = None;
     let mut last_blank: Option<usize> = None;
     let mut offset = 0usize;
+    let mut html_line = false;
 
     for line in text.split_inclusive('\n') {
         let start = offset;
@@ -324,6 +423,7 @@ fn split_streaming_markdown(text: &str) -> (&str, &str) {
 
         let trimmed = line.trim_start_matches(' ');
         let indent = line.len() - trimmed.len();
+        let blank = line.ends_with('\n') && line.trim_matches([' ', '\t', '\r', '\n']).is_empty();
 
         if let Some((marker, len)) = fence {
             if line.ends_with('\n') && indent <= 3 && fence_close(trimmed, marker, len) {
@@ -337,29 +437,45 @@ fn split_streaming_markdown(text: &str) -> (&str, &str) {
         if indent <= 3
             && let Some(opened) = fence_open(trimmed)
         {
+            if stream_code && !html_line && indent == 0
+                && let Some(code) = StreamFence::open(line, opened.0, opened.1)
+            {
+                return (start, Some((line.len(), code)));
+            }
             boundary = last_blank.or(boundary);
             fence = Some(opened);
             continue;
         }
 
-        if line.ends_with('\n') && line.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+        if blank {
+            html_line = false;
             last_blank = Some(start);
             boundary = Some(start);
             continue;
         }
 
-        if indent <= 3 && list_marker_len(trimmed).is_some() {
-            let at = boundary.or(last_blank).unwrap_or(0);
-            return (&text[..at], text[at..].trim_start_matches(['\r', '\n']));
+        if indent <= 3 {
+            if list_marker_len(trimmed).is_some() {
+                break;
+            }
+            if trimmed.starts_with('<') {
+                html_line = true;
+                if ["<pre", "<script", "<style", "<textarea", "<!", "<?"]
+                    .iter()
+                    .any(|prefix| {
+                        trimmed.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+                    })
+                {
+                    break;
+                }
+            }
         }
         boundary = last_blank.or(boundary);
     }
 
-    let at = boundary;
-    match at {
-        Some(at) => (&text[..at], text[at..].trim_start_matches(['\r', '\n'])),
-        None => ("", text),
-    }
+    let at = boundary.unwrap_or(0);
+    let suffix = &text[at..];
+    (text.len() - suffix.trim_start_matches(['\r', '\n']).len(), None)
 }
 
 /// Unicode-safe clipping: never slices through a multi-byte character.
@@ -376,7 +492,12 @@ fn clip_tool_text(text: &str, limit: usize) -> (String, bool) {
 enum ChatMarkdown {
     Text(SharedString),
     Blocks(MarkdownBlocks),
-    Stream { blocks: MarkdownBlocks, tail: SharedString, literal: bool },
+    Stream {
+        blocks: MarkdownBlocks,
+        tail: SharedString,
+        literal: bool,
+        code_tail: Option<StreamingCodeFragment>,
+    },
 }
 
 impl From<SharedString> for ChatMarkdown {
@@ -396,7 +517,12 @@ impl From<MarkdownBlocks> for ChatMarkdown {
 }
 impl From<&StreamView> for ChatMarkdown {
     fn from(view: &StreamView) -> Self {
-        Self::Stream { blocks: view.settled.clone(), tail: view.tail.clone(), literal: view.plain_tail }
+        Self::Stream {
+            blocks: view.settled.clone(),
+            tail: view.tail.clone(),
+            literal: view.plain_tail,
+            code_tail: view.code_tail.clone(),
+        }
     }
 }
 
@@ -442,7 +568,14 @@ fn chat_markdown(
     let mut view = match text.into() {
         ChatMarkdown::Text(text) => TextView::markdown(themed_id, text, window, cx),
         ChatMarkdown::Blocks(blocks) => TextView::markdown_blocks(themed_id, blocks, window, cx),
-        ChatMarkdown::Stream { blocks, tail, literal } => TextView::streaming_markdown(themed_id, blocks, tail, literal, window, cx),
+        ChatMarkdown::Stream {
+            blocks,
+            tail,
+            literal,
+            code_tail,
+        } => {
+            TextView::streaming_markdown(themed_id, blocks, tail, literal, code_tail, window, cx)
+        }
     }
     .style(
         tokens.chat().markdown(dark, false, cx.theme().highlight_theme.clone())

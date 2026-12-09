@@ -3,12 +3,14 @@ mod format;
 mod inline;
 mod node;
 mod style;
+mod stream_code;
 mod text_view;
 mod utils;
 
 pub use flow::MarkdownBlocks;
 use gpui::App;
 pub use node::MarkdownColors;
+pub use stream_code::{StreamingCode, StreamingCodeFragment};
 pub use style::AgentMarkdown;
 pub use style::*;
 pub use text_view::*;

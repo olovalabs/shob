@@ -530,49 +530,65 @@ fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
     }
 }
 
-/// Cap live scans, copies and parser input independently of unfinished block size.
-/// Once oversized, keep a plain suffix until finalization; never fragment a
-/// fence/list into separately parsed pieces with lost syntax or numbering.
+/// Publish only a bounded mutable suffix; complete code lines move into the
+/// same virtual flow as settled prose, without going back through Markdown.
 fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
     if message.stream.is_none() {
         let _ = message.markdown.take();
     }
     let text = message.text.as_str();
-    let shown = text.len();
-    let previous = message.stream.as_ref().map_or(0, |view| view.settled.len());
-    let plain_tail = message.stream.as_ref().is_some_and(|view| view.plain_tail)
-        || text.len() - previous > STREAM_LIVE_BYTES;
-    let split_at = if scan && !plain_tail {
-        let (_, tail) = split_streaming_markdown(&text[previous..]);
-        text.len() - tail.len()
-    } else {
-        previous
-    };
-    let mut tail_at = split_at.max(text.len().saturating_sub(STREAM_LIVE_BYTES));
-    while !text.is_char_boundary(tail_at) {
-        tail_at += 1;
-    }
-    let tail = SharedString::from(&text[tail_at..]);
-    if let Some(view) = message.stream.as_mut() {
-        if previous != split_at {
-            view.settled
-                .push(SharedString::from(&text[previous..split_at]));
+    let view = message.stream.get_or_insert_with(|| StreamView {
+        settled: MarkdownBlocks::default(),
+        tail: SharedString::default(),
+        plain_tail: false,
+        fence: None,
+        code_tail: None,
+        shown: 0,
+    });
+    let mut at = view.settled.len();
+    if scan && !view.plain_tail && text.len() - at <= STREAM_CODE_BATCH_BYTES {
+        loop {
+            if let Some(fence) = view.fence.as_mut() {
+                let closed = fence.advance(&text[at..], &view.settled);
+                at = view.settled.len();
+                if !closed {
+                    break;
+                }
+                view.fence = None;
+            } else {
+                let remaining = &text[at..];
+                let probe = &remaining[..remaining.floor_char_boundary(STREAM_LIVE_BYTES)];
+                let (prefix, opener) = scan_streaming_markdown(probe, true);
+                if let Some((opener_len, fence)) = opener {
+                    if prefix > 0 {
+                        view.settled.push(remaining[..prefix].into());
+                    }
+                    view.settled
+                        .push_fence_delimiter(remaining[prefix..prefix + opener_len].into());
+                    at += prefix + opener_len;
+                    view.fence = Some(fence);
+                } else {
+                    if prefix > 0 && remaining.len() <= STREAM_LIVE_BYTES {
+                        view.settled.push(remaining[..prefix].into());
+                        at += prefix;
+                    }
+                    break;
+                }
+            }
         }
-        view.tail = tail;
-        view.plain_tail = plain_tail;
-        view.shown = shown;
-    } else {
-        let settled = MarkdownBlocks::default();
-        if split_at > 0 {
-            settled.push(SharedString::from(&text[..split_at]));
-        }
-        message.stream = Some(StreamView {
-            settled,
-            tail,
-            plain_tail,
-            shown,
-        });
     }
+
+    if text.len() - at > STREAM_LIVE_BYTES {
+        view.plain_tail = true;
+        if let Some(fence) = view.fence.take() {
+            fence.code.truncate();
+        }
+        at = text.ceil_char_boundary(text.len() - STREAM_LIVE_BYTES);
+    }
+    let tail = SharedString::from(&text[at..]);
+    view.code_tail = view.fence.as_ref().map(|fence| fence.preview(&tail));
+    view.tail = tail;
+    view.shown = text.len();
 }
 
 fn pending_chat_stream(message: &ChatMessage) -> bool {
@@ -586,7 +602,7 @@ fn publish_chat_stream(message: &mut Arc<ChatMessage>) -> bool {
     }
     let shown = message.stream.as_ref().unwrap().shown;
     let pending = &message.text.as_bytes()[shown..];
-    let scan = pending.len() <= STREAM_LIVE_BYTES && pending.contains(&b'\n');
+    let scan = pending.len() <= STREAM_CODE_BATCH_BYTES && pending.contains(&b'\n');
     refresh_stream_view(Arc::make_mut(message), scan);
     true
 }

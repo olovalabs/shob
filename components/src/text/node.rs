@@ -28,7 +28,7 @@ use crate::{
     v_flex,
 };
 
-use super::{TextViewStyle, utils::list_item_prefix};
+use super::{StreamingCode, StreamingCodeFragment, TextViewStyle, utils::list_item_prefix};
 
 #[path = "node_flow.rs"]
 mod flow_fragments;
@@ -426,9 +426,24 @@ pub struct CodeBlock {
     lang: Option<SharedString>,
     styles: Vec<(Range<usize>, HighlightStyle)>,
     state: Arc<Mutex<InlineState>>,
-    copy_source: Option<SharedString>,
+    copy_source: Option<CodeCopy>,
     wrap: Option<Arc<AtomicBool>>,
     flow_edges: Option<(bool, bool)>,
+}
+
+#[derive(Debug, Clone)]
+enum CodeCopy {
+    Full(SharedString),
+    Live(StreamingCode),
+}
+
+impl CodeCopy {
+    fn text(&self) -> Option<String> {
+        match self {
+            Self::Full(text) => Some(text.to_string()),
+            Self::Live(code) => code.copy(),
+        }
+    }
 }
 
 impl PartialEq for CodeBlock {
@@ -443,9 +458,11 @@ impl CodeBlock {
     }
 
     pub fn code(&self) -> SharedString {
-        self.copy_source
-            .clone()
-            .unwrap_or_else(|| self.state.lock().unwrap().text.clone())
+        match &self.copy_source {
+            Some(CodeCopy::Full(text)) => text.clone(),
+            Some(CodeCopy::Live(code)) => code.copy().map(Into::into).unwrap_or_default(),
+            None => self.state.lock().unwrap().text.clone(),
+        }
     }
 
     pub(crate) fn new(
@@ -472,6 +489,19 @@ impl CodeBlock {
             wrap: (style.agent_markdown != super::AgentMarkdown::Off)
                 .then(Arc::<AtomicBool>::default),
             flow_edges: None,
+        }
+    }
+
+    pub(super) fn streamed(fragment: StreamingCodeFragment) -> Self {
+        let mut state = InlineState::default();
+        state.set_text(fragment.display_text());
+        Self {
+            lang: fragment.code.language(),
+            styles: Vec::new(),
+            state: Arc::new(Mutex::new(state)),
+            wrap: Some(fragment.code.wrap()),
+            copy_source: Some(CodeCopy::Live(fragment.code)),
+            flow_edges: Some((fragment.first, fragment.last)),
         }
     }
 
@@ -525,7 +555,10 @@ impl CodeBlock {
             .map(|state| {
                 use crate::button::{Button, ButtonVariants as _};
                 let state = state.clone();
-                let code = self.code();
+                let copy = self.copy_source.clone().unwrap_or_else(|| {
+                    CodeCopy::Full(self.state.lock().unwrap().text.clone())
+                });
+                let can_copy = !matches!(&copy, CodeCopy::Live(code) if !code.can_copy());
                 h_flex()
                     .w_full()
                     .gap(px(4.))
@@ -557,20 +590,22 @@ impl CodeBlock {
                                     }),
                             ),
                     )
-                    .child(
-                        div().debug_selector(|| "chat-code-copy".into()).child(
-                            Button::new("code-copy")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Copy)
-                                .tooltip("Copy code")
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        code.to_string(),
-                                    ));
-                                }),
-                        ),
-                    )
+                    .when(can_copy, |header| {
+                        header.child(
+                            div().debug_selector(|| "chat-code-copy".into()).child(
+                                Button::new("code-copy")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Copy)
+                                    .tooltip("Copy code")
+                                    .on_click(move |_, _, cx| {
+                                        if let Some(text) = copy.text() {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                                        }
+                                    }),
+                            ),
+                        )
+                    })
             });
 
         div()

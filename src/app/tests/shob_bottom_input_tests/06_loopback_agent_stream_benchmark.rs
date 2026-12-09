@@ -386,59 +386,40 @@ fn streaming_unsettled_block_microbench() {
     use std::hint::black_box;
     use std::time::Instant;
 
-    for (name, opener, delta) in [
-        ("fence", "```rust\n", "let value = \"世界🦀\";\n"),
-        ("list", "7. first\n", "8. next\n   - nested 世界🦀\n"),
-        ("unfinished-line", "```text\n", "世界🦀"),
-    ] {
-        for deltas in [2_000, 8_000] {
-            let initial = format!("{opener}{}", delta.repeat(1_000));
-            let mut legacy = initial.clone();
-            let mut legacy_bytes = 0usize;
-            let start = Instant::now();
-            for _ in 0..deltas {
-                legacy.push_str(delta);
-                // Lower bound on the old full-tail scan/copy: omit Markdown
-                // parsing, highlighting and list/fence classification.
-                black_box(legacy.lines().count());
-                legacy_bytes += legacy.len();
-                black_box(SharedString::from(legacy.as_str()));
-            }
-            let legacy_time = start.elapsed();
+    let opener = "```rust\n";
+    let delta = "let value = \"世界🦀\";\n";
+    let initial = format!("{opener}{}", delta.repeat(400));
+    let deltas = 600;
+    let mut old_text = initial.clone();
+    let mut message = ChatMessage::new(ChatRole::Assistant, initial);
+    refresh_stream_view(&mut message, true);
+    assert!(old_text.len() > STREAM_LIVE_BYTES);
 
-            let mut message = ChatMessage::new(ChatRole::Assistant, initial);
-            refresh_stream_view(&mut message, true);
-            let mut preview_bytes = 0usize;
-            let mut parser_bytes = 0usize;
-            let mut max_preview = 0usize;
-            let mut samples = Vec::with_capacity(deltas);
-            let start = Instant::now();
-            for _ in 0..deltas {
-                let tick = Instant::now();
-                message.text.push_str(delta);
-                refresh_stream_view(&mut message, delta.contains('\n'));
-                samples.push(tick.elapsed().as_nanos());
-                let view = message.stream.as_ref().unwrap();
-                preview_bytes += view.tail.len();
-                max_preview = max_preview.max(view.tail.len());
-                if !view.plain_tail {
-                    parser_bytes += view.tail.len();
-                }
-                black_box(view.tail.clone());
-            }
-            let bounded_time = start.elapsed();
-            assert_eq!(message.text, legacy);
-            assert!(max_preview <= STREAM_LIVE_BYTES);
-            assert_eq!(parser_bytes, 0, "oversized blocks bypass the live parser");
-            samples.sort_unstable();
-            println!(
-                "unsettled {name} deltas={deltas} final_bytes={} legacy_scan_copy_lower_bound={legacy_time:?} bounded_refresh={bounded_time:?} refresh_ns_p50={} p95={} legacy_live_parser_and_copy_bytes={legacy_bytes} bounded_preview_copy_bytes={preview_bytes} bounded_live_parser_bytes={parser_bytes} max_preview_bytes={max_preview}",
-                message.text.len(),
-                samples[deltas / 2],
-                samples[deltas * 95 / 100],
-            );
-        }
+    let start = Instant::now();
+    for _ in 0..deltas {
+        old_text.push_str(delta);
+        // The previous oversized fence path cloned this literal suffix each frame.
+        let at = old_text.ceil_char_boundary(old_text.len() - STREAM_LIVE_BYTES);
+        black_box(SharedString::from(&old_text[at..]));
     }
+    let old_time = start.elapsed();
+
+    let start = Instant::now();
+    let mut max_tail = 0;
+    for _ in 0..deltas {
+        message.text.push_str(delta);
+        refresh_stream_view(&mut message, true);
+        let view = message.stream.as_ref().unwrap();
+        assert!(view.code_tail.is_some() && !view.plain_tail);
+        max_tail = max_tail.max(view.tail.len());
+        black_box(&view.tail);
+    }
+    let new_time = start.elapsed();
+    assert_eq!(message.text, old_text);
+    assert!(max_tail <= delta.len() * STREAM_CODE_CHUNK_LINES);
+    println!(
+        "streaming fence lines=1000 updates={deltas} literal_suffix={old_time:?} code_checkpoints={new_time:?} old_tail_bytes_limit={STREAM_LIVE_BYTES} code_tail_bytes_max={max_tail}",
+    );
 }
 
 #[test]

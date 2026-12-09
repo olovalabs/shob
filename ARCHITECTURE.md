@@ -273,11 +273,13 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
   approval and metadata changes still notify root. Separate `Render`
   implementations alone do not isolate GPUI-fast's update dependencies.
 - One retained Markdown view per message publishes its settled prefix and live
-  tail together. The background worker parses only new settled chunks and the
-  bounded tail; the previous result stays visible until both are ready.
-  Completion parses the canonical document once to resolve cross-block
-  references. Long replies use a block index inside a variable-height
-  transcript. GPUI lays blocks out against the actual viewport: a retained
+  tail together. The background worker parses only new settled Markdown and
+  the bounded tail; the previous result stays visible until both are ready.
+  Top-level fences with simple language labels go straight into the virtualized
+  flow as immutable line groups and one mutable tail. Completion parses the
+  canonical document once for syntax highlighting and cross-block references.
+  Long replies use a block index inside a variable-height transcript. GPUI lays
+  blocks out against the actual viewport: a retained
   whole-row scroll layer cannot translate a clipped fragment of a large
   message and reveal blocks that were never painted. There is one vertical
   viewport for the transcript, including expanded activity and paged tool
