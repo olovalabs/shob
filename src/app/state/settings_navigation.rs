@@ -1,3 +1,5 @@
+const SETTINGS_NAV_WIDTH: Pixels = px(246.0);
+
 struct SettingsPage {
     id: &'static str,
     title: &'static str,
@@ -6,11 +8,31 @@ struct SettingsPage {
 }
 
 impl SettingsSection {
-    const GROUPS: [(&str, &[Self]); 3] = [
-        ("Personal", &[Self::Appearance, Self::Themes, Self::Skills, Self::Shortcuts]),
+    const GROUPS: [(&'static str, &'static [Self]); 3] = [
+        (
+            "App",
+            &[Self::Appearance, Self::Themes, Self::Voice, Self::Shortcuts, Self::Updates],
+        ),
         ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
-        ("Application", &[Self::Browser, Self::Acp, Self::Voice, Self::Updates]),
+        ("Integrations", &[Self::Acp, Self::Skills, Self::Browser]),
     ];
+
+    fn matching(
+        group: &'static str,
+        sections: &'static [Self],
+        query: &str,
+    ) -> impl Iterator<Item = Self> {
+        sections.iter().copied().filter(move |section| {
+            let page = section.page();
+            query.split_whitespace().all(|term| {
+                [page.title, page.description, group].iter().any(|text| {
+                    text.as_bytes()
+                        .windows(term.len())
+                        .any(|part| part.eq_ignore_ascii_case(term.as_bytes()))
+                })
+            })
+        })
+    }
 
     fn page(self) -> SettingsPage {
         let (id, title, description, icon) = match self {
@@ -28,25 +50,25 @@ impl SettingsSection {
             ),
             Self::Shortcuts => (
                 "settings-nav-shortcuts",
-                "Shortcuts",
+                "Keyboard shortcuts",
                 "Customize keyboard shortcuts for Shob, the agent, and the terminal.",
-                "icons/command.svg",
+                "icons/keyboard.svg",
             ),
             Self::Restore => (
                 "settings-nav-restore",
-                "Session Restore",
+                "Session restore",
                 "Choose what Shob brings back when you reopen it.",
                 "icons/history.svg",
             ),
             Self::Archive => (
                 "settings-nav-archive",
-                "Archived Threads",
+                "Archived threads",
                 "Restore archived threads to your workspace sidebar.",
                 "icons/archive.svg",
             ),
             Self::Storage => (
                 "settings-nav-storage",
-                "Storage",
+                "Local storage",
                 "Manage local data, scrollback, and saved history.",
                 "icons/database.svg",
             ),
@@ -64,7 +86,7 @@ impl SettingsSection {
                 "settings-nav-skills",
                 "Skills",
                 "Extend Agent chat with reusable instructions for specific tasks.",
-                "icons/sparkle.svg",
+                "ui_icons/blocks.svg",
             ),
             Self::Acp => (
                 "settings-nav-acp",
@@ -126,10 +148,61 @@ impl AppState {
         self.close_history_search(window, cx);
         self.compact_sidebar_open = false;
         self.clear_data_confirm = false;
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search settings")
+                .max_bytes(256)
+        });
+        let subscription = cx.subscribe_in(&search, window, |this, input, event, window, cx| {
+            match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { secondary: false } => {
+                    let query = input.read(cx).value();
+                    let query = query.trim();
+                    if !query.is_empty()
+                        && let Some(section) = SettingsSection::GROUPS
+                            .into_iter()
+                            .flat_map(|(group, sections)| {
+                                SettingsSection::matching(group, sections, query)
+                            })
+                            .next()
+                    {
+                        this.settings_focus.focus(window, cx);
+                        this.select_settings_section(section, window, cx);
+                    }
+                }
+                _ => {}
+            }
+        });
+        self.settings_navigation_search = Some((search, subscription));
         self.active_view = ActiveView::Settings;
         self.settings_focus.focus(window, cx);
         self.enter_settings_section(window, cx);
         cx.notify();
+    }
+
+    fn select_settings_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_section = section;
+        self.clear_data_confirm = false;
+        self.clear_settings_navigation_search(window, cx);
+        self.enter_settings_section(window, cx);
+        cx.notify();
+    }
+
+    fn clear_settings_navigation_search(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((input, _)) = &self.settings_navigation_search
+            && input.read(cx).text().len() != 0
+        {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+            true
+        } else {
+            false
+        }
     }
 
     fn enter_settings_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -437,6 +510,7 @@ impl AppState {
         self.stop_shortcut_recording();
         self.shortcut_map.cancel();
         self.clear_data_confirm = false;
+        self.settings_navigation_search = None;
         self.active_view = ActiveView::Workspace;
         if let Some(pane_id) = self.focused_pane_id {
             self.focus_pane(pane_id, window, cx);
@@ -450,8 +524,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let tokens = self.tokens(cx);
-        let compact = window.viewport_size().width < px(720.0);
-        let narrow_content = window.viewport_size().width < px(if compact { 540.0 } else { 850.0 });
+        let width = window.viewport_size().width;
+        let compact = width < px(720.0);
+        let narrow_content = width < if compact { px(540.0) } else { SETTINGS_NAV_WIDTH + px(636.0) };
         let section = self.settings_section;
         let page = section.page();
         let content = match section {
@@ -590,65 +665,129 @@ impl AppState {
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let query = self
+            .settings_navigation_search
+            .as_ref()
+            .and_then(|(input, _)| {
+                let input = input.read(cx);
+                (input.text().len() != 0).then(|| input.value())
+            })
+            .unwrap_or_default();
+        let mut groups = SettingsSection::GROUPS
+            .into_iter()
+            .filter_map(|(label, sections)| {
+                let mut matches = SettingsSection::matching(label, sections, &query).peekable();
+                matches.peek()?;
+                Some((label, matches))
+            })
+            .peekable();
+        let empty = groups.peek().is_none();
         let rail = div()
             .id("settings-navigation")
             .debug_selector(|| "settings-navigation".into())
             .flex_shrink_0()
+            .flex()
+            .flex_col()
             .bg(tokens.sidebar_bg)
-            .border_color(tokens.sidebar_border);
+            .border_color(tokens.sidebar_border)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .px(px(10.0))
+                    .py(px(if compact { 6.0 } else { 15.0 }))
+                    .when(!compact, |header| {
+                        header.child(
+                            div()
+                                .pl(px(8.0))
+                                .text_size(px(17.0))
+                                .line_height(px(22.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Settings"),
+                        )
+                    })
+                    .when_some(self.settings_navigation_search.as_ref(), |header, (input, _)| {
+                        header.child(
+                            div()
+                                .id("settings-nav-search")
+                                .debug_selector(|| "settings-nav-search".into())
+                                .h(px(32.0))
+                                .child(
+                                    sidebar_input(input, tokens)
+                                        .small()
+                                        .size_full()
+                                        .px(px(10.0))
+                                        .rounded_full()
+                                        .bg(tokens.sidebar_bg)
+                                        .cleanable(true)
+                                        .prefix(
+                                            svg()
+                                                .path("ui_icons/search.svg")
+                                                .size(px(15.0))
+                                                .mr(px(4.0))
+                                                .flex_none()
+                                                .text_color(tokens.text_secondary),
+                                        ),
+                                ),
+                        )
+                    }),
+            );
+        let no_results = || {
+            div()
+                .debug_selector(|| "settings-nav-no-results".into())
+                .px(px(9.0))
+                .py(px(6.0))
+                .text_size(px(13.0))
+                .text_color(tokens.text_secondary)
+                .child("No matching settings")
+        };
         if compact {
-            rail.w_full()
-                .border_b_1()
-                .p(px(8.0))
-                .grid()
-                .grid_cols(3)
-                .gap(px(4.0))
-                .children(
-                    SettingsSection::GROUPS
-                        .iter()
-                        .flat_map(|(_, sections)| sections.iter().copied())
-                        .map(|section| self.render_settings_link(section, true, tokens, cx)),
-                )
+            rail.w_full().border_b_1().child(
+                div().px(px(10.0)).pb(px(8.0)).when_else(
+                    empty,
+                    |list| list.child(no_results()),
+                    |list| {
+                        list.grid().grid_cols(3).gap(px(3.0)).children(
+                            groups
+                                .flat_map(|(_, sections)| sections)
+                                .map(|section| self.render_settings_link(section, true, tokens, cx)),
+                        )
+                    },
+                ),
+            )
         } else {
-            rail.w(px(214.0))
-                .h_full()
-                .border_r_1()
-                .p(px(12.0))
-                .flex()
-                .flex_col()
-                .gap(px(17.0))
-                .overflow_y_scroll()
-                .child(
+            rail.w(SETTINGS_NAV_WIDTH).h_full().border_r_1().child(
+                div().flex_1().min_h_0().overflow_y_scrollbar().child(
                     div()
-                        .px(px(9.0))
-                        .py(px(4.0))
-                        .text_size(px(17.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Settings"),
-                )
-                .children(
-                    SettingsSection::GROUPS
-                        .into_iter()
-                        .map(|(label, sections)| {
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.0))
+                        .px(px(10.0))
+                        .pb(px(14.0))
+                        .when(empty, |list| list.child(no_results()))
+                        .children(groups.map(|(label, sections)| {
                             div()
                                 .flex()
                                 .flex_col()
-                                .flex_shrink_0()
-                                .gap(px(3.0))
+                                .flex_none()
+                                .gap(px(1.0))
                                 .child(
                                     div()
-                                        .px(px(10.0))
-                                        .pb(px(4.0))
-                                        .text_size(px(11.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(tokens.text_secondary)
+                                        .pl(px(9.0))
+                                        .pb(px(5.0))
+                                        .text_size(px(12.0))
+                                        .line_height(px(18.0))
+                                        .text_color(tokens.sidebar_section_header)
                                         .child(label),
                                 )
-                                .children(sections.iter().map(|&section| {
+                                .children(sections.map(|section| {
                                     self.render_settings_link(section, false, tokens, cx)
                                 }))
-                        }),
-                )
+                        })),
+                ),
+            )
         }
     }
 
@@ -662,30 +801,33 @@ impl AppState {
         let page = section.page();
         let selected = self.settings_section == section;
         let label = match (compact, section) {
+            (true, SettingsSection::Shortcuts) => "Shortcuts",
             (true, SettingsSection::Restore) => "Restore",
             (true, SettingsSection::Archive) => "Archive",
+            (true, SettingsSection::Storage) => "Storage",
             _ => page.title,
         };
         let icon_color = if selected {
-            tokens.ring
+            tokens.sidebar_item_active_fg
         } else {
-            tokens.sidebar_muted
+            tokens.text_secondary
         };
         div()
             .id(page.id)
             .debug_selector(move || page.id.into())
             .role(gpui::Role::Button)
             .aria_label(page.title)
+            .aria_selected(selected)
             .tab_index(0)
             .min_w_0()
-            .h(px(if compact { 32.0 } else { 36.0 }))
+            .h(px(if compact { 30.0 } else { 32.0 }))
             .px(px(8.0))
             .border_1()
             .border_color(gpui::transparent_black())
-            .rounded(px(7.0))
+            .rounded(px(8.0))
             .flex()
             .items_center()
-            .gap(px(7.0))
+            .gap(px(if compact { 7.0 } else { 9.0 }))
             .cursor_pointer()
             .when(selected, |item| item.bg(tokens.sidebar_item_active))
             .hover(move |item| {
@@ -699,15 +841,17 @@ impl AppState {
             .child(
                 svg()
                     .path(page.icon)
-                    .size(px(15.0))
+                    .size(px(16.0))
                     .flex_shrink_0()
                     .text_color(icon_color),
             )
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(px(if compact { 12.0 } else { 13.0 }))
+                    .line_height(px(18.0))
                     .text_color(if selected {
                         tokens.sidebar_item_active_fg
                     } else {
@@ -718,7 +862,7 @@ impl AppState {
             .when(
                 section == SettingsSection::Updates && self.update_state.needs_attention(),
                 |item| {
-                    item.child(div().flex_1()).child(
+                    item.child(
                         div()
                             .size(px(6.0))
                             .flex_shrink_0()
@@ -728,10 +872,7 @@ impl AppState {
                 },
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.settings_section = section;
-                this.clear_data_confirm = false;
-                this.enter_settings_section(window, cx);
-                cx.notify();
+                this.select_settings_section(section, window, cx);
             }))
     }
 }

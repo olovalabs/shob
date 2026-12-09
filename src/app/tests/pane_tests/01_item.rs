@@ -737,6 +737,107 @@ fn dragging_sidebar_edge_resizes_and_clamps_the_width() {
 }
 
 #[test]
+fn dragging_chat_divider_collapses_and_reopens_chat() {
+    let mut cx = TestAppContext::new();
+    let (mut cx, app_state) = open_app(&mut cx);
+    cx.update_window_entity(&app_state, |state, window, cx| {
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
+        state.pane_mut(1).unwrap().one_mode = true;
+        state.ensure_panes_input_state(window, cx);
+        assert!(state.set_chat_mode(1, true, window, cx));
+        state.show_tool_panel_chooser(1, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    let chat = cx.debug_bounds("agent-conversation-header").unwrap();
+    let surface = cx.debug_bounds("tool-panel-chooser").unwrap();
+    let divider = cx.debug_bounds("tool-panel-chat-divider").unwrap().center();
+    let left = point(chat.origin.x - px(12.0), divider.y);
+    let wider = point(divider.x + px(80.0), divider.y);
+    let screenshots = std::env::var_os("SHOB_CHAT_SPLIT_SCREENSHOT_DIR").map(PathBuf::from);
+    let capture = |cx: &mut gpui::VisualTestContext, name: &str| {
+        if let Some(dir) = &screenshots {
+            cx.update(|window, _| {
+                window.render_to_image().unwrap().save(dir.join(name)).unwrap();
+            });
+        }
+    };
+    capture(&mut cx, "chat-split-expanded.png");
+
+    cx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(wider, Some(MouseButton::Left), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let widened = cx.debug_bounds("agent-conversation-header").unwrap().size.width;
+    assert!((widened - chat.size.width - px(80.0)).abs() <= px(1.0));
+
+    cx.simulate_mouse_move(left, Some(MouseButton::Left), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_none());
+    let full = cx.debug_bounds("tool-panel-chooser").unwrap();
+    assert_eq!(full.origin.x, chat.origin.x);
+    assert_eq!(full.right(), surface.right());
+    assert!(!app_state.read_with(&cx, |state, _| state.visible_pane_ids().contains(&1)));
+    capture(&mut cx, "chat-split-collapsed.png");
+
+    cx.simulate_mouse_move(wider, Some(MouseButton::Left), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.debug_bounds("agent-conversation-header").unwrap().size.width, widened);
+    cx.simulate_mouse_move(left, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(left, MouseButton::Left, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_none());
+    let workspace = app_state.read_with(&cx, |state, cx| {
+        serde_json::from_str(&serde_json::to_string(&state.saved_workspace(cx)).unwrap()).unwrap()
+    });
+    cx.update_window_entity(&app_state, |state, _, cx| {
+        state.settings.restore.agent_history = false;
+        state.apply_saved_workspace(
+            RestoreData {
+                workspace,
+                scrollbacks: HashMap::new(),
+                transcripts: HashMap::new(),
+            },
+            cx,
+        );
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_none());
+    assert_eq!(cx.debug_bounds("tool-panel-chooser").unwrap(), full);
+
+    let edge = cx.debug_bounds("tool-panel-chat-divider").unwrap().center();
+    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(wider, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(wider, MouseButton::Left, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_some());
+    assert!(app_state.read_with(&cx, |state, _| state.visible_pane_ids().contains(&1)));
+
+    let choice = cx.debug_bounds("tool-panel-choose-terminal").unwrap().center();
+    cx.simulate_click(choice, Modifiers::none());
+    let terminal = app_state.read_with(&cx, |state, _| state.focused_pane_id.unwrap());
+    assert_ne!(terminal, 1);
+    cx.update_window_entity(&app_state, |state, window, cx| {
+        state.focus_pane_input(1, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    let divider = cx.debug_bounds("tool-panel-chat-divider").unwrap().center();
+    cx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(left, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(left, MouseButton::Left, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_none());
+    app_state.read_with(&cx, |state, _| {
+        assert_eq!(state.focused_pane_id, Some(terminal));
+        assert_eq!(state.visible_pane_ids(), HashSet::from([terminal]));
+    });
+
+    let hide = cx.debug_bounds("hide-tool-panel").unwrap().center();
+    cx.simulate_click(hide, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-conversation-header").is_some());
+    assert!(cx.debug_bounds("tool-panel-chat-divider").is_none());
+}
+
+#[test]
 fn dragging_split_terminal_divider_resizes_without_panic() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);

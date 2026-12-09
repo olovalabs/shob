@@ -658,6 +658,7 @@ impl AppState {
             if pane.files_active
                 || pane.is_browser()
                 || pane.chat.auth.is_some()
+                || (session.kind == SessionKind::Agent && self.tool_panel_chat_is_collapsed(pane))
                 || pane.branch_picker.is_some()
                 || pane.chat.active && !pane.chat.requests.is_empty()
                 || (session.kind == SessionKind::Agent

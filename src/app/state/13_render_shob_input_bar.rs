@@ -549,7 +549,7 @@ impl AppState {
                         .text_size(px(10.0))
                         .text_color(tokens.text_muted)
                         .child(
-                            "Drop or paste images · Customize prompt keys in Settings → Shortcuts",
+                            "Drop or paste images · Customize prompt keys in Settings → Keyboard shortcuts",
                         ),
                 )
             }))

@@ -215,7 +215,12 @@ impl AppState {
         );
         match match_result {
             ShortcutMatch::None if escape && !workspace && !overlay => {
-                self.close_settings(window, cx);
+                let searching = self.settings_navigation_search.as_ref().is_some_and(|(input, _)| {
+                    input.read(cx).focus_handle().is_focused(window)
+                });
+                if !searching || !self.clear_settings_navigation_search(window, cx) {
+                    self.close_settings(window, cx);
+                }
                 self.consume_shortcut(cx);
             }
             ShortcutMatch::None => {}

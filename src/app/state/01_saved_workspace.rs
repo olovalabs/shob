@@ -1018,7 +1018,11 @@ impl AppState {
                 .and_then(|session| self.one_mode_pane(session))
                 .map(|pane| {
                     let panel = self.active_tool_panel(pane).map(|panel| panel.id);
-                    std::iter::once(pane.id).chain(panel).collect()
+                    (!self.tool_panel_chat_is_collapsed(pane))
+                        .then_some(pane.id)
+                        .into_iter()
+                        .chain(panel)
+                        .collect()
                 })
                 .unwrap_or_default();
         }

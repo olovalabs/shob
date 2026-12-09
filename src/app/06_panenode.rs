@@ -552,6 +552,7 @@ struct AppState {
     /// only persisted once the drag ends instead of on every mouse move.
     sidebar_resizing: bool,
     sidebar_resize_collapse: bool,
+    tool_panel_chat_drag: Option<(usize, Pixels)>,
     persistence_path: Option<PathBuf>,
     save_generation: Arc<AtomicU64>,
     workspace_save_task: Option<gpui::Task<()>>,
@@ -596,6 +597,7 @@ struct AppState {
     /// writes to the saved state (read-only troubleshooting mode).
     persistence_enabled: bool,
     settings_section: SettingsSection,
+    settings_navigation_search: Option<(Entity<InputState>, gpui::Subscription)>,
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
     acp_agents: crate::acp_agents::Discovery,

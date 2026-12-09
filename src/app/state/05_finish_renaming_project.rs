@@ -896,6 +896,174 @@ impl AppState {
                 || self.selected_tool_panel(owner).is_some())
     }
 
+    fn tool_panel_chat_ratio(&self, owner: &TerminalPane) -> f32 {
+        owner
+            .tool_panel_chat_ratio
+            .or_else(|| self.tool_panel_panes(owner.id).next()?.tool_panel_chat_ratio)
+            .unwrap_or(0.5)
+    }
+
+    fn tool_panel_chat_is_collapsed(&self, pane: &TerminalPane) -> bool {
+        pane.chat.active
+            && pane.diff_preview.is_none()
+            && pane.markdown_preview.is_none()
+            && self.tool_panel_chat_ratio(pane) == 0.0
+            && self.tool_panel_is_open(pane)
+    }
+
+    fn reveal_tool_panel_chat(&mut self, owner: usize, cx: &mut Context<Self>) {
+        if self
+            .pane_ref(owner)
+            .is_some_and(|pane| self.tool_panel_chat_is_collapsed(pane))
+            && let Some(pane) = self.pane_mut(owner)
+        {
+            pane.tool_panel_chat_ratio = Some(0.5);
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        }
+    }
+
+    fn tool_panel_chat_width_range(width: Pixels) -> (Pixels, Pixels) {
+        let max = width - CONVERSATION_SPLIT_SURFACE_MIN_WIDTH.min(width * 0.4);
+        (CONVERSATION_SPLIT_CHAT_MIN_WIDTH.min(max), max)
+    }
+
+    fn render_tool_panel_chat_divider(
+        &self,
+        owner: usize,
+        width: Pixels,
+        chat_width: Pixels,
+        tokens: ThemeTokens,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.tool_panel_chat_drag.is_some();
+        let collapsed = chat_width == px(0.0);
+        let half_handle = CONVERSATION_SPLIT_HANDLE_WIDTH / 2.0;
+        let on_move = cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+            let Some((id, offset)) = this.tool_panel_chat_drag else {
+                return;
+            };
+            if id != owner {
+                return;
+            }
+            if event.pressed_button != Some(MouseButton::Left) {
+                this.finish_tool_panel_chat_resize(cx);
+                return;
+            }
+            cx.stop_propagation();
+            this.resize_tool_panel_chat(owner, event.position.x - offset, width, window, cx);
+        });
+        let on_up = cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+            if this.tool_panel_chat_drag.is_some_and(|(id, _)| id == owner) {
+                this.finish_tool_panel_chat_resize(cx);
+                cx.stop_propagation();
+            }
+        });
+        div()
+            .id(("tool-panel-chat-divider", owner))
+            .debug_selector(|| "tool-panel-chat-divider".into())
+            .group("tool-panel-chat-divider")
+            .absolute()
+            .top_0()
+            .left((chat_width - half_handle).max(px(0.0)))
+            .h_full()
+            .w(CONVERSATION_SPLIT_HANDLE_WIDTH)
+            .occlude()
+            .cursor_col_resize()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if event.click_count == 2 && collapsed {
+                        this.reveal_tool_panel_chat(owner, cx);
+                    } else {
+                        this.tool_panel_chat_drag = Some((owner, event.position.x - chat_width));
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        // Capture the drag even over an occluding surface or past the sidebar edge.
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase.capture() {
+                                on_move(event, window, cx);
+                            }
+                        });
+                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                            if phase.capture() && event.button == MouseButton::Left {
+                                on_up(event, window, cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(if collapsed { px(0.0) } else { half_handle })
+                    .h_full()
+                    .w(px(1.0))
+                    .bg(if active { tokens.ring } else { tokens.chat().border })
+                    .group_hover("tool-panel-chat-divider", |line| line.bg(tokens.ring)),
+            )
+            .tooltip(move |window, cx| {
+                let label = if collapsed { "Drag to show chat" } else { "Resize chat" };
+                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+            })
+    }
+
+    fn resize_tool_panel_chat(
+        &mut self,
+        owner: usize,
+        requested: Pixels,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (min, max) = Self::tool_panel_chat_width_range(width);
+        let ratio = if requested < min / 2.0 {
+            0.0
+        } else {
+            requested.clamp(min, max) / width
+        };
+        let Some(pane) = self.pane_ref(owner) else {
+            return;
+        };
+        if ratio == self.tool_panel_chat_ratio(pane) {
+            return;
+        }
+        let had_chat_focus = ratio == 0.0
+            && (pane.input_state.as_ref().is_some_and(|input| {
+                input.read(cx).focus_handle().is_focused(window)
+            }) || pane.chat.transcript_focused(window, cx));
+        let panel = had_chat_focus
+            .then(|| self.active_tool_panel(pane))
+            .flatten()
+            .map(|panel| panel.id);
+        if let Some(pane) = self.pane_mut(owner) {
+            pane.tool_panel_chat_ratio = Some(ratio);
+        }
+        if had_chat_focus {
+            if let Some(panel) = panel {
+                self.focus_pane(panel, window, cx);
+            } else {
+                window.blur(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn finish_tool_panel_chat_resize(&mut self, cx: &mut Context<Self>) {
+        self.tool_panel_chat_drag = None;
+        self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
     fn active_tool_panel(&self, owner: &TerminalPane) -> Option<&TerminalPane> {
         if owner.tool_panel_hidden
             || owner.context_tab_selected

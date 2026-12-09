@@ -14,6 +14,8 @@ Running commands, blocked agents, and queued work stay live. Already-started she
 
 An empty right panel in Agent mode opens a surface picker for Terminal, Files, Diff, and Browser (Linux x86-64 and ARM64). **+** opens the same picker from an existing tab. Terminal tabs take input directly at the shell prompt. Hiding the panel keeps its shells running; restarting Shob restores the tabs and their selection, not the shell processes.
 
+Drag the divider between chat and the surface to resize them. Drag it far left to hide chat completely, then drag right from the surface’s left edge to bring chat back.
+
 The Files surface restores open files, unsaved drafts, expanded folders, and the commit message. Use Refresh to pick up external changes. Editing supports UTF-8 files up to 1 MiB and eight open tabs; saves refuse to overwrite a file changed on disk. Read-only diff snapshots and scroll positions are transient.
 
 In the desktop composer, press `Ctrl+V` (`Cmd+V` on macOS) to attach a copied image or screenshot without changing your draft.
@@ -48,9 +50,9 @@ Choose desktop and terminal palettes in **Settings → Themes** and light, dark,
 
 ### Keyboard shortcuts
 
-Open **Settings → Shortcuts** to search and rebind desktop commands for threads, panes, agent chat, the prompt, files, and the terminal. Click a binding and press a key to record it. Use **+** to add another stroke (up to four), **Unbind** to disable a command, or **Reset** to restore its default. The command palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on macOS) runs available commands even when they have no shortcut.
+Open **Settings → Keyboard shortcuts** to search and rebind desktop commands for threads, panes, agent chat, the prompt, files, and the terminal. Click a binding and press a key to record it. Use **+** to add another stroke (up to four), **Unbind** to disable a command, or **Reset** to restore its default. The command palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on macOS) runs available commands even when they have no shortcut.
 
-You can also set `keybinds` in Shob’s `settings.json` and choose **Reload from file** in Shortcuts:
+You can also set `keybinds` in Shob’s `settings.json` and choose **Reload from file** in Keyboard shortcuts:
 
 ```jsonc
 "keybinds": {

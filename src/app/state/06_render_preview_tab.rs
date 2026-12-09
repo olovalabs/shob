@@ -711,6 +711,9 @@ impl AppState {
                 pane_id = target.id;
             }
         }
+        let chat_collapsed = self
+            .pane_ref(pane_id)
+            .is_some_and(|pane| self.tool_panel_chat_is_collapsed(pane));
         self.active_view = ActiveView::Workspace;
         self.focused_pane_id = Some(pane_id);
         if let Some(&(p_idx, s_idx, _)) = self.pane_index.get(&pane_id) {
@@ -727,7 +730,7 @@ impl AppState {
                         cx.notify();
                         return;
                     }
-                    if pane.chat.auth.is_some() || pane.files_active {
+                    if chat_collapsed || pane.chat.auth.is_some() || pane.files_active {
                         return;
                     }
                     if let Some(ReadOnlyFile {
@@ -787,6 +790,7 @@ impl AppState {
         {
             return;
         }
+        self.reveal_tool_panel_chat(pane_id, cx);
         self.active_view = ActiveView::Workspace;
         self.focused_pane_id = Some(pane_id);
         if let Some(&(p_idx, s_idx, pane_idx)) = self.pane_index.get(&pane_id) {

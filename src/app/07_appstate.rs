@@ -155,12 +155,22 @@ impl AppState {
                         .with_type(kind)
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |this, cx| {
+                                this.reveal_tool_panel_chat(pane_id, cx);
                                 this.focus_pane(pane_id, window, cx);
                             });
                         });
                     window.push_notification(note, cx);
                 }
             });
+        }
+
+        if let Some((owner, _)) = self.tool_panel_chat_drag
+            && (!workspace
+                || !self.focused_conversation_pane().is_some_and(|pane| {
+                    pane.id == owner && self.tool_panel_is_open(pane)
+                }))
+        {
+            self.finish_tool_panel_chat_resize(cx);
         }
 
         if !workspace {
@@ -195,7 +205,8 @@ impl AppState {
                             } else {
                                 px(0.0)
                             };
-                        let wide = workspace_width >= px(1360.0) && !self.tool_panel_is_open(pane);
+                        let panel_open = self.tool_panel_is_open(pane);
+                        let wide = workspace_width >= px(1360.0) && !panel_open;
                         let info_visible = if wide {
                             pane.chat.info_open.unwrap_or(!pane.chat.visible_messages().is_empty() || pane.chat.worker_view.is_some())
                         } else {
@@ -207,7 +218,7 @@ impl AppState {
                             && tokens.is_dark
                             && !self.bots.contains_key(&session.uid)
                             && empty_chat;
-                        let chat = div()
+                        let render_chat = |cx: &mut Context<Self>| div()
                             .relative()
                             .size_full()
                             .overflow_hidden()
@@ -319,97 +330,75 @@ impl AppState {
                                 },
                             )
                             .into_any_element();
-                        if self.tool_panel_is_open(pane) {
+                        if panel_open {
                             let panel = self.active_tool_panel(pane);
                             let plan_selected = pane.chat.plan_tab_selected && pane.tool_panel_chooser.is_none();
                             let context_selected = pane.context_tab_open
                                 && !plan_selected && pane.tool_panel_chooser.is_none() && panel.is_none();
                             let panel_owner = pane.id;
-                            let width = (workspace_width - px(8.0)).max(px(200.0));
-                            let ratio = pane
-                                .tool_panel_chat_ratio
-                                .or_else(|| {
-                                    self.tool_panel_panes(panel_owner)
-                                        .next()
-                                        .and_then(|pane| pane.tool_panel_chat_ratio)
-                                })
-                                .unwrap_or(0.5);
-                            let owner = cx.entity().downgrade();
-                            h_resizable(("chat-tool-panel", panel_owner))
-                                .child(
-                                    resizable_panel()
-                                        .size(width * ratio)
-                                        .size_range(px(100.0)..px(10000.0))
-                                        .child(div().size_full().overflow_hidden().child(chat)),
+                            let width = (workspace_width - px(8.0)).max(px(1.0));
+                            let ratio = self.tool_panel_chat_ratio(pane);
+                            let (min, max) = Self::tool_panel_chat_width_range(width);
+                            let chat_width = if ratio == 0.0 {
+                                px(0.0)
+                            } else {
+                                (width * ratio).clamp(min, max)
+                            };
+                            let chat = (chat_width > px(0.0)).then(|| render_chat(cx));
+                            let surface = if let Some(focus) = &pane.tool_panel_chooser {
+                                Some(
+                                    self.render_tool_panel_chooser(panel_owner, focus, cx)
+                                        .into_any_element(),
                                 )
+                            } else if plan_selected {
+                                Some(self.render_plan_surface(pane, _window, cx))
+                            } else if context_selected {
+                                Some(self.render_context_surface(
+                                    pane,
+                                    self.conversation_header_title(session),
+                                    width - chat_width >= px(512.0),
+                                    _window,
+                                    cx,
+                                ))
+                            } else {
+                                panel.map(|tab| self.render_tool_panel_surface(tab, _window, cx))
+                            };
+                            div()
+                                .relative()
+                                .size_full()
+                                .flex()
+                                .overflow_hidden()
+                                .children(chat.map(|chat| {
+                                    div().w(chat_width).h_full().flex_none().child(chat)
+                                }))
                                 .child(
-                                    resizable_panel()
-                                        .size(width * (1.0 - ratio))
-                                        .size_range(px(100.0)..px(10000.0))
+                                    div()
+                                        .h_full()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .overflow_hidden()
+                                        .child(self.render_tool_panel_tabs(
+                                            pane,
+                                            panel.map(|tab| tab.id),
+                                            context_selected,
+                                            cx,
+                                        ))
                                         .child(
                                             div()
-                                                .size_full()
-                                                .flex()
-                                                .flex_col()
+                                                .flex_1()
+                                                .min_h_0()
                                                 .overflow_hidden()
-                                                .child(self.render_tool_panel_tabs(
-                                                    pane,
-                                                    panel.map(|tab| tab.id),
-                                                    context_selected,
-                                                    cx,
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_h_0()
-                                                        .overflow_hidden()
-                                                        .children(
-                                                            if let Some(focus) =
-                                                                &pane.tool_panel_chooser
-                                                            {
-                                                                Some(
-                                                                    self.render_tool_panel_chooser(
-                                                                        panel_owner,
-                                                                        focus,
-                                                                        cx,
-                                                                    )
-                                                                    .into_any_element(),
-                                                                )
-                                                            } else if plan_selected {
-                                                                Some(self.render_plan_surface(pane, _window, cx))
-                                                            } else if context_selected {
-                                                                Some(self.render_context_surface(
-                                                                    pane, self.conversation_header_title(session),
-                                                                    width * (1.0 - ratio) >= px(512.0), _window, cx,
-                                                                ))
-                                                            } else {
-                                                                panel.map(|tab| {
-                                                                    self.render_tool_panel_surface(tab, _window, cx)
-                                                                })
-                                                            },
-                                                        ),
-                                                ),
+                                                .children(surface),
                                         ),
                                 )
-                                .on_resize(move |state, _, cx| {
-                                    let sizes = state.read(cx).sizes();
-                                    if sizes.len() != 2 || sizes[0] + sizes[1] <= px(0.0) {
-                                        return;
-                                    }
-                                    let ratio = (sizes[0] / (sizes[0] + sizes[1])).clamp(0.0, 1.0);
-                                    let _ = owner.update(cx, |this, cx| {
-                                        if let Some(panel) = this.pane_mut(panel_owner) {
-                                            panel.tool_panel_chat_ratio = Some(ratio);
-                                        }
-                                        this.schedule_workspace_save(cx);
-                                        if context_selected {
-                                            cx.notify();
-                                        }
-                                    });
-                                })
+                                .child(self.render_tool_panel_chat_divider(
+                                    panel_owner, width, chat_width, tokens, cx,
+                                ))
                                 .into_any_element()
                         } else {
-                            chat
+                            render_chat(cx)
                         }
                     } else {
                         self.render_terminal_pane(pane, true, _window, cx)

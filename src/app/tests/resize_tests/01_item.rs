@@ -178,6 +178,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         sidebar_resize_offset: None,
         sidebar_resizing: false,
         sidebar_resize_collapse: false,
+        tool_panel_chat_drag: None,
         persistence_path: None,
         save_generation: Arc::new(AtomicU64::new(0)),
         workspace_save_task: None,
@@ -207,6 +208,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         last_window_bounds: None,
         persistence_enabled: false,
         settings_section: SettingsSection::default(),
+        settings_navigation_search: None,
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
         acp_agents: crate::acp_agents::Discovery::default(),
@@ -528,6 +530,46 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         });
         cx.draw_frame().unwrap();
     }
+    for width in [1200.0, 400.0] {
+        cx.simulate_resize(size(px(width), px(640.0)));
+        cx.draw_frame().unwrap();
+        let search = cx.debug_bounds("settings-nav-search").unwrap();
+        cx.simulate_click(search.center(), Modifiers::none());
+        cx.simulate_input("no such page");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("settings-nav-no-results").is_some());
+        assert!(cx.debug_bounds("settings-nav-appearance").is_none());
+        cx.simulate_keystrokes("escape");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("settings-nav-no-results").is_none());
+        assert!(cx.debug_bounds("settings-nav-appearance").is_some());
+
+        cx.simulate_input("ARCHIVED thr");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("settings-nav-archive").is_some());
+        assert!(cx.debug_bounds("settings-nav-restore").is_none());
+        cx.simulate_keystrokes("enter");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("archived-threads").is_some());
+        assert!(cx.debug_bounds("settings-nav-restore").is_some());
+    }
+    cx.simulate_resize(size(px(900.0), px(340.0)));
+    cx.draw_frame().unwrap();
+    let search = cx.debug_bounds("settings-nav-search").unwrap();
+    let browser = cx.debug_bounds("settings-nav-browser").unwrap();
+    let position = cx.debug_bounds("settings-nav-appearance").unwrap().center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-400.0))),
+        ..Default::default()
+    });
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.debug_bounds("settings-nav-search").unwrap(), search);
+    let scrolled = cx.debug_bounds("settings-nav-browser").unwrap();
+    assert!(scrolled.top() < browser.top() && scrolled.bottom() <= px(340.0));
+    cx.simulate_resize(size(px(1200.0), px(780.0)));
+    cx.draw_frame().unwrap();
+
     let updates = cx.debug_bounds("settings-nav-updates").unwrap();
     cx.simulate_click(updates.center(), Modifiers::default());
     cx.draw_frame().unwrap();
