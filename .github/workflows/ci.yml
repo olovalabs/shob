@@ -13,51 +13,18 @@ on:
     - cron: "17 4 * * *"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      full:
+        description: Run the native and integration test matrix
+        type: boolean
+        default: false
 
-# A docs-only push must not cancel the native checks for a preceding code push.
+# New commits supersede routine checks, not nightly or release runs.
 concurrency:
-  group: ${{ github.workflow }}-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  scope:
-    name: Detect Rust changes
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      rust: ${{ steps.changes.outputs.rust }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 2
-
-      - name: Check the range built by CI
-        id: changes
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.before }}
-        run: |
-          if [[ "$EVENT" == pull_request ]]; then
-            BASE_SHA=HEAD^1
-          elif [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]] &&
-               ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
-          fi
-
-          # Only skip Rust checks when every changed path is known not to affect them.
-          if [[ -n "$BASE_SHA" ]] && git diff --quiet --no-renames "$BASE_SHA" HEAD -- . \
-              ':(exclude)cli/**' ':(exclude)docs/**' \
-              ':(exclude)ARCHITECTURE.md' ':(exclude)CHANGELOG.md' \
-              ':(exclude)CLAUDE.md' ':(exclude)CODE_OF_CONDUCT.md' \
-              ':(exclude)CONTRIBUTING.md' ':(exclude)README.md' \
-              ':(exclude)SECURITY.md'; then
-            echo 'rust=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'rust=true' >> "$GITHUB_OUTPUT"
-          fi
-
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
@@ -92,8 +59,6 @@ jobs:
 
   check:
     name: cargo check
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -120,6 +85,7 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
       - name: Run headless workspace UI regressions
+        if: inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           GPUI_A11Y_ACTIVE: "1"
           SHOB_DATA_DIR: ${{ runner.temp }}/shob-ui
@@ -139,8 +105,7 @@ jobs:
 
   desktop-browser:
     name: Desktop browser (${{ matrix.os }})
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
+    if: inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -157,8 +122,7 @@ jobs:
 
   codemode:
     name: Codemode (${{ matrix.os }})
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
+    if: inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -177,11 +141,8 @@ jobs:
 
   clippy:
     name: clippy
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
 
