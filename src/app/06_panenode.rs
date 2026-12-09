@@ -386,7 +386,7 @@ const CHAT_SCROLLBAR_THUMB_INSET: Pixels = px(2.0);
 
 #[derive(Clone)]
 struct ChatScrollbarHandle {
-    list: ListState,
+    list: TranscriptListState,
     focused_track: Option<(gpui::EntityId, Rc<std::cell::Cell<Pixels>>)>,
 }
 
@@ -409,7 +409,7 @@ impl gpui_component::scroll::ScrollbarHandle for ChatScrollbarHandle {
 
     fn drag_to(&self, _: gpui::Axis, previous: Pixels, target: Pixels, range: Pixels) {
         if target == range {
-            self.list.set_follow_mode(FollowMode::Tail);
+            self.list.follow_tail();
             return;
         }
         let max = self.list.max_offset_for_scrollbar().y;
@@ -442,7 +442,7 @@ impl gpui_component::scroll::ScrollbarHandle for ChatScrollbarHandle {
 struct FocusedChatScrollbar {
     pane_id: usize,
     transcript_view: gpui::EntityId,
-    list: ListState,
+    list: TranscriptListState,
     height: Rc<std::cell::Cell<Pixels>>,
 }
 

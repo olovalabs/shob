@@ -110,7 +110,6 @@ fn measure_chat_frames(
             if frame_batched {
                 state.publish_chat_streams(cx);
             } else {
-                chat.active_dirty.set(true);
                 chat.notify_content(cx);
             }
         });
@@ -1031,7 +1030,6 @@ fn codex_markdown_reference_capture() {
                     work_started_at: None,
                     focused_layout: true, pane_id: self.pane_id,
                     conversation: pane.chat.conversation_key.clone().into(), tokens, rows,
-                    unready_row: Default::default(),
                     list_state: None,
                     preserve_anchor: false,
                     host: UiHost::new(cx.weak_entity()),

@@ -154,8 +154,6 @@ impl AppState {
             cx.notify();
             return false;
         }
-        // A submitted turn (including a startup error) belongs at the live end.
-        pane.chat.list_state.set_follow_mode(FollowMode::Tail);
         pane.chat.startup_error = None;
         if save_history && pane.chat.conversation.is_none() {
             pane.chat.conversation = Some(conversations::Log::open(
@@ -648,6 +646,9 @@ impl AppState {
             && !self.sidebar_thread_rename_focused(window, cx)
             && !self.sidebar_search_focused(window, cx)
             && !self.sidebar_project_picker_focused(window, cx)
+            && !self.active_session().is_some_and(|session| {
+                session.panes.iter().any(|pane| pane.chat.transcript_focused(window, cx))
+            })
             && let Some(pane_id) = self.focused_pane_id
             && let Some(&(p_idx, s_idx, pane_idx)) = self.pane_index.get(&pane_id)
             && let Some(project) = self.projects.get(p_idx)

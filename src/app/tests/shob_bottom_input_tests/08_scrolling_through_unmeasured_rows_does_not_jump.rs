@@ -1,10 +1,6 @@
 #[test]
 fn scrolling_through_unmeasured_rows_does_not_jump_to_top_or_bottom() {
-    // Rows that have never been laid out are zero-height in the list's pixel
-    // map. A transcript restored from disk (or anything taller than the
-    // rendering overdraw) is full of them, and one wheel tick inside that
-    // stretch used to snap the view to the very top or bottom. Seed hints
-    // keep the pixel map dense so scrolling moves smoothly instead.
+    // Only the viewport is measured. Cold rows still need a dense pixel map.
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
@@ -20,8 +16,7 @@ fn scrolling_through_unmeasured_rows_does_not_jump_to_top_or_bottom() {
     });
     cx.draw_frame().expect("draw warm-up transcript");
 
-    // Add a long stretch in one step: after the next frame only the viewport
-    // plus overdraw is measured, the rest is hinted-only space.
+    // Add a long stretch in one step; only a few new rows fit in the viewport.
     cx.update_window_entity(&state, |s, _, cx| {
         let pane = s.pane_mut(pane_id).unwrap();
         for i in 40..220 {
@@ -204,6 +199,13 @@ fn wheel_reverses_immediately_after_hitting_a_chat_boundary_between_frames() {
     wheel(&mut cx, &[-5000.0, 0.25]);
     assert_eq!(offset(&cx), bottom - px(0.25), "the first upward event must leave the tail, even below one pixel");
 
+    cx.draw_commands();
+    assert!(!state.read_with(&cx, |s, _| s.pane_ref(id).unwrap().chat.list_state.is_following_tail()),
+        "a subpixel gesture away from the end must stay detached after layout");
+    wheel(&mut cx, &[60.0, -52.0]);
+    assert!(state.read_with(&cx, |s, _| s.pane_ref(id).unwrap().chat.list_state.is_following_tail()),
+        "a gesture toward the tail within the follow threshold must reattach");
+
     wheel(&mut cx, &[5000.0, -60.0]);
     assert_eq!(offset(&cx), px(60.0), "overscroll at the top must not eat a reversal either");
     cx.draw_frame().unwrap();
@@ -374,4 +376,74 @@ fn folding_a_live_turn_keeps_the_visible_answer_at_the_same_scroll_offset() {
         assert_eq!(new.item_ix, 2);
         assert_eq!(new.offset_in_item, old.offset_in_item);
     });
+}
+
+#[test]
+fn rapid_wheel_inside_one_large_reply_reveals_new_blocks_with_scroll_layers_enabled() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        window.set_scroll_layers(true);
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.messages.extend((0..8_000).map(|i| {
+            Arc::new(ChatMessage::new(ChatRole::Status, format!("History {i}")))
+        }));
+        let reply: String = (0..2_000)
+            .map(|i| format!("**Paragraph {i}** has a unique position.\n\n"))
+            .collect();
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, reply)));
+        chat.notify_content(cx);
+    });
+    cx.draw_commands();
+    cx.run_until_parked();
+    cx.draw_commands();
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        chat.list_state.scroll_to(gpui::ListOffset {
+            item_ix: 8_000,
+            offset_in_item: px(0.),
+        });
+        chat.notify_content(cx);
+    });
+    cx.draw_commands();
+    let bounds = cx.debug_bounds("agent-chat").unwrap();
+    macro_rules! markers {
+        ($($index:literal),* $(,)?) => { [$(concat!("markdown-flow-block-", stringify!($index))),*] };
+    }
+    let markers = markers![
+        0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136,
+        144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256,
+    ];
+    let visible_block = |cx: &mut gpui::VisualTestContext| {
+        markers
+            .iter()
+            .position(|key| cx.debug_bounds(key).is_some_and(|block| {
+                block.bottom() > bounds.top() && block.top() < bounds.bottom()
+            }))
+            .expect("the visible slice of the long reply must be painted")
+    };
+    let mut previous = visible_block(&mut cx);
+    for _ in 0..12 {
+        cx.update(|window, cx| {
+            for delta in [-120., -80., 40., -240.] {
+                window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                    position: bounds.center(),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    ..Default::default()
+                }), cx);
+            }
+        });
+        cx.draw_commands();
+        let current = visible_block(&mut cx);
+        assert!(current > previous, "wheel burst did not expose a later marker: {previous} -> {current}");
+        previous = current;
+    }
+    let block = markers[previous];
+    let top = cx.debug_bounds(block).unwrap().top();
+    cx.draw_frame().unwrap();
+    assert!((cx.debug_bounds(block).unwrap().top() - top).abs() <= px(1.));
+    assert!(cx.debug_bounds("markdown-flow-block-1999").is_none());
+    capture_chat_test(&mut cx, "long-chat-scrolled.png");
 }

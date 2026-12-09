@@ -679,9 +679,7 @@ fn agent_dynamic_autoscroll_and_user_lock() {
     // Scrollbar moves must follow the same rules as wheel gestures.
     cx.update_window_entity(&state, |s, _, cx| {
         let list = &s.pane_ref(id).unwrap().chat.list_state;
-        list.scrollbar_drag_started();
         list.set_offset_from_scrollbar(gpui::point(px(0.0), px(0.0)));
-        list.scrollbar_drag_ended();
         cx.notify();
     });
     cx.draw_frame().unwrap();
@@ -708,10 +706,8 @@ fn agent_dynamic_autoscroll_and_user_lock() {
 
     cx.update_window_entity(&state, |s, _, cx| {
         let list = &s.pane_ref(id).unwrap().chat.list_state;
-        list.scrollbar_drag_started();
         list.set_offset_from_scrollbar(gpui::point(px(0.0), px(0.0)));
         list.set_offset_from_scrollbar(-list.max_offset_for_scrollbar());
-        list.scrollbar_drag_ended();
         cx.notify();
     });
     cx.draw_frame().unwrap();

@@ -361,7 +361,6 @@ fn streaming_fence_stays_visible_while_the_settled_parse_is_pending() {
         push_chat_event(&mut chat.messages, AgentEvent::Text("\n".into()));
         let view = chat.messages.last().unwrap().stream.as_ref().unwrap();
         assert!(view.tail.is_empty());
-        chat.active_dirty.set(true);
         chat.notify_content(cx);
     });
     cx.draw_frame().unwrap();

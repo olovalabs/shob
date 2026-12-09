@@ -120,22 +120,6 @@ impl AppState {
                         let drain_start = std::time::Instant::now();
                         let drained = bridge.poll();
                         crate::stream_timing::record_since("ui.drain", drain_start);
-                        if drained.iter().any(|event| {
-                            !is_task_list_event(event)
-                                && matches!(
-                                    event,
-                                    agent_bridge::AgentEvent::ToolStart { .. }
-                                        | agent_bridge::AgentEvent::AcpToolStart { .. }
-                                        | agent_bridge::AgentEvent::ToolUpdate { .. }
-                                        | agent_bridge::AgentEvent::ToolEnd { .. }
-                                        | agent_bridge::AgentEvent::Codemode { .. }
-                                        | agent_bridge::AgentEvent::Subagents { .. }
-                                        | agent_bridge::AgentEvent::Done
-                                        | agent_bridge::AgentEvent::Closed
-                                )
-                        }) {
-                            pane.chat.activity_dirty.set(true);
-                        }
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {
                             let event_at = chat_timestamp_ms();
@@ -340,7 +324,6 @@ impl AppState {
                         }
                     }
                     if display_changed {
-                        pane.chat.active_dirty.set(true);
                         pane.chat.notify_content(cx);
                     }
                     if !pane.chat.running
@@ -452,7 +435,6 @@ impl AppState {
                 continue;
             };
             if pane.chat.messages.last_mut().is_some_and(publish_chat_stream) {
-                pane.chat.active_dirty.set(true);
                 pane.chat.notify_content(cx);
             }
         }

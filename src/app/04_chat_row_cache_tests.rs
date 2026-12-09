@@ -463,18 +463,6 @@ fn worker_status_label(label: &str) -> &'static str {
     }
 }
 
-fn chat_row_contains(row: &ChatRow, message_index: usize) -> bool {
-    match row {
-        ChatRow::Worked { start, .. } => *start == message_index,
-        ChatRow::Subagents { start, .. } => *start == message_index,
-        ChatRow::ToolGroup { start, messages, open, .. } => {
-            !open && (*start..*start + messages.len()).contains(&message_index)
-        }
-        ChatRow::Message { index, .. } | ChatRow::ToolCall { index, .. } => *index == message_index,
-        ChatRow::Running(_) => false,
-    }
-}
-
 fn script_activity(tool: &ChatTool) -> &'static str {
     tool.codemode_report.as_ref()
         .and_then(|report| report.calls.iter().rev().find(|call| call.state == embedded::CodemodeCallState::Running))
@@ -718,7 +706,9 @@ struct AgentChecklist {
 struct PaneChat {
     /// Retained render boundary: token delivery never invalidates the app shell.
     view: std::cell::RefCell<Option<Entity<AgentChatView>>>,
+    transcript_focus: std::cell::OnceCell<gpui::FocusHandle>,
     focused_scrollbar: std::cell::RefCell<Option<Entity<FocusedChatScrollbar>>>,
+    scrollbar_metrics: Rc<std::cell::Cell<(Point<Pixels>, Point<Pixels>)>>,
     view_visible: std::cell::Cell<bool>,
     worker_view: Option<WorkerView>,
     active: bool,
@@ -761,12 +751,9 @@ struct PaneChat {
     terminal_draft: String,
     agent_draft: String,
     /// Virtualized transcript state. Only rows near the viewport are built.
-    list_state: ListState,
+    list_state: TranscriptListState,
     list_key: std::cell::Cell<u64>,
     row_cache: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
-    active_dirty: std::cell::Cell<bool>,
-    activity_dirty: std::cell::Cell<bool>,
-    dirty_messages: std::cell::RefCell<HashSet<usize>>,
     auth_refresh_pending: bool,
     auth: Option<AuthModal>,
     selected_model: Option<agent_auth::AgentModel>,
@@ -794,7 +781,9 @@ impl Default for PaneChat {
     fn default() -> Self {
         Self {
             view: Default::default(),
+            transcript_focus: Default::default(),
             focused_scrollbar: Default::default(),
+            scrollbar_metrics: Rc::default(),
             view_visible: std::cell::Cell::new(false),
             active: false,
             info_open: None,
@@ -836,9 +825,6 @@ impl Default for PaneChat {
             list_state: new_chat_list(),
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
-            active_dirty: std::cell::Cell::new(false),
-            activity_dirty: std::cell::Cell::new(false),
-            dirty_messages: std::cell::RefCell::new(HashSet::new()),
             auth_refresh_pending: false,
             auth: None,
             selected_model: None,

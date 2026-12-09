@@ -5,7 +5,7 @@ use std::{
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, LayoutId, ListState, ParentElement, Pixels, Size, Style, Styled, Window,
+    InspectorElementId, LayoutId, ParentElement, Pixels, Size, Style, Styled, Window,
     div, point, px, size,
 };
 
@@ -295,7 +295,7 @@ pub(crate) struct FlowElement {
 
 #[derive(Clone)]
 pub(crate) struct FlowListRow {
-    pub(crate) list: ListState,
+    pub(crate) list: crate::scroll::TranscriptListState,
     pub(crate) index: usize,
     pub(crate) preserve_anchor: bool,
 }
@@ -361,7 +361,7 @@ impl Element for FlowElement {
             anchor_index
         };
         let mut measured_rows = Vec::new();
-        let mut changed = false;
+        let mut height_delta = 0.;
         let mut correction = 0.;
         while index < *count {
             let (block, prev_is_heading, offset) = {
@@ -387,13 +387,15 @@ impl Element for FlowElement {
                 cx,
             );
             let mut flow = flow.lock().unwrap();
-            let height = measured.height.as_f32().max(1.);
-            changed |= flow.update(index, height, bounds.size.width);
+            let previous = flow.heights[index];
+            flow.update(index, measured.height.as_f32().max(1.), bounds.size.width);
+            let height = flow.heights[index];
+            height_delta += height - previous;
             if anchored && index == anchor_index {
                 let inset = if anchor_offset < height {
                     anchor_offset
                 } else {
-                    height - 1.
+                    (height - 0.01).max(0.)
                 };
                 correction = (offset - anchor_origin) + (inset - anchor_offset);
             }
@@ -402,37 +404,15 @@ impl Element for FlowElement {
             }
             index += 1;
         }
-        if anchored && anchor_index == *count && changed {
+        if anchored && anchor_index == *count && height_delta != 0. {
             correction = flow.lock().unwrap().prefix(*count) - anchor_origin;
         }
-        if changed || correction != 0. {
-            let view = window.current_view();
-            if let Some(row) = self.list_row.clone().filter(|row| row.preserve_anchor) {
-                // The owning list is borrowed until prepaint finishes.
-                window.defer(cx, move |_, cx| {
-                    let mut refresh = changed;
-                    if row.index < row.list.item_count() {
-                        let mut anchor = row.list.logical_scroll_top();
-                        if correction != 0.
-                            && anchor.item_ix == row.index
-                            && !row.list.is_following_tail()
-                        {
-                            anchor.offset_in_item =
-                                (anchor.offset_in_item + px(correction)).max(px(0.));
-                            row.list.scroll_to(anchor);
-                            refresh = true;
-                        }
-                        if changed {
-                            row.list.remeasure_items(row.index..row.index + 1);
-                        }
-                    }
-                    if refresh {
-                        cx.notify(view);
-                    }
-                });
-            } else if changed {
-                // Tail-follow lays out visible rows again on the next frame.
-                cx.notify(view);
+        if height_delta != 0. || correction != 0. {
+            if let Some(row) = &self.list_row {
+                row.list
+                    .record_flow_measurement(row.index, px(height_delta), px(correction));
+            } else if height_delta != 0. {
+                cx.notify(window.current_view());
             }
         }
         // The list has already placed siblings using this frame's height.

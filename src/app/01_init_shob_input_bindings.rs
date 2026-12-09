@@ -407,7 +407,7 @@ struct ChatRenderContext<'a> {
 
 struct ChatRowMeasurement<'a> {
     ready: std::cell::Cell<bool>,
-    list_row: Option<(&'a ListState, usize, bool)>,
+    list_row: Option<(&'a TranscriptListState, usize, bool)>,
 }
 
 struct ChatMessageOptions<'a> {

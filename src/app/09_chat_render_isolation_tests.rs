@@ -91,7 +91,6 @@ mod chat_render_isolation_tests {
                         AppState::queue_chat_stream_frame(window, cx.weak_entity(), frame_queued.clone());
                     } else {
                         push_chat_event(&mut chat.messages, event);
-                        chat.active_dirty.set(true);
                         chat.notify_content(cx);
                     }
                 });
