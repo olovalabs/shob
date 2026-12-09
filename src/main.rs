@@ -2,11 +2,11 @@ use anyhow::Result;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardEntry, Context, CursorStyle, Div, Edges,
-    ElementId, Entity, ExternalPaths, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
-    ParentElement, Pixels, Point, Rems, Render, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, StyledImage as _, StyledText, Window, WindowDecorations,
-    WindowOptions, canvas, deferred, div, img, px, relative, rems, rgba, size, svg,
+    ElementId, Entity, ExternalPaths, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels, Point, Rems,
+    Render, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    StyledImage as _, StyledText, Window, WindowDecorations, WindowOptions, canvas, deferred, div,
+    img, px, relative, rems, rgba, size, svg,
 };
 #[cfg(target_os = "linux")]
 use gpui_component::TitleBar;
