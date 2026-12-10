@@ -214,7 +214,7 @@ impl AppState {
             self.close_completion_menu(pane_id, cx);
             if item.kind == completion::CompletionKind::Skill
                 || item.value == "/thinking"
-                || item.value == "@browser"
+                || matches!(item.value.as_str(), "@browser" | "@canvas")
             {
                 set_input_text(&input, format!("{} ", item.value), window, cx);
             } else {

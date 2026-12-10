@@ -22,7 +22,8 @@ use smol::channel::TrySendError;
 use url::{Host, Url};
 
 use crate::browser_engine::{
-    self, AgentGuard, Event, LatestFrames, MAX_FRAME_PIXELS, MAX_FRAME_SIDE, Outbound,
+    self, AgentGuard, CanvasPreview, Event, LatestFrames, MAX_FRAME_PIXELS, MAX_FRAME_SIDE,
+    Outbound, Startup,
 };
 use crate::workspace_state::SavedBrowser;
 
@@ -60,6 +61,24 @@ pub(crate) struct Changed;
 struct EngineRef(Weak<Engine>);
 impl Global for EngineRef {}
 
+#[cfg(test)]
+pub(crate) fn test_browser_engine(cx: &mut App) -> impl Fn() -> bool + use<> {
+    let (outbox, commands) = smol::channel::bounded(16);
+    let engine = Rc::new(Engine {
+        outbox,
+        routes: RefCell::new(HashMap::new()),
+        frames: Arc::new(LatestFrames::default()),
+        stopped: Cell::new(false),
+        startup: Cell::new(Startup::Starting),
+    });
+    cx.set_global(EngineRef(Rc::downgrade(&engine)));
+    move || {
+        !engine.routes.borrow().is_empty()
+            && std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Outbound::Canvas(_, _)))
+    }
+}
+
 #[derive(Clone)]
 struct Route {
     surface: WeakEntity<BrowserSurface>,
@@ -72,6 +91,7 @@ struct Engine {
     routes: RefCell<HashMap<u64, Route>>,
     frames: Arc<LatestFrames>,
     stopped: Cell<bool>,
+    startup: Cell<Startup>,
 }
 
 impl Engine {
@@ -90,6 +110,7 @@ impl Engine {
             routes: RefCell::new(HashMap::new()),
             frames,
             stopped: Cell::new(false),
+            startup: Cell::new(Startup::Starting),
         });
         let weak = Rc::downgrade(&engine);
         cx.set_global(EngineRef(weak.clone()));
@@ -100,6 +121,18 @@ impl Engine {
                     return;
                 };
                 let mut message = match event {
+                    Event::Startup(phase) => {
+                        engine.startup.set(phase);
+                        let routes: Vec<_> = engine.routes.borrow().values().cloned().collect();
+                        cx.update(|cx| {
+                            for route in routes {
+                                let _ = route
+                                    .surface
+                                    .update(cx, |view, cx| view.canvas_startup(phase, cx));
+                            }
+                        });
+                        continue;
+                    }
                     Event::Message(message) => message,
                     Event::Error(error) => {
                         cx.update(|cx| engine.fail(&error, cx));
@@ -281,6 +314,8 @@ impl Page {
 }
 
 pub(crate) struct BrowserSurface {
+    canvas: Option<CanvasPreview>,
+    canvas_first_frame: Option<gpui::Task<()>>,
     window: AnyWindowHandle,
     input: Entity<InputState>,
     focus: FocusHandle,
@@ -368,6 +403,8 @@ impl BrowserSurface {
             }
         });
         Self {
+            canvas: None,
+            canvas_first_frame: None,
             window: window.window_handle(),
             input,
             focus: cx.focus_handle(),
@@ -389,6 +426,26 @@ impl BrowserSurface {
             _window_visibility: window_visibility,
             _release: release,
         }
+    }
+
+    pub(crate) fn new_canvas(
+        preview: CanvasPreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(SavedBrowser::default(), window, cx);
+        view.canvas = Some(preview);
+        view.pages[0].url = "about:blank".to_owned();
+        view
+    }
+
+    pub(crate) fn page_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_canvas_frame_timeout(&mut self, cx: &mut Context<Self>) {
+        self.canvas_frame_timeout(self.pages[0].id, cx);
     }
 
     pub(crate) fn snapshot(&self) -> SavedBrowser {
@@ -428,6 +485,14 @@ impl BrowserSurface {
             self.clear_frame(cx, None);
         }
         self.sync_frames(previous, cx);
+        if !visible && self.canvas.is_some() {
+            self.canvas_first_frame = None;
+            let page = &mut self.pages[0];
+            if let Some(engine) = self.engine.take() {
+                engine.close_tab(page.id, cx);
+            }
+            *page = Page::new("about:blank".into());
+        }
         cx.notify();
     }
 
@@ -473,7 +538,60 @@ impl BrowserSurface {
             page.error = Some(error.to_owned().into());
         }
         self.clear_frame(cx, None);
+        self.canvas_first_frame = None;
+        self.refresh_canvas_viewport(cx);
         cx.notify();
+    }
+
+    fn refresh_canvas_viewport(&self, cx: &mut App) {
+        if self.canvas.is_some() {
+            self.viewport.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    fn canvas_startup(&mut self, phase: Startup, cx: &mut Context<Self>) {
+        if self.canvas.is_none() {
+            return;
+        }
+        self.refresh_canvas_viewport(cx);
+        if phase != Startup::Ready || self.canvas_first_frame.is_some() {
+            return;
+        }
+        let id = self.pages[0].id;
+        self.canvas_first_frame = Some(cx.spawn(async move |this, cx| {
+            smol::Timer::after(std::time::Duration::from_secs(15)).await;
+            let _ = this.update(cx, |this, cx| this.canvas_frame_timeout(id, cx));
+        }));
+    }
+
+    fn canvas_frame_timeout(&mut self, id: u64, cx: &mut Context<Self>) {
+        let page = &mut self.pages[0];
+        if page.id != id
+            || !page.open
+            || page.error.is_some()
+            || self.viewport.read(cx).frame.is_some()
+        {
+            return;
+        }
+        page.error = Some("Chromium started but did not render Canvas.".into());
+        page.open = false;
+        if let Some(engine) = &self.engine {
+            engine.close_tab(id, cx);
+        }
+        self.refresh_canvas_viewport(cx);
+    }
+
+    fn retry_canvas(&mut self, cx: &mut Context<Self>) {
+        self.canvas_first_frame = None;
+        if let Some(engine) = &self.engine
+            && self.pages[0].open
+        {
+            engine.close_tab(self.pages[0].id, cx);
+        }
+        self.clear_frame(cx, None);
+        self.pages[0] = Page::new("about:blank".into());
+        self.open(cx);
+        self.refresh_canvas_viewport(cx);
     }
 
     fn viewport(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
@@ -545,7 +663,17 @@ impl BrowserSurface {
             "width_pt":width, "height_pt":height, "scale":scale,
             "focused":false, "file_roots":[], "agent_driven":ephemeral,
             "context":{"kind":if ephemeral { "private" } else { "default" }}});
-        if let Some(guard) = guard {
+        if let Some(preview) = &self.canvas {
+            if engine
+                .outbox
+                .try_send(Outbound::Canvas(msg, preview.clone()))
+                .is_err()
+            {
+                page.error = Some("Could not queue the Canvas preview.".into());
+                cx.notify();
+                return Ok(());
+            }
+        } else if let Some(guard) = guard {
             engine.send_agent(msg, guard)?;
         } else {
             engine.send(msg, cx);
@@ -563,7 +691,9 @@ impl BrowserSurface {
         page.document = 0;
         page.web_document = false;
         page.loading = true;
+        let phase = engine.startup.get();
         self.sync_frames(None, cx);
+        self.canvas_startup(phase, cx);
         cx.notify();
         Ok(())
     }
@@ -846,7 +976,7 @@ impl BrowserSurface {
                     }
                 }
             }
-            "popup_open" if active && page.owner.is_manual() => {
+            "popup_open" if active && page.owner.is_manual() && self.canvas.is_none() => {
                 if let Some(url) = data["url"].as_str().and_then(explicit_web_url) {
                     self.add(url.to_owned(), window, cx);
                 }
@@ -854,7 +984,11 @@ impl BrowserSurface {
             }
             "refused" => {
                 page.loading = false;
-                page.error = Some("Chromium refused the navigation.".into());
+                page.error = Some(if self.canvas.is_some() {
+                    "Chromium could not open the isolated Canvas preview.".into()
+                } else {
+                    "Chromium refused the navigation.".into()
+                });
             }
             "tab_closed" | "download_only_tab" => {
                 self.close_page(index, is_manual, window, cx);
@@ -883,6 +1017,7 @@ impl BrowserSurface {
             _ => return,
         }
         self.automation.wake(id);
+        self.refresh_canvas_viewport(cx);
         cx.notify();
     }
 
@@ -996,7 +1131,7 @@ impl BrowserSurface {
         if shortcut && !key.modifiers.alt {
             let id = self.pages[self.selected].id;
             match key.key.as_str() {
-                "l" => {
+                "l" if self.canvas.is_none() => {
                     if down {
                         self.focus_address(window, cx);
                     }
@@ -1339,6 +1474,7 @@ impl Render for BrowserViewport {
         let focus = browser.focus.clone();
         let cursor = page.cursor;
         let empty = page.url.is_empty() && self.frame.is_none();
+        let retry = browser.canvas.is_some() && page.error.is_some();
         let notice: Option<SharedString> = browser
             .address_error
             .clone()
@@ -1346,6 +1482,18 @@ impl Render for BrowserViewport {
             .or_else(|| {
                 if self.frame.is_some() || empty {
                     None
+                } else if browser.canvas.is_some() {
+                    Some(
+                        match browser.engine.as_ref().map(|engine| engine.startup.get()) {
+                            Some(Startup::Downloading) => {
+                                "Downloading Chromium for Canvas (first use)…"
+                            }
+                            Some(Startup::Installing) => "Installing Chromium for Canvas…",
+                            Some(Startup::Ready) => "Rendering Canvas…",
+                            _ => "Starting Chromium…",
+                        }
+                        .into(),
+                    )
                 } else if page.interactive() {
                     Some("Loading page…".into())
                 } else {
@@ -1431,6 +1579,16 @@ impl Render for BrowserViewport {
                 .bg(bg)
                 .text_color(muted)
                 .child(notice)
+                .when(retry, |notice| {
+                    let surface = surface.downgrade();
+                    notice.child(div().debug_selector(|| "retry-canvas".into()).child(
+                        Button::new("retry-canvas").label("Retry").small().on_click(
+                            move |_, _, cx| {
+                                let _ = surface.update(cx, |view, cx| view.retry_canvas(cx));
+                            },
+                        ),
+                    ))
+                })
         }));
 
         viewport.into_any_element()
@@ -1444,7 +1602,7 @@ impl Render for BrowserSurface {
         let page = &self.pages[self.selected];
         let tabs =
             (self.pages.len() > 1 || page.owner.is_agent()).then(|| self.render_page_tabs(cx));
-        let toolbar = self.render_toolbar(cx);
+        let canvas = self.canvas.is_some();
         div()
             .id("browser-surface")
             .debug_selector(|| "browser-surface".into())
@@ -1453,8 +1611,8 @@ impl Render for BrowserSurface {
             .flex_col()
             .bg(bg)
             .text_color(foreground)
-            .children(tabs)
-            .child(toolbar)
+            .children(tabs.filter(|_| !canvas))
+            .when(!canvas, |view| view.child(self.render_toolbar(cx)))
             .child(
                 self.viewport
                     .clone()
@@ -1655,6 +1813,75 @@ mod tests {
     }
 
     #[test]
+    fn canvas_unmount_releases_shared_browser_page_and_reopens_fresh() {
+        use super::*;
+
+        let mut app = gpui::TestAppContext::single();
+        app.add_empty_window().update(|window, cx| {
+            let (outbox, commands) = smol::channel::bounded(16);
+            let engine = Rc::new(Engine {
+                outbox,
+                routes: RefCell::new(HashMap::new()),
+                frames: Arc::new(LatestFrames::default()),
+                stopped: Cell::new(false),
+                startup: Cell::new(Startup::Starting),
+            });
+            cx.set_global(EngineRef(Rc::downgrade(&engine)));
+            let html: Arc<str> = Arc::from("<p>Canvas</p>");
+            let source = crate::canvas_source::CanvasSource::Html(html);
+            let view = cx.new(|cx| {
+                BrowserSurface::new_canvas(
+                    CanvasPreview {
+                        source: source.clone(),
+                        project: None,
+                    },
+                    window,
+                    cx,
+                )
+            });
+            view.update(cx, |view, cx| {
+                let area = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(400.), px(500.)));
+                view.viewport(area, window, cx);
+                assert!(
+                    commands.is_empty(),
+                    "unmounted Canvas must not open Chromium pages"
+                );
+                let mut previous = None;
+                for _ in 0..2 {
+                    view.set_mounted(true, window, cx);
+                    view.viewport(area, window, cx);
+                    let Outbound::Canvas(open, preview) = commands.try_recv().unwrap() else {
+                        panic!("Canvas did not open a local preview");
+                    };
+                    let id = open["tab_id"].as_u64().unwrap();
+                    assert_ne!(Some(id), previous);
+                    assert!(preview.source.same(&source));
+                    assert!(Rc::ptr_eq(view.engine.as_ref().unwrap(), &engine));
+                    assert!(engine.routes.borrow().contains_key(&id));
+                    assert!(
+                        matches!(commands.try_recv().unwrap(), Outbound::Manual(value)
+                        if value["tab_ids"] == json!([id]))
+                    );
+
+                    view.set_mounted(false, window, cx);
+                    assert!(view.engine.is_none());
+                    assert!(engine.routes.borrow().is_empty());
+                    assert!(
+                        matches!(commands.try_recv().unwrap(), Outbound::Manual(value)
+                        if value["tab_ids"] == json!([]))
+                    );
+                    assert!(
+                        matches!(commands.try_recv().unwrap(), Outbound::Manual(value)
+                        if value["type"] == "close_tab" && value["tab_id"] == id)
+                    );
+                    assert!(commands.is_empty());
+                    previous = Some(id);
+                }
+            })
+        });
+    }
+
+    #[test]
     fn browser_startup_keeps_motion_out_and_sends_latest_size() {
         use super::*;
         use gpui::{MouseDownEvent, point, size};
@@ -1667,6 +1894,7 @@ mod tests {
                 routes: RefCell::new(HashMap::new()),
                 frames: Arc::new(LatestFrames::default()),
                 stopped: Cell::new(false),
+                startup: Cell::new(Startup::Starting),
             });
             cx.set_global(EngineRef(Rc::downgrade(&engine)));
             let view = cx.new(|cx| {
@@ -1686,6 +1914,7 @@ mod tests {
                 view.viewport(bounds(320.), window, cx);
                 let value = |outbound| match outbound {
                     Outbound::Manual(value) | Outbound::Agent(value, _) => value,
+                    Outbound::Canvas(_, _) => panic!("regular Browser should not send Canvas HTML"),
                 };
                 let recv = || value(commands.try_recv().unwrap());
                 let open = recv();

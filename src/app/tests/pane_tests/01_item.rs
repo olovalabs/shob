@@ -396,6 +396,45 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-context-surface").is_none());
     assert!(cx.debug_bounds("files-workspace").is_some());
+    #[cfg(embedded_browser)]
+    {
+        click(&mut cx, "add-tool-panel-surface");
+        click(&mut cx, "tool-panel-choose-canvas");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("tool-panel-canvas").is_some());
+        assert!(cx.debug_bounds("browser-page").is_none());
+        app_state.read_with(&cx, |state, cx| {
+            assert!(state.live_canvas.is_none(), "blank Canvas must not mount Chromium");
+            let saved = state.saved_workspace(cx);
+            let pane = saved.projects[0].sessions[0].panes.iter().find(|pane| pane.id == owner).unwrap();
+            assert!(pane.canvas.as_ref().is_some_and(|canvas| canvas.open && canvas.selected && canvas.html.is_none()));
+        });
+        let started = cx.update_window_entity(&app_state, |state, _, cx| {
+            let started = crate::browser_surface::test_browser_engine(cx);
+            state.pane_mut(owner).unwrap().canvas.source = Some(CanvasSource::Html(Arc::from("<button>Test</button>")));
+            cx.notify();
+            started
+        });
+        cx.draw_frame().unwrap();
+        let viewport = cx.debug_bounds("browser-page").expect("Canvas browser viewport");
+        assert!(viewport.size.width > px(0.0) && viewport.size.height > px(0.0), "{viewport:?}");
+        assert!(started(), "a populated Canvas must send its preview request");
+        cx.update_window_entity(&app_state, |state, _, cx| {
+            state.live_canvas.as_ref().unwrap().view.update(cx, |view, cx| {
+                view.test_canvas_frame_timeout(cx);
+            });
+        });
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("retry-canvas").is_some(), "a stalled Canvas must offer Retry");
+        click(&mut cx, "retry-canvas");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("retry-canvas").is_none());
+        assert!(started(), "Retry must send a fresh preview request");
+        click(&mut cx, "close-canvas-tab");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("tool-panel-canvas").is_none());
+        assert!(cx.debug_bounds("files-workspace").is_some());
+    }
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.select_tool_panel_tab(owner, second, window, cx);
         state.open_project_diff(second, window, cx);
@@ -425,6 +464,117 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-panel-tabs").is_none());
     assert!(cx.debug_bounds("open-tool-panel").is_none());
+}
+
+#[cfg(embedded_browser)]
+#[test]
+fn canvas_artifact_streams_as_a_card_and_replays_without_starting_a_browser() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(1100.), px(900.)));
+    let click = |cx: &mut gpui::VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).expect(selector).center();
+        cx.simulate_mouse_move(center, None, Modifiers::none());
+        cx.simulate_click(center, Modifiers::none());
+        cx.draw_frame().unwrap();
+    };
+    let capture = |cx: &mut gpui::VisualTestContext, name| {
+        if let Some(dir) = std::env::var_os("SHOB_CANVAS_CAPTURE_DIR") {
+            cx.update(|window, _| {
+                window.render_to_image().unwrap().save(PathBuf::from(dir).join(name)).unwrap();
+            });
+        }
+    };
+    let html = "  <!doctype html><html><body><button>Canvas fixture</button></body></html>\n";
+    let sent_preview = cx.update_window_entity(&state, |state, window, cx| {
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
+        state.pane_mut(1).unwrap().one_mode = true;
+        state.ensure_panes_input_state(window, cx);
+        assert!(state.set_chat_mode(1, true, window, cx));
+        let pane = state.pane_mut(1).unwrap();
+        pane.canvas.turn_enabled = true;
+        pane.chat.messages = vec![
+            Arc::new(ChatMessage::new(ChatRole::User, "@canvas build a page".into())),
+            Arc::new(ChatMessage::new(ChatRole::Assistant, String::new())),
+        ];
+        assert!(append_chat_stream_delta(
+            &mut pane.chat.messages, ChatRole::Assistant, &format!("```canvas-html\n{html}"), false,
+        ));
+        pane.chat.mark_active_dirty();
+        cx.notify();
+        crate::browser_surface::test_browser_engine(cx)
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("canvas-artifact-pending").is_some());
+    assert!(cx.debug_bounds("canvas-artifact-copy").is_none());
+    assert!(cx.debug_bounds("browser-page").is_none());
+    capture(&mut cx, "generating.png");
+
+    let reply = cx.update_window_entity(&state, |state, _, cx| {
+        let pane = state.pane_mut(1).unwrap();
+        append_chat_stream_delta(&mut pane.chat.messages, ChatRole::Assistant, "```\n\nCreated a page.", false);
+        finish_chat_streaming(&mut pane.chat.messages);
+        assert!(pane.canvas.apply_turn(&pane.chat.messages));
+        pane.chat.invalidate_message_row(1);
+        cx.notify();
+        pane.chat.messages[1].text.clone()
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("canvas-artifact-pending").is_none());
+    assert!(cx.debug_bounds("canvas-artifact-inline").is_some());
+    assert!(cx.debug_bounds("tool-panel-canvas").is_none());
+    assert!(sent_preview());
+    click(&mut cx, "canvas-artifact-copy");
+    assert_eq!(cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())).as_deref(), Some(html));
+    capture(&mut cx, "completed.png");
+
+    click(&mut cx, "canvas-artifact-open");
+    assert!(cx.debug_bounds("tool-panel-canvas").is_some());
+    assert!(cx.debug_bounds("canvas-artifact-inline").is_none());
+    click(&mut cx, "close-canvas-tab");
+    assert!(cx.debug_bounds("canvas-artifact-inline").is_some());
+    click(&mut cx, "canvas-artifact-preview");
+    assert!(cx.debug_bounds("browser-page").is_none());
+
+    cx.update_window_entity(&state, |state, _, cx| {
+        let pane = state.pane_mut(1).unwrap();
+        pane.canvas = CanvasState::restore(pane.canvas.snapshot());
+        pane.chat.messages[1] = Arc::new(ChatMessage::new(ChatRole::Assistant, reply));
+        pane.chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("canvas-artifact-ready").is_some());
+    assert!(cx.debug_bounds("browser-page").is_none());
+    click(&mut cx, "canvas-artifact-preview");
+    assert!(cx.debug_bounds("canvas-artifact-inline").is_some());
+    click(&mut cx, "canvas-artifact-copy");
+    assert_eq!(cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())).as_deref(), Some(html));
+
+    let project_preview = cx.update_window_entity(&state, |state, _, cx| {
+        let pane = state.pane_mut(1).unwrap();
+        pane.chat.messages = vec![
+            Arc::new(ChatMessage::new(ChatRole::User, "@canvas render my clip".into())),
+            Arc::new(ChatMessage::new(ChatRole::Assistant, String::new())),
+        ];
+        push_chat_event(&mut pane.chat.messages, agent_bridge::AgentEvent::Text(
+            "```canvas-project\nclip-c14a\n```\n".into(),
+        ));
+        pane.canvas.turn_enabled = true;
+        finish_chat_streaming(&mut pane.chat.messages);
+        assert!(pane.canvas.apply_turn(&pane.chat.messages));
+        pane.chat.mark_active_dirty();
+        cx.notify();
+        crate::browser_surface::test_browser_engine(cx)
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("canvas-artifact-inline").is_some());
+    assert!(project_preview());
+    click(&mut cx, "canvas-artifact-copy");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())).as_deref(),
+        Some(".shob/canvas/clip-c14a"),
+    );
 }
 
 #[test]

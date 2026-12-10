@@ -1033,6 +1033,7 @@ fn codex_markdown_reference_capture() {
                     list_state: None,
                     preserve_anchor: false,
                     host: UiHost::new(cx.weak_entity()),
+                    inline_canvas: None,
                 };
                 div().size_full().overflow_hidden().bg(tokens.chat().background)
                     .font_family(cx.theme().font_family.clone()).pt(px(28.))

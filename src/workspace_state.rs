@@ -173,7 +173,18 @@ pub struct SavedBrowser {
 pub enum ToolPanelTab {
     Context,
     Plan,
+    Canvas,
     Pane(usize),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedCanvas {
+    pub open: bool,
+    pub selected: bool,
+    pub html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -201,6 +212,8 @@ pub struct SavedPane {
     pub tool_panel_hidden: bool,
     pub context_tab_open: bool,
     pub context_tab_selected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<SavedCanvas>,
     pub tool_panel_chooser_open: bool,
     pub tool_panel_file: Option<PathBuf>,
     pub tool_panel_chat_ratio: Option<f32>,
@@ -418,7 +431,7 @@ impl SavedWorkspace {
                     let mut seen_tabs = HashSet::new();
                     pane.tool_panel_order.retain_mut(|tab| {
                         match tab {
-                            ToolPanelTab::Context => {}
+                            ToolPanelTab::Context | ToolPanelTab::Canvas => {}
                             ToolPanelTab::Plan => return false,
                             ToolPanelTab::Pane(id) => {
                                 let Some(remapped) = remap(*id) else {

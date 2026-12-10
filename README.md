@@ -46,6 +46,33 @@ In desktop agent chat, ask for an inline stacked bar chart. For example: “Char
 
 Open **Browser** from an agent thread’s right panel on Linux, macOS, or Windows. See the [Browser setup requirements](docs/guide.md#right-panel-and-git).
 
+To install the shared Chromium engine without opening the panel, run
+`shob browser install` (or `cargo run --locked -- browser install` from source).
+Chromium's terminal logs are quiet by default. To see them when troubleshooting,
+start Shob with `SHOB_DIAGNOSTICS=1`.
+
+### Canvas
+
+Open **Canvas** from an agent thread’s right panel, or start a chat request
+with `@canvas`, for example `@canvas build an interactive checklist`. Chat
+shows a generation card instead of streaming HTML, then previews the
+artifact inline. Past artifacts can be reopened from their chat cards.
+Canvas HTML, CSS, and JavaScript run in the same Chromium engine as Browser.
+Frameworks such as React must be bundled locally; external requests aren’t
+supported.
+
+For multi-file artifacts, the agent can create a named folder under
+`.shob/canvas/` in the active project. The folder needs an `index.html` and
+local, relative asset URLs. The preview gets a private copy of the folder,
+not access to the rest of the project. Bundles are limited to 128 MiB and
+256 entries. The agent can use installed tools such as FFmpeg to generate
+WebM clips under its normal tool permissions.
+
+Canvas saves its source with the thread. Inline chat and the right panel
+share one live Canvas preview. Temporary page state,
+such as form values or JavaScript variables, resets when you reopen it. The
+first non-empty Canvas may download the browser engine.
+
 ### Voice dictation
 
 Download a model in **Settings → Voice → Models** and set it as the default to show the mic in the agent composer. **Settings → Voice → Input Device** lists connected microphones and updates when devices are plugged in or removed. **System Default** follows your OS; choosing a specific microphone saves that preference. If it disconnects, reconnect it or choose another input before recording.

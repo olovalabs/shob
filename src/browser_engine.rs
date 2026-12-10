@@ -16,6 +16,8 @@ use windows::{ARTIFACT, BUNDLE, check_bundle, command as desktop_command};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use async_process::{Child, Command};
 use base64_simd::STANDARD;
+use cap_fs_ext::{DirExt as _, FollowSymlinks, MetadataExt as _, OpenOptionsFollowExt as _};
+use cap_std::{ambient_authority, fs::Dir};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -51,6 +53,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::browser_automation::Reply;
+use crate::canvas_source::CanvasSource;
 
 #[cfg(target_os = "linux")]
 const BUNDLE: &str = "OpenCode Browser Engine";
@@ -100,13 +103,29 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const STARTUP_POLL: Duration = Duration::from_millis(50);
 
 pub(crate) enum Event {
+    Startup(Startup),
     Message(Value),
     Error(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Startup {
+    Starting,
+    Downloading,
+    Installing,
+    Ready,
+}
+
 pub(crate) enum Outbound {
+    Canvas(Value, CanvasPreview),
     Manual(Value),
     Agent(Value, Arc<AgentGuard>),
+}
+
+#[derive(Clone)]
+pub(crate) struct CanvasPreview {
+    pub source: CanvasSource,
+    pub project: Option<PathBuf>,
 }
 
 pub(crate) struct AgentGuard {
@@ -392,7 +411,8 @@ async fn run(
     frames: &Arc<LatestFrames>,
 ) -> Result<()> {
     let guard = commands.clone();
-    let Some(mut process) = smol::unblock(move || prepare(&guard)).await? else {
+    let progress = events.clone();
+    let Some(mut process) = smol::unblock(move || prepare(&guard, &progress)).await? else {
         return Ok(());
     };
     #[cfg(target_os = "linux")]
@@ -447,9 +467,10 @@ async fn run(
         .await? else {
             return Ok(());
         };
+        let _ = events.send(Event::Startup(Startup::Ready)).await;
         let writer = connected.insert(writer);
         race(
-            write_commands(writer, commands, agent_tools),
+            write_commands(writer, commands, agent_tools, process.socket_dir.path(), events),
             read_events(reader, line, events, frames),
         )
         .await
@@ -469,7 +490,7 @@ struct EngineProcess {
     audio: Option<audio::Playback>,
 }
 
-fn prepare(commands: &Receiver<Outbound>) -> Result<Option<EngineProcess>> {
+fn prepare(commands: &Receiver<Outbound>, events: &Sender<Event>) -> Result<Option<EngineProcess>> {
     if commands.is_closed() {
         return Ok(None);
     }
@@ -480,7 +501,10 @@ fn prepare(commands: &Receiver<Outbound>) -> Result<Option<EngineProcess>> {
         .find(|path| fs::metadata(path).is_ok_and(|m| m.is_file() && executable(&m)))
         .context("Browser requires Bubblewrap (bwrap) with Linux user namespaces enabled")?;
     let data = std::path::absolute(crate::paths::data_dir())?;
-    let bundle = install(&data.join("tools"), commands).context("installing browser engine")?;
+    let bundle = install(&data.join("tools"), commands, |phase| {
+        let _ = events.try_send(Event::Startup(phase));
+    })
+    .context("installing browser engine")?;
     if commands.is_closed() {
         return Ok(None);
     }
@@ -514,10 +538,16 @@ fn prepare(commands: &Receiver<Outbound>) -> Result<Option<EngineProcess>> {
     let (mut cmd, audio) = sandbox_command(bwrap, &bundle, &profile, socket_dir.path());
     #[cfg(not(target_os = "linux"))]
     let mut cmd = desktop_command(&bundle, &profile, &socket_dir.path().join(SOCKET_NAME));
+    let _ = events.try_send(Event::Startup(Startup::Starting));
+    let stderr = if crate::diagnostics::enabled() {
+        Stdio::inherit()
+    } else {
+        Stdio::null()
+    };
     let child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(stderr)
         .kill_on_drop(true)
         .spawn()
         .context("starting the browser engine")?;
@@ -697,14 +727,14 @@ async fn write_commands(
     stream: &mut (impl AsyncWrite + Unpin),
     commands: &Receiver<Outbound>,
     agent_tools: bool,
+    socket_dir: &Path,
+    events: &Sender<Event>,
 ) -> Result<()> {
     let mut buffer = CommandBuffer(Vec::new());
+    let mut canvas_files = HashMap::new();
     while !commands.is_closed() {
         let Ok(command) = commands.recv().await else {
             break;
-        };
-        let value = match &command {
-            Outbound::Manual(value) | Outbound::Agent(value, _) => value,
         };
         if let Outbound::Agent(_, guard) = &command
             && !agent_tools
@@ -717,15 +747,159 @@ async fn write_commands(
             }
             continue;
         }
+        let (value, closed, guard) = match command {
+            Outbound::Canvas(mut value, preview) => {
+                let id = value["tab_id"]
+                    .as_u64()
+                    .context("Canvas tab is missing its ID")?;
+                let path = socket_dir.to_owned();
+                match smol::unblock(move || stage_canvas(&path, &preview)).await {
+                    Ok((dir, root)) => {
+                        value["preview"] =
+                            json!({"kind":"local", "root":root, "document":"index.html"});
+                        canvas_files.insert(id, dir);
+                    }
+                    Err(error) => {
+                        let _ = events
+                            .send(Event::Message(json!({
+                                "type":"refused", "tab_id":id,
+                                "reason":format!("Could not prepare Canvas: {error}")
+                            })))
+                            .await;
+                        continue;
+                    }
+                }
+                (value, None, None)
+            }
+            Outbound::Manual(value) => {
+                let closed = (value["type"] == "close_tab")
+                    .then(|| value["tab_id"].as_u64())
+                    .flatten();
+                (value, closed, None)
+            }
+            Outbound::Agent(value, guard) => (value, None, Some(guard)),
+        };
         buffer.0.clear();
-        serde_json::to_writer(&mut buffer, value).context("encoding browser input")?;
+        serde_json::to_writer(&mut buffer, &value).context("encoding browser input")?;
         buffer.0.push(b'\n');
-        if let Outbound::Agent(_, guard) = &command
-            && !guard.is_live()
-        {
+        if guard.is_some_and(|guard| !guard.is_live()) {
             continue;
         }
         write_line(stream, &buffer.0).await?;
+        if let Some(dir) = closed.and_then(|id| canvas_files.remove(&id)) {
+            smol::unblock(move || drop(dir)).await;
+        }
+    }
+    Ok(())
+}
+
+fn stage_canvas(socket_dir: &Path, preview: &CanvasPreview) -> Result<(tempfile::TempDir, String)> {
+    let dir = tempfile::Builder::new()
+        .prefix("canvas-")
+        .tempdir_in(socket_dir)?;
+    match &preview.source {
+        CanvasSource::Html(html) => {
+            let mut out = File::create(dir.path().join("index.html"))?;
+            out.write_all(br#"<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">"#)?;
+            out.write_all(html.as_bytes())?;
+        }
+        CanvasSource::Project(name) => {
+            ensure!(
+                CanvasSource::project(name).as_ref() == Some(&preview.source),
+                "invalid Canvas folder name"
+            );
+            let project = preview
+                .project
+                .as_deref()
+                .context("Canvas project is unavailable")?;
+            let bundle = Dir::open_ambient_dir(project, ambient_authority())?
+                .open_dir_nofollow(".shob")?
+                .open_dir_nofollow("canvas")?
+                .open_dir_nofollow(name.as_ref())
+                .context("opening the project Canvas folder")?;
+            copy_canvas_bundle(&bundle, dir.path(), 0, &mut 256, &mut (128 * 1024 * 1024))?;
+            ensure!(
+                dir.path().join("index.html").is_file(),
+                "Canvas folder needs an index.html file"
+            );
+        }
+    }
+    let root = if cfg!(target_os = "linux") {
+        Path::new("/ipc").join(
+            dir.path()
+                .file_name()
+                .context("Canvas directory has no name")?,
+        )
+    } else {
+        dir.path().to_owned()
+    };
+    let root = root
+        .to_str()
+        .context("Canvas directory is not UTF-8")?
+        .to_owned();
+    Ok((dir, root))
+}
+
+fn copy_canvas_bundle(
+    source: &Dir,
+    destination: &Path,
+    depth: usize,
+    entries_left: &mut usize,
+    bytes_left: &mut u64,
+) -> Result<()> {
+    ensure!(depth <= 12, "Canvas folder is nested too deeply");
+    for entry in source.entries()? {
+        *entries_left = entries_left
+            .checked_sub(1)
+            .context("Canvas folder has more than 256 entries")?;
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().context("Canvas filenames must be UTF-8")?;
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        ensure!(
+            !name
+                .chars()
+                .any(|c| c.is_control() || "\\/:*?\"<>|".contains(c)),
+            "Canvas folder contains an unsupported filename"
+        );
+        let target = destination.join(name);
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let child = source.open_dir_nofollow(name)?;
+            fs::create_dir(&target)?;
+            copy_canvas_bundle(&child, &target, depth + 1, entries_left, bytes_left)?;
+        } else {
+            ensure!(
+                kind.is_file(),
+                "Canvas folder can contain only regular files and directories"
+            );
+            let mut options = cap_std::fs::OpenOptions::new();
+            options.read(true).follow(FollowSymlinks::No);
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt as _;
+                options.custom_flags(libc::O_NONBLOCK);
+            }
+            let file = source.open_with(name, &options)?;
+            let metadata = file.metadata()?;
+            ensure!(
+                metadata.is_file() && metadata.nlink() == 1,
+                "Canvas files cannot be links or special files"
+            );
+            ensure!(
+                metadata.len() <= *bytes_left,
+                "Canvas folder exceeds 128 MiB"
+            );
+            let copied = io::copy(
+                &mut file.take(*bytes_left + 1),
+                &mut File::create_new(target)?,
+            )?;
+            *bytes_left = bytes_left
+                .checked_sub(copied)
+                .context("Canvas folder exceeds 128 MiB")?;
+        }
     }
     Ok(())
 }
@@ -954,7 +1128,27 @@ fn installed_bundle(directory: &Path) -> Result<PathBuf> {
     Ok(bundle)
 }
 
-fn install(tools: &Path, commands: &Receiver<Outbound>) -> Result<PathBuf> {
+pub(crate) fn install_cli() -> Result<()> {
+    let (_keep_open, commands) = bounded(1);
+    let tools = std::path::absolute(crate::paths::data_dir())?.join("tools");
+    let bundle = install(&tools, &commands, |phase| match phase {
+        Startup::Downloading => eprintln!(
+            "Downloading Chromium (about {} MB)…",
+            ARTIFACT.size.div_ceil(1_000_000)
+        ),
+        Startup::Installing => eprintln!("Unpacking Chromium…"),
+        _ => {}
+    })
+    .context("installing Shob's browser engine")?;
+    println!("Browser engine ready at {}", bundle.display());
+    Ok(())
+}
+
+fn install(
+    tools: &Path,
+    commands: &Receiver<Outbound>,
+    progress: impl Fn(Startup),
+) -> Result<PathBuf> {
     let destination = tools.join(CACHE);
     match fs::symlink_metadata(&destination) {
         Ok(_) => return installed_bundle(&destination),
@@ -967,7 +1161,9 @@ fn install(tools: &Path, commands: &Receiver<Outbound>) -> Result<PathBuf> {
         .tempdir_in(tools)?;
     let archive = temporary.path().join("engine");
     let stage = temporary.path().join("stage");
+    progress(Startup::Downloading);
     download(&archive, commands).context("downloading the pinned OpenCode browser engine")?;
+    progress(Startup::Installing);
     fs::create_dir(&stage)?;
     let file = File::open(archive)?;
     #[cfg(not(target_os = "macos"))]
@@ -1093,6 +1289,248 @@ fn unpack(source: impl Read, destination: &Path, commands: &Receiver<Outbound>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn inline_canvas(html: &str) -> CanvasPreview {
+        CanvasPreview {
+            source: CanvasSource::Html(Arc::from(html)),
+            project: None,
+        }
+    }
+
+    #[test]
+    fn canvas_stages_only_a_self_contained_document() {
+        let socket = tempfile::tempdir().unwrap();
+        let html = "<button onclick=\"this.textContent='Done'\">Go</button>";
+        let (dir, root) = stage_canvas(socket.path(), &inline_canvas(html)).unwrap();
+        let file = dir.path().join("index.html");
+        let content = fs::read_to_string(&file).unwrap();
+        assert!(content.starts_with("<!doctype html>") && content.contains("default-src 'none'"));
+        assert!(content.ends_with(html));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert!(root.ends_with(dir.path().file_name().unwrap().to_str().unwrap()));
+        drop(dir);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn canvas_project_stages_only_regular_files_from_its_own_folder() -> Result<()> {
+        let socket = tempfile::tempdir()?;
+        let project = tempfile::tempdir()?;
+        let folder = project.path().join(".shob/canvas/demo-f39a");
+        fs::create_dir_all(folder.join("assets"))?;
+        fs::write(
+            folder.join("index.html"),
+            "<script src='assets/app.js'></script>",
+        )?;
+        fs::write(folder.join("assets/app.js"), "document.title = 'Demo';")?;
+        fs::write(folder.join(".env"), "not visible")?;
+        let outside = project.path().join("outside.txt");
+        fs::write(&outside, "not visible")?;
+        let preview = CanvasPreview {
+            source: CanvasSource::project("demo-f39a").unwrap(),
+            project: Some(project.path().to_owned()),
+        };
+        let (staged, _) = stage_canvas(socket.path(), &preview)?;
+        assert_eq!(
+            fs::read_to_string(staged.path().join("assets/app.js"))?,
+            "document.title = 'Demo';"
+        );
+        assert!(!staged.path().join(".env").exists());
+        assert!(!staged.path().join("outside.txt").exists());
+        fs::hard_link(&outside, folder.join("linked.txt"))?;
+        assert!(stage_canvas(socket.path(), &preview).is_err());
+        fs::remove_file(folder.join("linked.txt"))?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, folder.join("linked.txt"))?;
+            assert!(stage_canvas(socket.path(), &preview).is_err());
+            fs::remove_file(folder.join("linked.txt"))?;
+            let real = folder.with_extension("real");
+            fs::rename(&folder, &real)?;
+            std::os::unix::fs::symlink(&real, &folder)?;
+            assert!(stage_canvas(socket.path(), &preview).is_err());
+            fs::remove_file(&folder)?;
+            fs::rename(real, &folder)?;
+        }
+        File::create(folder.join("big.webm"))?.set_len(128 * 1024 * 1024 + 1)?;
+        assert!(stage_canvas(socket.path(), &preview).is_err());
+        fs::remove_file(folder.join("big.webm"))?;
+        fs::remove_file(folder.join("index.html"))?;
+        assert!(stage_canvas(socket.path(), &preview).is_err());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "downloads the pinned Chromium engine and needs working Bubblewrap"]
+    fn chromium_canvas_clicks_and_shuts_down() -> Result<()> {
+        use std::{collections::HashSet, sync::atomic::AtomicUsize};
+
+        fn descendants(pid: u32) -> HashSet<u32> {
+            let mut seen = HashSet::new();
+            let mut pending = vec![pid];
+            while let Some(parent) = pending.pop() {
+                for task in fs::read_dir(format!("/proc/{parent}/task"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    let children =
+                        fs::read_to_string(task.path().join("children")).unwrap_or_default();
+                    for child in children.split_whitespace().filter_map(|id| id.parse().ok()) {
+                        if seen.insert(child) {
+                            pending.push(child);
+                        }
+                    }
+                }
+            }
+            seen
+        }
+
+        fn memory_kib(pid: u32, file: &str, key: &str) -> Option<usize> {
+            fs::read_to_string(format!("/proc/{pid}/{file}"))
+                .ok()?
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix(key)?
+                        .split_whitespace()
+                        .next()?
+                        .parse()
+                        .ok()
+                })
+        }
+
+        async fn await_color(frames: &LatestFrames, rgb: [u8; 4], timeout: Duration) -> Result<()> {
+            let mut updates = Vec::new();
+            before(
+                timeout,
+                async {
+                    while frames.wait(&mut updates).await {
+                        for update in updates.drain(..) {
+                            if update.schedule {
+                                frames.request_decode(update.request);
+                            }
+                            if let Some(image) = update.image {
+                                let image = image?;
+                                let offset = (75 * image.size(0).width.0 as usize + 100) * 4;
+                                if image
+                                    .as_bytes(0)
+                                    .and_then(|bytes| bytes.get(offset..offset + 4))
+                                    == Some(rgb.as_slice())
+                                {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    bail!("Canvas frame channel closed")
+                },
+                "waiting for a Chromium Canvas frame",
+            )
+            .await
+        }
+
+        ensure!(
+            std::env::var_os("SHOB_DATA_DIR").is_some(),
+            "use a scratch SHOB_DATA_DIR"
+        );
+        smol::block_on(async {
+            let (send, commands) = bounded(INPUT_QUEUE);
+            let (events, recv) = bounded(EVENT_QUEUE);
+            let frames = Arc::new(LatestFrames::default());
+            let decoder = frames.clone();
+            let _decode = smol::spawn(async move { decoder.decode().await });
+            let engine_frames = frames.clone();
+            let engine = smol::spawn(async move {
+                let result = run(&commands, &events, &engine_frames).await;
+                engine_frames.clear();
+                result
+            });
+            let tab = 91;
+            let pages_seen = Arc::new(AtomicUsize::new(0));
+            let observed = pages_seen.clone();
+            let _events = smol::spawn(async move {
+                while let Ok(event) = recv.recv().await {
+                    if let Event::Message(message) = event {
+                        if message["type"] == "refused" {
+                            eprintln!("engine refused Canvas: {}", message["reason"]);
+                        }
+                        if message["tab"]["preview"].as_str() == Some("local") {
+                            observed.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            });
+            let html = r#"<style>html,body {margin:0;background:red} button {width:80px;height:40px}</style>
+                <button id="counter">Click</button><script>
+                let count = 0;
+                document.querySelector('button').onclick = () => {
+                    document.body.style.background = ++count === 1 ? 'lime' : 'blue';
+                    document.body.style.minHeight = '100vh';
+                };
+                </script>"#;
+            let preview = match std::env::var_os("SHOB_CANVAS_TEST_PROJECT") {
+                Some(project) => CanvasPreview {
+                    source: CanvasSource::project("media-preview").unwrap(),
+                    project: Some(project.into()),
+                },
+                None => inline_canvas(html),
+            };
+            let visible = frames.show(None, Some(tab)).unwrap();
+            send.send(Outbound::Canvas(json!({"type":"open_tab", "tab_id":tab, "url":"about:blank",
+                    "width_pt":800, "height_pt":600, "scale":1, "focused":false, "context":{"kind":"default"}}), preview)).await?;
+            send.send(Outbound::Manual(
+                json!({"type":"set_visible_tabs", "tab_ids":visible}),
+            ))
+            .await?;
+            let click = async || {
+                for up in [false, true] {
+                    send.send(Outbound::Manual(
+                        json!({"type":"mouse_button", "tab_id":tab,
+                        "x":20, "y":12, "button":"primary", "up":up, "clicks":1, "mods":0}),
+                    ))
+                    .await?;
+                }
+                Ok::<(), anyhow::Error>(())
+            };
+            let result: Result<()> = async {
+                await_color(&frames, [0, 0, 255, 255], Duration::from_secs(155)).await?;
+                click().await?;
+                await_color(&frames, [0, 255, 0, 255], Duration::from_secs(10)).await?;
+                click().await?;
+                await_color(&frames, [255, 0, 0, 255], Duration::from_secs(10)).await?;
+                ensure!(
+                    pages_seen.load(Ordering::Relaxed) != 0,
+                    "no isolated Local preview"
+                );
+                let processes = descendants(std::process::id());
+                ensure!(!processes.is_empty(), "Chromium process tree was not found");
+                let pss: Option<usize> = processes
+                    .iter()
+                    .map(|&pid| memory_kib(pid, "smaps_rollup", "Pss:"))
+                    .sum();
+                if let Some(pss) = pss {
+                    eprintln!("Chromium descendants: {pss} KiB PSS with Canvas displayed");
+                } else {
+                    let rss: Option<usize> = processes
+                        .iter()
+                        .map(|&pid| memory_kib(pid, "status", "VmRSS:"))
+                        .sum();
+                    eprintln!(
+                        "Chromium descendants: {} KiB summed RSS with Canvas displayed",
+                        rss.context("could not measure Chromium process memory")?
+                    );
+                }
+                Ok(())
+            }
+            .await;
+            send.close();
+            engine.await?;
+            result?;
+            assert!(descendants(std::process::id()).is_empty());
+            Ok(())
+        })
+    }
 
     #[test]
     fn rejects_archive_paths_outside_the_bundle() {

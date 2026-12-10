@@ -11,6 +11,7 @@ impl AppState {
             index,
             running,
             copy_range,
+            ..
         } = options;
         let ChatRenderContext {
             tokens,
@@ -237,6 +238,15 @@ impl AppState {
                     .text_color(markdown_text_color);
 
                 let stream = message.stream.as_ref().filter(|_| message.streaming);
+                let canvas_pending = stream.is_some_and(|view| view.canvas.first.is_some());
+                let canvas = (!message.streaming).then(|| message.canvas_reply()).flatten();
+                if canvas_pending || canvas.is_some_and(|reply| reply.has_artifact && reply.update != Some(None)) {
+                    body = body.child(render_canvas_artifact(
+                        &options, canvas_pending,
+                        canvas.and_then(|reply| reply.update.as_ref()?.as_ref()),
+                        host, tokens, measurement_ready,
+                    ));
+                }
                 let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
                 body = body.child(chat_markdown_view(
                     id,
@@ -256,7 +266,7 @@ impl AppState {
                         .text_size(px(12.0)).text_color(chat.muted)
                         .child("Receiving interactive preview…"));
                 }
-                if stream.is_some_and(|view| view.plain_tail) {
+                if !canvas_pending && stream.is_some_and(|view| view.plain_tail) {
                     body = body.child(chat_stream_preview_notice(tokens))
                         .child(chat_stream_copy(host, pane_id, index, tokens));
                 }
@@ -767,6 +777,8 @@ impl AppState {
                                 index,
                                 running: message.streaming,
                                 copy_range: None,
+                                inline_canvas: None,
+                                canvas_controls: false,
                             },
                             &host,
                             ChatRenderContext {

@@ -223,6 +223,17 @@ fn main() -> Result<ExitCode> {
         Some("status-event") => cli::run_status_event(),
         Some("status") => cli::run_status(&args.skip(1).collect::<Vec<_>>()),
         Some("update") => updater::run_cli(args.skip(1)),
+        Some("browser") => {
+            args.next();
+            anyhow::ensure!(args.next().as_deref() == Some("install") && args.next().is_none(),
+                "usage: shob browser install");
+            #[cfg(embedded_browser)]
+            {
+                crate::browser_engine::install_cli()
+            }
+            #[cfg(not(embedded_browser))]
+            anyhow::bail!("The embedded browser engine is unavailable on this platform");
+        }
         Some("token-bench") => {
             let code = token_efficiency::bench_main::run(args.skip(1));
             return match code {
@@ -243,6 +254,8 @@ fn main() -> Result<ExitCode> {
             println!(
                 "\nShob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run the agent CLI explicitly\n  update [--check]            Check for or install a Shob update\n  token-bench [--fixtures DIR] [--out FILE] Run token-efficiency benchmarks\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ..."
             );
+            #[cfg(embedded_browser)]
+            println!("  browser install             Download the embedded Chromium engine");
             Ok(())
         }
         Some("--version" | "-V" | "-v") => {
@@ -396,6 +409,8 @@ fn run_gui() -> Result<()> {
                         focused_pane_id: None,
                         #[cfg(embedded_browser)]
                         visible_browser: None,
+                        #[cfg(embedded_browser)]
+                        live_canvas: None,
                         sidebar_visible: app_settings.sidebar.visible,
                         compact_sidebar_open: false,
                         sidebar_focus: cx.focus_handle(),

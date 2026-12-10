@@ -306,6 +306,7 @@ impl AppState {
             .filter(|pane| pane.chat.plan_tab.is_some())
         {
             pane.context_tab_selected = false;
+            pane.canvas.selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
             if let Some(position) = position {

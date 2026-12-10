@@ -820,6 +820,14 @@ impl AppState {
             ),
             #[cfg(embedded_browser)]
             (
+                "tool-panel-choose-canvas",
+                "Canvas",
+                Some("icons/sparkle.svg"),
+                "A",
+                Self::show_canvas,
+            ),
+            #[cfg(embedded_browser)]
+            (
                 "tool-panel-choose-browser",
                 "Browser",
                 None,
@@ -962,6 +970,7 @@ impl AppState {
                 let selected = match tab {
                     ToolPanelTab::Context => context_selected,
                     ToolPanelTab::Plan => plan_selected,
+                    ToolPanelTab::Canvas => self.canvas_selected(owner) && owner.tool_panel_chooser.is_none(),
                     ToolPanelTab::Pane(id) => Some(id) == active,
                 };
                 let foreground = if selected {
@@ -1010,6 +1019,31 @@ impl AppState {
                         self.render_plan_tab(owner, selected, tokens, cx)
                             .into_any_element(),
                     ),
+                    ToolPanelTab::Canvas => {
+                        let title = SharedString::from("Canvas");
+                        let close = sidebar_icon_button(
+                            ("close-canvas-tab", owner_id),
+                            "icons/x.svg",
+                            11.0,
+                            &tokens,
+                            cx.listener(move |this, _, window, cx| this.close_canvas(owner_id, window, cx)),
+                        )
+                        .debug_selector(|| "close-canvas-tab".into());
+                        let element = Self::render_regular_tool_panel_tab(
+                            div()
+                                .id(("tool-panel-canvas-tab", owner_id))
+                                .debug_selector(|| "tool-panel-canvas-tab".into()),
+                            div(),
+                            title.clone(),
+                            close,
+                            selected,
+                            tokens,
+                        )
+                        .on_mouse_down(MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| this.show_canvas(owner_id, window, cx)))
+                        .into_any_element();
+                        (("drag-canvas-tab", owner_id), title, element)
+                    }
                     ToolPanelTab::Pane(id) => {
                         let pane = self.pane_ref(id)?;
                         let browser = pane.is_browser();

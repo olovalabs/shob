@@ -165,6 +165,7 @@ impl AppState {
                                 && matches!(event, agent_bridge::AgentEvent::Error(_));
                             match &event {
                                 agent_bridge::AgentEvent::Error(error) => {
+                                    pane.canvas.turn_enabled = false;
                                     pane.chat.recovery = Some(
                                         agent_appearance::provider_error_message(error)
                                             .unwrap_or_else(|| error.clone()),
@@ -219,6 +220,10 @@ impl AppState {
                                     }
                                     finish_chat_tools(&mut pane.chat.messages);
                                     finish_chat_streaming(&mut pane.chat.messages);
+                                    if pane.canvas.apply_turn(&pane.chat.messages) {
+                                        session_changed = true;
+                                        changed = true;
+                                    }
                                     if pane.chat.plan_mode && pane.chat.status == SessionStatus::Done
                                         && let Some(id) = pane.chat.latest_turn_plan().and_then(|message| message.plan_id.clone())
                                         && let Some(cwd) = pane.chat.cwd.clone()
@@ -234,6 +239,7 @@ impl AppState {
                                     done_panes.push((pane.id, since));
                                 }
                                 agent_bridge::AgentEvent::Closed => {
+                                    pane.canvas.turn_enabled = false;
                                     display_changed = true;
                                     pane.chat.follow_ups_paused = true;
                                     if pane.chat.status == SessionStatus::Error

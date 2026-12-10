@@ -55,6 +55,7 @@ mod browser_automation;
 mod browser_engine;
 #[cfg(embedded_browser)]
 mod browser_surface;
+mod canvas_source;
 mod chat_batch;
 mod cli;
 mod completion;

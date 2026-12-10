@@ -718,6 +718,7 @@ pub struct TerminalPane {
     tool_panel_order: Vec<workspace_state::ToolPanelTab>,
     tool_panel_hidden: bool,
     context_tab_open: bool,
+    canvas: CanvasState,
     context_tab_selected: bool,
     tool_panel_chooser: Option<gpui::FocusHandle>,
     tool_panel_file_restore: Option<PathBuf>,
@@ -824,22 +825,24 @@ fn agent_slash_completions(
     installed: &[harness::types::Skill],
 ) -> Vec<completion::CompletionItem> {
     if value.starts_with('@') && !value.chars().any(char::is_whitespace) {
-        return if "@browser".starts_with(&value.to_lowercase()) {
-            vec![completion::CompletionItem {
-                value: "@browser".into(),
-                display: "@browser".into(),
-                detail: if crate::browser_automation::SUPPORTED {
-                    "Use the Browser pane for this request"
-                } else {
-                    "Use agent-browser for this request"
-                }
-                .into(),
+        let query = value.to_lowercase();
+        let browser = if crate::browser_automation::SUPPORTED {
+            "Use the Browser pane for this request"
+        } else {
+            "Use agent-browser for this request"
+        };
+        return [("@browser", browser)]
+            .into_iter()
+            .chain(cfg!(embedded_browser).then_some(("@canvas", "Update this Agent thread’s Canvas")))
+            .filter(|(mention, _)| mention.starts_with(&query))
+            .map(|(mention, detail)| completion::CompletionItem {
+                value: mention.into(),
+                display: mention.into(),
+                detail: detail.into(),
                 kind: completion::CompletionKind::Command,
                 is_dir: false,
-            }]
-        } else {
-            Vec::new()
-        };
+            })
+            .collect();
     }
     if !value.starts_with('/') || value.chars().any(char::is_whitespace) {
         return Vec::new();
@@ -934,6 +937,7 @@ impl TerminalPane {
             tool_panel_order: Vec::new(),
             tool_panel_hidden: false,
             context_tab_open: false,
+            canvas: CanvasState::default(),
             context_tab_selected: false,
             tool_panel_chooser: None,
             tool_panel_file_restore: None,

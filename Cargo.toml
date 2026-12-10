@@ -55,6 +55,8 @@ tar = "0.4"
 
 [target.'cfg(all(any(target_os = "linux", target_os = "macos", windows), any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 base64-simd = "0.8"
+cap-fs-ext = "4"
+cap-std = "4"
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 zstd = { version = "0.13", default-features = false }

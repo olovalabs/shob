@@ -157,6 +157,7 @@ impl AppState {
             list_state: Some(source.list_state.clone()),
             preserve_anchor: !source.list_state.is_following_tail(),
             host,
+            inline_canvas: (!worker).then(|| self.inline_canvas_view(pane_id)).flatten(),
         });
         let list_state = source.list_state.clone();
         let view = window.current_view();
@@ -830,6 +831,8 @@ impl AppState {
                         index: *index,
                         running: *live,
                         copy_range: None,
+                        inline_canvas: None,
+                        canvas_controls: false,
                     },
                     &snapshot.host,
                     ChatRenderContext {
@@ -854,6 +857,8 @@ impl AppState {
                     index: *index,
                     running: *live,
                     copy_range: *copy_range,
+                    inline_canvas: snapshot.inline_canvas.as_ref(),
+                    canvas_controls: !worker && snapshot.focused_layout,
                 },
                 &snapshot.host,
                 ChatRenderContext {

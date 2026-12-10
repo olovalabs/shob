@@ -326,6 +326,7 @@ fn update_chat_tool(
             streaming: false,
             stream: None,
             markdown: std::sync::OnceLock::new(),
+            canvas_reply: std::sync::OnceLock::new(),
             literal: std::sync::OnceLock::new(),
             turn: None,
             source_timestamp: None,
@@ -516,7 +517,9 @@ fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
     {
         let message = Arc::make_mut(message);
         message.streaming = false;
-        if let Some(mut view) = message.stream.take() {
+        if let Some(mut view) = message.stream.take()
+            && message.canvas_reply().is_none()
+        {
             if !view.plain_tail
                 && let Some(fence) = &mut view.fence
             {
@@ -544,18 +547,28 @@ fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
 fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
     if message.stream.is_none() {
         let _ = message.markdown.take();
+        let _ = message.canvas_reply.take();
     }
-    let text = message.text.as_str();
     let artifacts = message.role == ChatRole::Assistant;
     let view = message.stream.get_or_insert_with(|| StreamView {
         settled: MarkdownBlocks::default(),
         tail: SharedString::default(),
         plain_tail: false,
         artifact_pending: false,
+        canvas: CanvasStream::default(),
         fence: None,
         code_tail: None,
         shown: 0,
     });
+    if view.canvas.first.is_some() {
+        view.shown = message.text.len();
+        return;
+    }
+    if artifacts {
+        view.canvas.observe(&message.text);
+    }
+    let text = &message.text[..view.canvas.first.unwrap_or(message.text.len())];
+    let scan = scan || view.canvas.first.is_some();
     let mut at = view.settled.len();
     if scan && !view.plain_tail && text.len() - at <= STREAM_CODE_BATCH_BYTES {
         loop {
@@ -622,7 +635,7 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
     };
     view.code_tail = view.fence.as_ref().map(|fence| fence.preview(&tail));
     view.tail = tail;
-    view.shown = text.len();
+    view.shown = message.text.len();
 }
 
 fn pending_chat_stream(message: &ChatMessage) -> bool {
@@ -837,6 +850,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 streaming: false,
                 stream: None,
                 markdown: std::sync::OnceLock::new(),
+                canvas_reply: std::sync::OnceLock::new(),
                 literal: std::sync::OnceLock::new(),
                 turn: None,
                 source_timestamp: None,
@@ -1517,4 +1531,5 @@ struct ChatSnapshot {
     list_state: Option<TranscriptListState>,
     preserve_anchor: bool,
     host: UiHost,
+    inline_canvas: Option<InlineCanvasView>,
 }

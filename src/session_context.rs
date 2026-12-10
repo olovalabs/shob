@@ -320,6 +320,7 @@ impl AppState {
             pane.tool_panel_order = tabs;
             pane.context_tab_open = true;
             pane.context_tab_selected = true;
+            pane.canvas.selected = false;
             AppState::set_plan_tab_selected(pane, false, cx);
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;

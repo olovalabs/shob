@@ -85,6 +85,7 @@ impl AppState {
                                         .collect(),
                                     tool_panel_hidden: pane.tool_panel_hidden,
                                     context_tab_open: pane.context_tab_open,
+                                    canvas: pane.canvas.snapshot(),
                                     context_tab_selected: pane.context_tab_selected,
                                     tool_panel_chooser_open: pane.tool_panel_chooser.is_some(),
                                     tool_panel_file: if pane.tool_panel {
@@ -541,6 +542,7 @@ impl AppState {
                         .retain(|tab| *tab != workspace_state::ToolPanelTab::Plan);
                     pane.tool_panel_hidden = saved_pane.tool_panel_hidden;
                     pane.context_tab_open = saved_pane.context_tab_open;
+                    pane.canvas = CanvasState::restore(saved_pane.canvas);
                     pane.context_tab_selected = saved_pane.context_tab_open && saved_pane.context_tab_selected;
                     pane.tool_panel_chooser = saved_pane
                         .tool_panel_chooser_open
@@ -883,7 +885,9 @@ impl AppState {
             let Some(owner) = self.pane_mut(id) else {
                 continue;
             };
-            let selected = if owner.context_tab_selected {
+            let selected = if owner.canvas.selected {
+                Some(ToolPanelTab::Canvas)
+            } else if owner.context_tab_selected {
                 Some(ToolPanelTab::Context)
             } else {
                 owner.tool_panel_tab.map(ToolPanelTab::Pane)

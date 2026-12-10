@@ -166,6 +166,7 @@ struct ChatMessage {
     stream: Option<StreamView>,
     /// Shared, immutable completed document (also used by replayed messages).
     markdown: std::sync::OnceLock<MarkdownBlocks>,
+    canvas_reply: std::sync::OnceLock<Option<CanvasReply>>,
     literal: std::sync::OnceLock<SharedString>,
     /// Metadata-only turn identity for opt-in paint timings.
     turn: Option<(u64, std::time::Instant)>,
@@ -181,6 +182,7 @@ struct StreamView {
     tail: SharedString,
     plain_tail: bool,
     artifact_pending: bool,
+    canvas: CanvasStream,
     fence: Option<StreamFence>,
     code_tail: Option<StreamingCodeFragment>,
     shown: usize,
@@ -336,6 +338,7 @@ impl ChatMessage {
             streaming: false,
             stream: None,
             markdown: std::sync::OnceLock::new(),
+            canvas_reply: std::sync::OnceLock::new(),
             literal: std::sync::OnceLock::new(),
             turn: None,
             source_timestamp: None,
@@ -349,10 +352,25 @@ impl ChatMessage {
         self.markdown
             .get_or_init(|| {
                 let document = MarkdownBlocks::default();
-                document.finish(SharedString::from(self.text.clone()));
+                document.finish(
+                    self.canvas_reply().map_or_else(
+                        || SharedString::from(self.text.clone()),
+                        |reply| reply.markdown.clone(),
+                    ),
+                );
                 document
             })
             .clone()
+    }
+
+    fn canvas_reply(&self) -> Option<&CanvasReply> {
+        self.canvas_reply
+            .get_or_init(|| {
+                (self.role == ChatRole::Assistant)
+                    .then(|| CanvasReply::parse(&self.text))
+                    .flatten()
+            })
+            .as_ref()
     }
 }
 
@@ -585,6 +603,8 @@ struct ChatMessageOptions<'a> {
     index: usize,
     running: bool,
     copy_range: Option<(usize, usize)>,
+    inline_canvas: Option<&'a InlineCanvasView>,
+    canvas_controls: bool,
 }
 
 fn chat_markdown(

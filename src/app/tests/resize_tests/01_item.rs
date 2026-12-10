@@ -163,6 +163,8 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         focused_pane_id: Some(1),
         #[cfg(embedded_browser)]
         visible_browser: None,
+        #[cfg(embedded_browser)]
+        live_canvas: None,
         sidebar_visible: true,
         compact_sidebar_open: false,
         sidebar_focus: cx.focus_handle(),

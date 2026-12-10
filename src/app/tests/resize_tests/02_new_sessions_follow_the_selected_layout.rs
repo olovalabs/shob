@@ -653,6 +653,14 @@ fn browser_completion_inserts_mention_without_sending() {
         s.accept_completion_at(pane_id, 0, window, cx);
         assert_eq!(input.read(cx).value().as_str(), "@browser ");
         assert!(s.pane_ref(pane_id).unwrap().chat.messages.is_empty());
+        if cfg!(embedded_browser) {
+            set_input_text(&input, "@can".into(), window, cx);
+            s.on_pane_input_changed(pane_id, window, cx);
+            s.accept_completion_at(pane_id, 0, window, cx);
+            assert_eq!(input.read(cx).value().as_str(), "@canvas ");
+            assert!(s.pane_ref(pane_id).unwrap().chat.messages.is_empty());
+            set_input_text(&input, "@browser ".into(), window, cx);
+        }
         s.submit_agent_prompt(pane_id, window, cx);
         assert_eq!(input.read(cx).value().as_str(), "@browser ");
     });
@@ -793,6 +801,8 @@ fn agent_slash_menu_filters_only_command_input() {
     assert!(names("explain /model").is_empty());
     assert!(names("/unknown").is_empty());
     assert_eq!(names("@bro"), vec!["@browser"]);
+    assert_eq!(names("@can"), if cfg!(embedded_browser) { vec!["@canvas"] } else { Vec::new() });
+    assert!(names("@canvas make a checklist").is_empty());
     assert!(names("@browser open example.com").is_empty());
 }
 
