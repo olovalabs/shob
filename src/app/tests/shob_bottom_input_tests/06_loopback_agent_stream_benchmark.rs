@@ -691,16 +691,17 @@ fn composer_dictation_button_requires_installed_supported_default() {
     use crate::speech_models::CATALOG;
     for (agent, selected, installed, visible) in [
         (true, None, Some(true), false),
-        (true, Some(0), Some(false), false),
-        (true, Some(0), Some(true), true),
-        (true, Some(2), Some(true), true),
-        (true, Some(2), None, true),
-        (false, Some(0), Some(true), false),
+        (true, Some("voxnexusai/VoxNexus-ASR-en-24M-v1"), Some(true), false),
+        (true, Some(CATALOG[0].id.as_str()), Some(false), false),
+        (true, Some(CATALOG[0].id.as_str()), Some(true), true),
+        (true, Some(CATALOG[2].id.as_str()), Some(true), true),
+        (true, Some(CATALOG[2].id.as_str()), None, true),
+        (false, Some(CATALOG[0].id.as_str()), Some(true), false),
     ] {
         cx.update_window_entity(&state, |s, _, cx| {
             s.projects[0].sessions[0].kind = if agent { SessionKind::Agent } else { SessionKind::Terminal };
             s.projects[0].sessions[0].panes[0].chat.active = agent;
-            s.settings.default_voice_model = selected.map(|i: usize| CATALOG[i].id.clone());
+            s.settings.default_voice_model = selected.map(str::to_owned);
             s.voice_models.installed = installed.map(|installed| vec![installed; CATALOG.len()]);
             cx.notify();
         });

@@ -74,8 +74,10 @@ mod desktop {
     use crate::voice_input::{Capture, FRAME_SAMPLES, Frame};
     use crate::{speech_models::Engine, voice_cpp};
     use anyhow::{Context as _, Result, bail, ensure};
+    #[cfg(not(windows))]
     use async_process::{Command, Stdio};
     use smol::{Timer, channel, future};
+    #[cfg(not(windows))]
     use std::path::{Path, PathBuf};
     use std::{
         collections::VecDeque,
@@ -112,9 +114,8 @@ mod desktop {
         let Some(mut engine) = prepared else {
             return Ok(());
         };
-        let preview = live_preview
-            && model.engine != Engine::VoxNexus
-            && (model.engine == Engine::Tstt || model.size <= 256 * 1024 * 1024);
+        let preview =
+            live_preview && (model.engine == Engine::Tstt || model.size <= 256 * 1024 * 1024);
         let (frames, input) = channel::bounded(DECODE_BACKLOG_FRAMES);
         future::try_zip(
             capture(device, stop, frames, &updates, None),
@@ -180,10 +181,6 @@ mod desktop {
             model: PathBuf,
             scratch: tempfile::TempDir,
         },
-        VoxNexus {
-            model: PathBuf,
-            scratch: tempfile::TempDir,
-        },
         Gguf(voice_cpp::Worker),
     }
 
@@ -211,10 +208,6 @@ mod desktop {
             }
             #[cfg(windows)]
             Engine::Tstt => bail!("The selected speech model is unavailable on this platform"),
-            Engine::VoxNexus => Ok(Decoder::VoxNexus {
-                model: path,
-                scratch: smol::unblock(tempfile::tempdir).await?,
-            }),
             Engine::TranscribeCpp => {
                 let (library, budget) = smol::unblock(move || {
                     let budget = voice_cpp::memory_budget(model.size)?;
@@ -248,9 +241,6 @@ mod desktop {
                         samples,
                     )
                     .await
-                }
-                Self::VoxNexus { model, scratch } => {
-                    transcribe_voxnexus(model, &scratch.path().join("utterance.wav"), samples).await
                 }
                 Self::Gguf(worker) => worker.transcribe(samples).await,
             }
@@ -570,6 +560,7 @@ mod desktop {
         Ok(())
     }
 
+    #[cfg(not(windows))]
     async fn stage_wav(wav: &Path, pcm: &[u8]) -> Result<()> {
         let size = pcm.len() as u32;
         let mut file = Vec::with_capacity(44 + pcm.len());
@@ -581,37 +572,6 @@ mod desktop {
         smol::fs::write(wav, file)
             .await
             .context("Stage audio for local transcription")
-    }
-
-    async fn transcribe_voxnexus(model: &Path, wav: &Path, pcm: &[u8]) -> Result<String> {
-        stage_wav(wav, pcm).await?;
-        let python = if cfg!(windows) { "python" } else { "python3" };
-        let output = future::race(
-            async {
-                Command::new(python)
-                    .args(["-c", include_str!("voice_voxnexus.py")])
-                    .arg(model)
-                    .arg(wav)
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null())
-                    .kill_on_drop(true)
-                    .output()
-                    .await
-                    .context(
-                        "Start VoxNexus; install Python and sherpa-onnx as described in the README",
-                    )
-            },
-            async {
-                Timer::after(Duration::from_secs(30)).await;
-                bail!("VoxNexus speech recognition timed out")
-            },
-        )
-        .await?;
-        ensure!(
-            output.status.success(),
-            "VoxNexus recognition failed. Check the Python sherpa-onnx installation and model files."
-        );
-        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     }
 
     #[cfg(not(windows))]

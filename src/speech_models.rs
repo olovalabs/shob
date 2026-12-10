@@ -16,7 +16,6 @@ use sha2::{Digest, Sha256};
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 pub enum Engine {
     Tstt,
-    VoxNexus,
     #[default]
     TranscribeCpp,
 }
@@ -49,18 +48,6 @@ pub static CATALOG: LazyLock<Vec<Model>> = LazyLock::new(|| {
     catalog.splice(
         0..0,
         [
-            Model {
-                id: "voxnexusai/VoxNexus-ASR-en-24M-v1".into(),
-                name: "VoxNexus ASR English 24M".into(),
-                size: 30 * 1024 * 1024,
-                license: "VoxNexus ASR Community 1.0".into(),
-                languages: vec!["en".into()],
-                supports_streaming: false,
-                engine: Engine::VoxNexus,
-                revision: "main".into(),
-                filename: "voxnexus-en-offline-int8".into(),
-                sha256: String::new(),
-            },
             tstt(
                 "tiny",
                 "tstt Tiny",
@@ -120,7 +107,7 @@ impl Model {
         supported_arch
             && match self.engine {
                 Engine::Tstt => supported_unix,
-                Engine::TranscribeCpp | Engine::VoxNexus => supported_unix || cfg!(windows),
+                Engine::TranscribeCpp => supported_unix || cfg!(windows),
             }
     }
 
@@ -130,7 +117,6 @@ impl Model {
                 "https://github.com/spelabs-ai/tstt/releases/download/{}/{}",
                 self.revision, self.filename
             ),
-            Engine::VoxNexus => format!("https://huggingface.co/{}", self.id),
             Engine::TranscribeCpp => format!(
                 "https://huggingface.co/{}/resolve/{}/{}",
                 self.id, self.revision, self.filename
@@ -139,41 +125,15 @@ impl Model {
     }
 
     pub(crate) fn path(&self, root: &Path) -> PathBuf {
-        if self.engine == Engine::VoxNexus {
-            return root.join(&self.filename).join("offline-int8");
-        }
         root.join(format!("{}-{}", self.sha256, self.filename))
     }
 
     pub fn installed(&self, root: &Path) -> bool {
-        if self.engine == Engine::VoxNexus {
-            return ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]
-                .iter()
-                .all(|file| {
-                    fs::symlink_metadata(self.path(root).join(file))
-                        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
-                });
-        }
         fs::symlink_metadata(self.path(root))
             .is_ok_and(|meta| meta.is_file() && meta.len() == self.size)
     }
 
     pub fn remove(&self, root: &Path) -> Result<()> {
-        if self.engine == Engine::VoxNexus {
-            for file in [
-                "encoder.onnx",
-                "decoder.onnx",
-                "joiner.onnx",
-                "tokens.txt",
-                "SHA256SUMS",
-            ] {
-                match fs::remove_file(self.path(root).join(file)) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    result => result.context("remove VoxNexus model file")?,
-                }
-            }
-            return Ok(());
-        }
         match fs::remove_file(self.path(root)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             result => result.context("remove speech model"),
@@ -185,10 +145,6 @@ impl Model {
         if self.installed(root) {
             return Ok(());
         }
-        ensure!(
-            self.engine != Engine::VoxNexus,
-            "Accept the VoxNexus license and install the model using the setup instructions in the README."
-        );
         download_verified_asset(
             &self.source(),
             &self.path(root),
@@ -332,15 +288,6 @@ mod tests {
             assert!(ids.insert(&model.id));
             assert!(files.insert((&model.sha256, &model.filename)));
             assert!(model.size > 0 && !model.license.is_empty() && !model.languages.is_empty());
-            if model.engine == Engine::VoxNexus {
-                assert_eq!(model.languages, ["en"]);
-                assert!(
-                    model
-                        .path(Path::new("models"))
-                        .ends_with("voxnexus-en-offline-int8/offline-int8")
-                );
-                continue;
-            }
             assert_eq!(model.sha256.len(), 64);
             assert!(model.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
             assert!(

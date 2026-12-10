@@ -855,7 +855,7 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
     search(&mut cx, "WHISPER");
     assert!(cx.debug_bounds(card(0)).is_none(), "search hides non-matching models");
     assert!(cx.debug_bounds(card(whisper)).is_some(), "search ignores case");
-    search(&mut cx, "no such model");
+    search(&mut cx, "VoxNexus");
     assert!(cx.debug_bounds("voice-models-empty").is_some());
     assert!(cx.debug_bounds(card(whisper)).is_none());
     search(&mut cx, "");

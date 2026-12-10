@@ -2045,41 +2045,57 @@ pub(crate) struct AccountUsageWindow {
 }
 
 fn codex_usage_windows(result: &Value) -> Vec<AccountUsageWindow> {
-    let limits = result["rateLimitsByLimitId"].get("codex")
+    let limits = result["rateLimitsByLimitId"]
+        .get("codex")
         .unwrap_or(&result["rateLimits"]);
-    ["primary", "secondary"].into_iter().filter_map(|key| {
-        let window = &limits[key];
-        let percent = window["usedPercent"].as_f64()?;
-        let duration = window["windowDurationMins"].as_u64();
-        let label = match duration {
-            Some(300) => "5-hour limit".into(),
-            Some(10080) => "Weekly limit".into(),
-            Some(minutes) => format!("{minutes}-minute limit"),
-            None => format!("{key} limit"),
-        };
-        Some(AccountUsageWindow {
-            label,
-            used_percent: percent.clamp(0.0, 100.0),
-            resets_at: window["resetsAt"].as_i64(),
+    ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|key| {
+            let window = &limits[key];
+            let percent = window["usedPercent"].as_f64()?;
+            let duration = window["windowDurationMins"].as_u64();
+            let label = match duration {
+                Some(300) => "5-hour limit".into(),
+                Some(10080) => "Weekly limit".into(),
+                Some(minutes) => format!("{minutes}-minute limit"),
+                None => format!("{key} limit"),
+            };
+            Some(AccountUsageWindow {
+                label,
+                used_percent: percent.clamp(0.0, 100.0),
+                resets_at: window["resetsAt"].as_i64(),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 pub(crate) async fn codex_account_usage() -> Result<Vec<AccountUsageWindow>, String> {
     let (path, cwd) = smol::unblock(|| {
-        (crate::acp_agents::find_command("codex"), std::env::current_dir())
-    }).await;
+        (
+            crate::acp_agents::find_command("codex"),
+            std::env::current_dir(),
+        )
+    })
+    .await;
     let path = path.ok_or("Codex CLI not installed")?;
     let cwd = cwd.map_err(error_string)?;
     with_timeout(Duration::from_secs(15), async {
         let mut wire = Wire::spawn(&path, ["app-server"], &cwd).await?;
-        wire.call("initialize", json!({"clientInfo": {"name":"shob","version":env!("CARGO_PKG_VERSION")}})).await?;
-        wire.write(json!({"jsonrpc":"2.0","method":"initialized"})).await?;
+        wire.call(
+            "initialize",
+            json!({"clientInfo": {"name":"shob","version":env!("CARGO_PKG_VERSION")}}),
+        )
+        .await?;
+        wire.write(json!({"jsonrpc":"2.0","method":"initialized"}))
+            .await?;
         let result = wire.call("account/rateLimits/read", Value::Null).await?;
         let windows = codex_usage_windows(&result);
-        if windows.is_empty() { return Err("No account limits reported by Codex".into()); }
+        if windows.is_empty() {
+            return Err("No account limits reported by Codex".into());
+        }
         Ok(windows)
-    }).await
+    })
+    .await
 }
 
 #[cfg(test)]
