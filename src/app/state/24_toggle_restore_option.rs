@@ -85,8 +85,12 @@ impl AppState {
             return;
         }
         if !self.clear_data_confirm {
+            self.local_storage.confirm = None;
             self.clear_data_confirm = true;
             cx.notify();
+            return;
+        }
+        if self.local_storage.busy {
             return;
         }
         self.clear_data_confirm = false;
@@ -128,6 +132,7 @@ impl AppState {
             }
             let _ = this.update(cx, |this, cx| {
                 this.clear_data_running = false;
+                this.update_local_storage(None, cx);
                 cx.notify();
             });
         })

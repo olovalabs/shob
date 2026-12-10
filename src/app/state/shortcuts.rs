@@ -70,8 +70,9 @@ impl AppState {
             cx.notify();
             return;
         }
-        if escape && self.clear_data_confirm {
+        if escape && (self.clear_data_confirm || self.local_storage.confirm.is_some()) {
             self.clear_data_confirm = false;
+            self.local_storage.confirm = None;
             self.consume_shortcut(cx);
             cx.notify();
             return;
@@ -86,6 +87,7 @@ impl AppState {
             || self.image_viewer.is_some()
             || self.terminal_context_menu.is_some()
             || self.clear_data_confirm
+            || self.local_storage.confirm.is_some()
             || event.context_stack.iter().any(|context| {
                 context.contains("ShobConfirmation")
                     || context.contains("Dialog")

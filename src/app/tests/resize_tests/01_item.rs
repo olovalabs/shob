@@ -241,6 +241,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         browser_install: BrowserInstallState::NotInstalled,
         update_state: updater::State::default(),
         clear_data_confirm: false,
+        local_storage: LocalStorageUi::default(),
     }
 }
 
@@ -622,7 +623,7 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     for (section, visible, hidden) in [
         ("settings-nav-restore", "restore-sessions", "archived-threads"),
         ("settings-nav-archive", "archived-threads", "restore-sessions"),
-        ("settings-nav-storage", "clear-saved-data", "archived-threads"),
+        ("settings-nav-storage", "local-storage-usage", "archived-threads"),
     ] {
         let link = cx.debug_bounds(section).unwrap();
         cx.simulate_click(link.center(), Modifiers::default());
@@ -630,6 +631,33 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         assert!(cx.debug_bounds(visible).is_some(), "missing {visible}");
         assert!(cx.debug_bounds(hidden).is_none(), "unexpected {hidden}");
     }
+    cx.run_until_parked();
+    cx.simulate_resize(size(px(1200.0), px(1000.0)));
+    let storage = tempfile::tempdir().unwrap();
+    let logs = storage.path().join("logs");
+    let sessions = storage.path().join("sessions");
+    let conversations = storage.path().join("conversations");
+    for dir in [&logs, &sessions, &conversations] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let selected_log = logs.join("previous-run.log");
+    let kept_log = logs.join("current-run.log");
+    std::fs::write(&selected_log, [0; 4096]).unwrap();
+    std::fs::write(&kept_log, [0; 1024]).unwrap();
+    std::fs::write(sessions.join("p-1.txt"), [0; 8192]).unwrap();
+    std::fs::write(conversations.join("p-1.jsonl"), [0; 2048]).unwrap();
+    use crate::local_storage::{Category, Report};
+    let report = Report::scan_roots([storage.path(); 4], &[
+        (logs, Category::Logs),
+        (sessions, Category::Scrollback),
+        (conversations, Category::AgentHistory),
+    ]);
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.local_storage.report = Some(report);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("storage-chart").is_some());
     let clear = cx.debug_bounds("clear-saved-data").unwrap();
     cx.simulate_click(clear.center(), Modifiers::default());
     cx.draw_frame().unwrap();
@@ -638,6 +666,28 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("confirm-clear-saved-data").is_none());
     assert!(cx.debug_bounds("clear-saved-data").is_some());
+
+    let log_files = cx.debug_bounds("storage-files-Logs").unwrap();
+    cx.simulate_click(log_files.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    screenshot(&mut cx, "local-storage.png");
+    let remove = cx.debug_bounds("storage-remove-0").unwrap();
+    cx.simulate_click(remove.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("confirm-storage-remove").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("confirm-storage-remove").is_none());
+    assert!(selected_log.exists());
+    cx.simulate_click(remove.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    let confirm = cx.debug_bounds("confirm-storage-remove").unwrap();
+    cx.simulate_click(confirm.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("confirm-storage-remove").is_none());
+    assert!(!selected_log.exists());
+    assert_eq!(std::fs::metadata(kept_log).unwrap().len(), 1024);
 
     if screenshot_dir.is_some() {
         cx.update_window_entity(&state, |s, window, cx| {

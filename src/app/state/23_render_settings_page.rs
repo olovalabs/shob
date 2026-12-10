@@ -946,6 +946,7 @@ impl AppState {
                             .child("Open folder"),
                     ),
             )
+            .child(self.render_local_storage_usage(cx))
             .child(
                 div()
                     .flex()
@@ -988,7 +989,7 @@ impl AppState {
                                     .tab_index(0).px(px(10.0)).py(px(6.0)).rounded(px(6.0))
                                     .bg(tokens.block_failure.opacity(0.12)).text_color(tokens.block_failure).text_size(px(12.0))
                                     .cursor_pointer().hover(move |button| button.bg(tokens.block_failure.opacity(0.20)))
-                                    .child(if confirm { "Confirm clear" } else { "Clear saved data…" })
+                                    .child(if !confirm { "Clear saved data…" } else if self.local_storage.busy { "Updating storage…" } else { "Confirm clear" })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.settings_focus.focus(window, cx);
                                         this.clear_saved_data(cx);

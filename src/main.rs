@@ -70,6 +70,7 @@ mod files_surface;
 mod git_hosting;
 mod git_workspace;
 mod integrations;
+mod local_storage;
 mod logos;
 mod paths;
 mod project_diff;

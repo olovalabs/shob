@@ -69,7 +69,7 @@ impl SettingsSection {
             Self::Storage => (
                 "settings-nav-storage",
                 "Local storage",
-                "Manage local data, scrollback, and saved history.",
+                "See what takes up space and remove selected local files.",
                 "icons/database.svg",
             ),
             Self::Browser => (
@@ -189,6 +189,7 @@ impl AppState {
     ) {
         self.settings_section = section;
         self.clear_data_confirm = false;
+        self.local_storage.confirm = None;
         self.clear_settings_navigation_search(window, cx);
         self.enter_settings_section(window, cx);
         cx.notify();
@@ -213,6 +214,7 @@ impl AppState {
             SettingsSection::Skills => self.enter_skills_settings(window, cx),
             SettingsSection::Acp => self.refresh_acp_agents(false, cx),
             SettingsSection::Voice => self.enter_voice_settings(window, cx),
+            SettingsSection::Storage => self.update_local_storage(None, cx),
             _ => {}
         }
     }
@@ -511,6 +513,7 @@ impl AppState {
         self.shortcut_map.cancel();
         self.clear_data_confirm = false;
         self.settings_navigation_search = None;
+        self.local_storage.confirm = None;
         self.active_view = ActiveView::Workspace;
         if let Some(pane_id) = self.focused_pane_id {
             self.focus_pane(pane_id, window, cx);

@@ -613,6 +613,7 @@ struct AppState {
     update_state: updater::State,
     /// Two-step confirmation state for "clear saved sessions".
     clear_data_confirm: bool,
+    local_storage: LocalStorageUi,
 }
 
 /// Full-window preview of one attached image.
@@ -748,6 +749,7 @@ include!("state/shortcut_settings.rs");
 include!("state/command_palette.rs");
 include!("state/skills.rs");
 include!("state/23_render_settings_page.rs");
+include!("state/local_storage_settings.rs");
 include!("state/24_toggle_restore_option.rs");
 include!("state/agent_plan.rs");
 include!("state/canvas.rs");

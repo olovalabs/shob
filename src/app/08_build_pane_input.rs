@@ -485,6 +485,7 @@ fn run_gui() -> Result<()> {
                         browser_install: BrowserInstallState::Checking,
                         update_state: updater::State::default(),
                         clear_data_confirm: false,
+                        local_storage: LocalStorageUi::default(),
                     });
                     app_state.update(cx, |state, cx| {
                         state.install_shortcuts(window, cx);
