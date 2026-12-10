@@ -77,6 +77,14 @@ first non-empty Canvas may download the browser engine.
 
 Download a model in **Settings → Voice → Models** and set it as the default to show the mic in the agent composer. **Settings → Voice → Input Device** lists connected microphones and updates when devices are plugged in or removed. **System Default** follows your OS; choosing a specific microphone saves that preference. If it disconnects, reconnect it or choose another input before recording.
 
+**VoxNexus ASR English 24M** uses the local sherpa-onnx CPU runtime. Select **Setup** on its model card to open the gated Hugging Face model page and see your model directory. Accept the model terms there, install Python 3 and run `python -m pip install sherpa-onnx numpy huggingface_hub` (use `python3` on Linux/macOS). Sign in locally with `hf auth login`, then run:
+
+```sh
+hf download voxnexusai/VoxNexus-ASR-en-24M-v1 offline-int8/encoder.onnx offline-int8/decoder.onnx offline-int8/joiner.onnx offline-int8/tokens.txt offline-int8/SHA256SUMS --local-dir /path/to/speech-models/voxnexus-en-offline-int8
+```
+
+Replace the example directory with the parent of the `offline-int8` path shown in Settings. Verify the files against `SHA256SUMS`, reopen Voice settings, and set VoxNexus as the default. It transcribes after pauses, entirely locally. Commercial use requires registration under the model license. Powered by VoxNexus.
+
 Voice dictation runs on Linux, macOS, and Windows. Linux needs PipeWire’s `pw-record` and `pw-dump` tools. On macOS, allow microphone access when prompted. Windows uses the GGUF models and may need the [x64 Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
 The first use downloads the model’s local engine. Audio is transcribed locally, and text goes into the draft without sending it. Larger models need more RAM and may only add text after a pause. With **Transcript cleanup** enabled, the draft stays unchanged while you speak. After you press Stop, Shob sends only the buffered transcript to your chosen AI provider and inserts the finished rewrite once, without sending a chat message. If cleanup fails, Shob inserts the original transcript instead. Cleanup is off by default. With ACP agents enabled, OpenCode, native Pi, and Oh My Pi can also run cleanup in a separate session with tools disabled. Choose a model that can run without extended reasoning.

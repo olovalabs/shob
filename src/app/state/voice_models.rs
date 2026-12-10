@@ -566,6 +566,7 @@ impl AppState {
         };
         let engine = match model.engine {
             Engine::Tstt => "tstt",
+            Engine::VoxNexus => "sherpa-onnx",
             Engine::TranscribeCpp => "transcribe.cpp",
         };
         let mode = if model.supports_streaming { "Streaming" } else { "Batch" };
@@ -668,6 +669,17 @@ impl AppState {
             None if job.is_some() => actions,
             None if !installed && !model.supports_dictation() => actions.child(
                 div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Unavailable on this platform"),
+            ),
+            None if !installed && model.engine == Engine::VoxNexus => actions.child(
+                Button::new(("voice-setup", index))
+                    .small()
+                    .label("Setup")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.open_url(&model.source());
+                        this.voice_models.message = Some(format!("Accept the model license, then follow the VoxNexus setup in the Shob README. Install files in {}.", model.path(&crate::speech_models::directory()).display()));
+                        cx.notify();
+                    })),
             ),
             None if !installed => actions.child(
                 Button::new(("voice-download", index))
