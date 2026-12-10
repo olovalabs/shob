@@ -1338,9 +1338,10 @@ async fn execute_tool_calls_parallel(
                         index,
                     };
                     let execute = std::panic::AssertUnwindSafe(async move {
-                        let executed =
-                            execute_prepared_tool_call(&tc, &tool, &args, &cfg, &emit, &ctx, &am, false)
-                                .await;
+                        let executed = execute_prepared_tool_call(
+                            &tc, &tool, &args, &cfg, &emit, &ctx, &am, false,
+                        )
+                        .await;
                         drop(permit);
                         if let Some(order) = &order {
                             order.wait(index).await;
