@@ -54,14 +54,14 @@ impl ContextUsage {
         self.latest_at = at;
     }
 
-    fn tokens(&self) -> Option<u64> {
+    pub(crate) fn tokens(&self) -> Option<u64> {
         if let Some(update) = &self.snapshot {
             return Some(update.used);
         }
         self.latest.as_ref()?.token_count().try_into().ok()
     }
 
-    fn limit(&self) -> Option<u64> {
+    pub(crate) fn limit(&self) -> Option<u64> {
         if let Some(update) = &self.snapshot {
             return Some(update.size).filter(|size| *size > 0);
         }
@@ -73,7 +73,7 @@ impl ContextUsage {
             .filter(|n| *n > 0)
     }
 
-    fn usage_percent(&self) -> Option<u64> {
+    pub(crate) fn usage_percent(&self) -> Option<u64> {
         Some((self.tokens()? as f64 * 100.0 / self.limit()? as f64).round() as u64)
     }
 
@@ -83,7 +83,7 @@ impl ContextUsage {
             .unwrap_or_else(|| MISSING.into())
     }
 
-    fn cost_label(&self) -> String {
+    pub(crate) fn cost_label(&self) -> String {
         if let Some(update) = &self.snapshot {
             return update.cost.as_ref().map_or_else(
                 || MISSING.into(),

@@ -325,3 +325,142 @@ mod tests {
         );
     }
 }
+
+#[derive(Clone, Default)]
+pub(crate) enum Maintenance {
+    #[default]
+    Idle,
+    Checking,
+    Ready { package: String, installed: String, latest: String },
+    Updating(String),
+    Failed(String),
+    Unsupported(String),
+}
+
+impl Maintenance {
+    pub(crate) fn busy(&self) -> bool {
+        matches!(self, Self::Checking | Self::Updating(_))
+    }
+}
+
+fn npm_command() -> Result<std::process::Command, String> {
+    let npm = search_dirs().find_map(|dir| executable_in(&dir, "npm"))
+        .ok_or("npm not found")?;
+    Ok(std::process::Command::new(npm))
+}
+
+fn npm_output(args: &[&str]) -> Result<String, String> {
+    let output = npm_command()?.args(args).stdin(std::process::Stdio::null())
+        .output().map_err(|err| err.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).chars().take(500).collect());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn npm_installation(path: &Path) -> Result<(String, String), String> {
+    let root = PathBuf::from(npm_output(&["root", "-g"])?).canonicalize()
+        .map_err(|err| err.to_string())?;
+    let executable = path.canonicalize().map_err(|err| err.to_string())?;
+    let relative = executable.strip_prefix(&root)
+        .map_err(|_| "Not a verified global npm installation".to_owned())?;
+    let mut parts = relative.components();
+    let first = parts.next().ok_or("Missing package")?.as_os_str().to_string_lossy();
+    let package = if first.starts_with('@') {
+        format!("{first}/{}", parts.next().ok_or("Missing package")?.as_os_str().to_string_lossy())
+    } else {
+        first.into_owned()
+    };
+    let metadata: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join(&package).join("package.json")).map_err(|err| err.to_string())?
+    ).map_err(|err| err.to_string())?;
+    if metadata["name"].as_str() != Some(package.as_str()) {
+        return Err("Package identity mismatch".into());
+    }
+    // Do not pass an arbitrary package spec or flags to the package manager.
+    if !package.bytes().all(|b| b.is_ascii_alphanumeric() || b"@/._-".contains(&b)) || package.starts_with('-') {
+        return Err("Invalid npm package name".into());
+    }
+    let version = metadata["version"].as_str().ok_or("Missing installed version")?.to_owned();
+    Ok((package, version))
+}
+
+pub(crate) fn newer_release(installed: &str, latest: &str) -> bool {
+    fn parse(version: &str) -> Option<([u64; 3], bool)> {
+        let version = version.split('+').next()?;
+        let (core, prerelease) = version.split_once('-').map_or((version, false), |(core, _)| (core, true));
+        let mut parts = core.split('.');
+        let numbers = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
+        if parts.next().is_some() { return None; }
+        Some((numbers, !prerelease))
+    }
+    parse(installed).zip(parse(latest)).is_some_and(|(installed, latest)| latest > installed)
+}
+
+pub(crate) fn check_maintenance(path: &Path) -> Maintenance {
+    let (package, installed) = match npm_installation(path) {
+        Ok(value) => value,
+        Err(err) => return Maintenance::Unsupported(err),
+    };
+    match npm_output(&["view", &package, "dist-tags.latest", "--fetch-retries=0", "--fetch-timeout=15000"]) {
+        Ok(latest) if !latest.is_empty() => Maintenance::Ready { package, installed, latest },
+        Ok(_) => Maintenance::Failed("Registry returned no version".into()),
+        Err(err) => Maintenance::Failed(err),
+    }
+}
+
+pub(crate) fn update_maintenance(
+    path: &Path, expected: &str, latest: &str, progress: impl Fn(String),
+) -> Maintenance {
+    match npm_installation(path) {
+        Ok((package, _)) if package == expected => {}
+        _ => return Maintenance::Failed("Installation changed; check again".into()),
+    }
+    if !latest.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b)) || latest.is_empty() {
+        return Maintenance::Failed("Invalid registry version".into());
+    }
+    let install = || -> Result<(), String> {
+        use std::io::Read;
+        use std::process::Stdio;
+        let mut child = npm_command()?.args(["install", "-g", &format!("{expected}@{latest}"), "--no-audit", "--no-fund", "--loglevel=notice"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped())
+            .spawn().map_err(|err| err.to_string())?;
+        let mut output = child.stderr.take().ok_or("No installer output")?;
+        let mut chunk = [0u8; 1024];
+        let mut last = String::new();
+        while let Ok(count) = output.read(&mut chunk) {
+            if count == 0 { break; }
+            let message = String::from_utf8_lossy(&chunk[..count]);
+            if let Some(line) = message.lines().rev().find(|line| !line.trim().is_empty()) {
+                last = line.chars().filter(|ch| !ch.is_control()).take(300).collect();
+                progress(last.clone());
+            }
+        }
+        let status = child.wait().map_err(|err| err.to_string())?;
+        if status.success() { Ok(()) } else { Err(format!("Installer exited with {status}: {last}")) }
+    };
+    match install() {
+        Ok(()) => {
+            progress("Verifying installed version…".into());
+            match npm_installation(path) {
+            Ok((_, installed)) if installed == latest => check_maintenance(path),
+            _ => Maintenance::Failed("Installer finished but the detected version did not match. Rescan and check again.".into()),
+            }
+        }
+        Err(err) => Maintenance::Failed(err),
+    }
+}
+
+pub(crate) fn find_command(command: &str) -> Option<PathBuf> {
+    search_dirs().find_map(|dir| executable_in(&dir, command))
+}
+
+#[cfg(test)]
+#[test]
+fn maintenance_never_downgrades_or_guesses_versions() {
+    assert!(newer_release("1.9.0", "1.10.0"));
+    assert!(newer_release("2.0.0-beta", "2.0.0"));
+    assert!(!newer_release("2.0.0", "1.9.9"));
+    assert!(!newer_release("unknown", "2.0.0"));
+    assert!(!newer_release("2.0.0", "2.0.0"));
+}
