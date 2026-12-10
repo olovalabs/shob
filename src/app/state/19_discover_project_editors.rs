@@ -212,11 +212,23 @@ impl AppState {
             })
     }
 
+    fn should_close_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if crate::background_tray::keep_running(self.settings.close_to_background, window, cx) {
+            return false;
+        }
+        self.save_all_sync(Some(window), cx);
+        true
+    }
+
     fn desktop_titlebar(&self, cx: &Context<Self>) -> TitleBar {
         let state = cx.weak_entity();
         TitleBar::new().on_close_window(move |_, window, cx| {
-            let _ = state.update(cx, |this, cx| this.save_all_sync(Some(window), cx));
-            window.remove_window();
+            if state
+                .update(cx, |this, cx| this.should_close_workspace(window, cx))
+                .unwrap_or(true)
+            {
+                window.remove_window();
+            }
         })
     }
 

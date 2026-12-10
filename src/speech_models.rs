@@ -147,9 +147,12 @@ impl Model {
 
     pub fn installed(&self, root: &Path) -> bool {
         if self.engine == Engine::VoxNexus {
-            return ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"].iter().all(|file| {
-                fs::symlink_metadata(self.path(root).join(file)).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
-            });
+            return ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]
+                .iter()
+                .all(|file| {
+                    fs::symlink_metadata(self.path(root).join(file))
+                        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+                });
         }
         fs::symlink_metadata(self.path(root))
             .is_ok_and(|meta| meta.is_file() && meta.len() == self.size)
@@ -157,9 +160,15 @@ impl Model {
 
     pub fn remove(&self, root: &Path) -> Result<()> {
         if self.engine == Engine::VoxNexus {
-            for file in ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "SHA256SUMS"] {
+            for file in [
+                "encoder.onnx",
+                "decoder.onnx",
+                "joiner.onnx",
+                "tokens.txt",
+                "SHA256SUMS",
+            ] {
                 match fs::remove_file(self.path(root).join(file)) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     result => result.context("remove VoxNexus model file")?,
                 }
             }
@@ -176,7 +185,10 @@ impl Model {
         if self.installed(root) {
             return Ok(());
         }
-        ensure!(self.engine != Engine::VoxNexus, "Accept the VoxNexus license and install the model using the setup instructions in the README.");
+        ensure!(
+            self.engine != Engine::VoxNexus,
+            "Accept the VoxNexus license and install the model using the setup instructions in the README."
+        );
         download_verified_asset(
             &self.source(),
             &self.path(root),
@@ -322,7 +334,11 @@ mod tests {
             assert!(model.size > 0 && !model.license.is_empty() && !model.languages.is_empty());
             if model.engine == Engine::VoxNexus {
                 assert_eq!(model.languages, ["en"]);
-                assert!(model.path(Path::new("models")).ends_with("voxnexus-en-offline-int8/offline-int8"));
+                assert!(
+                    model
+                        .path(Path::new("models"))
+                        .ends_with("voxnexus-en-offline-int8/offline-int8")
+                );
                 continue;
             }
             assert_eq!(model.sha256.len(), 64);

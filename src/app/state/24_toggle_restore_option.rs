@@ -54,6 +54,9 @@ fn clear_saved_workspace_data(
 impl AppState {
     fn toggle_restore_option(&mut self, id: &'static str, cx: &mut Context<Self>) {
         match id {
+            "close-to-background" => {
+                self.settings.close_to_background = !self.settings.close_to_background
+            }
             "restore-sessions" => self.settings.restore.sessions = !self.settings.restore.sessions,
             "restore-scrollback" => {
                 self.settings.restore.scrollback = !self.settings.restore.scrollback;

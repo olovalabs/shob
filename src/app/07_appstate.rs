@@ -174,7 +174,11 @@ impl AppState {
         let diag_render = diagnostics::render_start();
         // "Looking" needs an active window: a visible but backgrounded window
         // has not been seen, so a finish there must still become Done.
-        self.window_active = _window.is_window_active();
+        let window_active = _window.is_window_active();
+        if self.window_active && !window_active {
+            self.voice_dictation.desktop.shortcut_capture = None;
+        }
+        self.window_active = window_active;
         let compact = _window.viewport_size().width < COMPACT_WINDOW_WIDTH;
         if !compact {
             self.compact_sidebar_open = false;

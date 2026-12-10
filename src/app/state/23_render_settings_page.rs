@@ -732,6 +732,12 @@ impl AppState {
         let restore = self.settings.restore.clone();
         let toggles = [
             (
+                "close-to-background",
+                "Keep Shob running when the window closes",
+                "Keep sessions and desktop dictation running when a system tray or menu-bar icon is available.",
+                self.settings.close_to_background,
+            ),
+            (
                 "restore-sessions",
                 "Restore sessions on launch",
                 "Reopen projects, tabs, splits, focus and working directories.",

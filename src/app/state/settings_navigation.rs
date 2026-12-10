@@ -207,6 +207,7 @@ impl AppState {
     }
 
     fn enter_settings_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.voice_dictation.desktop.shortcut_capture = None;
         self.stop_shortcut_recording();
         self.shortcut_map.cancel();
         match self.settings_section {
@@ -509,6 +510,7 @@ impl AppState {
     }
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.voice_dictation.desktop.shortcut_capture = None;
         self.stop_shortcut_recording();
         self.shortcut_map.cancel();
         self.clear_data_confirm = false;

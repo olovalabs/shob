@@ -871,6 +871,19 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("voice-cleanup").is_some());
         assert!(cx.debug_bounds(card(0)).is_none(), "cleanup hides the model grid");
+        assert!(cx.debug_bounds("manage-local-cleanup").is_some());
+        let mode = cx.debug_bounds("dictation-cleanup-model").unwrap();
+        cx.simulate_click(mode.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        cx.simulate_keystrokes("down down enter");
+        cx.draw_frame().unwrap();
+        state.read_with(&cx, |s, _| assert!(!s.saved_settings().dictation_clean));
+        let mode = cx.debug_bounds("dictation-cleanup-model").unwrap();
+        cx.simulate_click(mode.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        cx.simulate_keystrokes("down enter");
+        cx.draw_frame().unwrap();
+        state.read_with(&cx, |s, _| assert!(s.saved_settings().dictation_clean));
 
         cx.update_window_entity(&state, |s, _, cx| {
             s.voice_models.input_scan = Some(cx.spawn(async |_, _| std::future::pending().await));
@@ -906,12 +919,120 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
         cx.simulate_click(system.center(), Modifiers::default());
         state.read_with(&cx, |s, _| assert!(s.saved_settings().voice_input_device.is_none()));
 
+        let desktop = cx.debug_bounds("voice-tab-Desktop").unwrap();
+        cx.simulate_click(desktop.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("desktop-dictation-settings").is_some());
+        assert!(cx.debug_bounds("voice-input-devices").is_none());
+        if !cfg!(target_os = "macos") {
+            for (selector, terminal) in [("desktop-paste-terminal", true), ("desktop-paste-standard", false)] {
+                let control = cx.debug_bounds(selector).unwrap();
+                cx.simulate_click(control.center(), Modifiers::default());
+                state.read_with(&cx, |s, _| assert_eq!(s.saved_settings().desktop_dictation_terminal_paste, terminal));
+                cx.draw_frame().unwrap();
+            }
+        }
+        let record = cx.debug_bounds("record-desktop-dictation-shortcut").unwrap();
+        cx.simulate_click(record.center(), Modifiers::default());
+        cx.simulate_keystrokes("d");
+        state.read_with(&cx, |s, _| {
+            assert!(matches!(s.voice_dictation.desktop.shortcut_capture,
+                Some(DesktopShortcutCapture::Waiting(Some(_)))));
+            assert!(s.settings.desktop_dictation_shortcut.is_none());
+        });
+        cx.simulate_keystrokes("ctrl-alt-d");
+        state.read_with(&cx, |s, _| {
+            assert!(matches!(&s.voice_dictation.desktop.shortcut_capture,
+                Some(DesktopShortcutCapture::Ready(key)) if key == "Ctrl+Alt+D"));
+            assert!(s.settings.desktop_dictation_shortcut.is_none(), "capture does not save before confirmation");
+        });
+        let screenshots = std::env::var_os("SHOB_DICTATION_SCREENSHOT_DIR").map(PathBuf::from);
+        if let Some(dir) = &screenshots {
+            cx.draw_frame().unwrap();
+            cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("voice-desktop.png")).unwrap());
+        }
+        cx.simulate_keystrokes("escape");
+        state.read_with(&cx, |s, _| assert!(s.voice_dictation.desktop.shortcut_capture.is_none()));
+        cx.simulate_click(record.center(), Modifiers::default());
+
+        let hud = cx.update_window_entity(&state, |_, _, cx| {
+            let options = desktop_dictation_window_options(cx, false);
+            assert!(options.show);
+            assert!(!options.focus, "the pill must leave the target field focused");
+            assert!(!options.is_resizable);
+            cx.open_window(options, |_, cx| {
+                let waveform = cx.new(|_| DesktopDotScope::default());
+                cx.new(|_| DesktopDictationPill {
+                    waveform: Some(waveform),
+                    notice: None,
+                    copy: None,
+                    abort: None,
+                })
+            }).unwrap()
+        });
+        let waveform = hud.update(&mut cx, |pill, window, _| {
+            assert_eq!(window.viewport_size(), size(px(132.0), px(46.0)));
+            assert!(pill.notice.is_none());
+            pill.waveform.clone().unwrap()
+        }).unwrap();
+        let mut hud_cx = VisualTestContext::from_window(*hud, &app);
+        let mut quiet_frame = None;
+        for (stage, speaking, file) in [
+            (desktop_scope::Stage::Recording, false, "dictation-quiet.png"),
+            (desktop_scope::Stage::Recording, true, "dictation-recording.png"),
+            (desktop_scope::Stage::Processing, false, "dictation-processing.png"),
+        ] {
+            hud_cx.update_window_entity(&waveform, |hud, _, cx| {
+                hud.meter([1500; crate::voice_dictation::METER_BINS], speaking, cx);
+                if stage == desktop_scope::Stage::Processing {
+                    hud.begin_processing(cx);
+                }
+                assert_eq!(hud.stage, stage);
+                let now = DotInstant::now();
+                let (loudness, _) = hud.speech.advance(now, 0.042, false);
+                for _ in 0..40 {
+                    hud.scope.advance(1.0 / 60.0, desktop_scope::Frame {
+                        stage,
+                        loudness,
+                        visible: true,
+                        reduce_motion: false,
+                    });
+                }
+                cx.notify();
+            });
+            hud_cx.draw_frame().unwrap();
+            let frame = hud_cx.update(|window, _| window.render_to_image().unwrap());
+            if let Some(dir) = &screenshots {
+                frame.save(dir.join(file)).unwrap();
+            }
+            if speaking {
+                assert!(quiet_frame.as_ref().is_some_and(|quiet| quiet != &frame));
+            } else if stage == desktop_scope::Stage::Recording {
+                quiet_frame = Some(frame);
+            }
+        }
+        hud_cx.update(|window, _| window.remove_window());
+
+        let notice = cx.update_window_entity(&state, |s, _, cx| {
+            s.desktop_dictation_notice(DesktopNotice::NoSpeech, None, cx);
+            s.voice_dictation.desktop.notice.unwrap()
+        });
+        let mut notice_cx = VisualTestContext::from_window(*notice, &app);
+        notice_cx.draw_frame().unwrap();
+        notice_cx.update(|window, _| {
+            assert_eq!(window.viewport_size(), size(px(132.0), px(46.0)));
+            if let Some(dir) = &screenshots {
+                window.render_to_image().unwrap().save(dir.join("dictation-no-speech.png")).unwrap();
+            }
+        });
+
         let models = cx.debug_bounds("voice-tab-Models").unwrap();
         cx.simulate_click(models.center(), Modifiers::default());
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds(card(0)).is_some());
         assert!(cx.debug_bounds("voice-input-devices").is_none());
         assert!(cx.debug_bounds("voice-cleanup").is_none());
+        state.read_with(&cx, |s, _| assert!(s.voice_dictation.desktop.shortcut_capture.is_none()));
     } else {
         assert!(cx.debug_bounds("voice-tabs").is_none(), "platforms without dictation hide the cleanup tab");
     }

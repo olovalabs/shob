@@ -4,11 +4,13 @@ enum VoiceTab {
     Models,
     Cleanup,
     InputDevice,
+    Desktop,
 }
 
 #[derive(Default)]
 struct VoiceModelsUi {
     installed: Option<Vec<bool>>,
+    clean_installed: bool,
     scanning: bool,
     job: Option<VoiceModelJob>,
     message: Option<String>,
@@ -19,7 +21,7 @@ struct VoiceModelsUi {
 }
 
 struct VoiceModelJob {
-    index: usize,
+    index: Option<usize>,
     progress: Option<std::sync::Arc<crate::speech_models::DownloadProgress>>,
     _progress_task: Option<gpui::Task<()>>,
 }
@@ -93,6 +95,9 @@ impl AppState {
     }
 
     fn select_voice_tab(&mut self, tab: VoiceTab, cx: &mut Context<Self>) {
+        if tab != VoiceTab::Desktop {
+            self.voice_dictation.desktop.shortcut_capture = None;
+        }
         self.voice_models.tab = tab;
         self.watch_voice_inputs(cx);
         cx.notify();
@@ -182,31 +187,32 @@ impl AppState {
         }
         self.voice_models.scanning = true;
         cx.spawn(async move |this, cx| {
-            let installed = smol::unblock(|| {
+            let (installed, clean_installed) = smol::unblock(|| {
                 let root = directory();
-                CATALOG
-                    .iter()
-                    .map(|model| model.installed(&root))
-                    .collect::<Vec<_>>()
+                (
+                    CATALOG.iter().map(|model| model.installed(&root)).collect::<Vec<_>>(),
+                    crate::local_cleanup::installed(&root),
+                )
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.voice_models.scanning = false;
                 this.voice_models.installed = Some(installed);
+                this.voice_models.clean_installed = clean_installed;
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn change_voice_model(&mut self, index: usize, remove: bool, cx: &mut Context<Self>) {
+    fn change_voice_model(&mut self, index: Option<usize>, remove: bool, cx: &mut Context<Self>) {
         use crate::speech_models::{CATALOG, DownloadProgress, directory};
         use std::{sync::Arc, time::Duration};
 
         if self.voice_models.scanning || self.voice_models.job.is_some() {
             return;
         }
-        let model = &CATALOG[index];
+        let model = index.map(|index| &CATALOG[index]);
         let progress = (!remove).then(|| Arc::new(DownloadProgress::default()));
         let progress_task = progress.clone().map(|progress| {
             cx.spawn(async move |this, cx| {
@@ -243,9 +249,11 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = smol::unblock(move || {
                 let root = directory();
-                match progress {
-                    Some(progress) => model.download(&root, &progress),
-                    None => model.remove(&root),
+                match (model, progress) {
+                    (Some(model), Some(progress)) => model.download(&root, &progress),
+                    (Some(model), None) => model.remove(&root),
+                    (None, Some(progress)) => crate::local_cleanup::install(&root, &progress),
+                    (None, None) => crate::local_cleanup::remove(&root),
                 }
             })
             .await;
@@ -253,17 +261,21 @@ impl AppState {
                 this.voice_models.job = None;
                 match result {
                     Ok(()) => {
-                        if let Some(installed) = &mut this.voice_models.installed {
-                            installed[index] = !remove;
-                        }
-                        if remove && this.settings.default_voice_model.as_deref() == Some(&model.id)
-                        {
-                            this.settings.default_voice_model = None;
-                            this.schedule_workspace_save(cx);
+                        if let (Some(index), Some(model)) = (index, model) {
+                            if let Some(installed) = &mut this.voice_models.installed {
+                                installed[index] = !remove;
+                            }
+                            if remove && this.settings.default_voice_model.as_deref() == Some(&model.id) {
+                                this.settings.default_voice_model = None;
+                                this.schedule_workspace_save(cx);
+                            }
+                        } else {
+                            this.voice_models.clean_installed = !remove;
                         }
                     }
                     Err(error) => {
-                        this.voice_models.message = Some(format!("{}: {error}", model.name))
+                        let name = model.map_or("Clean", |model| model.name.as_str());
+                        this.voice_models.message = Some(format!("{name}: {error}"));
                     }
                 }
                 cx.notify();
@@ -278,8 +290,14 @@ impl AppState {
 
         let tokens = self.tokens(cx);
         let selected = self.settings.dictation_cleanup_model.as_ref();
+        let clean = selected.is_none() && self.settings.dictation_clean;
+        let installed = self.voice_models.clean_installed;
+        let busy = self.voice_models.scanning || self.voice_models.job.is_some();
+        let progress = self.voice_models.job.as_ref()
+            .filter(|job| job.index.is_none())
+            .and_then(|job| job.progress.as_ref());
         let label = selected.map_or_else(
-            || "Off".to_owned(),
+            || if clean { "Clean" } else { "Off" }.to_owned(),
             |model| {
                 format!(
                     "{} / {}",
@@ -305,25 +323,53 @@ impl AppState {
             .child(div().min_w_0().flex().flex_col().gap(px(2.0))
                 .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Transcript cleanup"))
                 .child(div().text_size(px(11.0)).text_color(tokens.text_secondary)
-                    .child("Sends the transcript to this model after you stop dictating.")))
+                    .child(if clean {
+                        "Uses the local tagger after you stop dictating. Requires an English-only speech model."
+                    } else {
+                        "Provider and ACP models receive the transcript after you stop dictating."
+                    }))
+                .child(if let Some(progress) = progress {
+                    let label = format!("Cancel download ({})", voice_download_bytes(progress.bytes_written()));
+                    let progress = progress.clone();
+                    Button::new("cancel-local-cleanup-download").small().label(label)
+                        .on_click(cx.listener(move |_, _, _, cx| { progress.cancel(); cx.notify(); }))
+                } else {
+                    let label = if installed {
+                        "Remove local cleanup model".to_owned()
+                    } else {
+                        format!("Download local cleanup model ({})", voice_download_bytes(crate::local_cleanup::MODEL_SIZE))
+                    };
+                    Button::new("manage-local-cleanup").debug_selector(|| "manage-local-cleanup".into())
+                        .small().label(label).disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| this.change_voice_model(None, installed, cx)))
+                })
+                .children(self.voice_models.message.as_ref().map(|message| {
+                    div().text_size(px(11.0)).text_color(tokens.text_secondary).child(message.clone())
+                })))
             .child(Button::new("dictation-cleanup-model").small().dropdown_caret(true).label(label)
+                .debug_selector(|| "dictation-cleanup-model".into())
                 .dropdown_menu_with_anchor(gpui::Anchor::TopLeft, move |menu, _, cx| {
                     let Some(state) = state.upgrade() else { return menu; };
                     let app = state.read(cx);
                     let selected = app.settings.dictation_cleanup_model.as_ref();
+                    let clean = selected.is_none() && app.settings.dictation_clean;
                     let model_item = |model: &agent_auth::AgentModel| {
                         let weak = state.downgrade();
                         let checked = selected == Some(model);
                         let label = format!("{} / {}", app.agent_catalog.provider_name(&model.provider), model.display_id());
                         let model = model.clone();
                         PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |app, cx| app.set_dictation_cleanup_model(Some(model.clone()), cx));
+                            let _ = weak.update(cx, |app, cx| app.set_dictation_cleanup_model(Some(model.clone()), false, cx));
                         })
                     };
                     let weak = state.downgrade();
+                    let clean_state = state.downgrade();
                     let mut menu = menu.scrollable(true).max_h(px(320.0))
-                        .item(PopupMenuItem::new("Off").checked(selected.is_none()).on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |app, cx| app.set_dictation_cleanup_model(None, cx));
+                        .item(PopupMenuItem::new("Clean").checked(clean).on_click(move |_, _, cx| {
+                            let _ = clean_state.update(cx, |app, cx| app.set_dictation_cleanup_model(None, true, cx));
+                        }))
+                        .item(PopupMenuItem::new("Off").checked(selected.is_none() && !clean).on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |app, cx| app.set_dictation_cleanup_model(None, false, cx));
                         }));
                     if app.settings.acp_agents_enabled {
                         let weak = state.downgrade();
@@ -367,9 +413,11 @@ impl AppState {
     fn set_dictation_cleanup_model(
         &mut self,
         model: Option<agent_auth::AgentModel>,
+        clean: bool,
         cx: &mut Context<Self>,
     ) {
         self.settings.dictation_cleanup_model = model;
+        self.settings.dictation_clean = clean;
         self.schedule_workspace_save(cx);
         cx.notify();
     }
@@ -387,6 +435,7 @@ impl AppState {
                 VoiceTab::Models => self.render_voice_model_grid(narrow, cx).into_any_element(),
                 VoiceTab::Cleanup => self.render_dictation_cleanup_setting(narrow, cx).into_any_element(),
                 VoiceTab::InputDevice => self.render_voice_input_settings(cx).into_any_element(),
+                VoiceTab::Desktop => self.render_desktop_dictation_settings(cx).into_any_element(),
             })
             .when(cleanup, |page| {
                 page.child(
@@ -416,8 +465,115 @@ impl AppState {
                     (VoiceTab::Models, "Models"),
                     (VoiceTab::Cleanup, "Cleanup"),
                     (VoiceTab::InputDevice, "Input Device"),
+                    (VoiceTab::Desktop, "Desktop"),
                 ].map(|(tab, label)| self.render_voice_tab(tab, label, tab == active, cx)),
             )
+    }
+
+    fn render_desktop_dictation_settings(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let tokens = self.tokens(cx);
+        let desktop = &self.voice_dictation.desktop;
+        let shortcut = match desktop.shortcut_capture.as_ref() {
+            Some(DesktopShortcutCapture::Waiting(_)) => "Press your shortcut…",
+            Some(DesktopShortcutCapture::Ready(shortcut)) => shortcut,
+            None => self.settings.desktop_dictation_shortcut.as_deref().unwrap_or("Record shortcut"),
+        };
+        let cleanup = if self.settings.dictation_cleanup_model.is_some() {
+            "Cleanup: Uses your selected provider model."
+        } else if !self.settings.dictation_clean {
+            "Cleanup: Off"
+        } else if !self.voice_models.clean_installed {
+            "Cleanup: Download the Clean model to enable automatic cleanup."
+        } else if !self.composer_voice_model().is_some_and(|model| self.settings.uses_local_dictation_cleanup(model)) {
+            "Cleanup: Choose an English-only speech model to use Clean."
+        } else {
+            "Cleanup: Clean runs automatically before pasting."
+        };
+        div()
+            .id("desktop-dictation-settings")
+            .debug_selector(|| "desktop-dictation-settings".into())
+            .flex().flex_col().gap(px(8.0)).p(px(12.0)).rounded(px(8.0))
+            .border_1().border_color(tokens.card_border).bg(tokens.card_bg)
+            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Desktop dictation"))
+            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                .child("While Shob is open, press the shortcut once to record and again to insert the text into the focused app."))
+            .when(crate::desktop_dictation::is_wayland(), |row| row.child(
+                div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                    .child("Wayland: install wl-clipboard and approve keyboard access on first paste.")
+            ))
+            .child(div().flex().flex_wrap().items_center().gap(px(6.0))
+                .child(Button::new("record-desktop-dictation-shortcut").small().outline()
+                    .debug_selector(|| "record-desktop-dictation-shortcut".into())
+                    .label(shortcut.to_owned())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.settings_focus.focus(window, cx);
+                        this.shortcut_map.cancel();
+                        this.voice_dictation.desktop.shortcut_capture = Some(DesktopShortcutCapture::Waiting(None));
+                        cx.notify();
+                    })))
+                .when(desktop.shortcut_capture.is_some(), |row| {
+                    row.child(Button::new("apply-desktop-dictation-shortcut").small().label("Save")
+                        .disabled(!matches!(desktop.shortcut_capture, Some(DesktopShortcutCapture::Ready(_))))
+                        .on_click(cx.listener(|this, _, _, cx| this.apply_desktop_dictation_shortcut(cx))))
+                    .child(Button::new("cancel-desktop-dictation-shortcut").small().ghost().label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.voice_dictation.desktop.shortcut_capture = None;
+                            cx.notify();
+                        })))
+                })
+                .when(desktop.shortcut_capture.is_none() && self.settings.desktop_dictation_shortcut.is_some(), |row| {
+                    row.child(Button::new("disable-desktop-dictation-shortcut").small().ghost().label("Turn off")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings.desktop_dictation_shortcut = None;
+                            this.register_desktop_dictation(cx);
+                            this.schedule_workspace_save(cx);
+                            cx.notify();
+                        })))
+                }))
+            .when(desktop.shortcut_capture.is_some(), |card| card.child(
+                div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                    .child(match &desktop.shortcut_capture {
+                        Some(DesktopShortcutCapture::Waiting(Some(error))) => error.as_str(),
+                        _ => "Press a key with Ctrl, Alt, Cmd, or Super. Enter saves; Esc cancels.",
+                    }.to_owned())
+            ))
+            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                .child(desktop.status.clone().unwrap_or_else(|| "Off".into())))
+            .when(!cfg!(target_os = "macos"), |card| card.child(
+                div().flex().flex_wrap().items_center().gap(px(6.0)).text_size(px(12.0))
+                    .text_color(tokens.text_secondary).child("Paste shortcut")
+                    .children([
+                        ("desktop-paste-standard", "Standard (Ctrl+V)", false),
+                        ("desktop-paste-terminal", "Terminal (Ctrl+Shift+V)", true),
+                    ].map(|(id, label, terminal)| {
+                        Button::new(id).small().outline().label(label)
+                            .debug_selector(move || id.into())
+                            .when(self.settings.desktop_dictation_terminal_paste == terminal, |button| button.primary())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.settings.desktop_dictation_terminal_paste = terminal;
+                                this.schedule_workspace_save(cx);
+                                cx.notify();
+                            }))
+                    }))
+            ))
+            .children(desktop.last_issue.as_ref().map(|issue| {
+                div().text_size(px(12.0)).text_color(tokens.text_secondary).child(issue.clone())
+            }))
+            .child(div().flex().flex_wrap().items_center().gap(px(6.0)).text_size(px(12.0))
+                .text_color(tokens.text_secondary).child(cleanup)
+                .child(Button::new("desktop-open-cleanup-settings").small().ghost().label("Cleanup settings")
+                    .on_click(cx.listener(|this, _, _, cx| this.select_voice_tab(VoiceTab::Cleanup, cx)))))
+    }
+
+    fn apply_desktop_dictation_shortcut(&mut self, cx: &mut Context<Self>) {
+        let Some(DesktopShortcutCapture::Ready(shortcut)) =
+            self.voice_dictation.desktop.shortcut_capture.as_ref()
+        else { return };
+        self.settings.desktop_dictation_shortcut = Some(shortcut.clone());
+        self.voice_dictation.desktop.shortcut_capture = None;
+        self.register_desktop_dictation(cx);
+        self.schedule_workspace_save(cx);
+        cx.notify();
     }
 
     fn render_voice_tab(
@@ -550,7 +706,7 @@ impl AppState {
         let tokens = self.tokens(cx);
         let busy = self.voice_models.scanning || self.voice_models.job.is_some();
         let selected = installed && self.settings.default_voice_model.as_deref() == Some(&model.id);
-        let job = self.voice_models.job.as_ref().filter(|job| job.index == index);
+        let job = self.voice_models.job.as_ref().filter(|job| job.index == Some(index));
         let progress = job.and_then(|job| job.progress.as_ref());
         let size = if model.size >= 1_000_000_000 {
             format!("{:.1} GB", model.size as f64 / 1e9)
@@ -658,7 +814,7 @@ impl AppState {
                             .voice_models
                             .job
                             .as_ref()
-                            .filter(|job| job.index == index)
+                            .filter(|job| job.index == Some(index))
                             .and_then(|job| job.progress.as_ref())
                         {
                             progress.cancel();
@@ -687,7 +843,7 @@ impl AppState {
                     .label("Download")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_voice_model(index, false, cx)
+                        this.change_voice_model(Some(index), false, cx)
                     })),
             ),
             None => actions
@@ -722,7 +878,7 @@ impl AppState {
                         .label("Remove")
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.change_voice_model(index, true, cx)
+                            this.change_voice_model(Some(index), true, cx)
                         })),
                 ),
         };

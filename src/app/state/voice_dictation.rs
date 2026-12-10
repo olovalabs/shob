@@ -1,9 +1,12 @@
 #[derive(Default)]
 struct VoiceDictationUi {
     session: Option<ComposerDictation>,
+    desktop: DesktopDictationUi,
     toast: Option<String>,
     toast_timer: Option<gpui::Task<()>>,
 }
+
+include!("desktop_dictation_overlay.rs");
 
 struct ComposerDictation {
     pane: usize,
@@ -455,6 +458,9 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.voice_dictation.desktop.session.is_some() {
+            return;
+        }
         if let Some(session) = &self.voice_dictation.session {
             if session.pane == pane_id {
                 session.stop.close();
@@ -474,6 +480,7 @@ impl AppState {
             return;
         };
         let original = input.read(cx).value().to_string();
+        let clean_enabled = self.settings.uses_local_dictation_cleanup(model);
         let cleanup = self
             .settings
             .dictation_cleanup_model
@@ -506,16 +513,29 @@ impl AppState {
         cx.notify();
         let handle = window.window_handle();
         let cleanup_aborted = aborted.clone();
-        let live_preview = cleanup.is_none();
         let device = self.settings.voice_input_device.clone();
-        let worker = cx.background_executor().spawn(smol::future::race(
-            async move {
-                let _ = aborted.recv().await;
-                Ok(())
-            },
-            crate::voice_dictation::run(model, live_preview, device, stopped, sender),
-        ));
+        let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
+            let clean_root = if clean_enabled {
+                smol::unblock(|| {
+                    let root = crate::speech_models::directory();
+                    crate::local_cleanup::installed(&root).then_some(root)
+                })
+                .await
+            } else {
+                None
+            };
+            if !aborted.is_closed() && let Some(root) = clean_root.clone() {
+                executor.spawn(smol::unblock(move || crate::local_cleanup::warm(&root))).detach();
+            }
+            let live_preview = cleanup.is_none() && clean_root.is_none();
+            let worker = executor.spawn(smol::future::race(
+                async move {
+                    let _ = aborted.recv().await;
+                    Ok(())
+                },
+                crate::voice_dictation::run(model, live_preview, device, stopped, sender),
+            ));
             let mut buffer = BufferedDictation::default();
             while let Ok(update) = updates.recv().await {
                 use crate::voice_dictation::Event;
@@ -563,7 +583,7 @@ impl AppState {
                 capped: transcript_capped,
             } = buffer;
             let mut cleanup_failed = false;
-            if let Some((model, cwd)) = cleanup
+            if !live_preview
                 && !transcript.is_empty()
                 && !cleanup_aborted.is_closed()
                 && this
@@ -592,21 +612,27 @@ impl AppState {
                             None
                         },
                         async {
-                            if model.is_acp() {
-                                crate::acp_session::clean_up_dictation(
-                                    &model.provider,
-                                    &model.id,
-                                    &transcript,
-                                )
-                                .await
+                            if let Some(root) = clean_root {
+                                crate::local_cleanup::clean(root, model, transcript.clone()).await
+                            } else if let Some((model, cwd)) = cleanup {
+                                if model.is_acp() {
+                                    crate::acp_session::clean_up_dictation(
+                                        &model.provider,
+                                        &model.id,
+                                        &transcript,
+                                    )
+                                    .await
+                                } else {
+                                    embedded::clean_up_dictation(
+                                        cwd,
+                                        model.provider,
+                                        model.id,
+                                        transcript.clone(),
+                                    )
+                                    .await
+                                }
                             } else {
-                                embedded::clean_up_dictation(
-                                    cwd,
-                                    model.provider,
-                                    model.id,
-                                    transcript.clone(),
-                                )
-                                .await
+                                None
                             }
                         },
                     )

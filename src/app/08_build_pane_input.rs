@@ -317,8 +317,10 @@ fn run_gui() -> Result<()> {
     embedded::set_tool_output_hook(crate::stream_timing::tool_output_arrived);
     let startup_error = Rc::new(std::cell::Cell::new(None));
     let report_error = Rc::clone(&startup_error);
-    gpui_platform::application()
+    let platform = gpui_platform::current_platform(false);
+    gpui::Application::with_platform(platform.clone())
         .with_assets(CombinedAssets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut App| {
             #[cfg(target_os = "linux")]
             std::thread::spawn(ensure_linux_desktop_entry);
@@ -369,7 +371,7 @@ fn run_gui() -> Result<()> {
                 .map(|display| display.visible_bounds())
                 .collect();
             let bounds = settings::window_bounds(app_settings.window, &displays);
-            if let Err(error) = cx.open_window(
+            let window = match cx.open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
                     window_min_size: Some(settings::minimum_window_size()),
@@ -489,6 +491,12 @@ fn run_gui() -> Result<()> {
                     });
                     app_state.update(cx, |state, cx| {
                         state.install_shortcuts(window, cx);
+                        state.register_desktop_dictation(cx);
+                        #[cfg(target_os = "linux")]
+                        cx.observe_window_activation(window, |_, window, cx| {
+                            crate::background_tray::window_activated(window, cx);
+                        })
+                        .detach();
                         state.ensure_sidebar_search(window, cx);
                         state.observe_appearance(window, cx);
                         state.refresh_project_editors(cx);
@@ -498,16 +506,11 @@ fn run_gui() -> Result<()> {
                         }
                     });
 
-                    // Close button / window-manager close: flush everything
-                    // synchronously before the window goes away.
                     let close_state = app_state.downgrade();
                     window.on_window_should_close(cx, move |window, cx| {
-                        if let Some(state) = close_state.upgrade() {
-                            state.update(cx, |state, cx| {
-                                state.save_all_sync(Some(window), cx);
-                            });
-                        }
-                        true
+                        close_state
+                            .update(cx, |state, cx| state.should_close_workspace(window, cx))
+                            .unwrap_or(true)
                     });
 
                     let weak_state = app_state.downgrade();
@@ -929,11 +932,27 @@ fn run_gui() -> Result<()> {
                     cx.new(|cx| Root::new(app_state, window, cx))
                 },
             ) {
-                report_error.set(Some(error.context("Could not open the Shob window")));
-                cx.quit();
-                return;
-            }
+                Ok(window) => window,
+                Err(error) => {
+                    report_error.set(Some(error.context("Could not open the Shob window")));
+                    cx.quit();
+                    return;
+                }
+            };
 
+            let window: gpui::AnyWindowHandle = window.into();
+            cx.on_window_closed(move |cx, id| {
+                if id == window.window_id() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            crate::background_tray::install(
+                window,
+                cx,
+                #[cfg(target_os = "linux")]
+                platform.clone(),
+            );
             cx.activate(true);
         });
 

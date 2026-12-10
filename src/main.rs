@@ -47,6 +47,7 @@ mod ascii_glow;
 mod assets;
 mod attachments;
 mod attention;
+mod background_tray;
 mod bot_avatar;
 mod browser;
 #[cfg_attr(not(embedded_browser), allow(dead_code))]
@@ -79,6 +80,8 @@ mod session_context;
 mod shob_compat;
 mod shob_storage;
 use terminal::pty_session;
+mod desktop_dictation;
+mod local_cleanup;
 mod session_lifecycle;
 mod settings;
 mod shell_history;

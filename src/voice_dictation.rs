@@ -9,6 +9,17 @@ pub const fn supported_platform() -> bool {
 
 pub(crate) const METER_BINS: usize = 3;
 
+#[derive(Debug)]
+pub(crate) struct NoSpeechRecognized;
+
+impl std::fmt::Display for NoSpeechRecognized {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("No speech recognized. Check your microphone and input volume.")
+    }
+}
+
+impl std::error::Error for NoSpeechRecognized {}
+
 pub enum Event {
     InputLevel {
         levels: [u16; METER_BINS],
@@ -35,25 +46,42 @@ pub async fn run(
     anyhow::bail!("Voice dictation is not supported on this platform")
 }
 
+#[cfg(not(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+pub async fn run_desktop(
+    model: &'static Model,
+    device: Option<String>,
+    stop: smol::channel::Receiver<()>,
+    updates: smol::channel::Sender<Event>,
+) -> anyhow::Result<()> {
+    run(model, false, device, stop, updates).await
+}
+
 #[cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-pub use desktop::run;
+pub use desktop::{run, run_desktop};
 
 #[cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod desktop {
-    use super::{Event, METER_BINS, Model};
+    use super::{Event, METER_BINS, Model, NoSpeechRecognized};
     use crate::voice_input::{Capture, FRAME_SAMPLES, Frame};
     use crate::{speech_models::Engine, voice_cpp};
     use anyhow::{Context as _, Result, bail, ensure};
     use async_process::{Command, Stdio};
     use smol::{Timer, channel, future};
     use std::path::{Path, PathBuf};
-    use std::{collections::VecDeque, time::Duration};
+    use std::{
+        collections::VecDeque,
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
     const FRAME_MS: usize = 16;
     const FRAME_BYTES: usize = size_of::<Frame>();
@@ -64,6 +92,10 @@ mod desktop {
     const SILENCE_FRAMES: usize = 560 / FRAME_MS;
     const MAX_SEGMENT_FRAMES: usize = 10_000 / FRAME_MS;
     const MAX_RECORDING_FRAMES: usize = 300_000 / FRAME_MS;
+    const DECODE_BACKLOG_FRAMES: usize = 4_000 / FRAME_MS;
+    // 90 seconds of 16 kHz mono PCM is 2.88 MB. Keep the ordinary 4-second
+    // backlog limit once the cold model load is done.
+    const STARTUP_BACKLOG_FRAMES: usize = 90_000 / FRAME_MS;
 
     pub async fn run(
         model: &'static Model,
@@ -80,14 +112,64 @@ mod desktop {
         let Some(mut engine) = prepared else {
             return Ok(());
         };
-        let preview =
-            live_preview && model.engine != Engine::VoxNexus && (model.engine == Engine::Tstt || model.size <= 256 * 1024 * 1024);
-        let (frames, input) = channel::bounded(4_000 / FRAME_MS);
+        let preview = live_preview
+            && model.engine != Engine::VoxNexus
+            && (model.engine == Engine::Tstt || model.size <= 256 * 1024 * 1024);
+        let (frames, input) = channel::bounded(DECODE_BACKLOG_FRAMES);
         future::try_zip(
-            capture(device, stop, frames, &updates),
-            decode(&mut engine, preview, input, &updates),
+            capture(device, stop, frames, &updates, None),
+            decode(&mut engine, preview, false, input, &updates),
         )
         .await?;
+        Ok(())
+    }
+
+    pub async fn run_desktop(
+        model: &'static Model,
+        device: Option<String>,
+        stop: channel::Receiver<()>,
+        updates: channel::Sender<Event>,
+    ) -> Result<()> {
+        let (frames, input) = channel::bounded(STARTUP_BACKLOG_FRAMES);
+        let ready = AtomicBool::new(false);
+        let updates = &updates;
+        future::try_zip(
+            capture(device, stop.clone(), frames, updates, Some(&ready)),
+            decode_desktop_when_ready(
+                prepare(model),
+                stop,
+                input,
+                &ready,
+                async |mut engine, input| decode(&mut engine, false, true, input, updates).await,
+            ),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn decode_desktop_when_ready<D>(
+        prepare: impl Future<Output = Result<D>>,
+        stop: channel::Receiver<()>,
+        input: channel::Receiver<(Frame, bool)>,
+        ready: &AtomicBool,
+        decode: impl AsyncFnOnce(D, channel::Receiver<(Frame, bool)>) -> Result<()>,
+    ) -> Result<()> {
+        let prepared = future::or(
+            async {
+                let _ = stop.recv().await;
+                if input.is_empty() {
+                    Ok(None)
+                } else {
+                    future::pending().await
+                }
+            },
+            async { prepare.await.map(Some) },
+        )
+        .await?;
+        if let Some(engine) = prepared {
+            ready.store(true, Ordering::Relaxed);
+            decode(engine, input).await?;
+        }
         Ok(())
     }
 
@@ -98,7 +180,10 @@ mod desktop {
             model: PathBuf,
             scratch: tempfile::TempDir,
         },
-        VoxNexus { model: PathBuf, scratch: tempfile::TempDir },
+        VoxNexus {
+            model: PathBuf,
+            scratch: tempfile::TempDir,
+        },
         Gguf(voice_cpp::Worker),
     }
 
@@ -126,7 +211,10 @@ mod desktop {
             }
             #[cfg(windows)]
             Engine::Tstt => bail!("The selected speech model is unavailable on this platform"),
-            Engine::VoxNexus => Ok(Decoder::VoxNexus { model: path, scratch: smol::unblock(tempfile::tempdir).await? }),
+            Engine::VoxNexus => Ok(Decoder::VoxNexus {
+                model: path,
+                scratch: smol::unblock(tempfile::tempdir).await?,
+            }),
             Engine::TranscribeCpp => {
                 let (library, budget) = smol::unblock(move || {
                     let budget = voice_cpp::memory_budget(model.size)?;
@@ -140,7 +228,11 @@ mod desktop {
         }
     }
 
-    impl Decoder {
+    trait Transcribe: Send {
+        fn transcribe(&mut self, samples: &[u8]) -> impl Future<Output = Result<String>> + Send;
+    }
+
+    impl Transcribe for Decoder {
         async fn transcribe(&mut self, samples: &[u8]) -> Result<String> {
             match self {
                 #[cfg(not(windows))]
@@ -157,7 +249,9 @@ mod desktop {
                     )
                     .await
                 }
-                Self::VoxNexus { model, scratch } => transcribe_voxnexus(model, &scratch.path().join("utterance.wav"), samples).await,
+                Self::VoxNexus { model, scratch } => {
+                    transcribe_voxnexus(model, &scratch.path().join("utterance.wav"), samples).await
+                }
                 Self::Gguf(worker) => worker.transcribe(samples).await,
             }
         }
@@ -168,23 +262,25 @@ mod desktop {
         stop: channel::Receiver<()>,
         frames: channel::Sender<(Frame, bool)>,
         updates: &channel::Sender<Event>,
+        desktop_ready: Option<&AtomicBool>,
     ) -> Result<()> {
-        let audio = future::race(
-            async { Capture::open(device.as_deref()).await.map(Some) },
+        let audio = future::or(
             async {
                 let _ = stop.recv().await;
                 Ok(None)
             },
+            async { Capture::open(device.as_deref()).await.map(Some) },
         )
         .await?;
         let Some(mut audio) = audio else {
             return Ok(());
         };
         let mut detector = SpeechDetector::default();
-        let mut meter = [0; METER_BINS];
-        let mut speech = false;
-        for index in 0..MAX_RECORDING_FRAMES {
-            let frame = future::race(
+        let mut meter = InputMeter::default();
+        let mut live_meter = LiveInputMeter::default();
+        let mut draining_startup = desktop_ready.is_some();
+        for _ in 0..MAX_RECORDING_FRAMES {
+            let frame = future::or(
                 async {
                     let _ = stop.recv().await;
                     Ok(None)
@@ -203,20 +299,82 @@ mod desktop {
             let bytes = frame.as_chunks::<2>().0;
             let samples = std::array::from_fn(|index| i16::from_le_bytes(bytes[index]));
             let voiced = detector.predict(&samples);
-            meter[index % METER_BINS] = rms(&samples);
-            speech |= voiced;
-            if index % METER_BINS == METER_BINS - 1 {
-                let _ = updates.try_send(Event::InputLevel {
-                    levels: meter,
-                    speech,
-                });
-                speech = false;
+            let event = if desktop_ready.is_some() {
+                live_meter.push(&samples, voiced)
+            } else {
+                meter.push(rms(&samples), voiced)
+            };
+            if let Some(event) = event {
+                let _ = updates.try_send(event);
             }
-            frames
-                .try_send((frame, voiced))
-                .context("Dictation could not keep up; try a smaller voice model")?;
+            if let Some(ready) = desktop_ready {
+                let buffered = frames.len();
+                if draining_startup
+                    && ready.load(Ordering::Relaxed)
+                    && buffered < DECODE_BACKLOG_FRAMES
+                {
+                    draining_startup = false;
+                }
+                if !draining_startup && buffered >= DECODE_BACKLOG_FRAMES {
+                    bail!("Dictation could not keep up; try a smaller voice model");
+                }
+            }
+            frames.try_send((frame, voiced)).with_context(|| {
+                if desktop_ready.is_some_and(|ready| !ready.load(Ordering::Relaxed)) {
+                    "The speech model is still loading. Try a smaller voice model"
+                } else {
+                    "Dictation could not keep up; try a smaller voice model"
+                }
+            })?;
         }
         Ok(())
+    }
+
+    #[derive(Default)]
+    struct LiveInputMeter {
+        voiced: bool,
+    }
+
+    impl LiveInputMeter {
+        fn push(&mut self, samples: &[i16; FRAME_SAMPLES], voiced: bool) -> Option<Event> {
+            let was_voiced = std::mem::replace(&mut self.voiced, voiced);
+            (voiced || was_voiced).then(|| Event::InputLevel {
+                levels: [if voiced { rms(samples) } else { 0 }; METER_BINS],
+                speech: voiced,
+            })
+        }
+    }
+
+    #[derive(Default)]
+    struct InputMeter {
+        levels: [u16; METER_BINS],
+        count: usize,
+        voiced: bool,
+        speech: bool,
+    }
+
+    impl InputMeter {
+        fn push(&mut self, level: u16, voiced: bool) -> Option<Event> {
+            let onset = voiced && !self.voiced;
+            self.voiced = voiced;
+            self.levels[self.count] = level;
+            self.count += 1;
+            self.speech |= voiced;
+            if self.count == METER_BINS {
+                self.count = 0;
+                Some(Event::InputLevel {
+                    levels: self.levels,
+                    speech: std::mem::take(&mut self.speech),
+                })
+            } else if onset {
+                Some(Event::InputLevel {
+                    levels: [level; METER_BINS],
+                    speech: true,
+                })
+            } else {
+                None
+            }
+        }
     }
 
     struct SpeechDetector {
@@ -310,17 +468,48 @@ mod desktop {
         }
     }
 
+    #[derive(Default)]
+    struct WholeClip {
+        pcm: Vec<u8>,
+        voiced: usize,
+        overflow: bool,
+    }
+
+    impl WholeClip {
+        fn push(&mut self, frame: &Frame, voiced: bool) {
+            if self.overflow {
+                return;
+            }
+            if self.pcm.len() + FRAME_BYTES > voice_cpp::MAX_PCM_BYTES {
+                self.pcm = Vec::new();
+                self.overflow = true;
+                return;
+            }
+            self.pcm.extend_from_slice(frame);
+            self.voiced += usize::from(voiced);
+        }
+
+        fn retry(&self) -> Option<&[u8]> {
+            (!self.overflow && self.voiced >= 2).then_some(self.pcm.as_slice())
+        }
+    }
+
     async fn decode(
-        engine: &mut Decoder,
+        engine: &mut impl Transcribe,
         preview: bool,
+        desktop: bool,
         input: channel::Receiver<(Frame, bool)>,
         updates: &channel::Sender<Event>,
     ) -> Result<()> {
         let mut segment = Segment::default();
         let mut heard_audio = false;
         let mut recognized = false;
+        let mut fallback = desktop.then(WholeClip::default);
         while let Ok((frame, voiced)) = input.recv().await {
             heard_audio = true;
+            if let Some(clip) = &mut fallback {
+                clip.push(&frame, voiced);
+            }
             if let Some(final_segment) = segment.push(frame, voiced) {
                 if !segment.has_speech() {
                     segment.reset();
@@ -331,6 +520,9 @@ mod desktop {
                 }
                 let text = engine.transcribe(segment.samples()).await?;
                 recognized |= !text.is_empty();
+                if recognized {
+                    fallback = None;
+                }
                 if updates
                     .send(Event::Transcript {
                         text,
@@ -359,10 +551,22 @@ mod desktop {
                 })
                 .await;
         }
-        ensure!(
-            !heard_audio || recognized,
-            "No speech recognized. Check your microphone and input volume."
-        );
+        if !recognized && let Some(pcm) = fallback.as_ref().and_then(WholeClip::retry) {
+            if updates.send(Event::Finalizing).await.is_err() {
+                return Ok(());
+            }
+            let text = engine.transcribe(pcm).await?;
+            recognized = !text.is_empty();
+            if recognized {
+                let _ = updates
+                    .send(Event::Transcript {
+                        text,
+                        final_segment: true,
+                    })
+                    .await;
+            }
+        }
+        ensure!(!heard_audio || recognized, NoSpeechRecognized);
         Ok(())
     }
 
@@ -382,23 +586,41 @@ mod desktop {
     async fn transcribe_voxnexus(model: &Path, wav: &Path, pcm: &[u8]) -> Result<String> {
         stage_wav(wav, pcm).await?;
         let python = if cfg!(windows) { "python" } else { "python3" };
-        let output = future::race(async {
-            Command::new(python)
-                .args(["-c", include_str!("voice_voxnexus.py")])
-                .arg(model).arg(wav)
-                .stdin(Stdio::null()).stderr(Stdio::null())
-                .kill_on_drop(true).output().await
-                .context("Start VoxNexus; install Python and sherpa-onnx as described in the README")
-        }, async {
-            Timer::after(Duration::from_secs(30)).await;
-            bail!("VoxNexus speech recognition timed out")
-        }).await?;
-        ensure!(output.status.success(), "VoxNexus recognition failed. Check the Python sherpa-onnx installation and model files.");
+        let output = future::race(
+            async {
+                Command::new(python)
+                    .args(["-c", include_str!("voice_voxnexus.py")])
+                    .arg(model)
+                    .arg(wav)
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true)
+                    .output()
+                    .await
+                    .context(
+                        "Start VoxNexus; install Python and sherpa-onnx as described in the README",
+                    )
+            },
+            async {
+                Timer::after(Duration::from_secs(30)).await;
+                bail!("VoxNexus speech recognition timed out")
+            },
+        )
+        .await?;
+        ensure!(
+            output.status.success(),
+            "VoxNexus recognition failed. Check the Python sherpa-onnx installation and model files."
+        );
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     }
 
     #[cfg(not(windows))]
-    async fn transcribe_tstt(engine: &Path, model: &Path, wav: &Path, pcm: &[u8]) -> Result<String> {
+    async fn transcribe_tstt(
+        engine: &Path,
+        model: &Path,
+        wav: &Path,
+        pcm: &[u8],
+    ) -> Result<String> {
         stage_wav(wav, pcm).await?;
         let output = future::race(
             async {
@@ -431,6 +653,170 @@ mod desktop {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        struct TestTranscriber {
+            text: &'static str,
+            calls: usize,
+        }
+
+        impl Transcribe for TestTranscriber {
+            async fn transcribe(&mut self, pcm: &[u8]) -> Result<String> {
+                self.calls += 1;
+                assert!(pcm.len() >= 2 * FRAME_BYTES);
+                Ok(self.text.to_owned())
+            }
+        }
+
+        #[test]
+        fn repeated_desktop_clips_retry_short_speech_but_never_transcribe_silence() {
+            smol::block_on(async {
+                for (name, voiced_frames) in
+                    [("first", 2), ("quiet", 0), ("last", MIN_VOICED_FRAMES)]
+                {
+                    let (frames, input) = channel::bounded(16);
+                    for i in 0..12 {
+                        frames
+                            .try_send((
+                                [i; FRAME_BYTES],
+                                i >= 2 && usize::from(i) < voiced_frames + 2,
+                            ))
+                            .unwrap();
+                    }
+                    frames.close();
+                    let (updates, events) = channel::bounded(4);
+                    let mut transcriber = TestTranscriber {
+                        text: name,
+                        calls: 0,
+                    };
+                    let result = decode(&mut transcriber, false, true, input, &updates).await;
+                    if voiced_frames == 0 {
+                        assert!(result.unwrap_err().is::<NoSpeechRecognized>());
+                        assert_eq!(transcriber.calls, 0);
+                        assert!(events.is_empty());
+                    } else {
+                        result.unwrap();
+                        assert_eq!(transcriber.calls, 1);
+                        assert!(matches!(events.try_recv(), Ok(Event::Finalizing)));
+                        assert!(matches!(events.try_recv(), Ok(Event::Transcript {
+                            text, final_segment: true
+                        }) if text == name));
+                    }
+                }
+            });
+        }
+
+        #[test]
+        fn desktop_meter_reports_each_voiced_frame_and_sleeps_during_silence() {
+            let mut meter = LiveInputMeter::default();
+            assert!(meter.push(&[100; FRAME_SAMPLES], false).is_none());
+            for volume in [1000, 3000, 1500] {
+                let samples = std::array::from_fn(|i| if i % 2 == 0 { volume } else { -volume });
+                assert!(matches!(
+                    meter.push(&samples, true),
+                    Some(Event::InputLevel { levels, speech: true }) if levels == [volume as u16; METER_BINS]
+                ));
+            }
+            assert!(matches!(
+                meter.push(&[0; FRAME_SAMPLES], false),
+                Some(Event::InputLevel {
+                    levels: [0, 0, 0],
+                    speech: false
+                })
+            ));
+            assert!(meter.push(&[0; FRAME_SAMPLES], false).is_none());
+        }
+
+        #[test]
+        fn desktop_cold_start_keeps_audio_collected_before_model_load_and_stop() {
+            smol::block_on(async {
+                let ready = AtomicBool::new(false);
+                let (model_loaded, loading) = channel::bounded::<()>(1);
+                let (stop, stopped) = channel::bounded(1);
+                let (frames, input) = channel::bounded(STARTUP_BACKLOG_FRAMES);
+                future::try_zip(
+                    async {
+                        let frame = [7; FRAME_BYTES];
+                        for _ in 0..=DECODE_BACKLOG_FRAMES {
+                            frames.try_send((frame, true))?;
+                        }
+                        assert!(!ready.load(Ordering::Relaxed));
+                        frames.close();
+                        stop.close();
+                        model_loaded.close();
+                        Ok(())
+                    },
+                    decode_desktop_when_ready(
+                        async {
+                            let _ = loading.recv().await;
+                            Ok(())
+                        },
+                        stopped,
+                        input,
+                        &ready,
+                        async |(), input: channel::Receiver<(Frame, bool)>| {
+                            let mut count = 0;
+                            while let Ok(frame) = input.recv().await {
+                                assert_eq!(frame, ([7; FRAME_BYTES], true));
+                                count += 1;
+                            }
+                            assert_eq!(count, DECODE_BACKLOG_FRAMES + 1);
+                            Ok(())
+                        },
+                    ),
+                )
+                .await
+                .unwrap();
+                assert!(ready.load(Ordering::Relaxed));
+
+                let (stop, stopped) = channel::bounded(1);
+                stop.close();
+                let (_frames, input) = channel::bounded(1);
+                ready.store(false, Ordering::Relaxed);
+                decode_desktop_when_ready(
+                    async { anyhow::bail!("model must not load after cancel with no audio") },
+                    stopped,
+                    input,
+                    &ready,
+                    async |(), _| anyhow::bail!("nothing was recorded"),
+                )
+                .await
+                .unwrap();
+                assert!(!ready.load(Ordering::Relaxed));
+            });
+        }
+
+        #[test]
+        fn voice_onset_bypasses_meter_batching() {
+            let mut meter = InputMeter::default();
+            assert!(meter.push(2000, false).is_none());
+            assert!(matches!(
+                meter.push(500, true),
+                Some(Event::InputLevel {
+                    levels: [500, 500, 500],
+                    speech: true,
+                })
+            ));
+            assert!(matches!(
+                meter.push(600, true),
+                Some(Event::InputLevel {
+                    levels: [2000, 500, 600],
+                    speech: true,
+                })
+            ));
+            assert!(meter.push(100, false).is_none());
+            assert!(meter.push(100, false).is_none());
+            assert!(matches!(
+                meter.push(100, false),
+                Some(Event::InputLevel {
+                    levels: [100, 100, 100],
+                    speech: false,
+                })
+            ));
+            assert!(matches!(
+                meter.push(900, true),
+                Some(Event::InputLevel { speech: true, .. })
+            ));
+        }
 
         #[test]
         fn voiced_segments_preview_finalize_and_bound_audio() {

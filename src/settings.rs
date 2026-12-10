@@ -215,6 +215,10 @@ pub struct AppSettings {
     pub default_voice_model: Option<String>,
     pub voice_input_device: Option<String>,
     pub dictation_cleanup_model: Option<AgentModel>,
+    pub dictation_clean: bool,
+    pub desktop_dictation_shortcut: Option<String>,
+    pub desktop_dictation_terminal_paste: bool,
+    pub close_to_background: bool,
     pub permission_mode: crate::agent_bridge::PermissionMode,
     #[serde(alias = "enabled_agent_models")]
     pub favorite_agent_models: Vec<AgentModel>,
@@ -241,6 +245,14 @@ pub struct ProjectScript {
     pub command: String,
 }
 
+impl AppSettings {
+    pub(crate) fn uses_local_dictation_cleanup(&self, model: &crate::speech_models::Model) -> bool {
+        self.dictation_clean
+            && self.dictation_cleanup_model.is_none()
+            && crate::local_cleanup::supports(model)
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -253,6 +265,10 @@ impl Default for AppSettings {
             default_voice_model: None,
             voice_input_device: None,
             dictation_cleanup_model: None,
+            dictation_clean: true,
+            desktop_dictation_shortcut: None,
+            desktop_dictation_terminal_paste: false,
+            close_to_background: true,
             permission_mode: crate::agent_bridge::PermissionMode::Ask,
             favorite_agent_models: Vec::new(),
             trusted_shob_workspaces: Vec::new(),
@@ -535,6 +551,9 @@ mod tests {
         let settings = AppSettings {
             preferred_editor: Some("Zed".into()),
             voice_input_device: Some("test-usb-microphone".into()),
+            desktop_dictation_shortcut: Some("Ctrl+Alt+D".into()),
+            desktop_dictation_terminal_paste: true,
+            close_to_background: false,
             keybinds: [
                 ("prompt.submit".into(), "mod+enter, f8 enter".into()),
                 ("terminal.copy".into(), "none".into()),
@@ -677,6 +696,7 @@ mod tests {
         assert!(settings.default_voice_model.is_none());
         assert!(settings.voice_input_device.is_none());
         assert!(settings.dictation_cleanup_model.is_none());
+        assert!(settings.dictation_clean);
         assert_eq!(
             settings.permission_mode,
             crate::agent_bridge::PermissionMode::Ask
