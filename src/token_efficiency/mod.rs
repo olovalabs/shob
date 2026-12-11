@@ -91,10 +91,22 @@ pub fn after_tool_call(layer: Arc<TokenEfficiency>) -> embedded::AfterToolCall {
     })
 }
 
-/// Whether this layer changed the arguments.
-enum Args {
-    Original,
-    Rewritten(serde_json::Value),
+/// Keep the approved edit when the permission hook returns an implicit allow.
+/// A denial, termination or explicit replacement from the hook takes priority.
+fn approved_edit(
+    decision: Option<BeforeToolCallResult>,
+    rewritten: serde_json::Value,
+) -> BeforeToolCallResult {
+    let mut result = decision.unwrap_or(BeforeToolCallResult {
+        block: false,
+        reason: None,
+        terminate: false,
+        args: None,
+    });
+    if !result.block && !result.terminate && result.args.is_none() {
+        result.args = Some(rewritten);
+    }
+    result
 }
 
 /// Compose this layer's `before_tool_call` in front of an existing hook.
@@ -112,12 +124,7 @@ pub fn compose_before_hook(
     existing: Option<embedded::BeforeToolCall>,
 ) -> embedded::BeforeToolCall {
     Arc::new(move |call, cancelled| {
-        // Copy everything the decision needs out of `call`: the returned future
-        // must be `'static`, so no borrow of the context can cross the await.
-        let tool = call.tool_call.name.clone();
-        let original = call.args.clone();
-
-        match hooks::intercept(&layer, &tool, &original) {
+        match hooks::intercept(&layer, &call.tool_call.name, call.args) {
             Before::ShortCircuit(message) => {
                 return Box::pin(async move {
                     Some(BeforeToolCallResult {
@@ -141,14 +148,14 @@ pub fn compose_before_hook(
                         })
                     });
                 };
-                let arguments = rewritten.clone();
                 let rebuilt = embedded::BeforeToolCallContext {
                     assistant_message: call.assistant_message,
                     tool_call: call.tool_call,
-                    args: &arguments,
+                    args: &rewritten,
                     context: call.context,
                 };
-                return gate(rebuilt, cancelled);
+                let decision = gate(rebuilt, cancelled);
+                return Box::pin(async move { Some(approved_edit(decision.await, rewritten)) });
             }
         }
 
@@ -243,6 +250,21 @@ pub fn join_text(content: &[TextContentOrImage]) -> String {
 mod tests {
     use super::*;
     use crate::token_efficiency::fsprobe::testing::FakeFs;
+
+    #[test]
+    fn approved_anchor_edit_reaches_executor_without_overriding_denials() {
+        let patch = serde_json::json!({"path": "lib.rs", "edits": []});
+        assert_eq!(approved_edit(None, patch.clone()).args, Some(patch.clone()));
+        let deny = BeforeToolCallResult {
+            block: true,
+            reason: Some("denied".into()),
+            terminate: false,
+            args: None,
+        };
+        let denied = approved_edit(Some(deny), patch);
+        assert!(denied.block);
+        assert!(denied.args.is_none());
+    }
 
     fn layer() -> (Arc<TokenEfficiency>, Arc<FakeFs>) {
         let fs = Arc::new(FakeFs::new());

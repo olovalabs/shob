@@ -125,8 +125,8 @@ pub fn format_size(bytes: usize) -> String {
 pub fn truncate_head(content: &str, options: TruncationOptions) -> TruncationResult {
     let (max_lines, max_bytes) = options.resolve();
     let total_bytes = content.len();
-    let lines = split_lines_for_counting(content);
-    let total_lines = lines.len();
+    let total_lines = memchr::memchr_iter(b'\n', content.as_bytes()).count()
+        + usize::from(!content.is_empty() && !content.ends_with('\n'));
 
     if total_lines <= max_lines && total_bytes <= max_bytes {
         return TruncationResult::not_truncated(
@@ -138,7 +138,7 @@ pub fn truncate_head(content: &str, options: TruncationOptions) -> TruncationRes
     }
 
     // First-line check: a single oversized first line yields empty output.
-    let first_line_bytes = lines.first().map(|l| l.len()).unwrap_or(0);
+    let first_line_bytes = memchr::memchr(b'\n', content.as_bytes()).unwrap_or(total_bytes);
     if first_line_bytes > max_bytes {
         return TruncationResult {
             content: String::new(),
@@ -155,31 +155,30 @@ pub fn truncate_head(content: &str, options: TruncationOptions) -> TruncationRes
         };
     }
 
-    let mut output_lines_arr: Vec<&str> = Vec::new();
+    let mut output_lines = 0usize;
     let mut output_bytes_count = 0usize;
     let mut truncated_by: Option<TruncationLimit> = None;
 
-    let upper = std::cmp::min(lines.len(), max_lines);
-    for i in 0..upper {
+    for (i, line) in content.split_terminator('\n').take(max_lines).enumerate() {
         // +1 byte for the '\n' separator join("\n") will insert before this
         // line; the first line has no preceding separator.
-        let line_bytes = lines[i].len() + if i > 0 { 1 } else { 0 };
+        let line_bytes = line.len() + if i > 0 { 1 } else { 0 };
         if output_bytes_count + line_bytes > max_bytes {
             truncated_by = Some(TruncationLimit::Bytes);
             break;
         }
-        output_lines_arr.push(lines[i]);
+        output_lines += 1;
         output_bytes_count += line_bytes;
     }
 
     // Post-loop correction: if the line limit was the binding constraint (we
     // stopped because `i` reached `max_lines`, not because of bytes), force
     // `lines`.
-    if output_lines_arr.len() >= max_lines && output_bytes_count <= max_bytes {
+    if output_lines >= max_lines && output_bytes_count <= max_bytes {
         truncated_by = Some(TruncationLimit::Lines);
     }
 
-    let output_content = output_lines_arr.join("\n");
+    let output_content = content[..output_bytes_count].to_owned();
     let final_output_bytes = output_content.len();
     TruncationResult {
         content: output_content,
@@ -187,7 +186,7 @@ pub fn truncate_head(content: &str, options: TruncationOptions) -> TruncationRes
         truncated_by,
         total_lines,
         total_bytes,
-        output_lines: output_lines_arr.len(),
+        output_lines,
         output_bytes: final_output_bytes,
         last_line_partial: false,
         first_line_exceeds_limit: false,
@@ -448,5 +447,31 @@ mod tests {
         let out2 = truncate_line_default(short);
         assert!(!out2.was_truncated);
         assert_eq!(out2.text, short);
+    }
+}
+
+#[test]
+fn head_preserves_utf8_and_trailing_line_semantics() {
+    for text in ["", "\n", "α\r\nβ\n", "a\n\nb", "🦀\n\n"] {
+        let lines = split_lines_for_counting(text);
+        for max_lines in 1..=4 {
+            for max_bytes in 1..=12 {
+                let result = truncate_head(text, TruncationOptions {
+                    max_lines: Some(max_lines),
+                    max_bytes: Some(max_bytes),
+                });
+                let expected = if lines.len() <= max_lines && text.len() <= max_bytes {
+                    text.to_owned()
+                } else {
+                    (0..=lines.len().min(max_lines))
+                        .rev()
+                        .map(|n| lines[..n].join("\n"))
+                        .find(|prefix| prefix.len() <= max_bytes)
+                        .unwrap()
+                };
+                assert_eq!(result.content, expected);
+                assert_eq!(result.total_lines, lines.len());
+            }
+        }
     }
 }
