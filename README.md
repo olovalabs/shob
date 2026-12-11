@@ -28,7 +28,7 @@ Run Claude Code, Codex, Pi, OpenCode, and other coding agents alongside Shob’s
 
 ## Install
 
-[Download Shob](https://github.com/olovalabs/shob/releases) for Linux, macOS, or Windows. If you have Node.js 22 or later, you can also launch the desktop app with:
+[Download Shob](https://github.com/olovalabs/shob/releases) for Linux, macOS (Apple Silicon), or Windows. If you have Node.js 22 or later, you can also launch the desktop app with:
 
 ```sh
 npx shob-code

@@ -1,9 +1,10 @@
-# Build portable packages alongside full CI. Publish only after CI passes.
+# Build alongside CI. Each download waits for shared checks and its own platform checks.
 #
 # Cutting a release:
 #   1. bump the version in Cargo.toml and Cargo.lock and commit
 #   2. git tag -a v<version> -m "Short release summary" && git push --follow-tags
-# Run `gh workflow run release.yml --ref main` to warm release caches without publishing.
+# Warm build caches with `gh workflow run release.yml --ref main` and test caches with
+# `gh workflow run full-ci.yml --ref main`. Neither publishes a release.
 
 name: Release
 
@@ -23,11 +24,36 @@ concurrency:
 
 jobs:
   verify:
-    name: Full CI
+    name: Core checks
     if: github.event_name == 'push'
-    uses: ./.github/workflows/full-ci.yml
+    uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
+    with:
+      headless_ui: true
+
+  verify-linux:
+    name: Linux checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/platform-ci.yml
+    with:
+      runner: ubuntu-latest
+
+  verify-windows:
+    name: Windows checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/platform-ci.yml
+    with:
+      runner: windows-latest
+      browser: true
+
+  verify-macos:
+    name: macOS checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/platform-ci.yml
+    with:
+      runner: macos-26
+      browser: true
 
   build-linux:
     name: Build Linux x64
@@ -57,13 +83,6 @@ jobs:
       runner: macos-26
       target: aarch64-apple-darwin
 
-  build-macos-intel:
-    name: Build macOS Intel
-    uses: ./.github/workflows/portable-release.yml
-    with:
-      runner: macos-15-intel
-      target: x86_64-apple-darwin
-
   build-windows-arm:
     name: Build Windows ARM64
     uses: ./.github/workflows/portable-release.yml
@@ -73,7 +92,7 @@ jobs:
 
   create-release:
     name: Create release from tag notes
-    needs: verify
+    needs: [verify, verify-linux]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -109,7 +128,7 @@ jobs:
 
   publish-windows:
     name: Publish Windows x64
-    needs: [create-release, build-windows]
+    needs: [create-release, verify-windows, build-windows]
     if: github.event_name == 'push'
     uses: ./.github/workflows/publish-portable.yml
     with:
@@ -124,28 +143,21 @@ jobs:
 
   publish-macos-arm:
     name: Publish macOS ARM64
-    needs: [create-release, build-macos-arm]
+    needs: [create-release, verify-macos, build-macos-arm]
     uses: ./.github/workflows/publish-portable.yml
     with:
       target: aarch64-apple-darwin
 
-  publish-macos-intel:
-    name: Publish macOS Intel
-    needs: [create-release, build-macos-intel]
-    uses: ./.github/workflows/publish-portable.yml
-    with:
-      target: x86_64-apple-darwin
-
   publish-windows-arm:
     name: Publish Windows ARM64
-    needs: [create-release, build-windows-arm]
+    needs: [create-release, verify-windows, build-windows-arm]
     uses: ./.github/workflows/publish-portable.yml
     with:
       target: aarch64-pc-windows-msvc
 
   windows-packages:
     name: Windows MSI installer
-    needs: [create-release, build-windows]
+    needs: [create-release, verify-windows, build-windows]
     if: github.event_name == 'push'
     runs-on: windows-latest
     timeout-minutes: 90

@@ -42,6 +42,8 @@ test("distinguishes missing assets from unverifiable assets", async (t) => {
   await assert.rejects(ensureBinary(target), /Shob v1\.2\.3 does not include shob-aarch64-unknown-linux-gnu\.tar\.gz/);
   release.assets.push({ name: target.asset, size: 128 });
   await assert.rejects(ensureBinary(target), /cannot verify .* invalid size or SHA-256 metadata/);
-  assert.equal(fetch.mock.callCount(), 2);
+  const intelMac = { ...releaseTarget("darwin", "x64"), binary: join(directory, "shob") };
+  await assert.rejects(ensureBinary(intelMac), /does not include an Intel Mac download.*native ARM64 Node\.js/);
+  assert.equal(fetch.mock.callCount(), 3);
   assert.deepEqual(await readdir(directory), []);
 });

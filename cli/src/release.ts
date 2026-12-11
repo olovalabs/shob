@@ -40,7 +40,7 @@ export function releaseTarget(platform = process.platform, arch = process.arch):
   const targetArch = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : null;
   if (!targetArch || (platform !== "linux" && platform !== "darwin" && platform !== "win32")) {
     throw new Error(
-      `unsupported platform ${platform}/${arch}. The npm launcher supports x64 and ARM64 on Linux (glibc), macOS, and Windows. See https://github.com/${repository} for source builds.`,
+      `unsupported platform ${platform}/${arch}. The npm launcher supports x64 and ARM64 on Linux (glibc) and Windows, and ARM64 on macOS. See https://github.com/${repository} for source builds.`,
     );
   }
 
@@ -97,6 +97,9 @@ async function latestAsset(name: string): Promise<ReleaseAsset> {
   const releasePage = `https://github.com/${repository}/releases/tag/${tag}`;
   const asset = release.assets?.find((item) => item.name === name);
   if (!asset) {
+    if (name === "shob-x86_64-apple-darwin.tar.gz") {
+      throw new Error(`Shob ${tag} does not include an Intel Mac download. Use native ARM64 Node.js on Apple Silicon, or build Shob from source on an Intel Mac: https://github.com/${repository}.`);
+    }
     throw new Error(`Shob ${tag} does not include ${name}. See ${releasePage} for available downloads.`);
   }
   if (typeof asset.size !== "number" || !Number.isSafeInteger(asset.size) ||
