@@ -844,7 +844,14 @@ impl AppState {
                         .pl(px(9.0))
                         .flex()
                         .items_center()
-                        .child(self.render_sidebar_toggle(false, tokens, cx)),
+                        .gap(px(4.0))
+                        .child(self.render_sidebar_toggle(false, tokens, cx))
+                        .child(self.render_new_thread_button(
+                            "titlebar-new-thread",
+                            SidebarTooltipSide::Bottom,
+                            tokens,
+                            cx,
+                        )),
                 )
             })
             .when(compact && self.compact_sidebar_open, |this| {

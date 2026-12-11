@@ -115,6 +115,25 @@ impl AppState {
         buttons
     }
 
+    fn render_new_thread_button(
+        &self,
+        id: &'static str,
+        tooltip_side: SidebarTooltipSide,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = sidebar_icon_action(id, "icons/square-pen.svg", "New thread", false, tokens)
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                this.handle_sidebar_new_session(event.modifiers().shift, window, cx);
+            }));
+        let tooltip = if self.projects.len() > 1 {
+            "New thread\nNew thread in current project: Shift+click"
+        } else {
+            "New thread"
+        };
+        self.sidebar_tooltip(button, id, tooltip, tooltip_side, tokens, cx)
+    }
+
     fn render_sidebar_actions(
         &self,
         tokens: ThemeTokens,
@@ -149,7 +168,7 @@ impl AppState {
             };
             let button = sidebar_icon_action(
                 "sidebar-project-filter",
-                "icons/folder.svg",
+                "icons/folder-plus.svg",
                 "Projects",
                 scope_open,
                 tokens,
@@ -189,23 +208,11 @@ impl AppState {
                 button, "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx,
             ));
         }
-        let new_thread = sidebar_icon_action(
+        controls = controls.child(self.render_new_thread_button(
             "sidebar-new-thread",
-            "icons/square-pen.svg",
-            "New thread",
-            false,
+            SidebarTooltipSide::Top,
             tokens,
-        )
-        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-            this.handle_sidebar_new_session(event.modifiers().shift, window, cx);
-        }));
-        let new_thread_tooltip = if self.projects.len() > 1 {
-            "New thread\nNew thread in current project: Shift+click"
-        } else {
-            "New thread"
-        };
-        controls = controls.child(self.sidebar_tooltip(
-            new_thread, "sidebar-new-thread", new_thread_tooltip, SidebarTooltipSide::Top, tokens, cx,
+            cx,
         ));
         let mut sidebar = div()
             .id("sidebar-actions")
