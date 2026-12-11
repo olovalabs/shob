@@ -233,10 +233,11 @@ impl AppState {
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
-                    pane.chat.permission_mode = mode;
+                    pane.chat.permission_mode = pane.chat.thread_origin.as_ref()
+                        .map_or(mode, |origin| origin.permission(mode));
                     pane.permission_menu_open = false;
                     if let Some(bridge) = &pane.chat.bridge {
-                        bridge.set_permission_mode(mode);
+                        bridge.set_permission_mode(pane.chat.permission_mode);
                     }
                 }
             }
@@ -288,11 +289,25 @@ impl AppState {
             self.close_agent_auth(pane_id, window, cx);
             return;
         }
+        if self.bot_form.is_none()
+            && let Some(pane) = self.pane_mut(pane_id).filter(|pane| pane.chat.thread_origin.is_some())
+        {
+            pane.chat.startup_error = None;
+            pane.chat.selected_model = model;
+            pane.chat.model_explicit = true;
+            self.schedule_workspace_save(cx);
+            if keep_picker_open {
+                cx.notify();
+            } else {
+                self.close_agent_auth(pane_id, window, cx);
+            }
+            return;
+        }
         self.settings.default_agent_model = model.clone();
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
-                    if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
+                    if pane.chat.thread_origin.is_some() || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
                         continue;
                     }
                     pane.chat.startup_error = None;

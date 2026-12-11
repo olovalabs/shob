@@ -277,6 +277,116 @@ pub fn run_status_event() -> Result<()> {
     bail!("native status events are currently supported on Unix")
 }
 
+#[cfg(unix)]
+const THREAD_USAGE: &str = "\
+Usage: shob thread <command>
+  create TITLE PROMPT [--model MODEL] [--worktree] [--delegate] [--context TEXT]
+  list
+  read THREAD [--before CURSOR]
+  send THREAD MESSAGE [--steer]
+  stop THREAD
+  wait THREAD
+
+Run inside a Shob terminal. Results are written as JSON.";
+
+#[cfg(unix)]
+fn parse_thread_args(args: &[String]) -> Result<crate::thread_tools::Action> {
+    use crate::thread_tools::Action;
+
+    let invalid = || anyhow::anyhow!("{THREAD_USAGE}");
+    let (command, args) = args.split_first().ok_or_else(invalid)?;
+    match (command.as_str(), args) {
+        ("create", [title, prompt, options @ ..]) => {
+            let (mut model, mut context) = (None, None);
+            let (mut worktree, mut delegate) = (false, false);
+            let mut options = options.iter().map(String::as_str);
+            while let Some(option) = options.next() {
+                match option {
+                    "--model" if model.is_none() => {
+                        model = Some(options.next().ok_or_else(invalid)?.to_owned());
+                    }
+                    "--context" if context.is_none() => {
+                        context = Some(options.next().ok_or_else(invalid)?.to_owned());
+                    }
+                    "--worktree" if !worktree => worktree = true,
+                    "--delegate" if !delegate => delegate = true,
+                    _ => return Err(invalid()),
+                }
+            }
+            Ok(Action::Create {
+                title: title.clone(),
+                prompt: prompt.clone(),
+                model,
+                worktree,
+                delegate,
+                context,
+            })
+        }
+        ("list", []) => Ok(Action::List),
+        ("read", [thread]) => Ok(Action::Read {
+            thread: thread.clone(),
+            before: None,
+        }),
+        ("read", [thread, flag, before]) if flag == "--before" => Ok(Action::Read {
+            thread: thread.clone(),
+            before: Some(
+                before
+                    .parse()
+                    .context("--before must be a numeric cursor")?,
+            ),
+        }),
+        ("send", [thread, message, options @ ..])
+            if options.is_empty() || matches!(options, [flag] if flag == "--steer") =>
+        {
+            Ok(Action::Send {
+                thread: thread.clone(),
+                message: message.clone(),
+                steer: !options.is_empty(),
+            })
+        }
+        ("stop", [thread]) => Ok(Action::Stop {
+            thread: thread.clone(),
+        }),
+        ("wait", [thread]) => Ok(Action::Wait {
+            thread: thread.clone(),
+        }),
+        _ => Err(invalid()),
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn run_thread(args: &[String]) -> Result<()> {
+    if args.is_empty() || matches!(args, [flag] if flag == "--help" || flag == "-h") {
+        println!("{THREAD_USAGE}");
+        return Ok(());
+    }
+    let action = parse_thread_args(args)?;
+    let socket = std::env::var_os("SHOB_STATUS_SOCKET")
+        .or_else(|| std::env::var_os("MARKUP_STATUS_SOCKET"))
+        .context("not running in a Shob terminal")?;
+    let app_id = std::env::var("SHOB_APP_ID")
+        .or_else(|_| std::env::var("MARKUP_APP_ID"))
+        .context("missing Shob app identity")?;
+    let pane_id = std::env::var("MARKUP_PANE_ID")
+        .context("missing numeric Shob pane identity (MARKUP_PANE_ID)")?
+        .parse()
+        .context("invalid numeric Shob pane identity")?;
+    let generation = std::env::var("SHOB_PANE_GENERATION")
+        .or_else(|_| std::env::var("MARKUP_PANE_GENERATION"))
+        .context("missing Shob pane generation")?;
+    let result =
+        crate::status_bus::request_thread(Path::new(&socket), app_id, pane_id, generation, action)?;
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &result)?;
+    writeln!(stdout)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn run_thread(_args: &[String]) -> Result<()> {
+    bail!("Shob thread commands require a Unix socket and are unavailable on this platform")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillTarget {
     Claude,

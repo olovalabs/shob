@@ -99,6 +99,7 @@ mod stream_timing;
 mod subagent_chat;
 mod system_detection;
 mod theme;
+mod thread_tools;
 mod token_efficiency;
 mod updater;
 #[cfg(all(

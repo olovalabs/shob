@@ -739,7 +739,7 @@ impl AppState {
                         div()
                             .text_size(px(13.0))
                             .text_color(tokens.text_muted)
-                            .child("Subagents"),
+                            .child("Subagents · transcript only"),
                     )
                     .children(rendered)
                     .into_any_element()

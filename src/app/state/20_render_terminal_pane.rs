@@ -85,9 +85,18 @@ impl AppState {
                         .bg(tokens.pane_header_bg)
                         .child(
                             div()
-                                .text_size(px(11.5))
-                                .text_color(tokens.pane_header_fg)
-                                .child(pane.display_title.clone()),
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .min_w_0()
+                                .child(div()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(tokens.pane_header_fg)
+                                    .child(pane.display_title.clone()))
+                                .when(pane.chat.active && pane.chat.worker_view.is_none(), |title| {
+                                    title.child(self.conversation_actions(pane_id, None, tokens, cx))
+                                }),
                         )
                         .child(
                             div()

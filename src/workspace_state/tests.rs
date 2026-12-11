@@ -123,6 +123,7 @@ fn full_workspace_roundtrips() {
                             workspace_override: None,
                             pull_request: None,
                             pull_request_scope: None,
+                            thread_origin: None,
                             models: vec![SavedModelChat {
                                 model: Some(AgentModel {
                                     provider: "commandcode".into(),
@@ -419,6 +420,12 @@ fn atomic_save_and_load_roundtrip() {
                         pull_request_scope: Some(crate::git_hosting::PullRequestScope {
                             branch: branch.clone(),
                             since: 42,
+                        }),
+                        thread_origin: Some(crate::thread_tools::Origin {
+                            parent: "p-parent".into(),
+                            relation: crate::thread_tools::Relation::Fork,
+                            permission: crate::agent_bridge::PermissionMode::Ask,
+                            seed: Some("Selected context".into()),
                         }),
                         ..Default::default()
                     },

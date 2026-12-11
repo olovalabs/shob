@@ -9,6 +9,7 @@ impl AppState {
         let mut stream_frame_pending = false;
         let mut titled_panes: Vec<usize> = Vec::new();
         let mut done_panes = Vec::new();
+        let mut coordination_events = Vec::new();
         let mut ready_follow_ups = Vec::new();
         let mut removed_providers = Vec::new();
         let save_history = self.settings.restore.agent_history;
@@ -106,6 +107,9 @@ impl AppState {
                             {
                                 pane.chat.status = SessionStatus::Blocked;
                                 changed = true;
+                                if !pane.chat.thread_waiters.is_empty() {
+                                    coordination_events.push((pane.id, false));
+                                }
                             }
                         } else if previous != 0 {
                             if pane.chat.running && pane.chat.status == SessionStatus::Blocked {
@@ -170,6 +174,11 @@ impl AppState {
                             let startup_error = pane.chat.messages.is_empty()
                                 && !pane.chat.running
                                 && matches!(event, agent_bridge::AgentEvent::Error(_));
+                            if matches!(event, agent_bridge::AgentEvent::Done | agent_bridge::AgentEvent::Closed)
+                                && (pane.chat.thread_result_pending || !pane.chat.thread_waiters.is_empty())
+                            {
+                                coordination_events.push((pane.id, true));
+                            }
                             match &event {
                                 agent_bridge::AgentEvent::Error(error) => {
                                     pane.canvas.turn_enabled = false;
@@ -407,6 +416,14 @@ impl AppState {
             self.agent_catalog.invalidate();
         }
         changed |= self.agent_catalog.poll();
+        for (id, settled) in coordination_events {
+            if settled {
+                self.finish_thread_coordination(id, cx);
+            } else if self.pane_ref(id).is_some_and(|pane| pane.chat.running) {
+                self.wake_thread_waiters(id);
+            }
+        }
+        self.poll_thread_calls(cx);
         for pane_id in ready_follow_ups {
             self.send_queued_follow_up(pane_id, cx);
         }

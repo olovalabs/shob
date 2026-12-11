@@ -677,7 +677,9 @@ impl AppState {
     ) -> Div {
         let session = &self.projects[row.project_idx].sessions[row.session_idx];
         let bot = self.bots.contains_key(&session.uid);
-        let menu_kind = self.sidebar_thread_menu.as_ref().filter(|menu| menu.session_id == session.id).map(|menu| menu.kind);
+        let menu_kind = self.sidebar_thread_menu.as_ref()
+            .filter(|menu| menu.session_id == session.id)
+            .map(|menu| menu.kind);
         let container = div().flex_none().min_w(px(24.)).h(px(24.)).flex().items_center().justify_end();
         if menu_kind.is_none() && self.sidebar_hovered_session != Some(session.id) {
             let snoozed = row.section == SidebarSection::Snoozed;

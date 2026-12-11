@@ -724,6 +724,7 @@ include!("state/07_on_pane_input_changed.rs");
 include!("state/08_update_chat_mode.rs");
 include!("state/09_poll_agent_events.rs");
 include!("state/10_start_agent_turn.rs");
+include!("state/thread_coordination.rs");
 include!("state/11_open_terminal_context_menu.rs");
 include!("state/12_render_quick_action_item.rs");
 include!("state/13_render_shob_input_bar.rs");

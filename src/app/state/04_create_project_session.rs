@@ -241,6 +241,7 @@ impl AppState {
                 && !session.panes.is_empty()
                 && session.panes.iter().all(|pane| {
                     pane.chat.messages.is_empty()
+                        && pane.chat.thread_origin.is_none()
                         && !pane.chat.running
                         && pane.chat.shob_session_id.is_none()
                         && pane.chat.bridge_resume.is_none()
@@ -372,6 +373,7 @@ impl AppState {
                     && session.status == SessionStatus::Working
                     && !state.archived
                     && section == SidebarSection::Active
+                    && !session.panes.iter().any(|pane| pane.chat.thread_origin.is_some())
                 {
                     groups.working_count += 1;
                     groups.working.push(row);
@@ -873,6 +875,7 @@ impl AppState {
         let Some(uid) = self.sidebar_thread_uid(project_idx, session_idx) else {
             return;
         };
+        self.stop_session_delegation(project_idx, session_idx, cx);
         {
             let state = self.sidebar_threads.entry(uid).or_default();
             state.archived = true;
@@ -1055,6 +1058,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.stop_session_delegation(project_idx, session_idx, cx);
         self.save_generation.fetch_add(1, Ordering::SeqCst);
         self.scrollback_generation.fetch_add(1, Ordering::SeqCst);
         let project = &mut self.projects[project_idx];

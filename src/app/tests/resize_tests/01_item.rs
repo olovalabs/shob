@@ -1439,6 +1439,113 @@ fn conversation_header_switcher_activates_a_session() {
     }
 }
 
+fn open_conversation_collaboration(cx: &mut gpui::VisualTestContext) {
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("thread-collaboration").is_none());
+    let actions = cx.debug_bounds("conversation-actions").unwrap();
+    cx.simulate_click(actions.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    cx.simulate_keystrokes("down enter");
+    cx.draw_frame().unwrap();
+}
+
+#[test]
+fn unnamed_chat_copies_a_reference_to_its_pane_not_its_tab() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let expected = cx.update_window_entity(&state, |s, window, cx| {
+        s.create_project_session(0, SessionKind::Agent, window, cx);
+        let session = s.active_session().unwrap();
+        let pane = s.one_mode_pane(session).unwrap();
+        assert_ne!(pane.uid, session.uid);
+        format!("@thread:{}", pane.uid)
+    });
+    open_conversation_collaboration(&mut cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some(expected),
+    );
+}
+
+#[test]
+fn collaboration_menu_forks_navigates_and_shares_a_draft() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let (source, source_uid) = cx.update_window_entity(&state, |s, window, cx| {
+        s.create_project_session(0, SessionKind::Agent, window, cx);
+        let source = s.one_mode_pane(s.active_session().unwrap()).unwrap().id;
+        let pane = s.pane_mut(source).unwrap();
+        pane.chat
+            .visible_messages_mut()
+            .push(Arc::new(ChatMessage::new(
+                ChatRole::Assistant,
+                "Use the audited configuration.".into(),
+            )));
+        cx.notify();
+        (source, pane.uid.clone())
+    });
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        cx.draw_frame().unwrap();
+        let bounds = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::none());
+    };
+
+    open_conversation_collaboration(&mut cx);
+    click(&mut cx, "thread-fork-chat");
+    let fork = cx.update_window_entity(&state, |s, window, cx| {
+        let pane = s.one_mode_pane(s.active_session().unwrap()).unwrap();
+        assert_ne!(pane.id, source);
+        let input = pane.input_state.clone().unwrap();
+        set_input_text(&input, "Keep this draft.".into(), window, cx);
+        pane.id
+    });
+
+    open_conversation_collaboration(&mut cx);
+    cx.simulate_keystrokes("down down down enter enter");
+    assert_eq!(state.read_with(&cx, |s, _| s.focused_pane_id), Some(source));
+
+    open_conversation_collaboration(&mut cx);
+    cx.simulate_keystrokes("down down down down enter enter");
+    state.read_with(&cx, |s, cx| {
+        assert_eq!(s.focused_pane_id, Some(fork));
+        let pane = s.pane_ref(fork).unwrap();
+        let input = pane.input_state.as_ref().unwrap().read(cx);
+        assert_eq!(
+            input.value().as_str(),
+            format!(
+                "Keep this draft.\n\nResult from @thread:{source_uid}:\n\nUse the audited configuration."
+            )
+        );
+        assert!(!pane.chat.running);
+    });
+}
+
+#[test]
+fn collaboration_menu_creates_a_linked_draft_without_reusing_it_for_new_thread() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let source = cx.update_window_entity(&state, |s, window, cx| {
+        s.create_project_session(0, SessionKind::Agent, window, cx);
+        let source = s.focused_pane_id.unwrap();
+        s.pane_mut(source).unwrap().chat.messages.push(Arc::new(ChatMessage::new(
+            ChatRole::Assistant, "Source conversation".into(),
+        )));
+        source
+    });
+    open_conversation_collaboration(&mut cx);
+    let create = cx.debug_bounds("thread-new-linked").unwrap();
+    cx.simulate_click(create.center(), Modifiers::none());
+    cx.update_window_entity(&state, |s, window, cx| {
+        let linked = s.focused_pane_id.unwrap();
+        assert_ne!(linked, source);
+        assert_eq!(s.thread_lineage(linked).first().unwrap().0, source);
+        assert!(s.pane_ref(linked).unwrap().chat.messages.is_empty());
+        s.create_new_sidebar_session(Some(0), SessionKind::Agent, window, cx);
+        assert!(![Some(source), Some(linked)].contains(&s.focused_pane_id));
+    });
+}
+
 #[test]
 fn focused_environment_panel_opens_on_narrow_windows() {
     let mut app = TestAppContext::new();

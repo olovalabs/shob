@@ -457,6 +457,10 @@ impl AgentBridge {
         browser_authorized(&self.browser)
     }
 
+    pub(crate) fn supports_thread_tools(&self) -> bool {
+        matches!(self.backend, Backend::Embedded(_))
+    }
+
     /// Identity used by the opt-in turn timings. It is metadata only.
     pub fn trace_id(&self) -> u64 {
         self.trace_id
@@ -843,6 +847,7 @@ impl EmbeddedBridge {
         let permission = Arc::new(AtomicU8::new(PermissionMode::Ask.value()));
         let planning = Arc::new(AtomicBool::new(false));
         options.host_tools.push(agent_plan::tool());
+        options.host_tools.push(crate::thread_tools::tool(trace_id));
         options.before_tool_call = Some(composer_tool_hook(
             request_tx,
             permission.clone(),
@@ -1127,6 +1132,9 @@ fn composer_tool_hook(
     let approvals = Arc::new(Mutex::new(std::collections::HashSet::new()));
     Arc::new(move |call, cancelled| {
         let name = call.tool_call.name.as_str();
+        if name == crate::thread_tools::TOOL && embedded::is_child_execution() {
+            return Box::pin(async { Some(block_tool("Use thread tools from the parent chat.")) });
+        }
         if browser_automation::SUPPORTED && name == browser_automation::TOOL {
             if embedded::is_child_execution() {
                 return Box::pin(async {

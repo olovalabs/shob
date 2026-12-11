@@ -18,6 +18,11 @@ impl AppState {
         // and the badge that came out. Without this the poller is invisible.
         let debug = status::debug_enabled();
         let trace = status::trace_enabled();
+        let waiting_on_threads: HashSet<_> = self.projects.iter().flat_map(|project| &project.sessions)
+            .flat_map(|session| &session.panes)
+            .filter(|pane| pane.chat.thread_result_pending)
+            .filter_map(|pane| pane.chat.thread_origin.as_ref().map(|origin| origin.parent.clone()))
+            .collect();
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 let default_primary_id = if session.kind == SessionKind::Agent {
@@ -99,7 +104,8 @@ impl AppState {
                     // background; shell output and cached PTY evidence cannot
                     // overwrite an agent turn.
                     if pane.chat.active || pane.chat.running {
-                        let next = if pane.chat.running && pane.chat.status != SessionStatus::Error
+                        let next = if (pane.chat.running || waiting_on_threads.contains(&pane.uid))
+                            && pane.chat.status != SessionStatus::Error
                         {
                             SessionStatus::Working
                         } else if pane.chat.status == SessionStatus::Idle && focused {
@@ -683,6 +689,7 @@ impl AppState {
                         attention_changed = true;
                     }
                     if primed
+                        && !(pane.chat.active && Self::is_delegated_thread(pane))
                         && let Some(kind) = attention::alert_for(prev, resolved.status, looking)
                     {
                         alerts.push(attention::AppAlert {

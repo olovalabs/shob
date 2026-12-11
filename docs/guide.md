@@ -46,6 +46,16 @@ Desktop screen readers can find, focus, and open sidebar sessions. Each session 
 
 In the **New thread** picker, choose **Create bot** below **No project**. The bot’s projectless chat can be renamed independently of the bot profile and follows the same drag ordering, pins, and shelves as other threads. Profiles are saved in `workspace.json`; chats follow the session and history restore settings. Editing instructions applies to the next turn. Deleting a bot also deletes its dedicated chat.
 
+### Thread collaboration
+
+Ask a built-in agent to start a separate thread, delegate a task to another model, or send a result to an existing thread in the same project. Choose a worktree for independent edits; it starts from a commit, not your uncommitted changes. Delegation passes the task and any explicitly selected context, not the whole conversation. The child has its own composer, and its approvals are also available in the parent. Stopping the parent stops its delegated work, not independent threads.
+
+Saved threads created by an agent appear under **Active** in the left sidebar, even while working. An ordinary subagent is a read-only transcript inside its parent chat, not a sidebar thread. If a project filter hides a thread, use **⋯ → Collaborate → Related threads** beside the parent’s title or switch the sidebar to that project.
+
+Open **⋯ → Collaborate** beside the conversation title to create a **New linked thread** without asking a model, copy an `@thread:` reference, fork with recent conversation context, open a side chat, or put the latest reply into another chat's draft without sending it. Saved threads keep their links, model choices, and workspace on relaunch. Interrupted work is not replayed automatically.
+
+On Linux and macOS, agents in a Shob terminal can use `shob thread --help` to launch, read, message, and manage local threads in the same project. Terminal requests run at **Ask for approval** or lower authority; they cannot control a thread with broader permissions. This does not expose your workspace over the network.
+
 ### Themes
 
 Choose desktop and terminal palettes in **Settings → Themes** and light, dark, or system mode in **Appearance**. If you edit colors in `settings.json`, use **Reload theme** to apply them.
