@@ -113,8 +113,17 @@ impl PaneChat {
             compact(usage.cache_write),
         )
         .into();
+        let total = usage.input.saturating_add(usage.cache_read).saturating_add(usage.cache_write);
+        let reuse = if total > 0 {
+            format!("Cache served {:.1}% of input. ", 100.0 * usage.cache_read as f64 / total as f64)
+        } else {
+            String::new()
+        };
+        let reasoning = usage.reasoning.map_or_else(String::new, |tokens| {
+            format!("Output includes {tokens} reasoning tokens. ")
+        });
         self.usage_detail = format!(
-            "Conversation totals from completed model responses: {} uncached input tokens, {} output tokens, {} cache-read tokens, {} cache-write tokens. {}",
+            "Conversation totals from completed model responses: {} uncached input tokens, {} output tokens, {} cache-read tokens, {} cache-write tokens. {reuse}{reasoning}{}",
             usage.input, usage.output, usage.cache_read, usage.cache_write,
             if usage.cost.is_some() {
                 "Estimated USD cost from model rates; not an account balance or invoice."

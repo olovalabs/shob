@@ -65,7 +65,13 @@ pub fn after_tool_call(layer: Arc<TokenEfficiency>) -> embedded::AfterToolCall {
         let tool = context.tool_call.name.clone();
         let args = context.args.clone();
         let is_error = context.is_error;
-        let text = join_text(&context.result.content);
+        // Do not copy a large tool body for invalidation-only calls or errors.
+        let settings = layer.settings();
+        let needs_text = !is_error
+            && ((settings.read_dedupe && tool == "read")
+                || (settings.search_cache && matches!(tool.as_str(), "grep" | "find" | "ls"))
+                || (settings.minimize_output && minimize::is_minimizable_tool(&tool)));
+        let text = needs_text.then(|| join_text(&context.result.content));
         Box::pin(async move {
             if is_error {
                 return None;
@@ -73,6 +79,7 @@ pub fn after_tool_call(layer: Arc<TokenEfficiency>) -> embedded::AfterToolCall {
             // Write-invalidation must happen even when the result itself is
             // left alone, so it runs on both branches.
             hooks::note_write(&layer, &tool, &args);
+            let text = text?;
             match hooks::observe_result(&layer, &tool, &args, &text, is_error) {
                 After::Continue => None,
                 After::Replace(replacement) => Some(AfterToolCallResult {
@@ -164,12 +171,16 @@ pub fn settings_from_app() -> TokenEfficiencySettings {
 /// `None` rather than an inert instance, so the hooks are never installed: a
 /// layer that does nothing should not sit on the tool path taking a lock per
 /// call.
-pub fn layer_for_session() -> Option<Arc<TokenEfficiency>> {
+pub fn layer_for_workspace(cwd: &std::path::Path) -> Option<Arc<TokenEfficiency>> {
     let settings = settings_from_app();
     if settings.is_inert() {
         return None;
     }
-    Some(Arc::new(TokenEfficiency::new(settings)))
+    let root = std::path::absolute(cwd).ok()?;
+    Some(Arc::new(TokenEfficiency::with_probe(
+        settings,
+        Arc::new(fsprobe::WorkspaceProbe(root)),
+    )))
 }
 
 /// The process-wide metrics sink. One per process because the JSONL file is
