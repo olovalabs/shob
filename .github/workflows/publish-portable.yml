@@ -1,0 +1,73 @@
+name: Publish portable release
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      allow-missing:
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ inputs.target }}
+    steps:
+      - name: Download portable packages
+        id: packages
+        continue-on-error: ${{ inputs.allow-missing }}
+        uses: actions/download-artifact@v4
+        with:
+          name: shob-${{ inputs.target }}
+
+      - name: Upload full downloads
+        if: steps.packages.outcome == 'success'
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: shob-${{ inputs.target }}.*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+
+      - uses: actions/checkout@v6
+        if: steps.packages.outcome == 'success' && !contains(github.ref_name, '-')
+        with:
+          path: source
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.packages.outcome == 'success' && !contains(github.ref_name, '-')
+
+      - name: Build optional update delta
+        id: delta
+        if: steps.packages.outcome == 'success' && !contains(github.ref_name, '-')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$TARGET" == *-windows-msvc ]]; then
+            asset="shob-$TARGET.exe"
+            payload="$asset"
+          else
+            asset="shob-$TARGET.tar.gz"
+            tar -xzf "$asset"
+            payload="shob-$TARGET/shob"
+          fi
+          bash source/scripts/build-update-delta.sh "$asset" "$payload"
+
+      - name: Upload update delta
+        if: steps.delta.outputs.file != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DELTA: ${{ steps.delta.outputs.file }}
+        run: gh release upload "$GITHUB_REF_NAME" "$DELTA" --clobber
