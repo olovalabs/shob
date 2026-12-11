@@ -43,24 +43,33 @@ jobs:
       runner: windows-latest
       target: x86_64-pc-windows-msvc
 
-  build-other-portables:
-    name: Build ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
+  build-linux-arm:
+    name: Build Linux ARM64
     uses: ./.github/workflows/portable-release.yml
     with:
-      runner: ${{ matrix.runner }}
-      target: ${{ matrix.target }}
+      runner: ubuntu-22.04-arm
+      target: aarch64-unknown-linux-gnu
+
+  build-macos-arm:
+    name: Build macOS ARM64
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: macos-26
+      target: aarch64-apple-darwin
+
+  build-macos-intel:
+    name: Build macOS Intel
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: macos-15-intel
+      target: x86_64-apple-darwin
+
+  build-windows-arm:
+    name: Build Windows ARM64
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: windows-11-arm
+      target: aarch64-pc-windows-msvc
 
   create-release:
     name: Create release from tag notes
@@ -72,6 +81,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
       - name: Publish release notes
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
@@ -81,8 +94,10 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-from-tag \
-            --title "Shob $GITHUB_REF_NAME" "${flags[@]}"
+          git cat-file tag "$GITHUB_REF" >/dev/null
+          git for-each-ref --format='%(contents)' "$GITHUB_REF" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --title "Shob $GITHUB_REF_NAME" "${flags[@]}"
 
   publish-linux:
     name: Publish Linux x64
@@ -100,18 +115,33 @@ jobs:
     with:
       target: x86_64-pc-windows-msvc
 
-  publish-other-portables:
-    name: Publish ${{ matrix.target }}
-    needs: [create-release, build-other-portables]
-    if: ${{ !cancelled() && needs.create-release.result == 'success' && github.event_name == 'push' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin, aarch64-pc-windows-msvc]
+  publish-linux-arm:
+    name: Publish Linux ARM64
+    needs: [create-release, build-linux-arm]
     uses: ./.github/workflows/publish-portable.yml
     with:
-      target: ${{ matrix.target }}
-      allow-missing: ${{ needs.build-other-portables.result == 'failure' }}
+      target: aarch64-unknown-linux-gnu
+
+  publish-macos-arm:
+    name: Publish macOS ARM64
+    needs: [create-release, build-macos-arm]
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: aarch64-apple-darwin
+
+  publish-macos-intel:
+    name: Publish macOS Intel
+    needs: [create-release, build-macos-intel]
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: x86_64-apple-darwin
+
+  publish-windows-arm:
+    name: Publish Windows ARM64
+    needs: [create-release, build-windows-arm]
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: aarch64-pc-windows-msvc
 
   windows-packages:
     name: Windows MSI installer
@@ -140,7 +170,7 @@ jobs:
         shell: pwsh
 
       - name: Download the Windows build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: shob-x86_64-pc-windows-msvc
           path: target/distrib
@@ -213,13 +243,11 @@ jobs:
           "$hash  $msi`n" | Out-File -FilePath "$msi.sha256" -NoNewline -Encoding ascii
 
       - name: Upload MSI to the release
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            shob-x86_64-pc-windows-msvc.msi
-            shob-x86_64-pc-windows-msvc.msi.sha256
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $msi = 'shob-x86_64-pc-windows-msvc.msi'
+          gh release upload $env:GITHUB_REF_NAME $msi "$msi.sha256" --clobber
 
   linux-packages:
     name: deb, rpm, Arch and AppImage
@@ -247,7 +275,7 @@ jobs:
             zstd
 
       - name: Download the Linux build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: shob-x86_64-unknown-linux-gnu
           path: target/distrib
@@ -596,19 +624,14 @@ jobs:
           done
 
       - name: Upload packages to the release
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          fail_on_unmatched_files: true
-          files: |
-            shob_*.deb
-            shob_*.deb.sha256
-            shob-*.rpm
-            shob-*.rpm.sha256
-            shob-*.pkg.tar.zst
-            shob-*.pkg.tar.zst.sha256
-            shob-*.AppImage
-            shob-*.AppImage.sha256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            shob_*.deb shob_*.deb.sha256 \
+            shob-*.rpm shob-*.rpm.sha256 \
+            shob-*.pkg.tar.zst shob-*.pkg.tar.zst.sha256 \
+            shob-*.AppImage shob-*.AppImage.sha256 --clobber
 
       - name: Build and upload optional AppImage update delta
         if: ${{ !contains(github.ref_name, '-') }}

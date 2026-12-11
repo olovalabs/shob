@@ -6,9 +6,6 @@ on:
       target:
         required: true
         type: string
-      allow-missing:
-        type: boolean
-        default: false
 
 permissions:
   actions: read
@@ -20,37 +17,39 @@ jobs:
     timeout-minutes: 20
     env:
       TARGET: ${{ inputs.target }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Download portable packages
-        id: packages
-        continue-on-error: ${{ inputs.allow-missing }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: shob-${{ inputs.target }}
 
+      - name: Extract and verify standalone Windows executable
+        if: endsWith(inputs.target, '-windows-msvc')
+        run: |
+          unzip -p "shob-$TARGET.zip" "shob-$TARGET/shob.exe" > "shob-$TARGET.exe"
+          sha256sum --check "shob-$TARGET.exe.sha256"
+
       - name: Upload full downloads
-        if: steps.packages.outcome == 'success'
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: shob-${{ inputs.target }}.*
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" shob-"$TARGET".* --clobber
 
       - uses: actions/checkout@v6
-        if: steps.packages.outcome == 'success' && !contains(github.ref_name, '-')
+        if: ${{ !contains(github.ref_name, '-') }}
         with:
           path: source
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.packages.outcome == 'success' && !contains(github.ref_name, '-')
+        if: ${{ !contains(github.ref_name, '-') }}
 
       - name: Build optional update delta
         id: delta
-        if: steps.packages.outcome == 'success' && !contains(github.ref_name, '-')
+        if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
         run: |
           if [[ "$TARGET" == *-windows-msvc ]]; then
             asset="shob-$TARGET.exe"
@@ -67,6 +66,5 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           DELTA: ${{ steps.delta.outputs.file }}
         run: gh release upload "$GITHUB_REF_NAME" "$DELTA" --clobber
