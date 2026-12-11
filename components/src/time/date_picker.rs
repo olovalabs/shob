@@ -150,6 +150,10 @@ impl DatePickerState {
         self.date
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Set the date of the date picker.
     pub fn set_date(&mut self, date: impl Into<Date>, window: &mut Window, cx: &mut Context<Self>) {
         self.update_date(date.into(), false, window, cx);

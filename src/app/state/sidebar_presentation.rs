@@ -21,6 +21,7 @@ enum SidebarTooltipSide {
     #[default]
     Top,
     Right,
+    RightStart,
     Bottom,
 }
 
@@ -31,9 +32,15 @@ enum SidebarTooltipIntent {
     Keyboard,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum SidebarTooltipKey {
+    Control(ElementId),
+    Thread(usize),
+}
+
 struct SidebarTooltipAnchor {
     bounds: Bounds<Pixels>,
-    label: SharedString,
+    content: AnyElement,
     side: SidebarTooltipSide,
     background: Hsla,
     foreground: Hsla,
@@ -46,12 +53,15 @@ impl SidebarTooltipAnchor {
         let (tooltip, trigger, offset) = match self.side {
             SidebarTooltipSide::Top => (Anchor::BottomCenter, Anchor::TopCenter, gpui::point(px(0.0), -gap)),
             SidebarTooltipSide::Right => (Anchor::LeftCenter, Anchor::RightCenter, gpui::point(gap, px(0.0))),
+            SidebarTooltipSide::RightStart => (Anchor::TopLeft, Anchor::TopRight, gpui::point(gap, px(0.0))),
             SidebarTooltipSide::Bottom => (Anchor::TopCenter, Anchor::BottomCenter, gpui::point(px(0.0), gap)),
         };
         let width = (window.viewport_size().width - px(10.0)).clamp(px(1.0), px(320.0));
+        let thread = matches!(self.side, SidebarTooltipSide::RightStart);
+        let id = if thread { "sidebar-thread-tooltip" } else { "sidebar-tooltip" };
         let popup = div()
-            .id("sidebar-tooltip")
-            .debug_selector(|| "sidebar-tooltip".into())
+            .id(id)
+            .debug_selector(move || id.into())
             .role(gpui::Role::Tooltip)
             .max_w(width)
             .px(px(8.0))
@@ -62,7 +72,8 @@ impl SidebarTooltipAnchor {
             .bg(self.background)
             .text_color(self.foreground)
             .text_xs()
-            .child(self.label);
+            .when(thread, |popup| popup.p(px(10.0)).shadow_md())
+            .child(self.content);
         let mut overlay = gpui::anchored()
             .anchor(tooltip)
             .attach(self.bounds, trigger)
@@ -78,8 +89,9 @@ impl SidebarTooltipAnchor {
 
 #[derive(Default)]
 struct SidebarTooltipState {
-    owner: Option<(ElementId, SidebarTooltipIntent)>,
-    keyboard: Option<ElementId>,
+    owner: Option<(SidebarTooltipKey, SidebarTooltipIntent)>,
+    keyboard: Option<SidebarTooltipKey>,
+    hovered_thread: Option<usize>,
     last_closed: Option<Instant>,
     timer: Option<gpui::Task<()>>,
     blocked_at: Option<Point<Pixels>>,
@@ -88,7 +100,7 @@ struct SidebarTooltipState {
 }
 
 impl SidebarTooltipState {
-    fn intent(&self, key: &ElementId) -> Option<SidebarTooltipIntent> {
+    fn intent(&self, key: &SidebarTooltipKey) -> Option<SidebarTooltipIntent> {
         self.owner.as_ref().filter(|(owner, _)| owner == key).map(|(_, intent)| *intent)
     }
 
@@ -97,7 +109,7 @@ impl SidebarTooltipState {
             || self.last_closed.is_some_and(|closed| now.saturating_duration_since(closed) < SIDEBAR_TOOLTIP_REOPEN)
     }
 
-    fn show(&mut self, key: ElementId, intent: SidebarTooltipIntent) {
+    fn show(&mut self, key: SidebarTooltipKey, intent: SidebarTooltipIntent) {
         self.timer = None;
         self.owner = Some((key, intent));
         self.anchor = None;
@@ -150,8 +162,16 @@ fn sidebar_tooltip_timer(
                     *intent = SidebarTooltipIntent::Hover;
                     window.refresh();
                 }
-            } else if state.close(cx.background_executor().now()) {
-                window.refresh();
+            } else {
+                let closed = state.close(cx.background_executor().now());
+                let thread = state.hovered_thread;
+                drop(state);
+                if closed {
+                    window.refresh();
+                }
+                if let Some(id) = thread {
+                    sidebar_tooltip_hover(&shared, &SidebarTooltipKey::Thread(id), true, window, cx);
+                }
             }
         });
     })
@@ -159,7 +179,7 @@ fn sidebar_tooltip_timer(
 
 fn sidebar_tooltip_hover(
     shared: &Rc<RefCell<SidebarTooltipState>>,
-    key: &ElementId,
+    key: &SidebarTooltipKey,
     hovered: bool,
     window: &mut Window,
     cx: &App,
@@ -170,6 +190,11 @@ fn sidebar_tooltip_hover(
             Some(SidebarTooltipIntent::Pending) => {
                 state.timer = None;
                 state.close(cx.background_executor().now());
+                let thread = state.hovered_thread;
+                drop(state);
+                if let Some(id) = thread {
+                    sidebar_tooltip_hover(shared, &SidebarTooltipKey::Thread(id), true, window, cx);
+                }
             }
             Some(SidebarTooltipIntent::Hover) => {
                 state.timer = Some(sidebar_tooltip_timer(shared, SIDEBAR_TOOLTIP_GRACE, false, window, cx));
@@ -179,6 +204,11 @@ fn sidebar_tooltip_hover(
         return;
     }
     if !window.is_window_active() || window.last_input_was_keyboard() || state.blocked_at.is_some() {
+        return;
+    }
+    if matches!(key, SidebarTooltipKey::Thread(_))
+        && matches!(state.owner, Some((SidebarTooltipKey::Control(_), _)))
+    {
         return;
     }
     match state.intent(key) {
@@ -198,10 +228,45 @@ fn sidebar_tooltip_hover(
     }
 }
 
+fn sidebar_tooltip_prepaint(
+    shared: &Rc<RefCell<SidebarTooltipState>>,
+    key: &SidebarTooltipKey,
+    bounds: Bounds<Pixels>,
+    focused: bool,
+    anchor: impl FnOnce(Bounds<Pixels>) -> Option<SidebarTooltipAnchor>,
+    window: &Window,
+    cx: &App,
+) {
+    let focused = focused && window.is_window_active() && window.last_input_was_keyboard();
+    let mut state = shared.borrow_mut();
+    let intent = state.intent(key);
+    if !focused && intent.is_none() && state.keyboard.as_ref() != Some(key) {
+        return;
+    }
+    let bounds = bounds.intersect(&window.content_mask().bounds);
+    let visible = !bounds.is_empty();
+    let focused = focused && visible;
+    if focused && state.keyboard.as_ref() != Some(key) {
+        state.keyboard = Some(key.clone());
+        state.show(key.clone(), SidebarTooltipIntent::Keyboard);
+    } else if !focused && state.keyboard.as_ref() == Some(key) {
+        state.keyboard = None;
+        if state.intent(key) == Some(SidebarTooltipIntent::Keyboard) {
+            state.timer = Some(sidebar_tooltip_timer(shared, SIDEBAR_TOOLTIP_GRACE, false, window, cx));
+        }
+    }
+    if let Some(intent) = state.intent(key).filter(|_| visible) {
+        state.seen_owner = true;
+        if intent != SidebarTooltipIntent::Pending {
+            state.anchor = anchor(bounds);
+        }
+    }
+}
+
 struct SidebarTooltipTrigger {
     child: AnyElement,
     shared: Rc<RefCell<SidebarTooltipState>>,
-    key: ElementId,
+    key: SidebarTooltipKey,
     label: SharedString,
     side: SidebarTooltipSide,
     background: Hsla,
@@ -250,32 +315,17 @@ impl Element for SidebarTooltipTrigger {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
-        let child_focus = self.child.prepaint(window, cx);
-        let visible = !bounds.intersect(&window.content_mask().bounds).is_empty();
-        let focused = visible && window.is_window_active() && window.last_input_was_keyboard() && child_focus.is_some();
-        let mut state = self.shared.borrow_mut();
-        if focused && state.keyboard.as_ref() != Some(&self.key) {
-            state.keyboard = Some(self.key.clone());
-            state.show(self.key.clone(), SidebarTooltipIntent::Keyboard);
-        } else if !focused && state.keyboard.as_ref() == Some(&self.key) {
-            state.keyboard = None;
-            if state.intent(&self.key) == Some(SidebarTooltipIntent::Keyboard) {
-                state.timer = Some(sidebar_tooltip_timer(&self.shared, SIDEBAR_TOOLTIP_GRACE, false, window, cx));
-            }
-        }
-        if let Some(intent) = state.intent(&self.key).filter(|_| visible) {
-            state.seen_owner = true;
-            if intent != SidebarTooltipIntent::Pending {
-                state.anchor = Some(SidebarTooltipAnchor {
-                    bounds,
-                    label: self.label.clone(),
-                    side: self.side,
-                    background: self.background,
-                    foreground: self.foreground,
-                    border: self.border,
-                });
-            }
-        }
+        let focused = self.child.prepaint(window, cx).is_some();
+        sidebar_tooltip_prepaint(&self.shared, &self.key, bounds, focused, |bounds| {
+            Some(SidebarTooltipAnchor {
+                bounds,
+                content: self.label.clone().into_any_element(),
+                side: self.side,
+                background: self.background,
+                foreground: self.foreground,
+                border: self.border,
+            })
+        }, window, cx);
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
@@ -302,17 +352,21 @@ impl Element for SidebarTooltipArea {
             }
         }
         self.child.prepaint(window, cx);
-        let anchor = {
+        let (anchor, resume_thread) = {
             let mut state = self.shared.borrow_mut();
-            if !state.seen_owner {
+            if state.seen_owner {
+                (state.anchor.take(), None)
+            } else {
+                let was_control = matches!(state.owner, Some((SidebarTooltipKey::Control(_), _)));
                 state.timer = None;
                 state.keyboard = None;
                 state.close(cx.background_executor().now());
-                None
-            } else {
-                state.anchor.take()
+                (None, state.hovered_thread.filter(|_| was_control))
             }
         };
+        if let Some(id) = resume_thread {
+            sidebar_tooltip_hover(&self.shared, &SidebarTooltipKey::Thread(id), true, window, cx);
+        }
         if let Some(anchor) = anchor {
             anchor.draw(window, cx);
         }
@@ -646,7 +700,7 @@ impl AppState {
         tokens: ThemeTokens,
         _cx: &mut Context<Self>,
     ) -> AnyElement {
-        let key = key.into();
+        let key = SidebarTooltipKey::Control(key.into());
         let shared = self.sidebar_presentation.tooltip.clone();
         let trigger = trigger.on_hover({
             let shared = shared.clone();
@@ -663,6 +717,28 @@ impl AppState {
             foreground: tokens.text_primary,
             border: tokens.sidebar_border,
         }.into_any_element()
+    }
+
+    fn sidebar_thread_tooltip_enabled(&self, id: usize) -> bool {
+        self.sidebar_thread_menu.is_none()
+            && self.sidebar_folder_menu.is_none()
+            && self.sidebar_project_picker.is_none()
+            && self.sidebar_custom_snooze.is_none()
+            && self.sidebar_thread_rename.as_ref().is_none_or(|rename| rename.session_id != id)
+    }
+
+    fn sidebar_thread_tooltip_hover(&self, id: usize, hovered: bool, window: &mut Window, cx: &App) {
+        let shared = &self.sidebar_presentation.tooltip;
+        let hovered = hovered && self.sidebar_thread_tooltip_enabled(id) && !cx.has_active_drag();
+        {
+            let mut state = shared.borrow_mut();
+            if hovered {
+                state.hovered_thread = Some(id);
+            } else if state.hovered_thread == Some(id) {
+                state.hovered_thread = None;
+            }
+        }
+        sidebar_tooltip_hover(shared, &SidebarTooltipKey::Thread(id), hovered, window, cx);
     }
 
     fn sidebar_tooltip_area(&self, content: impl IntoElement) -> AnyElement {
@@ -726,12 +802,12 @@ mod sidebar_presentation_tests {
     fn only_displayed_tooltips_warm_the_shared_provider() {
         let start = Instant::now();
         let mut state = SidebarTooltipState::default();
-        state.show("one".into(), SidebarTooltipIntent::Pending);
+        state.show(SidebarTooltipKey::Thread(1), SidebarTooltipIntent::Pending);
         assert!(!state.warm(start));
         assert!(!state.close(start));
         assert!(!state.warm(start));
 
-        state.show("one".into(), SidebarTooltipIntent::Hover);
+        state.show(SidebarTooltipKey::Thread(1), SidebarTooltipIntent::Hover);
         assert!(state.warm(start));
         assert!(state.close(start));
         assert!(state.warm(start + Duration::from_millis(399)));
@@ -742,7 +818,7 @@ mod sidebar_presentation_tests {
     fn scrolling_preserves_a_keyboard_tooltip_but_pointer_down_dismisses_it() {
         let now = Instant::now();
         let mut state = SidebarTooltipState::default();
-        let key = ElementId::from("keyboard-trigger");
+        let key = SidebarTooltipKey::Control("keyboard-trigger".into());
         state.keyboard = Some(key.clone());
         state.show(key.clone(), SidebarTooltipIntent::Keyboard);
         let position = gpui::point(px(12.0), px(20.0));

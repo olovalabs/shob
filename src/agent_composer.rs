@@ -931,6 +931,7 @@ impl AppState {
                     .messages
                     .push(Arc::new(ChatMessage::new(ChatRole::Status, text)));
                 pane.chat.mark_active_dirty();
+                self.clear_sidebar_thread_snooze_for_pane(pane_id);
             }
             Err(error) => pane.chat.recovery = Some(error),
         }

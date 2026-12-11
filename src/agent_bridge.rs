@@ -299,6 +299,11 @@ pub(crate) enum TurnMode {
     ImplementPlan,
 }
 
+pub(crate) enum PromptDispatch {
+    Sent,
+    Deferred,
+}
+
 pub(crate) struct TurnPrompt<'a> {
     pub(crate) text: &'a str,
     pub(crate) skill_input: Option<&'a str>,
@@ -501,9 +506,9 @@ impl AgentBridge {
         turn: TurnPrompt<'_>,
         cwd: &Path,
         selector: &str,
-    ) -> Result<(), String> {
+    ) -> Result<PromptDispatch, String> {
         if turn.mode != TurnMode::Chat || matches!(self.backend, Backend::Acp(_)) {
-            return self.send_turn(turn);
+            return self.send_turn(turn).map(|()| PromptDispatch::Sent);
         }
         let (enriched, context) = prepare_prompt(
             turn.text,
@@ -514,13 +519,15 @@ impl AgentBridge {
         )?;
         let Ok(title) = embedded::SessionTitleRequest::spawn(cwd, selector, turn.text, signal_wake)
         else {
-            return self.send_prepared_prompt(
-                &enriched,
-                turn.resume,
-                context,
-                turn.system_prompt_suffix,
-                false,
-            );
+            return self
+                .send_prepared_prompt(
+                    &enriched,
+                    turn.resume,
+                    context,
+                    turn.system_prompt_suffix,
+                    false,
+                )
+                .map(|()| PromptDispatch::Sent);
         };
         self.first_prompt = Some(FirstPrompt::Waiting(
             title,
@@ -531,7 +538,7 @@ impl AgentBridge {
                 system_prompt_suffix: turn.system_prompt_suffix,
             },
         ));
-        Ok(())
+        Ok(PromptDispatch::Deferred)
     }
 
     #[cfg(test)]
@@ -698,7 +705,13 @@ impl AgentBridge {
         assert!(self.replay.replace(events).is_none());
     }
 
+    #[cfg(test)]
     pub fn poll(&mut self) -> Vec<AgentEvent> {
+        self.poll_with_dispatch().0
+    }
+
+    /// Poll backend events and report an accepted first prompt that waited for titling.
+    pub(crate) fn poll_with_dispatch(&mut self) -> (Vec<AgentEvent>, bool) {
         #[cfg(test)]
         if let Some(events) = self.replay.take() {
             return self.apply_polled_events(events);
@@ -711,38 +724,47 @@ impl AgentBridge {
         self.apply_polled_events(events)
     }
 
-    fn apply_polled_events(&mut self, mut events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    fn apply_polled_events(&mut self, mut events: Vec<AgentEvent>) -> (Vec<AgentEvent>, bool) {
         if events
             .iter()
             .any(|event| matches!(event, AgentEvent::Done | AgentEvent::Closed))
         {
             self.set_browser_sender(None);
             self.first_prompt = None;
-            return events;
+            return (events, false);
         }
         let Some(first_prompt) = self.first_prompt.take() else {
-            return events;
+            return (events, false);
         };
-        match first_prompt {
+        let sent = match first_prompt {
             FirstPrompt::Waiting(mut title, prompt) => match title.poll() {
                 std::task::Poll::Pending => {
                     self.first_prompt = Some(FirstPrompt::Waiting(title, prompt));
+                    false
                 }
                 std::task::Poll::Ready(Some(title)) => {
                     // Let the host apply the sidebar title before starting the answer.
                     events.push(AgentEvent::Title(title));
                     self.first_prompt = Some(FirstPrompt::Ready(prompt));
                     signal_wake();
+                    false
                 }
                 std::task::Poll::Ready(None) => self.dispatch_first_prompt(prompt, &mut events),
             },
             FirstPrompt::Ready(prompt) => self.dispatch_first_prompt(prompt, &mut events),
-            FirstPrompt::Cancelled => events.push(AgentEvent::Done),
-        }
-        events
+            FirstPrompt::Cancelled => {
+                events.push(AgentEvent::Done);
+                false
+            }
+        };
+        (events, sent)
     }
 
-    fn dispatch_first_prompt(&mut self, prompt: DeferredPrompt, events: &mut Vec<AgentEvent>) {
+    fn dispatch_first_prompt(
+        &mut self,
+        prompt: DeferredPrompt,
+        events: &mut Vec<AgentEvent>,
+    ) -> bool {
         if let Err(error) = self.send_prepared_prompt(
             &prompt.text,
             prompt.resume.as_deref(),
@@ -753,7 +775,9 @@ impl AgentBridge {
             self.set_browser_sender(None);
             events.push(AgentEvent::Error(error));
             events.push(AgentEvent::Done);
+            return false;
         }
+        true
     }
 }
 

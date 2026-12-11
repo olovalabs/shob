@@ -245,11 +245,6 @@ struct SidebarProjectPicker {
     _subscription: gpui::Subscription,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct SidebarThreadMenuState {
-    row: SidebarThreadRef,
-    position: gpui::Point<Pixels>,
-}
 
 struct SidebarThreadRename {
     session_id: usize,
@@ -536,7 +531,8 @@ struct AppState {
     sidebar_project_picker: Option<SidebarProjectPicker>,
     sidebar_thread_menu: Option<SidebarThreadMenuState>,
     sidebar_hovered_session: Option<usize>,
-    sidebar_custom_snooze: Option<(Entity<InputState>, bool)>,
+    sidebar_custom_snooze: Option<SidebarCustomSnooze>,
+    sidebar_snooze_undo: Option<SidebarSnoozeUndo>,
     sidebar_thread_rename: Option<SidebarThreadRename>,
     system_snapshot: system_detection::Snapshot,
     system_monitor_open: bool,
@@ -740,6 +736,8 @@ include!("state/19_discover_project_editors.rs");
 include!("state/20_render_terminal_pane.rs");
 include!("state/21_render_sidebar_actions.rs");
 include!("state/22_render_sidebar_thread_card.rs");
+include!("state/sidebar_snooze.rs");
+include!("state/sidebar_thread_menu.rs");
 include!("state/sidebar_navigation.rs");
 include!("state/custom_bots.rs");
 include!("state/sidebar_folders.rs");

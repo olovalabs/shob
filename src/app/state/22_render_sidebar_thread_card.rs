@@ -36,6 +36,16 @@ fn pr_badge_color(state: git_hosting::PullRequestState, tokens: ThemeTokens) -> 
     }
 }
 
+fn sidebar_thread_detail(icon: impl IntoElement, label: SharedString, color: Hsla) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(7.0))
+        .child(icon)
+        .child(div().min_w_0().truncate().text_color(color).child(label))
+}
+
 impl AppState {
     fn start_sidebar_thread_rename(
         &mut self,
@@ -221,7 +231,7 @@ impl AppState {
         let parent = if in_search {
             None
         } else if !self.settings.sidebar.project_folders && session.status == SessionStatus::Working
-            && row.section != SidebarSection::Settled {
+            && row.section == SidebarSection::Active {
             Some(SidebarNavKey::Shelf("Working"))
         } else {
             match row.section {
@@ -249,7 +259,8 @@ impl AppState {
             .focus_visible(move |row| row.border_color(tokens.ring))
             .when(!renaming, |element| {
                 element
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        this.sidebar_thread_tooltip_hover(session_id, *hovered, window, cx);
                         let next = if *hovered {
                             Some(session_id)
                         } else if this.sidebar_hovered_session == Some(session_id) {
@@ -289,7 +300,7 @@ impl AppState {
                     })
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.open_sidebar_thread_menu(row, event.position, window, cx);
+                        this.open_sidebar_thread_menu(row, event.position, Anchor::TopLeft, SidebarThreadMenuKind::Actions, window, cx);
                     }))
                     .on_key_down(|event: &KeyDownEvent, _, cx| {
                         if sidebar_context_key(&event.keystroke) {
@@ -300,7 +311,7 @@ impl AppState {
                         if sidebar_context_key(&event.keystroke) {
                             let position = this.sidebar_row_bounds(key).map(|bounds| bounds.center())
                                 .unwrap_or_else(|| window.mouse_position());
-                            this.open_sidebar_thread_menu(row, position, window, cx);
+                            this.open_sidebar_thread_menu(row, position, Anchor::TopLeft, SidebarThreadMenuKind::Actions, window, cx);
                             cx.stop_propagation();
                         }
                     }))
@@ -356,7 +367,7 @@ impl AppState {
         let project = &self.projects[row.project_idx];
         let active = row.revealed_active
             || self.sidebar_thread_is(row, active_key.unwrap_or((usize::MAX, usize::MAX)));
-        let (status, status_color) = self.sidebar_thread_status(session, now_ms, tokens);
+        let status = self.sidebar_thread_status(session, now_ms, tokens);
         let git = self.sidebar_session_git(project, session);
         let branch = git.and_then(|snapshot| snapshot.current_branch.as_deref());
         let pr_badge = self.sidebar_pr_badge(session, tokens);
@@ -367,7 +378,7 @@ impl AppState {
             .debug_selector(move || row_id.clone())
             .group("sidebar-thread-card")
             .relative()
-            .h(if branch.is_some() || draft { SIDEBAR_THREAD_CARD_HEIGHT } else { px(60.0) })
+            .h(if branch.is_some() || draft || pr_badge.is_some() { SIDEBAR_THREAD_CARD_HEIGHT } else { px(56.0) })
             .w_full()
             .flex_none()
             .flex()
@@ -409,7 +420,7 @@ impl AppState {
                     .child(self.sidebar_thread_status_menu(
                         row,
                         status,
-                        status_color,
+                        now_ms,
                         tokens,
                         cx,
                     )),
@@ -479,7 +490,7 @@ impl AppState {
         };
         let active = row.revealed_active
             || self.sidebar_thread_is(row, active_key.unwrap_or((usize::MAX, usize::MAX)));
-        let (status, status_color) = self.sidebar_thread_status(session, now_ms, tokens);
+        let status = self.sidebar_thread_status(session, now_ms, tokens);
         let bot = self.bots.get(&session.uid);
         let settled = row.section == SidebarSection::Settled;
         let row_id = format!("session-row-{}", session.id);
@@ -549,11 +560,83 @@ impl AppState {
             .child(self.sidebar_thread_status_menu(
                 row,
                 status,
-                status_color,
+                now_ms,
                 tokens,
                 cx,
             ));
         self.sidebar_row_interactions(element, row, session, tokens, None, cx)
+    }
+
+    fn render_sidebar_thread_tooltip(&self, id: usize, tokens: ThemeTokens) -> Option<Div> {
+        let &(project_idx, session_idx) = self.session_index.get(&id)?;
+        let project = self.projects.get(project_idx)?;
+        let session = project.sessions.get(session_idx)?;
+        let panes = || session.panes.iter().filter(|pane| pane.preview_owner.is_none());
+        let primary = panes().find(|pane| !pane.tool_panel && pane.chat.active)
+            .or_else(|| panes().find(|pane| !pane.tool_panel));
+        let branch = self.sidebar_session_git(project, session);
+        let model = primary
+            .filter(|pane| pane.chat.active || session.kind == SessionKind::Agent)
+            .and_then(|pane| pane.chat.selected_model.as_ref());
+        let linked_pr = panes().find_map(|pane| pane.chat.pull_request.as_ref()?.linked());
+        let commands = panes().filter(|pane| pane.command_running).count();
+        let thread = self.sidebar_thread_state(&session.uid);
+        let now = sidebar_now_ms();
+        let row = |icon, label| {
+            sidebar_thread_detail(svg().path(icon).size(px(13.)).flex_shrink_0().text_color(tokens.sidebar_icon), label, tokens.sidebar_fg)
+        };
+        let mut details = div().flex().flex_col().min_w_0().gap(px(6.))
+            .child(div().truncate().font_weight(gpui::FontWeight::MEDIUM).child(self.sidebar_thread_title(session).clone()))
+            .child(sidebar_thread_detail(
+                project_favicon(project, tokens, px(13.)),
+                project.name.clone(),
+                tokens.sidebar_fg,
+            ));
+        if let Some(git) = branch {
+            if let Some(branch) = git.current_branch.as_ref() {
+                details = details.child(row("icons/git-branch.svg", branch.clone().into())
+                    .debug_selector(|| "sidebar-thread-tooltip-branch".into()));
+            }
+            if git.is_worktree && let Some(path) = git.repo_root.as_ref() {
+                details = details.child(row("icons/folder-git-2.svg", path.to_string_lossy().into_owned().into()));
+            }
+        }
+        if let Some(model) = model {
+            details = details.child(sidebar_thread_detail(
+                session_logo_icon(provider_icon_path(&model.provider), tokens.sidebar_icon),
+                model_label(model, &self.agent_catalog.acp_model_names).to_owned().into(),
+                tokens.sidebar_fg,
+            ).debug_selector(|| "sidebar-thread-tooltip-model".into()));
+        }
+        if commands > 0 || session.kind == SessionKind::Terminal {
+            let label = match commands {
+                0 => "Terminal".into(),
+                1 => "1 terminal command running".into(),
+                n => format!("{n} terminal commands running").into(),
+            };
+            details = details.child(row("icons/terminal.svg", label));
+        }
+        if let Some(until) = thread.snoozed_until_ms.filter(|until| *until > now) {
+            details = details.child(row("icons/clock.svg", format!("Snoozed · {}", sidebar_snooze_wake_label(until, now)).into()));
+        } else if matches!(session.status, SessionStatus::Working | SessionStatus::Blocked | SessionStatus::Done | SessionStatus::Error) {
+            let (status, color) = self.sidebar_thread_status(session, now, tokens);
+            details = details.child(sidebar_thread_detail(
+                div().mx(px(3.)).flex_none().size(px(7.)).rounded_full().bg(color),
+                status.into(),
+                color,
+            ));
+        }
+        if let Some(key) = linked_pr {
+            let pr = self.github_status.get(&git_hosting::PullRequestLookup::Linked(key.clone()))
+                .and_then(|entry| entry.pr.as_ref());
+            let label = match pr {
+                Some(pr) => format!("PR #{} · {}", key.number, pr.state.label()),
+                None => format!("PR #{}", key.number),
+            };
+            details = details.child(row("icons/git-branch.svg", label.into())
+                .pt(px(6.)).border_t_1().border_color(tokens.sidebar_border));
+        }
+        Some(details)
     }
 
     fn sidebar_session_git(&self, project: &Project, session: &Session) -> Option<&git_workspace::GitWorkspaceSnapshot> {
@@ -587,149 +670,94 @@ impl AppState {
     fn sidebar_thread_status_menu(
         &self,
         row: SidebarThreadRef,
-        status: String,
-        status_color: Hsla,
+        (status, status_color): (String, Hsla),
+        now_ms: u64,
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    ) -> Div {
         let session = &self.projects[row.project_idx].sessions[row.session_idx];
         let bot = self.bots.contains_key(&session.uid);
-        let menu_open = self.sidebar_thread_menu.is_some_and(|menu| {
-            menu.row.project_idx == row.project_idx && menu.row.session_idx == row.session_idx
-        });
-        let show_actions = menu_open || self.sidebar_hovered_session == Some(session.id);
-        let container = div()
-            .flex_none()
-            .min_w(px(24.0))
-            .h(px(24.0))
-            .flex()
-            .items_center()
-            .justify_end();
-        if !show_actions {
+        let menu_kind = self.sidebar_thread_menu.as_ref().filter(|menu| menu.session_id == session.id).map(|menu| menu.kind);
+        let container = div().flex_none().min_w(px(24.)).h(px(24.)).flex().items_center().justify_end();
+        if menu_kind.is_none() && self.sidebar_hovered_session != Some(session.id) {
+            let snoozed = row.section == SidebarSection::Snoozed;
+            let color = if snoozed { tokens.pane_border_focused } else { status_color };
+            let label = if snoozed {
+                self.sidebar_thread_state(&session.uid).snoozed_until_ms
+                    .map_or(status, |until| sidebar_snooze_wake_label(until, now_ms))
+            } else {
+                status
+            };
             return container.child(
-                div()
-                    .debug_selector(|| "sidebar-thread-status".into())
-                    .text_xs()
-                    .text_color(status_color)
-                    .child(status),
+                div().debug_selector(|| "sidebar-thread-status".into())
+                    .flex().items_center().gap(px(4.)).text_xs()
+                    .text_color(color)
+                    .when(snoozed, |status| status.child(svg().path("icons/clock.svg").size(px(12.)).text_color(color)))
+                    .child(label),
             );
         }
-        container.child(
-            div()
-                .flex()
-                .items_center()
-                .when(!bot && row.section != SidebarSection::Snoozed, |actions| {
-                    let label = if row.section == SidebarSection::Settled {
-                        "Un-settle thread"
+        let session_id = session.id;
+        let mut actions = div().flex().items_center();
+        if !bot && (row.section == SidebarSection::Snoozed || self.can_snooze_sidebar_thread(row.project_idx, row.session_idx)) {
+            let snoozed = row.section == SidebarSection::Snoozed;
+            let label = if snoozed { "Wake thread now" } else { "Snooze thread" };
+            let (id, icon) = if snoozed { ("sidebar-quick-wake", "icons/alarm-clock-off.svg") } else { ("sidebar-quick-snooze", "icons/clock.svg") };
+            let button = self.sidebar_thread_action_button(id, session_id, label, icon, tokens)
+                .when(!snoozed, |button| button.aria_expanded(menu_kind == Some(SidebarThreadMenuKind::Snooze)))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if snoozed {
+                        this.sidebar_bulk_action(session_id, cx, Self::wake_sidebar_thread);
                     } else {
-                        "Settle thread"
-                    };
-                    let button = div()
-                        .id(ElementId::Name(
-                            format!(
-                                "sidebar-quick-settle-{}-{}",
-                                row.project_idx, row.session_idx
-                            )
-                            .into(),
-                        ))
-                        .debug_selector(|| "sidebar-quick-settle".into())
-                        .h(px(24.0))
-                        .px(px(5.0))
-                        .rounded(px(6.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(3.0))
-                        .text_xs()
-                        .text_color(tokens.sidebar_muted)
-                        .cursor(CursorStyle::PointingHand)
-                        .hover(|button| button.bg(tokens.sidebar_item_active))
-                        .child(
-                            svg()
-                                .path("icons/status-check.svg")
-                                .size(px(12.0))
-                                .text_color(tokens.sidebar_icon),
-                        )
-                        .child(if row.section == SidebarSection::Settled {
-                            "Un-settle"
-                        } else {
-                            "Settle"
-                        })
-                        .role(gpui::Role::Button)
-                        .aria_label(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if row.section == SidebarSection::Settled {
-                                this.unsettle_sidebar_thread(row.project_idx, row.session_idx, cx);
-                            } else {
-                                this.settle_sidebar_thread(row.project_idx, row.session_idx, cx);
-                            }
-                        }));
-                    actions.child(self.sidebar_tooltip(
-                        button,
-                        ("sidebar-settle-tooltip", self.sidebar_thread_id(row)),
-                        label,
-                        SidebarTooltipSide::Right,
-                        tokens,
-                        cx,
-                    ))
-                })
-                .child(self.sidebar_tooltip(
-                    self.sidebar_thread_menu(row, bot, tokens, cx),
-                    ("sidebar-thread-actions-tooltip", self.sidebar_thread_id(row)),
-                    if bot { "Bot actions" } else { "Thread actions" },
-                    SidebarTooltipSide::Right,
-                    tokens,
-                    cx,
-                )),
-        )
-    }
-
-    fn sidebar_thread_menu(
-        &self,
-        row: SidebarThreadRef,
-        bot: bool,
-        tokens: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(ElementId::Name(
-                format!("sidebar-thread-menu-{}-{}", row.project_idx, row.session_idx).into(),
-            ))
-            .debug_selector(move || {
-                if bot { "custom-bot-actions".into() } else { "sidebar-thread-menu".into() }
-            })
-            .size(px(24.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .hover(|button| button.bg(tokens.sidebar_item_active))
-            .cursor(CursorStyle::PointingHand)
-            .child(
-                svg()
-                    .path("icons/ellipsis.svg")
-                    .size(px(14.0))
-                    .text_color(tokens.sidebar_muted),
-            )
-            .role(gpui::Role::Button)
-            .aria_label(if bot { "Bot actions" } else { "Thread actions" })
+                        let mut position = event.position();
+                        position.y += px(12.);
+                        this.open_sidebar_thread_menu(row, position, Anchor::TopRight, SidebarThreadMenuKind::Snooze, window, cx);
+                    }
+                }));
+            actions = actions.child(self.sidebar_tooltip(button, (id, session_id), label, SidebarTooltipSide::Right, tokens, cx));
+        }
+        if !bot && row.section != SidebarSection::Snoozed {
+            let settled = row.section == SidebarSection::Settled;
+            let label = if settled { "Un-settle thread" } else { "Settle thread" };
+            let icon = if settled { "icons/undo-2.svg" } else { "icons/status-check.svg" };
+            let button = self.sidebar_thread_action_button("sidebar-quick-settle", session_id, label, icon, tokens)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if settled {
+                        this.unsettle_sidebar_thread(row.project_idx, row.session_idx, cx);
+                    } else {
+                        this.settle_sidebar_thread(row.project_idx, row.session_idx, cx);
+                    }
+                }));
+            actions = actions.child(self.sidebar_tooltip(button, ("sidebar-settle-tooltip", session_id), label, SidebarTooltipSide::Right, tokens, cx));
+        }
+        let label = if bot { "Bot actions" } else { "Thread actions" };
+        let id = if bot { "custom-bot-actions" } else { "sidebar-thread-menu" };
+        let button = self.sidebar_thread_action_button(id, session_id, label, "icons/ellipsis.svg", tokens)
+            .aria_expanded(menu_kind == Some(SidebarThreadMenuKind::Actions))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.open_sidebar_thread_menu(row, event.position(), window, cx);
-            }))
+                let mut position = event.position();
+                position.y += px(12.);
+                this.open_sidebar_thread_menu(row, position, Anchor::TopRight, SidebarThreadMenuKind::Actions, window, cx);
+            }));
+        container.child(actions.child(self.sidebar_tooltip(button, ("sidebar-thread-actions-tooltip", session_id), label, SidebarTooltipSide::Right, tokens, cx)))
     }
 
-    fn open_sidebar_thread_menu(
-        &mut self,
-        row: SidebarThreadRef,
-        position: gpui::Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.sidebar_folder_menu = None;
-        self.sidebar_thread_menu = Some(SidebarThreadMenuState { row, position });
-        window.focus(&self.sidebar_menu_focus, cx);
-        cx.notify();
+    fn sidebar_thread_action_button(
+        &self,
+        id: &'static str,
+        session_id: usize,
+        label: &'static str,
+        icon: &'static str,
+        tokens: ThemeTokens,
+    ) -> gpui::Stateful<Div> {
+        div().id((id, session_id)).debug_selector(move || id.into())
+            .size(px(24.)).flex_none().flex().items_center().justify_center().rounded(px(6.))
+            .role(gpui::Role::Button).aria_label(label).cursor_pointer()
+            .hover(|button| button.bg(tokens.sidebar_item_active))
+            .child(svg().path(icon).size(px(13.)).text_color(tokens.sidebar_icon))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
 
     fn sidebar_thread_menu_row(
@@ -768,39 +796,9 @@ impl AppState {
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.sidebar_custom_snooze = None;
+                this.close_sidebar_thread_menu(cx);
                 action(this, window, cx);
-                if this.sidebar_custom_snooze.is_none() {
-                    this.close_sidebar_thread_menu(cx);
-                }
             }))
-    }
-
-    fn sidebar_custom_snooze_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((input, invalid)) = self.sidebar_custom_snooze.as_mut() else { return false };
-        if !input.read(cx).focus_handle().is_focused(window) { return false }
-        match key {
-            "escape" => {
-                self.sidebar_custom_snooze = None;
-                window.focus(&self.sidebar_menu_focus, cx);
-            }
-            "enter" => {
-                let duration = input.read(cx).value().trim().parse::<u64>().ok()
-                    .filter(|minutes| *minutes > 0)
-                    .and_then(|minutes| minutes.checked_mul(60_000));
-                if let Some((duration, menu)) = duration.zip(self.sidebar_thread_menu) {
-                    let origin = self.sidebar_thread_id(menu.row);
-                    self.sidebar_bulk_action(origin, cx, |this, p, s, cx| this.snooze_sidebar_thread(p, s, duration, cx));
-                    self.close_sidebar_thread_menu(cx);
-                } else {
-                    *invalid = true;
-                }
-            }
-            _ => return true,
-        }
-        cx.stop_propagation();
-        cx.notify();
-        true
     }
 
     fn sidebar_context_panel(
@@ -828,221 +826,6 @@ impl AppState {
                 }
                 cx.stop_propagation();
             }))
-    }
-
-    fn render_sidebar_thread_menu_overlay(
-        &self,
-        tokens: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let Some(menu) = self.sidebar_thread_menu else {
-            return div().into_any_element();
-        };
-        let SidebarThreadRef { project_idx, session_idx, section, pinned, .. } = menu.row;
-        let session_id = self.sidebar_thread_id(menu.row);
-        let Some(session) = self
-            .projects
-            .get(project_idx)
-            .and_then(|project| project.sessions.get(session_idx))
-        else {
-            return div().into_any_element();
-        };
-        let bot = self.bots.get(&session.uid);
-        let is_bot = bot.is_some();
-        let bulk = self.sidebar_action_selection(session_id, &self.sidebar_selection.members).len() > 1;
-        let mut popover = self.sidebar_context_panel("sidebar-thread-menu-popover", "Thread actions", tokens, cx);
-        if !bulk {
-            popover = popover.child(self.sidebar_thread_menu_row(
-                "sidebar-thread-rename", "Rename thread", "icons/pencil.svg", tokens,
-                move |this, window, cx| this.start_sidebar_thread_rename(session_id, window, cx), cx,
-            ).track_focus(&self.sidebar_menu_focus));
-            if let Some(bot) = bot {
-                let id = bot.id.clone();
-                popover = popover.child(self.sidebar_thread_menu_row(
-                    "custom-bot-edit", "Edit bot", "icons/bot.svg", tokens,
-                    move |this, window, cx| this.open_bot_form(Some(&id), window, cx), cx,
-                ));
-            }
-        }
-        if !bulk && !is_bot {
-            let chats = || session.panes.iter().filter(|pane| pane.preview_owner.is_none() && (pane.one_mode || pane.legacy_chat || pane.chat.active));
-            if let Some(pane) = chats().find(|pane| pane.chat.pull_request.as_ref().is_some_and(git_hosting::ChatPullRequest::is_assigned))
-                .or_else(|| chats().next())
-            {
-                let pane_id = pane.id;
-                let label = match pane.chat.pull_request.as_ref() {
-                    Some(git_hosting::ChatPullRequest::Linked(_)) => "Unlink pull request",
-                    Some(git_hosting::ChatPullRequest::Creating { .. }) => "Cancel pull request tracking",
-                    _ => "Link pull request…",
-                };
-                let assigned = pane.chat.pull_request.as_ref().is_some_and(git_hosting::ChatPullRequest::is_assigned);
-                popover = popover.child(self.sidebar_thread_menu_row(
-                    "sidebar-thread-pr", label, "icons/git-branch.svg", tokens,
-                    move |this, window, cx| {
-                        if assigned { this.clear_chat_pull_request(pane_id, cx); }
-                        else { this.open_link_pull_request_dialog(pane_id, window, cx); }
-                    }, cx,
-                ));
-            }
-        }
-        popover = popover.child(self.sidebar_thread_menu_row(
-            "sidebar-thread-pin",
-            match (bulk, pinned) {
-                (true, true) => "Unpin selected threads",
-                (true, false) => "Pin selected threads",
-                (false, true) => "Unpin thread",
-                (false, false) => "Pin thread",
-            },
-            "ui_icons/pin.svg",
-            tokens,
-            move |this, _, cx| this.sidebar_bulk_action(session_id, cx, |this, p, s, cx| {
-                let uid = &this.projects[p].sessions[s].uid;
-                if this.sidebar_thread_state(uid).pinned == pinned {
-                    this.toggle_sidebar_thread_pin(p, s, cx);
-                }
-            }),
-            cx,
-        ).when(bulk, |row| row.track_focus(&self.sidebar_menu_focus)));
-        if pinned && !bulk {
-            for (id, label, icon, delta) in [
-                (
-                    "sidebar-thread-move-up",
-                    "Move up",
-                    "icons/arrow-up.svg",
-                    -1isize,
-                ),
-                (
-                    "sidebar-thread-move-down",
-                    "Move down",
-                    "icons/arrow-down.svg",
-                    1isize,
-                ),
-            ] {
-                popover = popover.child(self.sidebar_thread_menu_row(
-                    id,
-                    label,
-                    icon,
-                    tokens,
-                    move |this, _, cx| {
-                        this.move_sidebar_thread(project_idx, session_idx, delta, cx)
-                    },
-                    cx,
-                ));
-            }
-        }
-        popover = popover.child(self.sidebar_thread_menu_row(
-            "sidebar-thread-settle",
-            match (bulk, section == SidebarSection::Settled) {
-                (true, true) => "Un-settle selected threads",
-                (true, false) => "Settle selected threads",
-                (false, true) => "Un-settle thread",
-                (false, false) => "Settle thread",
-            },
-            "icons/status-check.svg",
-            tokens,
-            move |this, _, cx| this.sidebar_bulk_action(session_id, cx, |this, p, s, cx| {
-                if section == SidebarSection::Settled {
-                    this.unsettle_sidebar_thread(p, s, cx);
-                } else {
-                    this.settle_sidebar_thread(p, s, cx);
-                }
-            }),
-            cx,
-        ));
-        if section == SidebarSection::Snoozed {
-            popover = popover.child(self.sidebar_thread_menu_row(
-                "sidebar-thread-snooze", if bulk { "Wake selected threads" } else { "Wake thread" },
-                "icons/clock.svg", tokens,
-                move |this, _, cx| this.sidebar_bulk_action(session_id, cx, Self::wake_sidebar_thread), cx,
-            ));
-        } else {
-            for (id, label, minutes) in [
-                ("sidebar-snooze-hour", "Snooze 1 hour", 60),
-                ("sidebar-thread-snooze", "Snooze 1 day", 24 * 60),
-                ("sidebar-snooze-week", "Snooze 1 week", 7 * 24 * 60),
-            ] {
-                popover = popover.child(self.sidebar_thread_menu_row(
-                    id, label, "icons/clock.svg", tokens,
-                    move |this, _, cx| this.sidebar_bulk_action(session_id, cx, |this, p, s, cx| {
-                        this.snooze_sidebar_thread(p, s, minutes * 60_000, cx);
-                    }), cx,
-                ));
-            }
-            if let Some((input, invalid)) = &self.sidebar_custom_snooze {
-                popover = popover.child(div().id("sidebar-custom-snooze-field").role(gpui::Role::Group)
-                    .aria_label("Snooze duration in minutes")
-                    .px(px(8.)).py(px(4.)).flex().flex_col()
-                    .child(sidebar_input(input, tokens).appearance(false).cleanable(false))
-                    .when(*invalid, |row| row.text_xs().text_color(tokens.block_failure).child("Enter a positive number of minutes.")));
-            } else {
-                popover = popover.child(self.sidebar_thread_menu_row(
-                    "sidebar-custom-snooze", "Custom snooze…", "icons/clock.svg", tokens,
-                    |this, window, cx| {
-                        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Minutes · Enter to snooze"));
-                        input.update(cx, |input, cx| input.focus(window, cx));
-                        this.sidebar_custom_snooze = Some((input, false));
-                        cx.notify();
-                    }, cx,
-                ));
-            }
-        }
-        if !bulk {
-            let project = &self.projects[project_idx];
-            let session = &project.sessions[session_idx];
-            let workspace = session.panes.first()
-                .and_then(|pane| pane.chat.workspace_override.as_ref().or(pane.cwd.as_ref()))
-                .unwrap_or_else(|| project.session_dir(session));
-            let branch = self.git_snapshots.get(workspace).and_then(|git| git.current_branch.as_ref());
-            for (id, label, value) in [
-                ("sidebar-copy-path", "Copy path", Some(workspace.to_string_lossy().into_owned())),
-                ("sidebar-copy-branch", "Copy branch", branch.cloned()),
-                ("sidebar-copy-thread-id", "Copy thread ID", Some(session.uid.clone())),
-            ] {
-                if let Some(value) = value {
-                    popover = popover.child(self.sidebar_thread_menu_row(
-                        id, label, "icons/copy.svg", tokens,
-                        move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone())), cx,
-                    ));
-                }
-            }
-            let scoped = self.sidebar_scope_indices() == [project_idx];
-            popover = popover.child(self.sidebar_thread_menu_row(
-                "sidebar-filter-thread-project", if scoped { "Show all projects" } else { "Filter by project" },
-                "icons/folder.svg", tokens,
-                move |this, window, cx| this.set_sidebar_project_scope((!scoped).then_some(project_idx), window, cx),
-                cx,
-            ));
-        }
-        popover = popover.child(self.sidebar_thread_menu_row(
-            "sidebar-thread-archive",
-            if bulk { "Archive selected threads" } else { "Archive thread" },
-            "icons/archive.svg",
-            tokens,
-            move |this, _, cx| this.sidebar_bulk_action(session_id, cx, Self::archive_sidebar_thread),
-            cx,
-        ));
-        popover = popover.child(self.sidebar_thread_menu_row(
-            "session-close",
-            if bulk {
-                "Delete selected threads"
-            } else if is_bot {
-                "Delete bot"
-            } else {
-                "Delete thread"
-            },
-            "icons/pane-close.svg",
-            tokens,
-            move |this, window, cx| {
-                let ids = this.sidebar_action_selection(session_id, &this.sidebar_selection.members);
-                this.confirm_thread_deletion(ids, window, cx);
-            },
-            cx,
-        ));
-        gpui::anchored()
-            .position(menu.position)
-            .snap_to_window_with_margin(px(8.0))
-            .child(popover)
-            .into_any_element()
     }
 
     fn render_system_monitor(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -1174,6 +957,9 @@ impl AppState {
                 ),
             )
             .child(div().flex_1())
+            .when_some(self.sidebar_snooze_undo.as_ref(), |footer, undo| {
+                footer.child(self.render_sidebar_snooze_undo(undo, tokens, cx))
+            })
             .child(
                 self.sidebar_tooltip(
                 sidebar_icon_action(

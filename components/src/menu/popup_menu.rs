@@ -729,6 +729,9 @@ impl PopupMenu {
                         }
                         self.dismiss(&Cancel, window, cx)
                     }
+                    Some(PopupMenuItem::Submenu { disabled: false, .. }) => {
+                        self._select_submenu(window, cx);
+                    }
                     _ => {}
                 }
             }
@@ -1139,6 +1142,9 @@ impl PopupMenu {
             } => this
                 .selected(selected)
                 .disabled(*disabled)
+                .when(!disabled, |this| this.on_click(
+                    cx.listener(move |this, _, window, cx| this.on_click(ix, window, cx)),
+                ))
                 .items_start()
                 .child(
                     h_flex()

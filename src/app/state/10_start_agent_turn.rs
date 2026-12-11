@@ -262,17 +262,20 @@ impl AppState {
             system_prompt_suffix,
             mode,
         };
-        let sent = if needs_title && generate_title && mode == agent_bridge::TurnMode::Chat {
+        let dispatch = if needs_title && generate_title && mode == agent_bridge::TurnMode::Chat {
             bridge.send_first_prompt(
                 turn,
                 pane.chat.cwd.as_deref().unwrap(),
                 &agent_model_selector(pane.chat.selected_model.as_ref().unwrap()),
             )
         } else {
-            bridge.send_turn(turn)
+            bridge
+                .send_turn(turn)
+                .map(|()| agent_bridge::PromptDispatch::Sent)
         };
-        let sent = match sent {
-            Ok(()) => {
+        let sent_now = matches!(dispatch, Ok(agent_bridge::PromptDispatch::Sent));
+        let sent = match dispatch {
+            Ok(_) => {
                 pane.canvas.turn_enabled = uses_canvas;
                 if needs_title && let Some(title) = agent_title_from_prompt(&prompt) {
                     pane.chat.set_prompt_title(title);
@@ -312,6 +315,12 @@ impl AppState {
             && let Some(since) = submitted_at
         {
             self.record_working_pr_branch(pane_id, since, cx);
+        }
+        if sent_now
+            && mode != agent_bridge::TurnMode::ImplementPlan
+            && self.clear_sidebar_thread_snooze_for_pane(pane_id)
+        {
+            self.schedule_workspace_save(cx);
         }
         cx.notify();
         sent
@@ -684,7 +693,8 @@ impl AppState {
             && self.bot_form.is_none()
             && !self.sidebar_focus.contains_focused(window, cx)
             && !self.sidebar_menu_focus.is_focused(window)
-            && !self.sidebar_custom_snooze.as_ref().is_some_and(|(input, _)| input.read(cx).focus_handle().is_focused(window))
+            && self.sidebar_thread_menu.is_none()
+            && self.sidebar_custom_snooze.is_none()
             && !self.renaming_project.as_ref().is_some_and(|rename| rename.input.read(cx).focus_handle().is_focused(window))
             && !self.sidebar_thread_rename_focused(window, cx)
             && !self.sidebar_search_focused(window, cx)

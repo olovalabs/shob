@@ -623,15 +623,20 @@ impl AppState {
         let window_active = self.window_active;
         let focused_id = self.focused_pane_id;
         let primed = self.status_primed;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let now_ms = sidebar_now_ms();
+        if self.sidebar_snooze_undo.as_ref().is_some_and(|undo| undo.expires_ms <= now_ms) {
+            self.sidebar_snooze_undo = None;
+            changed = true;
+        }
         let mut attention_seq = self.attention_seq;
         let mut alerts: Vec<attention::AppAlert> = Vec::new();
         let mut attention_changed = false;
+        let mut snooze_changed = false;
         for project in &mut self.projects {
             for session in &mut project.sessions {
+                let snoozed = self.sidebar_threads.get_mut(&session.uid);
+                let deadline = snoozed.as_ref().and_then(|state| state.snoozed_until_ms);
+                let mut wake = deadline.is_some_and(|until| until <= now_ms);
                 for pane in &mut session.panes {
                     let focused = focused_id == Some(pane.id);
                     let looking = visible_ids.contains(&pane.id) && window_active;
@@ -647,6 +652,15 @@ impl AppState {
                         now_ms,
                         &mut attention_seq,
                     );
+                    if deadline.is_some() && !wake {
+                        // Native chat keeps its Working badge while awaiting a request.
+                        wake = Self::native_chat_is_blocked(pane)
+                            || (prev != Some(resolved.status)
+                                && matches!(
+                                    resolved.status,
+                                    SessionStatus::Blocked | SessionStatus::Error
+                                ));
+                    }
                     // Looking clears a finish for good: acknowledge it so a
                     // sticky native/OSC `done` cannot re-arm when you look away.
                     if looking
@@ -680,6 +694,10 @@ impl AppState {
                         });
                     }
                 }
+                if wake && let Some(state) = snoozed {
+                    state.snoozed_until_ms = None;
+                    snooze_changed = true;
+                }
                 // Fold the finalized pane badges back into the session rollup.
                 let mut aggregate = SessionStatus::Idle;
                 for pane in &session.panes {
@@ -698,7 +716,7 @@ impl AppState {
         if !alerts.is_empty() {
             self.pending_alerts.extend(alerts);
         }
-        changed |= attention_changed;
+        changed |= attention_changed || snooze_changed;
         #[cfg(unix)]
         if let Some(bus) = STATUS_BUS.as_ref()
             && status_snapshot_due()
@@ -771,7 +789,7 @@ impl AppState {
         let session_changed = self.release_inactive_resources(cx);
         diagnostics::panes_polled(panes_polled);
         diagnostics::poll_end(diag_poll);
-        if title_changed || session_changed {
+        if title_changed || session_changed || snooze_changed {
             self.schedule_workspace_save(cx);
         }
         if changed {

@@ -180,6 +180,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         sidebar_thread_menu: None,
         sidebar_hovered_session: None,
         sidebar_custom_snooze: None,
+        sidebar_snooze_undo: None,
         sidebar_thread_rename: None,
         system_snapshot: system_detection::Snapshot::default(),
         system_monitor_open: false,
@@ -2120,6 +2121,8 @@ fn sidebar_show_more_reveals_the_rest_of_the_active_threads() {
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     let more = cx.debug_bounds("sidebar-active-show-more").unwrap();
+    let content = cx.debug_bounds("sidebar-reveal-content").unwrap();
+    assert!((more.center().x - content.center().x).abs() <= px(1.0));
     assert!(cx.debug_bounds("session-row-2").is_none());
     cx.simulate_click(more.center(), Modifiers::none());
     cx.draw_frame().unwrap();
@@ -2136,9 +2139,92 @@ fn sidebar_show_more_reveals_the_rest_of_the_active_threads() {
     });
     cx.draw_frame().unwrap();
     let less = cx.debug_bounds("sidebar-active-show-more").unwrap();
+    let content = cx.debug_bounds("sidebar-reveal-content").unwrap();
+    assert!((less.center().x - content.center().x).abs() <= px(1.0));
     cx.simulate_click(less.center(), Modifiers::none());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("session-row-2").is_none());
+}
+
+#[test]
+fn sidebar_session_hover_card_tracks_rows_and_yields_to_actions() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, window, cx| {
+        window.activate_window();
+        state.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        let cwd = state.agent_working_directory_ref(state.pane_ref(1).unwrap()).to_path_buf();
+        state.git_snapshots.insert(cwd, git_workspace::GitWorkspaceSnapshot {
+            current_branch: Some("feature/sidebar-hover".into()),
+            ..Default::default()
+        });
+        let session = &mut state.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        session.panes[0].chat.selected_model = Some(agent_auth::AgentModel {
+            provider: "anthropic".into(),
+            id: "claude-sonnet-4-6".into(),
+            backend: agent_auth::ModelBackend::Embedded,
+        });
+        state.projects[0].sessions.push(Session {
+            kind: SessionKind::Terminal,
+            id: 2,
+            uid: paths::uid("s"),
+            scratch_dir: None,
+            title: "Settled terminal".into(),
+            display_title: "Settled terminal".into(),
+            logo: logos::default_logo(),
+            pane_tree: None,
+            maximized_pane_id: None,
+            panes: Vec::new(),
+            status: SessionStatus::Idle,
+        });
+        state.rebuild_session_index();
+        state.settle_sidebar_thread(0, 1, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| window.is_window_active()));
+    cx.draw_frame().unwrap();
+    let agent = cx.debug_bounds("session-row-1").unwrap();
+    let inside = point(agent.left() + px(20.0), agent.center().y);
+    cx.simulate_mouse_move(inside, None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip").is_none());
+    cx.background_executor.advance_clock(SIDEBAR_TOOLTIP_HOVER);
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    let preview = cx.debug_bounds("sidebar-thread-tooltip").unwrap();
+    assert!(preview.left() >= agent.right());
+    assert!((preview.top() - agent.top()).abs() <= px(1.0));
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-branch").is_some());
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-model").is_some());
+    if let Some(dir) = std::env::var_os("SHOB_SIDEBAR_SCREENSHOT_DIR") {
+        let path = PathBuf::from(dir).join("session-hover.png");
+        cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+    }
+
+    let actions = cx.debug_bounds("sidebar-thread-menu").unwrap();
+    cx.simulate_mouse_move(actions.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip").is_none());
+    assert!(cx.debug_bounds("sidebar-tooltip").is_some());
+    cx.simulate_mouse_move(inside, None, Modifiers::none());
+    cx.background_executor.advance_clock(SIDEBAR_TOOLTIP_GRACE);
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-model").is_some());
+
+    let terminal = cx.debug_bounds("session-row-2").unwrap();
+    cx.simulate_mouse_move(point(terminal.left() + px(20.0), terminal.center().y), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let preview = cx.debug_bounds("sidebar-thread-tooltip").unwrap();
+    assert!(preview.left() >= terminal.right());
+    assert!(preview.top() > agent.bottom());
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-model").is_none());
+    cx.simulate_mouse_move(point(px(600.0), px(400.0)), None, Modifiers::none());
+    cx.background_executor.advance_clock(SIDEBAR_TOOLTIP_GRACE);
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip").is_none());
 }
 
 #[test]

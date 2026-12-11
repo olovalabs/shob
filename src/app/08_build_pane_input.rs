@@ -428,6 +428,7 @@ fn run_gui() -> Result<()> {
                         sidebar_thread_menu: None,
                         sidebar_hovered_session: None,
                         sidebar_custom_snooze: None,
+                        sidebar_snooze_undo: None,
                         sidebar_thread_rename: None,
                         system_snapshot: system_detection::Snapshot::default(),
                         system_monitor_open: false,

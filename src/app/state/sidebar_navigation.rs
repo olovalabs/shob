@@ -101,11 +101,39 @@ impl AppState {
             row.frame = frame;
             (row.focus.clone(), row.bounds.clone())
         };
+        let tooltip = match key {
+            SidebarNavKey::Thread(id) if self.sidebar_thread_tooltip_enabled(id) => Some((
+                id,
+                focus.clone(),
+                self.sidebar_presentation.tooltip.clone(),
+                cx.weak_entity(),
+            )),
+            _ => None,
+        };
         element
             .track_focus(&focus)
             .tab_index(0)
             .relative()
-            .child(canvas(move |bounds_now, _, _| bounds.set(bounds_now), |_, _, _, _| {}).absolute().inset_0())
+            .child(canvas(move |bounds_now, window, cx| {
+                bounds.set(bounds_now);
+                if let Some((id, focus, shared, app)) = &tooltip
+                    && !cx.has_active_drag()
+                {
+                    sidebar_tooltip_prepaint(shared, &SidebarTooltipKey::Thread(*id), bounds_now, focus.is_focused(window), |bounds| {
+                        let app = app.upgrade()?;
+                        let state = app.read(cx);
+                        let tokens = state.tokens(cx);
+                        Some(SidebarTooltipAnchor {
+                            bounds,
+                            content: state.render_sidebar_thread_tooltip(*id, tokens)?.into_any_element(),
+                            side: SidebarTooltipSide::RightStart,
+                            background: tokens.card_bg,
+                            foreground: tokens.text_primary,
+                            border: tokens.sidebar_border,
+                        })
+                    }, window, cx);
+                }
+            }, |_, _, _, _| {}).absolute().inset_0())
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if focus.is_focused(window) && !event.keystroke.modifiers.modified()
                     && this.navigate_sidebar_row(key, &event.keystroke.key, window, cx)

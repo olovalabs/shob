@@ -425,7 +425,19 @@ impl AppState {
         Some((model, prompt))
     }
 
-    fn regenerate_conversation_title(
+    pub(super) fn sidebar_title_regeneration_pane(&self, session_id: usize) -> Option<usize> {
+        let &(project, session) = self.session_index.get(&session_id)?;
+        self.projects[project].sessions[session]
+            .panes
+            .iter()
+            .find(|pane| {
+                pane.preview_owner.is_none()
+                    && self.title_regeneration_input(session_id, pane.id).is_some()
+            })
+            .map(|pane| pane.id)
+    }
+
+    pub(super) fn regenerate_conversation_title(
         &mut self,
         session_id: usize,
         pane_id: usize,

@@ -118,7 +118,14 @@ impl AppState {
                         let paint_turn = crate::stream_timing::turn_started_at(trace)
                             .map(|started| (trace, started));
                         let drain_start = std::time::Instant::now();
-                        let drained = bridge.poll();
+                        let (drained, deferred_prompt_sent) = bridge.poll_with_dispatch();
+                        if deferred_prompt_sent
+                            && let Some(thread) = self.sidebar_threads.get_mut(&session.uid)
+                            && thread.snoozed_until_ms.take().is_some()
+                        {
+                            session_changed = true;
+                            changed = true;
+                        }
                         crate::stream_timing::record_since("ui.drain", drain_start);
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {

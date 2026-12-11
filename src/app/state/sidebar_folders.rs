@@ -90,10 +90,26 @@ impl AppState {
             let key = SidebarNavKey::Folder(id);
             let show_all = self.sidebar_folder_show_all.contains(&id);
             let shown = if show_all { rows.len() } else { rows.len().min(SIDEBAR_FOLDER_PREVIEW) };
-            let hidden = if project.expanded { rows.len() - shown } else { rows.len() };
+            let hidden_rows = if project.expanded { &rows[shown..] } else { &rows };
+            let hidden_status = hidden_rows
+                .iter()
+                .filter(|row| !project.expanded || !row.revealed_active)
+                .map(|row| project.sessions[row.session_idx].status)
+                .max_by_key(|status| status.rank());
+            let dot = hidden_status.and_then(|status| {
+                let color = match status {
+                    SessionStatus::Blocked | SessionStatus::Error => tokens.block_failure,
+                    SessionStatus::Done => tokens.block_success,
+                    SessionStatus::Working => tokens.pane_border_focused,
+                    _ => return None,
+                };
+                Some((status.label(), color))
+            });
             let pinned = self.settings.sidebar.pinned_projects.contains(&project.path);
             let renaming = self.renaming_project.as_ref().filter(|rename| rename.project_id == id);
-            let action = sidebar_icon_action("sidebar-folder-new", "icons/square-pen.svg", "New thread", false, tokens)
+            let action = sidebar_icon_action("sidebar-folder-new", "icons/plus.svg", "New thread", false, tokens)
+                .size(px(20.0))
+                .aria_label(format!("New thread in {}", project.name))
                 .opacity(0.)
                 .focus_visible(|action| action.opacity(1.))
                 .group_hover("sidebar-folder", |action| action.opacity(1.))
@@ -109,8 +125,12 @@ impl AppState {
                 .role(gpui::Role::Button)
                 .aria_label(project.name.clone())
                 .aria_expanded(project.expanded)
+                .when_some(dot, |header, (label, _)| {
+                    header.aria_description(label)
+                })
                 .group("sidebar-folder")
-                .mt(px(8.))
+                .relative()
+                .when(!folders.is_empty(), |row| row.mt(px(8.0)))
                 .h(px(32.))
                 .flex_none()
                 .flex()
@@ -129,12 +149,17 @@ impl AppState {
                         project.name.clone().into_any_element()
                     }))
                 .when(pinned, |row| row.child(svg().path("ui_icons/pin.svg").size(px(12.)).text_color(tokens.sidebar_icon)))
-                .child(div().text_xs().text_color(tokens.sidebar_muted)
+                .when_some(dot, |row, (_, color)| {
+                    row.child(div().size(px(6.0)).flex_shrink_0().rounded_full().bg(color))
+                })
+                .child(div().min_w(px(16.0)).flex_shrink_0().text_xs().text_right().text_color(tokens.sidebar_muted)
                     .group_hover("sidebar-folder", |count| count.opacity(0.))
-                    .when(hidden > 0, |count| count.child(hidden.to_string())))
-                .child(self.sidebar_tooltip(action, ("new-in-folder", id), format!("New thread in {}", project.name), SidebarTooltipSide::Top, tokens, cx))
+                    .when(!project.expanded && !rows.is_empty(), |count| count.child(rows.len().to_string())))
                 .child(svg().path(if project.expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" })
-                    .size(px(14.)).text_color(tokens.sidebar_icon))
+                    .size(px(12.)).flex_shrink_0().text_color(tokens.sidebar_muted))
+                .child(div().absolute().right(px(24.0)).top(px(6.0)).child(
+                    self.sidebar_tooltip(action, ("new-in-folder", id), format!("New thread in {}", project.name), SidebarTooltipSide::Top, tokens, cx)
+                ))
                 .when(renaming.is_none(), |header| {
                     header
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_sidebar_folder(id, cx)))
@@ -166,12 +191,9 @@ impl AppState {
                 }
             }
             let more = rows.iter().skip(SIDEBAR_FOLDER_PREVIEW).filter(|row| !row.revealed_active).count();
-            if project.expanded && (more > 0 || show_all) {
-                let button = div().id(("sidebar-folder-more", id)).role(gpui::Role::Button).h(px(30.)).flex_none()
-                    .flex().items_center().pl(px(36.)).rounded(px(6.)).text_xs().text_color(tokens.sidebar_muted)
-                    .cursor_pointer().hover(move |row| row.bg(tokens.sidebar_item_hover))
-                    .focus_visible(move |row| row.bg(tokens.sidebar_item_hover))
-                    .child(if show_all { "Show less".into() } else { format!("Show {more} more") })
+            if project.expanded && more > 0 {
+                let label = if show_all { "Show less".into() } else { format!("Show {more} more") };
+                let button = sidebar_reveal_row(("sidebar-folder-more", id), label, show_all, tokens)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.sidebar_folder_show_all.remove(&id) {
                             this.sidebar_folder_show_all.insert(id);
