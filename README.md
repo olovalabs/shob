@@ -91,6 +91,10 @@ To dictate into another app, go to **Settings → Voice → Desktop**, click **R
 
 When a menu-bar or system tray icon is available, closing the workspace window keeps Shob, its sessions, and desktop dictation running. Use **Open Shob** or **Quit Shob** from the icon. On KDE Wayland, closing removes the window from the taskbar and the window switcher. Other Linux desktops may keep a minimized taskbar entry. To turn this off, go to **Settings → Restore → Keep Shob running when the window closes**. This does not start Shob at login.
 
+### Install count
+
+On its first desktop launch, Shob sends a random local install ID to `telemetry.peermeld.com`. If the request fails, Shob retries on a later launch. After the server accepts it, Shob stops sending. This counts installs, not people; reinstalling only creates a new count if the local ID is lost. No usage or device details are collected, and the server uses the source IP only for rate limiting. Scratch development launches using `SHOB_DISABLE_RESTORE=1` do not register.
+
 ## Contributing
 
 Read the [contributing guide](CONTRIBUTING.md) to get started or the [architecture overview](ARCHITECTURE.md) to see how Shob works.

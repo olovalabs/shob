@@ -44,6 +44,7 @@ mod agent_interaction;
 mod agent_plan;
 mod agent_rules;
 mod agent_writer;
+mod analytics;
 mod ascii_glow;
 mod assets;
 mod attachments;

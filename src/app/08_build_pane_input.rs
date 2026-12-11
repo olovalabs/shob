@@ -946,6 +946,9 @@ fn run_gui() -> Result<()> {
                 }
             };
 
+            if !restore_disabled {
+                analytics::register_install();
+            }
             let window: gpui::AnyWindowHandle = window.into();
             cx.on_window_closed(move |cx, id| {
                 if id == window.window_id() {
