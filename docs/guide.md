@@ -271,6 +271,8 @@ SHOB_TOKEN_EFFICIENCY=0
 
 Settings are stored in your platform's configuration directory.
 
+In **Settings → Appearance**, turn on **Conversation minimap** to preview and jump between prompts in desktop agent chat. It is off by default.
+
 For status diagnostics, `SHOB_STATUS_TRACE=1` logs state transitions and their
 evidence. `SHOB_STATUS_DEBUG=1` logs every detection pass, including excerpts
 from the terminal screen.

@@ -103,6 +103,9 @@ impl AppState {
             cx.notify();
             return;
         }
+        if escape && event.context_stack.iter().any(|context| context.contains("ChatMinimapPreview")) {
+            return;
+        }
         if event.input_preference == gpui::InputPreference::CharacterInput
             || self.bot_form.is_some()
             || self.open_agent_auth_pane().is_some()

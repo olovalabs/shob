@@ -862,6 +862,7 @@ impl Default for PaneChat {
 struct AgentChatView {
     app: gpui::WeakEntity<AppState>,
     pane_id: usize,
+    minimap: Option<Entity<ChatMinimap>>,
     #[cfg(test)]
     renders: usize,
 }
@@ -877,7 +878,7 @@ impl Render for AgentChatView {
                 let Some(pane) = app.pane_ref(self.pane_id) else {
                     return div().into_any_element();
                 };
-                app.render_agent_chat_body(pane, window, cx)
+                app.render_agent_chat_body(pane, &mut self.minimap, window, cx)
             })
             .unwrap_or_else(|_| div().into_any_element())
     }

@@ -32,12 +32,14 @@ impl AppState {
     fn render_agent_chat_body(
         &self,
         pane: &TerminalPane,
+        minimap: &mut Option<Entity<ChatMinimap>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visible = pane.chat.visible_messages();
         if let Some(view) = &pane.chat.worker_view {
             let workers = subagent_chat::rows(visible);
+            minimap.take();
             if let Some(worker) = workers
                 .iter()
                 .find(|row| row.index == view.index && row.worker.id == view.id)
@@ -47,16 +49,21 @@ impl AppState {
         }
         let pane_id = pane.id;
         if visible.is_empty() {
+            minimap.take();
             return self.render_agent_welcome(pane_id, cx).h_full().into_any_element();
         }
 
         let running = pane.chat.visible_running();
+        if !self.settings.chat_minimap {
+            minimap.take();
+        }
         self.render_chat_transcript(
             pane_id,
             pane.chat.list_source(running),
             ("agent-chat", pane_id),
             "agent-chat",
             false,
+            self.settings.chat_minimap.then_some(minimap),
             window,
             cx,
         )
@@ -109,6 +116,7 @@ impl AppState {
         id: (&'static str, usize),
         debug_name: &'static str,
         worker: bool,
+        minimap_slot: Option<&mut Option<Entity<ChatMinimap>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -139,6 +147,28 @@ impl AppState {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(conversation, &mut hasher);
         drop(cached);
+        let minimap = if let Some(slot) = minimap_slot {
+            let mut cache = row_cache.borrow_mut();
+            let cache = &mut *cache;
+            let index = cache.minimap.get_or_insert_with(ChatMinimapIndex::default);
+            index.sync(&cache.rows[..row_count]);
+            if index.prompts.len() >= 2 {
+                let minimap = slot.get_or_insert_with(|| {
+                    cx.new(|cx| ChatMinimap::new(row_cache.clone(), source.list_state.clone(), conversation, tokens, window, cx))
+                });
+                let viewport = minimap.update(cx, |minimap, cx| {
+                    minimap.sync_context(conversation, tokens, cx);
+                    minimap.viewport.clone()
+                });
+                Some((minimap.clone(), viewport, row_cache.clone()))
+            } else {
+                slot.take();
+                None
+            }
+        } else {
+            row_cache.borrow_mut().minimap.take();
+            None
+        };
         source.sync_rows(row_count, std::hash::Hasher::finish(&hasher));
         let host = UiHost::new(cx.weak_entity());
         let snapshot = Rc::new(ChatSnapshot {
@@ -168,6 +198,11 @@ impl AppState {
                 let scrollbar = pane.chat.focused_scrollbar.borrow();
                 Some((scrollbar.as_ref()?.entity_id(), pane.chat.scrollbar_metrics.clone()))
             });
+        let has_minimap = minimap.is_some();
+        let (minimap_view, minimap_geometry) = match minimap {
+            Some((entity, viewport, rows)) => (Some(entity.clone()), Some((entity.entity_id(), viewport, rows))),
+            None => (None, None),
+        };
         let chat_view = div()
             .id(id)
             .debug_selector(move || debug_name.to_string())
@@ -175,6 +210,18 @@ impl AppState {
             .bg(tokens.chat().background)
             .flex()
             .justify_center()
+            .when(has_minimap, |chat| {
+                let list = list_state.clone();
+                chat.px(chat_minimap::SIDE_INSET).on_scroll(move |event, _, cx| {
+                    let distance = -event.delta.pixel_delta(px(20.)).y;
+                    if distance != px(0.) {
+                        if list.scroll_by(distance) {
+                            cx.notify(view);
+                        }
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .child(transcript_list(list_state.clone(), move |index, window, cx| {
                 Self::render_transcript_row(&snapshot, index, worker, window, cx)
             }));
@@ -282,7 +329,16 @@ impl AppState {
             .child(chat_view)
             .child(
                 canvas(
-                    move |_, _, cx| {
+                    move |bounds, _, cx| {
+                        if let Some((entity, viewport, rows)) = &minimap_geometry {
+                            let rows = rows.borrow();
+                            if let Some(index) = &rows.minimap {
+                                let geometry = ChatMinimapViewport::measure(bounds, &list_state, &index.prompts);
+                                if viewport.replace(geometry) != geometry {
+                                    cx.notify(*entity);
+                                }
+                            }
+                        }
                         if let Some((scrollbar, metrics)) = focused_scrollbar {
                             let geometry = (
                                 list_state.scroll_px_offset_for_scrollbar(),
@@ -299,9 +355,12 @@ impl AppState {
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .size_full(),
+                .inset_0(),
             )
             .children(scrollbar)
+            .children(minimap_view.map(|minimap| {
+                div().absolute().inset_0().child(minimap.cached(StyleRefinement::default().size_full()))
+            }))
             .children(scroll_to_bottom_btn);
         div()
             .size_full()

@@ -1,0 +1,1023 @@
+use crate::{ChatRole, ChatRow, ChatRowCache, ThemeTokens, agent_appearance};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    App, Bounds, Context, Div, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point, px,
+    size, svg,
+};
+use gpui_component::scroll::TranscriptListState;
+use pulldown_cmark::{Event, Options, Parser, TagEnd};
+use std::{
+    cell::{Cell, RefCell},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+pub(super) const SIDE_INSET: Pixels = px(16.);
+const HIT_SLOP: Pixels = px(4.);
+const MOTION: Duration = Duration::from_millis(150);
+const PREVIEW_BYTES: usize = 1_500;
+const MAX_MARKS: usize = 96;
+
+#[derive(Default)]
+pub(super) struct ChatMinimapIndex {
+    pub(super) prompts: Vec<usize>,
+    replies: Vec<usize>,
+    scanned: usize,
+}
+
+impl ChatMinimapIndex {
+    pub(super) fn invalidate_from(&mut self, row: usize) {
+        if row < self.scanned {
+            self.scanned = row;
+            self.prompts
+                .truncate(self.prompts.partition_point(|&ix| ix < row));
+            self.replies
+                .truncate(self.replies.partition_point(|&ix| ix < row));
+        }
+    }
+
+    pub(super) fn sync(&mut self, rows: &[ChatRow]) {
+        self.invalidate_from(rows.len());
+        for (offset, row) in rows[self.scanned..].iter().enumerate() {
+            if let ChatRow::Message { message, .. } = row {
+                let index = self.scanned + offset;
+                match message.role {
+                    ChatRole::User => self.prompts.push(index),
+                    ChatRole::Assistant if !message.text.trim_start().is_empty() => {
+                        self.replies.push(index)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.scanned = rows.len();
+    }
+
+    fn text<'a>(&self, index: usize, rows: &'a [ChatRow]) -> Option<(&'a str, &'a str)> {
+        let &prompt = self.prompts.get(index)?;
+        let end = self.prompts.get(index + 1).copied().unwrap_or(rows.len());
+        let reply = self
+            .replies
+            .partition_point(|&row| row < end)
+            .checked_sub(1)
+            .and_then(|ix| (self.replies[ix] > prompt).then_some(self.replies[ix]));
+        let text = |row| match rows.get(row) {
+            Some(ChatRow::Message { message, .. }) => message.text.as_str(),
+            _ => "",
+        };
+        Some((text(prompt), reply.map_or("", text)))
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct ChatMinimapViewport {
+    bounds: Bounds<Pixels>,
+    count: usize,
+    visible: Option<(usize, usize)>,
+    current: Option<usize>,
+    at_end: bool,
+}
+
+impl ChatMinimapViewport {
+    pub(super) fn measure(
+        bounds: Bounds<Pixels>,
+        list: &TranscriptListState,
+        prompts: &[usize],
+    ) -> Self {
+        let rows = list.visible_items();
+        let after_top = prompts.partition_point(|&row| row <= rows.start);
+        let after_visible = prompts.partition_point(|&row| row < rows.end);
+        let visible = if rows.is_empty() || after_visible == 0 {
+            None
+        } else {
+            Some((after_top.saturating_sub(1), after_visible - 1))
+        };
+        let selected = list
+            .navigation_item()
+            .and_then(|row| prompts.binary_search(&row).ok());
+        let first_prompt = prompts.partition_point(|&row| row < rows.start);
+        let current = selected.or_else(|| {
+            visible.map(|(first, last)| {
+                if first_prompt <= last {
+                    first_prompt
+                } else {
+                    first
+                }
+            })
+        });
+        Self {
+            bounds,
+            count: prompts.len(),
+            visible,
+            current,
+            at_end: selected.is_none() && list.is_scrolled_to_end() == Some(true),
+        }
+    }
+
+    fn rail(self) -> Option<Rail> {
+        let height = self.bounds.size.height.as_f32();
+        let width = self.bounds.size.width.as_f32();
+        if self.count < 2 || height < 64. || width < 108. {
+            return None;
+        }
+        let gutter = (width - agent_appearance::COLUMN_WIDTH.as_f32() - SIDE_INSET.as_f32() * 2.)
+            .max(0.)
+            / 2.
+            + SIDE_INSET.as_f32()
+            + agent_appearance::GUTTER.as_f32();
+        let persistent = gutter >= 48.;
+        let left = if persistent { 16. } else { 6. };
+        let rail_height = (8. * (self.count - 1) as f32)
+            .min((height - 236.).max(64.))
+            .min(height - 48.);
+        Some(Rail {
+            left: px(left),
+            top: px((height - rail_height) / 2.),
+            height: px(rail_height),
+            width: px((gutter - left - 2.).min(40.)),
+            marks: self
+                .count
+                .min((rail_height / 5.) as usize + 1)
+                .min(MAX_MARKS),
+            persistent,
+        })
+    }
+
+    fn neighbor(self, step: isize) -> Option<usize> {
+        if step > 0 && self.at_end {
+            return None;
+        }
+        match self.current {
+            Some(current) => current
+                .checked_add_signed(step)
+                .filter(|&index| index < self.count),
+            None if step > 0 && self.count > 0 => Some(0),
+            None => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Rail {
+    left: Pixels,
+    top: Pixels,
+    height: Pixels,
+    width: Pixels,
+    marks: usize,
+    persistent: bool,
+}
+
+impl Rail {
+    fn turn_at(self, y: Pixels, count: usize) -> usize {
+        let fraction = (y.as_f32() / self.height.as_f32()).clamp(0., 1.);
+        (fraction * (count - 1) as f32).round() as usize
+    }
+
+    fn mark(self, turn: usize, count: usize) -> usize {
+        (turn as f64 / (count - 1) as f64 * (self.marks - 1) as f64).round() as usize
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Colors {
+    foreground: Hsla,
+    muted: Hsla,
+    secondary: Hsla,
+    border: Hsla,
+    background: Hsla,
+    hover: Hsla,
+    focus: Hsla,
+}
+
+impl From<ThemeTokens> for Colors {
+    fn from(tokens: ThemeTokens) -> Self {
+        Self {
+            foreground: tokens.chat().foreground,
+            muted: tokens.text_muted,
+            secondary: tokens.text_secondary,
+            border: tokens.chat().border,
+            background: tokens.card_bg,
+            hover: tokens.card_hover,
+            focus: tokens.ring,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Tween {
+    from: f32,
+    to: f32,
+    started: Instant,
+}
+
+impl Tween {
+    fn new(value: f32, now: Instant) -> Self {
+        Self {
+            from: value,
+            to: value,
+            started: now,
+        }
+    }
+
+    fn advance(
+        &mut self,
+        target: f32,
+        now: Instant,
+        reduce_motion: bool,
+        animating: &mut bool,
+    ) -> f32 {
+        if reduce_motion {
+            *self = Self::new(target, now);
+            return target;
+        }
+        let t = now.saturating_duration_since(self.started).as_secs_f32() / MOTION.as_secs_f32();
+        let value = if self.from == self.to || t >= 1. {
+            self.to
+        } else {
+            self.to + (self.from - self.to) * (1. - t).powi(3)
+        };
+        if target != self.to {
+            *self = Self {
+                from: value,
+                to: target,
+                started: now,
+            };
+        }
+        *animating |= value != target;
+        value
+    }
+}
+
+struct Mark {
+    length: Tween,
+    highlight: Tween,
+    painted_length: Pixels,
+    painted_color: Hsla,
+}
+
+struct Preview {
+    index: usize,
+    fingerprint: u64,
+    prompt: SharedString,
+    reply: Option<SharedString>,
+}
+
+impl Preview {
+    fn refresh(slot: &mut Option<Self>, index: usize, prompt: &str, reply: &str) {
+        let prefix = |text: &str| text.floor_char_boundary(text.len().min(PREVIEW_BYTES));
+        let (prompt, reply) = (&prompt[..prefix(prompt)], &reply[..prefix(reply)]);
+        let mut hasher = DefaultHasher::new();
+        (prompt, reply).hash(&mut hasher);
+        let fingerprint = hasher.finish();
+        if slot
+            .as_ref()
+            .is_some_and(|preview| preview.index == index && preview.fingerprint == fingerprint)
+        {
+            return;
+        }
+        let prompt = preview_text(prompt);
+        *slot = Some(Self {
+            index,
+            fingerprint,
+            prompt: if prompt.is_empty() {
+                "User message".into()
+            } else {
+                prompt.into()
+            },
+            reply: Some(preview_text(reply))
+                .filter(|text| !text.is_empty())
+                .map(Into::into),
+        });
+    }
+}
+
+fn preview_text(markdown: &str) -> String {
+    let mut line = String::new();
+    let mut space = false;
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(markdown, options) {
+        match event {
+            Event::Text(text) | Event::Code(text) => {
+                for ch in text.chars() {
+                    if ch.is_whitespace() {
+                        space = true;
+                    } else {
+                        if space && !line.is_empty() {
+                            line.push(' ');
+                        }
+                        line.push(ch);
+                        space = false;
+                    }
+                }
+            }
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::Item
+                | TagEnd::CodeBlock
+                | TagEnd::TableCell,
+            ) => space = true,
+            _ => {}
+        }
+    }
+    line
+}
+
+pub(super) struct ChatMinimap {
+    rows: Rc<RefCell<ChatRowCache>>,
+    list: TranscriptListState,
+    transcript: gpui::EntityId,
+    pub(super) viewport: Rc<Cell<ChatMinimapViewport>>,
+    rail_top: Cell<Pixels>,
+    conversation: String,
+    colors: Colors,
+    focus: FocusHandle,
+    _focus_events: [Subscription; 2],
+    pointer: Option<usize>,
+    keyboard: Option<usize>,
+    pressed_on_rail: bool,
+    preview: Option<Preview>,
+    rail_fade: Tween,
+    controls_fade: Tween,
+    preview_fade: Tween,
+    marks: Vec<Mark>,
+}
+
+impl ChatMinimap {
+    pub(super) fn new(
+        rows: Rc<RefCell<ChatRowCache>>,
+        list: TranscriptListState,
+        conversation: &str,
+        tokens: ThemeTokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle().tab_stop(true);
+        let _focus_events = [
+            cx.on_focus(&focus, window, |this, _, cx| {
+                if this.pointer.is_none() {
+                    this.keyboard = Some(this.viewport.get().current.unwrap_or(0));
+                }
+                cx.notify();
+            }),
+            cx.on_blur(&focus, window, |this, _, cx| {
+                this.keyboard = None;
+                cx.notify();
+            }),
+        ];
+        let now = Instant::now();
+        Self {
+            rows,
+            list,
+            transcript: window.current_view(),
+            viewport: Default::default(),
+            rail_top: Cell::default(),
+            conversation: conversation.into(),
+            colors: tokens.into(),
+            focus,
+            _focus_events,
+            pointer: None,
+            keyboard: None,
+            pressed_on_rail: false,
+            preview: None,
+            rail_fade: Tween::new(0., now),
+            controls_fade: Tween::new(0., now),
+            preview_fade: Tween::new(0., now),
+            marks: Vec::new(),
+        }
+    }
+
+    pub(super) fn sync_context(
+        &mut self,
+        conversation: &str,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) {
+        let reset = self.conversation != conversation;
+        if reset {
+            self.conversation.clear();
+            self.conversation.push_str(conversation);
+            self.pointer = None;
+            self.keyboard = None;
+            self.pressed_on_rail = false;
+            self.preview = None;
+            self.marks.clear();
+        }
+        let colors = tokens.into();
+        if reset || self.colors != colors || self.active().is_some() {
+            self.colors = colors;
+            cx.notify();
+        }
+    }
+
+    fn active(&self) -> Option<usize> {
+        self.pointer.or(self.keyboard)
+    }
+
+    fn jump(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(row) = self
+            .rows
+            .borrow()
+            .minimap
+            .as_ref()
+            .and_then(|index_data| index_data.prompts.get(index))
+            .copied()
+        {
+            self.list.jump_to_item(row, !cx.reduce_motion());
+            App::notify(cx, self.transcript);
+        }
+    }
+
+    fn scroll(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let distance = -event.delta.pixel_delta(px(20.)).y;
+        if distance != px(0.) {
+            if self.list.scroll_by(distance) {
+                App::notify(cx, self.transcript);
+            }
+            cx.stop_propagation();
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let viewport = self.viewport.get();
+        let Some(last) = viewport.count.checked_sub(1) else {
+            return;
+        };
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let base = self.active().or(viewport.current).unwrap_or(0).min(last);
+        match event.keystroke.key.as_str() {
+            "up" => self.keyboard = Some(base.saturating_sub(1)),
+            "down" => self.keyboard = Some((base + 1).min(last)),
+            "home" => self.keyboard = Some(0),
+            "end" => self.keyboard = Some(last),
+            "escape" if self.active().is_some() => self.keyboard = None,
+            _ => return,
+        }
+        self.pointer = None;
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn arrow(
+        &self,
+        step: isize,
+        rail: Rail,
+        opacity: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = self.colors;
+        let (id, label, icon, y) = if step < 0 {
+            (
+                "chat-minimap-previous",
+                "Previous turn",
+                "icons/chevron-up.svg",
+                rail.top - px(24.),
+            )
+        } else {
+            (
+                "chat-minimap-next",
+                "Next turn",
+                "icons/chevron-down.svg",
+                rail.top + rail.height + px(4.),
+            )
+        };
+        let enabled = self.viewport.get().neighbor(step).is_some();
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .absolute()
+            .left(rail.left)
+            .top(y)
+            .size(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(5.))
+            .opacity(opacity)
+            .hover(move |el| el.opacity(1.).bg(colors.hover))
+            .focus_visible(move |el| {
+                el.opacity(1.)
+                    .bg(colors.hover)
+                    .border_1()
+                    .border_color(colors.focus)
+            })
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+            })
+            .on_scroll(cx.listener(Self::scroll))
+            .when(enabled, |button| {
+                button
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .aria_label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(index) = this.viewport.get().neighbor(step) {
+                            this.jump(index, cx);
+                        }
+                    }))
+            })
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(14.))
+                    .text_color(colors.foreground.opacity(if enabled { 0.9 } else { 0.25 })),
+            )
+    }
+
+    fn render_preview(
+        &self,
+        rail: Rail,
+        viewport: ChatMinimapViewport,
+        opacity: f32,
+    ) -> Option<Div> {
+        let preview = self.preview.as_ref()?;
+        if opacity == 0. {
+            return None;
+        }
+        let left = rail.left + px(32.);
+        let width = (viewport.bounds.size.width - left - px(8.)).min(px(320.));
+        let height = if preview.reply.is_some() {
+            px(90.)
+        } else {
+            px(36.)
+        };
+        let center = rail.top
+            + rail.height
+                * (preview.index.min(viewport.count - 1) as f32 / (viewport.count - 1) as f32);
+        let top = (center - height / 2.)
+            .max(px(2.))
+            .min((viewport.bounds.size.height - height - px(2.)).max(px(2.)));
+        Some(
+            div()
+                .debug_selector(|| "chat-minimap-preview".into())
+                .absolute()
+                .left(left)
+                .top(top)
+                .w(width)
+                .max_h(viewport.bounds.size.height - px(4.))
+                .px(px(11.))
+                .py(px(8.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(self.colors.border)
+                .bg(self.colors.background)
+                .shadow_lg()
+                .opacity(opacity)
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .overflow_hidden()
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(self.colors.foreground)
+                        .child(preview.prompt.clone()),
+                )
+                .when_some(preview.reply.clone(), |card, reply| {
+                    card.child(
+                        div()
+                            .min_w_0()
+                            .line_clamp(3)
+                            .text_color(self.colors.secondary)
+                            .child(reply),
+                    )
+                }),
+        )
+    }
+}
+
+impl Render for ChatMinimap {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = self.viewport.get();
+        let root = div().size_full().relative();
+        let Some(rail) = viewport.rail() else {
+            return root;
+        };
+        let now = Instant::now();
+        let reduce = cx.reduce_motion();
+        let focused = self.focus.is_focused(window);
+        let active = self.active().filter(|&index| index < viewport.count);
+        let show_controls = active.is_some() || focused;
+        let mut animating = false;
+        let rail_opacity = self.rail_fade.advance(
+            if rail.persistent || show_controls {
+                1.
+            } else {
+                0.
+            },
+            now,
+            reduce,
+            &mut animating,
+        );
+        let controls_opacity = self.controls_fade.advance(
+            if show_controls { 1. } else { 0. },
+            now,
+            reduce,
+            &mut animating,
+        );
+        let preview_opacity = self.preview_fade.advance(
+            if active.is_some() { 1. } else { 0. },
+            now,
+            reduce,
+            &mut animating,
+        );
+        if let Some(index) = active {
+            let rows = self.rows.borrow();
+            if let Some((prompt, reply)) = rows
+                .minimap
+                .as_ref()
+                .and_then(|map| map.text(index, &rows.rows))
+            {
+                Preview::refresh(&mut self.preview, index, prompt, reply);
+            }
+        } else if preview_opacity == 0. {
+            self.preview = None;
+        }
+        let visible = viewport
+            .visible
+            .map(|(start, end)| rail.mark(start, viewport.count)..=rail.mark(end, viewport.count));
+        let active_mark = active.map(|index| rail.mark(index, viewport.count));
+        self.marks.truncate(rail.marks);
+        for mark in 0..rail.marks {
+            let width = match active_mark.map(|active| active.abs_diff(mark)) {
+                Some(0) => 24.,
+                Some(1) => 16.,
+                Some(2) => 10.,
+                _ => 8.,
+            };
+            let highlight = if visible.as_ref().is_some_and(|range| range.contains(&mark)) {
+                0.62
+            } else if active_mark == Some(mark) {
+                0.50
+            } else {
+                0.22
+            };
+            if mark == self.marks.len() {
+                self.marks.push(Mark {
+                    length: Tween::new(width, now),
+                    highlight: Tween::new(highlight, now),
+                    painted_length: px(width),
+                    painted_color: self.colors.muted,
+                });
+            }
+            let mark = &mut self.marks[mark];
+            mark.painted_length = px(mark.length.advance(width, now, reduce, &mut animating));
+            let alpha = mark
+                .highlight
+                .advance(highlight, now, reduce, &mut animating);
+            mark.painted_color = self.colors.foreground.opacity(alpha * rail_opacity);
+        }
+        if animating {
+            window.request_animation_frame();
+        }
+        let entity = cx.entity().downgrade();
+        let rail_entity = entity.clone();
+        let focus_color = self.colors.focus;
+        root.child(
+            div()
+                .id("chat-minimap-rail")
+                .debug_selector(|| "chat-minimap-rail".into())
+                .absolute()
+                .left(rail.left)
+                .top(rail.top - HIT_SLOP)
+                .w(rail.width)
+                .h(rail.height + HIT_SLOP * 2.)
+                .track_focus(&self.focus)
+                .when(active.is_some(), |rail| {
+                    rail.key_context("ChatMinimapPreview")
+                })
+                .role(gpui::Role::Button)
+                .aria_label("Jump to prompt")
+                .when_some(
+                    self.preview.as_ref().filter(|_| active.is_some()),
+                    |rail, preview| rail.aria_description(preview.prompt.clone()),
+                )
+                .rounded(px(4.))
+                .cursor_pointer()
+                .focus_visible(move |el| el.bg(focus_color.opacity(0.14)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        this.pressed_on_rail = true;
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.pressed_on_rail = false),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.pressed_on_rail = false),
+                )
+                .on_mouse_move(
+                    cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                        if event.pressed_button.is_none() {
+                            this.pressed_on_rail = false;
+                        }
+                        if event.pressed_button.is_some() && !this.pressed_on_rail {
+                            return;
+                        }
+                        let index =
+                            rail.turn_at(event.position.y - this.rail_top.get(), viewport.count);
+                        if this.pointer.replace(index) != Some(index) {
+                            this.keyboard = None;
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if !hovered && this.pointer.take().is_some() {
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                    let index = if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                        this.active().or(viewport.current).unwrap_or(0)
+                    } else {
+                        rail.turn_at(event.position().y - this.rail_top.get(), viewport.count)
+                    };
+                    this.jump(index, cx);
+                }))
+                .on_key_down(cx.listener(Self::on_key))
+                .on_scroll(cx.listener(Self::scroll))
+                .child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            if let Some(entity) = rail_entity.upgrade() {
+                                entity.read(cx).rail_top.set(bounds.top() + HIT_SLOP);
+                            }
+                        },
+                        move |bounds, (), window, cx| {
+                            if rail_opacity == 0. {
+                                return;
+                            }
+                            let Some(entity) = entity.upgrade() else {
+                                return;
+                            };
+                            for (index, mark) in entity.read(cx).marks.iter().enumerate() {
+                                let center = bounds.top()
+                                    + HIT_SLOP
+                                    + rail.height * (index as f32 / (rail.marks - 1) as f32);
+                                let bounds = Bounds::new(
+                                    point(bounds.left(), center - px(1.)),
+                                    size(mark.painted_length, px(2.)),
+                                );
+                                window.paint_quad(
+                                    gpui::fill(bounds, mark.painted_color).corner_radii(px(1.)),
+                                );
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+        )
+        .child(self.arrow(-1, rail, controls_opacity, cx))
+        .child(self.arrow(1, rail, controls_opacity, cx))
+        .children(self.render_preview(rail, viewport, preview_opacity))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
+    use crate::{ActiveView, ChatMessage, SessionKind, SettingsSection};
+    use gpui::{Modifiers, VisualContext as _};
+    use std::{path::PathBuf, sync::Arc};
+
+    #[test]
+    fn reindexed_turn_uses_final_reply_and_keeps_newest_live_prefix() {
+        let message = |role, text: &str| ChatRow::Message {
+            index: 0,
+            message: Arc::new(ChatMessage::new(role, text.into())),
+            live: false,
+            copy_range: None,
+        };
+        let mut index = ChatMinimapIndex::default();
+        let mut rows = vec![
+            message(ChatRole::Assistant, "Before any prompt"),
+            message(ChatRole::User, "First"),
+            message(ChatRole::User, "Second"),
+            message(ChatRole::Assistant, "Intermediate"),
+            message(ChatRole::Assistant, "The **final** `reply`"),
+            message(ChatRole::Assistant, " \n"),
+        ];
+        index.sync(&rows);
+        assert_eq!(index.text(0, &rows), Some(("First", "")));
+        assert_eq!(
+            index.text(1, &rows),
+            Some(("Second", "The **final** `reply`"))
+        );
+        let mut preview = None;
+        Preview::refresh(&mut preview, 1, "Second", index.text(1, &rows).unwrap().1);
+        assert_eq!(
+            preview.as_ref().unwrap().reply.as_deref(),
+            Some("The final reply")
+        );
+
+        index.invalidate_from(3);
+        rows.truncate(3);
+        let reply = format!("{}世界", "a".repeat(PREVIEW_BYTES - 1));
+        rows.push(message(ChatRole::Assistant, &reply));
+        index.sync(&rows);
+        Preview::refresh(&mut preview, 1, "Second", index.text(1, &rows).unwrap().1);
+        assert_eq!(preview.unwrap().reply.unwrap().len(), PREVIEW_BYTES - 1);
+    }
+
+    #[test]
+    fn motion_retargets_without_a_jump_and_stops_at_rest() {
+        let now = Instant::now();
+        let mut tween = Tween::new(8., now);
+        assert_eq!(tween.advance(24., now, false, &mut false), 8.);
+        let halfway = now + MOTION / 2;
+        let mid = tween.advance(24., halfway, false, &mut false);
+        assert!(mid > 8. && mid < 24.);
+        assert_eq!(tween.advance(8., halfway, false, &mut false), mid);
+        let mut animating = false;
+        assert_eq!(
+            tween.advance(8., halfway + MOTION, false, &mut animating),
+            8.
+        );
+        assert!(!animating);
+        assert_eq!(tween.advance(24., halfway, true, &mut animating), 24.);
+        assert!(!animating);
+    }
+
+    #[test]
+    fn native_rail_settings_navigation_and_viewport() {
+        let mut app = TestAppContext::new();
+        let (mut cx, state) = open_app(&mut app);
+        let captures = std::env::var_os("SHOB_MINIMAP_SCREENSHOT_DIR").map(PathBuf::from);
+        fn capture(cx: &mut gpui::VisualTestContext, dir: Option<&std::path::Path>, name: &str) {
+            if let Some(dir) = dir {
+                cx.update(|window, _| {
+                    window
+                        .render_to_image()
+                        .unwrap()
+                        .save(dir.join(name))
+                        .unwrap()
+                });
+            }
+        }
+        cx.simulate_resize(size(px(1280.), px(700.)));
+        let list = cx.update_window_entity(&state, |state, _, cx| {
+            cx.set_reduce_motion(true);
+            state.projects[0].sessions[0].kind = SessionKind::Agent;
+            let chat = &mut state.pane_mut(1).unwrap().chat;
+            chat.active = true;
+            cx.notify();
+            chat.list_state.clone()
+        });
+        cx.update_window_entity(&state, |state, _, cx| {
+            let chat = &mut state.pane_mut(1).unwrap().chat;
+            let messages = chat.visible_messages_mut();
+            for i in 0..180 {
+                messages.push(Arc::new(ChatMessage::new(
+                    ChatRole::User,
+                    format!("Prompt {i}"),
+                )));
+                if i != 0 {
+                    let answer = format!(
+                        "**Worked on turn {i}.** Here's what changed.\n\n{}",
+                        "A longer reply to exercise the transcript viewport. ".repeat(8)
+                    );
+                    messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, answer)));
+                }
+            }
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("chat-minimap-rail").is_none());
+        capture(&mut cx, captures.as_deref(), "before.png");
+
+        let toggle = |cx: &mut gpui::VisualTestContext| {
+            cx.update_window_entity(&state, |state, _, cx| {
+                state.active_view = ActiveView::Settings;
+                state.settings_section = SettingsSection::Appearance;
+                cx.notify();
+            });
+            cx.draw_commands();
+            let bounds = cx.debug_bounds("settings-chat-minimap").unwrap();
+            cx.simulate_click(bounds.center(), Modifiers::none());
+            cx.draw_commands();
+            let back = cx.debug_bounds("settings-close-btn").unwrap();
+            cx.simulate_click(back.center(), Modifiers::none());
+            cx.draw_commands();
+            cx.draw_commands();
+        };
+        toggle(&mut cx);
+        let rail = cx.debug_bounds("chat-minimap-rail").unwrap();
+        let row = cx.debug_bounds("agent-chat-row").unwrap();
+        assert!(rail.right() < row.left() + agent_appearance::GUTTER);
+        let first = point(rail.center().x, rail.top() + HIT_SLOP);
+        let last = point(rail.center().x, rail.bottom() - HIT_SLOP);
+        let turn_90 = point(first.x, first.y + (last.y - first.y) * (90. / 179.));
+        cx.simulate_mouse_move(turn_90, None, Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("chat-minimap-preview").is_some());
+        capture(&mut cx, captures.as_deref(), "after-hover.png");
+        let minimap = state.read_with(&cx, |state, cx| {
+            let chat = &state.pane_ref(1).unwrap().chat;
+            chat.view
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .minimap
+                .as_ref()
+                .unwrap()
+                .clone()
+        });
+        minimap.read_with(&cx, |minimap, _| {
+            assert!(minimap.marks.len() < 180);
+            assert_eq!(minimap.rail_top.get(), first.y);
+            assert_eq!(
+                minimap.preview.as_ref().unwrap().prompt.as_str(),
+                "Prompt 90"
+            );
+            assert_eq!(minimap.viewport.get().visible.unwrap().1, 179);
+        });
+
+        cx.simulate_click(first, Modifiers::none());
+        cx.draw_commands();
+        cx.draw_commands();
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+        assert!(!list.is_following_tail());
+        let next = cx.debug_bounds("chat-minimap-next").unwrap().center();
+        cx.simulate_click(next, Modifiers::none());
+        cx.draw_commands();
+        cx.draw_commands();
+        assert_eq!(
+            list.logical_scroll_top().item_ix,
+            1,
+            "next should reach an adjacent prompt"
+        );
+        cx.simulate_click(next, Modifiers::none());
+        cx.draw_commands();
+        cx.draw_commands();
+        assert_eq!(
+            list.logical_scroll_top().item_ix,
+            3,
+            "next should not get stuck on the adjacent prompt"
+        );
+        let previous = cx.debug_bounds("chat-minimap-previous").unwrap().center();
+        cx.simulate_click(previous, Modifiers::none());
+        cx.draw_commands();
+        cx.draw_commands();
+        assert_eq!(list.logical_scroll_top().item_ix, 1);
+
+        cx.simulate_mouse_move(first, None, Modifiers::none());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: first,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-280.))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        cx.draw_commands();
+        assert!(list.logical_scroll_top().item_ix > 1);
+        assert_eq!(list.navigation_item(), None);
+
+        cx.simulate_click(last, Modifiers::none());
+        cx.draw_commands();
+        cx.draw_commands();
+        assert_eq!(list.navigation_item(), Some(357));
+        assert!(list.visible_items().contains(&357));
+
+        cx.simulate_click(first, Modifiers::none());
+        cx.draw_commands();
+        cx.simulate_keystrokes("end escape");
+        cx.draw_commands();
+        assert!(cx.debug_bounds("chat-minimap-preview").is_none());
+        cx.simulate_keystrokes("end up enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        cx.draw_commands();
+        cx.draw_commands();
+        assert_eq!(list.navigation_item(), Some(355));
+
+        cx.simulate_resize(size(px(530.), px(600.)));
+        cx.draw_commands();
+        cx.draw_commands();
+        let narrow = cx.debug_bounds("chat-minimap-rail").unwrap();
+        let row = cx.debug_bounds("agent-chat-row").unwrap();
+        assert!(narrow.right() < row.left() + agent_appearance::GUTTER);
+        toggle(&mut cx);
+        assert!(cx.debug_bounds("chat-minimap-rail").is_none());
+    }
+}

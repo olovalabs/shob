@@ -742,6 +742,7 @@ impl AppState {
                 ("subagent-transcript", pane_id),
                 "subagent-transcript",
                 true,
+                None,
                 window,
                 cx,
             )
@@ -915,6 +916,7 @@ impl AppState {
             cx.new(|_| AgentChatView {
                 app,
                 pane_id,
+                minimap: None,
                 #[cfg(test)]
                 renders: 0,
             })

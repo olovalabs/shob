@@ -1452,6 +1452,7 @@ struct ChatRowCache {
     rows: Vec<ChatRow>,
     checkpoints: Vec<ChatRowCheckpoint>,
     scroll_rows: Vec<ChatRowKey>,
+    minimap: Option<ChatMinimapIndex>,
     scroll_dirty_from: usize,
     state: ChatRowCheckpoint,
     message_count: usize,
@@ -1489,6 +1490,9 @@ impl ChatRowCache {
             self.scroll_dirty_from = self.scroll_dirty_from.min(row);
             self.rows.truncate(row);
             self.checkpoints.truncate(row);
+            if let Some(minimap) = &mut self.minimap {
+                minimap.invalidate_from(row);
+            }
         }
         self.dirty = true;
     }

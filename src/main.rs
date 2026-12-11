@@ -59,6 +59,9 @@ mod browser_engine;
 mod browser_surface;
 mod canvas_source;
 mod chat_batch;
+#[path = "app/chat_minimap.rs"]
+mod chat_minimap;
+use chat_minimap::{ChatMinimap, ChatMinimapIndex, ChatMinimapViewport};
 mod cli;
 mod completion;
 mod confirmation_prompt;
