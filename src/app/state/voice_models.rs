@@ -10,7 +10,7 @@ enum VoiceTab {
 #[derive(Default)]
 struct VoiceModelsUi {
     installed: Option<Vec<bool>>,
-    clean_installed: bool,
+    cleanup: crate::local_cleanup::Installation,
     scanning: bool,
     job: Option<VoiceModelJob>,
     message: Option<String>,
@@ -187,18 +187,18 @@ impl AppState {
         }
         self.voice_models.scanning = true;
         cx.spawn(async move |this, cx| {
-            let (installed, clean_installed) = smol::unblock(|| {
+            let (installed, cleanup) = smol::unblock(|| {
                 let root = directory();
                 (
                     CATALOG.iter().map(|model| model.installed(&root)).collect::<Vec<_>>(),
-                    crate::local_cleanup::installed(&root),
+                    crate::local_cleanup::installation(&root),
                 )
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.voice_models.scanning = false;
                 this.voice_models.installed = Some(installed);
-                this.voice_models.clean_installed = clean_installed;
+                this.voice_models.cleanup = cleanup;
                 cx.notify();
             });
         })
@@ -270,7 +270,11 @@ impl AppState {
                                 this.schedule_workspace_save(cx);
                             }
                         } else {
-                            this.voice_models.clean_installed = !remove;
+                            this.voice_models.cleanup = if remove {
+                                crate::local_cleanup::Installation::Missing
+                            } else {
+                                crate::local_cleanup::Installation::Ready
+                            };
                         }
                     }
                     Err(error) => {
@@ -291,7 +295,9 @@ impl AppState {
         let tokens = self.tokens(cx);
         let selected = self.settings.dictation_cleanup_model.as_ref();
         let clean = selected.is_none() && self.settings.dictation_clean;
-        let installed = self.voice_models.clean_installed;
+        use crate::local_cleanup::Installation;
+        let installation = self.voice_models.cleanup;
+        let installed = installation == Installation::Ready;
         let busy = self.voice_models.scanning || self.voice_models.job.is_some();
         let progress = self.voice_models.job.as_ref()
             .filter(|job| job.index.is_none())
@@ -323,10 +329,14 @@ impl AppState {
             .child(div().min_w_0().flex().flex_col().gap(px(2.0))
                 .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Transcript cleanup"))
                 .child(div().text_size(px(11.0)).text_color(tokens.text_secondary)
-                    .child(if clean {
-                        "Uses the local tagger after you stop dictating. Requires an English-only speech model."
+                    .child(if selected.is_some() {
+                        "The selected model receives your transcript after you stop dictating."
+                    } else if !clean {
+                        "Cleanup is off. Choose Clean to use local cleanup."
+                    } else if installed {
+                        "Runs on this device after dictation with an English-only speech model."
                     } else {
-                        "Provider and ACP models receive the transcript after you stop dictating."
+                        "Dictation works without cleanup. Install Clean to remove fillers and stutters locally."
                     }))
                 .child(if let Some(progress) = progress {
                     let label = format!("Cancel download ({})", voice_download_bytes(progress.bytes_written()));
@@ -334,15 +344,24 @@ impl AppState {
                     Button::new("cancel-local-cleanup-download").small().label(label)
                         .on_click(cx.listener(move |_, _, _, cx| { progress.cancel(); cx.notify(); }))
                 } else {
-                    let label = if installed {
-                        "Remove local cleanup model".to_owned()
-                    } else {
-                        format!("Download local cleanup model ({})", voice_download_bytes(crate::local_cleanup::MODEL_SIZE))
+                    let label = match installation {
+                        Installation::Missing => "Install local cleanup",
+                        Installation::ModelOnly => "Install cleanup engine",
+                        Installation::Ready => "Remove local cleanup",
                     };
                     Button::new("manage-local-cleanup").debug_selector(|| "manage-local-cleanup".into())
-                        .small().label(label).disabled(busy)
+                        .small().label(label).disabled(busy || (!installed && !crate::local_cleanup::AVAILABLE))
                         .on_click(cx.listener(move |this, _, _, cx| this.change_voice_model(None, installed, cx)))
                 })
+                .when(!crate::local_cleanup::AVAILABLE, |row| row.child(
+                    div().text_size(px(11.0)).text_color(tokens.text_secondary)
+                        .child("Source build: rebuild with SHOB_CLEANUP_WORKER to enable Clean.")
+                ))
+                .when(installation == Installation::ModelOnly && progress.is_none(), |row| row.child(
+                    Button::new("remove-cleanup-model").small().ghost().label("Remove saved model")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.change_voice_model(None, true, cx)))
+                ))
                 .children(self.voice_models.message.as_ref().map(|message| {
                     div().text_size(px(11.0)).text_color(tokens.text_secondary).child(message.clone())
                 })))
@@ -482,8 +501,8 @@ impl AppState {
             "Cleanup: Uses your selected provider model."
         } else if !self.settings.dictation_clean {
             "Cleanup: Off"
-        } else if !self.voice_models.clean_installed {
-            "Cleanup: Download the Clean model to enable automatic cleanup."
+        } else if self.voice_models.cleanup != crate::local_cleanup::Installation::Ready {
+            "Cleanup: Install Clean on the Cleanup tab to enable automatic cleanup."
         } else if !self.composer_voice_model().is_some_and(|model| self.settings.uses_local_dictation_cleanup(model)) {
             "Cleanup: Choose an English-only speech model to use Clean."
         } else {

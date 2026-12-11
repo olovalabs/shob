@@ -213,12 +213,11 @@ fn reopen(window: &Window, _: &App) {
 }
 
 fn icon() -> anyhow::Result<image::RgbaImage> {
-    Ok(image::load_from_memory_with_format(
-        include_bytes!("../assets/logo/shob.png"),
-        image::ImageFormat::Png,
-    )?
-    .resize_exact(32, 32, image::imageops::FilterType::Lanczos3)
-    .into_rgba8())
+    Ok(
+        image::load_from_memory_with_format(crate::APP_ICON_PNG, image::ImageFormat::Png)?
+            .resize_exact(32, 32, image::imageops::FilterType::Lanczos3)
+            .into_rgba8(),
+    )
 }
 
 #[cfg(target_os = "linux")]

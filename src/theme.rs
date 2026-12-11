@@ -240,7 +240,11 @@ pub struct ThemeTokens {
     pub editor_bar_bg: Hsla,
     pub editor_bar_border: Hsla,
 
-    // Chat user prompt bubble
+    // Chat surfaces inherit the active palette unless the scheme supplies its own.
+    pub chat_bg: Option<Hsla>,
+    pub chat_surface: Option<Hsla>,
+    pub chat_muted: Option<Hsla>,
+    pub chat_link: Option<Hsla>,
     pub chat_user_bg: Hsla,
     pub chat_user_fg: Hsla,
     pub chat_user_border: Hsla,
@@ -500,7 +504,7 @@ impl ThemeColors {
 
     pub fn tokens(&self, mode: gpui_component::ThemeMode, scheme: PaletteScheme) -> ThemeTokens {
         let mut tokens = ThemeTokens::from_mode_with_scheme(mode, scheme);
-        let default_card_bg = tokens.card_bg;
+        let defaults = tokens;
         let mut picker_bg = None;
         let mut picker_accent = None;
         for (name, value) in self.appearance(mode.is_dark()).ui.iter().chain(
@@ -581,8 +585,20 @@ impl ThemeColors {
                 _ => eprintln!("unknown UI theme token: {name}"),
             }
         }
+        if tokens.pane_bg != defaults.pane_bg {
+            tokens.chat_bg = None;
+        }
+        if tokens.card_bg != defaults.card_bg {
+            tokens.chat_surface = None;
+        }
+        if tokens.text_muted != defaults.text_muted {
+            tokens.chat_muted = None;
+        }
+        if tokens.ring != defaults.ring {
+            tokens.chat_link = None;
+        }
         tokens.model_picker_bg = picker_bg.unwrap_or(
-            if scheme == PaletteScheme::Shob && mode.is_dark() && tokens.card_bg == default_card_bg
+            if scheme == PaletteScheme::Shob && mode.is_dark() && tokens.card_bg == defaults.card_bg
             {
                 tokens.model_picker_bg
             } else {
@@ -804,6 +820,10 @@ impl ThemeTokens {
             self.block_status_bg = rgba(0x00000000).into();
             self.editor_bar_bg = bg.into();
             self.editor_bar_border = outline.into();
+            self.chat_bg = Some(rgba(0x181818ff).into());
+            self.chat_surface = Some(rgba(0x292929ff).into());
+            self.chat_muted = Some(rgba(0x909090ff).into());
+            self.chat_link = Some(rgba(0x339fffff).into());
             self.chat_user_bg = surface_3.into();
             self.chat_user_fg = fg.into();
             self.chat_user_border = outline.into();
@@ -880,6 +900,7 @@ impl ThemeTokens {
             self.block_status_bg = rgba(0x00000000).into();
             self.editor_bar_bg = bg.into();
             self.editor_bar_border = outline.into();
+            self.chat_muted = Some(text_sub.into());
             self.chat_user_bg = surface_2.into();
             self.chat_user_fg = fg.into();
             self.chat_user_border = outline.into();
@@ -955,6 +976,10 @@ impl ThemeTokens {
             block_status_bg: rgba(0x0d1116ff).into(),
             editor_bar_bg: rgba(0x0d1014ff).into(),
             editor_bar_border: rgba(0x2b2f36ff).into(),
+            chat_bg: None,
+            chat_surface: None,
+            chat_muted: None,
+            chat_link: None,
             chat_user_bg: rgba(0x1a1b24ff).into(),
             chat_user_fg: rgba(0xe6edf3ff).into(),
             chat_user_border: rgba(0x2b2c3cff).into(),
@@ -1030,6 +1055,10 @@ impl ThemeTokens {
             block_status_bg: rgba(0xf6f8faff).into(),
             editor_bar_bg: rgba(0xffffffff).into(),
             editor_bar_border: rgba(0xd1d9e0ff).into(),
+            chat_bg: None,
+            chat_surface: None,
+            chat_muted: None,
+            chat_link: None,
             chat_user_bg: rgba(0xf6f8faff).into(),
             chat_user_fg: rgba(0x1f2328ff).into(),
             chat_user_border: rgba(0xd1d9e0ff).into(),

@@ -502,8 +502,7 @@ impl PaneChat {
             list_state: &self.list_state,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
-            expanded_tool_groups: &self.expanded_tool_groups,
-            expanded_turns: &self.expanded_turns,
+            folded_rows: self.folded_rows.get(&self.conversation_key),
         }
     }
 
@@ -575,8 +574,7 @@ impl WorkerView {
             messages: Vec::new(),
             expanded: HashSet::new(),
             full_output: HashSet::new(),
-            expanded_tool_groups: HashMap::new(),
-            expanded_turns: HashMap::new(),
+            folded_rows: HashSet::new(),
             list_state: new_chat_list(),
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
@@ -596,8 +594,7 @@ impl WorkerView {
             list_state: &self.list_state,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
-            expanded_tool_groups: &self.expanded_tool_groups,
-            expanded_turns: &self.expanded_turns,
+            folded_rows: Some(&self.folded_rows),
         }
     }
 }

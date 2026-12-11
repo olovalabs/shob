@@ -53,6 +53,22 @@ jobs:
           version=$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)
           test "${GITHUB_REF_NAME#v}" = "$version"
 
+      - name: Build optional voice cleanup engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=$CARGO_BUILD_TARGET
+          cargo build --locked --release --manifest-path tools/cleanup-worker/Cargo.toml --target-dir target
+          worker="target/$target/release/shob-cleanup"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            worker="$worker.exe"
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --sign - "$worker"
+            codesign --verify --strict "$worker"
+          fi
+          gzip -9n -c "$worker" > "shob-$target.cleanup.gz"
+          echo "SHOB_CLEANUP_WORKER=$worker" >> "$GITHUB_ENV"
+
       - name: Build
         id: build
         env:
@@ -73,7 +89,7 @@ jobs:
           "$binary" --version
           mkdir -p "dist/shob-$target"
           cp "$binary" README.md "dist/shob-$target/"
-          tar czf "shob-$target.tar.gz" -C dist "shob-$target"
+          tar cf - -C dist "shob-$target" | gzip -9n > "shob-$target.tar.gz"
           if [[ "$RUNNER_OS" == macOS ]]; then
             shasum -a 256 "shob-$target.tar.gz" > "shob-$target.tar.gz.sha256"
           else

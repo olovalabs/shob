@@ -61,7 +61,6 @@ impl LogoRegistry {
         }
 
         stems.insert("shob".into(), "logos/shob.png".into());
-        stems.insert("shob".into(), "logos/shob.png".into());
         LogoRegistry { stems }
     }
 

@@ -7,12 +7,16 @@ description = "GPU-accelerated terminal emulator built for developers orchestrat
 readme = "README.md"
 license = "(MIT OR Apache-2.0) AND GPL-3.0-or-later"
 
+[features]
+default = ["full-highlighting"]
+full-highlighting = ["gpui-component/tree-sitter-languages"]
+
 [dependencies]
 # Exact engine pins: the local gpui-component 0.5.1 fork and gpui-kit 0.10.0
 # (the gpui-kit release on the gpui-fast 0.1.16 generation) share them.
 gpui = { package = "gpui-fast", version = "=0.1.16" }
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.16", features = ["wayland", "x11"] }
-gpui-component = { version = "0.5.1", features = ["tree-sitter-languages"] }
+gpui-component = { version = "0.5.1", features = ["tree-sitter-common"] }
 gpui-kit = { version = "=0.10.0", features = ["gpui-fast"] }
 terminal = { path = "terminal" }
 agent-cli = { package = "cli", path = "agent/crates/cli", features = ["shob"] }
@@ -41,7 +45,6 @@ rfd = "0.15"
 libc = "0.2"
 regex = "1"
 pulldown-cmark = "0.12"
-oxmaid = "0.4"
 resvg = { version = "0.46", default-features = false, features = ["text"] }
 toml = "1"
 unicode-width = "0.2"
@@ -54,9 +57,6 @@ earshot = "1.2.2"
 flate2 = "1"
 libloading = "0.8"
 tar = "0.4"
-tract-onnx = { version = "=0.23.11", default-features = false }
-tract-linalg = { version = "=0.23.11", features = ["multithread-mm"] }
-unicode-normalization = "0.1.25"
 zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(all(any(target_os = "linux", target_os = "macos", windows), any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
@@ -95,6 +95,9 @@ mach2 = "0.6"
 cpal = { version = "=0.18.2", default-features = false }
 uds_windows = "1.2"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+sha2 = "0.10"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3.0.12"
@@ -137,6 +140,18 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
-opt-level = 3
-# Strip symbols from the release binary: smaller artifact, faster loads.
+opt-level = "s"
 strip = true
+
+# Keep throughput optimizations on the terminal parse and paint paths.
+[profile.release.package.terminal]
+opt-level = 3
+
+[profile.release.package.alacritty_terminal]
+opt-level = 3
+
+[profile.release.package.vte]
+opt-level = 3
+
+[profile.release.package.gpui-fast]
+opt-level = 3

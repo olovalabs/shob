@@ -40,7 +40,9 @@ See the guide for [building from source](docs/guide.md#prerequisites), [connecti
 
 ### Charts and diagrams
 
-In desktop agent chat, ask for an inline stacked bar chart. For example: “Chart weekly merged PRs by model, with switches for PR count and lines added.” Shob renders `shob-chart` blocks as interactive cards, `mermaid` blocks as expandable diagrams, and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and carousel selections are temporary. Diagrams render locally without JavaScript, and unsupported Mermaid blocks remain readable as source.
+In desktop agent chat, ask for an inline stacked bar chart. For example: “Chart weekly merged PRs by model, with switches for PR count and lines added.” Shob renders `shob-chart` blocks as interactive cards and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and carousel selections are temporary.
+
+Simple Mermaid flowcharts and sequence diagrams in `mermaid` blocks open as expandable previews. Shob renders them locally without JavaScript. More complex diagrams, including loops and subgraphs, remain readable as source.
 
 ### Browser
 
@@ -83,7 +85,9 @@ Voice dictation runs on Linux, macOS, and Windows. Linux needs PipeWire’s `pw-
 
 The first use downloads the speech model’s local engine. Audio is transcribed locally, and text goes into the draft without sending it. Larger models need more RAM and may only add text after a pause.
 
-In **Settings → Voice → Cleanup**, **Clean** uses Hex’s local cleanup tagger to remove fillers, stutters, and self-corrections and format spoken text such as email addresses and times. Download the 27 MB model once from that tab. Clean runs automatically after you stop dictating with an English-only speech model. It leaves the transcript unchanged if the model is missing or cleanup fails, and never sends it to a provider. Choose **Off** to disable it.
+In **Settings → Voice → Cleanup**, choose **Install local cleanup** to download the optional engine and Hex’s 27 MB model. If you already have the model, **Install cleanup engine** reuses it. With **Clean** selected and an English-only speech model, Shob removes fillers, stutters, and self-corrections and formats spoken email addresses and times locally. No transcript goes to a provider. Without the engine or if cleanup fails, you still get the original transcript. Choose **Off** to keep the files without using them, or **Remove local cleanup** to free the space.
+
+For [source builds](docs/guide.md#installation), set `SHOB_CLEANUP_WORKER` when building Shob to use a locally built cleanup engine.
 
 You can still select a provider or ACP model instead. Shob sends that model the buffered transcript, not the audio, and inserts the result without sending a chat message. If cleanup fails, Shob inserts the original transcript. With ACP agents enabled, OpenCode, native Pi, and Oh My Pi run cleanup in a separate session with tools disabled. Choose a model that can run without extended reasoning.
 

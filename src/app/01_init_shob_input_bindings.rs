@@ -903,17 +903,21 @@ fn tool_view(name: &str, _input: &str, parsed: Option<&serde_json::Value>) -> To
                 subtitle = field("path").unwrap_or(".").to_string();
             }
             "find" | "glob" | "grep" | "ast_grep" | "search" | "rg" => {
-                subtitle = field("path").unwrap_or(".").to_owned();
+                subtitle = field("path").unwrap_or_default().to_owned();
                 query = field("pattern")
+                    .or_else(|| field("query"))
                     .map(first_line)
                     .filter(|pattern| !pattern.is_empty())
-                    .map(|pattern| SharedString::from(format!("/{}/", clip(pattern, 80))));
+                    .map(|pattern| SharedString::from(clip(pattern, 120)));
             }
             "webfetch" | "web_fetch" | "fetch" => {
                 subtitle = field("url").unwrap_or_default().to_string();
             }
             "websearch" | "web_search" | "search_web" => {
-                subtitle = field("query").unwrap_or_default().to_string();
+                query = field("query")
+                    .map(first_line)
+                    .filter(|query| !query.is_empty())
+                    .map(|query| SharedString::from(clip(query, 300)));
             }
             "edit" | "str_replace" | "str_replace_editor" | "apply_patch" | "write"
             | "write_file" | "create_file" | "patch" => {

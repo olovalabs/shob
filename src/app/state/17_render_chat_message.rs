@@ -233,7 +233,7 @@ impl AppState {
                     .flex()
                     .flex_col()
                     .gap(px(9.0))
-                    .text_size(px(14.0))
+                    .text_size(agent_appearance::FONT_SIZE)
                     .line_height(agent_appearance::LINE_HEIGHT)
                     .text_color(markdown_text_color);
 
@@ -251,7 +251,7 @@ impl AppState {
                 body = body.child(chat_markdown_view(
                     id,
                     markdown_source,
-                    px(14.0),
+                    agent_appearance::FONT_SIZE,
                     rems(0.65),
                     markdown_text_color,
                     ChatRenderContext { tokens, window, cx, measurement_ready, markdown },

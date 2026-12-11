@@ -5,7 +5,7 @@ use gpui_component::text::{AgentMarkdown, MarkdownColors, TextViewStyle};
 pub const COLUMN_WIDTH: Pixels = px(736. + 32.);
 pub const GUTTER: Pixels = px(16.);
 pub const FONT_SIZE: Pixels = px(14.);
-pub const LINE_HEIGHT: Pixels = px(22.);
+pub const LINE_HEIGHT: Pixels = px(23.);
 
 #[derive(Clone, Copy, Debug)]
 pub struct ChatAppearance {
@@ -25,16 +25,16 @@ pub struct ChatAppearance {
 impl ChatAppearance {
     pub fn from_theme(theme: &crate::theme::ThemeTokens) -> Self {
         Self {
-            background: theme.pane_bg,
+            background: theme.chat_bg.unwrap_or(theme.pane_bg),
             foreground: theme.text_primary,
-            muted: theme.text_muted,
+            muted: theme.chat_muted.unwrap_or(theme.text_muted),
             border: theme.border_subtle,
-            surface: theme.card_bg,
+            surface: theme.chat_surface.unwrap_or(theme.card_bg),
             composer: theme.editor_bar_bg,
             user_background: theme.chat_user_bg,
             user_foreground: theme.chat_user_fg,
             user_border: theme.chat_user_border,
-            link: theme.ring,
+            link: theme.chat_link.unwrap_or(theme.ring),
             inline_code: theme.card_hover,
         }
     }
@@ -51,6 +51,10 @@ impl ChatAppearance {
             } else {
                 AgentMarkdown::Assistant
             },
+            file_icon: Some(|target, base| {
+                let path = crate::file_preview::local_link_path(target, base)?;
+                Some(crate::file_icons::icon_for_path(path.to_str()?))
+            }),
             heading_base_font_size: FONT_SIZE,
             paragraph_gap: gpui::rems(0.65),
             is_dark: dark,

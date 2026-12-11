@@ -1,5 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    pin_cleanup_worker();
     println!("cargo:rustc-check-cfg=cfg(embedded_browser)");
     if matches!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
@@ -69,6 +70,34 @@ END
         embed_resource::compile_for(resource, ["shob"], embed_resource::NONE)
             .manifest_required()
             .unwrap();
+    }
+}
+
+fn pin_cleanup_worker() {
+    use sha2::{Digest, Sha256};
+    use std::{env, fs, io, path::PathBuf};
+
+    println!("cargo:rerun-if-env-changed=SHOB_CLEANUP_WORKER");
+    println!("cargo:rerun-if-env-changed=SHOB_OFFICIAL_RELEASE");
+    let official = env::var("SHOB_OFFICIAL_RELEASE").as_deref() == Ok("1");
+    let Some(path) = env::var_os("SHOB_CLEANUP_WORKER") else {
+        assert!(!official, "Release builds must pin the cleanup worker");
+        return;
+    };
+    let path = PathBuf::from(path)
+        .canonicalize()
+        .expect("Find cleanup worker");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let mut hash = Sha256::new();
+    let mut file = fs::File::open(&path).expect("Open cleanup worker");
+    let size = io::copy(&mut file, &mut hash).expect("Hash cleanup worker");
+    assert!(size > 0);
+    println!("cargo:rustc-env=SHOB_CLEANUP_BYTES={size}");
+    println!("cargo:rustc-env=SHOB_CLEANUP_DIGEST={:x}", hash.finalize());
+    let target = env::var("TARGET").unwrap();
+    println!("cargo:rustc-env=SHOB_CLEANUP_TARGET={target}");
+    if !official {
+        println!("cargo:rustc-env=SHOB_LOCAL_CLEANUP_PATH={}", path.display());
     }
 }
 

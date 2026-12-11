@@ -10,8 +10,8 @@ use crate::{
     ChatTool, ThemeTokens, ToolActivity, ToolState, UiHost, chat_output_expander,
     chat_tool_output_block, clip_tool_text, first_line, grep_count_label, grep_text_match_count,
     summarize_tool_activity, tool_activity_chevron, tool_activity_file, tool_activity_icon,
-    tool_activity_label, tool_activity_row, tool_activity_target, tool_activity_title,
-    tool_edit_stat, tool_failure_label, tool_input_change_counts, tool_paint_marker, tool_view,
+    tool_activity_label, tool_activity_row, tool_activity_title, tool_edit_stat,
+    tool_failure_label, tool_input_change_counts, tool_paint_marker, tool_view,
 };
 
 pub fn is_batch(name: &str) -> bool {
@@ -310,13 +310,11 @@ pub fn activity_details(tool: &ChatTool) -> String {
                 .views
                 .get(index)
                 .and_then(|call| call.query.as_deref());
-            if target.is_empty() {
-                title.to_owned()
-            } else {
-                match query {
-                    Some(query) => format!("{title} · {target} · {query}"),
-                    None => format!("{title} · {target}"),
-                }
+            match (target, query) {
+                ("", None) => title.to_owned(),
+                ("", Some(query)) => format!("{title} · {query}"),
+                (_, Some(query)) => format!("{title} · {target} · {query}"),
+                (_, None) => format!("{title} · {target}"),
             }
         })
         .collect::<Vec<_>>()
@@ -368,7 +366,24 @@ pub fn details(
         let match_count = item.and_then(|item| item.match_count);
         let running = item.is_none() && tool.state == ToolState::Running;
         let target = call.map_or("", |call| call.subtitle.as_str());
-        let tooltip = tool_activity_label(&title, target);
+        let activity = ToolActivity::from_title(&title);
+        let query = call.and_then(|call| call.query.as_deref());
+        let action =
+            if status.is_some() || matches!(activity, ToolActivity::Other | ToolActivity::Agent) {
+                title.as_str()
+            } else {
+                activity.action(running, query.is_some())
+            };
+        let tooltip = tool_activity_label(action, query, target);
+        let file = tool_activity_file(
+            pane_id,
+            || format!("tool-file-{pane_id}-{message_index}-{index}").into(),
+            &title,
+            target,
+            tokens,
+            host,
+        );
+        let label = tool_activity_title(action, &tooltip, file.is_some());
         let header = tool_activity_row(tokens)
             .id(SharedString::from(format!(
                 "tool-call-{pane_id}-{message_index}-{index}"
@@ -396,29 +411,11 @@ pub fn details(
                 }
             }))
             .child(
-                tool_activity_icon(ToolActivity::from_title(&title).icon())
+                tool_activity_icon(activity.icon())
                     .when(failed, |icon| icon.text_color(tokens.block_failure)),
             )
-            .child(tool_activity_title(&title, tokens))
-            .when(!target.is_empty(), |row| {
-                row.child(
-                    tool_activity_file(
-                        pane_id,
-                        format!("tool-file-{pane_id}-{message_index}-{index}").into(),
-                        &title,
-                        target,
-                        tokens,
-                        host,
-                    )
-                    .unwrap_or_else(|| tool_activity_target(target, tokens)),
-                )
-            })
-            .when_some(
-                call.and_then(|call| call.query.as_deref())
-                    .filter(|_| match_count.is_none()),
-                |row, query| row.child(tool_activity_target(query, tokens)),
-            )
-            .when(running, |row| row.child("Running…"))
+            .child(label)
+            .children(file)
             .when_some(
                 item.filter(|item| !item.failed && !item.skipped)
                     .and(call.and_then(|call| call.change_counts)),
@@ -439,7 +436,9 @@ pub fn details(
                         .child(format!("· {status}")),
                 )
             })
-            .child(tool_activity_chevron(expanded, tokens));
+            .when(expanded, |row| {
+                row.child(tool_activity_chevron(true, tokens))
+            });
         let mut row = div().w_full().min_w_0().flex().flex_col().child(header);
         if expanded {
             if let Some(item) = item.filter(|item| !item.output.is_empty()) {

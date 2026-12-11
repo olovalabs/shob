@@ -1,44 +1,55 @@
-mod atoms;
-mod bpe;
-mod clock;
-mod crf;
-mod decode;
-mod guard;
-mod itn;
-mod onnx;
-mod safety;
-mod v3;
+mod client;
+mod protocol;
 
 use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-use anyhow::{Context, Result, ensure};
-use parking_lot::Mutex;
-
 use crate::speech_models::{self, DownloadProgress, Model};
-use v3::{config::Asr, runtime::Runtime};
+use anyhow::{Context, Result, ensure};
+use protocol::BUDGET;
 
 const MODEL_URL: &str = "https://github.com/anomalyco/hex/releases/download/model-cleanup-tagger-3/HexCleanupTagger-3-onnx.zip";
 const MODEL_SHA: &str = "e8e468e3e36b45a0c62f6aab136a49ecb0de451e43690f02bffe5303140c42ce";
-pub(crate) const MODEL_SIZE: u64 = 26_975_342;
+const MODEL_SIZE: u64 = 26_975_342;
 const FILES: [(&str, u64); 3] = [
     ("cleanup_tagger_v3.int8.onnx", 32 * 1024 * 1024),
     ("tokenizer.json", 4 * 1024 * 1024),
     ("runtime.json", 64 * 1024),
 ];
-const BUDGET: Duration = Duration::from_millis(600);
-static MODEL: Mutex<Option<(PathBuf, Runtime)>> = Mutex::new(None);
+
+pub(crate) const AVAILABLE: bool = client::AVAILABLE;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum Installation {
+    #[default]
+    Missing,
+    ModelOnly,
+    Ready,
+}
 
 fn folder(root: &Path) -> PathBuf {
     root.join("cleanup-tagger-v3.1")
 }
 
+pub(crate) fn installation(root: &Path) -> Installation {
+    let path = folder(root);
+    if !installed_folder(&path) {
+        Installation::Missing
+    } else if client::verified(&path) {
+        Installation::Ready
+    } else {
+        Installation::ModelOnly
+    }
+}
+
 pub(crate) fn installed(root: &Path) -> bool {
-    installed_folder(&folder(root))
+    // Recording starts on this check. Hash the engine on the settings scan and before spawn.
+    let path = folder(root);
+    installed_folder(&path) && client::present(&path)
 }
 
 fn installed_folder(folder: &Path) -> bool {
@@ -50,16 +61,24 @@ fn installed_folder(folder: &Path) -> bool {
 }
 
 pub(crate) fn install(root: &Path, progress: &DownloadProgress) -> Result<()> {
-    if installed(root) {
+    ensure!(!progress.is_cancelled(), "Download cancelled");
+    let state = installation(root);
+    if state == Installation::Ready {
         return Ok(());
     }
     fs::create_dir_all(root)?;
     let staging = tempfile::tempdir_in(root)?;
+    let engine = client::stage(staging.path(), progress)?;
+    ensure!(!progress.is_cancelled(), "Download cancelled");
+    if state == Installation::ModelOnly {
+        return client::install(engine, &folder(root));
+    }
     let archive = staging.path().join("model.zip");
     speech_models::download_verified_asset(MODEL_URL, &archive, MODEL_SIZE, MODEL_SHA, progress)?;
     let unpacked = staging.path().join("model");
     fs::create_dir(&unpacked)?;
     unpack(&archive, &unpacked)?;
+    client::install(engine, &unpacked)?;
     ensure!(!progress.is_cancelled(), "Download cancelled");
     remove(root)?;
     fs::rename(unpacked, folder(root)).context("Install cleanup model")
@@ -87,12 +106,9 @@ fn unpack(archive: &Path, target: &Path) -> Result<()> {
 
 pub(crate) fn remove(root: &Path) -> Result<()> {
     let folder = folder(root);
-    let mut cached = MODEL.lock();
-    if cached.as_ref().is_some_and(|(path, _)| *path == folder) {
-        *cached = None;
-    }
     match fs::symlink_metadata(&folder) {
         Ok(meta) if meta.is_dir() => {
+            client::remove(&folder)?;
             for (name, _) in FILES {
                 match fs::remove_file(folder.join(name)) {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -112,41 +128,16 @@ pub(crate) fn supports(model: &Model) -> bool {
     model.languages == ["en"]
 }
 
-fn asr(model: &Model) -> Asr {
-    if model.id.contains("parakeet") || model.id.contains("nemotron") {
-        Asr::Parakeet
-    } else {
-        Asr::Qwen3
-    }
-}
-
-fn load<'a>(
-    cached: &'a mut Option<(PathBuf, Runtime)>,
-    path: &Path,
-) -> Result<&'a Runtime, String> {
-    if !installed_folder(path) {
-        *cached = None;
-        return Err("Cleanup model not installed".into());
-    }
-    if cached.as_ref().is_none_or(|(cached, _)| cached != path) {
-        *cached = Some((path.to_owned(), Runtime::load(path)?));
-    }
-    Ok(&cached.as_ref().unwrap().1)
-}
-
 pub(crate) fn warm(root: &Path) {
-    if let Some(mut cached) = MODEL.try_lock() {
-        let _ = load(&mut cached, &folder(root));
-    }
+    client::warm(&folder(root));
 }
 
 pub(crate) async fn clean(root: PathBuf, model: &'static Model, text: String) -> Option<String> {
     let deadline = Instant::now() + BUDGET;
     smol::future::race(
         smol::unblock(move || {
-            let mut cached = MODEL.try_lock_until(deadline)?;
-            let runtime = load(&mut cached, &folder(&root)).ok()?;
-            clean_text(runtime, asr(model), &text, deadline).ok()
+            let parakeet = model.id.contains("parakeet") || model.id.contains("nemotron");
+            client::clean(&folder(&root), parakeet, &text, deadline)
         }),
         async {
             smol::Timer::at(deadline).await;
@@ -154,35 +145,6 @@ pub(crate) async fn clean(root: PathBuf, model: &'static Model, text: String) ->
         },
     )
     .await
-}
-
-fn clean_text(
-    runtime: &Runtime,
-    asr: Asr,
-    text: &str,
-    deadline: Instant,
-) -> Result<String, String> {
-    let mut output = String::with_capacity(text.len());
-    let protected = guard::ProtectedTerms::default();
-    for line in text.split_inclusive('\n') {
-        let raw = line.strip_suffix('\n').unwrap_or(line);
-        let atoms = atoms::Atoms::new(raw);
-        let words = atoms.model_words();
-        if words.is_empty() {
-            output.push_str(line);
-            continue;
-        }
-        let scores = runtime.score(&words, asr, false, Some(deadline))?;
-        let (rendered, _, _) = v3::decode(&atoms, &scores, &runtime.config, asr, &protected)?;
-        output.push_str(&itn::format_explicit_emails(&rendered));
-        if raw.len() < line.len() {
-            output.push('\n');
-        }
-    }
-    if Instant::now() >= deadline || output.trim().is_empty() {
-        return Err("Cleanup did not produce text in time".into());
-    }
-    Ok(output)
 }
 
 #[cfg(test)]
@@ -208,7 +170,28 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "downloads the pinned 27 MB release bundle"]
+    fn missing_or_partial_cleanup_preserves_dictation_and_cancels_install() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = folder(root);
+        fs::create_dir(&path).unwrap();
+        for (file, _) in FILES {
+            fs::write(path.join(file), b"partial").unwrap();
+        }
+        assert_eq!(installation(root), Installation::ModelOnly);
+        let progress = DownloadProgress::default();
+        progress.cancel();
+        assert!(install(root, &progress).is_err());
+        assert!(!installed(root));
+        let text = "Do not change my transcript.";
+        let model = &speech_models::CATALOG[0];
+        assert!(smol::block_on(clean(root.to_owned(), model, text.into())).is_none());
+        remove(root).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    #[ignore = "requires SHOB_CLEANUP_WORKER at build time and downloads the pinned model"]
     fn published_cleanup_model_installs_cleans_and_removes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -241,11 +224,13 @@ mod tests {
             println!("{raw:?} → {cleaned:?} ({:?})", start.elapsed());
             assert_eq!(cleaned.as_deref(), Some(expected), "{raw}");
         }
-        {
-            let cached = MODEL.lock();
-            let runtime = &cached.as_ref().unwrap().1;
-            assert!(clean_text(runtime, asr(model), "We can, uh, ship.", Instant::now()).is_err());
-        }
+        assert!(client::clean(&folder(root), false, "We can, uh, ship.", Instant::now()).is_none());
+        client::remove(&folder(root)).unwrap();
+        assert_eq!(installation(root), Installation::ModelOnly);
+        let progress = DownloadProgress::default();
+        install(root, &progress).unwrap();
+        assert!(installed(root));
+        assert_eq!(Some(progress.bytes_written()), client::size());
         remove(root).unwrap();
         assert!(!installed(root));
         assert!(

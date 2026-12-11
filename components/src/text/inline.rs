@@ -12,6 +12,9 @@ use gpui::{
 
 use crate::{ActiveTheme, global_state::GlobalState, input::Selection, text::node::LinkMark};
 
+// Reserve one em in the shaped text only. The joiner keeps the icon with its label.
+const ICON_SLOT: &str = "\u{2003}\u{2060}";
+
 pub(super) struct Inline {
     id: ElementId,
     text: SharedString,
@@ -63,7 +66,53 @@ impl Inline {
     pub(super) fn code_ranges(mut self, ranges: Vec<Range<usize>>, background: gpui::Hsla) -> Self {
         self.code_ranges = ranges;
         self.code_background = background;
+        if self.links.iter().any(|(_, link)| link.icon.is_some()) {
+            self.layout_file_icons();
+        }
         self
+    }
+
+    fn layout_file_icons(&mut self) {
+        let mut text = String::with_capacity(self.text.len() + self.links.len() * ICON_SLOT.len());
+        let mut copied = 0;
+        let mut extra = 0;
+        let mut highlights = self.highlights.iter_mut().map(|(range, _)| range).peekable();
+        let mut code = self.code_ranges.iter_mut().peekable();
+        for (range, link) in Rc::make_mut(&mut self.links) {
+            let start = range.start;
+            range.start += extra;
+            if link.icon.is_some() {
+                while let Some(span) = highlights.next_if(|span| span.start < start) {
+                    span.start += extra;
+                    span.end += extra;
+                }
+                while let Some(span) = code.next_if(|span| span.start < start) {
+                    span.start += extra;
+                    span.end += extra;
+                }
+                text.push_str(&self.text[copied..start]);
+                text.push_str(ICON_SLOT);
+                copied = start;
+                extra += ICON_SLOT.len();
+            }
+            range.end += extra;
+        }
+        for span in highlights.chain(code) {
+            span.start += extra;
+            span.end += extra;
+        }
+        text.push_str(&self.text[copied..]);
+        self.text = text.into();
+    }
+
+    fn source_offset(&self, offset: usize) -> usize {
+        let mut source = offset;
+        for (range, link) in self.links.iter().take_while(|(range, _)| range.start < offset) {
+            if link.icon.is_some() {
+                source -= (offset - range.start).min(ICON_SLOT.len());
+            }
+        }
+        source
     }
 
     pub(super) fn agent_pane(mut self, pane: Option<usize>) -> Self {
@@ -316,7 +365,28 @@ impl Element for Inline {
         let (is_selectable, is_selection, selection) =
             self.layout_selections(&text_layout, window, cx);
 
-        state.selection = selection;
+        for (range, link) in self.links.iter() {
+            // GPUI maps the start of a wrapped line to the previous line's trailing edge.
+            if let Some((path, color)) = link.icon
+                && let Some(mut origin) = text_layout.position_for_index(range.start + ICON_SLOT.len())
+            {
+                let size = window.text_style().font_size.to_pixels(window.rem_size());
+                origin.x = (origin.x - size).max(bounds.left());
+                origin.y += (text_layout.line_height() - size).half();
+                let _ = window.paint_svg(
+                    Bounds::new(origin, gpui::size(size, size)),
+                    path.into(),
+                    None,
+                    gpui::TransformationMatrix::unit(),
+                    color,
+                    cx,
+                );
+            }
+        }
+
+        state.selection = selection.map(|span| {
+            (self.source_offset(span.start)..self.source_offset(span.end)).into()
+        });
 
         if is_selection || is_selectable {
             window.set_cursor_style(CursorStyle::IBeam, &hitbox);
@@ -327,7 +397,7 @@ impl Element for Inline {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
         }
 
-        if let Some(selection) = &state.selection {
+        if let Some(selection) = &selection {
             Self::paint_selection(selection, &text_layout, &bounds, window, cx);
         }
 

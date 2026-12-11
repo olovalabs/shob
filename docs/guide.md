@@ -159,7 +159,18 @@ For an optimized release build:
 cargo build --release
 ```
 
+For a smaller executable, use `cargo build --release --no-default-features`. C++, C#, Scala, SQL, and Swift display as plain text in file previews, diffs, and chat code blocks. The default build includes all five highlighters.
+
 To install the command from source, run `cargo install --path . --locked` and make sure Cargo’s `bin` directory is on your `PATH`. For a portable download, put the `shob` executable or AppImage (named `shob`) in a directory on your `PATH`.
+
+To support optional local voice cleanup in a source build, build the engine first, then point `SHOB_CLEANUP_WORKER` at it when compiling Shob:
+
+```bash
+cargo build --locked --release --manifest-path tools/cleanup-worker/Cargo.toml
+SHOB_CLEANUP_WORKER=tools/cleanup-worker/target/release/shob-cleanup cargo build --locked --release
+```
+
+On Windows, set `$env:SHOB_CLEANUP_WORKER = 'tools/cleanup-worker/target/release/shob-cleanup.exe'` in PowerShell before building Shob. Keep the worker at that path until you choose **Install local cleanup** in **Settings → Voice → Cleanup**. Official releases download the matching engine from GitHub instead.
 
 Windows release downloads are unsigned, so Windows may show an unknown-publisher or SmartScreen warning. SHA-256 checksums are published alongside the downloads.
 

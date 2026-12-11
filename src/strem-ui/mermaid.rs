@@ -1,3 +1,5 @@
+mod simple;
+
 use std::sync::{
     Arc, LazyLock,
     atomic::{AtomicUsize, Ordering},
@@ -59,42 +61,7 @@ fn render_svg(source: &str, style: &TextViewStyle) -> Option<String> {
     {
         return None;
     }
-    let theme_name = if style.is_dark { "dark" } else { "default" };
-    let mut options = oxmaid::RenderOptions {
-        max_text_size: MAX_SOURCE_BYTES,
-        max_edges: 96,
-        font_family: "IBM Plex Sans".to_owned(),
-        ..Default::default()
-    };
-    let mut config = format!(
-        "---\nconfig:\n  theme: {theme_name}\n  htmlLabels: false\n  fontFamily: IBM Plex Sans\n"
-    );
-    if let Some(colors) = &style.colors {
-        use std::fmt::Write as _;
-        let surface = hex(colors.code_bg);
-        let accent = hex(colors.link);
-        let text = hex(colors.text_base);
-        let muted = hex(colors.text_muted);
-        let background = hex(colors.table_body_bg);
-        let border = hex(colors.border_base);
-        options.theme = oxmaid::Theme {
-            node_fill: surface.clone(),
-            node_stroke: accent.clone(),
-            line: muted.clone(),
-            text: text.clone(),
-            edge_label_background: background.clone(),
-            cluster_fill: background.clone(),
-            cluster_stroke: border,
-        };
-        let _ = write!(
-            config,
-            "  themeVariables:\n    primaryColor: '{surface}'\n    primaryTextColor: '{text}'\n    primaryBorderColor: '{accent}'\n    lineColor: '{muted}'\n    textColor: '{text}'\n    background: '{background}'\n    actorBkg: '{surface}'\n    actorTextColor: '{text}'\n    actorBorder: '{accent}'\n    signalColor: '{muted}'\n    signalTextColor: '{text}'\n"
-        );
-    }
-    config.push_str("---\n");
-    config.push_str(source);
-    let svg = oxmaid::render_with(&config, &options).ok()?;
-    (svg.len() <= MAX_SVG_BYTES).then_some(svg)
+    simple::render(source, style)
 }
 
 fn rasterize(svg: &str) -> Option<Arc<RenderImage>> {
@@ -319,9 +286,38 @@ mod tests {
     }
 
     #[test]
+    fn mermaid_preserves_branch_labels_aliases_and_literal_text() {
+        let style = TextViewStyle::default();
+        let flow = render_svg(
+            "graph TD; A[Build & check]-->B{Ready?}; B -->|yes| C([Ship]); B -.->|no| D[<Retry>]",
+            &style,
+        )
+        .unwrap();
+        for expected in ["Build &amp; check", "Ready?", "yes", "no", "&lt;Retry&gt;"] {
+            assert!(flow.contains(expected), "{expected}");
+        }
+        assert_eq!(flow.matches("Ready?").count(), 1);
+        assert!(rasterize(&flow).is_some());
+        let sequence = render_svg(
+            "sequenceDiagram\nparticipant A as Client\nA->>B: Send <request>\nB-->>A: OK",
+            &style,
+        )
+        .unwrap();
+        assert!(sequence.contains("Client") && sequence.contains("Send &lt;request&gt;"));
+        assert!(sequence.contains("OK"));
+        assert!(rasterize(&sequence).is_some());
+    }
+
+    #[test]
     fn mermaid_rejects_unbounded_source_and_source_configuration() {
         for source in [
             "not a diagram".to_owned(),
+            "flowchart TD\nA --> B\nB --> A".to_owned(),
+            "flowchart LR\nA --> B\nsubgraph Other\nC --> D\nend".to_owned(),
+            "flowchart LR\nA --> B[unfinished".to_owned(),
+            "sequenceDiagram\nA->>B: hello\nloop again\nend".to_owned(),
+            "graph LR\nA".to_owned() + &"-->B-->A".repeat(50),
+            "pie\n\"Work\" : 1".to_owned(),
             "flowchart LR\n".to_owned() + &" ".repeat(MAX_SOURCE_BYTES),
             "---\nconfig:\n  htmlLabels: true\n---\ngraph LR\n A --> B".to_owned(),
             "%%{init: {}}%%\ngraph LR\n A --> B".to_owned(),

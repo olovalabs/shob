@@ -113,9 +113,15 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
         cx.notify();
     });
     cx.draw_frame().expect("draw completed section");
-    let group = cx
-        .debug_bounds("tool-group-0")
-        .expect("folded activity section");
+    let shell = cx.debug_bounds("tool-row-2").expect("completed shell stays visible");
+    assert!(cx.debug_bounds("tool-output-2").is_none());
+    cx.simulate_click(shell.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-output-2").is_some(), "one click shows its result");
+
+    let group = cx.debug_bounds("tool-group-0").expect("activity section");
+    cx.simulate_click(group.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-row-1").is_none());
     assert!(cx.debug_bounds("tool-row-2").is_none());
 
@@ -391,9 +397,6 @@ fn reasoning_starts_folded_and_can_be_expanded_live_and_after_completion() {
     });
     cx.draw_frame().expect("draw completed reasoning header");
     assert!(cx.debug_bounds("thinking-body-0").is_none());
-    let activity = cx.debug_bounds("tool-group-0").expect("completed activity");
-    cx.simulate_click(activity.center(), Modifiers::default());
-    cx.draw_frame().expect("open completed activity");
     let row = cx.debug_bounds("thinking-row-0").expect("thinking row");
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.draw_frame().expect("expand completed reasoning");
@@ -1307,21 +1310,14 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("chat-message-1").is_none());
-    assert!(cx.debug_bounds("chat-message-3").is_some());
-    capture_chat_test(&mut cx, "worked-collapsed.png");
     let header = cx.debug_bounds("worked-turn-1").expect("completed turn header");
     assert_eq!(cx.debug_bounds("worked-turn-label").unwrap().left(), header.left());
-    cx.simulate_click(header.center(), Modifiers::default());
-    cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("chat-message-1").is_some());
     assert!(cx.debug_bounds("chat-message-2").is_some());
     assert!(cx.debug_bounds("chat-message-3").is_some());
     capture_chat_test(&mut cx, "worked-expanded.png");
-    let group = cx.debug_bounds("tool-row-2").expect("activity group");
-    cx.simulate_click(group.center(), Modifiers::default());
-    cx.draw_frame().unwrap();
-    let second = cx.debug_bounds("tool-detail-2-1").expect("second call");
+    assert!(cx.debug_bounds("tool-detail-output-2-1").is_none());
+    let second = cx.debug_bounds("tool-detail-2-1").expect("second call without opening either parent");
     cx.simulate_click(second.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-detail-output-2-1").is_some());
@@ -1334,6 +1330,11 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
     assert!(cx.debug_bounds("chat-message-1").is_none());
     assert!(cx.debug_bounds("chat-message-2").is_none());
     assert!(cx.debug_bounds("chat-message-3").is_some());
+    capture_chat_test(&mut cx, "worked-collapsed.png");
+    let header = cx.debug_bounds("worked-turn-1").unwrap();
+    cx.simulate_click(header.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-detail-output-2-1").is_some());
 
     cx.update_window_entity(&state, |state, _, cx| {
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;

@@ -164,11 +164,7 @@ pub(crate) fn download_verified_asset(
 ) -> Result<()> {
     let root = destination.parent().context("Missing asset directory")?;
     fs::create_dir_all(root).context("create asset directory")?;
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(60))
-        .build()?;
-    let mut response = client.get(url).send()?.error_for_status()?;
+    let mut response = download_response(url)?;
     if let Some(expected) = response.content_length() {
         ensure!(expected == size, "Unexpected download size");
     }
@@ -186,7 +182,17 @@ pub(crate) fn download_verified_asset(
     Ok(())
 }
 
-fn copy_verified(
+pub(crate) fn download_response(url: &str) -> Result<reqwest::blocking::Response> {
+    Ok(reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(60))
+        .build()?
+        .get(url)
+        .send()?
+        .error_for_status()?)
+}
+
+pub(crate) fn copy_verified(
     mut input: impl Read,
     file: &mut File,
     size: u64,
@@ -213,7 +219,7 @@ fn copy_verified(
             .context("write speech model")?;
         progress
             .bytes_written
-            .store(size - remaining, Ordering::Relaxed);
+            .fetch_add(read as u64, Ordering::Relaxed);
     }
     ensure!(remaining == 0, "Incomplete speech model download");
     ensure!(

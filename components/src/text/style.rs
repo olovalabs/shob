@@ -10,11 +10,13 @@ pub trait FencedBlock: std::fmt::Debug + Send + Sync {
 }
 
 type FencedBlockParser = fn(&str, &str, &TextViewStyle) -> Option<Arc<dyn FencedBlock>>;
+type FileIconResolver = fn(&str, &Path) -> Option<&'static str>;
 
 #[derive(Clone)]
 pub struct TextViewStyle {
     pub agent_markdown: AgentMarkdown,
     pub agent_context: Option<AgentMarkdownContext>,
+    pub file_icon: Option<FileIconResolver>,
     pub colors: Option<super::node::MarkdownColors>,
 
     pub paragraph_gap: Rems,
@@ -49,6 +51,11 @@ impl PartialEq for TextViewStyle {
         self.paragraph_gap == other.paragraph_gap
             && self.agent_markdown == other.agent_markdown
             && self.agent_context == other.agent_context
+            && match (self.file_icon, other.file_icon) {
+                (None, None) => true,
+                (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
+                _ => false,
+            }
             && self.colors == other.colors
             && self.heading_base_font_size == other.heading_base_font_size
             && self.highlight_theme == other.highlight_theme
@@ -65,6 +72,7 @@ impl Default for TextViewStyle {
         Self {
             agent_markdown: AgentMarkdown::Off,
             agent_context: None,
+            file_icon: None,
             colors: None,
             paragraph_gap: rems(1.),
             heading_base_font_size: px(14.),

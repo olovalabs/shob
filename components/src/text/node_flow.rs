@@ -125,7 +125,7 @@ impl FlowFragment {
                 let lines = code.state.lock().unwrap().text.split('\n').count();
                 let (first, last) = code.flow_edges.unwrap_or((true, true));
                 let header = if first && code.wrap.is_some() {
-                    28.0
+                    CODE_HEADER_HEIGHT.as_f32()
                 } else {
                     0.0
                 };
