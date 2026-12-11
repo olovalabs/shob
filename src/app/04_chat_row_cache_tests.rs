@@ -75,16 +75,16 @@ mod chat_row_cache_tests {
         build(&chat);
         assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: true, has_details: true, elapsed_ms: Some(9_000), calls: 4, failed: 2, .. }));
         assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { message, .. } if message.text == "progress"));
-        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: true, .. } if messages.len() == 2));
-        assert!(matches!(&cache.borrow().rows[4], ChatRow::ToolCall { index: 2, .. }));
-        chat.folded_rows.entry(chat.conversation_key.clone()).or_default().insert(ChatRowKey(2, ChatRowKind::Tools));
+        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: false, summary, .. }
+            if messages.len() == 2 && summary.failed == 1));
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default().insert(ChatRowKey::tools(2, 2, false));
         chat.invalidate_message_row(2);
         build(&chat);
-        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { open: false, .. }));
+        assert!(matches!(&cache.borrow().rows[4], ChatRow::ToolCall { index: 2, .. }));
         let built = cache.borrow().built_rows;
         build(&chat);
         assert_eq!(cache.borrow().built_rows, built);
-        chat.folded_rows.get_mut(&chat.conversation_key).unwrap().insert(ChatRowKey(1, ChatRowKind::Worked));
+        chat.toggled_rows.get_mut(&chat.conversation_key).unwrap().insert(ChatRowKey(1, ChatRowKind::Worked));
         chat.invalidate_message_row(1);
         build(&chat);
         assert_eq!(cache.borrow().rows.len(), 3);
@@ -174,12 +174,16 @@ mod chat_row_cache_tests {
             ChatRow::ToolGroup { messages, live: true, open: true, .. }
                 if messages[0].tool.as_ref().unwrap().output.as_ref() == "contents"
                     && messages[1].tool.as_ref().unwrap().state == ToolState::Running));
-        apply(&mut chat, AgentEvent::Done);
+        apply(&mut chat, AgentEvent::ToolEnd {
+            id: Some("two".into()),
+            name: "read".into(),
+            output: "second result".into(),
+            failed: false,
+        });
         build(&chat);
-        assert!(matches!(&snapshot.borrow().rows[3], ChatRow::ToolCall { index: 2, .. }));
-        let key = ChatRowKey(2, ChatRowKind::Tools);
-        chat.folded_rows.entry(chat.conversation_key.clone()).or_default().insert(key);
-        chat.invalidate_message_row(2);
+        assert!(matches!(&snapshot.borrow().rows[2], ChatRow::ToolGroup { open: false, .. }));
+        assert!(matches!(&snapshot.borrow().rows[3], ChatRow::Message { index: 4, .. }));
+        apply(&mut chat, AgentEvent::Done);
         build(&chat);
         {
             let cache = snapshot.borrow();
@@ -213,7 +217,7 @@ mod chat_row_cache_tests {
                     .any(|row| matches!(row, ChatRow::Running(_)))
             );
         }
-        chat.folded_rows.get_mut(&chat.conversation_key).unwrap().remove(&key);
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default().insert(ChatRowKey::tools(2, 2, false));
         chat.invalidate_message_row(2);
         build(&chat);
         assert!(matches!(
@@ -365,10 +369,10 @@ mod chat_row_cache_tests {
             if message.text == "restored")
         );
         let original = chat.conversation_key.clone();
-        chat.folded_rows
+        chat.toggled_rows
             .entry(original.clone())
             .or_default()
-            .insert(ChatRowKey(0, ChatRowKind::Tools));
+            .insert(ChatRowKey::tools(0, 2, false));
         chat.conversation_key = "another".into();
         *chat.visible_messages_mut() = Vec::new();
         for id in ["one", "two"] {
@@ -385,13 +389,13 @@ mod chat_row_cache_tests {
         build(&chat);
         assert!(matches!(
             &snapshot.borrow().rows[0],
-            ChatRow::ToolGroup { open: true, .. }
+            ChatRow::ToolGroup { open: false, .. }
         ));
         chat.conversation_key = original;
         build(&chat);
         assert!(matches!(
             &snapshot.borrow().rows[0],
-            ChatRow::ToolGroup { open: false, .. }
+            ChatRow::ToolGroup { open: true, .. }
         ));
         let other = PaneChat::default();
         let other_rows = build(&other);
@@ -779,8 +783,8 @@ struct PaneChat {
     thinking_override: Option<String>,
     thinking_by_model: HashMap<String, String>,
     acp_effort: Option<crate::acp_session::Effort>,
-    // Folding is transient per conversation. Restored activity starts visible.
-    folded_rows: HashMap<String, HashSet<ChatRowKey>>,
+    // Only exceptions to the default disclosure state live here, per conversation.
+    toggled_rows: HashMap<String, HashSet<ChatRowKey>>,
     shob_session_id: Option<String>,
     conversation: Option<conversations::Log>,
     startup_error: Option<String>,
@@ -852,7 +856,7 @@ impl Default for PaneChat {
             thinking_override: None,
             thinking_by_model: HashMap::new(),
             acp_effort: None,
-            folded_rows: HashMap::new(),
+            toggled_rows: HashMap::new(),
             shob_session_id: None,
             conversation: None,
             startup_error: None,

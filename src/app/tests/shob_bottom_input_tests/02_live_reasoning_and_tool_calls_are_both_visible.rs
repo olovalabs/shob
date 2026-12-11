@@ -105,15 +105,17 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
                 failed: false,
             },
         );
-        push_chat_event(
-            &mut pane.chat.messages,
-            agent_bridge::AgentEvent::Text("All checks passed.".into()),
-        );
         pane.chat.mark_active_dirty();
         cx.notify();
     });
     cx.draw_frame().expect("draw completed section");
-    let shell = cx.debug_bounds("tool-row-2").expect("completed shell stays visible");
+    let group = cx.debug_bounds("tool-group-0").expect("completed activity summary");
+    assert!(cx.debug_bounds("tool-row-2").is_none());
+    assert!(cx.debug_bounds("tool-output-1").is_none());
+    cx.simulate_click(group.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-output-1").is_none());
+    let shell = cx.debug_bounds("tool-row-2").expect("reopened shell");
     assert!(cx.debug_bounds("tool-output-2").is_none());
     cx.simulate_click(shell.center(), Modifiers::none());
     cx.draw_frame().unwrap();
@@ -179,15 +181,17 @@ fn long_tool_activity_uses_the_transcripts_scroll_position() {
                     input,
                 },
             );
-            push_chat_event(
-                &mut chat.messages,
-                AgentEvent::ToolEnd {
-                    id: Some(id),
-                    name: name.into(),
-                    output: "contents".into(),
-                    failed: false,
-                },
-            );
+            if index != 0 {
+                push_chat_event(
+                    &mut chat.messages,
+                    AgentEvent::ToolEnd {
+                        id: Some(id),
+                        name: name.into(),
+                        output: "contents".into(),
+                        failed: false,
+                    },
+                );
+            }
         }
         chat.mark_active_dirty();
         cx.notify();
@@ -1310,14 +1314,30 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
     let header = cx.debug_bounds("worked-turn-1").expect("completed turn header");
     assert_eq!(cx.debug_bounds("worked-turn-label").unwrap().left(), header.left());
+    assert!(cx.debug_bounds("chat-message-1").is_none());
+    assert!(cx.debug_bounds("chat-message-2").is_none());
+    let copy = cx.debug_bounds("chat-copy-answer-3").expect("final answer stays actionable");
+    cx.simulate_click(copy.center(), Modifiers::default());
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())).as_deref(),
+        Some("The final answer."),
+    );
+    cx.simulate_click(header.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("chat-message-1").is_some());
     assert!(cx.debug_bounds("chat-message-2").is_some());
     assert!(cx.debug_bounds("chat-message-3").is_some());
     capture_chat_test(&mut cx, "worked-expanded.png");
     assert!(cx.debug_bounds("tool-detail-output-2-1").is_none());
-    let second = cx.debug_bounds("tool-detail-2-1").expect("second call without opening either parent");
+    assert!(cx.debug_bounds("tool-detail-2-1").is_none());
+    let tools = cx.debug_bounds("tool-row-2").expect("completed codemode summary");
+    cx.simulate_click(tools.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    let second = cx.debug_bounds("tool-detail-2-1").expect("second call after opening summary");
     cx.simulate_click(second.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-detail-output-2-1").is_some());
@@ -1391,7 +1411,7 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
     let transcript_composer = cx.debug_bounds("shob-input-bar").unwrap();
     assert!(cx.debug_bounds("agent-default-screen").is_none());
     assert!(transcript_composer.bottom() > composer.bottom());
-    assert!((bottom - transcript_composer.bottom()).abs() <= px(12.0));
+    assert!((bottom - transcript_composer.bottom()).abs() <= px(16.0));
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     capture_chat_test(&mut cx, "folded-agent-prompt.png");

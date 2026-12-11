@@ -87,6 +87,7 @@ mod shob_storage;
 use terminal::pty_session;
 mod desktop_dictation;
 mod local_cleanup;
+mod response_actions;
 mod session_lifecycle;
 mod settings;
 mod shell_history;

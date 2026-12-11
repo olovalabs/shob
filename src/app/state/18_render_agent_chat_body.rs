@@ -243,9 +243,10 @@ impl AppState {
                     .cursor_pointer()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .h(px(24.0))
-                    .px(px(8.0))
+                    .justify_center()
+                    .size(px(32.0))
+                    .aria_label("Scroll to end")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Scroll to end").build(window, cx))
                     .rounded_full()
                     .bg(chat.background)
                     .border_1()
@@ -255,8 +256,7 @@ impl AppState {
                     .text_color(chat.foreground)
                     .hover(|s| s.bg(tokens.sidebar_item_hover))
                     .focus_visible(move |s| s.border_color(chat.foreground))
-                    .child(svg().path("icons/chevron-down.svg").size(px(14.0)))
-                    .child("Scroll to end")
+                    .child(svg().path("icons/arrow-down.svg").size(px(16.0)).text_color(chat.foreground))
                     .on_key_down({
                         let list = list_state.clone();
                         move |event, _, cx| {
@@ -475,7 +475,6 @@ impl AppState {
             if worked.is_some_and(|range| cursor >= range.end) { worked = None; }
             let message = &visible[cursor];
             if message.worked_end > cursor && worked.is_none_or(|range| range.start != cursor) {
-                let open = !source.folded_rows.is_some_and(|folds| folds.contains(&ChatRowKey(cursor, ChatRowKind::Worked)));
                 checkpoints.push(checkpoint);
                 let details = &visible[cursor..message.worked_end];
                 let (mut calls, mut failed, mut has_details) = (0, 0, false);
@@ -506,6 +505,10 @@ impl AppState {
                 } else {
                     None
                 };
+                // Only fold successful work with a final answer. Never hide an unanswered turn.
+                let expanded = outcome.is_some() || failed > 0 || message.worked_answer != Some(message.worked_end - 1);
+                let toggled = source.toggled_rows.is_some_and(|keys| keys.contains(&ChatRowKey(cursor, ChatRowKind::Worked)));
+                let open = expanded != toggled;
                 rows.push(ChatRow::Worked {
                     start: cursor,
                     elapsed_ms: message.worked_ms,
@@ -584,10 +587,7 @@ impl AppState {
                     } else { break; }
                     cursor += 1;
                 }
-                let live = worked.is_none()
-                    && running
-                    && (has_live_reasoning || running_calls > 0 || cursor == visible.len());
-                let open = !source.folded_rows.is_some_and(|folds| folds.contains(&ChatRowKey(start, ChatRowKind::Tools)));
+                let live = worked.is_none() && (has_live_reasoning || running_calls > 0);
                 checkpoints.push(checkpoint);
                 if cursor == start + 1 {
                     rows.push(ChatRow::Message {
@@ -598,6 +598,8 @@ impl AppState {
                     });
                 } else {
                     let messages = &visible[start..cursor];
+                    let key = ChatRowKey::tools(start, messages.len(), live);
+                    let open = live != source.toggled_rows.is_some_and(|keys| keys.contains(&key));
                     let (icon, label) = if running_calls > 0 {
                         (gpui_component::IconName::GalleryVerticalEnd, "Tool activity".into())
                     } else {
@@ -739,6 +741,7 @@ impl AppState {
                         .map_or_else(|| "Worked".to_string(), agent_appearance::worked_label),
                 };
                 let calls = *calls;
+                let was_open = *open;
                 div()
                     .id(("worked-turn", start))
                     .debug_selector(move || format!("worked-turn-{start}"))
@@ -760,12 +763,12 @@ impl AppState {
                             .focus_visible(move |style| style.text_color(tokens.chat().foreground))
                             .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.toggle_chat_fold(pane_id, ChatRowKey(start, ChatRowKind::Worked), cx);
+                                this.toggle_chat_fold(pane_id, ChatRowKey(start, ChatRowKind::Worked), was_open, cx);
                             }))
                             .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| {
                                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                                     cx.stop_propagation();
-                                    this.toggle_chat_fold(pane_id, ChatRowKey(start, ChatRowKind::Worked), cx);
+                                    this.toggle_chat_fold(pane_id, ChatRowKey(start, ChatRowKind::Worked), was_open, cx);
                                 }
                             }))
                     })
@@ -814,7 +817,8 @@ impl AppState {
             } => {
                 let start = *start;
                 let pane_id = snapshot.pane_id;
-                let key = ChatRowKey(start, ChatRowKind::Tools);
+                let key = ChatRowKey::tools(start, messages.len(), *live);
+                let was_open = *open;
                 let mut group = tool_activity_row(tokens)
                     .id(SharedString::from(format!("tool-group-{pane_id}-{start}")))
                     .debug_selector(move || format!("tool-group-{start}"))
@@ -826,12 +830,12 @@ impl AppState {
                     .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                             cx.stop_propagation();
-                            this.toggle_chat_fold(pane_id, key, cx);
+                            this.toggle_chat_fold(pane_id, key, was_open, cx);
                         }
                     }))
                     .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_chat_fold(pane_id, key, cx);
+                        this.toggle_chat_fold(pane_id, key, was_open, cx);
                     }))
                     .child(tool_activity_icon(summary.icon.clone()))
                     .child(div().min_w_0().truncate().child(summary.label.clone()))
@@ -915,13 +919,12 @@ impl AppState {
         let focused_user = snapshot.focused_layout
             && matches!(row, ChatRow::Message { message, .. } if message.role == ChatRole::User);
         let row_gap = match row {
-            _ if focused_user => 24.0,
+            _ if focused_user => 20.0,
             ChatRow::Message { message, copy_range: None, .. }
                 if message.role == ChatRole::Assistant => 0.0,
             ChatRow::ToolGroup { open: true, .. } => 0.0,
             ChatRow::ToolCall { .. }
                 if matches!(cached.rows.get(index + 1), Some(ChatRow::ToolCall { .. })) => 0.0,
-            ChatRow::Worked { .. } => 12.0,
             _ => 10.0,
         };
         let mut content = div()

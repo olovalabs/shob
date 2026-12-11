@@ -30,12 +30,12 @@ impl ChatAppearance {
             muted: theme.chat_muted.unwrap_or(theme.text_muted),
             border: theme.border_subtle,
             surface: theme.chat_surface.unwrap_or(theme.card_bg),
-            composer: theme.editor_bar_bg,
+            composer: theme.chat_composer.unwrap_or(theme.editor_bar_bg),
             user_background: theme.chat_user_bg,
             user_foreground: theme.chat_user_fg,
             user_border: theme.chat_user_border,
             link: theme.chat_link.unwrap_or(theme.ring),
-            inline_code: theme.card_hover,
+            inline_code: theme.chat_inline_code.unwrap_or(theme.card_hover),
         }
     }
 

@@ -77,7 +77,9 @@ share one live Canvas preview. Temporary page state,
 such as form values or JavaScript variables, resets when you reopen it. The
 first non-empty Canvas may download the browser engine.
 
-### Voice dictation
+### Voice dictation and playback
+
+**Read aloud** plays an agent answer locally. Linux needs `espeak-ng` on `PATH`; macOS and Windows use the system voice. Select the same control again to stop playback.
 
 Download a model in **Settings → Voice → Models** and set it as the default to show the mic in the agent composer. **Settings → Voice → Input Device** lists connected microphones and updates when devices are plugged in or removed. **System Default** follows your OS; choosing a specific microphone saves that preference. If it disconnects, reconnect it or choose another input before recording.
 

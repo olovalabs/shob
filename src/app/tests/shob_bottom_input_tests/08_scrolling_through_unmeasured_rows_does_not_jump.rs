@@ -374,8 +374,9 @@ fn folding_a_live_turn_keeps_the_visible_answer_at_the_same_scroll_offset() {
     cx.draw_frame().unwrap();
     cx.update_window_entity(&state, |s, _, cx| {
         let list = &s.pane_ref(id).unwrap().chat.list_state;
+        assert_eq!(list.logical_scroll_top().item_ix, 2);
         assert_eq!(list.logical_scroll_top().offset_in_item, old.offset_in_item);
-        s.toggle_chat_fold(id, ChatRowKey(1, ChatRowKind::Worked), cx);
+        s.toggle_chat_fold(id, ChatRowKey(1, ChatRowKind::Worked), false, cx);
     });
     cx.draw_frame().unwrap();
     cx.run_until_parked();
@@ -383,9 +384,9 @@ fn folding_a_live_turn_keeps_the_visible_answer_at_the_same_scroll_offset() {
     state.read_with(&cx, |s, _| {
         let list = &s.pane_ref(id).unwrap().chat.list_state;
         assert!(!list.is_following_tail());
-        assert_eq!(list.item_count(), 3);
+        assert_eq!(list.item_count(), 15);
         let new = list.logical_scroll_top();
-        assert_eq!(new.item_ix, 2);
+        assert_eq!(new.item_ix, 14);
         assert_eq!(new.offset_in_item, old.offset_in_item);
     });
 }

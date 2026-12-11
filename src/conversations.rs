@@ -860,6 +860,7 @@ fn normalize_replay(messages: &mut [std::sync::Arc<ChatMessage>]) {
             && tool.state == ToolState::Running
         {
             tool.state = ToolState::Unknown;
+            tool.expanded = false;
             if tool.name == embedded::subagent_tool::NAME {
                 tool.workers
                     .iter_mut()

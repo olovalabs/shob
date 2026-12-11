@@ -202,7 +202,7 @@ impl FlowFragment {
                 FlowWrapper::Item { index, ordered, checked, marker: false } => div()
                     .w_full()
                     .min_w_0()
-                    .pl(Node::list_marker_width(*index, *ordered, *checked))
+                    .pl(Node::list_marker_width(*index, *ordered, *checked, context.style.agent_markdown != crate::text::AgentMarkdown::Off))
                     .child(element)
                     .into_any_element(),
             };

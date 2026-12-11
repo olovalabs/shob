@@ -664,20 +664,21 @@ impl AppState {
         }
     }
 
-    fn toggle_chat_fold(&mut self, pane_id: usize, key: ChatRowKey, cx: &mut Context<Self>) {
+    fn toggle_chat_fold(&mut self, pane_id: usize, key: ChatRowKey, was_open: bool, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
-        let (folds, list) = if let Some(view) = &mut pane.chat.worker_view {
-            (&mut view.folded_rows, &view.list_state)
+        let (toggles, list) = if let Some(view) = &mut pane.chat.worker_view {
+            (&mut view.toggled_rows, &view.list_state)
         } else {
-            let folds = pane.chat.folded_rows.entry(pane.chat.conversation_key.clone()).or_default();
-            (folds, &pane.chat.list_state)
+            let toggles = pane.chat.toggled_rows.entry(pane.chat.conversation_key.clone()).or_default();
+            (toggles, &pane.chat.list_state)
         };
-        if folds.remove(&key) {
+        if !toggles.remove(&key) {
+            toggles.insert(key);
+        }
+        if !was_open {
             list.pause_following_tail();
-        } else {
-            folds.insert(key);
         }
         if let Some(view) = &pane.chat.worker_view {
             view.invalidate_message_row(key.0);

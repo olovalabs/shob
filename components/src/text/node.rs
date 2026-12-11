@@ -755,7 +755,7 @@ impl CodeBlock {
                             .min_w_0()
                             .when(self.wrap.is_some(), |body| {
                                 body.px(px(20.))
-                                    .when(is_last_fragment, |body| body.pb(px(16.)))
+                                    .when(is_last_fragment, |body| body.pb(px(12.)))
                                     .when(!wrap, |body| body.overflow_x_scroll().restrict_scroll_to_axis())
                             })
                             .when(!wrap, |body| body.whitespace_nowrap())
@@ -1386,8 +1386,15 @@ impl Node {
 }
 
 impl Node {
-    fn list_marker_width(index: usize, ordered: bool, checked: Option<bool>) -> gpui::Pixels {
-        px(if checked.is_some() { 21. } else if ordered { 16. + 8. * (index.checked_ilog10().unwrap_or(0) + 1) as f32 } else { 17. })
+    fn list_marker_width(index: usize, ordered: bool, checked: Option<bool>, agent: bool) -> gpui::Pixels {
+        px(if checked.is_some() {
+            21.
+        } else if ordered {
+            let indent = if agent { 20. } else { 16. };
+            indent + 8. * (index.checked_ilog10().unwrap_or(0) + 1) as f32
+        } else {
+            17.
+        })
     }
 
     fn render_list_item_row(
@@ -1400,7 +1407,8 @@ impl Node {
     ) -> Div {
         let colors = MarkdownColors::for_context(node_cx, cx);
         let prefix = list_item_prefix(ix, options.ordered, options.depth);
-        let width = Self::list_marker_width(ix, options.ordered, checked);
+        let agent = node_cx.style.agent_markdown != super::AgentMarkdown::Off;
+        let width = Self::list_marker_width(ix, options.ordered, checked, agent);
         h_flex()
             .w_full()
             .flex_1()
@@ -1418,6 +1426,8 @@ impl Node {
                             .child(Icon::new(IconName::Check).size_2()))
                 } else {
                     div().debug_selector(move || if options.ordered { format!("markdown-list-{ix}") } else { "markdown-list-bullet".into() })
+                        .when(agent, |marker| marker.text_color(colors.text_base))
+                        .when(agent && options.ordered, |marker| marker.pr(px(5.)).text_right().font_weight(FontWeight::BOLD))
                         .whitespace_nowrap().child(prefix)
                 }
             ))

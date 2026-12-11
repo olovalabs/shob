@@ -294,7 +294,7 @@ impl Preview {
     }
 }
 
-fn preview_text(markdown: &str) -> String {
+pub(super) fn preview_text(markdown: &str) -> String {
     let mut line = String::new();
     let mut space = false;
     let options =

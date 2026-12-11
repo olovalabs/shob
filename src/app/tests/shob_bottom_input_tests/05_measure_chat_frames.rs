@@ -323,15 +323,14 @@ fn batch_tool_row_stays_visible_after_completion() {
             cx.notify();
         });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("tool-row-0").is_some());
+    let summary = cx.debug_bounds("tool-row-0").expect("completed batch summary");
     assert!(cx.debug_bounds("tool-group-0").is_none());
-    let first = cx
-        .debug_bounds("tool-call-0-0")
-        .expect("Read stays visible");
-    assert!(
-        cx.debug_bounds("tool-call-0-1").is_some(),
-        "rg stays visible"
-    );
+    assert!(cx.debug_bounds("tool-call-0-0").is_none());
+    assert!(cx.debug_bounds("tool-call-0-1").is_none());
+    cx.simulate_click(summary.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let first = cx.debug_bounds("tool-call-0-0").expect("reopened read");
+    assert!(cx.debug_bounds("tool-call-0-1").is_some());
     assert!(cx.debug_bounds("tool-call-output-0-0").is_none());
     assert!(cx.debug_bounds("tool-call-output-0-1").is_none());
     cx.simulate_click(first.center(), Modifiers::none());
@@ -1063,6 +1062,10 @@ fn codex_markdown_reference_capture() {
         progress.worked_ms = Some(26_000);
         progress.worked_end = 9;
         progress.worked_answer = Some(8);
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default().extend([
+            ChatRowKey(0, ChatRowKind::Worked),
+            ChatRowKey::tools(1, 7, false),
+        ]);
         chat.messages = vec![Arc::new(progress)];
         for (name, input) in [
             ("grep", r#"{"pattern":"workspace|restore|pane_generation|cwd|history|scrollback|conversation|input_draft|session|state"}"#),

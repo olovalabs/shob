@@ -269,6 +269,7 @@ fn update_chat_tool(
         let tool = message.tool.as_mut().expect("matched a tool message");
         subagent_chat::update_workers(&mut tool.workers, workers);
         if state != ToolState::Running {
+            tool.expanded = false;
             tool.feedback_at = live.then(std::time::Instant::now);
             if tool.name == embedded::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
@@ -293,7 +294,7 @@ fn update_chat_tool(
         tool.state = state;
     } else {
         let display = ToolDisplay::new(&name, "");
-        let expanded = batch_result.is_some();
+        let expanded = state == ToolState::Running && batch_result.is_some();
         messages.push(Arc::new(ChatMessage {
             role: ChatRole::Tool,
             text: String::new(),
@@ -711,6 +712,7 @@ fn finish_chat_tools(messages: &mut [Arc<ChatMessage>]) {
             && let Some(tool) = Arc::make_mut(message).tool.as_mut()
         {
             tool.state = ToolState::Unknown;
+            tool.expanded = false;
             if tool.name == embedded::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
             }
@@ -889,7 +891,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 })
             }) && let Some(tool) = Arc::make_mut(message).tool.as_mut() {
                 report.calls.truncate(embedded::MAX_CODEMODE_CALLS);
-                if report.calls.len() > 1
+                if tool.state == ToolState::Running && report.calls.len() > 1
                     && tool.codemode_report.as_ref().is_none_or(|previous| previous.calls.len() <= 1)
                 {
                     tool.expanded = true;
@@ -1320,7 +1322,7 @@ struct WorkerView {
     messages: Vec<Arc<ChatMessage>>,
     expanded: HashSet<usize>,
     full_output: HashSet<usize>,
-    folded_rows: HashSet<ChatRowKey>,
+    toggled_rows: HashSet<ChatRowKey>,
     list_state: TranscriptListState,
     list_key: std::cell::Cell<u64>,
     row_cache: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
@@ -1334,7 +1336,7 @@ struct ChatListSource<'a> {
     list_state: &'a TranscriptListState,
     list_key: &'a std::cell::Cell<u64>,
     row_cache: &'a std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
-    folded_rows: Option<&'a HashSet<ChatRowKey>>,
+    toggled_rows: Option<&'a HashSet<ChatRowKey>>,
 }
 
 /// Owned worker display data, refreshed only when worker activity changes.
@@ -1414,9 +1416,17 @@ struct ChatRowKey(usize, ChatRowKind);
 enum ChatRowKind {
     Worked,
     Tools,
+    FinishedTools(usize),
     Message,
     Subagents,
     Running,
+}
+
+impl ChatRowKey {
+    // Live folds must not reopen finished calls, even when a new call extends the same group.
+    fn tools(start: usize, count: usize, active: bool) -> Self {
+        Self(start, if active { ChatRowKind::Tools } else { ChatRowKind::FinishedTools(count) })
+    }
 }
 
 impl ChatRow {
