@@ -135,12 +135,19 @@ impl PaneChat {
         self.invalidate_event_rows(event);
         match event {
             AgentEvent::Usage(usage) => {
+                let count = usage.token_count() as u64;
+                if count != 0 {
+                    self.record_acp_usage(count, usage.response.as_ref().and_then(|model| model.context_limit));
+                }
                 self.context_usage.record(usage, at_ms);
                 if let Some(total) = self.context_usage.total.clone() {
                     self.set_usage(total);
                 }
             }
-            AgentEvent::ContextUpdate(update) => self.context_usage.record_snapshot(update, at_ms),
+            AgentEvent::ContextUpdate(update) => {
+                self.record_acp_usage(update.used, Some(update.size).filter(|size| *size > 0));
+                self.context_usage.record_snapshot(update, at_ms);
+            },
             AgentEvent::Error(_) => self.status = SessionStatus::Error,
             AgentEvent::Done => {
                 if self.running && self.status != SessionStatus::Error {
@@ -156,6 +163,12 @@ impl PaneChat {
             }
             _ => {}
         }
+    }
+
+    fn record_acp_usage(&mut self, used: u64, limit: Option<u64>) {
+        self.acp_usage = self.bridge_model.as_ref()
+            .and_then(|model| crate::acp_agents::by_id(&model.provider))
+            .map(|agent| (agent.id, used, limit));
     }
 
     fn acp_effort<'a>(&'a self, catalog: &'a AgentCatalog, cwd: Option<&Path>) -> Option<&'a crate::acp_session::Effort> {

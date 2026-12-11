@@ -35,6 +35,7 @@ use terminal::{ColorPalette, ShellEvent, TerminalConfig, TerminalView};
 
 mod acp_agents;
 mod acp_session;
+mod acp_usage;
 mod agent_appearance;
 mod agent_auth;
 mod agent_bridge;

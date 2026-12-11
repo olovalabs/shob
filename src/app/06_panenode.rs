@@ -603,9 +603,10 @@ struct AppState {
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
     acp_agents: crate::acp_agents::Discovery,
+    acp_install_revisions: [u32; crate::acp_agents::AGENTS.len()],
     acp_maintenance: [crate::acp_agents::Maintenance; crate::acp_agents::AGENTS.len()],
-    acp_account_usage: Option<Result<Vec<crate::acp_session::AccountUsageWindow>, String>>,
-    acp_usage_pending: bool,
+    acp_account_usage: [crate::acp_usage::Usage; crate::acp_agents::AGENTS.len()],
+    acp_tab: AcpTab,
     voice_models: VoiceModelsUi,
     voice_dictation: VoiceDictationUi,
     /// Collapsed state of the ACP settings groups: [installed, available].

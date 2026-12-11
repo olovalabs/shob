@@ -91,7 +91,7 @@ impl SettingsSection {
             Self::Acp => (
                 "settings-nav-acp",
                 "ACP Agents",
-                "Connect coding agents installed on this device.",
+                "",
                 "icons/terminal.svg",
             ),
             Self::Voice => (
@@ -119,6 +119,14 @@ impl SettingsSection {
 const ACP_INSTALLED: usize = 0;
 const ACP_AVAILABLE: usize = 1;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum AcpTab {
+    #[default]
+    Agents,
+    Usage,
+    Updates,
+}
+
 fn acp_badge(label: impl Into<SharedString>, color: Hsla) -> gpui::Div {
     div().flex_shrink_0().px(px(7.0)).py(px(2.0)).rounded_full()
         .bg(color.opacity(0.12)).text_color(color).text_size(px(11.0)).child(label.into())
@@ -137,6 +145,63 @@ fn acp_logo(id: &str) -> Option<(&'static str, bool)> {
         "acp-omp" => Some(("logos/omp.png", false)),
         _ => None,
     }
+}
+
+fn acp_usage_duration(seconds: i64) -> String {
+    let minutes = seconds / 60;
+    match minutes {
+        1440.. => format!("{}d {}h", minutes / 1440, minutes % 1440 / 60),
+        60.. => format!("{}h {}m", minutes / 60, minutes % 60),
+        1.. => format!("{minutes}m"),
+        _ => "<1m".into(),
+    }
+}
+
+struct AcpUsagePace {
+    expected_remaining: f64,
+    tone: Hsla,
+    amount: String,
+    eta: String,
+}
+
+fn acp_usage_pace(
+    window: &crate::acp_session::AccountUsageWindow,
+    until_reset: i64,
+    tokens: &crate::theme::ThemeTokens,
+) -> Option<AcpUsagePace> {
+    let duration = window.duration_mins? as f64 * 60.0;
+    if until_reset <= 0 || until_reset as f64 >= duration {
+        return None;
+    }
+    let elapsed = (1.0 - until_reset as f64 / duration).max(0.05);
+    let expected_used = elapsed * 100.0;
+    let projected = window.used_percent / elapsed;
+    let delta = window.used_percent - expected_used;
+    let amount = match delta.abs().round() as u64 {
+        0 => String::new(),
+        amount if delta > 0.0 => format!("{amount}% in deficit"),
+        amount => format!("{amount}% in reserve"),
+    };
+    let (tone, eta) = if window.used_percent >= 100.0 {
+        (tokens.block_failure, "Limit reached".into())
+    } else if projected > 100.0 {
+        let seconds = (100.0 - window.used_percent) / projected * duration;
+        (
+            tokens.block_failure,
+            format!("Runs out in {}", acp_usage_duration(seconds as i64)),
+        )
+    } else {
+        (
+            if projected > 80.0 { tokens.block_warning } else { tokens.block_success },
+            "Lasts until reset".into(),
+        )
+    };
+    Some(AcpUsagePace {
+        expected_remaining: 100.0 - expected_used,
+        tone,
+        amount,
+        eta,
+    })
 }
 
 impl AppState {
@@ -215,9 +280,8 @@ impl AppState {
             SettingsSection::Skills => self.enter_skills_settings(window, cx),
             SettingsSection::Acp => {
                 self.refresh_acp_agents(false, cx);
-                if self.acp_maintenance.iter().all(|state| matches!(state, crate::acp_agents::Maintenance::Idle)) {
-                    self.check_acp_updates(cx);
-                }
+                self.refresh_acp_usage(cx);
+                self.check_acp_updates(cx);
             },
             SettingsSection::Voice => self.enter_voice_settings(window, cx),
             SettingsSection::Storage => self.update_local_storage(None, cx),
@@ -229,7 +293,9 @@ impl AppState {
         use crate::acp_agents::Discovery;
         let cwd = self.focused_pane_id.and_then(|id| self.pane_ref(id)).map(|pane| self.agent_working_directory(pane));
         self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, cwd, force, None);
-        if matches!(self.acp_agents, Discovery::Checking(_)) || (!force && self.acp_agents.paths().is_some()) {
+        if matches!(self.acp_agents, Discovery::Checking(_))
+            || self.acp_maintenance.iter().any(|state| matches!(state, crate::acp_agents::Maintenance::Updating(_)))
+            || (!force && self.acp_agents.paths().is_some()) {
             return;
         }
         let previous = match std::mem::take(&mut self.acp_agents) {
@@ -240,10 +306,17 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let agents = smol::unblock(crate::acp_agents::discover).await;
             let _ = this.update(cx, |this, cx| {
-                this.acp_agents = Discovery::Ready(Box::new(agents));
-                if this.acp_maintenance.iter().all(|state| matches!(state, crate::acp_agents::Maintenance::Idle)) {
-                    this.check_acp_updates(cx);
+                let previous = this.acp_agents.paths();
+                for (index, path) in agents.iter().enumerate() {
+                    if previous.is_none_or(|previous| previous[index] != *path) {
+                        this.acp_install_revisions[index] = this.acp_install_revisions[index].wrapping_add(1);
+                        this.acp_maintenance[index] = Default::default();
+                        this.acp_account_usage[index] = Default::default();
+                    }
                 }
+                this.acp_agents = Discovery::Ready(Box::new(agents));
+                this.check_acp_updates(cx);
+                this.refresh_acp_usage(cx);
                 cx.notify();
             });
         })
@@ -263,15 +336,21 @@ impl AppState {
     }
 
     fn check_acp_updates(&mut self, cx: &mut Context<Self>) {
-        use crate::acp_agents::Maintenance;
-        if self.acp_maintenance.iter().any(Maintenance::busy) { return; }
-        let Some(paths) = self.acp_agents.paths().cloned() else { return; };
+        use crate::acp_agents::{AGENTS, Discovery, Maintenance};
+        if self.acp_maintenance.iter().any(|state| matches!(state, Maintenance::Updating(_))) { return; }
+        let Discovery::Ready(paths) = &self.acp_agents else { return; };
+        let paths = paths.as_ref().clone();
         for (index, path) in paths.into_iter().enumerate() {
-            let Some(path) = path else { self.acp_maintenance[index] = Maintenance::Idle; continue; };
+            let Some(path) = path else { continue; };
+            if self.acp_maintenance[index].busy() { continue; }
             self.acp_maintenance[index] = Maintenance::Checking;
+            let revision = self.acp_install_revisions[index];
             cx.spawn(async move |this, cx| {
-                let result = smol::unblock(move || crate::acp_agents::check_maintenance(&path)).await;
+                let result = smol::unblock(move || crate::acp_agents::check_maintenance(&AGENTS[index], &path)).await;
                 let _ = this.update(cx, |this, cx| {
+                    if this.acp_install_revisions[index] != revision {
+                        return;
+                    }
                     this.acp_maintenance[index] = result;
                     cx.notify();
                 });
@@ -322,30 +401,42 @@ impl AppState {
     fn render_acp_maintenance(&self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::acp_agents::{AGENTS, Maintenance};
         let tokens = self.tokens(cx);
-        let busy = self.acp_maintenance.iter().any(Maintenance::busy);
+        let busy = matches!(self.acp_agents, crate::acp_agents::Discovery::Checking(_))
+            || self.acp_maintenance.iter().any(Maintenance::busy);
         let mut section = div().flex().flex_col().gap(px(12.0))
             .child(div().flex().items_center().justify_between()
                 .child(div().text_size(px(16.0)).font_weight(gpui::FontWeight::MEDIUM).child("Agent updates"))
                 .child(Button::new("acp-check-updates").small().child(if busy { "Working…" } else { "Check for updates" })
-                    .on_click(cx.listener(|this, _, _, cx| this.check_acp_updates(cx)))))
-            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                .child("Checks the installed ACP package against its npm release. Other installation methods must be updated with their original installer."));
+                    .debug_selector(|| "acp-check-updates".into())
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.check_acp_updates(cx)))));
         if let Some(paths) = self.acp_agents.paths() {
             for (index, agent) in AGENTS.iter().enumerate().filter(|(i, _)| paths[*i].is_some()) {
-                let (message, can_update) = match &self.acp_maintenance[index] {
-                    Maintenance::Idle => ("Not checked".into(), false),
-                    Maintenance::Checking => ("Checking installed and latest versions…".into(), false),
-                    Maintenance::Updating(message) => (message.clone(), false),
-                    Maintenance::Ready { installed, latest, .. } if installed == latest => (format!("{installed} · Up to date"), false),
-                    Maintenance::Ready { installed, latest, .. } if crate::acp_agents::newer_release(installed, latest) => (format!("{installed} → {latest}"), true),
-                    Maintenance::Ready { installed, latest, .. } => (format!("Installed {installed} · registry {latest}"), false),
-                    Maintenance::Failed(error) => (format!("Failed: {error}"), false),
-                    Maintenance::Unsupported(reason) => (format!("Manual update: {reason}"), false),
+                let (message, can_update, detail) = match &self.acp_maintenance[index] {
+                    Maintenance::Idle => ("Not checked".into(), false, None),
+                    Maintenance::Checking => ("Checking…".into(), false, None),
+                    Maintenance::Updating(message) => ("Updating…".into(), false, Some(message.clone())),
+                    Maintenance::Ready { installed, latest, .. } if crate::acp_agents::newer_release(installed, latest) => (format!("{installed} → {latest}"), true, None),
+                    Maintenance::Ready { installed, .. } => (format!("{installed} · Up to date"), false, None),
+                    Maintenance::Native { installed, latest: Some(latest) }
+                        if crate::acp_agents::newer_release(installed, latest) => (
+                            format!("{installed} → {latest}"),
+                            false,
+                            Some("Update using the agent’s original installer.".into()),
+                        ),
+                    Maintenance::Native { installed, latest: Some(_) } => (format!("{installed} · Up to date"), false, None),
+                    Maintenance::Native { installed, latest: None } => (format!("{installed} · Latest unknown"), false, None),
+                    Maintenance::Failed(error) => ("Failed".into(), false, Some(error.clone())),
+                    Maintenance::Unsupported(reason) => ("Manual update".into(), false, Some(reason.clone())),
                 };
                 section = section.child(div().flex().items_center().gap(px(12.0))
-                    .child(div().flex_1().min_w_0().flex().flex_col()
-                        .child(agent.name)
-                        .child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child(message)))
+                    .child(div().flex_1().min_w_0().child(agent.name))
+                    .child(div().id(("acp-update-status", index))
+                        .debug_selector(move || format!("acp-update-status-{index}")).text_size(px(12.0))
+                        .text_color(tokens.text_secondary).child(message)
+                        .when_some(detail, |label, detail| label.tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+                        })))
                     .when(can_update && !busy, |row| row.child(Button::new(("acp-update", index)).small().child("Update")
                         .on_click(cx.listener(move |this, _, _, cx| this.update_acp_agent(index, cx))))));
             }
@@ -354,69 +445,230 @@ impl AppState {
     }
 
     fn refresh_acp_usage(&mut self, cx: &mut Context<Self>) {
-        if self.acp_usage_pending { return; }
-        self.acp_usage_pending = true;
+        use crate::acp_agents::{AGENTS, Discovery};
+        use crate::acp_usage::{self, Usage};
+        let Discovery::Ready(paths) = &self.acp_agents else { return; };
+        let paths = paths.as_ref().clone();
+        for (index, path) in paths.into_iter().enumerate() {
+            let Some(path) = path else { continue; };
+            let id = AGENTS[index].id;
+            if !acp_usage::supports_account_usage(id) || matches!(self.acp_account_usage[index], Usage::Checking(_)) {
+                continue;
+            }
+            let previous = match std::mem::take(&mut self.acp_account_usage[index]) {
+                Usage::Ready(account) => Some(account),
+                _ => None,
+            };
+            self.acp_account_usage[index] = Usage::Checking(previous);
+            let revision = self.acp_install_revisions[index];
+            cx.spawn(async move |this, cx| {
+                let result = smol::spawn(async move { acp_usage::check(id, &path).await }).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.acp_install_revisions[index] != revision {
+                        return;
+                    }
+                    this.acp_account_usage[index] = result;
+                    cx.notify();
+                });
+            }).detach();
+        }
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = crate::acp_session::codex_account_usage().await;
-            let _ = this.update(cx, |this, cx| {
-                this.acp_account_usage = Some(result);
-                this.acp_usage_pending = false;
-                cx.notify();
-            });
-        }).detach();
     }
 
     fn render_acp_usage(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::acp_agents::{AGENTS, Discovery};
+        use crate::acp_usage::{self, Usage};
         let tokens = self.tokens(cx);
-        let mut section = div().flex().flex_col().gap(px(12.0))
-            .child(div().flex().items_center().justify_between()
-                .child(div().text_size(px(16.0)).font_weight(gpui::FontWeight::MEDIUM).child("ACP usage"))
-                .child(Button::new("acp-refresh-usage").small().child(if self.acp_usage_pending { "Refreshing…" } else { "Refresh usage" })
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_acp_usage(cx)))))
-            .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Codex account limits"))
-            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                .child("Context usage reported by ACP conversations in this workspace. These are not account rate limits."));
-        match &self.acp_account_usage {
-            Some(Ok(windows)) => {
-                for window in windows {
-                    let reset = window.resets_at.and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-                        .map_or("Reset unknown".into(), |time| format!("Resets {} UTC", time.format("%b %d, %H:%M")));
-                    section = section.child(div().flex().flex_col().gap(px(6.0))
-                        .child(div().flex().justify_between().child(window.label.clone())
-                            .child(format!("{:.0}% used", window.used_percent)))
-                        .child(div().h(px(5.0)).rounded_full().bg(tokens.pill_inactive_bg)
-                            .child(div().h_full().rounded_full().w(relative(window.used_percent as f32 / 100.0)).bg(tokens.ring)))
-                        .child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child(reset)));
-                }
+        let now = chrono::Utc::now().timestamp();
+        let paths = self.acp_agents.paths();
+        let installed = (0..AGENTS.len()).filter(|&index| paths.is_some_and(|paths| paths[index].is_some()));
+        let checking = matches!(self.acp_agents, Discovery::Checking(_))
+            || self.acp_account_usage.iter().any(|usage| matches!(usage, Usage::Checking(_)));
+        let mut session_usage = [None; AGENTS.len()];
+        for pane in self.projects.iter().flat_map(|project| &project.sessions).flat_map(|session| &session.panes) {
+            let Some((id, used, limit)) = pane.chat.acp_usage else { continue; };
+            if let Some(index) = AGENTS.iter().position(|agent| agent.id == id)
+                && (session_usage[index].is_none() || self.focused_pane_id == Some(pane.id)) {
+                session_usage[index] = Some((used, limit));
             }
-            Some(Err(error)) => section = section.child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child(error.clone())),
-            None => section = section.child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Refresh to read limits from the signed-in Codex CLI.")),
         }
-        section = section.child(div().font_weight(gpui::FontWeight::MEDIUM).child("Workspace context usage"));
-        let mut found = false;
-        for pane in self.projects.iter().flat_map(|p| &p.sessions).flat_map(|s| &s.panes) {
-            let Some(model) = pane.chat.bridge_model.as_ref().or(pane.chat.selected_model.as_ref()) else { continue; };
-            let Some(agent) = crate::acp_agents::by_id(&model.provider) else { continue; };
-            let usage = &pane.chat.context_usage;
-            let Some(used) = usage.tokens() else { continue; };
-            found = true;
-            let percent = usage.usage_percent();
-            let description = format!("{} / {} tokens · Cost {}", used, usage.limit().map_or("Unknown".into(), |n| n.to_string()), usage.cost_label());
-            section = section.child(div().flex().flex_col().gap(px(6.0))
-                .child(div().flex().justify_between().child(format!("{} · Pane {}", agent.name, pane.id))
-                    .child(percent.map_or("Unknown".into(), |n| format!("{n}%"))))
-                .child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child(description))
-                .when_some(percent, |row, n| row.child(div().h(px(5.0)).rounded_full().bg(tokens.pill_inactive_bg)
-                    .child(div().h_full().rounded_full().w(relative(n.min(100) as f32 / 100.0)).bg(tokens.ring)))));
-        }
-        if !found {
-            section = section.child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child("No ACP usage reported yet."));
-        }
-        section
+        div().flex().flex_col().gap(px(12.0))
+            .child(div().flex().items_center().justify_between().gap(px(8.0))
+                .child(div().text_size(px(16.0)).font_weight(gpui::FontWeight::MEDIUM).child("Provider usage"))
+                .child(Button::new("acp-refresh-usage").small().outline()
+                    .debug_selector(|| "acp-refresh-usage".into())
+                    .disabled(checking || !installed.clone().any(|index| acp_usage::supports_account_usage(AGENTS[index].id)))
+                    .child(div().flex().items_center().gap(px(6.0))
+                        .child(svg().path("ui_icons/refresh.svg").size(px(14.0)).text_color(tokens.text_secondary))
+                        .child("Refresh"))
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_acp_usage(cx)))))
+            .children(installed.map(|index| self.render_acp_usage_card(index, now, session_usage[index], &tokens)))
+    }
+
+    fn render_acp_usage_card(
+        &self, index: usize, now: i64, session_usage: Option<(u64, Option<u64>)>,
+        tokens: &crate::theme::ThemeTokens,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::acp_usage::{self, Usage};
+        let agent = &crate::acp_agents::AGENTS[index];
+        let usage = &self.acp_account_usage[index];
+        let account = match usage {
+            Usage::Ready(account) | Usage::Checking(Some(account)) => Some(account),
+            _ => None,
+        };
+        let badge = match usage {
+            Usage::Checking(_) => Some(("Checking…", tokens.text_secondary)),
+            Usage::Unavailable(_) => Some(("Unavailable", tokens.block_failure)),
+            Usage::Ready(account) if account.windows.is_empty() => Some((
+                if agent.id == crate::acp_agents::OPENCODE_ID { "No Go limits" } else { "No limits reported" },
+                tokens.text_secondary,
+            )),
+            Usage::Ready(account) => account.plan.as_deref().map(|plan| (plan, tokens.text_secondary)),
+            Usage::Idle if !acp_usage::supports_account_usage(agent.id) => Some(("Session usage only", tokens.text_secondary)),
+            Usage::Idle => None,
+        };
+        div().id(("acp-usage-card", index)).debug_selector(move || format!("acp-usage-card-{index}"))
+            .flex().flex_col().gap(px(14.0)).p(px(16.0)).rounded(px(12.0))
+            .border_1().border_color(tokens.card_border).bg(tokens.card_bg)
+            .child(div().flex().items_center().justify_between().gap(px(8.0))
+                .child(div().flex().min_w_0().items_center().gap(px(10.0))
+                    .child(div().size(px(28.0)).flex_shrink_0().rounded(px(8.0))
+                        .border_1().border_color(tokens.card_border).bg(tokens.pill_inactive_bg)
+                        .flex().items_center().justify_center()
+                        .child(acp_logo(agent.id).map_or_else(
+                            || svg().path(agent.icon).size(px(16.0)).text_color(tokens.text_primary).into_any_element(),
+                            |(path, square)| gpui::img(path).size(px(16.0))
+                                .when(square, |image| image.rounded(px(4.0))).into_any_element(),
+                        )))
+                    .child(div().truncate().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(agent.name)))
+                .when_some(badge, |row, (label, color)| {
+                    row.child(acp_badge(label.to_owned(), color).id(("acp-usage-badge", index))
+                        .when_some(if let Usage::Unavailable(error) = usage { Some(error.clone()) } else { None },
+                            |pill, error| pill.tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(error.clone()).build(window, cx)
+                            })))
+                }))
+            .when_some(account.filter(|account| !account.windows.is_empty()), |card, account| {
+                card.child(div().flex().flex_col().gap(px(12.0)).children(
+                    account.windows.iter().enumerate().map(|(window_index, window)| {
+                        Self::render_acp_usage_window(index, window_index, window, now, tokens)
+                    }),
+                ))
+            })
+            .when_some(session_usage.filter(|_| account.is_none_or(|account| account.windows.is_empty())), |card, (used, limit)| {
+                card.child(div().id(("acp-session-usage", index)).debug_selector(move || format!("acp-session-usage-{index}"))
+                    .flex().flex_wrap().justify_between().gap(px(6.0)).text_color(tokens.text_secondary)
+                    .child("Session context")
+                    .child(limit.map_or_else(|| format!("{used} tokens"), |limit| format!("{used} / {limit} tokens"))))
+            })
+    }
+
+    fn render_acp_usage_window(
+        agent_index: usize,
+        index: usize,
+        window: &crate::acp_session::AccountUsageWindow,
+        now: i64,
+        tokens: &crate::theme::ThemeTokens,
+    ) -> gpui::Div {
+        let remaining = 100.0 - window.used_percent;
+        let fill = if remaining <= 10.0 { tokens.block_failure } else if remaining <= 25.0 { tokens.block_warning } else { tokens.block_success };
+        let until_reset = window.resets_at.map(|reset| reset.saturating_sub(now));
+        let pace = until_reset.and_then(|seconds| acp_usage_pace(window, seconds, tokens));
+        let dot = pace.as_ref().map_or(fill, |pace| pace.tone);
+        let left = format!("{}% left", remaining.round());
+        let reset = until_reset.map(|seconds| {
+            if seconds < 60 { "Resets soon".into() } else { format!("Resets in {}", acp_usage_duration(seconds)) }
+        });
+        let captions = || div().flex().items_center().justify_between().gap(px(6.0))
+            .text_size(px(12.0)).text_color(tokens.text_secondary);
+        div().flex().flex_col().gap(px(6.0))
+            .child(div().flex().items_center().gap(px(6.0))
+                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(window.label.clone()))
+                .child(div().size(px(6.0)).rounded_full().bg(dot)))
+            .child(div().id(("acp-usage-meter", index))
+                .debug_selector(move || format!("acp-usage-meter-{agent_index}-{index}"))
+                .role(gpui::Role::ProgressIndicator).aria_label(window.label.clone()).aria_value(left.clone())
+                .relative().w_full().h(px(8.0)).overflow_hidden().rounded_full().bg(tokens.pill_inactive_bg)
+                .child(div().h_full().w(relative(remaining as f32 / 100.0)).rounded_full().bg(fill))
+                .when_some(pace.as_ref().filter(|_| remaining > 0.0 && remaining < 100.0), |track, pace| {
+                    track.child(div().absolute().top_0().left(relative(pace.expected_remaining as f32 / 100.0))
+                        .ml(px(-4.0)).w(px(8.0)).h_full().flex().justify_center().bg(tokens.card_bg)
+                        .child(div().w(px(2.0)).h_full().rounded_full().bg(pace.tone)))
+                }))
+            .child(captions().child(left).when_some(reset, |row, reset| row.child(reset)))
+            .when_some(pace, |row, pace| row.child(captions().child(pace.amount).child(pace.eta)))
+    }
+
+    fn render_acp_tabs(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let tokens = self.tokens(cx);
+        div()
+            .id("acp-tabs")
+            .role(gpui::Role::TabList)
+            .aria_label("ACP settings")
+            .flex()
+            .items_center()
+            .gap(px(18.0))
+            .border_b_1()
+            .border_color(tokens.card_border)
+            .children([
+                (AcpTab::Agents, "ACP", "acp-tab-agents"),
+                (AcpTab::Usage, "Usage", "acp-tab-usage"),
+                (AcpTab::Updates, "Updates", "acp-tab-updates"),
+            ].map(|(tab, label, id)| {
+                let selected = self.acp_tab == tab;
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .role(gpui::Role::Tab)
+                    .aria_label(label)
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .relative()
+                    .px(px(2.0))
+                    .pb(px(9.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(if selected { tokens.text_primary } else { tokens.text_secondary })
+                    .hover(move |tab| tab.text_color(tokens.text_primary))
+                    .focus_visible(move |tab| tab.bg(tokens.card_hover))
+                    .when(selected, |tab| tab.child(
+                        div().absolute().left_0().right_0().bottom(px(-1.0))
+                            .h(px(2.0)).rounded_full().bg(tokens.ring),
+                    ))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.acp_tab = tab;
+                        cx.notify();
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            this.acp_tab = tab;
+                            cx.notify();
+                        }
+                    }))
+            }))
     }
 
     fn render_acp_settings(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+        if self.acp_tab == AcpTab::Agents {
+            return self.render_acp_agents(narrow, cx);
+        }
+        let tokens = self.tokens(cx);
+        let content = match self.acp_agents.paths() {
+            None => div().text_color(tokens.text_secondary).child("Looking for local agents…"),
+            Some(paths) if !paths.iter().any(Option::is_some) => {
+                div().text_color(tokens.text_secondary).child("No agents found")
+            }
+            Some(_) if self.acp_tab == AcpTab::Usage => self.render_acp_usage(cx),
+            Some(_) => self.render_acp_maintenance(cx),
+        };
+        content.text_size(px(13.0))
+    }
+
+    fn render_acp_agents(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
         use crate::acp_agents::{AGENTS, Discovery};
         let tokens = self.tokens(cx);
         let enabled = self.settings.acp_agents_enabled;
@@ -446,9 +698,8 @@ impl AppState {
                     this.toggle_acp_agents(cx);
                 }
             }))
-            .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.0))
-                .child(div().truncate().text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM).child("Show ACP agents in the model picker"))
-                .child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Uses your existing CLI sign-ins. Credentials stay with each agent.")))
+            .child(div().min_w_0().flex_1().text_size(px(14.0))
+                .font_weight(gpui::FontWeight::MEDIUM).child("Show ACP agents in model picker"))
             .child(div().w(px(34.0)).h(px(20.0)).flex_shrink_0().flex().items_center()
                 .when(enabled, |switch| switch.justify_end())
                 .p(px(2.0)).rounded_full()
@@ -486,20 +737,18 @@ impl AppState {
         let installed_body = if paths.is_none() {
             div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Looking for local agents…")
         } else if installed.is_empty() {
-            div().text_size(px(12.0)).text_color(tokens.text_secondary).child("No supported agents found. Install a CLI or adapter, then rescan.")
+            div().text_size(px(12.0)).text_color(tokens.text_secondary).child("No agents found")
         } else {
             self.render_acp_grid(&installed, paths, columns, cx)
         };
         div()
-            .flex().flex_col().gap(px(38.0))
+            .flex().flex_col().gap(px(28.0))
             .text_size(px(13.0)).text_color(tokens.text_primary)
             .child(div().flex().items_center().gap(px(8.0)).child(toggle).child(rescan))
             .child(self.render_acp_group(ACP_INSTALLED, "Installed", installed_body, cx))
             .when(!available.is_empty(), |page| {
-                page.child(self.render_acp_group(ACP_AVAILABLE, "Available", self.render_acp_grid(&available, paths, columns, cx), cx))
+                page.child(self.render_acp_group(ACP_AVAILABLE, "Not installed", self.render_acp_grid(&available, paths, columns, cx), cx))
             })
-            .child(self.render_acp_maintenance(cx))
-            .child(self.render_acp_usage(cx))
     }
 
     fn render_acp_group(&self, group: usize, label: &'static str, body: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
@@ -582,14 +831,8 @@ impl AppState {
         } else {
             Some(("Detected".into(), tokens.text_secondary))
         };
-        let (subtitle, subtitle_color): (SharedString, Hsla) = match (path, error.filter(|_| !needs_sign_in)) {
-            (Some(_), Some(error)) => (error.to_owned().into(), tokens.block_warning),
-            (Some(path), None) => (path.display().to_string().into(), tokens.text_secondary),
-            (None, _) if agent.adapter => (format!("Needs the {} adapter", agent.command).into(), tokens.text_secondary),
-            (None, _) => (format!("Needs {} on your PATH", agent.command).into(), tokens.text_secondary),
-        };
         let detail: SharedString = match path {
-            Some(path) => path.display().to_string().into(),
+            Some(path) => error.map_or_else(|| path.display().to_string(), str::to_owned).into(),
             None => format!("Install {}, then run `{}` to sign in.", agent.command, agent.login).into(),
         };
         let sign_in = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -625,7 +868,11 @@ impl AppState {
                 })
                 .into_any_element(),
             None => {
-                let hint = subtitle.clone();
+                let hint = if agent.adapter {
+                    format!("Needs the {} adapter", agent.command)
+                } else {
+                    format!("Needs {} on your PATH", agent.command)
+                };
                 Button::new(("acp-connect", index))
                     .small()
                     .compact()
@@ -662,14 +909,11 @@ impl AppState {
                     div().size(px(32.0)).flex_shrink_0().overflow_hidden().child(logo).into_any_element()
                 },
             ))
-            .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.0))
-                .child(div().flex().items_center().gap(px(7.0)).min_w_0()
-                    .child(div().truncate().text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM).child(agent.name))
-                    .when_some(status, |row, (label, color)| row.child(acp_badge(label, color)))
-                    .when(path.is_some_and(|path| agent.uses_pi_rpc(path)), |row| row.child(acp_badge("Native RPC", tokens.text_secondary))))
-                .child(div().id(("acp-detail", index)).truncate().text_size(px(12.0)).text_color(subtitle_color)
+            .child(div().min_w_0().flex_1().flex().flex_wrap().items_center().gap(px(7.0))
+                .child(div().id(("acp-detail", index)).truncate().text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM)
                     .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
-                    .child(subtitle)))
+                    .child(agent.name))
+                .when_some(status, |row, (label, color)| row.child(acp_badge(label, color))))
             .child(action)
     }
 
@@ -697,7 +941,30 @@ impl AppState {
         let compact = width < px(720.0);
         let narrow_content = width < if compact { px(540.0) } else { SETTINGS_NAV_WIDTH + px(636.0) };
         let section = self.settings_section;
+        let is_acp = section == SettingsSection::Acp;
         let page = section.page();
+        let padding_x = px(if compact { 16.0 } else { 28.0 });
+        let padding_y = px(if compact { 20.0 } else { 30.0 });
+        let page_header = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .text_size(px(25.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(page.title),
+                )
+                .when(!page.description.is_empty(), |header| {
+                    header.child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(tokens.text_secondary)
+                            .child(page.description),
+                    )
+                })
+        };
         let content = match section {
             SettingsSection::Appearance => self.render_appearance_section(narrow_content, cx),
             SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
@@ -786,43 +1053,54 @@ impl AppState {
                     .child(
                         div()
                             .id(("settings-scroll", section as usize))
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .child(
-                                div().size_full().overflow_y_scrollbar().child(
+                            .when(is_acp, |column| {
+                                column.child(
                                     div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_shrink_0()
                                         .w_full()
                                         .max_w(px(800.0))
                                         .mx_auto()
-                                        .px(px(if compact { 16.0 } else { 28.0 }))
-                                        .py(px(if compact { 20.0 } else { 30.0 }))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(22.0))
-                                        .child(
+                                        .px(padding_x)
+                                        .pt(padding_y)
+                                        .gap(px(16.0))
+                                        .child(page_header())
+                                        .child(self.render_acp_tabs(cx)),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id(if is_acp {
+                                        ("acp-tab-scroll", self.acp_tab as usize)
+                                    } else {
+                                        ("settings-page-scroll", 0)
+                                    })
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div().size_full().overflow_y_scrollbar().child(
                                             div()
+                                                .w_full()
+                                                .max_w(px(800.0))
+                                                .mx_auto()
+                                                .px(padding_x)
+                                                .pt(if is_acp { px(16.0) } else { padding_y })
+                                                .pb(padding_y)
                                                 .flex()
                                                 .flex_col()
-                                                .gap(px(5.0))
-                                                .child(
-                                                    div()
-                                                        .text_size(px(25.0))
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .child(page.title),
-                                                )
-                                                .when(!page.description.is_empty(), |header| {
-                                                    header.child(
-                                                        div()
-                                                            .text_size(px(13.0))
-                                                            .text_color(tokens.text_secondary)
-                                                            .child(page.description),
-                                                    )
-                                                }),
-                                        )
-                                        .child(content),
-                                ),
+                                                .gap(px(22.0))
+                                                .when(!is_acp, |page| page.child(page_header()))
+                                                .child(content),
+                                        ),
+                                    ),
                             ),
                     ),
             )

@@ -233,9 +233,10 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
         acp_agents: crate::acp_agents::Discovery::default(),
+        acp_install_revisions: Default::default(),
         acp_maintenance: Default::default(),
-        acp_account_usage: None,
-        acp_usage_pending: false,
+        acp_account_usage: Default::default(),
+        acp_tab: AcpTab::default(),
         voice_models: VoiceModelsUi::default(),
         voice_dictation: VoiceDictationUi::default(),
         acp_collapsed: [false; 2],
@@ -695,12 +696,14 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     if screenshot_dir.is_some() {
         cx.update_window_entity(&state, |s, window, cx| {
             use crate::acp_agents::{AGENTS, Discovery};
+            use crate::acp_session::{AccountUsage, AccountUsageWindow};
             s.settings_section = SettingsSection::Acp;
             s.settings.acp_agents_enabled = true;
             let mut installed = std::array::from_fn(|_| None);
             for (id, path, count) in [
                 ("acp-opencode", "/home/demo/.opencode/bin/opencode", 12),
                 ("acp-antigravity", "/home/demo/.local/bin/agy", 8),
+                ("acp-omp", "/usr/bin/omp", 8),
                 ("acp-pi", "/usr/bin/pi", 41),
             ] {
                 let index = AGENTS.iter().position(|agent| agent.id == id).unwrap();
@@ -716,14 +719,48 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
                 })));
             }
             s.acp_agents = Discovery::Ready(Box::new(installed));
+            let now = chrono::Utc::now().timestamp();
+            for (id, installed, latest, usage) in [
+                ("acp-opencode", "2.4.5", "2.5.1", AccountUsage { plan: None, windows: Vec::new() }),
+                ("acp-antigravity", "1.5.26", "1.5.28", AccountUsage { plan: None, windows: vec![
+                    AccountUsageWindow { label: "5h".into(), used_percent: 42.0,
+                        resets_at: Some(now + 2 * 3600 + 24 * 60), duration_mins: Some(300) },
+                ] }),
+                ("acp-omp", "19.4.9", "19.4.11", AccountUsage { plan: None, windows: vec![
+                    AccountUsageWindow { label: "anthropic · Weekly".into(), used_percent: 88.0,
+                        resets_at: Some(now + 2 * 86400 + 3 * 3600), duration_mins: Some(10080) },
+                ] }),
+            ] {
+                let index = AGENTS.iter().position(|agent| agent.id == id).unwrap();
+                s.acp_account_usage[index] = crate::acp_usage::Usage::Ready(usage);
+                s.acp_maintenance[index] = crate::acp_agents::Maintenance::Native {
+                    installed: installed.into(),
+                    latest: Some(latest.into()),
+                };
+            }
+            let pi = AGENTS.iter().position(|agent| agent.id == "acp-pi").unwrap();
+            s.acp_maintenance[pi] = crate::acp_agents::Maintenance::Native {
+                installed: "1.8.0".into(),
+                latest: Some("1.9.0".into()),
+            };
+            s.pane_mut(1).unwrap().chat.acp_usage = Some(("acp-pi", 12000, Some(200000)));
             s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
         });
         for _ in 0..3 {
             cx.run_until_parked();
             cx.draw_frame().unwrap();
         }
-        screenshot(&mut cx, "acp-agents-dark.png");
-        cx.simulate_resize(size(px(420.0), px(720.0)));
+        for (tab, file) in [
+            ("acp-tab-usage", "acp-usage-dark.png"),
+            ("acp-tab-updates", "acp-updates-dark.png"),
+            ("acp-tab-agents", "acp-agents-dark.png"),
+        ] {
+            let bounds = cx.debug_bounds(tab).unwrap();
+            cx.simulate_click(bounds.center(), Modifiers::default());
+            cx.draw_frame().unwrap();
+            screenshot(&mut cx, file);
+        }
+        cx.simulate_resize(size(px(420.0), px(1100.0)));
         cx.update_window_entity(&state, |s, window, cx| {
             s.set_theme_preference(ThemePreference::Light, Some(window), cx);
         });
@@ -750,10 +787,11 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
 #[test]
 fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     use crate::acp_agents::{AGENTS, Discovery};
+    use crate::acp_session::{AccountUsage, AccountUsageWindow};
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let index = |id: &str| AGENTS.iter().position(|agent| agent.id == id).unwrap();
-    let (opencode, antigravity, codex, claude) = (index("acp-opencode"), index("acp-antigravity"), index("acp-codex"), index("acp-claude"));
+    let (opencode, antigravity, codex, claude, pi) = (index("acp-opencode"), index("acp-antigravity"), index("acp-codex"), index("acp-claude"), index("acp-pi"));
     cx.update_window_entity(&state, |s, window, cx| {
         s.open_settings(window, cx);
         s.settings_section = SettingsSection::Acp;
@@ -761,6 +799,7 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
         let mut installed = std::array::from_fn(|_| None);
         installed[opencode] = Some(PathBuf::from("/home/demo/.opencode/bin/opencode"));
         installed[antigravity] = Some(PathBuf::from("/home/demo/.local/bin/agy"));
+        installed[pi] = Some(PathBuf::from("/usr/bin/pi"));
         s.agent_catalog.apply_acp_probe(opencode, Some(Ok(crate::acp_session::Probe {
             models: vec![crate::acp_session::Model { id: "model-0".into(), name: "Model 0".into() }],
             current: None,
@@ -768,10 +807,35 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
         })));
         s.agent_catalog.apply_acp_probe(antigravity, Some(Err("Sign-in required. Open Settings → ACP Agents to sign in.".into())));
         s.acp_agents = Discovery::Ready(Box::new(installed));
+        s.acp_account_usage[opencode] = crate::acp_usage::Usage::Ready(AccountUsage {
+            plan: None,
+            windows: vec![AccountUsageWindow {
+                label: "5h".into(),
+                used_percent: 42.0,
+                resets_at: None,
+                duration_mins: None,
+            }],
+        });
+        s.acp_account_usage[antigravity] = crate::acp_usage::Usage::Unavailable("No report".into());
+        let chat = &mut s.pane_mut(1).unwrap().chat;
+        chat.bridge_model = Some(agent_auth::AgentModel {
+            provider: "acp-pi".into(),
+            id: "model-0".into(),
+            backend: agent_auth::ModelBackend::Shob,
+        });
+        chat.observe_status(&agent_bridge::AgentEvent::ContextUpdate(
+            agent_bridge::ContextUpdate { used: 120, size: 1000, cost: None },
+        ));
+        chat.bridge_model = None;
         cx.notify();
     });
     let name = |prefix: &str, index: usize| -> &'static str { Box::leak(format!("{prefix}-{index}").into_boxed_str()) };
     let agent = |cx: &mut VisualTestContext, index: usize| cx.debug_bounds(name("acp-agent", index));
+    let select_tab = |cx: &mut VisualTestContext, tab: &'static str| {
+        let bounds = cx.debug_bounds(tab).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+    };
     cx.draw_frame().unwrap();
     let (first, second, third, fourth) = (
         agent(&mut cx, opencode).unwrap(),
@@ -786,10 +850,59 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     assert!(cx.debug_bounds(name("acp-connect", antigravity)).is_some(), "sign-in is the primary action");
     assert!(cx.debug_bounds(name("acp-manage", antigravity)).is_none());
     assert!(cx.debug_bounds(name("acp-connect", claude)).is_some());
+    assert!(cx.debug_bounds("acp-refresh-usage").is_none());
+    assert!(cx.debug_bounds("acp-check-updates").is_none());
+
+    select_tab(&mut cx, "acp-tab-usage");
+    assert!(agent(&mut cx, opencode).is_none());
+    assert!(cx.debug_bounds("acp-check-updates").is_none());
+    assert!(cx.debug_bounds("acp-refresh-usage").is_some());
+    let card = cx.debug_bounds(name("acp-usage-card", opencode)).unwrap();
+    let meter = cx.debug_bounds(name(&format!("acp-usage-meter-{opencode}"), 0)).unwrap();
+    assert!(meter.left() > card.left() && meter.right() < card.right());
+    for index in [opencode, antigravity, pi] {
+        assert!(cx.debug_bounds(name("acp-usage-card", index)).is_some());
+    }
+    for index in [codex, claude] {
+        assert!(cx.debug_bounds(name("acp-usage-card", index)).is_none());
+    }
+    assert!(cx.debug_bounds(name("acp-session-usage", pi)).is_some());
 
     cx.simulate_resize(size(px(420.0), px(720.0)));
     cx.draw_frame().unwrap();
-    assert!(agent(&mut cx, claude).unwrap().top() > agent(&mut cx, opencode).unwrap().bottom(), "narrow windows stack every agent");
+    let card = cx.debug_bounds(name("acp-usage-card", opencode)).unwrap();
+    assert!(card.left() >= px(0.0) && card.right() <= px(420.0));
+    select_tab(&mut cx, "acp-tab-updates");
+    assert!(agent(&mut cx, opencode).is_none());
+    assert!(cx.debug_bounds("acp-refresh-usage").is_none());
+    assert!(cx.debug_bounds("acp-check-updates").is_some());
+    for index in [opencode, antigravity, pi] {
+        assert!(cx.debug_bounds(name("acp-update-status", index)).is_some());
+    }
+    for index in [codex, claude] {
+        assert!(cx.debug_bounds(name("acp-update-status", index)).is_none());
+    }
+
+    select_tab(&mut cx, "acp-tab-agents");
+    let installed = agent(&mut cx, opencode).unwrap();
+    let uninstalled = agent(&mut cx, claude).unwrap();
+    assert!(uninstalled.top() > installed.bottom(), "narrow windows stack every agent");
+    let tabs = cx.debug_bounds("acp-tab-usage").unwrap();
+    let scroll = |cx: &mut VisualTestContext, delta| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: installed.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(delta))),
+            ..Default::default()
+        });
+        cx.draw_frame().unwrap();
+    };
+    scroll(&mut cx, -240.0);
+    assert!(agent(&mut cx, claude).unwrap().top() < uninstalled.top(), "only the ACP list scrolls");
+    assert_eq!(cx.debug_bounds("acp-tab-usage").unwrap(), tabs);
+    select_tab(&mut cx, "acp-tab-usage");
+    assert_eq!(cx.debug_bounds(name("acp-usage-card", opencode)).unwrap().top(), card.top());
+    select_tab(&mut cx, "acp-tab-agents");
+    scroll(&mut cx, 240.0);
     cx.simulate_resize(size(px(1200.0), px(780.0)));
     cx.draw_frame().unwrap();
 
@@ -817,6 +930,7 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     cx.simulate_keystrokes("escape");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("settings-navigation").is_none(), "escape still closes Settings once the menu is gone");
+    assert!(cx.debug_bounds(name("acp-usage-card", opencode)).is_none());
 }
 
 #[test]

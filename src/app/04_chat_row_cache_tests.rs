@@ -743,6 +743,8 @@ struct PaneChat {
     completed_turns: u64,
     usage: Option<embedded::AgentUsage>,
     context_usage: session_context::ContextUsage,
+    // Live attribution only; restored usage is not assigned to an agent by the current selection.
+    acp_usage: Option<(&'static str, u64, Option<u64>)>,
     context_counts: std::cell::Cell<session_context::MessageCounts>,
     context_view: session_context::ContextView,
     created_at: Option<u64>,
@@ -815,6 +817,7 @@ impl Default for PaneChat {
             completed_turns: 0,
             usage: None,
             context_usage: Default::default(),
+            acp_usage: None,
             context_counts: Default::default(),
             context_view: Default::default(),
             created_at: None,

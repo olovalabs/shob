@@ -2042,21 +2042,45 @@ pub(crate) struct AccountUsageWindow {
     pub label: String,
     pub used_percent: f64,
     pub resets_at: Option<i64>,
+    pub duration_mins: Option<u64>,
 }
 
-fn codex_usage_windows(result: &Value) -> Vec<AccountUsageWindow> {
+#[derive(Clone, Debug)]
+pub(crate) struct AccountUsage {
+    pub plan: Option<String>,
+    pub windows: Vec<AccountUsageWindow>,
+}
+
+fn parse_codex_account_usage(result: &Value) -> AccountUsage {
     let limits = result["rateLimitsByLimitId"]
         .get("codex")
         .unwrap_or(&result["rateLimits"]);
-    ["primary", "secondary"]
+    let plan = limits["planType"]
+        .as_str()
+        .filter(|plan| !plan.is_empty() && *plan != "unknown")
+        .map(|plan| {
+            plan.split(['_', '-'])
+                .filter_map(|word| {
+                    let mut chars = word.chars();
+                    Some(format!(
+                        "{}{}",
+                        chars.next()?.to_uppercase(),
+                        chars.as_str()
+                    ))
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+    let windows = ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| {
             let window = &limits[key];
             let percent = window["usedPercent"].as_f64()?;
             let duration = window["windowDurationMins"].as_u64();
             let label = match duration {
-                Some(300) => "5-hour limit".into(),
-                Some(10080) => "Weekly limit".into(),
+                Some(300) => "5h".into(),
+                Some(1440) => "Daily".into(),
+                Some(10080) => "Weekly".into(),
                 Some(minutes) => format!("{minutes}-minute limit"),
                 None => format!("{key} limit"),
             };
@@ -2064,23 +2088,26 @@ fn codex_usage_windows(result: &Value) -> Vec<AccountUsageWindow> {
                 label,
                 used_percent: percent.clamp(0.0, 100.0),
                 resets_at: window["resetsAt"].as_i64(),
+                duration_mins: duration,
             })
         })
-        .collect()
+        .collect();
+    AccountUsage { plan, windows }
 }
 
-pub(crate) async fn codex_account_usage() -> Result<Vec<AccountUsageWindow>, String> {
-    let (path, cwd) = smol::unblock(|| {
-        (
-            crate::acp_agents::find_command("codex"),
-            std::env::current_dir(),
-        )
+pub(crate) async fn codex_account_usage(adapter: &Path) -> Result<AccountUsage, String> {
+    let bin = adapter.parent().map(Path::to_owned);
+    let (path, cwd) = smol::unblock(move || {
+        let path = bin
+            .and_then(|bin| crate::acp_agents::executable_in(&bin, "codex"))
+            .or_else(|| crate::acp_agents::find_command("codex"));
+        (path, tempfile::tempdir())
     })
     .await;
     let path = path.ok_or("Codex CLI not installed")?;
     let cwd = cwd.map_err(error_string)?;
     with_timeout(Duration::from_secs(15), async {
-        let mut wire = Wire::spawn(&path, ["app-server"], &cwd).await?;
+        let mut wire = Wire::spawn(&path, ["app-server"], cwd.path()).await?;
         wire.call(
             "initialize",
             json!({"clientInfo": {"name":"shob","version":env!("CARGO_PKG_VERSION")}}),
@@ -2089,11 +2116,7 @@ pub(crate) async fn codex_account_usage() -> Result<Vec<AccountUsageWindow>, Str
         wire.write(json!({"jsonrpc":"2.0","method":"initialized"}))
             .await?;
         let result = wire.call("account/rateLimits/read", Value::Null).await?;
-        let windows = codex_usage_windows(&result);
-        if windows.is_empty() {
-            return Err("No account limits reported by Codex".into());
-        }
-        Ok(windows)
+        Ok(parse_codex_account_usage(&result))
     })
     .await
 }
@@ -2102,11 +2125,21 @@ pub(crate) async fn codex_account_usage() -> Result<Vec<AccountUsageWindow>, Str
 #[test]
 fn codex_account_windows_are_not_confused_with_model_limits() {
     let result = json!({"rateLimitsByLimitId": {
-        "codex": {"primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1234}},
+        "codex": {
+            "planType": "pro",
+            "primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1234},
+            "secondary":{"usedPercent":105,"windowDurationMins":10080}
+        },
         "other": {"primary":{"usedPercent":99}}
     }});
-    let windows = codex_usage_windows(&result);
-    assert_eq!(windows.len(), 1);
+    let AccountUsage { plan, windows } = parse_codex_account_usage(&result);
+    assert_eq!(plan.as_deref(), Some("Pro"));
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0].label, "5h");
     assert_eq!(windows[0].used_percent, 42.0);
     assert_eq!(windows[0].resets_at, Some(1234));
+    assert_eq!(windows[0].duration_mins, Some(300));
+    assert_eq!(windows[1].label, "Weekly");
+    assert_eq!(windows[1].used_percent, 100.0);
+    assert_eq!(windows[1].resets_at, None);
 }
