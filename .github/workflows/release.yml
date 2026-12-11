@@ -2,7 +2,7 @@
 #
 # Cutting a release:
 #   1. bump the version in Cargo.toml and Cargo.lock and commit
-#   2. git tag -a v<version> -m "Shob v<version>" && git push --follow-tags
+#   2. git tag -a v<version> -m "Short release summary" && git push --follow-tags
 # Run `gh workflow run release.yml --ref main` to warm release caches without publishing.
 
 name: Release
@@ -62,9 +62,31 @@ jobs:
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
 
+  create-release:
+    name: Create release from tag notes
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish release notes
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            exit 0
+          fi
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-from-tag \
+            --title "Shob $GITHUB_REF_NAME" "${flags[@]}"
+
   publish-linux:
     name: Publish Linux x64
-    needs: [verify, build-linux]
+    needs: [create-release, build-linux]
     if: github.event_name == 'push'
     uses: ./.github/workflows/publish-portable.yml
     with:
@@ -72,7 +94,7 @@ jobs:
 
   publish-windows:
     name: Publish Windows x64
-    needs: [verify, build-windows]
+    needs: [create-release, build-windows]
     if: github.event_name == 'push'
     uses: ./.github/workflows/publish-portable.yml
     with:
@@ -80,8 +102,8 @@ jobs:
 
   publish-other-portables:
     name: Publish ${{ matrix.target }}
-    needs: [verify, build-other-portables]
-    if: ${{ !cancelled() && needs.verify.result == 'success' && github.event_name == 'push' }}
+    needs: [create-release, build-other-portables]
+    if: ${{ !cancelled() && needs.create-release.result == 'success' && github.event_name == 'push' }}
     strategy:
       fail-fast: false
       matrix:
@@ -93,7 +115,7 @@ jobs:
 
   windows-packages:
     name: Windows MSI installer
-    needs: [verify, build-windows]
+    needs: [create-release, build-windows]
     if: github.event_name == 'push'
     runs-on: windows-latest
     timeout-minutes: 90
@@ -194,7 +216,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
           files: |
             shob-x86_64-pc-windows-msvc.msi
             shob-x86_64-pc-windows-msvc.msi.sha256
@@ -202,7 +223,7 @@ jobs:
 
   linux-packages:
     name: deb, rpm, Arch and AppImage
-    needs: [verify, build-linux]
+    needs: [create-release, build-linux]
     if: github.event_name == 'push'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -578,7 +599,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             shob_*.deb

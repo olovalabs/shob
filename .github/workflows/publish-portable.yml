@@ -34,7 +34,6 @@ jobs:
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: shob-${{ inputs.target }}.*
-          generate_release_notes: true
           fail_on_unmatched_files: true
 
       - uses: actions/checkout@v6
