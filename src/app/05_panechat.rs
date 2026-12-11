@@ -235,6 +235,11 @@ impl PaneChat {
             .unwrap_or(levels[0].as_str())
     }
 
+    fn can_request_plan(&self) -> bool {
+        !agent_bridge::rpc_backend_requested()
+            || self.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+    }
+
     fn ensure_agent(&mut self, cwd: PathBuf) -> Result<(), String> {
         if self.running
             || (self.bridge.is_some()
@@ -836,6 +841,7 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
 fn agent_slash_completions(
     value: &str,
     installed: &[harness::types::Skill],
+    can_request_plan: bool,
 ) -> Vec<completion::CompletionItem> {
     if value.starts_with('@') && !value.chars().any(char::is_whitespace) {
         let query = value.to_lowercase();
@@ -877,7 +883,7 @@ fn agent_slash_completions(
                 .iter()
                 .filter(|(name, _)| {
                     name.starts_with(&query)
-                        && (*name != "/plan" || !agent_bridge::rpc_backend_requested())
+                        && (*name != "/plan" || can_request_plan)
                 })
                 .map(|(name, description)| completion::CompletionItem {
                     value: (*name).into(),

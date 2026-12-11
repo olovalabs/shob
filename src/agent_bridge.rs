@@ -565,10 +565,36 @@ impl AgentBridge {
     }
 
     pub(crate) fn send_turn(&mut self, turn: TurnPrompt<'_>) -> Result<(), String> {
-        if matches!(self.backend, Backend::Acp(_))
-            && (turn.mode != TurnMode::Chat || turn.browser.is_some())
-        {
-            return Err("Shob Plan Mode and @browser are not supported by ACP agents.".into());
+        if let Backend::Acp(bridge) = &self.backend {
+            let planning = turn.mode == TurnMode::Plan;
+            let (text, context) = if turn.mode == TurnMode::Chat {
+                prepare_prompt(
+                    turn.text,
+                    turn.context,
+                    turn.browser,
+                    browser_automation::SUPPORTED,
+                    turn.skill_input,
+                )?
+            } else {
+                (
+                    Cow::Borrowed(turn.skill_input.unwrap_or(turn.text)),
+                    turn.context,
+                )
+            };
+            let mut prompt = turn
+                .system_prompt_suffix
+                .as_deref()
+                .map_or_else(String::new, |suffix| format!("{suffix}\n\n"));
+            if planning {
+                prompt.push_str(crate::agent_plan::ACP_INSTRUCTIONS);
+                prompt.push_str("\n\n");
+            }
+            prompt.push_str(context.as_deref().unwrap_or(&text));
+            let browser = (turn.mode == TurnMode::Chat
+                && browser_automation::SUPPORTED
+                && has_browser_mention(turn.text))
+            .then(|| self.browser.clone());
+            return bridge.prompt(prompt, planning, browser);
         }
         if turn.mode == TurnMode::Plan {
             let suffix = turn.system_prompt_suffix.as_deref().map_or_else(
@@ -633,13 +659,7 @@ impl AgentBridge {
                 }
                 sent
             }
-            Backend::Acp(bridge) => {
-                let prompt = context.as_deref().unwrap_or(prompt);
-                bridge.prompt(system_prompt_suffix.as_deref().map_or_else(
-                    || prompt.to_owned(),
-                    |instructions| format!("{instructions}\n\n{prompt}"),
-                ))
-            }
+            Backend::Acp(_) => unreachable!("ACP turns use their own dispatch"),
             Backend::Rpc(_) if planning => Err("Plan Mode requires the embedded backend.".into()),
             Backend::Rpc(bridge) => {
                 let prompt = if resume.is_some() {

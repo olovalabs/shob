@@ -787,14 +787,14 @@ fn skills_add_and_slash_completion_draft_without_sending() {
 #[test]
 fn agent_slash_menu_filters_only_command_input() {
     let names = |input: &str| {
-        agent_slash_completions(input, &[])
+        agent_slash_completions(input, &[], true)
             .into_iter()
             .map(|item| item.value)
             .collect::<Vec<_>>()
     };
-    let embedded_backend = !agent_bridge::rpc_backend_requested();
-    assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len() - usize::from(!embedded_backend));
-    assert_eq!(names("/pl").contains(&"/plan".into()), embedded_backend);
+    assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len());
+    assert_eq!(names("/pl"), vec!["/plan"]);
+    assert!(agent_slash_completions("/pl", &[], false).is_empty());
     assert_eq!(names("/mo"), vec!["/model"]);
     assert_eq!(names("/TH"), vec!["/thinking"]);
     assert!(names("/thinking high").is_empty());

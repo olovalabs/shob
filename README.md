@@ -46,6 +46,8 @@ In desktop agent chat, ask for an inline stacked bar chart. For example: “Char
 
 Open **Browser** from an agent thread’s right panel on Linux, macOS, or Windows. See the [Browser setup requirements](docs/guide.md#right-panel-and-git).
 
+Start a chat request with `@browser` to let the agent use the Browser pane for that turn. This also works with ACP agents that support HTTP MCP, including Antigravity CLI. `/plan` works with ACP agents that expose a reversible Plan Mode; leave Plan Mode before using `@browser`.
+
 To install the shared Chromium engine without opening the panel, run
 `shob browser install` (or `cargo run --locked -- browser install` from source).
 Chromium's terminal logs are quiet by default. To see them when troubleshooting,

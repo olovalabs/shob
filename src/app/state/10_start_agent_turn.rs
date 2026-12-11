@@ -95,15 +95,9 @@ impl AppState {
         }
         let acp = self.pane_ref(pane_id).and_then(|pane| pane.chat.selected_model.as_ref())
             .is_some_and(agent_auth::AgentModel::is_acp);
-        if acp && (!self.settings.acp_agents_enabled || mode != agent_bridge::TurnMode::Chat
-            || agent_bridge::has_browser_mention(&prompt)) {
-            let error = if self.settings.acp_agents_enabled {
-                "Shob Plan Mode and @browser are not supported by ACP agents."
-            } else {
-                "Enable ACP agents in Settings to use this model."
-            };
+        if acp && !self.settings.acp_agents_enabled {
             if let Some(pane) = self.pane_mut(pane_id) {
-                pane.chat.startup_error = Some(error.into());
+                pane.chat.startup_error = Some("Enable ACP agents in Settings to use this model.".into());
             }
             cx.notify();
             return false;

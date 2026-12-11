@@ -782,7 +782,7 @@ impl AppState {
                 let status = match command.as_str() {
                     "/help" => AGENT_SLASH_COMMANDS
                         .iter()
-                        .filter(|(name, _)| *name != "/plan" || !agent_bridge::rpc_backend_requested())
+                        .filter(|(name, _)| *name != "/plan" || pane.chat.can_request_plan())
                         .map(|(name, description)| format!("{name} — {description}"))
                         .collect::<Vec<_>>()
                         .join("\n"),

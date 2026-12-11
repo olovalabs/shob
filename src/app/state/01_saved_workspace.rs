@@ -618,7 +618,7 @@ impl AppState {
                     }
                     pane.chat.terminal_draft = saved_pane.draft.clone();
                     pane.chat.agent_draft = saved_pane.agent_draft.clone();
-                    pane.chat.plan_mode = saved_pane.plan_mode && !agent_bridge::rpc_backend_requested();
+                    pane.chat.plan_mode = saved_pane.plan_mode && pane.chat.can_request_plan();
                     if pane.chat.plan_mode && self.settings.restore.agent_history {
                         pane.chat.pending_plan = saved_pane.pending_plan.clone();
                     }

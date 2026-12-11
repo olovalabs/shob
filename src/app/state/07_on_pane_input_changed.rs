@@ -46,7 +46,8 @@ impl AppState {
     }
 
     fn update_agent_completions(&mut self, pane_id: usize, value: String, cx: &mut Context<Self>) {
-        let items = agent_slash_completions(&value, &self.skills.catalog.installed);
+        let can_request_plan = self.pane_ref(pane_id).is_some_and(|pane| pane.chat.can_request_plan());
+        let items = agent_slash_completions(&value, &self.skills.catalog.installed, can_request_plan);
         let browser_mentioned = agent_bridge::has_browser_mention(&value);
         let skill_mentioned = skills::mention(&value);
         let prompt_empty = value.trim().is_empty();

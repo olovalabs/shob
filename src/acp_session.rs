@@ -18,7 +18,10 @@ use crate::agent_bridge::{
 };
 use crate::agent_interaction::{self, Request, Response};
 
+mod mcp;
 mod pi;
+
+use crate::browser_automation::{self, Turn};
 
 pub(crate) async fn clean_up_dictation(
     provider: &str,
@@ -86,7 +89,8 @@ pub(crate) async fn clean_up_dictation(
                 )
                 .await?;
                 let (mut session, _) =
-                    Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation")).await?;
+                    Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation"), false)
+                        .await?;
                 session.clean_up_dictation(model, transcript).await
             }
             DictationCleanup::Unavailable => {
@@ -156,6 +160,8 @@ pub(crate) struct Probe {
 struct Prompt {
     text: String,
     effort: Option<String>,
+    planning: bool,
+    browser: Option<Turn>,
 }
 
 pub(crate) struct Bridge {
@@ -272,7 +278,7 @@ impl Bridge {
                 let result = match result {
                     Some(Ok(overridden)) => {
                         had_override = overridden;
-                        session.turn(prompt.text, &output, &approvals, &stop).await
+                        session.run(prompt, &output, &approvals, &stop).await
                     }
                     Some(Err(error)) => Err(error),
                     None => {
@@ -313,11 +319,18 @@ impl Bridge {
         }
     }
 
-    pub(crate) fn prompt(&self, prompt: String) -> Result<(), String> {
+    pub(crate) fn prompt(
+        &self,
+        text: String,
+        planning: bool,
+        browser: Option<Turn>,
+    ) -> Result<(), String> {
         self.prompts
             .try_send(Prompt {
-                text: prompt,
+                text,
                 effort: self.effort.lock().unwrap().clone(),
+                planning,
+                browser,
             })
             .map_err(|_| "The ACP agent is busy or has closed.".into())
     }
@@ -415,7 +428,7 @@ pub(crate) async fn probe_with_cache(
             cache_session(agent, &path, cwd, CliSession::Pi(session));
             return Ok(probe);
         }
-        let (session, catalog) = Session::open(agent, &path, cwd).await?;
+        let (session, catalog) = Session::open(agent, &path, cwd, retain).await?;
         let probe = Probe {
             models: catalog.models.clone(),
             current: catalog.current.clone(),
@@ -679,16 +692,22 @@ impl CliSession {
         }
     }
 
-    async fn turn(
+    async fn run(
         &mut self,
-        prompt: String,
+        prompt: Prompt,
         events: &EventQueue<AgentEvent>,
         approvals: &Approvals,
         stop: &Receiver<()>,
     ) -> Result<(), String> {
         match self {
-            Self::Acp(session) => session.turn(prompt, events, approvals, stop).await,
-            Self::Pi(session) => session.turn(prompt, events, approvals, stop).await,
+            Self::Acp(session) => session.run_turn(prompt, events, approvals, stop).await,
+            Self::Pi(_) if prompt.browser.is_some() => {
+                Err("This Pi connection does not accept Shob's Browser MCP server.".into())
+            }
+            Self::Pi(_) if prompt.planning => {
+                Err("This Pi connection does not expose a native Plan Mode.".into())
+            }
+            Self::Pi(session) => session.turn(prompt.text, events, approvals, stop).await,
         }
     }
 }
@@ -829,7 +848,7 @@ async fn open_selected_at(
         let mut session = if agent.uses_pi_rpc(path) {
             CliSession::Pi(pi::Session::open(path, cwd).await?)
         } else {
-            let (session, _) = Session::open(agent, path, cwd).await?;
+            let (session, _) = Session::open(agent, path, cwd, true).await?;
             CliSession::Acp(session)
         };
         session.select(id).await?;
@@ -980,6 +999,61 @@ struct Session {
     catalog: Catalog,
     effort: Effort,
     effort_id: Option<String>,
+    browser: Option<mcp::BrowserServer>,
+    plan_modes: Option<PlanModes>,
+}
+
+struct PlanModes {
+    config: Option<String>,
+    initial: String,
+}
+
+impl PlanModes {
+    fn from_response(response: &Value) -> Option<Self> {
+        let select = response["configOptions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|option| option["type"] == "select" && option["category"] == "mode");
+        let (config, state, choices, value_key) = if let Some(option) = select {
+            (
+                Some(option["id"].as_str()?.to_owned()),
+                &option["currentValue"],
+                &option["options"],
+                "value",
+            )
+        } else {
+            let modes = &response["modes"];
+            (
+                None,
+                &modes["currentModeId"],
+                &modes["availableModes"],
+                "id",
+            )
+        };
+        let current = state.as_str()?;
+        let choices = choices.as_array()?.iter().flat_map(|choice| {
+            choice["options"]
+                .as_array()
+                .map_or(std::slice::from_ref(choice), Vec::as_slice)
+        });
+        let mut has_plan = false;
+        let mut initial = None;
+        for choice in choices.filter_map(|choice| choice[value_key].as_str()) {
+            if choice == "plan" {
+                has_plan = true;
+            } else if !choice.is_empty()
+                && (choice == current
+                    || (current == "plan" && matches!(choice, "default" | "build")))
+            {
+                initial = Some(choice);
+            }
+        }
+        Some(Self {
+            config,
+            initial: initial.filter(|_| has_plan)?.to_owned(),
+        })
+    }
 }
 
 fn effort_option(options: &Value) -> (Option<String>, Effort) {
@@ -1027,9 +1101,14 @@ fn effort_option(options: &Value) -> (Option<String>, Effort) {
 }
 
 impl Session {
-    async fn open(agent: &Agent, path: &Path, cwd: &Path) -> Result<(Self, Catalog), String> {
+    async fn open(
+        agent: &Agent,
+        path: &Path,
+        cwd: &Path,
+        chat: bool,
+    ) -> Result<(Self, Catalog), String> {
         let wire = Wire::spawn(path, agent.args, cwd).await?;
-        Self::open_wire(agent, wire, cwd, None).await
+        Self::open_wire(agent, wire, cwd, None, chat).await
     }
 
     async fn open_wire(
@@ -1037,6 +1116,7 @@ impl Session {
         mut wire: Wire,
         cwd: &Path,
         required_mode: Option<&str>,
+        chat: bool,
     ) -> Result<(Self, Catalog), String> {
         let init = wire
             .call(
@@ -1051,7 +1131,17 @@ impl Session {
         if init["protocolVersion"] != 1 {
             return Err("The agent does not support ACP protocol version 1.".into());
         }
-        let params = json!({"cwd": cwd, "mcpServers": []});
+        let capabilities = &init["agentCapabilities"];
+        let browser = if chat
+            && browser_automation::SUPPORTED
+            && capabilities["mcpCapabilities"]["http"] == true
+        {
+            Some(mcp::BrowserServer::start().await?)
+        } else {
+            None
+        };
+        let servers: Vec<_> = browser.iter().map(mcp::BrowserServer::definition).collect();
+        let params = json!({"cwd": cwd, "mcpServers": servers});
         let mut response = wire.call("session/new", params.clone()).await;
         if response.as_ref().is_err_and(|error| error == AUTH_MESSAGE)
             && let Some(method) = existing_auth_method(agent, &init["authMethods"], |key| {
@@ -1086,6 +1176,8 @@ impl Session {
                 catalog: catalog.clone(),
                 effort,
                 effort_id,
+                browser,
+                plan_modes: PlanModes::from_response(&response),
             },
             catalog,
         ))
@@ -1111,6 +1203,40 @@ impl Session {
         let response = self.configure(method, params, true).await?;
         let selected = Catalog::from_session(&response);
         self.catalog.current = Some(selected.current.unwrap_or_else(|| id.to_owned()));
+        Ok(())
+    }
+
+    async fn set_plan_mode(&mut self, planning: bool) -> Result<(), String> {
+        let modes = self
+            .plan_modes
+            .as_ref()
+            .ok_or("This ACP agent does not advertise a reversible Plan Mode.")?;
+        let target = if planning { "plan" } else { &modes.initial }.to_owned();
+        if let Some(config) = &modes.config {
+            let config = config.clone();
+            let result = self
+                .configure(
+                    "session/set_config_option",
+                    json!({"sessionId": self.id, "configId": config, "value": target}),
+                    false,
+                )
+                .await?;
+            if !result["configOptions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|option| option["id"] == config && option["currentValue"] == target)
+            {
+                return Err("The ACP agent did not confirm the mode change.".into());
+            }
+        } else {
+            self.configure(
+                "session/set_mode",
+                json!({"sessionId": self.id, "modeId": target}),
+                false,
+            )
+            .await?;
+        }
         Ok(())
     }
 
@@ -1245,25 +1371,39 @@ impl Session {
         }
     }
 
-    async fn turn(
+    async fn run_turn(
         &mut self,
-        prompt: String,
+        prompt: Prompt,
         events: &EventQueue<AgentEvent>,
         approvals: &Approvals,
         stop: &Receiver<()>,
     ) -> Result<(), String> {
+        let _browser = if let Some(turn) = prompt.browser {
+            Some(self.browser.as_ref().ok_or("This ACP agent does not advertise HTTP MCP support for Shob's Browser pane.")?.grant(turn))
+        } else {
+            None
+        };
+        if prompt.planning {
+            with_timeout(SETUP_TIMEOUT, self.set_plan_mode(true)).await?;
+            if stop.try_recv().is_ok() {
+                return with_timeout(SETUP_TIMEOUT, self.set_plan_mode(false)).await;
+            }
+        }
+        let mut plan = prompt.planning.then(|| String::with_capacity(1024));
         let id = with_timeout(
             CANCEL_TIMEOUT,
             self.wire.start_call(
                 "session/prompt",
                 json!({
                     "sessionId": self.id,
-                    "prompt": [{"type": "text", "text": prompt}]
+                    "prompt": [{"type": "text", "text": prompt.text}]
                 }),
             ),
         )
         .await?;
-        let cancelled = self.receive_turn(id, events, approvals, stop).await?;
+        let (cancelled, finished) = self
+            .receive_turn(id, events, approvals, stop, &mut plan)
+            .await?;
         if cancelled {
             with_timeout(CANCEL_TIMEOUT, async {
                 self.wire.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.id}})).await?;
@@ -1275,6 +1415,25 @@ impl Session {
                     self.handle_out_of_turn(&message, events).await?;
                 }
             }).await?;
+        }
+        if let Some(plan) = plan {
+            with_timeout(SETUP_TIMEOUT, self.set_plan_mode(false)).await?;
+            if finished && stop.try_recv().is_err() {
+                if let Ok(proposal) = crate::agent_plan::Proposal::new(&plan) {
+                    emit(events, AgentEvent::Plan(proposal)).await;
+                } else if !plan.trim().is_empty() {
+                    emit(events, AgentEvent::Text(plan)).await;
+                } else {
+                    emit(
+                        events,
+                        AgentEvent::Error(
+                            "No plan received. Ask the ACP agent for a shorter Markdown plan."
+                                .into(),
+                        ),
+                    )
+                    .await;
+                }
+            }
         }
         Ok(())
     }
@@ -1307,7 +1466,9 @@ impl Session {
         events: &EventQueue<AgentEvent>,
         approvals: &Approvals,
         stop: &Receiver<()>,
-    ) -> Result<bool, String> {
+        plan: &mut Option<String>,
+    ) -> Result<(bool, bool), String> {
+        let mut overflowed = false;
         loop {
             let message = race(async { Some(self.wire.read().await) }, async {
                 let _ = stop.recv().await;
@@ -1315,7 +1476,7 @@ impl Session {
             })
             .await;
             let Some(message) = message else {
-                return Ok(true);
+                return Ok((true, false));
             };
             let message = message?;
             match message["method"].as_str() {
@@ -1324,14 +1485,26 @@ impl Session {
                         self.update_options(options, false);
                         emit(events, AgentEvent::AcpEffort(self.effort.clone())).await;
                     } else if let Some(event) = update_event(&message["params"]["update"]) {
-                        emit(events, event).await;
+                        match (plan.as_mut(), event) {
+                            (Some(plan), AgentEvent::Text(text)) => {
+                                if plan.len() + text.len() > crate::agent_plan::MAX_MARKDOWN_BYTES {
+                                    overflowed = true;
+                                    plan.clear();
+                                } else if !overflowed {
+                                    plan.push_str(&text);
+                                }
+                            }
+                            (_, event) => emit(events, event).await,
+                        }
                     }
                 }
                 Some("session/request_permission")
                     if message["params"]["sessionId"] == self.id && message.get("id").is_some() =>
                 {
                     let result = race(
-                        async { Some(approval(&message["params"], approvals).await) },
+                        async {
+                            Some(approve_tool(&message["params"], approvals, plan.is_some()).await)
+                        },
                         async {
                             let _ = stop.recv().await;
                             None
@@ -1342,13 +1515,13 @@ impl Session {
                     let result = result.unwrap_or_else(|| json!({"outcome": "cancelled"}));
                     with_timeout(CANCEL_TIMEOUT, self.wire.write(json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": result}}))).await?;
                     if cancelled {
-                        return Ok(true);
+                        return Ok((true, false));
                     }
                 }
                 Some(_) => self.wire.reject(&message).await?,
                 None if message["id"] == id => {
-                    rpc_result(message)?;
-                    return Ok(false);
+                    let response = rpc_result(message)?;
+                    return Ok((false, response["stopReason"] == "end_turn"));
                 }
                 _ => {}
             }
@@ -1357,6 +1530,10 @@ impl Session {
 }
 
 async fn approval(params: &Value, approvals: &Approvals) -> Value {
+    approve_tool(params, approvals, false).await
+}
+
+async fn approve_tool(params: &Value, approvals: &Approvals, planning: bool) -> Value {
     let options = &params["options"];
     let option = |kind: &str| {
         options
@@ -1368,10 +1545,13 @@ async fn approval(params: &Value, approvals: &Approvals) -> Value {
             .filter(|id| !id.trim().is_empty())
     };
     let cancelled = || json!({"outcome": "cancelled"});
+    let selected = |id| json!({"outcome": "selected", "optionId": id});
+    if planning && !matches!(params["toolCall"]["kind"].as_str(), Some("read" | "search")) {
+        return option("reject_once").map_or_else(cancelled, selected);
+    }
     let Some(allow) = option("allow_once") else {
         return cancelled();
     };
-    let selected = |id| json!({"outcome": "selected", "optionId": id});
     if approvals.permits(&params["toolCall"]) {
         return selected(allow);
     }
@@ -1847,13 +2027,14 @@ printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
             let agent = crate::acp_agents::by_id(crate::acp_agents::OPENCODE_ID).unwrap();
             let wire = Wire::spawn(Path::new("/bin/sh"), ["-c", script], scratch.path()).await?;
             assert!(
-                Session::open_wire(agent, wire, scratch.path(), Some("wrong-mode"))
+                Session::open_wire(agent, wire, scratch.path(), Some("wrong-mode"), false)
                     .await
                     .is_err()
             );
             let wire = Wire::spawn(Path::new("/bin/sh"), ["-c", script], scratch.path()).await?;
             let (mut session, _) =
-                Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation")).await?;
+                Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation"), false)
+                    .await?;
             assert_eq!(
                 session.clean_up_dictation("", "hello world").await?,
                 "Hello, world!"
@@ -1959,7 +2140,7 @@ expect() {
 expect '"method":"initialize"' '"protocolVersion":1'
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 expect '"method":"session/new"'
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[{"id":"model","type":"select","category":"model","currentValue":"p/first","options":[{"group":"p","name":"P","options":[{"value":"p/first","name":"First"},{"value":"p/second","name":"Second"}]}]}]}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[{"id":"model","type":"select","category":"model","currentValue":"p/first","options":[{"group":"p","name":"P","options":[{"value":"p/first","name":"First"},{"value":"p/second","name":"Second"}]}]},{"id":"mode","type":"select","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"plan"}]}]}}'
 expect '"method":"session/set_config_option"' '"value":"p/second"' '"sessionId":"s"'
 printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"verbosity","type":"select","category":"thought_level","currentValue":"base","options":[{"group":"tiers","name":"Tiers","options":[{"value":"base","name":"Base"},{"value":"deep-v2","name":"Extended"}]}]}]}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
@@ -1980,6 +2161,16 @@ expect '"id":"cancel"' '"outcome":"cancelled"'
 expect '"method":"session/cancel"' '"sessionId":"s"'
 printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":0,"size":200}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{"stopReason":"cancelled"}}'
+expect '"method":"session/set_config_option"' '"configId":"mode"' '"value":"plan"'
+printf '%s\n' '{"jsonrpc":"2.0","id":8,"result":{"configOptions":[{"id":"mode","currentValue":"plan"}]}}'
+expect '"method":"session/prompt"' '"text":"Plan this"'
+printf '%s\n' '{"jsonrpc":"2.0","id":"edit","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"edit-1","title":"Edit file","kind":"edit"},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}'
+expect '"id":"edit"' '"optionId":"no"'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\u0023 Plan\n\n"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"1. Review and test."}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":9,"result":{"stopReason":"end_turn"}}'
+expect '"method":"session/set_config_option"' '"configId":"mode"' '"value":"default"'
+printf '%s\n' '{"jsonrpc":"2.0","id":10,"result":{"configOptions":[{"id":"mode","currentValue":"default"}]}}'
 "#).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -1988,7 +2179,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{"stopReason":"cancelled"}}'
             let probe = probe_with_cache(agent, executable.clone(), Some(root.path()), false).await?;
             assert_eq!(probe.models[1].id, "p/second");
             assert!(probe.effort.choices.is_empty());
-            let (mut session, catalog) = Session::open(agent, &executable, root.path()).await?;
+            let (mut session, catalog) = Session::open(agent, &executable, root.path(), true).await?;
             assert_eq!(catalog.models[1].name, "Second");
             session.select("p/second").await?;
             assert_eq!(session.effort.selected(Some("deep-v2")).unwrap().name, "Extended");
@@ -2000,8 +2191,9 @@ printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{"stopReason":"cancelled"}}'
             let (request_sender, requests) = smol::channel::bounded(1);
             let (approvals, _changes) = Approvals::new(request_sender, PermissionMode::Ask);
             let (cancel, stop) = smol::channel::bounded(1);
+            let prompt = |text: &str, planning| Prompt { text: text.into(), planning, effort: None, browser: None };
             let (result, ()) = smol::future::zip(
-                session.turn("Hello".into(), &events, &approvals, &stop),
+                session.run(prompt("Hello", false), &events, &approvals, &stop),
                 async {
                     let req = requests.recv().await.unwrap();
                     assert_eq!(req.title, "Read file");
@@ -2021,7 +2213,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{"stopReason":"cancelled"}}'
             assert!(matches!(&events.drain().0[..], [AgentEvent::AcpEffort(effort)]
                 if effort.current.as_deref() == Some("base")));
             let (result, ()) = smol::future::zip(
-                session.turn("Stop".into(), &events, &approvals, &stop),
+                session.run(prompt("Stop", false), &events, &approvals, &stop),
                 async {
                     let _request = requests.recv().await.unwrap();
                     cancel.try_send(()).unwrap();
@@ -2031,6 +2223,11 @@ printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{"stopReason":"cancelled"}}'
             result?;
             assert!(matches!(&events.drain().0[..], [AgentEvent::ContextUpdate(usage)]
                 if usage.used == 0 && usage.size == 200 && usage.cost.is_none()));
+            approvals.mode.store(PermissionMode::Full.value(), Ordering::Release);
+            session.run(prompt("Plan this", true), &events, &approvals, &stop).await?;
+            assert!(matches!(&events.drain().0[..], [AgentEvent::Plan(proposal)]
+                if proposal.markdown == "# Plan\n\n1. Review and test."));
+            assert!(requests.is_empty());
             Ok(())
         }))
         .unwrap();
