@@ -287,6 +287,7 @@ async fn run_turns(
         .required_final_tool
         .filter(|_| pending_assistant.is_none());
     let mut reminder = None;
+    let mut recovered_reasoning = false;
     let mut allow_correction =
         config.recovery.recover_malformed_calls && pending_assistant.is_none();
     // Check for steering messages at start (user may have typed while waiting).
@@ -349,6 +350,7 @@ async fn run_turns(
                         stream_fn,
                         reminder.take(),
                         std::mem::take(&mut allow_correction),
+                        &mut recovered_reasoning,
                     )
                     .await?;
                     new_messages.push(AgentMessage::Assistant(Box::new(message.clone())));
@@ -760,6 +762,110 @@ impl ProviderMessageCache {
     }
 }
 
+const REASONING_CONTINUATION: &str = "Continue the original task from the evidence and tool results already available. Do not repeat the earlier reasoning or repeat tools whose results are already sufficient. Take the next concrete step now, or answer directly if the task is complete.";
+
+// Use oh-my-pi's exact suffix-cycle thresholds. The bounded byte window
+// avoids scanning accumulated reasoning on every streaming delta.
+#[derive(Default)]
+struct ReasoningCycle {
+    tail: Vec<u8>,
+    since_scan: usize,
+}
+
+impl ReasoningCycle {
+    fn push(&mut self, text: &str) -> bool {
+        const TAIL: usize = 4096;
+        const STRIDE: usize = 128;
+        let bytes = text.as_bytes();
+        if bytes.len() >= TAIL {
+            self.tail.clear();
+            self.tail.extend_from_slice(&bytes[bytes.len() - TAIL..]);
+        } else {
+            let drop = (self.tail.len() + bytes.len()).saturating_sub(TAIL);
+            self.tail.drain(..drop);
+            self.tail.extend_from_slice(bytes);
+        }
+        self.since_scan += bytes.len();
+        if self.since_scan < STRIDE {
+            return false;
+        }
+        self.since_scan = 0;
+        let end = self.tail.len();
+        for width in 1..=1024.min(end / 3) {
+            let unit = &self.tail[end - width..];
+            let short_prose =
+                width <= 60 && !unit.contains(&b'\n') && unit.iter().any(u8::is_ascii_alphabetic);
+            let repeats = if short_prose {
+                4.max(180_usize.div_ceil(width))
+            } else {
+                3.max(1024_usize.div_ceil(width))
+            };
+            if width * repeats <= end
+                && self.tail[..end - width]
+                    .rchunks_exact(width)
+                    .take(repeats - 1)
+                    .all(|prior| prior == unit)
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn exhausted_in_reasoning(message: &AssistantMessage) -> bool {
+    message.stop_reason == StopReason::Length
+        && message.content.iter().any(|block| {
+            matches!(
+                block, Content::Thinking(thought) if !thought.thinking.trim().is_empty()
+            )
+        })
+        && message.content.iter().all(|block| match block {
+            Content::Thinking(_) => true,
+            Content::Text(text) => text.text.trim().is_empty(),
+            _ => false,
+        })
+}
+
+async fn continue_after_reasoning(
+    config: &AgentLoopConfig,
+    emit: &Arc<dyn AgentEmitter>,
+    stream_fn: &StreamFn,
+    llm_context: &mut ai::types::Context,
+    provider_cache: &mut ProviderMessageCache,
+    cache_enabled: bool,
+    opts: &ai::SimpleStreamOptions,
+) -> Option<ai::AssistantMessageEventStream> {
+    emit_event(
+        emit,
+        AgentEvent::RetryScheduled {
+            attempt: 1,
+            max_retries: 1,
+            delay_ms: 0,
+            error: "Reasoning stalled without producing an answer or tool call".into(),
+        },
+    )
+    .await;
+    if !may_recover(config) {
+        return None;
+    }
+    if cache_enabled {
+        llm_context.messages = std::mem::take(&mut provider_cache.messages);
+    }
+    llm_context
+        .messages
+        .push(Message::User(ai::types::UserMessage::new(
+            REASONING_CONTINUATION,
+            crate::clock::now_ms(),
+        )));
+    let response = stream_fn(&config.model, llm_context, opts);
+    llm_context.messages.pop();
+    if cache_enabled {
+        provider_cache.restore_messages(std::mem::take(&mut llm_context.messages));
+    }
+    Some(response)
+}
+
 /// Stream one assistant response, folding protocol events into the partial
 /// message and emitting agent `Message*` events. Mirrors TS
 /// `streamAssistantResponse`.
@@ -773,6 +879,7 @@ impl ProviderMessageCache {
         first_text_ms = tracing::field::Empty
     )
 )]
+#[allow(clippy::too_many_arguments)]
 async fn stream_assistant_response(
     context: &mut AgentContext,
     config: &AgentLoopConfig,
@@ -781,6 +888,7 @@ async fn stream_assistant_response(
     stream_fn: &StreamFn,
     reminder: Option<&str>,
     mut allow_correction: bool,
+    recovered_reasoning: &mut bool,
 ) -> Result<(AssistantMessage, EarlyToolPreparation), AgentError> {
     let mut diagnostics =
         AssistantRequestDiagnostics::new(context.messages.len(), context.tools.len());
@@ -878,6 +986,12 @@ async fn stream_assistant_response(
     let mut added_partial = false;
     let mut first_poll = true;
     let mut first_text_seen = false;
+    let guard_enabled = config.model.id.to_ascii_lowercase().contains("deepseek")
+        && !std::env::var("SHOB_NO_THINKING_LOOP_GUARD").is_ok_and(|value| value == "1");
+    let mut cycle = ReasoningCycle::default();
+    let mut visible_or_tool = reminder.is_some();
+    let mut discarded_usage: Option<ai::types::Usage> = None;
+    let mut announce_restart = false;
 
     loop {
         let poll_started = diagnostics.enabled.then(Instant::now);
@@ -908,6 +1022,43 @@ async fn stream_assistant_response(
                     first_text_ms = (elapsed_ns / 1_000_000) as u64,
                     "model first text delta"
                 );
+            }
+        }
+        if guard_enabled && !*recovered_reasoning && !visible_or_tool {
+            match &event {
+                AssistantMessageEvent::TextDelta { delta, .. } if !delta.trim().is_empty() => {
+                    visible_or_tool = true;
+                }
+                AssistantMessageEvent::ToolCallStart { .. }
+                | AssistantMessageEvent::ToolCallDelta { .. }
+                | AssistantMessageEvent::ToolCallEnd { .. } => {
+                    visible_or_tool = true;
+                }
+                AssistantMessageEvent::ThinkingDelta { delta, partial, .. }
+                    if cycle.push(delta) && may_recover(config) =>
+                {
+                    *recovered_reasoning = true;
+                    if let Some(next) = continue_after_reasoning(
+                        config,
+                        emit,
+                        stream_fn,
+                        &mut llm_context,
+                        provider_cache,
+                        cache_enabled,
+                        &opts,
+                    )
+                    .await
+                    {
+                        discarded_usage = Some(partial.usage.clone());
+                        response = next;
+                        announce_restart = added_partial;
+                        thinking_started.clear();
+                        thinking_durations.clear();
+                        allow_correction = false;
+                        continue;
+                    }
+                }
+                _ => {}
             }
         }
         // Even an abandoned stream can have offered speculative work. Only
@@ -951,6 +1102,19 @@ async fn stream_assistant_response(
             _ => {}
         }
         match &event {
+            AssistantMessageEvent::Start { partial } if added_partial && announce_restart => {
+                announce_restart = false;
+                diagnostics
+                    .emit_agent_event(
+                        emit,
+                        AgentEvent::MessageUpdate {
+                            message_id: None,
+                            message: Arc::clone(partial),
+                            assistant_message_event: event,
+                        },
+                    )
+                    .await;
+            }
             AssistantMessageEvent::Start { .. } if added_partial => continue,
             AssistantMessageEvent::Start { partial } => {
                 let am = AgentMessage::Assistant(Box::new((**partial).clone()));
@@ -1034,6 +1198,41 @@ async fn stream_assistant_response(
                                 .restore_messages(std::mem::take(&mut llm_context.messages));
                         }
                         continue;
+                    }
+                }
+                if guard_enabled
+                    && !*recovered_reasoning
+                    && !visible_or_tool
+                    && exhausted_in_reasoning(&final_message)
+                    && may_recover(config)
+                {
+                    *recovered_reasoning = true;
+                    if let Some(next) = continue_after_reasoning(
+                        config,
+                        emit,
+                        stream_fn,
+                        &mut llm_context,
+                        provider_cache,
+                        cache_enabled,
+                        &opts,
+                    )
+                    .await
+                    {
+                        discarded_usage = Some(final_message.usage);
+                        response = next;
+                        announce_restart = added_partial;
+                        thinking_started.clear();
+                        thinking_durations.clear();
+                        allow_correction = false;
+                        continue;
+                    }
+                }
+                if let Some(prior) = discarded_usage {
+                    let complete_reasoning_usage =
+                        final_message.usage.reasoning.is_some() && prior.reasoning.is_some();
+                    final_message.usage.add(&prior);
+                    if !complete_reasoning_usage {
+                        final_message.usage.reasoning = None;
                     }
                 }
                 apply_thinking_durations(&mut final_message, thinking_durations);

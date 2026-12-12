@@ -244,6 +244,8 @@ On platforms without the Browser pane, **Settings → Browser → Install browse
 
 The first message in a native agent conversation triggers a short title request using the selected model. Shob updates the sidebar before streaming the reply, unless the thread was manually renamed. If the title request fails or times out, the reply still starts and Shob uses the prompt text as the generated title.
 
+If DeepSeek repeats the same reasoning before producing text or a tool call, or exhausts its output budget with reasoning alone, Shob can interrupt and continue once without replaying completed tools. Set `SHOB_NO_THINKING_LOOP_GUARD=1` to disable this recovery.
+
 Reasoning starts folded and can be expanded while the agent runs. If an unfinished Markdown block exceeds 8 KiB, chat temporarily shows its latest 8 KiB as plain text; copying keeps the full message, and full Markdown returns when the message finishes.
 
 For an OpenAI-compatible Chat Completions service, choose **OpenAI-compatible API** in `/auth`. Enter a unique provider ID, display name, base URL (including `/v1` if required), API key, and comma-separated model IDs. The provider and models are saved for future sessions; keys use the same credential store as other providers.

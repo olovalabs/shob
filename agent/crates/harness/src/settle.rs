@@ -196,7 +196,7 @@ pub struct SettleState {
     /// How many assistant messages have settled. The n-th settled assistant
     /// message is the recorder's stream n: both are assigned in event order, and
     /// only assistant messages create streams.
-    assistant_settled: AtomicUsize,
+    next_assistant_stream: AtomicUsize,
     /// Indices already committed. Every commit path checks its predecessors,
     /// so this is a contiguous prefix of the current attempt's message indices.
     committed: Mutex<BTreeSet<usize>>,
@@ -249,7 +249,7 @@ impl SettleState {
             max_retries,
             run_id: run_id.into(),
             tool_replays,
-            assistant_settled: AtomicUsize::new(0),
+            next_assistant_stream: AtomicUsize::new(0),
             committed: Mutex::new(BTreeSet::new()),
             assistant_entries: Mutex::new(BTreeMap::new()),
             assistant_streams: Mutex::new(BTreeMap::new()),
@@ -961,7 +961,10 @@ impl SettlingEmitter {
                     // registrations when a provider reuses its call IDs.
                     self.state.pending_calls.lock().unwrap().clear();
                     self.state.reserved_results.lock().unwrap().clear();
-                    let stream_index = self.state.assistant_settled.load(Ordering::Acquire);
+                    let stream_index = self
+                        .state
+                        .next_assistant_stream
+                        .fetch_add(1, Ordering::AcqRel);
                     self.state
                         .assistant_streams
                         .lock()
@@ -977,6 +980,24 @@ impl SettlingEmitter {
                 }
                 None
             }
+            AgentEvent::MessageUpdate {
+                assistant_message_event: ai::AssistantMessageEvent::Start { .. },
+                ..
+            } => {
+                let index = self.state.seen.load(Ordering::Acquire).saturating_sub(1);
+                let stream_index = self
+                    .state
+                    .next_assistant_stream
+                    .fetch_add(1, Ordering::AcqRel);
+                // Keep the existing logical entry reservation while moving frame
+                // persistence to the fresh provider attempt.
+                self.state
+                    .assistant_streams
+                    .lock()
+                    .unwrap()
+                    .insert(index, stream_index);
+                None
+            }
             AgentEvent::MessageEnd {
                 message: AgentMessage::Assistant(assistant),
                 ..
@@ -990,12 +1011,10 @@ impl SettlingEmitter {
                     self.state.attempt.load(Ordering::Acquire),
                     self.state.max_retries,
                 );
-                let stream_index = self.state.assistant_settled.fetch_add(1, Ordering::AcqRel);
-                self.state
-                    .assistant_streams
-                    .lock()
-                    .unwrap()
-                    .insert(index, stream_index);
+                let Some(stream_index) = self.state.stream_at(index) else {
+                    self.fail_identity("assistant ended without a stream reservation");
+                    return None;
+                };
                 if !needs_early_commit(assistant, retrying) {
                     if !retrying {
                         *self.state.uncommitted_assistant.lock().unwrap() =
@@ -1181,7 +1200,14 @@ impl SettlingEmitter {
         let emit_started = state.diagnostics.start();
         let handle_started = state.diagnostics.start();
         let settles = self.handle(&event, injected_start);
-        let starting = matches!(&event, AgentEvent::MessageStart { .. });
+        let starting = matches!(
+            &event,
+            AgentEvent::MessageStart { .. }
+                | AgentEvent::MessageUpdate {
+                    assistant_message_event: ai::AssistantMessageEvent::Start { .. },
+                    ..
+                }
+        );
         let index = state.seen.load(Ordering::Acquire).saturating_sub(1);
         let injected = matches!(
             &event,
