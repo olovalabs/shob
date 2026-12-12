@@ -1,11 +1,10 @@
-# Run full CI before building release artifacts. Once CI passes, each
-# platform ships independently without waiting for the other builds.
+# Build alongside CI. Each download waits for shared checks and its own platform checks.
 #
 # Cutting a release:
-#   1. bump `version` in Cargo.toml and commit
-#   2. git tag v<version> && git push --follow-tags
-# Pushing the tag starts verification before anything is published.
-# `workflow_dispatch` saves portable packages as workflow artifacts without publishing a release.
+#   1. bump the version in Cargo.toml and Cargo.lock and commit
+#   2. git tag -a v<version> -m "Short release summary" && git push --follow-tags
+# Warm build caches with `gh workflow run release.yml --ref main` and test caches with
+# `gh workflow run full-ci.yml --ref main`. Neither publishes a release.
 
 name: Release
 
@@ -25,58 +24,141 @@ concurrency:
 
 jobs:
   verify:
-    name: Full CI
-    uses: ./.github/workflows/full-ci.yml
+    name: Core checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
+    with:
+      headless_ui: true
+
+  verify-linux:
+    name: Linux checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/platform-ci.yml
+    with:
+      runner: ubuntu-latest
+
+  verify-windows:
+    name: Windows checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/platform-ci.yml
+    with:
+      runner: windows-latest
+      browser: true
+
+  verify-macos:
+    name: macOS checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/platform-ci.yml
+    with:
+      runner: macos-26
+      browser: true
 
   build-linux:
-    name: Linux x64
-    needs: verify
+    name: Build Linux x64
     uses: ./.github/workflows/portable-release.yml
     with:
       runner: ubuntu-22.04
       target: x86_64-unknown-linux-gnu
 
   build-windows:
-    name: Windows x64
-    needs: verify
+    name: Build Windows x64
     uses: ./.github/workflows/portable-release.yml
     with:
       runner: windows-latest
       target: x86_64-pc-windows-msvc
-    secrets:
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
 
-  build-other-portables:
-    name: ${{ matrix.target }}
-    needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
+  build-linux-arm:
+    name: Build Linux ARM64
     uses: ./.github/workflows/portable-release.yml
     with:
-      runner: ${{ matrix.runner }}
-      target: ${{ matrix.target }}
-    secrets:
-      SIGNPATH_API_TOKEN: ${{ endsWith(matrix.target, '-windows-msvc') && secrets.SIGNPATH_API_TOKEN || '' }}
+      runner: ubuntu-22.04-arm
+      target: aarch64-unknown-linux-gnu
 
-  # MSI installer for Windows, built from the zip that build-windows
-  # already uploaded. Needs ONLY build-windows, so a queued macOS or
-  # Linux runner can never delay it.
+  build-macos-arm:
+    name: Build macOS ARM64
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: macos-26
+      target: aarch64-apple-darwin
+
+  build-windows-arm:
+    name: Build Windows ARM64
+    uses: ./.github/workflows/portable-release.yml
+    with:
+      runner: windows-11-arm
+      target: aarch64-pc-windows-msvc
+
+  create-release:
+    name: Create release from tag notes
+    needs: [verify, verify-linux]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Publish release notes
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            exit 0
+          fi
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          git cat-file tag "$GITHUB_REF" >/dev/null
+          git for-each-ref --format='%(contents)' "$GITHUB_REF" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --title "Shob $GITHUB_REF_NAME" "${flags[@]}"
+
+  publish-linux:
+    name: Publish Linux x64
+    needs: [create-release, build-linux]
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: x86_64-unknown-linux-gnu
+
+  publish-windows:
+    name: Publish Windows x64
+    needs: [create-release, verify-windows, build-windows]
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: x86_64-pc-windows-msvc
+
+  publish-linux-arm:
+    name: Publish Linux ARM64
+    needs: [create-release, build-linux-arm]
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: aarch64-unknown-linux-gnu
+
+  publish-macos-arm:
+    name: Publish macOS ARM64
+    needs: [create-release, verify-macos, build-macos-arm]
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: aarch64-apple-darwin
+
+  publish-windows-arm:
+    name: Publish Windows ARM64
+    needs: [create-release, verify-windows, build-windows-arm]
+    uses: ./.github/workflows/publish-portable.yml
+    with:
+      target: aarch64-pc-windows-msvc
+
   windows-packages:
-    name: windows MSI installer
-    needs: build-windows
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Windows MSI installer
+    needs: [create-release, verify-windows, build-windows]
+    if: github.event_name == 'push'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -99,14 +181,11 @@ jobs:
           Write-Output "wixDir=$($candle.DirectoryName)" >> $env:GITHUB_OUTPUT
         shell: pwsh
 
-      - name: Download the Windows zip
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          New-Item -ItemType Directory -Force -Path "target/distrib" | Out-Null
-          gh release download "$TAG" -p "shob-x86_64-pc-windows-msvc.zip" -D "target/distrib/"
-        shell: pwsh
+      - name: Download the Windows build
+        uses: actions/download-artifact@v8
+        with:
+          name: shob-x86_64-pc-windows-msvc
+          path: target/distrib
 
       - name: Extract the zip
         run: |
@@ -123,7 +202,6 @@ jobs:
         run: |
           $extract = Join-Path $env:TEMP "shob-msi"
           $exe = Get-Item -LiteralPath "$extract/shob-x86_64-pc-windows-msvc/shob.exe"
-          ./scripts/verify-windows-signature.ps1 $exe.FullName
           $wixDir = "${{ steps.wix.outputs.wixDir }}"
           $candle = Join-Path $wixDir "candle.exe"
           $light = Join-Path $wixDir "light.exe"
@@ -169,53 +247,24 @@ jobs:
           & $light "$extract\shob.wixobj" -out "shob-x86_64-pc-windows-msvc.msi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload unsigned MSI
-        id: unsigned-msi
-        uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-msi-${{ github.run_attempt }}
-          path: shob-x86_64-pc-windows-msvc.msi
-          retention-days: 1
-          if-no-files-found: error
-
-      - name: Sign Windows MSI
-        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: 61cfd03f-8ef9-4901-b822-eeb51545687f
-          project-slug: shob
-          signing-policy-slug: release-signing
-          artifact-configuration-slug: windows-msi
-          github-artifact-id: ${{ steps.unsigned-msi.outputs.artifact-id }}
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: signed-msi
-
-      - name: Verify signed MSI and write checksum
+      - name: Write MSI checksum
         shell: pwsh
         run: |
           $msi = 'shob-x86_64-pc-windows-msvc.msi'
-          ./scripts/verify-windows-signature.ps1 "signed-msi/$msi"
-          Copy-Item -LiteralPath "signed-msi/$msi" -Destination $msi -Force
           $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
           "$hash  $msi`n" | Out-File -FilePath "$msi.sha256" -NoNewline -Encoding ascii
 
       - name: Upload MSI to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            shob-x86_64-pc-windows-msvc.msi
-            shob-x86_64-pc-windows-msvc.msi.sha256
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $msi = 'shob-x86_64-pc-windows-msvc.msi'
+          gh release upload $env:GITHUB_REF_NAME $msi "$msi.sha256" --clobber
 
-  # .deb / .rpm / Arch / AppImage, built from the Linux tarball that
-  # build-linux already uploaded. Needs ONLY build-linux, so a queued macOS
-  # or Windows runner can never delay Linux packages.
   linux-packages:
     name: deb, rpm, Arch and AppImage
-    needs: build-linux
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [create-release, build-linux]
+    if: github.event_name == 'push'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -237,16 +286,11 @@ jobs:
             rpm \
             zstd
 
-      # The release already exists by now: build-linux created it when it
-      # uploaded the tarball, so just download that instead of passing
-      # artifacts between jobs.
-      - name: Download the Linux binary tarball
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          mkdir -p target/distrib
-          gh release download "$TAG" -p "shob-x86_64-unknown-linux-gnu.tar.gz" -D target/distrib/
+      - name: Download the Linux build
+        uses: actions/download-artifact@v8
+        with:
+          name: shob-x86_64-unknown-linux-gnu
+          path: target/distrib
 
       # Builds a FUSE-less `payload/` tree that the four packagers below all
       # read from, so none of them has to know where the tarball came from.
@@ -585,29 +629,33 @@ jobs:
           # A real AppImage is an ELF header followed by a squashfs filesystem.
           file "shob-${VERSION}-x86_64.AppImage"
 
-      - name: Build AppImage update delta
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.payload.outputs.version }}
-        run: bash scripts/build-update-delta.sh "shob-${VERSION}-x86_64.AppImage" "shob-${VERSION}-x86_64.AppImage"
-
-      # Straight onto the release -- no artifact relay, no host job.
-      - name: Upload packages to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+      - name: Write package checksums
         run: |
-          set -euo pipefail
-          ls shob_*.deb shob-*.rpm shob-*.pkg.tar.zst shob-*.AppImage
           for f in shob_*.deb shob-*.rpm shob-*.pkg.tar.zst shob-*.AppImage; do
             sha256sum "$f" > "$f.sha256"
           done
-          shopt -s nullglob
-          deltas=(shob-*.AppImage.from-*.delta)
-          gh release upload "$TAG" \
-            "${deltas[@]}" \
+
+      - name: Upload packages to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
             shob_*.deb shob_*.deb.sha256 \
             shob-*.rpm shob-*.rpm.sha256 \
             shob-*.pkg.tar.zst shob-*.pkg.tar.zst.sha256 \
-            shob-*.AppImage shob-*.AppImage.sha256 \
-            --clobber
+            shob-*.AppImage shob-*.AppImage.sha256 --clobber
+
+      - name: Build and upload optional AppImage update delta
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.payload.outputs.version }}
+        run: |
+          asset="shob-${VERSION}-x86_64.AppImage"
+          bash scripts/build-update-delta.sh "$asset" "$asset"
+          shopt -s nullglob
+          deltas=("$asset".from-*.delta)
+          if (( ${#deltas[@]} )); then
+            gh release upload "$GITHUB_REF_NAME" "${deltas[@]}" --clobber
+          fi

@@ -4,6 +4,7 @@
 //! Each event is addressed to the pane generation that launched the agent; a
 //! delayed event cannot affect a replacement pane or a second Shob window.
 
+use crate::thread_tools::{Action, Reply, Source};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -13,18 +14,21 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_EVENT_BYTES: usize = 16 * 1024;
 const MAX_QUEUED_EVENTS: usize = 4096;
 const MAX_CONNECTIONS: usize = 128;
+const MAX_THREAD_CONNECTIONS: usize = 16;
+const MAX_THREAD_REPLY_BYTES: usize = 1024 * 1024;
+const THREAD_METHOD: &str = "thread.request";
 
 struct ConnectionSlot(Arc<AtomicUsize>);
 
 impl ConnectionSlot {
-    fn acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
+    fn acquire(active: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
         let mut count = active.load(Ordering::Relaxed);
-        while count < MAX_CONNECTIONS {
+        while count < limit {
             match active.compare_exchange_weak(
                 count,
                 count + 1,
@@ -66,6 +70,16 @@ pub struct StatusEvent {
     /// The terminal address of the parent agent, when the reporter knows it.
     #[serde(default)]
     pub parent: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThreadRequest {
+    method: String,
+    app_id: String,
+    pane_id: usize,
+    pane_generation: String,
+    action: Action,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,24 +150,28 @@ pub fn start() -> std::io::Result<BusIdentity> {
     #[cfg(unix)]
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     let queue = Arc::clone(&EVENTS);
+    let listener_app_id: Arc<str> = Arc::from(app_id.as_str());
     std::thread::Builder::new()
         .name("shob-status-socket".into())
         .spawn(move || {
             let active = Arc::new(AtomicUsize::new(0));
+            let thread_active = Arc::new(AtomicUsize::new(0));
             for connection in listener.incoming() {
                 let Ok(stream) = connection else { continue };
                 if !peer_is_same_user(&stream) {
                     continue;
                 }
-                let Some(slot) = ConnectionSlot::acquire(&active) else {
+                let Some(slot) = ConnectionSlot::acquire(&active, MAX_CONNECTIONS) else {
                     continue;
                 };
                 let queue = Arc::clone(&queue);
+                let app_id = Arc::clone(&listener_app_id);
+                let thread_active = Arc::clone(&thread_active);
                 let _ = std::thread::Builder::new()
                     .name("shob-status-event".into())
                     .spawn(move || {
                         let _slot = slot;
-                        read_events(stream, queue);
+                        read_events(stream, queue, &app_id, &thread_active);
                     });
             }
         })?;
@@ -185,7 +203,12 @@ fn peer_is_same_user(stream: &UnixStream) -> bool {
 
 use std::os::fd::AsRawFd;
 
-fn read_events(stream: UnixStream, queue: Arc<Mutex<VecDeque<StatusEvent>>>) {
+fn read_events(
+    stream: UnixStream,
+    queue: Arc<Mutex<VecDeque<StatusEvent>>>,
+    app_id: &str,
+    thread_active: &Arc<AtomicUsize>,
+) {
     let mut reader = BufReader::new(stream);
     loop {
         let mut line = Vec::with_capacity(512);
@@ -199,6 +222,26 @@ fn read_events(stream: UnixStream, queue: Arc<Mutex<VecDeque<StatusEvent>>>) {
                 if let Ok(request) = serde_json::from_slice::<serde_json::Value>(&line)
                     && request.get("method").is_some()
                 {
+                    if request["method"] == THREAD_METHOD {
+                        let stream = reader.get_mut();
+                        if stream
+                            .set_write_timeout(Some(Duration::from_secs(2)))
+                            .is_ok()
+                        {
+                            if let Some(_slot) =
+                                ConnectionSlot::acquire(thread_active, MAX_THREAD_CONNECTIONS)
+                            {
+                                let reply = dispatch_thread(request, app_id);
+                                let _ = write_thread_reply(stream, reply);
+                            } else {
+                                let _ = write_thread_reply(
+                                    stream,
+                                    Err("thread service is busy".into()),
+                                );
+                            }
+                        }
+                        return;
+                    }
                     let (events, response) = crate::shob_compat::request(request);
                     {
                         let mut queue = queue.lock();
@@ -226,6 +269,110 @@ fn read_events(stream: UnixStream, queue: Arc<Mutex<VecDeque<StatusEvent>>>) {
             _ => return,
         }
     }
+}
+
+fn thread_timeout(action: &Action) -> Duration {
+    Duration::from_secs(match action {
+        Action::Wait { .. } => 30,
+        Action::Create { worktree: true, .. } => 25,
+        _ => 5,
+    })
+}
+
+fn dispatch_thread(request: serde_json::Value, app_id: &str) -> Reply {
+    let request: ThreadRequest =
+        serde_json::from_value(request).map_err(|err| format!("invalid thread request: {err}"))?;
+    if request.app_id != app_id
+        || request.pane_id == 0
+        || request.pane_generation.is_empty()
+        || request.pane_generation.len() > 128
+    {
+        return Err("invalid Shob terminal credentials".into());
+    }
+    let timeout = thread_timeout(&request.action);
+    let reply = crate::thread_tools::submit(
+        Source::Terminal {
+            app_id: request.app_id,
+            pane_id: request.pane_id,
+            generation: request.pane_generation,
+        },
+        request.action,
+    )?;
+    smol::block_on(smol::future::race(
+        async {
+            reply
+                .recv()
+                .await
+                .map_err(|_| "thread service disconnected".to_owned())?
+        },
+        async {
+            smol::Timer::after(timeout).await;
+            Err("thread request timed out".into())
+        },
+    ))
+}
+
+fn write_thread_reply(stream: &mut UnixStream, reply: Reply) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(&reply)?;
+    if bytes.len() < MAX_THREAD_REPLY_BYTES {
+        stream.write_all(&bytes)?;
+        stream.write_all(b"\n")
+    } else {
+        stream.write_all(b"{\"Err\":\"thread reply exceeds the size limit\"}\n")
+    }
+}
+
+pub(crate) fn request_thread(
+    socket: &Path,
+    app_id: String,
+    pane_id: usize,
+    pane_generation: String,
+    action: Action,
+) -> anyhow::Result<serde_json::Value> {
+    use anyhow::Context as _;
+
+    let timeout = thread_timeout(&action);
+    let mut bytes = serde_json::to_vec(&ThreadRequest {
+        method: THREAD_METHOD.to_owned(),
+        app_id,
+        pane_id,
+        pane_generation,
+        action,
+    })?;
+    anyhow::ensure!(
+        bytes.len() < MAX_EVENT_BYTES,
+        "thread request exceeds the size limit"
+    );
+    bytes.push(b'\n');
+    let mut stream =
+        UnixStream::connect(socket).context("cannot connect to the Shob thread service")?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_read_timeout(Some(timeout + Duration::from_secs(1)))?;
+    stream
+        .write_all(&bytes)
+        .context("cannot send the thread request")?;
+
+    let mut line = Vec::new();
+    BufReader::new(stream)
+        .take(MAX_THREAD_REPLY_BYTES as u64 + 1)
+        .read_until(b'\n', &mut line)
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+                anyhow::anyhow!("thread request timed out")
+            }
+            _ => anyhow::Error::new(err).context("cannot read the thread reply"),
+        })?;
+    anyhow::ensure!(
+        line.len() <= MAX_THREAD_REPLY_BYTES,
+        "thread reply exceeds the size limit"
+    );
+    anyhow::ensure!(
+        line.ends_with(b"\n"),
+        "Shob closed the connection without replying; the thread service may be busy or unavailable"
+    );
+    serde_json::from_slice::<Reply>(&line)
+        .context("invalid thread reply from Shob")?
+        .map_err(anyhow::Error::msg)
 }
 
 fn valid(event: &StatusEvent) -> bool {
@@ -304,7 +451,9 @@ mod tests {
             .unwrap();
         let queue = Arc::new(Mutex::new(VecDeque::new()));
         let output = Arc::clone(&queue);
-        let worker = std::thread::spawn(move || read_events(server, output));
+        let worker = std::thread::spawn(move || {
+            read_events(server, output, "socket-test-app", &Arc::default());
+        });
         let mut client = BufReader::new(client);
         for (sequence, state, expected) in [
             (1, "working", "working"),
@@ -336,14 +485,49 @@ mod tests {
     }
 
     #[test]
+    fn thread_requests_cannot_impersonate_native_calls_or_cross_instances() {
+        for (request, expected) in [
+            (
+                serde_json::json!({"method": THREAD_METHOD, "app_id": "actual-instance",
+                    "pane_id": 2, "pane_generation": "generation", "source": {"native": 1},
+                    "action": {"action": "list"}}),
+                "invalid thread request",
+            ),
+            (
+                serde_json::json!({"method": THREAD_METHOD, "app_id": "other-instance",
+                    "pane_id": 2, "pane_generation": "generation", "action": {"action": "list"}}),
+                "invalid Shob terminal credentials",
+            ),
+        ] {
+            let (client, server) = UnixStream::pair().unwrap();
+            let queue = Arc::new(Mutex::new(VecDeque::new()));
+            let mut client = BufReader::new(client);
+            serde_json::to_writer(client.get_mut(), &request).unwrap();
+            client.get_mut().write_all(b"\n").unwrap();
+            read_events(
+                server,
+                Arc::clone(&queue),
+                "actual-instance",
+                &Arc::default(),
+            );
+
+            let mut line = String::new();
+            client.read_line(&mut line).unwrap();
+            let reply: Reply = serde_json::from_str(&line).unwrap();
+            assert!(reply.unwrap_err().starts_with(expected));
+            assert!(queue.lock().is_empty());
+        }
+    }
+
+    #[test]
     fn connection_slots_are_bounded_and_reusable() {
         let active = Arc::new(AtomicUsize::new(0));
         let mut slots: Vec<_> = (0..MAX_CONNECTIONS)
-            .map(|_| ConnectionSlot::acquire(&active).unwrap())
+            .map(|_| ConnectionSlot::acquire(&active, MAX_CONNECTIONS).unwrap())
             .collect();
-        assert!(ConnectionSlot::acquire(&active).is_none());
+        assert!(ConnectionSlot::acquire(&active, MAX_CONNECTIONS).is_none());
         drop(slots.pop());
-        assert!(ConnectionSlot::acquire(&active).is_some());
+        assert!(ConnectionSlot::acquire(&active, MAX_CONNECTIONS).is_some());
     }
 
     fn valid_event() -> StatusEvent {

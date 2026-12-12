@@ -242,7 +242,7 @@ fn discover_in(dirs: impl IntoIterator<Item = PathBuf>) -> Detected {
     std::array::from_fn(|index| AGENTS[index].detect_in(&dirs))
 }
 
-fn executable_in(dir: &Path, command: &str) -> Option<PathBuf> {
+pub(crate) fn executable_in(dir: &Path, command: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     let candidates = ["exe", "cmd", "bat"].map(|ext| dir.join(command).with_extension(ext));
     #[cfg(not(windows))]
@@ -324,4 +324,292 @@ mod tests {
             DictationCleanup::Unavailable,
         );
     }
+}
+
+#[derive(Clone, Default)]
+pub(crate) enum Maintenance {
+    #[default]
+    Idle,
+    Checking,
+    Ready {
+        package: String,
+        installed: String,
+        latest: String,
+    },
+    Native {
+        installed: String,
+        latest: Option<String>,
+    },
+    Updating(String),
+    Failed(String),
+    Unsupported(String),
+}
+
+impl Maintenance {
+    pub(crate) fn busy(&self) -> bool {
+        matches!(self, Self::Checking | Self::Updating(_))
+    }
+}
+
+fn npm_command() -> Result<std::process::Command, String> {
+    let npm = search_dirs()
+        .find_map(|dir| executable_in(&dir, "npm"))
+        .ok_or("npm not found")?;
+    Ok(std::process::Command::new(npm))
+}
+
+fn npm_output(args: &[&str]) -> Result<String, String> {
+    let output = npm_command()?
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|err| err.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(500)
+            .collect());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn npm_installation(path: &Path) -> Result<(String, String), String> {
+    let root = PathBuf::from(npm_output(&["root", "-g"])?)
+        .canonicalize()
+        .map_err(|err| err.to_string())?;
+    let executable = path.canonicalize().map_err(|err| err.to_string())?;
+    let relative = executable
+        .strip_prefix(&root)
+        .map_err(|_| "Not a verified global npm installation".to_owned())?;
+    let mut parts = relative.components();
+    let first = parts
+        .next()
+        .ok_or("Missing package")?
+        .as_os_str()
+        .to_string_lossy();
+    let package = if first.starts_with('@') {
+        format!(
+            "{first}/{}",
+            parts
+                .next()
+                .ok_or("Missing package")?
+                .as_os_str()
+                .to_string_lossy()
+        )
+    } else {
+        first.into_owned()
+    };
+    let metadata: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join(&package).join("package.json")).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| err.to_string())?;
+    if metadata["name"].as_str() != Some(package.as_str()) {
+        return Err("Package identity mismatch".into());
+    }
+    // Do not pass an arbitrary package spec or flags to the package manager.
+    if !package
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"@/._-".contains(&b))
+        || package.starts_with('-')
+    {
+        return Err("Invalid npm package name".into());
+    }
+    let version = metadata["version"]
+        .as_str()
+        .ok_or("Missing installed version")?
+        .to_owned();
+    Ok((package, version))
+}
+
+fn parse_version(version: &str) -> Option<([u64; 3], bool)> {
+    let version = version.split('+').next()?;
+    let (core, prerelease) = version
+        .split_once('-')
+        .map_or((version, false), |(core, _)| (core, true));
+    let mut parts = core.split('.');
+    let numbers = [
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ];
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((numbers, !prerelease))
+}
+
+pub(crate) fn newer_release(installed: &str, latest: &str) -> bool {
+    parse_version(installed)
+        .zip(parse_version(latest))
+        .is_some_and(|(installed, latest)| latest > installed)
+}
+
+fn check_npm_release(package: String, installed: String) -> Maintenance {
+    match npm_output(&[
+        "view",
+        &package,
+        "dist-tags.latest",
+        "--fetch-retries=0",
+        "--fetch-timeout=15000",
+    ]) {
+        Ok(latest) if !latest.is_empty() => Maintenance::Ready {
+            package,
+            installed,
+            latest,
+        },
+        Ok(_) => Maintenance::Failed("Registry returned no version".into()),
+        Err(err) => Maintenance::Failed(err),
+    }
+}
+
+pub(crate) fn check_maintenance(agent: &Agent, path: &Path) -> Maintenance {
+    if let Ok((package, installed)) = npm_installation(path) {
+        return check_npm_release(package, installed);
+    }
+    let output = smol::block_on(crate::acp_usage::cli_output(
+        path,
+        &["--version"],
+        std::time::Duration::from_secs(5),
+    ));
+    let Some(installed) = output
+        .as_deref()
+        .ok()
+        .and_then(|bytes| cli_version(&String::from_utf8_lossy(bytes)))
+    else {
+        return Maintenance::Unsupported("This installation did not report its version.".into());
+    };
+    let repo = match agent.id {
+        OPENCODE_ID => Some("anomalyco/opencode"),
+        "acp-antigravity" => Some("google-antigravity/antigravity-cli"),
+        PI_ID if agent.uses_pi_rpc(path) => Some("earendil-works/pi"),
+        OMP_ID => Some("can1357/oh-my-pi"),
+        _ => None,
+    };
+    let latest = repo.and_then(github_release);
+    Maintenance::Native { installed, latest }
+}
+
+fn cli_version(output: &str) -> Option<String> {
+    output
+        .split(|ch: char| ch.is_whitespace() || ch == '/')
+        .take(64)
+        .map(|word| word.trim_matches([',', '(', ')']).trim_start_matches('v'))
+        .find(|word| word.len() <= 64 && parse_version(word).is_some())
+        .map(str::to_owned)
+}
+
+fn github_release(repo: &str) -> Option<String> {
+    use std::io::Read as _;
+    let response = reqwest::blocking::Client::builder()
+        .user_agent("shob")
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()?
+        .get(format!(
+            "https://api.github.com/repos/{repo}/releases/latest"
+        ))
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut bytes = Vec::new();
+    response.take(256 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 256 * 1024 {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    cli_version(value["tag_name"].as_str()?)
+}
+
+pub(crate) fn update_maintenance(
+    path: &Path,
+    expected: &str,
+    latest: &str,
+    progress: impl Fn(String),
+) -> Maintenance {
+    match npm_installation(path) {
+        Ok((package, _)) if package == expected => {}
+        _ => return Maintenance::Failed("Installation changed; check again".into()),
+    }
+    if !latest
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+        || latest.is_empty()
+    {
+        return Maintenance::Failed("Invalid registry version".into());
+    }
+    let install = || -> Result<(), String> {
+        use std::io::Read;
+        use std::process::Stdio;
+        let mut child = npm_command()?
+            .args([
+                "install",
+                "-g",
+                &format!("{expected}@{latest}"),
+                "--no-audit",
+                "--no-fund",
+                "--loglevel=notice",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        let mut output = child.stderr.take().ok_or("No installer output")?;
+        let mut chunk = [0u8; 1024];
+        let mut last = String::new();
+        while let Ok(count) = output.read(&mut chunk) {
+            if count == 0 {
+                break;
+            }
+            let message = String::from_utf8_lossy(&chunk[..count]);
+            if let Some(line) = message.lines().rev().find(|line| !line.trim().is_empty()) {
+                last = line
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(300)
+                    .collect();
+                progress(last.clone());
+            }
+        }
+        let status = child.wait().map_err(|err| err.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("Installer exited with {status}: {last}"))
+        }
+    };
+    match install() {
+        Ok(()) => {
+            progress("Verifying installed version…".into());
+            match npm_installation(path) {
+            Ok((package, installed)) if installed == latest => check_npm_release(package, installed),
+            _ => Maintenance::Failed("Installer finished but the detected version did not match. Rescan and check again.".into()),
+            }
+        }
+        Err(err) => Maintenance::Failed(err),
+    }
+}
+
+pub(crate) fn find_command(command: &str) -> Option<PathBuf> {
+    search_dirs().find_map(|dir| executable_in(&dir, command))
+}
+
+#[cfg(test)]
+#[test]
+fn maintenance_never_downgrades_or_guesses_versions() {
+    assert!(newer_release("1.9.0", "1.10.0"));
+    assert!(newer_release("2.0.0-beta", "2.0.0"));
+    assert!(!newer_release("2.0.0", "1.9.9"));
+    assert!(!newer_release("unknown", "2.0.0"));
+    for (output, expected) in [
+        ("opencode v2.4.5\n", Some("2.4.5")),
+        ("omp/19.4.9\n", Some("19.4.9")),
+        ("1.5.26\n", Some("1.5.26")),
+        ("unknown", None),
+    ] {
+        assert_eq!(cli_version(output).as_deref(), expected);
+    }
+    assert!(!newer_release("2.0.0", "2.0.0"));
 }

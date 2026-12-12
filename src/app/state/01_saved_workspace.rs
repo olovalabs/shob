@@ -145,6 +145,12 @@ impl AppState {
                                         workspace_override: pane.chat.workspace_override.clone(),
                                         pull_request: pane.chat.pull_request.clone(),
                                         pull_request_scope: pane.chat.pull_request_scope.clone(),
+                                        thread_origin: pane.chat.thread_origin.as_ref().map(|origin| crate::thread_tools::Origin {
+                                            parent: origin.parent.clone(),
+                                            relation: origin.relation,
+                                            permission: origin.permission,
+                                            seed: if self.settings.restore.agent_history { origin.seed.clone() } else { None },
+                                        }),
                                         models: pane.chat.legacy_models.clone(),
                                     },
                                 }
@@ -583,12 +589,17 @@ impl AppState {
                         .clone()
                         .filter(|level| supported_thinking_effort(level));
                     pane.chat.thinking_by_model = saved_pane.chat.thinking_by_model.clone();
-                    // The app-wide selection is authoritative for every pane.
-                    pane.chat.model_explicit = false;
+                    pane.chat.thread_origin = saved_pane.chat.thread_origin.clone();
+                    pane.chat.model_explicit = pane.chat.thread_origin.is_some();
                     pane.chat.agent_title = saved_pane.chat.agent_title.clone();
                     pane.chat.prompt_title = saved_pane.chat.prompt_title.clone();
-                    pane.chat.selected_model = self.settings.default_agent_model.clone();
-                    pane.chat.permission_mode = self.settings.permission_mode;
+                    pane.chat.selected_model = if pane.chat.model_explicit {
+                        saved_pane.chat.selected_model.clone()
+                    } else {
+                        self.settings.default_agent_model.clone()
+                    };
+                    pane.chat.permission_mode = pane.chat.thread_origin.as_ref()
+                        .map_or(self.settings.permission_mode, |origin| origin.permission(self.settings.permission_mode));
                     pane.chat.first_response_provider =
                         saved_pane.chat.first_response_provider.clone();
                     pane.chat.shob_session_id = saved_pane.chat.shob_session_id.clone();
@@ -601,13 +612,13 @@ impl AppState {
                         .chat
                         .workspace_override
                         .clone()
-                        .filter(|path| path.is_dir());
+                        .filter(|path| pane.chat.thread_origin.is_some() || path.is_dir());
                     if let Some(override_dir) = pane.chat.workspace_override.as_ref() {
                         pane.chat.cwd = Some(override_dir.clone());
                     }
                     pane.chat.terminal_draft = saved_pane.draft.clone();
                     pane.chat.agent_draft = saved_pane.agent_draft.clone();
-                    pane.chat.plan_mode = saved_pane.plan_mode && !agent_bridge::rpc_backend_requested();
+                    pane.chat.plan_mode = saved_pane.plan_mode && pane.chat.can_request_plan();
                     if pane.chat.plan_mode && self.settings.restore.agent_history {
                         pane.chat.pending_plan = saved_pane.pending_plan.clone();
                     }

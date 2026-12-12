@@ -241,6 +241,7 @@ impl AppState {
                 && !session.panes.is_empty()
                 && session.panes.iter().all(|pane| {
                     pane.chat.messages.is_empty()
+                        && pane.chat.thread_origin.is_none()
                         && !pane.chat.running
                         && pane.chat.shob_session_id.is_none()
                         && pane.chat.bridge_resume.is_none()
@@ -350,9 +351,6 @@ impl AppState {
                     continue;
                 }
                 let state = self.sidebar_thread_state(&session.uid);
-                if session.status == SessionStatus::Working && !state.archived {
-                    groups.working_count += 1;
-                }
                 let active_section = if state.pinned {
                     SidebarSection::Pinned
                 } else {
@@ -374,8 +372,10 @@ impl AppState {
                 if !self.settings.sidebar.project_folders
                     && session.status == SessionStatus::Working
                     && !state.archived
-                    && !state.settled
+                    && section == SidebarSection::Active
+                    && !session.panes.iter().any(|pane| pane.chat.thread_origin.is_some())
                 {
+                    groups.working_count += 1;
                     groups.working.push(row);
                 } else {
                     match section {
@@ -405,16 +405,17 @@ impl AppState {
             let session = &self.projects[row.project_idx].sessions[row.session_idx];
             (order.get(session.uid.as_str()).map(|rank| rank + 1).unwrap_or(0), std::cmp::Reverse(session.id))
         });
-        for shelf in [&mut groups.snoozed, &mut groups.settled] {
-            shelf.sort_by_key(|row| {
-                let uid = self
-                    .projects[row.project_idx].sessions[row.session_idx].uid.as_str();
-                (
-                    std::cmp::Reverse(self.sidebar_thread_state(uid).parked_at_ms.unwrap_or(0)),
-                    std::cmp::Reverse(self.sidebar_thread_id(*row)),
-                )
-            });
-        }
+        groups.snoozed.sort_by_key(|row| {
+            let uid = &self.projects[row.project_idx].sessions[row.session_idx].uid;
+            self.sidebar_thread_state(uid).snoozed_until_ms
+        });
+        groups.settled.sort_by_key(|row| {
+            let uid = &self.projects[row.project_idx].sessions[row.session_idx].uid;
+            (
+                std::cmp::Reverse(self.sidebar_thread_state(uid).parked_at_ms.unwrap_or(0)),
+                std::cmp::Reverse(self.sidebar_thread_id(*row)),
+            )
+        });
 
         let active_limit = if self.settings.sidebar.project_folders {
             usize::MAX
@@ -655,6 +656,23 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let ids = self.sidebar_action_selection(drag.session_id, &drag.members);
+        if section == SidebarSection::Snoozed {
+            if target.is_some_and(|(row, _)| ids.contains(&self.sidebar_thread_id(row))) {
+                return;
+            }
+            let until_ms = sidebar_now_ms().saturating_add(SIDEBAR_SNOOZE_MS);
+            let mut changed = false;
+            for id in ids {
+                if let Some(&(project, session)) = self.session_index.get(&id) {
+                    changed |= self.set_sidebar_thread_snooze(project, session, until_ms);
+                }
+            }
+            if changed {
+                self.schedule_workspace_save(cx);
+                cx.notify();
+            }
+            return;
+        }
         let mut members: Vec<_> = ids.iter()
             .filter_map(|id| self.session_index.get(id))
             .map(|&(project, session)| self.projects[project].sessions[session].uid.clone())
@@ -672,9 +690,8 @@ impl AppState {
             state.settled = section == SidebarSection::Settled;
             state.archived = false;
             state.pin_order = None;
-            state.snoozed_until_ms = (section == SidebarSection::Snoozed)
-                .then(|| now.saturating_add(SIDEBAR_SNOOZE_MS));
-            state.parked_at_ms = (state.settled || state.snoozed_until_ms.is_some()).then_some(now);
+            state.snoozed_until_ms = None;
+            state.parked_at_ms = state.settled.then_some(now);
         }
         if section == SidebarSection::Pinned {
             let moved: HashSet<&str> = members.iter().map(String::as_str).collect();
@@ -756,27 +773,58 @@ impl AppState {
         cx.notify();
     }
 
+    fn can_snooze_sidebar_thread(&self, project_idx: usize, session_idx: usize) -> bool {
+        self.projects
+            .get(project_idx)
+            .and_then(|project| project.sessions.get(session_idx))
+            .is_some_and(|session| {
+                !self.sidebar_thread_state(&session.uid).archived
+                    && session.status != SessionStatus::Blocked
+                    && !session.panes.iter().any(|pane| {
+                        pane.status == SessionStatus::Blocked || Self::native_chat_is_blocked(pane)
+                    })
+            })
+    }
+
+    fn native_chat_is_blocked(pane: &TerminalPane) -> bool {
+        (pane.chat.active || pane.chat.running) && pane.chat.status == SessionStatus::Blocked
+    }
+
+    fn set_sidebar_thread_snooze(
+        &mut self,
+        project_idx: usize,
+        session_idx: usize,
+        until_ms: u64,
+    ) -> bool {
+        if !self.can_snooze_sidebar_thread(project_idx, session_idx) {
+            return false;
+        }
+        let uid = &self.projects[project_idx].sessions[session_idx].uid;
+        if let Some(state) = self.sidebar_threads.get_mut(uid) {
+            state.snoozed_until_ms.replace(until_ms) != Some(until_ms)
+        } else {
+            self.sidebar_threads.insert(
+                uid.clone(),
+                SidebarThreadState {
+                    snoozed_until_ms: Some(until_ms),
+                    ..Default::default()
+                },
+            );
+            true
+        }
+    }
+
     fn snooze_sidebar_thread(
         &mut self,
         project_idx: usize,
         session_idx: usize,
-        duration_ms: u64,
+        until_ms: u64,
         cx: &mut Context<Self>,
     ) {
-        let Some(uid) = self.sidebar_thread_uid(project_idx, session_idx) else {
-            return;
-        };
-        {
-            let now = sidebar_now_ms();
-            let state = self.sidebar_threads.entry(uid).or_default();
-            state.snoozed_until_ms = Some(now.saturating_add(duration_ms));
-            state.settled = false;
-            state.pinned = false;
-            state.pin_order = None;
-            state.parked_at_ms = Some(now);
+        if self.set_sidebar_thread_snooze(project_idx, session_idx, until_ms) {
+            self.schedule_workspace_save(cx);
+            cx.notify();
         }
-        self.schedule_workspace_save(cx);
-        cx.notify();
     }
 
     fn wake_sidebar_thread(
@@ -785,16 +833,37 @@ impl AppState {
         session_idx: usize,
         cx: &mut Context<Self>,
     ) {
-        let Some(uid) = self.sidebar_thread_uid(project_idx, session_idx) else {
-            return;
-        };
-        {
-            let state = self.sidebar_threads.entry(uid).or_default();
-            state.snoozed_until_ms = None;
-            state.parked_at_ms = None;
+        if self.clear_sidebar_thread_snooze(project_idx, session_idx) {
+            self.schedule_workspace_save(cx);
+            cx.notify();
         }
-        self.schedule_workspace_save(cx);
-        cx.notify();
+    }
+
+    fn clear_sidebar_thread_snooze_for_pane(&mut self, pane_id: usize) -> bool {
+        let Some(&(project, session, _)) = self.pane_index.get(&pane_id) else {
+            return false;
+        };
+        self.clear_sidebar_thread_snooze(project, session)
+    }
+
+    fn clear_sidebar_thread_snooze(&mut self, project_idx: usize, session_idx: usize) -> bool {
+        let Some(session) = self
+            .projects
+            .get(project_idx)
+            .and_then(|project| project.sessions.get(session_idx))
+        else {
+            return false;
+        };
+        let changed = self.sidebar_threads
+            .get_mut(&session.uid)
+            .is_some_and(|state| state.snoozed_until_ms.take().is_some());
+        if changed && let Some(undo) = self.sidebar_snooze_undo.as_mut() {
+            undo.threads.retain(|(id, _)| *id != session.id);
+            if undo.threads.is_empty() {
+                self.sidebar_snooze_undo = None;
+            }
+        }
+        changed
     }
 
     fn archive_sidebar_thread(
@@ -806,6 +875,7 @@ impl AppState {
         let Some(uid) = self.sidebar_thread_uid(project_idx, session_idx) else {
             return;
         };
+        self.stop_session_delegation(project_idx, session_idx, cx);
         {
             let state = self.sidebar_threads.entry(uid).or_default();
             state.archived = true;
@@ -988,6 +1058,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.stop_session_delegation(project_idx, session_idx, cx);
         self.save_generation.fetch_add(1, Ordering::SeqCst);
         self.scrollback_generation.fetch_add(1, Ordering::SeqCst);
         let project = &mut self.projects[project_idx];

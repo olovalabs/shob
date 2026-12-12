@@ -12,7 +12,7 @@ impl AppState {
         }) else {
             return;
         };
-        if agent_bridge::rpc_backend_requested() {
+        if !pane.chat.can_request_plan() {
             pane.chat.startup_error = Some("Plan Mode requires the embedded backend.".into());
             cx.notify();
             return;
@@ -30,7 +30,7 @@ impl AppState {
 
     fn plan_placeholder(pane: &TerminalPane) -> &'static str {
         if !pane.chat.plan_mode {
-            "Message the agent…"
+            "Work with Shob"
         } else if pane.chat.pending_plan.is_some() {
             agent_plan::REVISION_PLACEHOLDER
         } else {
@@ -92,7 +92,7 @@ impl AppState {
                 cx.notify();
                 return;
             }
-            if agent_bridge::rpc_backend_requested()
+            if !pane.chat.can_request_plan()
                 || !self.start_agent_turn_in_mode(
                     pane_id,
                     proposal.implementation_prompt(),

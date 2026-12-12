@@ -6,13 +6,15 @@ pub const MONO_FONT: &str = "Lilex";
 
 #[derive(RustEmbed)]
 #[folder = "assets/"]
-// Unreferenced by the app (verified: no `file_icons/`, `logo/`, `ezicode`,
-// or `olova` path is ever loaded); excluding them keeps ~3 MB out of the
-// binary and out of every asset enumeration.
 #[exclude = "file_icons/*"]
 #[exclude = "logo/*"]
-#[exclude = "logos/shob.png"]
+// Already included directly by their consumers.
 #[exclude = "icons/shob.png"]
+#[exclude = "integrations/*"]
+#[exclude = "shell-integration/*"]
+#[exclude = "skills/**"]
+#[exclude = "speech-models.json"]
+#[exclude = "macos/*"]
 pub struct AppAssets;
 
 pub struct CombinedAssets;
@@ -24,7 +26,6 @@ impl gpui::AssetSource for CombinedAssets {
             .trim_start_matches("assets/")
             .trim_start_matches('/');
         if clean == "logo/shob.png"
-            || clean == "logos/shob.png"
             || clean == "logos/shob.png"
             || clean == "shob.png"
             || clean == "logo/markup.png"
@@ -135,8 +136,7 @@ mod tests {
         let icon = image::load_from_memory(crate::APP_ICON_PNG)
             .unwrap()
             .into_rgba8();
-        assert_eq!(icon.width(), 1254);
-        assert_eq!(icon.height(), 1254);
+        assert_eq!(icon.dimensions(), (512, 512));
     }
 
     #[test]

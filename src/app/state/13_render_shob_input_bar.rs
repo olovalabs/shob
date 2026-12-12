@@ -56,7 +56,7 @@ impl AppState {
             }
         });
 
-        let focused_bar_bg = tokens.chat().composer;
+        let focused_bar_bg = if focused_composer { tokens.chat().composer } else { tokens.editor_bar_bg };
         let badge_border = tokens.card_border;
         let badge_bg = tokens.card_hover;
         let input_element = if let Some(input_state) = &pane.input_state {
@@ -240,10 +240,10 @@ impl AppState {
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
-                .h(px(26.0))
+                .gap(px(4.0))
+                .h(px(28.0))
                 .px(px(7.0))
-                .rounded(px(6.0))
+                .rounded_full()
                 .tab_index(0)
                 .role(gpui::Role::Button)
                 .aria_label("Select model and effort")
@@ -252,21 +252,12 @@ impl AppState {
                 .text_color(tokens.text_primary)
                 .cursor_pointer()
                 .hover(|view| view.bg(tokens.sidebar_item_hover))
-                .when_some(selected_model, |pill, model| {
-                    pill.child(Self::render_picker_provider_icon(
-                        &model.provider,
-                        picker_provider_icon(&model.provider, is_custom_provider(&model.provider)),
-                        px(14.0),
-                        tokens.text_primary,
-                    ))
-                })
                 .child(div().min_w_0().max_w(px(166.0)).truncate().child(model_pill))
                 .when_some(model_effort, |pill, (effort, width)| {
                     // Changing effort must not move this right-aligned popup anchor.
                     pill.child(div().w(width).flex_shrink_0().truncate()
-                        .text_color(tokens.model_picker_accent).child(effort))
+                        .text_color(tokens.chat().muted).child(effort))
                 })
-                .child(svg().path("icons/chevron-down.svg").size(px(12.0)).flex_shrink_0().text_color(tokens.text_secondary))
                 .child(
                     canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
                         .absolute()
@@ -298,7 +289,9 @@ impl AppState {
         div()
             .id(("shob-composer-stack", pane_id))
             .w_full()
-            .when(pane.chat.active, |stack| stack.font_family(cx.theme().font_family.clone()).text_color(tokens.chat().foreground).max_w(agent_appearance::COLUMN_WIDTH).mx_auto().px(agent_appearance::GUTTER).pb(px(8.0)))
+            .when(pane.chat.active, |stack| stack.font_family(cx.theme().font_family.clone()).text_color(tokens.chat().foreground)
+                .max_w(agent_appearance::COLUMN_WIDTH).mx_auto().px(agent_appearance::GUTTER)
+                .pb(px(if show_welcome_context { 8.0 } else { 12.0 })))
             .flex()
             .flex_col()
             .children(pane.chat.active.then(|| self.render_agent_follow_ups(pane, &tokens, cx)).flatten())
@@ -323,7 +316,7 @@ impl AppState {
             .pt(px(11.0))
             .pb(px(10.0))
             .when(pane.chat.active, |bar| {
-                bar.rounded(px(20.0)).border_1()
+                bar.rounded(px(20.0)).border_1().px(px(7.0)).pt(px(12.0)).pb(px(7.0))
             })
             .when(!pane.chat.active, |bar| bar.border_t_1())
             .border_color(tokens.editor_bar_border)
@@ -381,14 +374,14 @@ impl AppState {
                     .when(pane.chat.active, |row| row.flex_wrap().child(
                         div().id(("agent-attach-file", pane_id))
                             .debug_selector(|| "agent-attach-file".into())
-                            .size(px(26.0)).flex_shrink_0()
+                            .size(px(28.0)).flex_shrink_0()
                             .flex().items_center().justify_center()
                             .rounded_full().cursor_pointer()
                             .hover(|style| style.bg(tokens.pane_header_btn_hover))
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Add attachments").build(window, cx))
                             .tab_index(0).role(gpui::Role::Button).aria_label("Add attachments")
                             .focus_visible(|style| style.bg(tokens.pane_header_btn_hover))
-                            .child(svg().path("icons/plus.svg").size(px(16.0)).text_color(tokens.text_muted))
+                            .child(svg().path("icons/plus.svg").size(px(17.0)).text_color(tokens.chat().foreground))
                             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                                     cx.stop_propagation();
@@ -422,7 +415,7 @@ impl AppState {
                     })
                     .when(pane.chat.visible_running(), |row| row.child(
                         div().id(("agent-stop", pane_id))
-                            .size(px(30.0)).flex_shrink_0().rounded_full()
+                            .size(px(28.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
                             .tab_index(0).role(gpui::Role::Button).aria_label("Stop")
                             .bg(tokens.text_primary)
@@ -446,7 +439,7 @@ impl AppState {
                     ))
                     .when(!pane.chat.visible_running(), |row| row.child(
                         div().id(("agent-send", pane_id)).debug_selector(|| "agent-send".into())
-                            .size(px(30.0)).flex_shrink_0().rounded_full()
+                            .size(px(28.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
                             .role(gpui::Role::Button).aria_label("Send message")
                             .bg(if has_prompt { tokens.text_primary } else { tokens.card_hover })
@@ -533,7 +526,7 @@ impl AppState {
             } else {
                 div()
                     .w_full()
-                    .when(pane.chat.active, |input| input.px(px(3.0)).mb(px(8.0)))
+                    .when(pane.chat.active, |input| input.px(px(4.0)).mb(px(17.0)))
                     .when(!pane.chat.active, |input| input.mt(px(12.0)))
                     .child(input_element)
             }))

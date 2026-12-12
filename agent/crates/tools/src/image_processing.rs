@@ -395,33 +395,40 @@ fn resize_image(
 /// `fast_image_resize` (SIMD, alpha-aware); other pixel types keep `image`'s
 /// resize.
 pub(crate) fn resize_exact(img: &DynamicImage, width: u32, height: u32) -> DynamicImage {
-    use fast_image_resize::{images::Image, FilterType, ResizeAlg, ResizeOptions, Resizer};
-    let fast = || {
-        let pixel_type = match img {
-            DynamicImage::ImageLuma8(_)
-            | DynamicImage::ImageLumaA8(_)
-            | DynamicImage::ImageRgb8(_)
-            | DynamicImage::ImageRgba8(_) => fast_image_resize::IntoImageView::pixel_type(img)?,
-            _ => return None,
-        };
-        let mut dst = Image::new(width, height, pixel_type);
-        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
-        Resizer::new().resize(img, &mut dst, &options).ok()?;
-        let buf = dst.into_vec();
-        match img {
-            DynamicImage::ImageLuma8(_) => {
-                image::GrayImage::from_raw(width, height, buf).map(DynamicImage::ImageLuma8)
-            }
-            DynamicImage::ImageLumaA8(_) => {
-                image::GrayAlphaImage::from_raw(width, height, buf).map(DynamicImage::ImageLumaA8)
-            }
-            DynamicImage::ImageRgb8(_) => {
-                image::RgbImage::from_raw(width, height, buf).map(DynamicImage::ImageRgb8)
-            }
-            _ => image::RgbaImage::from_raw(width, height, buf).map(DynamicImage::ImageRgba8),
-        }
+    use fast_image_resize::{
+        pixels, FilterType, IntoImageView, IntoImageViewMut, PixelTrait, ResizeAlg, ResizeOptions,
+        Resizer,
     };
-    fast().unwrap_or_else(|| img.resize_exact(width, height, image::imageops::FilterType::Lanczos3))
+
+    // Typed dispatch keeps the SIMD kernels for unused 16-bit and float formats out of the binary.
+    fn resize<P: PixelTrait>(src: &DynamicImage, mut dst: DynamicImage) -> Option<DynamicImage> {
+        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+        Resizer::new()
+            .resize_typed(
+                &src.image_view::<P>()?,
+                &mut dst.image_view_mut::<P>()?,
+                &options,
+            )
+            .ok()?;
+        Some(dst)
+    }
+
+    match img {
+        DynamicImage::ImageLuma8(_) => {
+            resize::<pixels::U8>(img, DynamicImage::new_luma8(width, height))
+        }
+        DynamicImage::ImageLumaA8(_) => {
+            resize::<pixels::U8x2>(img, DynamicImage::new_luma_a8(width, height))
+        }
+        DynamicImage::ImageRgb8(_) => {
+            resize::<pixels::U8x3>(img, DynamicImage::new_rgb8(width, height))
+        }
+        DynamicImage::ImageRgba8(_) => {
+            resize::<pixels::U8x4>(img, DynamicImage::new_rgba8(width, height))
+        }
+        _ => None,
+    }
+    .unwrap_or_else(|| img.resize_exact(width, height, image::imageops::FilterType::Lanczos3))
 }
 
 /// Encode an image to the specified format.
@@ -549,6 +556,26 @@ mod tests {
             .map(|(a, b)| a.abs_diff(*b))
             .max();
         assert!(worst <= Some(8), "worst channel difference {worst:?}");
+        for source in [
+            DynamicImage::ImageLuma8(image::GrayImage::from_pixel(8, 8, image::Luma([75]))),
+            DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_pixel(
+                8,
+                8,
+                image::LumaA([75, 255]),
+            )),
+            DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                8,
+                8,
+                image::Rgba([40, 75, 90, 255]),
+            )),
+        ] {
+            let resized = resize_exact(&source, 1, 1);
+            assert_eq!(resized.color(), source.color());
+            assert_eq!(
+                resized.as_bytes(),
+                &source.as_bytes()[..source.color().bytes_per_pixel() as usize]
+            );
+        }
         let gray16 = resize_exact(
             &DynamicImage::ImageLuma16(image::ImageBuffer::new(40, 30)),
             20,

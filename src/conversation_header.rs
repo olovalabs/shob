@@ -163,15 +163,11 @@ impl AppState {
                             .child(self.sidebar_thread_title(session).clone())
                     },
                 )
-                .child(self.conversation_actions(pane_id, session.id, tokens, cx));
+                .child(self.conversation_actions(pane_id, Some(session.id), tokens, cx));
         }
         let Some(project) = self.active_project() else {
             return row.child("Shob");
         };
-        let named_session = self.active_session().and_then(|session| {
-            self.named_conversation_header_title(session)
-                .map(|title| (session, SharedString::from(title)))
-        });
         let state = cx.weak_entity();
         let branch = self
             .conversation_header_branch
@@ -188,79 +184,101 @@ impl AppState {
                     .truncate()
                     .child(project.name.clone()),
             )
-            .when_some(named_session, |row, (session, title)| {
-                let row = row.child("/");
+            .when_some(self.active_session(), |row, session| {
                 if let Some(input) = self.conversation_rename_input(session.id) {
-                    return row.child(Self::render_conversation_rename_input(input, tokens));
+                    return row
+                        .child("/")
+                        .child(Self::render_conversation_rename_input(input, tokens));
                 }
-                row.child(
-                    div()
-                        .id("conversation-session-switcher")
-                        .debug_selector(|| "conversation-session-switcher".into())
-                        .occlude()
-                        .min_w_0()
-                        .child(
-                            Button::new("conversation-switch-session")
-                                .tooltip("Switch conversation")
-                                .ghost()
-                                .compact()
-                                .h(px(24.0))
-                                .px(px(3.0))
-                                .cursor_pointer()
+                row.when_some(
+                    self.named_conversation_header_title(session)
+                        .map(SharedString::from),
+                    |row, title| {
+                        row.child("/").child(
+                            div()
+                                .id("conversation-session-switcher")
+                                .debug_selector(|| "conversation-session-switcher".into())
+                                .occlude()
+                                .min_w_0()
                                 .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .min_w_0()
-                                        .text_size(px(12.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(tokens.text_primary)
-                                        .child(div().max_w(px(172.0)).truncate().child(title)),
-                                )
-                                .dropdown_menu(move |menu, _, cx| {
-                                    let menu = menu.max_w(px(320.0)).scrollable(true);
-                                    let Some(app) = state.upgrade() else {
-                                        return menu;
-                                    };
-                                    let app = app.read(cx);
-                                    let Some(project) = app.active_project() else {
-                                        return menu;
-                                    };
-                                    project.sessions.iter().rev().fold(menu, |menu, session| {
-                                        let state = state.clone();
-                                        let id = session.id;
-                                        let title = app.conversation_header_title(session);
-                                        menu.item(
-                                            PopupMenuItem::element(move |_, _| {
-                                                div()
-                                                    .id(("conversation-session", id))
-                                                    .debug_selector(move || {
-                                                        format!("conversation-session-{id}")
-                                                    })
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .child(title.clone())
-                                            })
-                                            .checked(
-                                                app.active_session().is_some_and(|s| s.id == id),
-                                            )
-                                            .on_click(move |_, window, cx| {
-                                                let _ = state.update(cx, |app, cx| {
-                                                    if let Some(&(project, session)) =
-                                                        app.session_index.get(&id)
-                                                    {
-                                                        app.select_session(
-                                                            project, session, window, cx,
-                                                        );
-                                                    }
-                                                });
-                                            }),
+                                    Button::new("conversation-switch-session")
+                                        .tooltip("Switch conversation")
+                                        .ghost()
+                                        .compact()
+                                        .h(px(24.0))
+                                        .px(px(3.0))
+                                        .cursor_pointer()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .min_w_0()
+                                                .text_size(px(12.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(tokens.text_primary)
+                                                .child(
+                                                    div().max_w(px(172.0)).truncate().child(title),
+                                                ),
                                         )
-                                    })
-                                }),
-                        ),
+                                        .dropdown_menu(move |menu, _, cx| {
+                                            let menu = menu.max_w(px(320.0)).scrollable(true);
+                                            let Some(app) = state.upgrade() else {
+                                                return menu;
+                                            };
+                                            let app = app.read(cx);
+                                            let Some(project) = app.active_project() else {
+                                                return menu;
+                                            };
+                                            project.sessions.iter().rev().fold(
+                                                menu,
+                                                |menu, session| {
+                                                    let state = state.clone();
+                                                    let id = session.id;
+                                                    let title =
+                                                        app.conversation_header_title(session);
+                                                    menu.item(
+                                                        PopupMenuItem::element(move |_, _| {
+                                                            div()
+                                                                .id(("conversation-session", id))
+                                                                .debug_selector(move || {
+                                                                    format!(
+                                                                        "conversation-session-{id}"
+                                                                    )
+                                                                })
+                                                                .min_w_0()
+                                                                .truncate()
+                                                                .child(title.clone())
+                                                        })
+                                                        .checked(
+                                                            app.active_session()
+                                                                .is_some_and(|s| s.id == id),
+                                                        )
+                                                        .on_click(move |_, window, cx| {
+                                                            let _ = state.update(cx, |app, cx| {
+                                                                if let Some(&(project, session)) =
+                                                                    app.session_index.get(&id)
+                                                                {
+                                                                    app.select_session(
+                                                                        project, session, window,
+                                                                        cx,
+                                                                    );
+                                                                }
+                                                            });
+                                                        }),
+                                                    )
+                                                },
+                                            )
+                                        }),
+                                ),
+                        )
+                    },
                 )
-                .child(self.conversation_actions(pane_id, session.id, tokens, cx))
+                .child(self.conversation_actions(
+                    pane_id,
+                    Some(session.id),
+                    tokens,
+                    cx,
+                ))
             })
             .when_some(branch, |row, branch| {
                 row.child("·").child(
@@ -296,10 +314,10 @@ impl AppState {
         )
     }
 
-    fn conversation_actions(
+    pub(super) fn conversation_actions(
         &self,
         pane_id: usize,
-        session_id: usize,
+        session_id: Option<usize>,
         tokens: ThemeTokens,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -321,20 +339,29 @@ impl AppState {
                             .size(px(15.0))
                             .text_color(tokens.text_muted),
                     )
-                    .dropdown_menu(move |menu, _, cx| {
-                        let (can_regenerate, regenerating) =
-                            state.upgrade().map_or((false, false), |app| {
-                                let app = app.read(cx);
-                                (
-                                    app.conversation_title_request.is_none()
-                                        && app
-                                            .title_regeneration_input(session_id, pane_id)
-                                            .is_some(),
-                                    app.conversation_title_request
-                                        .as_ref()
-                                        .is_some_and(|request| request.pane_id == pane_id),
-                                )
-                            });
+                    .dropdown_menu(move |menu, window, cx| {
+                        let Some(app) = state.upgrade() else {
+                            return menu;
+                        };
+                        let app = app.read(cx);
+                        let collaboration = app.thread_collaboration_menu(pane_id);
+                        let can_regenerate = session_id.is_some_and(|session_id| {
+                            app.conversation_title_request.is_none()
+                                && app.title_regeneration_input(session_id, pane_id).is_some()
+                        });
+                        let regenerating = app
+                            .conversation_title_request
+                            .as_ref()
+                            .is_some_and(|request| request.pane_id == pane_id);
+                        let menu = menu.min_w(px(144.0));
+                        let menu = if let Some(collaboration) = collaboration {
+                            collaboration.submenu(menu, state.clone(), window, cx)
+                        } else {
+                            menu
+                        };
+                        let Some(session_id) = session_id else {
+                            return menu;
+                        };
                         let item =
                             |id: &'static str, label: &'static str, action: ConversationAction| {
                                 let state = state.clone();
@@ -350,7 +377,7 @@ impl AppState {
                                     });
                                 })
                             };
-                        menu.min_w(px(144.0))
+                        menu.separator()
                             .item(item(
                                 "conversation-action-rename",
                                 "Rename",
@@ -425,7 +452,19 @@ impl AppState {
         Some((model, prompt))
     }
 
-    fn regenerate_conversation_title(
+    pub(super) fn sidebar_title_regeneration_pane(&self, session_id: usize) -> Option<usize> {
+        let &(project, session) = self.session_index.get(&session_id)?;
+        self.projects[project].sessions[session]
+            .panes
+            .iter()
+            .find(|pane| {
+                pane.preview_owner.is_none()
+                    && self.title_regeneration_input(session_id, pane.id).is_some()
+            })
+            .map(|pane| pane.id)
+    }
+
+    pub(super) fn regenerate_conversation_title(
         &mut self,
         session_id: usize,
         pane_id: usize,

@@ -272,7 +272,7 @@ fn batch_tool_row_stays_visible_after_completion() {
                 },
             );
             assert_eq!(chat_activity(messages), "Running 3 tools…");
-            assert_eq!(chat_batch::counts(messages[0].tool.as_ref().unwrap()).as_str(), "Read 2 files, searched once");
+            assert_eq!(chat_batch::counts(messages[0].tool.as_ref().unwrap()).as_str(), "Read and searched files");
             let activity = chat_activity_tooltip(messages, "");
             assert!(activity.contains("Read · README.md"));
             assert!(activity.contains("rg · src"));
@@ -323,28 +323,14 @@ fn batch_tool_row_stays_visible_after_completion() {
             cx.notify();
         });
     cx.draw_frame().unwrap();
-    let group = cx
-        .debug_bounds("tool-row-0")
-        .expect("completed Batch summary stays visible");
-    assert!(
-        cx.debug_bounds("tool-call-0-0").is_none(),
-        "completion collapses the group"
-    );
-    assert!(cx.debug_bounds("tool-call-0-1").is_none());
+    let summary = cx.debug_bounds("tool-row-0").expect("completed batch summary");
     assert!(cx.debug_bounds("tool-group-0").is_none());
-    if let Some(path) = std::env::var_os("SHOB_BENCH_SCREENSHOT") {
-        let path = PathBuf::from(path).with_extension("collapsed.png");
-        cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
-    }
-    cx.simulate_click(group.center(), Modifiers::none());
+    assert!(cx.debug_bounds("tool-call-0-0").is_none());
+    assert!(cx.debug_bounds("tool-call-0-1").is_none());
+    cx.simulate_click(summary.center(), Modifiers::none());
     cx.draw_frame().unwrap();
-    let first = cx
-        .debug_bounds("tool-call-0-0")
-        .expect("Read stays visible");
-    assert!(
-        cx.debug_bounds("tool-call-0-1").is_some(),
-        "rg stays visible"
-    );
+    let first = cx.debug_bounds("tool-call-0-0").expect("reopened read");
+    assert!(cx.debug_bounds("tool-call-0-1").is_some());
     assert!(cx.debug_bounds("tool-call-output-0-0").is_none());
     assert!(cx.debug_bounds("tool-call-output-0-1").is_none());
     cx.simulate_click(first.center(), Modifiers::none());
@@ -993,12 +979,6 @@ fn agent_chat_appearance_capture() {
                 chat.messages.push(answer);
                 Arc::make_mut(&mut chat.messages[0]).source_timestamp = Some(1_000);
                 finish_worked_turn(&mut chat.messages, Some(861_000));
-                if codemode {
-                    chat.expanded_turns.entry(chat.conversation_key.clone()).or_default().insert(1);
-                    if let Some(tool) = chat.messages.iter_mut().find_map(|message| Arc::get_mut(message).and_then(|message| message.tool.as_mut())) {
-                        tool.expanded = true;
-                    }
-                }
                 chat.info_open = Some(false);
                 chat.notify_content(cx);
             });
@@ -1026,7 +1006,10 @@ fn codex_markdown_reference_capture() {
                 let rows = AppState::build_chat_rows(&pane.chat, false);
                 let count = rows.borrow().rows.len();
                 let snapshot = ChatSnapshot {
-                    markdown: None,
+                    markdown: Some(gpui_component::text::AgentMarkdownContext {
+                        pane_id: self.pane_id,
+                        base: Arc::from(owner.agent_working_directory_ref(pane)),
+                    }),
                     work_started_at: None,
                     focused_layout: true, pane_id: self.pane_id,
                     conversation: pane.chat.conversation_key.clone().into(), tokens, rows,
@@ -1036,7 +1019,7 @@ fn codex_markdown_reference_capture() {
                     inline_canvas: None,
                 };
                 div().size_full().overflow_hidden().bg(tokens.chat().background)
-                    .font_family(cx.theme().font_family.clone()).pt(px(28.))
+                    .font_family(cx.theme().font_family.clone()).pt(px(2.))
                     .children((0..count).map(|index| AppState::render_chat_row(&snapshot, index, window, cx)).collect::<Vec<_>>())
             })
         }
@@ -1061,14 +1044,54 @@ fn codex_markdown_reference_capture() {
         answer.source_timestamp = Some(280_000);
         chat.messages = vec![Arc::new(thinking), Arc::new(answer)];
     });
-    let preview = cx.new(|_| ReferenceView { owner: state, pane_id });
+    let preview = cx.new(|_| ReferenceView { owner: state.clone(), pane_id });
     cx.replace_root_view(|window, cx| Root::new(preview, window, cx));
     for _ in 0..12 { cx.run_until_parked(); cx.draw_commands(); }
-    let path = PathBuf::from(output).join("codex-reference-shob.png");
+    let path = PathBuf::from(&output).join("codex-reference-shob.png");
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.render_to_image().unwrap().save(&path).unwrap();
         window.simulate_next_frame(cx);
     });
+    cx.simulate_resize(gpui::size(px(912.), px(664.)));
+    cx.update_window_entity(&state, |state, _, cx| {
+        use agent_bridge::AgentEvent;
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        let mut progress = ChatMessage::new(ChatRole::Assistant,
+            "I’ll check how the app handles workspace restore and whether each pane keeps its own working directory and command history.".into());
+        progress.worked_ms = Some(26_000);
+        progress.worked_end = 9;
+        progress.worked_answer = Some(8);
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default().extend([
+            ChatRowKey(0, ChatRowKind::Worked),
+            ChatRowKey::tools(1, 7, false),
+        ]);
+        chat.messages = vec![Arc::new(progress)];
+        for (name, input) in [
+            ("grep", r#"{"pattern":"workspace|restore|pane_generation|cwd|history|scrollback|conversation|input_draft|session|state"}"#),
+            ("read", r#"{"path":"src/workspace_state.rs"}"#),
+            ("grep", r#"{"pattern":"saved_directory","path":"src/paths.rs"}"#),
+            ("web_search", r#"{"query":"https://docs.rs/directories"}"#),
+            ("read", r#"{"path":"src/paths.rs"}"#),
+            ("read", r#"{"path":"src/conversations.rs"}"#),
+            ("web_search", r#"{"query":"platform data directory"}"#),
+        ] {
+            push_chat_event(&mut chat.messages, AgentEvent::ToolStart {
+                id: Some(input.into()), name: name.into(), input: input.into(),
+            });
+            push_chat_event(&mut chat.messages, AgentEvent::ToolEnd {
+                id: Some(input.into()), name: name.into(), output: "Found".into(), failed: false,
+            });
+        }
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, concat!(
+            "Yes. Each pane keeps **its own working directory and command history**. ",
+            "The workspace also stores the **input draft** so you can continue where you left off. ",
+            "Scrollback and conversations are stored separately. [Workspace state](src/workspace_state.rs) and [client (line 41)](src/client.ts:41)\n\n",
+            "```text\nWorkspace\n  Project → Tab → Pane\n  Saved directory, history and input draft\n```"
+        ).into())));
+        chat.mark_active_dirty();
+        cx.notify();
+    });
+    capture_chat_test(&mut cx, "agent-activity.png");
     println!("capture={}", path.display());
 }

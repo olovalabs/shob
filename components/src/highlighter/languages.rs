@@ -2,14 +2,14 @@ use gpui::SharedString;
 
 use crate::highlighter::LanguageConfig;
 
-#[cfg(not(feature = "tree-sitter-languages"))]
+#[cfg(not(feature = "tree-sitter-common"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_iterator::Sequence)]
 pub enum Language {
     Json,
     Bash,
 }
 
-#[cfg(feature = "tree-sitter-languages")]
+#[cfg(feature = "tree-sitter-common")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_iterator::Sequence)]
 pub enum Language {
     Json,
@@ -17,7 +17,9 @@ pub enum Language {
     Bash,
     C,
     CMake,
+    #[cfg(feature = "tree-sitter-languages")]
     CSharp,
+    #[cfg(feature = "tree-sitter-languages")]
     Cpp,
     Css,
     Diff,
@@ -37,8 +39,11 @@ pub enum Language {
     Python,
     Ruby,
     Rust,
+    #[cfg(feature = "tree-sitter-languages")]
     Scala,
+    #[cfg(feature = "tree-sitter-languages")]
     Sql,
+    #[cfg(feature = "tree-sitter-languages")]
     Swift,
     Toml,
     Tsx,
@@ -59,19 +64,21 @@ impl Language {
     }
 
     pub fn name(&self) -> &'static str {
-        #[cfg(not(feature = "tree-sitter-languages"))]
+        #[cfg(not(feature = "tree-sitter-common"))]
         return match self {
             Self::Json => "json",
             Self::Bash => "bash",
         };
 
-        #[cfg(feature = "tree-sitter-languages")]
+        #[cfg(feature = "tree-sitter-common")]
         match self {
             Self::Plain => "text",
             Self::Bash => "bash",
             Self::C => "c",
             Self::CMake => "cmake",
+            #[cfg(feature = "tree-sitter-languages")]
             Self::CSharp => "csharp",
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Cpp => "cpp",
             Self::Css => "css",
             Self::Diff => "diff",
@@ -92,8 +99,11 @@ impl Language {
             Self::Python => "python",
             Self::Ruby => "ruby",
             Self::Rust => "rust",
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Scala => "scala",
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Sql => "sql",
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Swift => "swift",
             Self::Toml => "toml",
             Self::Tsx => "tsx",
@@ -105,18 +115,20 @@ impl Language {
 
     #[allow(unused)]
     pub fn from_str(s: &str) -> Self {
-        #[cfg(not(feature = "tree-sitter-languages"))]
+        #[cfg(not(feature = "tree-sitter-common"))]
         return match s {
             "bash" | "sh" | "zsh" => Self::Bash,
             _ => Self::Json,
         };
 
-        #[cfg(feature = "tree-sitter-languages")]
+        #[cfg(feature = "tree-sitter-common")]
         match s {
             "bash" | "sh" => Self::Bash,
             "c" => Self::C,
             "cmake" => Self::CMake,
+            #[cfg(feature = "tree-sitter-languages")]
             "cpp" | "c++" => Self::Cpp,
+            #[cfg(feature = "tree-sitter-languages")]
             "csharp" | "cs" => Self::CSharp,
             "css" | "scss" => Self::Css,
             "diff" => Self::Diff,
@@ -137,8 +149,11 @@ impl Language {
             "python" | "py" => Self::Python,
             "ruby" | "rb" => Self::Ruby,
             "rust" | "rs" => Self::Rust,
+            #[cfg(feature = "tree-sitter-languages")]
             "scala" => Self::Scala,
+            #[cfg(feature = "tree-sitter-languages")]
             "sql" => Self::Sql,
+            #[cfg(feature = "tree-sitter-languages")]
             "swift" => Self::Swift,
             "toml" => Self::Toml,
             "tsx" => Self::Tsx,
@@ -151,10 +166,10 @@ impl Language {
 
     #[allow(unused)]
     pub(super) fn injection_languages(&self) -> Vec<SharedString> {
-        #[cfg(not(feature = "tree-sitter-languages"))]
+        #[cfg(not(feature = "tree-sitter-common"))]
         return vec![];
 
-        #[cfg(feature = "tree-sitter-languages")]
+        #[cfg(feature = "tree-sitter-common")]
         match self {
             Self::Markdown => vec!["markdown-inline", "html", "toml", "yaml"],
             Self::MarkdownInline => vec![],
@@ -165,6 +180,7 @@ impl Language {
                 "json",
                 "css",
                 "html",
+                #[cfg(feature = "tree-sitter-languages")]
                 "sql",
                 "typescript",
                 "javascript",
@@ -183,7 +199,7 @@ impl Language {
     ///
     /// (language, query, injection, locals)
     pub(super) fn config(&self) -> LanguageConfig {
-        #[cfg(not(feature = "tree-sitter-languages"))]
+        #[cfg(not(feature = "tree-sitter-common"))]
         let (language, query, injection, locals) = match self {
             Self::Json => (
                 tree_sitter_json::LANGUAGE,
@@ -199,7 +215,7 @@ impl Language {
             ),
         };
 
-        #[cfg(feature = "tree-sitter-languages")]
+        #[cfg(feature = "tree-sitter-common")]
         let (language, query, injection, locals) = match self {
             Self::Plain => (tree_sitter_json::LANGUAGE, "", "", ""),
             Self::Json => (
@@ -250,6 +266,7 @@ impl Language {
                 "",
                 "",
             ),
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Cpp => (
                 tree_sitter_cpp::LANGUAGE,
                 tree_sitter_cpp::HIGHLIGHT_QUERY,
@@ -310,19 +327,23 @@ impl Language {
                 "",
                 "",
             ),
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Swift => (tree_sitter_swift::LANGUAGE, tree_sitter_swift::HIGHLIGHTS_QUERY, "", ""),
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Scala => (
                 tree_sitter_scala::LANGUAGE,
                 tree_sitter_scala::HIGHLIGHTS_QUERY,
                 "",
                 tree_sitter_scala::LOCALS_QUERY,
             ),
+            #[cfg(feature = "tree-sitter-languages")]
             Self::Sql => (
                 tree_sitter_sequel::LANGUAGE,
                 tree_sitter_sequel::HIGHLIGHTS_QUERY,
                 "",
                 "",
             ),
+            #[cfg(feature = "tree-sitter-languages")]
             Self::CSharp => (tree_sitter_c_sharp::LANGUAGE, tree_sitter_c_sharp::HIGHLIGHTS_QUERY, "", ""),
             Self::GraphQL => (tree_sitter_graphql::LANGUAGE, include_str!("languages/graphql/highlights.scm"), "", ""),
             Self::Proto => (tree_sitter_proto::LANGUAGE, include_str!("languages/proto/highlights.scm"), "", ""),
@@ -387,7 +408,7 @@ impl Language {
 #[cfg(test)]
 mod tests {
     #[test]
-    #[cfg(not(feature = "tree-sitter-languages"))]
+    #[cfg(not(feature = "tree-sitter-common"))]
     fn test_minimal_language_set_includes_bash() {
         use super::*;
 
@@ -398,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(feature = "tree-sitter-languages"))]
+    #[cfg(not(feature = "tree-sitter-common"))]
     fn test_bash_highlighter_produces_styles() {
         use crate::highlighter::{HighlightTheme, SyntaxHighlighter};
 

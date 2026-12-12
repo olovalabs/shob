@@ -39,7 +39,6 @@ impl AppState {
             "agent-permissions"
         };
         let accent = tokens.block_warning;
-        let composer_bg = tokens.card_hover;
         let menu_bg = if in_picker { tokens.model_picker_bg } else { tokens.card_bg };
         let menu_border = tokens.card_border;
         let pill_color = if current == PermissionMode::Full {
@@ -73,12 +72,10 @@ impl AppState {
                     .when(!in_picker, |button| {
                         button
                             .rounded_full()
-                            .px(px(9.0))
-                            .h(px(26.0))
-                            .text_size(px(12.0))
+                            .px(px(3.0))
+                            .h(px(28.0))
+                            .text_size(px(13.0))
                             .text_color(pill_color)
-                            .gap(px(5.0))
-                            .bg(composer_bg)
                             .child(
                                 canvas(
                                     move |bounds, _, _| toggle_bounds.set(bounds),
@@ -90,13 +87,9 @@ impl AppState {
                                 .size_full(),
                             )
                     })
-                    .child(
-                        svg()
-                            .path(icon)
-                            .size(if in_picker { px(15.0) } else { px(14.0) })
-                            .flex_shrink_0()
-                            .text_color(if in_picker { tokens.text_secondary } else { pill_color }),
-                    )
+                    .when(in_picker, |button| button.child(
+                        svg().path(icon).size(px(15.0)).flex_shrink_0().text_color(tokens.text_secondary),
+                    ))
                     .child(current.label())
                     .when(in_picker, |button| {
                         button.child(

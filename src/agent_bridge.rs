@@ -305,6 +305,11 @@ pub(crate) enum TurnMode {
     ImplementPlan,
 }
 
+pub(crate) enum PromptDispatch {
+    Sent,
+    Deferred,
+}
+
 pub(crate) struct TurnPrompt<'a> {
     pub(crate) text: &'a str,
     pub(crate) skill_input: Option<&'a str>,
@@ -453,6 +458,10 @@ impl AgentBridge {
         browser_authorized(&self.browser)
     }
 
+    pub(crate) fn supports_thread_tools(&self) -> bool {
+        matches!(self.backend, Backend::Embedded(_))
+    }
+
     /// Identity used by the opt-in turn timings. It is metadata only.
     pub fn trace_id(&self) -> u64 {
         self.trace_id
@@ -517,9 +526,9 @@ impl AgentBridge {
         turn: TurnPrompt<'_>,
         cwd: &Path,
         selector: &str,
-    ) -> Result<(), String> {
+    ) -> Result<PromptDispatch, String> {
         if turn.mode != TurnMode::Chat || matches!(self.backend, Backend::Acp(_)) {
-            return self.send_turn(turn);
+            return self.send_turn(turn).map(|()| PromptDispatch::Sent);
         }
         // Dispatch real work first. A title is optional and must never gate
         // the first token, cancellation, or completion of a short response.
@@ -540,7 +549,7 @@ impl AgentBridge {
         self.first_prompt = embedded::SessionTitleRequest::spawn_routed(
             cwd, title_model, selector, text, signal_wake,
         ).ok();
-        Ok(())
+        Ok(PromptDispatch::Sent)
     }
 
     #[cfg(test)]
@@ -563,10 +572,36 @@ impl AgentBridge {
     }
 
     pub(crate) fn send_turn(&mut self, turn: TurnPrompt<'_>) -> Result<(), String> {
-        if matches!(self.backend, Backend::Acp(_))
-            && (turn.mode != TurnMode::Chat || turn.browser.is_some())
-        {
-            return Err("Shob Plan Mode and @browser are not supported by ACP agents.".into());
+        if let Backend::Acp(bridge) = &self.backend {
+            let planning = turn.mode == TurnMode::Plan;
+            let (text, context) = if turn.mode == TurnMode::Chat {
+                prepare_prompt(
+                    turn.text,
+                    turn.context,
+                    turn.browser,
+                    browser_automation::SUPPORTED,
+                    turn.skill_input,
+                )?
+            } else {
+                (
+                    Cow::Borrowed(turn.skill_input.unwrap_or(turn.text)),
+                    turn.context,
+                )
+            };
+            let mut prompt = turn
+                .system_prompt_suffix
+                .as_deref()
+                .map_or_else(String::new, |suffix| format!("{suffix}\n\n"));
+            if planning {
+                prompt.push_str(crate::agent_plan::ACP_INSTRUCTIONS);
+                prompt.push_str("\n\n");
+            }
+            prompt.push_str(context.as_deref().unwrap_or(&text));
+            let browser = (turn.mode == TurnMode::Chat
+                && browser_automation::SUPPORTED
+                && has_browser_mention(turn.text))
+            .then(|| self.browser.clone());
+            return bridge.prompt(prompt, planning, browser);
         }
         if turn.mode == TurnMode::Plan {
             let suffix = turn.system_prompt_suffix.as_deref().map_or_else(
@@ -631,13 +666,7 @@ impl AgentBridge {
                 }
                 sent
             }
-            Backend::Acp(bridge) => {
-                let prompt = context.as_deref().unwrap_or(prompt);
-                bridge.prompt(system_prompt_suffix.as_deref().map_or_else(
-                    || prompt.to_owned(),
-                    |instructions| format!("{instructions}\n\n{prompt}"),
-                ))
-            }
+            Backend::Acp(_) => unreachable!("ACP turns use their own dispatch"),
             Backend::Rpc(_) if planning => Err("Plan Mode requires the embedded backend.".into()),
             Backend::Rpc(bridge) => {
                 let prompt = if resume.is_some() {
@@ -703,7 +732,13 @@ impl AgentBridge {
         assert!(self.replay.replace(events).is_none());
     }
 
+    #[cfg(test)]
     pub fn poll(&mut self) -> Vec<AgentEvent> {
+        self.poll_with_dispatch().0
+    }
+
+    /// First prompts are sent immediately. Polling a title never dispatches work.
+    pub(crate) fn poll_with_dispatch(&mut self) -> (Vec<AgentEvent>, bool) {
         #[cfg(test)]
         if let Some(events) = self.replay.take() {
             return self.apply_polled_events(events);
@@ -716,14 +751,14 @@ impl AgentBridge {
         self.apply_polled_events(events)
     }
 
-    fn apply_polled_events(&mut self, mut events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    fn apply_polled_events(&mut self, mut events: Vec<AgentEvent>) -> (Vec<AgentEvent>, bool) {
         if events
             .iter()
             .any(|event| matches!(event, AgentEvent::Done | AgentEvent::Closed))
         {
             self.set_browser_sender(None);
             self.first_prompt = None;
-            return events;
+            return (events, false);
         }
         if let Some(mut title) = self.first_prompt.take() {
             match title.poll() {
@@ -732,7 +767,7 @@ impl AgentBridge {
                 std::task::Poll::Ready(None) => {}
             }
         }
-        events
+        (events, false)
     }
 }
 
@@ -809,6 +844,7 @@ impl EmbeddedBridge {
         let workbench = Arc::new(crate::workbench::Workbench::default());
         options.host_tools.push(workbench.tool(cwd));
         options.host_tools.push(agent_plan::tool());
+        options.host_tools.push(crate::thread_tools::tool(trace_id));
         options.before_tool_call = Some(composer_tool_hook(
             request_tx,
             permission.clone(),
@@ -1108,6 +1144,9 @@ fn composer_tool_hook(
     let approvals = Arc::new(Mutex::new(std::collections::HashSet::new()));
     Arc::new(move |call, cancelled| {
         let name = call.tool_call.name.as_str();
+        if name == crate::thread_tools::TOOL && embedded::is_child_execution() {
+            return Box::pin(async { Some(block_tool("Use thread tools from the parent chat.")) });
+        }
         if browser_automation::SUPPORTED && name == browser_automation::TOOL {
             if embedded::is_child_execution() {
                 return Box::pin(async {

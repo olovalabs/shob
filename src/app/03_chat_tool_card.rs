@@ -15,13 +15,7 @@ fn chat_tool_card(
             .child(chat_tool_header(pane_id, index, tool, tokens, host));
         if tool.expanded {
             let details = chat_batch::details(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .pl(px(22.0)),
+                tool_activity_branch(tokens).ml(px(8.0)).flex().flex_col(),
                 pane_id,
                 index,
                 tool,
@@ -42,7 +36,7 @@ fn chat_tool_card(
         .flex()
         .flex_col()
         .child(chat_tool_header(pane_id, index, tool, tokens, host));
-    if calls.len() > 1 && (tool.expanded || tool.state == ToolState::Running) {
+    if calls.len() > 1 && tool.expanded {
         card = card.child(codemode_call_rows(pane_id, index, calls, tool, tokens, host));
     }
 
@@ -50,14 +44,20 @@ fn chat_tool_card(
         card = card.relative().child(marker);
     }
     if tool.expanded {
-        if let [call] = calls {
+        if let [call] = calls
+            && let Some(detail) = call.detail()
+            && detail != tool.output.as_str()
+        {
             card = card.children(codemode_call_detail(pane_id, index, 0, call, tokens));
         }
-        if !calls.is_empty() && !tool.output.is_empty() {
+        if calls.len() > 1 && !tool.output.is_empty() {
             let row = tool_activity_row(tokens).pl(px(24.0)).child("Combined output");
             card = card.child(codemode_detail_button(row, pane_id, index, None, tool.expanded_output, tokens, host));
         }
-        if calls.is_empty() || tool.expanded_output {
+        if calls.is_empty()
+            || matches!(calls, [call] if call.detail().is_none() || !tool.output.is_empty())
+            || tool.expanded_output
+        {
             card = card.child(chat_tool_content(pane_id, index, tool, tokens, on_show_more));
         }
     }
@@ -91,9 +91,7 @@ fn chat_thinking_row(
 
     let title = div()
         .flex_shrink_0()
-        .text_size(px(13.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(tokens.text_primary)
+        .text_size(agent_appearance::FONT_SIZE)
         .child(label);
     // The label already reads "Thinking" while streaming and "Thought" after.
     // A repeating pulse here would repaint the window for the whole reasoning
@@ -106,10 +104,13 @@ fn chat_thinking_row(
         )))
         .w_full()
         .min_w_0()
-        .h(px(28.0))
+        .h(px(33.0))
         .flex()
         .items_center()
         .gap(px(6.0))
+        .text_color(tokens.chat().muted)
+        .hover(move |style| style.text_color(tokens.chat().foreground))
+        .focus_visible(move |style| style.text_color(tokens.chat().foreground))
         .cursor(CursorStyle::PointingHand)
         .tab_index(0)
         .role(gpui::Role::Button)
@@ -131,8 +132,7 @@ fn chat_thinking_row(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.0))
-                .text_color(tokens.text_muted)
+                .text_size(agent_appearance::FONT_SIZE)
                 .child(heading),
         );
     }
@@ -269,6 +269,7 @@ fn update_chat_tool(
         let tool = message.tool.as_mut().expect("matched a tool message");
         subagent_chat::update_workers(&mut tool.workers, workers);
         if state != ToolState::Running {
+            tool.expanded = false;
             tool.feedback_at = live.then(std::time::Instant::now);
             if tool.name == embedded::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
@@ -291,11 +292,9 @@ fn update_chat_tool(
             tool.batch_result = batch_result;
         }
         tool.state = state;
-        if chat_batch::is_batch(&tool.name) && state != ToolState::Running {
-            tool.expanded = false;
-        }
     } else {
         let display = ToolDisplay::new(&name, "");
+        let expanded = state == ToolState::Running && batch_result.is_some();
         messages.push(Arc::new(ChatMessage {
             role: ChatRole::Tool,
             text: String::new(),
@@ -316,7 +315,7 @@ fn update_chat_tool(
                 codemode_report: None,
                 state,
                 feedback_at: live.then(std::time::Instant::now),
-                expanded: false,
+                expanded,
                 expanded_calls: [false; MAX_CHAT_TOOL_DETAILS],
                 expanded_output: false,
                 display,
@@ -713,11 +712,9 @@ fn finish_chat_tools(messages: &mut [Arc<ChatMessage>]) {
             && let Some(tool) = Arc::make_mut(message).tool.as_mut()
         {
             tool.state = ToolState::Unknown;
+            tool.expanded = false;
             if tool.name == embedded::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
-            }
-            if chat_batch::is_batch(&tool.name) {
-                tool.expanded = false;
             }
         }
     }
@@ -894,6 +891,11 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 })
             }) && let Some(tool) = Arc::make_mut(message).tool.as_mut() {
                 report.calls.truncate(embedded::MAX_CODEMODE_CALLS);
+                if tool.state == ToolState::Running && report.calls.len() > 1
+                    && tool.codemode_report.as_ref().is_none_or(|previous| previous.calls.len() <= 1)
+                {
+                    tool.expanded = true;
+                }
                 tool.codemode_report = Some(Arc::new(report));
             }
             return;
@@ -1320,8 +1322,7 @@ struct WorkerView {
     messages: Vec<Arc<ChatMessage>>,
     expanded: HashSet<usize>,
     full_output: HashSet<usize>,
-    expanded_tool_groups: HashMap<String, HashSet<usize>>,
-    expanded_turns: HashMap<String, HashSet<usize>>,
+    toggled_rows: HashSet<ChatRowKey>,
     list_state: TranscriptListState,
     list_key: std::cell::Cell<u64>,
     row_cache: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
@@ -1335,8 +1336,7 @@ struct ChatListSource<'a> {
     list_state: &'a TranscriptListState,
     list_key: &'a std::cell::Cell<u64>,
     row_cache: &'a std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
-    expanded_tool_groups: &'a HashMap<String, HashSet<usize>>,
-    expanded_turns: &'a HashMap<String, HashSet<usize>>,
+    toggled_rows: Option<&'a HashSet<ChatRowKey>>,
 }
 
 /// Owned worker display data, refreshed only when worker activity changes.
@@ -1409,16 +1409,24 @@ enum ChatRow {
     Running(ChatActivity),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ChatRowKey(usize, ChatRowKind);
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ChatRowKind {
     Worked,
     Tools,
+    FinishedTools(usize),
     Message,
     Subagents,
     Running,
+}
+
+impl ChatRowKey {
+    // Live folds must not reopen finished calls, even when a new call extends the same group.
+    fn tools(start: usize, count: usize, active: bool) -> Self {
+        Self(start, if active { ChatRowKind::Tools } else { ChatRowKind::FinishedTools(count) })
+    }
 }
 
 impl ChatRow {
@@ -1452,6 +1460,7 @@ struct ChatRowCache {
     rows: Vec<ChatRow>,
     checkpoints: Vec<ChatRowCheckpoint>,
     scroll_rows: Vec<ChatRowKey>,
+    minimap: Option<ChatMinimapIndex>,
     scroll_dirty_from: usize,
     state: ChatRowCheckpoint,
     message_count: usize,
@@ -1489,6 +1498,9 @@ impl ChatRowCache {
             self.scroll_dirty_from = self.scroll_dirty_from.min(row);
             self.rows.truncate(row);
             self.checkpoints.truncate(row);
+            if let Some(minimap) = &mut self.minimap {
+                minimap.invalidate_from(row);
+            }
         }
         self.dirty = true;
     }

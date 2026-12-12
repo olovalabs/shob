@@ -245,11 +245,6 @@ struct SidebarProjectPicker {
     _subscription: gpui::Subscription,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct SidebarThreadMenuState {
-    row: SidebarThreadRef,
-    position: gpui::Point<Pixels>,
-}
 
 struct SidebarThreadRename {
     session_id: usize,
@@ -536,7 +531,8 @@ struct AppState {
     sidebar_project_picker: Option<SidebarProjectPicker>,
     sidebar_thread_menu: Option<SidebarThreadMenuState>,
     sidebar_hovered_session: Option<usize>,
-    sidebar_custom_snooze: Option<(Entity<InputState>, bool)>,
+    sidebar_custom_snooze: Option<SidebarCustomSnooze>,
+    sidebar_snooze_undo: Option<SidebarSnoozeUndo>,
     sidebar_thread_rename: Option<SidebarThreadRename>,
     system_snapshot: system_detection::Snapshot,
     system_monitor_open: bool,
@@ -603,6 +599,10 @@ struct AppState {
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
     acp_agents: crate::acp_agents::Discovery,
+    acp_install_revisions: [u32; crate::acp_agents::AGENTS.len()],
+    acp_maintenance: [crate::acp_agents::Maintenance; crate::acp_agents::AGENTS.len()],
+    acp_account_usage: [crate::acp_usage::Usage; crate::acp_agents::AGENTS.len()],
+    acp_tab: AcpTab,
     voice_models: VoiceModelsUi,
     voice_dictation: VoiceDictationUi,
     /// Collapsed state of the ACP settings groups: [installed, available].
@@ -724,6 +724,7 @@ include!("state/07_on_pane_input_changed.rs");
 include!("state/08_update_chat_mode.rs");
 include!("state/09_poll_agent_events.rs");
 include!("state/10_start_agent_turn.rs");
+include!("state/thread_coordination.rs");
 include!("state/11_open_terminal_context_menu.rs");
 include!("state/12_render_quick_action_item.rs");
 include!("state/13_render_shob_input_bar.rs");
@@ -736,6 +737,8 @@ include!("state/19_discover_project_editors.rs");
 include!("state/20_render_terminal_pane.rs");
 include!("state/21_render_sidebar_actions.rs");
 include!("state/22_render_sidebar_thread_card.rs");
+include!("state/sidebar_snooze.rs");
+include!("state/sidebar_thread_menu.rs");
 include!("state/sidebar_navigation.rs");
 include!("state/custom_bots.rs");
 include!("state/sidebar_folders.rs");

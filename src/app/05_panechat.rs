@@ -144,12 +144,19 @@ impl PaneChat {
         self.invalidate_event_rows(event);
         match event {
             AgentEvent::Usage(usage) => {
+                let count = usage.token_count() as u64;
+                if count != 0 {
+                    self.record_acp_usage(count, usage.response.as_ref().and_then(|model| model.context_limit));
+                }
                 self.context_usage.record(usage, at_ms);
                 if let Some(total) = self.context_usage.total.clone() {
                     self.set_usage(total);
                 }
             }
-            AgentEvent::ContextUpdate(update) => self.context_usage.record_snapshot(update, at_ms),
+            AgentEvent::ContextUpdate(update) => {
+                self.record_acp_usage(update.used, Some(update.size).filter(|size| *size > 0));
+                self.context_usage.record_snapshot(update, at_ms);
+            },
             AgentEvent::Error(_) => self.status = SessionStatus::Error,
             AgentEvent::Done => {
                 if self.running && self.status != SessionStatus::Error {
@@ -165,6 +172,12 @@ impl PaneChat {
             }
             _ => {}
         }
+    }
+
+    fn record_acp_usage(&mut self, used: u64, limit: Option<u64>) {
+        self.acp_usage = self.bridge_model.as_ref()
+            .and_then(|model| crate::acp_agents::by_id(&model.provider))
+            .map(|agent| (agent.id, used, limit));
     }
 
     fn acp_effort<'a>(&'a self, catalog: &'a AgentCatalog, cwd: Option<&Path>) -> Option<&'a crate::acp_session::Effort> {
@@ -229,6 +242,11 @@ impl PaneChat {
             .find(|level| levels.iter().any(|supported| supported == **level))
             .copied()
             .unwrap_or(levels[0].as_str())
+    }
+
+    fn can_request_plan(&self) -> bool {
+        !agent_bridge::rpc_backend_requested()
+            || self.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
     }
 
     fn ensure_agent(&mut self, cwd: PathBuf) -> Result<(), String> {
@@ -493,8 +511,7 @@ impl PaneChat {
             list_state: &self.list_state,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
-            expanded_tool_groups: &self.expanded_tool_groups,
-            expanded_turns: &self.expanded_turns,
+            toggled_rows: self.toggled_rows.get(&self.conversation_key),
         }
     }
 
@@ -566,8 +583,7 @@ impl WorkerView {
             messages: Vec::new(),
             expanded: HashSet::new(),
             full_output: HashSet::new(),
-            expanded_tool_groups: HashMap::new(),
-            expanded_turns: HashMap::new(),
+            toggled_rows: HashSet::new(),
             list_state: new_chat_list(),
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
@@ -587,8 +603,7 @@ impl WorkerView {
             list_state: &self.list_state,
             list_key: &self.list_key,
             row_cache: &self.row_cache,
-            expanded_tool_groups: &self.expanded_tool_groups,
-            expanded_turns: &self.expanded_turns,
+            toggled_rows: Some(&self.toggled_rows),
         }
     }
 }
@@ -832,6 +847,7 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
 fn agent_slash_completions(
     value: &str,
     installed: &[harness::types::Skill],
+    can_request_plan: bool,
 ) -> Vec<completion::CompletionItem> {
     if value.starts_with('@') && !value.chars().any(char::is_whitespace) {
         let query = value.to_lowercase();
@@ -873,7 +889,7 @@ fn agent_slash_completions(
                 .iter()
                 .filter(|(name, _)| {
                     name.starts_with(&query)
-                        && (*name != "/plan" || !agent_bridge::rpc_backend_requested())
+                        && (*name != "/plan" || can_request_plan)
                 })
                 .map(|(name, description)| completion::CompletionItem {
                     value: (*name).into(),

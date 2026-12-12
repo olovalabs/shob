@@ -79,12 +79,24 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let request = pane
+        let (owner, request) = pane
             .chat
             .requests
             .front()
-            .filter(|request| request.alive())?;
+            .filter(|request| request.alive())
+            .map(|request| (pane, request))
+            .or_else(|| self.delegated_request(pane))?;
         let pane_id = pane.id;
+        let owner_id = owner.id;
+        let heading = if owner_id == pane_id {
+            std::borrow::Cow::Borrowed(request.title.as_str())
+        } else {
+            std::borrow::Cow::Owned(format!(
+                "{}: {}",
+                owner.chat.conversation_title().unwrap_or(&owner.title),
+                request.title
+            ))
+        };
         let id = request.id;
         let approval = request.approval;
         let accessible = approval && window.is_a11y_active();
@@ -237,13 +249,13 @@ impl AppState {
             content = content.child(row);
         }
 
-        let action = |key, title, accessible_title, response: Response| {
+        let action = |key: &'static str, title, accessible_title, response: Response| {
             let activate = || {
                 let panel_focus = panel_focus.clone();
                 let response = response.clone();
                 cx.listener(move |this, _: &(), window, cx| {
                     this.answer_agent_request(
-                        pane_id,
+                        owner_id,
                         id,
                         response.clone(),
                         &panel_focus,
@@ -254,6 +266,7 @@ impl AppState {
             };
             let click = activate();
             Button::new(key)
+                .debug_selector(move || key.into())
                 .small()
                 .label(title)
                 .when(approval, |button| {
@@ -279,7 +292,7 @@ impl AppState {
         let submit = |draft: Entity<Draft>| {
             let panel_focus = panel_focus.clone();
             cx.listener(move |this, _, window, cx| {
-                this.submit_agent_request(pane_id, id, &draft, &panel_focus, window, cx);
+                this.submit_agent_request(owner_id, id, &draft, &panel_focus, window, cx);
             })
         };
         if request.approval {
@@ -355,7 +368,7 @@ impl AppState {
                             && !window.has_active_dialog(cx)
                             && this.focused_pane_id == Some(pane_id)
                             && this
-                                .pane_ref(pane_id)
+                                .pane_ref(owner_id)
                                 .and_then(|pane| pane.chat.requests.front())
                                 .is_some_and(|request| request.id == id && request.alive())
                         {
@@ -398,7 +411,7 @@ impl AppState {
                         if event.keystroke.key == "escape" {
                             cx.stop_propagation();
                             this.answer_agent_request(
-                                pane_id,
+                                owner_id,
                                 id,
                                 Response::Deny,
                                 &escape_focus,
@@ -411,7 +424,7 @@ impl AppState {
                         move |this, _: &gpui_component::input::Escape, window, cx| {
                             cx.stop_propagation();
                             this.answer_agent_request(
-                                pane_id,
+                                owner_id,
                                 id,
                                 Response::Deny,
                                 &cancel_focus,
@@ -425,7 +438,7 @@ impl AppState {
                             if !approval {
                                 cx.stop_propagation();
                                 this.submit_agent_request(
-                                    pane_id,
+                                    owner_id,
                                     id,
                                     &key_draft,
                                     &submit_focus,
@@ -465,7 +478,7 @@ impl AppState {
                     .child(approval_text(
                         div().font_weight(gpui::FontWeight::MEDIUM),
                         "agent-request-title",
-                        &request.title,
+                        &heading,
                         accessible,
                     ))
                     .child(
@@ -563,7 +576,12 @@ impl AppState {
         if pane.chat.requests.is_empty() && pane.chat.running {
             pane.chat.status = SessionStatus::Working;
         }
-        if restore_focus && let Some(input) = &pane.input_state {
+        if restore_focus
+            && let Some(input) = self
+                .focused_pane_id
+                .and_then(|id| self.pane_ref(id))
+                .and_then(|pane| pane.input_state.clone())
+        {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
         cx.notify();
@@ -961,14 +979,8 @@ impl AppState {
         match result {
             Ok(()) => {
                 let text = pane.chat.follow_ups.remove(index).unwrap();
-                let text = format!("Sent to the current run: {text}");
-                if let Some(log) = pane.chat.conversation.as_mut() {
-                    log.append_local(ChatRole::Status, &text);
-                }
-                pane.chat
-                    .messages
-                    .push(Arc::new(ChatMessage::new(ChatRole::Status, text)));
-                pane.chat.mark_active_dirty();
+                Self::record_thread_steer(pane, &text, cx);
+                self.clear_sidebar_thread_snooze_for_pane(pane_id);
             }
             Err(error) => pane.chat.recovery = Some(error),
         }

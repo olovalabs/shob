@@ -241,7 +241,7 @@ impl AppState {
         let project = &self.projects[thread.project_idx];
         let session = &project.sessions[thread.session_idx];
         let row_id = format!("session-row-{}", session.id);
-        let (status, color) = self.sidebar_thread_status(session, now, tokens);
+        let status = self.sidebar_thread_status(session, now, tokens);
         let bot = self.bots.get(&session.uid);
         let (label, color_hint) = if hit.role == ChatRole::User {
             ("You: ", tokens.pane_border_focused)
@@ -278,7 +278,7 @@ impl AppState {
                         .child(session_logo_icon(session.logo.clone(), tokens.sidebar_icon)),
                 )
             })
-            .child(self.sidebar_thread_status_menu(thread, status, color, tokens, cx));
+            .child(self.sidebar_thread_status_menu(thread, status, now, tokens, cx));
         self.sidebar_row_interactions(row, thread, session, tokens, Some((label, &hit.snippet)), cx)
     }
 }

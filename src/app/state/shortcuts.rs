@@ -39,6 +39,32 @@ impl AppState {
             self.shortcut_map.cancel();
             self.shortcuts_ui.chord_focus = focused;
         }
+        if self.voice_dictation.desktop.shortcut_capture.is_some()
+            && self.active_view == ActiveView::Settings
+            && self.settings_section == SettingsSection::Voice
+            && self.voice_models.tab == VoiceTab::Desktop
+            && self.settings_focus.is_focused(window)
+        {
+            self.consume_shortcut(cx);
+            if escape {
+                self.voice_dictation.desktop.shortcut_capture = None;
+            } else if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                self.apply_desktop_dictation_shortcut(cx);
+            } else if let Some(binding) = desktop_shortcut_from_keystroke(&event.keystroke) {
+                match crate::desktop_dictation::validate_shortcut(&binding) {
+                    Ok(()) => {
+                        self.voice_dictation.desktop.shortcut_capture =
+                            Some(DesktopShortcutCapture::Ready(binding));
+                    }
+                    Err(error) => {
+                        self.voice_dictation.desktop.shortcut_capture =
+                            Some(DesktopShortcutCapture::Waiting(Some(format!("{error:#}"))));
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
         if self.active_view == ActiveView::Settings
             && self.settings_section == SettingsSection::Shortcuts
             && let Some((command, prefix)) = self.shortcuts_ui.recording.clone()
@@ -75,6 +101,9 @@ impl AppState {
             self.local_storage.confirm = None;
             self.consume_shortcut(cx);
             cx.notify();
+            return;
+        }
+        if escape && event.context_stack.iter().any(|context| context.contains("ChatMinimapPreview")) {
             return;
         }
         if event.input_preference == gpui::InputPreference::CharacterInput

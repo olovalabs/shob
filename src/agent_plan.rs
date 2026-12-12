@@ -5,7 +5,9 @@ use std::path::PathBuf;
 pub(crate) const TOOL: &str = "propose_plan";
 pub(crate) const PLACEHOLDER: &str = "Describe your task to generate a plan…";
 pub(crate) const REVISION_PLACEHOLDER: &str = "No, and tell Shob what to do differently";
-const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
+
+pub(crate) const ACP_INSTRUCTIONS: &str = "Shob Plan Mode is active. Inspect files using read-only tools. Do not edit, run shell commands, use browser tools, or request a mode switch. When ready, return the complete plan as your final answer, starting with a single Markdown H1 title. Include concrete ordered steps, tradeoffs, and how to verify the outcome. Shob will ask the user to approve it before implementation. If the user gives feedback, revise the plan; do not implement it.";
 
 pub(crate) const INSTRUCTIONS: &str = "Plan Mode is active. Do not implement, edit, or run shell commands. Use codemode to inspect relevant code and project instructions with read, grep, find and ls. Group independent lookups with Promise.all and await dependent ones in the same script. Ask the user with ask_user only when a decision cannot reasonably be inferred and would materially change the plan. Once decisions are resolved, call propose_plan by itself with Markdown starting with a single H1 title. Include the goal, concrete ordered steps, significant assumptions or tradeoffs, and how to verify the outcome. Make the plan actionable for another agent without another round of discovery. Do not emit the plan a second time as chat text. If the user gives feedback, revise the proposal rather than implementing it.";
 
@@ -22,7 +24,7 @@ pub struct Pending {
 }
 
 impl Proposal {
-    fn new(markdown: &str) -> Result<Self, String> {
+    pub(crate) fn new(markdown: &str) -> Result<Self, String> {
         let markdown = Self::validate(markdown)?;
         Ok(Self {
             id: crate::paths::uid("plan"),

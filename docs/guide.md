@@ -46,6 +46,16 @@ Desktop screen readers can find, focus, and open sidebar sessions. Each session 
 
 In the **New thread** picker, choose **Create bot** below **No project**. The bot’s projectless chat can be renamed independently of the bot profile and follows the same drag ordering, pins, and shelves as other threads. Profiles are saved in `workspace.json`; chats follow the session and history restore settings. Editing instructions applies to the next turn. Deleting a bot also deletes its dedicated chat.
 
+### Thread collaboration
+
+Ask a built-in agent to start a separate thread, delegate a task to another model, or send a result to an existing thread in the same project. Choose a worktree for independent edits; it starts from a commit, not your uncommitted changes. Delegation passes the task and any explicitly selected context, not the whole conversation. The child has its own composer, and its approvals are also available in the parent. Stopping the parent stops its delegated work, not independent threads.
+
+Saved threads created by an agent appear under **Active** in the left sidebar, even while working. An ordinary subagent is a read-only transcript inside its parent chat, not a sidebar thread. If a project filter hides a thread, use **⋯ → Collaborate → Related threads** beside the parent’s title or switch the sidebar to that project.
+
+Open **⋯ → Collaborate** beside the conversation title to create a **New linked thread** without asking a model, copy an `@thread:` reference, fork with recent conversation context, open a side chat, or put the latest reply into another chat's draft without sending it. Saved threads keep their links, model choices, and workspace on relaunch. Interrupted work is not replayed automatically.
+
+On Linux and macOS, agents in a Shob terminal can use `shob thread --help` to launch, read, message, and manage local threads in the same project. Terminal requests run at **Ask for approval** or lower authority; they cannot control a thread with broader permissions. This does not expose your workspace over the network.
+
 ### Themes
 
 Choose desktop and terminal palettes in **Settings → Themes** and light, dark, or system mode in **Appearance**. If you edit colors in `settings.json`, use **Reload theme** to apply them.
@@ -68,9 +78,9 @@ You can also set `keybinds` in Shob’s `settings.json` and choose **Reload from
 
 ## Getting Started
 
-Download Shob from [GitHub Releases](https://github.com/olovalabs/shob/releases) or build it from source.
+Download Shob from [GitHub Releases](https://github.com/olovalabs/shob/releases) or build it from source. New macOS downloads are Apple Silicon only; Intel Mac users can build from source.
 
-On launch, supported official desktop builds check for a stable update and download it in the background. Watch the progress beside the right-panel button, then choose **Restart to update** when you’re ready to close your running terminals. Shob never restarts itself automatically. You can also check manually in **Settings → Updates**, including from source builds. From your shell, run `shob update --check` to check without installing, or exit the TUI and run `shob update` to install. Portable x64 and ARM64 builds on Linux, macOS, and Windows, plus Linux x64 AppImages, use verified binary deltas when available and fall back to the full package. Windows x64 MSI installs upgrade through Windows Installer. Update Linux DEB, RPM, and Arch installs through their package manager.
+On launch, supported official desktop builds check for a stable update and download it in the background. Watch the progress beside the right-panel button, then choose **Restart to update** when you’re ready to close your running terminals. Shob never restarts itself automatically. You can also check manually in **Settings → Updates**, including from source builds. From your shell, run `shob update --check` to check without installing, or exit the TUI and run `shob update` to install. Portable x64 and ARM64 builds on Linux and Windows, Apple Silicon builds on macOS, and Linux x64 AppImages use verified binary deltas when available and fall back to the full package. Windows x64 MSI installs upgrade through Windows Installer. Update Linux DEB, RPM, and Arch installs through their package manager.
 
 If your current release predates the updater, install the first release that includes it using your usual installation method.
 
@@ -81,8 +91,8 @@ Press `Ctrl+V` or `Alt+V` in the TUI to attach a copied image. Each image gets a
 ### npm launcher
 
 The launcher in [`cli/`](../cli/) requires Node.js 22 or later. It downloads and verifies the
-latest Shob binary from GitHub Releases on first run. It uses the x64 and ARM64 portable
-builds for Linux (glibc), macOS (Intel and Apple Silicon), and Windows.
+latest Shob binary from GitHub Releases on first run. It supports x64 and ARM64 on
+Linux (glibc) and Windows, and native ARM64 Node.js on Apple Silicon Macs.
 
 Run:
 
@@ -149,11 +159,20 @@ For an optimized release build:
 cargo build --release
 ```
 
+For a smaller executable, use `cargo build --release --no-default-features`. C++, C#, Scala, SQL, and Swift display as plain text in file previews, diffs, and chat code blocks. The default build includes all five highlighters.
+
 To install the command from source, run `cargo install --path . --locked` and make sure Cargo’s `bin` directory is on your `PATH`. For a portable download, put the `shob` executable or AppImage (named `shob`) in a directory on your `PATH`.
 
-### Code signing policy
+To support optional local voice cleanup in a source build, build the engine first, then point `SHOB_CLEANUP_WORKER` at it when compiling Shob:
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Shob's [repository contributors](https://github.com/olovalabs/shob/graphs/contributors) develop the source; release requests require approval from the approvers configured in the [Shob SignPath project](https://app.signpath.io/Web/61cfd03f-8ef9-4901-b822-eeb51545687f/Projects).
+```bash
+cargo build --locked --release --manifest-path tools/cleanup-worker/Cargo.toml
+SHOB_CLEANUP_WORKER=tools/cleanup-worker/target/release/shob-cleanup cargo build --locked --release
+```
+
+On Windows, set `$env:SHOB_CLEANUP_WORKER = 'tools/cleanup-worker/target/release/shob-cleanup.exe'` in PowerShell before building Shob. Keep the worker at that path until you choose **Install local cleanup** in **Settings → Voice → Cleanup**. Official releases download the matching engine from GitHub instead.
+
+Windows release downloads are unsigned, so Windows may show an unknown-publisher or SmartScreen warning. SHA-256 checksums are published alongside the downloads.
 
 Native agent chat sends requests to the model provider you select. Third-party agents and tools are subject to their own privacy policies.
 
@@ -181,11 +200,11 @@ shob integration doctor
 
 To use Shob's native AI chat, switch a terminal pane to **Agent** mode and run `/auth` to connect your model provider. For Cloudflare Workers AI, also set `CLOUDFLARE_ACCOUNT_ID` in Shob's environment.
 
-To use an existing CLI account, turn on **Settings → ACP Agents → Enable ACP agents**. Shob detects ACP-capable versions of **OpenCode**, **Antigravity CLI**, **Cursor**, **Devin**, **Grok**, **Factory Droid**, and **Oh My Pi**. **Pi** connects directly through the installed `pi` CLI. Shob uses Pi’s built-in Codemode for workspace tools, applies the selected permission mode to each nested call, and disables third-party Pi extensions in these sessions. Update Pi if it can’t load Codemode or Shob’s approval hook. `pi-acp` remains a fallback and follows the adapter’s own approval behavior. **Codex** and **Claude Code** require the separate `codex-acp` and `claude-agent-acp` adapters. Shob does not install adapters automatically. Antigravity requires `agy` 1.5.0 or newer; the desktop app alone is not enough.
+To use an existing CLI account, turn on **Settings → ACP Agents → Enable ACP agents**. Shob detects ACP-capable versions of **OpenCode**, **Antigravity CLI**, **Cursor**, **Devin**, **Grok**, **Factory Droid**, and **Oh My Pi**. **Pi** connects directly through the installed `pi` CLI. Shob uses Pi’s built-in Codemode for workspace tools, applies the selected permission mode to each nested call, and disables third-party Pi extensions in these sessions. Update Pi if it can’t load Codemode or Shob’s approval hook. `pi-acp` remains a fallback and follows the adapter’s own approval behavior. **Codex** and **Claude Code** require the separate `codex-acp` and `claude-agent-acp` adapters. Shob does not install adapters automatically. Settings → ACP Agents can check and update verified global npm installations; other installation methods must use their original installer. ACP usage shows reported workspace context usage and, when requested, account limits from the local Codex CLI. Antigravity requires `agy` 1.5.0 or newer; the desktop app alone is not enough.
 
 The model picker lists the models each agent exposes for the current pane’s working directory, or **Use agent default** if it exposes no models. Shob reuses the last check when you reopen the picker in the same folder and keeps the selected agent’s initialized session warm, so model changes and the first prompt do not repeat the ACP handshake. After installing a CLI or changing accounts, use **Refresh models** in ACP Settings. Shob reuses existing CLI sign-ins. If sign-in is required, choose **Manage CLI sign-in**, run the prefilled command, and refresh the model list. In Pi and Oh My Pi, use `/login` inside the CLI. Credentials stay with the CLI.
 
-ACP tool approvals follow Shob’s current mode. **Full access** grants one-time approvals; **Approve for me** grants requests marked as reads or searches and asks for other actions; **Ask for approval** shows each request. For ACP adapters, these modes only cover approval requests the adapter sends to Shob. They are not a sandbox and do not override CLI restrictions. Shob’s Plan Mode and `@browser` are not available for ACP chats.
+ACP tool approvals follow Shob’s current mode. **Full access** grants one-time approvals; **Approve for me** grants requests marked as reads or searches and asks for other actions; **Ask for approval** shows each request. For ACP adapters, these modes only cover approval requests the adapter sends to Shob. They are not a sandbox and do not override CLI restrictions. Antigravity CLI and other ACP agents that advertise a reversible Plan Mode support Shob’s `/plan` and plan approval. ACP agents that advertise HTTP MCP can use the Browser pane when a chat request starts with `@browser`. Browser access expires at the end of the turn and is not available during Plan Mode.
 
 When an agent exposes adjustable reasoning effort for the selected model, choose a level in the model picker. Shob remembers the choice per pane and model and applies it before the next prompt. Adapters that do not expose a reasoning setting keep their CLI default.
 
@@ -260,6 +279,8 @@ SHOB_TOKEN_EFFICIENCY=0
 ```
 
 Settings are stored in your platform's configuration directory.
+
+In **Settings → Appearance**, turn on **Conversation minimap** to preview and jump between prompts in desktop agent chat. It is off by default.
 
 For status diagnostics, `SHOB_STATUS_TRACE=1` logs state transitions and their
 evidence. `SHOB_STATUS_DEBUG=1` logs every detection pass, including excerpts

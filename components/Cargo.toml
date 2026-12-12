@@ -43,10 +43,16 @@ inspector = [
     "wry/devtools",
 ]
 tree-sitter-languages = [
-    "dep:tree-sitter-c",
+    "tree-sitter-common",
     "dep:tree-sitter-c-sharp",
-    "dep:tree-sitter-cmake",
     "dep:tree-sitter-cpp",
+    "dep:tree-sitter-scala",
+    "dep:tree-sitter-sequel",
+    "dep:tree-sitter-swift",
+]
+tree-sitter-common = [
+    "dep:tree-sitter-c",
+    "dep:tree-sitter-cmake",
     "dep:tree-sitter-css",
     "dep:tree-sitter-diff",
     "dep:tree-sitter-elixir",
@@ -63,9 +69,6 @@ tree-sitter-languages = [
     "dep:tree-sitter-python",
     "dep:tree-sitter-ruby",
     "dep:tree-sitter-rust",
-    "dep:tree-sitter-scala",
-    "dep:tree-sitter-sequel",
-    "dep:tree-sitter-swift",
     "dep:tree-sitter-toml-ng",
     "dep:tree-sitter-typescript",
     "dep:tree-sitter-yaml",

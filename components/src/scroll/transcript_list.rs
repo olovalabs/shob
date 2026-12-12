@@ -1,4 +1,11 @@
-use std::{cell::RefCell, cmp::Ordering, collections::VecDeque, ops::Range, rc::Rc};
+use std::{
+    cell::RefCell,
+    cmp::Ordering,
+    collections::VecDeque,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
@@ -8,6 +15,12 @@ use gpui::{
 use sum_tree::{Bias, ContextLessSummary, Item, SeekTarget, SumTree};
 
 const TAIL_SLOP: f64 = 16.0;
+const JUMP_DURATION: Duration = Duration::from_millis(220);
+
+struct ItemNavigation {
+    row: usize,
+    motion: Option<(Instant, f64)>,
+}
 
 #[derive(Clone, Copy)]
 struct RowHeight(f64);
@@ -58,6 +71,8 @@ struct Geometry {
     rows: SumTree<RowHeight>,
     hint: RowHeight,
     viewport: Bounds<Pixels>,
+    visible_items: Range<usize>,
+    navigation: Option<ItemNavigation>,
     anchor: ListOffset,
     following: bool,
     flow_height_delta: Pixels,
@@ -69,13 +84,17 @@ impl Geometry {
         (self.rows.summary().height - f64::from(self.viewport.size.height.as_f32())).max(0.)
     }
 
+    fn item_top(&self, row: usize) -> f64 {
+        let mut cursor = self.rows.cursor::<Extent>(());
+        cursor.seek(&RowIndex(row), Bias::Right);
+        cursor.start().height
+    }
+
     fn top(&self) -> f64 {
         if self.following {
             self.max()
         } else {
-            let mut cursor = self.rows.cursor::<Extent>(());
-            cursor.seek(&RowIndex(self.anchor.item_ix), Bias::Right);
-            cursor.start().height + f64::from(self.anchor.offset_in_item.as_f32())
+            self.item_top(self.anchor.item_ix) + f64::from(self.anchor.offset_in_item.as_f32())
         }
     }
 
@@ -102,6 +121,38 @@ impl Geometry {
         true
     }
 
+    fn advance_navigation(&mut self, now: Instant, reduce_motion: bool) -> bool {
+        let Some(ItemNavigation {
+            row,
+            motion: Some((started, last_eased)),
+        }) = self.navigation
+        else {
+            return false;
+        };
+        let t = now.saturating_duration_since(started).as_secs_f64() / JUMP_DURATION.as_secs_f64();
+        if t >= 1. || reduce_motion {
+            self.anchor = ListOffset {
+                item_ix: row,
+                offset_in_item: px(0.),
+            };
+            self.navigation = Some(ItemNavigation { row, motion: None });
+            return false;
+        }
+        let max = self.max();
+        let target = self.item_top(row).min(max);
+        // Cold rows use estimates. Animate at most two screenfuls around the destination.
+        let reach = f64::from(self.viewport.size.height.as_f32()) * 2.;
+        let start = self.top().min(max).clamp(target - reach, target + reach);
+        let eased = 1. - (1. - t).powi(3);
+        let fraction = (eased - last_eased) / (1. - last_eased);
+        self.move_to(start + (target - start) * fraction, false);
+        self.navigation = Some(ItemNavigation {
+            row,
+            motion: Some((started, eased)),
+        });
+        true
+    }
+
     fn replace(&mut self, range: Range<usize>, heights: impl IntoIterator<Item = RowHeight>) {
         let mut cursor = self.rows.cursor::<Extent>(());
         let mut rows = cursor.slice(&RowIndex(range.start), Bias::Right);
@@ -124,6 +175,8 @@ impl TranscriptListState {
             rows: SumTree::default(),
             hint: RowHeight(f64::from(height_hint.as_f32())),
             viewport: Bounds::default(),
+            visible_items: 0..0,
+            navigation: None,
             anchor: ListOffset::default(),
             following: true,
             flow_height_delta: px(0.),
@@ -140,12 +193,21 @@ impl TranscriptListState {
         state.rows = SumTree::from_iter(std::iter::repeat_n(state.hint, count), ());
         state.anchor = ListOffset::default();
         state.following = true;
+        state.visible_items = 0..0;
+        state.navigation = None;
     }
 
     pub fn splice(&self, range: Range<usize>, count: usize) {
         let mut state = self.0.borrow_mut();
         let hint = state.hint;
         state.replace(range.clone(), std::iter::repeat_n(hint, count));
+        if let Some(nav) = &mut state.navigation {
+            if range.contains(&nav.row) {
+                state.navigation = None;
+            } else if range.end <= nav.row {
+                nav.row = nav.row - range.len() + count;
+            }
+        }
         if range.contains(&state.anchor.item_ix) {
             state.anchor = ListOffset {
                 item_ix: range.start,
@@ -164,11 +226,42 @@ impl TranscriptListState {
     pub fn scroll_to(&self, anchor: ListOffset) {
         let mut state = self.0.borrow_mut();
         state.following = false;
+        state.navigation = None;
         state.anchor = anchor;
+    }
+
+    pub fn jump_to_item(&self, row: usize, animate: bool) {
+        let mut state = self.0.borrow_mut();
+        if animate && state.max() > 0. {
+            if state.following {
+                state.anchor = state.at(state.max());
+                state.following = false;
+            }
+            state.navigation = Some(ItemNavigation {
+                row,
+                motion: Some((Instant::now(), 0.)),
+            });
+        } else {
+            state.following = false;
+            state.anchor = ListOffset {
+                item_ix: row,
+                offset_in_item: px(0.),
+            };
+            state.navigation = Some(ItemNavigation { row, motion: None });
+        }
+    }
+
+    pub fn navigation_item(&self) -> Option<usize> {
+        self.0.borrow().navigation.as_ref().map(|nav| nav.row)
+    }
+
+    pub fn visible_items(&self) -> Range<usize> {
+        self.0.borrow().visible_items.clone()
     }
 
     pub fn follow_tail(&self) {
         let mut state = self.0.borrow_mut();
+        state.navigation = None;
         state.move_to(f64::INFINITY, true);
     }
 
@@ -199,6 +292,7 @@ impl TranscriptListState {
 
     pub fn set_offset_from_scrollbar(&self, offset: Point<Pixels>) {
         let mut state = self.0.borrow_mut();
+        state.navigation = None;
         let top = f64::from(-offset.y.as_f32());
         let max = state.max();
         state.move_to(top, max > 0. && top as f32 >= max as f32);
@@ -210,10 +304,11 @@ impl TranscriptListState {
         if distance == px(0.) || max == 0. {
             return false;
         }
+        let was_navigating = state.navigation.take().is_some();
         let top = state.top().min(max) + f64::from(distance.as_f32());
         // Move away from the end even for a subpixel reversal; proximity only
         // counts when the reader is deliberately moving towards the end.
-        state.move_to(top, distance > px(0.) && top >= max - TAIL_SLOP)
+        state.move_to(top, distance > px(0.) && top >= max - TAIL_SLOP) || was_navigating
     }
 
     pub fn is_scrolled_to_end(&self) -> Option<bool> {
@@ -318,7 +413,16 @@ where
         let count = state.rows.summary().rows;
         let viewport_height = f64::from(bounds.size.height.as_f32());
         if viewport_height <= 0. || count == 0 {
+            state.visible_items = 0..0;
             return TranscriptPrepaint { hitbox, rows };
+        }
+        if state
+            .navigation
+            .as_ref()
+            .is_some_and(|nav| nav.motion.is_some())
+            && state.advance_navigation(Instant::now(), cx.reduce_motion())
+        {
+            window.request_animation_frame();
         }
 
         let available = size(
@@ -395,6 +499,7 @@ where
             item_ix: start,
             offset_in_item: px(inset as f32),
         };
+        state.visible_items = start..end;
         drop(state);
 
         let mask = Some(ContentMask { bounds });

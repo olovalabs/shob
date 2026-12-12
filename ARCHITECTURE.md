@@ -176,7 +176,10 @@ from the upstream library crates.
   models. ACP sessions use bounded stdio and project replies into the same host
   queue; prepared sessions are cached briefly per agent and working directory so
   model changes and first prompts reuse the initialized connection. The CLI owns
-  authentication, and Shob never grants ACP approvals in discovery.
+  authentication, and Shob never grants ACP approvals in discovery. ACP Plan
+  Mode requires an agent-side mode switch; a prompt alone is not a read-only
+  boundary. HTTP MCP connects capable ACP agents to a private loopback Browser
+  endpoint whose tool grant expires with the `@browser` turn.
   Native Pi RPC loads Pi's built-in Codemode and Shob's approval extension.
   Only Codemode is declared to the model; Shob registers the allowlisted workspace
   tools as script-only and applies its approval policy to each nested call. The

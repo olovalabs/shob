@@ -141,7 +141,44 @@ impl AppState {
             })
             .collect::<Vec<_>>();
 
-        div().flex().gap(px(10.0)).children(cards)
+        let on = self.settings.chat_minimap;
+        let toggle = div()
+            .id("settings-chat-minimap")
+            .debug_selector(|| "settings-chat-minimap".into())
+            .role(gpui::Role::Button)
+            .aria_label(if on { "Hide conversation minimap" } else { "Show conversation minimap" })
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(tokens.card_border)
+            .bg(tokens.card_bg)
+            .cursor_pointer()
+            .hover(move |row| row.bg(tokens.card_hover))
+            .focus_visible(move |row| row.border_color(tokens.ring))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_chat_minimap(cx)))
+            .child(
+                div().flex().min_w_0().flex_col().gap(px(2.0))
+                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Conversation minimap"))
+                    .child(div().text_size(px(11.0)).text_color(tokens.text_secondary)
+                        .child("Preview and jump between prompts from the left edge of agent chat.")),
+            )
+            .child(gpui_component::switch::Switch::new("chat-minimap-switch").checked(on).flex_shrink_0());
+        div().flex().flex_col().gap(px(18.0))
+            .child(div().flex().gap(px(10.0)).children(cards))
+            .child(toggle)
+    }
+
+    fn toggle_chat_minimap(&mut self, cx: &mut Context<Self>) {
+        self.settings.chat_minimap = !self.settings.chat_minimap;
+        self.schedule_workspace_save(cx);
+        cx.notify();
     }
 
     fn render_themes_section(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -731,6 +768,12 @@ impl AppState {
         let tokens = self.tokens(cx);
         let restore = self.settings.restore.clone();
         let toggles = [
+            (
+                "close-to-background",
+                "Keep Shob running when the window closes",
+                "Keep sessions and desktop dictation running when a system tray or menu-bar icon is available.",
+                self.settings.close_to_background,
+            ),
             (
                 "restore-sessions",
                 "Restore sessions on launch",

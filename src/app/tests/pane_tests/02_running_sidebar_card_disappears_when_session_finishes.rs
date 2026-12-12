@@ -273,6 +273,145 @@ fn sidebar_thread_menu_exposes_delete_for_the_selected_thread() {
 }
 
 #[test]
+fn sidebar_snooze_ellipsis_custom_duration_and_quick_wake() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let capture = |cx: &mut gpui::VisualTestContext, file| {
+        if let Some(dir) = std::env::var_os("SHOB_SIDEBAR_SCREENSHOT_DIR") {
+            let path = PathBuf::from(dir).join(file);
+            cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+        }
+    };
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+    });
+    cx.draw_frame().unwrap();
+    let row = cx.debug_bounds("session-row-1").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    capture(&mut cx, "sidebar.png");
+    let menu = cx.debug_bounds("sidebar-thread-menu").unwrap();
+    cx.simulate_click(menu.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-rename").is_some());
+    assert!(cx.debug_bounds("sidebar-snooze-indefinitely").is_none());
+    capture(&mut cx, "thread-actions.png");
+    cx.simulate_keystrokes("down down down enter");
+    cx.draw_frame().unwrap();
+    capture(&mut cx, "snooze-submenu.png");
+    let indefinitely = cx.debug_bounds("sidebar-snooze-indefinitely").unwrap();
+    cx.simulate_click(indefinitely.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |state, cx| {
+        assert_eq!(state.saved_workspace(cx).threads[0].snoozed_until_ms, Some(u64::MAX));
+        assert_eq!(state.sidebar_thread_groups().snoozed.len(), 1);
+    });
+
+    let row = cx.debug_bounds("session-row-1").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let wake = cx.debug_bounds("sidebar-quick-wake").unwrap();
+    cx.simulate_click(wake.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |state, _| state.sidebar_thread_groups().snoozed.is_empty()));
+
+    let row = cx.debug_bounds("session-row-1").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let snooze = cx.debug_bounds("sidebar-quick-snooze").unwrap();
+    cx.simulate_click(snooze.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let custom = cx.debug_bounds("sidebar-custom-snooze").unwrap();
+    cx.simulate_click(custom.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-custom-snooze-dialog").is_some());
+    capture(&mut cx, "custom-snooze.png");
+    let calendar = cx.debug_bounds("sidebar-snooze-calendar").unwrap();
+    cx.simulate_click(calendar.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |state, cx| state.sidebar_custom_snooze.as_ref().unwrap().date.read(cx).is_open()));
+    capture(&mut cx, "custom-snooze-calendar.png");
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |state, cx| !state.sidebar_custom_snooze.as_ref().unwrap().date.read(cx).is_open()));
+    let duration = cx.debug_bounds("sidebar-snooze-duration").unwrap();
+    cx.simulate_click(duration.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let set_amount = |cx: &mut gpui::VisualTestContext, value: &str| {
+        cx.update_window_entity(&state, |state, window, cx| {
+            let dialog = state.sidebar_custom_snooze.as_ref().unwrap();
+            dialog.input.update(cx, |input, cx| input.set_value(value.to_owned(), window, cx));
+        });
+    };
+    set_amount(&mut cx, "0");
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-custom-snooze-error").is_some());
+    assert!(state.read_with(&cx, |state, _| state.sidebar_thread_groups().snoozed.is_empty()));
+    set_amount(&mut cx, "1.5");
+    let now = sidebar_now_ms();
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-custom-snooze-dialog").is_none());
+    state.read_with(&cx, |state, cx| {
+        let until = state.saved_workspace(cx).threads[0].snoozed_until_ms.unwrap();
+        assert!((now + 5_400_000..=sidebar_now_ms() + 5_400_000).contains(&until));
+    });
+    let undo = cx.debug_bounds("sidebar-snooze-undo").unwrap();
+    cx.simulate_click(undo.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |state, _| state.sidebar_thread_groups().snoozed.is_empty()));
+
+    let row = cx.debug_bounds("session-row-1").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let snooze = cx.debug_bounds("sidebar-quick-snooze").unwrap();
+    cx.simulate_click(snooze.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let custom = cx.debug_bounds("sidebar-custom-snooze").unwrap();
+    cx.simulate_click(custom.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let set_date = |cx: &mut gpui::VisualTestContext, value: chrono::NaiveDate| {
+        cx.update_window_entity(&state, |state, window, cx| {
+            let dialog = state.sidebar_custom_snooze.as_ref().unwrap();
+            dialog.date.update(cx, |date, cx| date.set_date(value, window, cx));
+        });
+    };
+    set_date(&mut cx, chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap());
+    set_amount(&mut cx, "00:00");
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-custom-snooze-error").is_some());
+    let wake = Local.with_ymd_and_hms(Local::now().year() + 1, 7, 15, 12, 0, 0).unwrap();
+    set_date(&mut cx, wake.date_naive());
+    set_amount(&mut cx, "12:00");
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |state, cx| {
+        assert_eq!(
+            state.saved_workspace(cx).threads[0].snoozed_until_ms,
+            Some(wake.timestamp_millis() as u64),
+        );
+    });
+}
+
+#[test]
+fn sidebar_snooze_presets_deduplicate_local_wake_minutes() {
+    let now = chrono::Utc.with_ymd_and_hms(2026, 12, 13, 17, 0, 30).unwrap();
+    let presets = sidebar_snooze_presets(now);
+    assert_eq!(
+        presets.iter().map(|preset| (preset.label, preset.detail.as_str())).collect::<Vec<_>>(),
+        [("In 1 hour", "6:00 PM"), ("In 3 hours", "8:00 PM"), ("Tomorrow", "9:00 AM"), ("Indefinitely", "")]
+    );
+    let clicked = now.timestamp_millis() as u64 + 60_000;
+    assert_eq!(presets[0].deadline.resolve(clicked), Some(clicked + 3_600_000));
+    let tomorrow = presets[2].deadline.resolve(clicked).unwrap();
+    assert_eq!(presets[2].deadline.resolve(tomorrow - 1), Some(tomorrow));
+    assert_eq!(presets[2].deadline.resolve(tomorrow), None);
+}
+
+#[test]
 fn sidebar_session_indices_keep_the_newest_on_the_first_page() {
     assert_eq!(
         sidebar_session_indices(0, 5).collect::<Vec<_>>(),

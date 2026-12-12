@@ -174,7 +174,11 @@ impl AppState {
         let diag_render = diagnostics::render_start();
         // "Looking" needs an active window: a visible but backgrounded window
         // has not been seen, so a finish there must still become Done.
-        self.window_active = _window.is_window_active();
+        let window_active = _window.is_window_active();
+        if self.window_active && !window_active {
+            self.voice_dictation.desktop.shortcut_capture = None;
+        }
+        self.window_active = window_active;
         let compact = _window.viewport_size().width < COMPACT_WINDOW_WIDTH;
         if !compact {
             self.compact_sidebar_open = false;
@@ -622,6 +626,20 @@ impl AppState {
                 if this.sidebar_thread_rename_handles_key(keystroke.key.as_str(), window, cx) {
                     return;
                 }
+                let undo_modifier = if cfg!(target_os = "macos") {
+                    keystroke.modifiers.platform
+                } else {
+                    keystroke.modifiers.control
+                };
+                if keystroke.key == "z" && !keystroke.modifiers.shift && undo_modifier
+                    && this.sidebar_snooze_undo.is_some()
+                    && this.sidebar_focus.contains_focused(window, cx)
+                    && !this.sidebar_search_focused(window, cx)
+                {
+                    this.undo_sidebar_snooze(cx);
+                    cx.stop_propagation();
+                    return;
+                }
 
                 if keystroke.key == "escape" && this.system_monitor_open {
                     this.system_monitor_open = false;
@@ -642,8 +660,17 @@ impl AppState {
                 }
 
                 if keystroke.key == "escape"
-                    && (this.sidebar_project_picker.is_some() || this.sidebar_thread_menu.is_some()
-                        || this.sidebar_folder_menu.is_some())
+                    && let Some(menu) = this.sidebar_thread_menu.as_ref()
+                {
+                    if let Some(focus) = menu.previous_focus.clone() {
+                        window.focus(&focus, cx);
+                    }
+                    this.close_sidebar_thread_menu(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if keystroke.key == "escape"
+                    && (this.sidebar_project_picker.is_some() || this.sidebar_folder_menu.is_some())
                 {
                     this.close_sidebar_project_picker(window, cx);
                     this.close_sidebar_thread_menu(cx);
@@ -817,7 +844,14 @@ impl AppState {
                         .pl(px(9.0))
                         .flex()
                         .items_center()
-                        .child(self.render_sidebar_toggle(false, tokens, cx)),
+                        .gap(px(4.0))
+                        .child(self.render_sidebar_toggle(false, tokens, cx))
+                        .child(self.render_new_thread_button(
+                            "titlebar-new-thread",
+                            SidebarTooltipSide::Bottom,
+                            tokens,
+                            cx,
+                        )),
                 )
             })
             .when(compact && self.compact_sidebar_open, |this| {
@@ -846,6 +880,9 @@ impl AppState {
             })
             .when_some(self.sidebar_project_picker.as_ref(), |this, picker| {
                 this.child(self.render_project_picker_modal(picker, _window, cx))
+            })
+            .when_some(self.sidebar_custom_snooze.as_ref(), |this, dialog| {
+                this.child(self.render_sidebar_custom_snooze(dialog, tokens, cx))
             })
             .when_some(self.bot_form.as_ref(), |this, form| {
                 this.child(self.render_bot_form(form, cx))

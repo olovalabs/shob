@@ -197,7 +197,11 @@ fn wheel_reverses_immediately_after_hitting_a_chat_boundary_between_frames() {
     assert_eq!(offset(&cx), bottom - px(60.0), "two opposite events in one frame must both count");
 
     wheel(&mut cx, &[-5000.0, 0.25]);
-    assert_eq!(offset(&cx), bottom - px(0.25), "the first upward event must leave the tail, even below one pixel");
+    // Scrolling into unmeasured rows can change the extent between event batches.
+    let tail = state.read_with(&cx, |s, _| {
+        s.pane_ref(id).unwrap().chat.list_state.max_offset_for_scrollbar().y
+    });
+    assert_eq!(tail - offset(&cx), px(0.25), "the first upward event must leave the tail, even below one pixel");
 
     cx.draw_commands();
     assert!(!state.read_with(&cx, |s, _| s.pane_ref(id).unwrap().chat.list_state.is_following_tail()),
@@ -368,12 +372,21 @@ fn folding_a_live_turn_keeps_the_visible_answer_at_the_same_scroll_offset() {
     cx.draw_frame().unwrap();
     cx.run_until_parked();
     cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |s, _, cx| {
+        let list = &s.pane_ref(id).unwrap().chat.list_state;
+        assert_eq!(list.logical_scroll_top().item_ix, 2);
+        assert_eq!(list.logical_scroll_top().offset_in_item, old.offset_in_item);
+        s.toggle_chat_fold(id, ChatRowKey(1, ChatRowKind::Worked), false, cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
     state.read_with(&cx, |s, _| {
         let list = &s.pane_ref(id).unwrap().chat.list_state;
         assert!(!list.is_following_tail());
-        assert_eq!(list.item_count(), 3);
+        assert_eq!(list.item_count(), 15);
         let new = list.logical_scroll_top();
-        assert_eq!(new.item_ix, 2);
+        assert_eq!(new.item_ix, 14);
         assert_eq!(new.offset_in_item, old.offset_in_item);
     });
 }

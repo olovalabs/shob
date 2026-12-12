@@ -125,7 +125,7 @@ impl FlowFragment {
                 let lines = code.state.lock().unwrap().text.split('\n').count();
                 let (first, last) = code.flow_edges.unwrap_or((true, true));
                 let header = if first && code.wrap.is_some() {
-                    28.0
+                    CODE_HEADER_HEIGHT.as_f32()
                 } else {
                     0.0
                 };
@@ -202,7 +202,7 @@ impl FlowFragment {
                 FlowWrapper::Item { index, ordered, checked, marker: false } => div()
                     .w_full()
                     .min_w_0()
-                    .pl(Node::list_marker_width(*index, *ordered, *checked))
+                    .pl(Node::list_marker_width(*index, *ordered, *checked, context.style.agent_markdown != crate::text::AgentMarkdown::Off))
                     .child(element)
                     .into_any_element(),
             };

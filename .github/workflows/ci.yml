@@ -77,6 +77,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
       - name: Check
         run: cargo check --workspace --all-targets --locked
@@ -96,6 +98,9 @@ jobs:
             native_agent_sidebar_lifecycle_ignores_hidden_shell \
             new_sidebar_thread_search_filters_projects_from_keyboard_input \
             desktop_accessibility_tree
+
+      - name: Test optional voice cleanup engine
+        run: cargo test --locked --manifest-path tools/cleanup-worker/Cargo.toml --target-dir target
 
       - name: Check standalone terminal lockfile
         run: cargo metadata --locked --manifest-path terminal/Cargo.toml --format-version 1 > /dev/null
@@ -122,6 +127,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked

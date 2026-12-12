@@ -394,10 +394,26 @@ fn sidebar_toggle_and_resize_without_panicking() {
         cx.simulate_resize(size(px(640.), px(480.)));
         cx.run_until_parked();
         cx.draw_frame().expect("a frame after toggling");
+        assert!(cx.debug_bounds("titlebar-new-thread").is_some());
         cx.simulate_resize(size(px(1200.), px(780.)));
         cx.run_until_parked();
         cx.draw_frame().expect("a frame after toggling");
+        assert_eq!(cx.debug_bounds("titlebar-new-thread").is_some(), !visible);
     }
+
+    let toggle = cx.debug_bounds("sidebar-toggle-btn").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    cx.draw_frame().expect("hidden sidebar frame");
+    let hidden_toggle = cx.debug_bounds("terminal-sidebar-toggle-btn").unwrap();
+    let button = cx.debug_bounds("titlebar-new-thread").unwrap();
+    assert_eq!(hidden_toggle.center(), toggle.center());
+    assert_eq!(button.center().y, toggle.center().y);
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.draw_frame().expect("new thread picker frame");
+    assert!(app_state.read_with(&cx, |state, _| state
+        .sidebar_project_picker
+        .as_ref()
+        .is_some_and(|picker| picker.mode == SidebarProjectPickerMode::NewSession)));
 }
 
 #[test]
@@ -411,6 +427,7 @@ fn compact_sidebar_opens_and_dismisses_without_changing_preference() {
     cx.simulate_click(toggle.center(), Modifiers::none());
     cx.draw_frame().expect("open drawer");
     assert!(state.read_with(&cx, |state, _| state.compact_sidebar_open));
+    assert!(cx.debug_bounds("titlebar-new-thread").is_none());
     cx.simulate_mouse_down(
         point(px(634.0), px(200.0)),
         MouseButton::Left,

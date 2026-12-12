@@ -7,6 +7,48 @@ fn sidebar_input(state: &Entity<InputState>, tokens: ThemeTokens) -> Input {
     })
 }
 
+fn sidebar_reveal_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    showing_all: bool,
+    tokens: ThemeTokens,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .tab_index(0)
+        .h(px(36.0))
+        .flex_none()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .text_sm()
+        .text_color(tokens.sidebar_muted)
+        .cursor_pointer()
+        .hover(move |row| row.bg(tokens.sidebar_item_hover).text_color(tokens.sidebar_fg))
+        .focus_visible(move |row| row.bg(tokens.sidebar_item_hover).text_color(tokens.sidebar_fg))
+        .child(
+            div()
+                .debug_selector(|| "sidebar-reveal-content".into())
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(svg()
+                    .path(if showing_all {
+                        "ui_icons/chevron-up.svg"
+                    } else {
+                        "icons/chevron-down.svg"
+                    })
+                    .size(px(16.0))
+                    .flex_shrink_0()
+                    .text_color(tokens.sidebar_icon))
+                .child(label.into()),
+        )
+}
+
 impl AppState {
     fn render_sidebar_toggle(
         &self,
@@ -49,7 +91,7 @@ impl AppState {
     }
 
     fn render_navigation_buttons(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
-        let mut buttons = div().flex().items_center().gap(px(4.0));
+        let mut buttons = div().flex().items_center();
         for (backwards, id, icon, title) in [
             (true, "navigation-back", "icons/arrow-left.svg", "Go back"),
             (
@@ -73,6 +115,25 @@ impl AppState {
         buttons
     }
 
+    fn render_new_thread_button(
+        &self,
+        id: &'static str,
+        tooltip_side: SidebarTooltipSide,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = sidebar_icon_action(id, "icons/square-pen.svg", "New thread", false, tokens)
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                this.handle_sidebar_new_session(event.modifiers().shift, window, cx);
+            }));
+        let tooltip = if self.projects.len() > 1 {
+            "New thread\nNew thread in current project: Shift+click"
+        } else {
+            "New thread"
+        };
+        self.sidebar_tooltip(button, id, tooltip, tooltip_side, tokens, cx)
+    }
+
     fn render_sidebar_actions(
         &self,
         tokens: ThemeTokens,
@@ -89,7 +150,70 @@ impl AppState {
         if !search_query.is_empty() {
             self.reset_sidebar_motion();
         }
-        let new_thread_tooltip = "New thread";
+        let scope_open = picker_mode == Some(SidebarProjectPickerMode::Scope);
+        let mut controls = div().flex().flex_shrink_0().items_center();
+        if !self.projects.is_empty() {
+            let label: SharedString = if scoped.is_empty() {
+                "Projects".into()
+            } else {
+                format!(
+                    "Projects: {}",
+                    scoped
+                        .iter()
+                        .map(|&index| self.projects[index].name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+                .into()
+            };
+            let button = sidebar_icon_action(
+                "sidebar-project-filter",
+                "icons/folder-plus.svg",
+                "Projects",
+                scope_open,
+                tokens,
+            )
+            .group("sidebar-project-filter")
+            .when(!scoped.is_empty(), |button| {
+                let icon_size = px(if scoped.len() == 1 { 16.0 } else { 14.0 });
+                button.relative().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(if scope_open { tokens.sidebar_item_active } else { tokens.sidebar_bg })
+                        .group_hover("sidebar-project-filter", move |style| style.bg(tokens.sidebar_icon_btn_hover))
+                        .children(scoped.iter().take(2).enumerate().map(|(slot, &index)| {
+                            div()
+                                .when(slot > 0, |icon| icon.ml(px(-4.0)))
+                                .child(project_favicon(&self.projects[index], tokens, icon_size))
+                        })),
+                )
+            })
+            .aria_label(label.clone())
+            .aria_expanded(scope_open)
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.sidebar_project_picker.as_ref().is_some_and(|picker| {
+                    picker.mode == SidebarProjectPickerMode::Scope
+                }) {
+                    this.close_sidebar_project_picker(window, cx);
+                } else {
+                    this.open_sidebar_project_picker(SidebarProjectPickerMode::Scope, window, cx);
+                }
+            }));
+            controls = controls.child(self.sidebar_tooltip(
+                button, "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx,
+            ));
+        }
+        controls = controls.child(self.render_new_thread_button(
+            "sidebar-new-thread",
+            SidebarTooltipSide::Top,
+            tokens,
+            cx,
+        ));
         let mut sidebar = div()
             .id("sidebar-actions")
             .debug_selector(|| "sidebar-actions".into())
@@ -125,7 +249,8 @@ impl AppState {
                     .items_center()
                     .gap(px(4.0))
                     .px(px(8.0))
-                    .pb(px(8.0))
+                    .py(px(8.0))
+                    .flex_shrink_0()
                     .child(
                         div()
                             .id("sidebar-search")
@@ -135,18 +260,25 @@ impl AppState {
                             .flex_1()
                             .h(px(32.0))
                             .min_w_0()
-                            .gap(px(4.0))
+                            .gap(px(8.0))
                             .flex()
                             .items_center()
                             .px(px(8.0))
                             .rounded(px(6.0))
                             .hover(move |style| style.bg(tokens.sidebar_item_hover))
                             .child(
-                                svg()
-                                    .path("ui_icons/search.svg")
-                                    .size(px(16.0))
+                                div()
                                     .flex_shrink_0()
-                                    .text_color(tokens.sidebar_icon),
+                                    .cursor(CursorStyle::IBeam)
+                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                        this.open_sidebar_search(window, cx);
+                                    }))
+                                    .child(
+                                        svg()
+                                            .path("ui_icons/search.svg")
+                                            .size(px(16.0))
+                                            .text_color(tokens.sidebar_icon),
+                                    ),
                             )
                             .child(
                                 div()
@@ -158,81 +290,15 @@ impl AppState {
                                         parent.child(
                                             sidebar_input(&search.input, tokens)
                                                 .appearance(false)
+                                                .px(px(0.0))
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
                                                 .cleanable(true),
                                         )
                                     }),
                             ),
                     )
-                    .when(!self.projects.is_empty(), |header| {
-                        let button = sidebar_icon_action(
-                                "sidebar-project-filter",
-                                "icons/folder-plus.svg",
-                                "Projects",
-                                picker_mode == Some(SidebarProjectPickerMode::Scope),
-                                tokens,
-                            )
-                            .when(!scoped.is_empty(), |button| {
-                                button.relative().child(
-                                    div()
-                                        .absolute()
-                                        .size(px(24.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(tokens.sidebar_bg)
-                                        .children(scoped.iter().take(2).map(|&index| {
-                                            project_favicon(
-                                                &self.projects[index],
-                                                tokens,
-                                                px(if scoped.len() == 1 { 16.0 } else { 11.0 }),
-                                            )
-                                        })),
-                                )
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if this.sidebar_project_picker.as_ref().is_some_and(|picker| {
-                                    picker.mode == SidebarProjectPickerMode::Scope
-                                }) {
-                                    this.close_sidebar_project_picker(window, cx);
-                                } else {
-                                    this.open_sidebar_project_picker(
-                                        SidebarProjectPickerMode::Scope,
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }));
-                        let label: SharedString = if scoped.is_empty() {
-                            "Projects".into()
-                        } else {
-                            format!("Projects: {}", scoped.iter().map(|&index| self.projects[index].name.as_str()).collect::<Vec<_>>().join(", ")).into()
-                        };
-                        header.child(self.sidebar_tooltip(
-                            button.aria_label(label.clone()).aria_expanded(picker_mode == Some(SidebarProjectPickerMode::Scope)),
-                            "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx,
-                        ))
-                    })
-                    .child(
-                        self.sidebar_tooltip(sidebar_icon_action(
-                            "sidebar-new-thread",
-                            "icons/square-pen.svg",
-                            "New thread",
-                            false,
-                            tokens,
-                        )
-                        .on_click(cx.listener(
-                            move |this, event: &gpui::ClickEvent, window, cx| {
-                                let shift = event.modifiers().shift;
-                                this.handle_sidebar_new_session(shift, window, cx);
-                            },
-                        )),
-                            "sidebar-new-thread",
-                            new_thread_tooltip,
-                            SidebarTooltipSide::Top,
-                            tokens,
-                            cx,
-                        ),
-                    ),
+                    .child(controls),
             );
 
         sidebar = sidebar.child(
@@ -924,6 +990,7 @@ impl AppState {
             .flex_shrink_0()
             .flex()
             .flex_col()
+            .pb(px(8.0))
             .gap(px(1.0));
         let dragging = cx.has_active_drag();
         if dragging {
@@ -948,38 +1015,17 @@ impl AppState {
         let all_active = self.projects.first()
             .is_some_and(|project| project.visible_session_count == usize::MAX);
         if !folders && (groups.hidden_active > 0 || all_active && groups.active.len() > SIDEBAR_ACTIVE_INITIAL_COUNT) {
-            let button = div()
-                    .id("sidebar-active-show-more")
-                    .debug_selector(|| "sidebar-active-show-more".into())
-                    .tab_index(0)
-                    .h(px(32.0))
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .px(px(10.0))
-                    .gap(px(8.0))
-                    .rounded(px(6.0))
-                    .hover(move |row| row.bg(tokens.sidebar_item_hover))
-                    .focus_visible(move |row| row.bg(tokens.sidebar_item_hover))
-                    .child(
-                        svg()
-                            .path(if all_active {
-                                "ui_icons/chevron-up.svg"
-                            } else {
-                                "icons/chevron-down.svg"
-                            })
-                            .size(px(16.0))
-                            .text_color(tokens.sidebar_icon),
-                    )
-                    .text_xs()
-                    .text_color(tokens.sidebar_muted)
-                    .cursor(CursorStyle::PointingHand)
-                    .child(if all_active { "Show less".into() } else { format!("Show {} more", groups.hidden_active) })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let limit = if all_active { SIDEBAR_ACTIVE_INITIAL_COUNT } else { usize::MAX };
-                        this.set_sidebar_active_visible_count(limit, cx);
-                    }));
+            let label = if all_active {
+                "Show less".into()
+            } else {
+                format!("Show {} more", groups.hidden_active)
+            };
+            let button = sidebar_reveal_row("sidebar-active-show-more", label, all_active, tokens)
+                .debug_selector(|| "sidebar-active-show-more".into())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let limit = if all_active { SIDEBAR_ACTIVE_INITIAL_COUNT } else { usize::MAX };
+                    this.set_sidebar_active_visible_count(limit, cx);
+                }));
             list = list.child(self.sidebar_nav_row(button, SidebarNavKey::More(None), None, cx));
         }
         if (!folders || self.projects.is_empty()) && groups.working_count == 0 && groups.pinned.is_empty() && groups.active.is_empty()
@@ -1002,11 +1048,13 @@ impl AppState {
                 list = list.child(self.sidebar_motion_row(item, self.sidebar_thread_id(row)));
             }
         }
+        let has_threads = (folders && !self.projects.is_empty()) || groups.working_count > 0
+            || !groups.pinned.is_empty() || !groups.active.is_empty() || !groups.snoozed.is_empty();
         for (shelf, rows, expanded) in [
             (SidebarShelf::Snoozed, groups.snoozed.as_slice(), self.settings.sidebar.snoozed_expanded),
             (SidebarShelf::Settled, groups.settled.as_slice(), self.settings.sidebar.settled_expanded),
         ] {
-            if !rows.is_empty() || expanded || dragging {
+            if !rows.is_empty() || dragging || (shelf == SidebarShelf::Settled && has_threads) {
                 let offset = if shelf == SidebarShelf::Snoozed { 2 } else { 4 };
                 shelves |= (1 | (u8::from(expanded) << 1)) << offset;
                 list = list.child(self.render_sidebar_shelf(
@@ -1083,12 +1131,13 @@ impl AppState {
             .px(px(8.0))
             .text_xs()
             .text_center()
-            .text_color(tokens.sidebar_muted)
+            .text_color(tokens.sidebar_muted.opacity(0.8))
             .child(label)
             .when(!has_projects || !scoped.is_empty(), |empty| {
                 empty.child(
                     div()
                         .id("sidebar-empty-action")
+                        .role(gpui::Role::Button)
                         .tab_index(0)
                         .flex()
                         .items_center()
@@ -1098,14 +1147,17 @@ impl AppState {
                         .rounded(px(6.0))
                         .border_1()
                         .border_color(tokens.sidebar_border)
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(tokens.sidebar_muted)
                         .focus_visible(move |row| row.border_color(tokens.ring))
-                        .hover(move |row| row.bg(tokens.sidebar_item_hover))
+                        .hover(move |row| row.bg(tokens.sidebar_item_hover).text_color(tokens.sidebar_fg))
                         .cursor_pointer()
                         .when(!has_projects, |button| {
                             button.child(
                                 svg()
-                                    .path("icons/folder-plus.svg")
-                                    .size(px(16.0))
+                                    .path("icons/plus.svg")
+                                    .size(px(12.0))
                                     .text_color(tokens.sidebar_icon),
                             )
                         })
@@ -1120,7 +1172,6 @@ impl AppState {
                 )
             })
     }
-
 
     fn sidebar_shelf_header(
         &self,
@@ -1138,11 +1189,11 @@ impl AppState {
             .tab_index(0)
             .h(px(32.0))
             .flex_none()
-            .w_full()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
+            .gap(px(8.0))
+            .mx(px(2.0))
+            .px(px(7.0))
             .rounded(px(6.0))
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
@@ -1150,8 +1201,10 @@ impl AppState {
             .border_1()
             .border_color(rgba(0))
             .focus_visible(move |row| row.border_color(tokens.ring))
-            .hover(move |row| row.bg(tokens.sidebar_item_hover))
             .cursor_pointer()
+            .child(div().min_w_0().truncate().child(title))
+            .child(div().flex_1().min_w(px(8.0)))
+            .child(div().font_weight(gpui::FontWeight::NORMAL).child(count.to_string()))
             .child(
                 svg()
                     .path(if expanded {
@@ -1159,12 +1212,10 @@ impl AppState {
                     } else {
                         "icons/chevron-right.svg"
                     })
-                    .size(px(14.0))
-                    .text_color(tokens.sidebar_icon),
+                    .size(px(12.0))
+                    .text_color(tokens.sidebar_icon)
+                    .flex_shrink_0(),
             )
-            .child(title)
-            .child(div().flex_1())
-            .child(count.to_string())
     }
 
     fn render_sidebar_shelf(
@@ -1188,7 +1239,8 @@ impl AppState {
             .debug_selector(|| "sidebar-shelf".into())
             .w_full()
             .flex()
-            .flex_col();
+            .flex_col()
+            .gap(px(1.0));
         let header = self.sidebar_shelf_header("sidebar-shelf-toggle", title, rows.len() + hidden_settled, expanded, tokens)
                     .drag_over::<SidebarThreadDrag>(move |row, _, _, _| row.bg(tokens.sidebar_item_active))
                     .on_drop::<SidebarThreadDrag>(cx.listener(move |this, drag: &SidebarThreadDrag, _, cx| {
@@ -1202,26 +1254,15 @@ impl AppState {
             container = container.child(self.sidebar_motion_row(item, self.sidebar_thread_id(row)));
         }
         if expanded && hidden_settled > 0 {
-                container = container.child(
-                    div()
-                        .id("sidebar-settled-show-more")
-                        .debug_selector(|| "project-show-more".into())
-                        .tab_index(0)
-                        .h(px(28.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(tokens.sidebar_muted)
-                        .cursor(CursorStyle::PointingHand)
-                        .child(format!(
-                            "Show {} more",
-                            hidden_settled.min(SIDEBAR_SETTLED_PAGE_COUNT)
-                        ))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.show_more_settled_threads(cx)),
-                        ),
-                );
+            let button = sidebar_reveal_row(
+                "sidebar-settled-show-more",
+                format!("Show {} more", hidden_settled.min(SIDEBAR_SETTLED_PAGE_COUNT)),
+                false,
+                tokens,
+            )
+            .debug_selector(|| "project-show-more".into())
+            .on_click(cx.listener(move |this, _, _, cx| this.show_more_settled_threads(cx)));
+            container = container.child(button);
         }
         container
     }

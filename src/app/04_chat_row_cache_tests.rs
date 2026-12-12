@@ -73,29 +73,25 @@ mod chat_row_cache_tests {
         finish_worked_turn(&mut chat.messages, Some(10_000));
         apply(&mut chat, AgentEvent::Done);
         build(&chat);
-        assert_eq!(cache.borrow().rows.len(), 3);
-        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: false, has_details: true, elapsed_ms: Some(9_000), calls: 4, failed: 2, .. }));
-        assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { index: 5, message, .. } if message.text == "final answer"));
-        chat.expanded_turns.entry(chat.conversation_key.clone()).or_default().insert(1);
-        chat.invalidate_message_row(1);
-        build(&chat);
-        assert_eq!(cache.borrow().rows.len(), 6);
+        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: true, has_details: true, elapsed_ms: Some(9_000), calls: 4, failed: 2, .. }));
         assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { message, .. } if message.text == "progress"));
-        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: false, .. } if messages.len() == 2));
-        chat.expanded_tool_groups.entry(chat.conversation_key.clone()).or_default().insert(2);
+        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: false, summary, .. }
+            if messages.len() == 2 && summary.failed == 1));
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default().insert(ChatRowKey::tools(2, 2, false));
         chat.invalidate_message_row(2);
         build(&chat);
-        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, open: true, .. }));
+        assert!(matches!(&cache.borrow().rows[4], ChatRow::ToolCall { index: 2, .. }));
         let built = cache.borrow().built_rows;
         build(&chat);
         assert_eq!(cache.borrow().built_rows, built);
-        chat.expanded_turns.get_mut(&chat.conversation_key).unwrap().remove(&1);
+        chat.toggled_rows.get_mut(&chat.conversation_key).unwrap().insert(ChatRowKey(1, ChatRowKind::Worked));
         chat.invalidate_message_row(1);
         build(&chat);
         assert_eq!(cache.borrow().rows.len(), 3);
+        assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { index: 5, message, .. } if message.text == "final answer"));
         assert_eq!(chat.messages[1].text, "progress");
         chat.conversation_key = "another-conversation".into();
-        assert!(matches!(&build(&chat).borrow().rows[1], ChatRow::Worked { open: false, .. }));
+        assert!(matches!(&build(&chat).borrow().rows[1], ChatRow::Worked { open: true, .. }));
     }
 
     #[test]
@@ -178,6 +174,15 @@ mod chat_row_cache_tests {
             ChatRow::ToolGroup { messages, live: true, open: true, .. }
                 if messages[0].tool.as_ref().unwrap().output.as_ref() == "contents"
                     && messages[1].tool.as_ref().unwrap().state == ToolState::Running));
+        apply(&mut chat, AgentEvent::ToolEnd {
+            id: Some("two".into()),
+            name: "read".into(),
+            output: "second result".into(),
+            failed: false,
+        });
+        build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[2], ChatRow::ToolGroup { open: false, .. }));
+        assert!(matches!(&snapshot.borrow().rows[3], ChatRow::Message { index: 4, .. }));
         apply(&mut chat, AgentEvent::Done);
         build(&chat);
         {
@@ -212,10 +217,7 @@ mod chat_row_cache_tests {
                     .any(|row| matches!(row, ChatRow::Running(_)))
             );
         }
-        chat.expanded_tool_groups
-            .entry(chat.conversation_key.clone())
-            .or_default()
-            .insert(2);
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default().insert(ChatRowKey::tools(2, 2, false));
         chat.invalidate_message_row(2);
         build(&chat);
         assert!(matches!(
@@ -367,10 +369,10 @@ mod chat_row_cache_tests {
             if message.text == "restored")
         );
         let original = chat.conversation_key.clone();
-        chat.expanded_tool_groups
+        chat.toggled_rows
             .entry(original.clone())
             .or_default()
-            .insert(0);
+            .insert(ChatRowKey::tools(0, 2, false));
         chat.conversation_key = "another".into();
         *chat.visible_messages_mut() = Vec::new();
         for id in ["one", "two"] {
@@ -490,13 +492,13 @@ fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
                 false,
             );
         }
-        return (format!("{}…", tool_activity_sentence(tool, true)), false);
+        return (format!("{}…", tool_activity_sentence(tool)), false);
     }
     if let Some(tool) = latest.filter(|tool| tool.state == ToolState::Failed) {
         return (
             format!(
                 "{} · {}",
-                tool_activity_sentence(tool, true),
+                tool_activity_sentence(tool),
                 tool_failure_label(&tool.display.view.title, &tool.output)
             ),
             true,
@@ -550,7 +552,14 @@ fn chat_activity_tooltip(messages: &[Arc<ChatMessage>], label: &str) -> String {
                         "Reading files…" | "Editing files…"
                     )
                 })
-                .unwrap_or(&tool.display.view.subtitle);
+                .unwrap_or_else(|| {
+                    let view = &tool.display.view;
+                    if view.subtitle.is_empty() {
+                        view.query.as_deref().unwrap_or_default()
+                    } else {
+                        &view.subtitle
+                    }
+                });
             let detail = clip_tool_text(first_line(detail), 300).0;
             let mut line = format!(
                 "{} · {}",
@@ -731,6 +740,9 @@ struct PaneChat {
     requests: std::collections::VecDeque<agent_interaction::Request>,
     follow_ups: std::collections::VecDeque<String>,
     follow_ups_paused: bool,
+    thread_origin: Option<crate::thread_tools::Origin>,
+    thread_result_pending: bool,
+    thread_waiters: Vec<(smol::channel::Sender<crate::thread_tools::Reply>, bool)>,
     follow_ups_collapsed: bool,
     recovery: Option<String>,
     retry_prompt: Option<String>,
@@ -743,6 +755,8 @@ struct PaneChat {
     completed_turns: u64,
     usage: Option<embedded::AgentUsage>,
     context_usage: session_context::ContextUsage,
+    // Live attribution only; restored usage is not assigned to an agent by the current selection.
+    acp_usage: Option<(&'static str, u64, Option<u64>)>,
     context_counts: std::cell::Cell<session_context::MessageCounts>,
     context_view: session_context::ContextView,
     created_at: Option<u64>,
@@ -769,9 +783,8 @@ struct PaneChat {
     thinking_override: Option<String>,
     thinking_by_model: HashMap<String, String>,
     acp_effort: Option<crate::acp_session::Effort>,
-    expanded_tool_groups: HashMap<String, HashSet<usize>>,
-    // Restored completed turns start collapsed; expansion is transient view state.
-    expanded_turns: HashMap<String, HashSet<usize>>,
+    // Only exceptions to the default disclosure state live here, per conversation.
+    toggled_rows: HashMap<String, HashSet<ChatRowKey>>,
     shob_session_id: Option<String>,
     conversation: Option<conversations::Log>,
     startup_error: Option<String>,
@@ -805,6 +818,9 @@ impl Default for PaneChat {
             requests: Default::default(),
             follow_ups: Default::default(),
             follow_ups_paused: false,
+            thread_origin: None,
+            thread_result_pending: false,
+            thread_waiters: Vec::new(),
             follow_ups_collapsed: false,
             recovery: None,
             retry_prompt: None,
@@ -815,6 +831,7 @@ impl Default for PaneChat {
             completed_turns: 0,
             usage: None,
             context_usage: Default::default(),
+            acp_usage: None,
             context_counts: Default::default(),
             context_view: Default::default(),
             created_at: None,
@@ -839,8 +856,7 @@ impl Default for PaneChat {
             thinking_override: None,
             thinking_by_model: HashMap::new(),
             acp_effort: None,
-            expanded_tool_groups: HashMap::new(),
-            expanded_turns: HashMap::new(),
+            toggled_rows: HashMap::new(),
             shob_session_id: None,
             conversation: None,
             startup_error: None,
@@ -853,6 +869,7 @@ impl Default for PaneChat {
 struct AgentChatView {
     app: gpui::WeakEntity<AppState>,
     pane_id: usize,
+    minimap: Option<Entity<ChatMinimap>>,
     #[cfg(test)]
     renders: usize,
 }
@@ -868,7 +885,7 @@ impl Render for AgentChatView {
                 let Some(pane) = app.pane_ref(self.pane_id) else {
                     return div().into_any_element();
                 };
-                app.render_agent_chat_body(pane, window, cx)
+                app.render_agent_chat_body(pane, &mut self.minimap, window, cx)
             })
             .unwrap_or_else(|_| div().into_any_element())
     }

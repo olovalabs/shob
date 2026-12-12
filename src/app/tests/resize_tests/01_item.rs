@@ -180,6 +180,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         sidebar_thread_menu: None,
         sidebar_hovered_session: None,
         sidebar_custom_snooze: None,
+        sidebar_snooze_undo: None,
         sidebar_thread_rename: None,
         system_snapshot: system_detection::Snapshot::default(),
         system_monitor_open: false,
@@ -233,6 +234,10 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
         acp_agents: crate::acp_agents::Discovery::default(),
+        acp_install_revisions: Default::default(),
+        acp_maintenance: Default::default(),
+        acp_account_usage: Default::default(),
+        acp_tab: AcpTab::default(),
         voice_models: VoiceModelsUi::default(),
         voice_dictation: VoiceDictationUi::default(),
         acp_collapsed: [false; 2],
@@ -692,12 +697,14 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     if screenshot_dir.is_some() {
         cx.update_window_entity(&state, |s, window, cx| {
             use crate::acp_agents::{AGENTS, Discovery};
+            use crate::acp_session::{AccountUsage, AccountUsageWindow};
             s.settings_section = SettingsSection::Acp;
             s.settings.acp_agents_enabled = true;
             let mut installed = std::array::from_fn(|_| None);
             for (id, path, count) in [
                 ("acp-opencode", "/home/demo/.opencode/bin/opencode", 12),
                 ("acp-antigravity", "/home/demo/.local/bin/agy", 8),
+                ("acp-omp", "/usr/bin/omp", 8),
                 ("acp-pi", "/usr/bin/pi", 41),
             ] {
                 let index = AGENTS.iter().position(|agent| agent.id == id).unwrap();
@@ -713,14 +720,48 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
                 })));
             }
             s.acp_agents = Discovery::Ready(Box::new(installed));
+            let now = chrono::Utc::now().timestamp();
+            for (id, installed, latest, usage) in [
+                ("acp-opencode", "2.4.5", "2.5.1", AccountUsage { plan: None, windows: Vec::new() }),
+                ("acp-antigravity", "1.5.26", "1.5.28", AccountUsage { plan: None, windows: vec![
+                    AccountUsageWindow { label: "5h".into(), used_percent: 42.0,
+                        resets_at: Some(now + 2 * 3600 + 24 * 60), duration_mins: Some(300) },
+                ] }),
+                ("acp-omp", "19.4.9", "19.4.11", AccountUsage { plan: None, windows: vec![
+                    AccountUsageWindow { label: "anthropic · Weekly".into(), used_percent: 88.0,
+                        resets_at: Some(now + 2 * 86400 + 3 * 3600), duration_mins: Some(10080) },
+                ] }),
+            ] {
+                let index = AGENTS.iter().position(|agent| agent.id == id).unwrap();
+                s.acp_account_usage[index] = crate::acp_usage::Usage::Ready(usage);
+                s.acp_maintenance[index] = crate::acp_agents::Maintenance::Native {
+                    installed: installed.into(),
+                    latest: Some(latest.into()),
+                };
+            }
+            let pi = AGENTS.iter().position(|agent| agent.id == "acp-pi").unwrap();
+            s.acp_maintenance[pi] = crate::acp_agents::Maintenance::Native {
+                installed: "1.8.0".into(),
+                latest: Some("1.9.0".into()),
+            };
+            s.pane_mut(1).unwrap().chat.acp_usage = Some(("acp-pi", 12000, Some(200000)));
             s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
         });
         for _ in 0..3 {
             cx.run_until_parked();
             cx.draw_frame().unwrap();
         }
-        screenshot(&mut cx, "acp-agents-dark.png");
-        cx.simulate_resize(size(px(420.0), px(720.0)));
+        for (tab, file) in [
+            ("acp-tab-usage", "acp-usage-dark.png"),
+            ("acp-tab-updates", "acp-updates-dark.png"),
+            ("acp-tab-agents", "acp-agents-dark.png"),
+        ] {
+            let bounds = cx.debug_bounds(tab).unwrap();
+            cx.simulate_click(bounds.center(), Modifiers::default());
+            cx.draw_frame().unwrap();
+            screenshot(&mut cx, file);
+        }
+        cx.simulate_resize(size(px(420.0), px(1100.0)));
         cx.update_window_entity(&state, |s, window, cx| {
             s.set_theme_preference(ThemePreference::Light, Some(window), cx);
         });
@@ -747,10 +788,11 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
 #[test]
 fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     use crate::acp_agents::{AGENTS, Discovery};
+    use crate::acp_session::{AccountUsage, AccountUsageWindow};
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let index = |id: &str| AGENTS.iter().position(|agent| agent.id == id).unwrap();
-    let (opencode, antigravity, codex, claude) = (index("acp-opencode"), index("acp-antigravity"), index("acp-codex"), index("acp-claude"));
+    let (opencode, antigravity, codex, claude, pi) = (index("acp-opencode"), index("acp-antigravity"), index("acp-codex"), index("acp-claude"), index("acp-pi"));
     cx.update_window_entity(&state, |s, window, cx| {
         s.open_settings(window, cx);
         s.settings_section = SettingsSection::Acp;
@@ -758,6 +800,7 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
         let mut installed = std::array::from_fn(|_| None);
         installed[opencode] = Some(PathBuf::from("/home/demo/.opencode/bin/opencode"));
         installed[antigravity] = Some(PathBuf::from("/home/demo/.local/bin/agy"));
+        installed[pi] = Some(PathBuf::from("/usr/bin/pi"));
         s.agent_catalog.apply_acp_probe(opencode, Some(Ok(crate::acp_session::Probe {
             models: vec![crate::acp_session::Model { id: "model-0".into(), name: "Model 0".into() }],
             current: None,
@@ -765,10 +808,35 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
         })));
         s.agent_catalog.apply_acp_probe(antigravity, Some(Err("Sign-in required. Open Settings → ACP Agents to sign in.".into())));
         s.acp_agents = Discovery::Ready(Box::new(installed));
+        s.acp_account_usage[opencode] = crate::acp_usage::Usage::Ready(AccountUsage {
+            plan: None,
+            windows: vec![AccountUsageWindow {
+                label: "5h".into(),
+                used_percent: 42.0,
+                resets_at: None,
+                duration_mins: None,
+            }],
+        });
+        s.acp_account_usage[antigravity] = crate::acp_usage::Usage::Unavailable("No report".into());
+        let chat = &mut s.pane_mut(1).unwrap().chat;
+        chat.bridge_model = Some(agent_auth::AgentModel {
+            provider: "acp-pi".into(),
+            id: "model-0".into(),
+            backend: agent_auth::ModelBackend::Shob,
+        });
+        chat.observe_status(&agent_bridge::AgentEvent::ContextUpdate(
+            agent_bridge::ContextUpdate { used: 120, size: 1000, cost: None },
+        ));
+        chat.bridge_model = None;
         cx.notify();
     });
     let name = |prefix: &str, index: usize| -> &'static str { Box::leak(format!("{prefix}-{index}").into_boxed_str()) };
     let agent = |cx: &mut VisualTestContext, index: usize| cx.debug_bounds(name("acp-agent", index));
+    let select_tab = |cx: &mut VisualTestContext, tab: &'static str| {
+        let bounds = cx.debug_bounds(tab).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+    };
     cx.draw_frame().unwrap();
     let (first, second, third, fourth) = (
         agent(&mut cx, opencode).unwrap(),
@@ -783,10 +851,59 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     assert!(cx.debug_bounds(name("acp-connect", antigravity)).is_some(), "sign-in is the primary action");
     assert!(cx.debug_bounds(name("acp-manage", antigravity)).is_none());
     assert!(cx.debug_bounds(name("acp-connect", claude)).is_some());
+    assert!(cx.debug_bounds("acp-refresh-usage").is_none());
+    assert!(cx.debug_bounds("acp-check-updates").is_none());
+
+    select_tab(&mut cx, "acp-tab-usage");
+    assert!(agent(&mut cx, opencode).is_none());
+    assert!(cx.debug_bounds("acp-check-updates").is_none());
+    assert!(cx.debug_bounds("acp-refresh-usage").is_some());
+    let card = cx.debug_bounds(name("acp-usage-card", opencode)).unwrap();
+    let meter = cx.debug_bounds(name(&format!("acp-usage-meter-{opencode}"), 0)).unwrap();
+    assert!(meter.left() > card.left() && meter.right() < card.right());
+    for index in [opencode, antigravity, pi] {
+        assert!(cx.debug_bounds(name("acp-usage-card", index)).is_some());
+    }
+    for index in [codex, claude] {
+        assert!(cx.debug_bounds(name("acp-usage-card", index)).is_none());
+    }
+    assert!(cx.debug_bounds(name("acp-session-usage", pi)).is_some());
 
     cx.simulate_resize(size(px(420.0), px(720.0)));
     cx.draw_frame().unwrap();
-    assert!(agent(&mut cx, claude).unwrap().top() > agent(&mut cx, opencode).unwrap().bottom(), "narrow windows stack every agent");
+    let card = cx.debug_bounds(name("acp-usage-card", opencode)).unwrap();
+    assert!(card.left() >= px(0.0) && card.right() <= px(420.0));
+    select_tab(&mut cx, "acp-tab-updates");
+    assert!(agent(&mut cx, opencode).is_none());
+    assert!(cx.debug_bounds("acp-refresh-usage").is_none());
+    assert!(cx.debug_bounds("acp-check-updates").is_some());
+    for index in [opencode, antigravity, pi] {
+        assert!(cx.debug_bounds(name("acp-update-status", index)).is_some());
+    }
+    for index in [codex, claude] {
+        assert!(cx.debug_bounds(name("acp-update-status", index)).is_none());
+    }
+
+    select_tab(&mut cx, "acp-tab-agents");
+    let installed = agent(&mut cx, opencode).unwrap();
+    let uninstalled = agent(&mut cx, claude).unwrap();
+    assert!(uninstalled.top() > installed.bottom(), "narrow windows stack every agent");
+    let tabs = cx.debug_bounds("acp-tab-usage").unwrap();
+    let scroll = |cx: &mut VisualTestContext, delta| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: installed.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(delta))),
+            ..Default::default()
+        });
+        cx.draw_frame().unwrap();
+    };
+    scroll(&mut cx, -240.0);
+    assert!(agent(&mut cx, claude).unwrap().top() < uninstalled.top(), "only the ACP list scrolls");
+    assert_eq!(cx.debug_bounds("acp-tab-usage").unwrap(), tabs);
+    select_tab(&mut cx, "acp-tab-usage");
+    assert_eq!(cx.debug_bounds(name("acp-usage-card", opencode)).unwrap().top(), card.top());
+    select_tab(&mut cx, "acp-tab-agents");
+    scroll(&mut cx, 240.0);
     cx.simulate_resize(size(px(1200.0), px(780.0)));
     cx.draw_frame().unwrap();
 
@@ -814,6 +931,7 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     cx.simulate_keystrokes("escape");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("settings-navigation").is_none(), "escape still closes Settings once the menu is gone");
+    assert!(cx.debug_bounds(name("acp-usage-card", opencode)).is_none());
 }
 
 #[test]
@@ -852,7 +970,7 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
     search(&mut cx, "WHISPER");
     assert!(cx.debug_bounds(card(0)).is_none(), "search hides non-matching models");
     assert!(cx.debug_bounds(card(whisper)).is_some(), "search ignores case");
-    search(&mut cx, "no such model");
+    search(&mut cx, "VoxNexus");
     assert!(cx.debug_bounds("voice-models-empty").is_some());
     assert!(cx.debug_bounds(card(whisper)).is_none());
     search(&mut cx, "");
@@ -871,6 +989,19 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("voice-cleanup").is_some());
         assert!(cx.debug_bounds(card(0)).is_none(), "cleanup hides the model grid");
+        assert!(cx.debug_bounds("manage-local-cleanup").is_some());
+        let mode = cx.debug_bounds("dictation-cleanup-model").unwrap();
+        cx.simulate_click(mode.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        cx.simulate_keystrokes("down down enter");
+        cx.draw_frame().unwrap();
+        state.read_with(&cx, |s, _| assert!(!s.saved_settings().dictation_clean));
+        let mode = cx.debug_bounds("dictation-cleanup-model").unwrap();
+        cx.simulate_click(mode.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        cx.simulate_keystrokes("down enter");
+        cx.draw_frame().unwrap();
+        state.read_with(&cx, |s, _| assert!(s.saved_settings().dictation_clean));
 
         cx.update_window_entity(&state, |s, _, cx| {
             s.voice_models.input_scan = Some(cx.spawn(async |_, _| std::future::pending().await));
@@ -906,12 +1037,120 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
         cx.simulate_click(system.center(), Modifiers::default());
         state.read_with(&cx, |s, _| assert!(s.saved_settings().voice_input_device.is_none()));
 
+        let desktop = cx.debug_bounds("voice-tab-Desktop").unwrap();
+        cx.simulate_click(desktop.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("desktop-dictation-settings").is_some());
+        assert!(cx.debug_bounds("voice-input-devices").is_none());
+        if !cfg!(target_os = "macos") {
+            for (selector, terminal) in [("desktop-paste-terminal", true), ("desktop-paste-standard", false)] {
+                let control = cx.debug_bounds(selector).unwrap();
+                cx.simulate_click(control.center(), Modifiers::default());
+                state.read_with(&cx, |s, _| assert_eq!(s.saved_settings().desktop_dictation_terminal_paste, terminal));
+                cx.draw_frame().unwrap();
+            }
+        }
+        let record = cx.debug_bounds("record-desktop-dictation-shortcut").unwrap();
+        cx.simulate_click(record.center(), Modifiers::default());
+        cx.simulate_keystrokes("d");
+        state.read_with(&cx, |s, _| {
+            assert!(matches!(s.voice_dictation.desktop.shortcut_capture,
+                Some(DesktopShortcutCapture::Waiting(Some(_)))));
+            assert!(s.settings.desktop_dictation_shortcut.is_none());
+        });
+        cx.simulate_keystrokes("ctrl-alt-d");
+        state.read_with(&cx, |s, _| {
+            assert!(matches!(&s.voice_dictation.desktop.shortcut_capture,
+                Some(DesktopShortcutCapture::Ready(key)) if key == "Ctrl+Alt+D"));
+            assert!(s.settings.desktop_dictation_shortcut.is_none(), "capture does not save before confirmation");
+        });
+        let screenshots = std::env::var_os("SHOB_DICTATION_SCREENSHOT_DIR").map(PathBuf::from);
+        if let Some(dir) = &screenshots {
+            cx.draw_frame().unwrap();
+            cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("voice-desktop.png")).unwrap());
+        }
+        cx.simulate_keystrokes("escape");
+        state.read_with(&cx, |s, _| assert!(s.voice_dictation.desktop.shortcut_capture.is_none()));
+        cx.simulate_click(record.center(), Modifiers::default());
+
+        let hud = cx.update_window_entity(&state, |_, _, cx| {
+            let options = desktop_dictation_window_options(cx, false);
+            assert!(options.show);
+            assert!(!options.focus, "the pill must leave the target field focused");
+            assert!(!options.is_resizable);
+            cx.open_window(options, |_, cx| {
+                let waveform = cx.new(|_| DesktopDotScope::default());
+                cx.new(|_| DesktopDictationPill {
+                    waveform: Some(waveform),
+                    notice: None,
+                    copy: None,
+                    abort: None,
+                })
+            }).unwrap()
+        });
+        let waveform = hud.update(&mut cx, |pill, window, _| {
+            assert_eq!(window.viewport_size(), size(px(132.0), px(46.0)));
+            assert!(pill.notice.is_none());
+            pill.waveform.clone().unwrap()
+        }).unwrap();
+        let mut hud_cx = VisualTestContext::from_window(*hud, &app);
+        let mut quiet_frame = None;
+        for (stage, speaking, file) in [
+            (desktop_scope::Stage::Recording, false, "dictation-quiet.png"),
+            (desktop_scope::Stage::Recording, true, "dictation-recording.png"),
+            (desktop_scope::Stage::Processing, false, "dictation-processing.png"),
+        ] {
+            hud_cx.update_window_entity(&waveform, |hud, _, cx| {
+                hud.meter([1500; crate::voice_dictation::METER_BINS], speaking, cx);
+                if stage == desktop_scope::Stage::Processing {
+                    hud.begin_processing(cx);
+                }
+                assert_eq!(hud.stage, stage);
+                let now = DotInstant::now();
+                let (loudness, _) = hud.speech.advance(now, 0.042, false);
+                for _ in 0..40 {
+                    hud.scope.advance(1.0 / 60.0, desktop_scope::Frame {
+                        stage,
+                        loudness,
+                        visible: true,
+                        reduce_motion: false,
+                    });
+                }
+                cx.notify();
+            });
+            hud_cx.draw_frame().unwrap();
+            let frame = hud_cx.update(|window, _| window.render_to_image().unwrap());
+            if let Some(dir) = &screenshots {
+                frame.save(dir.join(file)).unwrap();
+            }
+            if speaking {
+                assert!(quiet_frame.as_ref().is_some_and(|quiet| quiet != &frame));
+            } else if stage == desktop_scope::Stage::Recording {
+                quiet_frame = Some(frame);
+            }
+        }
+        hud_cx.update(|window, _| window.remove_window());
+
+        let notice = cx.update_window_entity(&state, |s, _, cx| {
+            s.desktop_dictation_notice(DesktopNotice::NoSpeech, None, cx);
+            s.voice_dictation.desktop.notice.unwrap()
+        });
+        let mut notice_cx = VisualTestContext::from_window(*notice, &app);
+        notice_cx.draw_frame().unwrap();
+        notice_cx.update(|window, _| {
+            assert_eq!(window.viewport_size(), size(px(132.0), px(46.0)));
+            if let Some(dir) = &screenshots {
+                window.render_to_image().unwrap().save(dir.join("dictation-no-speech.png")).unwrap();
+            }
+        });
+
         let models = cx.debug_bounds("voice-tab-Models").unwrap();
         cx.simulate_click(models.center(), Modifiers::default());
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds(card(0)).is_some());
         assert!(cx.debug_bounds("voice-input-devices").is_none());
         assert!(cx.debug_bounds("voice-cleanup").is_none());
+        state.read_with(&cx, |s, _| assert!(s.voice_dictation.desktop.shortcut_capture.is_none()));
     } else {
         assert!(cx.debug_bounds("voice-tabs").is_none(), "platforms without dictation hide the cleanup tab");
     }
@@ -1198,6 +1437,113 @@ fn conversation_header_switcher_activates_a_session() {
             cx.simulate_keystrokes("escape");
         }
     }
+}
+
+fn open_conversation_collaboration(cx: &mut gpui::VisualTestContext) {
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("thread-collaboration").is_none());
+    let actions = cx.debug_bounds("conversation-actions").unwrap();
+    cx.simulate_click(actions.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    cx.simulate_keystrokes("down enter");
+    cx.draw_frame().unwrap();
+}
+
+#[test]
+fn unnamed_chat_copies_a_reference_to_its_pane_not_its_tab() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let expected = cx.update_window_entity(&state, |s, window, cx| {
+        s.create_project_session(0, SessionKind::Agent, window, cx);
+        let session = s.active_session().unwrap();
+        let pane = s.one_mode_pane(session).unwrap();
+        assert_ne!(pane.uid, session.uid);
+        format!("@thread:{}", pane.uid)
+    });
+    open_conversation_collaboration(&mut cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some(expected),
+    );
+}
+
+#[test]
+fn collaboration_menu_forks_navigates_and_shares_a_draft() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let (source, source_uid) = cx.update_window_entity(&state, |s, window, cx| {
+        s.create_project_session(0, SessionKind::Agent, window, cx);
+        let source = s.one_mode_pane(s.active_session().unwrap()).unwrap().id;
+        let pane = s.pane_mut(source).unwrap();
+        pane.chat
+            .visible_messages_mut()
+            .push(Arc::new(ChatMessage::new(
+                ChatRole::Assistant,
+                "Use the audited configuration.".into(),
+            )));
+        cx.notify();
+        (source, pane.uid.clone())
+    });
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        cx.draw_frame().unwrap();
+        let bounds = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::none());
+    };
+
+    open_conversation_collaboration(&mut cx);
+    click(&mut cx, "thread-fork-chat");
+    let fork = cx.update_window_entity(&state, |s, window, cx| {
+        let pane = s.one_mode_pane(s.active_session().unwrap()).unwrap();
+        assert_ne!(pane.id, source);
+        let input = pane.input_state.clone().unwrap();
+        set_input_text(&input, "Keep this draft.".into(), window, cx);
+        pane.id
+    });
+
+    open_conversation_collaboration(&mut cx);
+    cx.simulate_keystrokes("down down down enter enter");
+    assert_eq!(state.read_with(&cx, |s, _| s.focused_pane_id), Some(source));
+
+    open_conversation_collaboration(&mut cx);
+    cx.simulate_keystrokes("down down down down enter enter");
+    state.read_with(&cx, |s, cx| {
+        assert_eq!(s.focused_pane_id, Some(fork));
+        let pane = s.pane_ref(fork).unwrap();
+        let input = pane.input_state.as_ref().unwrap().read(cx);
+        assert_eq!(
+            input.value().as_str(),
+            format!(
+                "Keep this draft.\n\nResult from @thread:{source_uid}:\n\nUse the audited configuration."
+            )
+        );
+        assert!(!pane.chat.running);
+    });
+}
+
+#[test]
+fn collaboration_menu_creates_a_linked_draft_without_reusing_it_for_new_thread() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let source = cx.update_window_entity(&state, |s, window, cx| {
+        s.create_project_session(0, SessionKind::Agent, window, cx);
+        let source = s.focused_pane_id.unwrap();
+        s.pane_mut(source).unwrap().chat.messages.push(Arc::new(ChatMessage::new(
+            ChatRole::Assistant, "Source conversation".into(),
+        )));
+        source
+    });
+    open_conversation_collaboration(&mut cx);
+    let create = cx.debug_bounds("thread-new-linked").unwrap();
+    cx.simulate_click(create.center(), Modifiers::none());
+    cx.update_window_entity(&state, |s, window, cx| {
+        let linked = s.focused_pane_id.unwrap();
+        assert_ne!(linked, source);
+        assert_eq!(s.thread_lineage(linked).first().unwrap().0, source);
+        assert!(s.pane_ref(linked).unwrap().chat.messages.is_empty());
+        s.create_new_sidebar_session(Some(0), SessionKind::Agent, window, cx);
+        assert!(![Some(source), Some(linked)].contains(&s.focused_pane_id));
+    });
 }
 
 #[test]
@@ -1882,6 +2228,8 @@ fn sidebar_show_more_reveals_the_rest_of_the_active_threads() {
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     let more = cx.debug_bounds("sidebar-active-show-more").unwrap();
+    let content = cx.debug_bounds("sidebar-reveal-content").unwrap();
+    assert!((more.center().x - content.center().x).abs() <= px(1.0));
     assert!(cx.debug_bounds("session-row-2").is_none());
     cx.simulate_click(more.center(), Modifiers::none());
     cx.draw_frame().unwrap();
@@ -1898,9 +2246,92 @@ fn sidebar_show_more_reveals_the_rest_of_the_active_threads() {
     });
     cx.draw_frame().unwrap();
     let less = cx.debug_bounds("sidebar-active-show-more").unwrap();
+    let content = cx.debug_bounds("sidebar-reveal-content").unwrap();
+    assert!((less.center().x - content.center().x).abs() <= px(1.0));
     cx.simulate_click(less.center(), Modifiers::none());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("session-row-2").is_none());
+}
+
+#[test]
+fn sidebar_session_hover_card_tracks_rows_and_yields_to_actions() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, window, cx| {
+        window.activate_window();
+        state.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        let cwd = state.agent_working_directory_ref(state.pane_ref(1).unwrap()).to_path_buf();
+        state.git_snapshots.insert(cwd, git_workspace::GitWorkspaceSnapshot {
+            current_branch: Some("feature/sidebar-hover".into()),
+            ..Default::default()
+        });
+        let session = &mut state.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        session.panes[0].chat.selected_model = Some(agent_auth::AgentModel {
+            provider: "anthropic".into(),
+            id: "claude-sonnet-4-6".into(),
+            backend: agent_auth::ModelBackend::Embedded,
+        });
+        state.projects[0].sessions.push(Session {
+            kind: SessionKind::Terminal,
+            id: 2,
+            uid: paths::uid("s"),
+            scratch_dir: None,
+            title: "Settled terminal".into(),
+            display_title: "Settled terminal".into(),
+            logo: logos::default_logo(),
+            pane_tree: None,
+            maximized_pane_id: None,
+            panes: Vec::new(),
+            status: SessionStatus::Idle,
+        });
+        state.rebuild_session_index();
+        state.settle_sidebar_thread(0, 1, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| window.is_window_active()));
+    cx.draw_frame().unwrap();
+    let agent = cx.debug_bounds("session-row-1").unwrap();
+    let inside = point(agent.left() + px(20.0), agent.center().y);
+    cx.simulate_mouse_move(inside, None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip").is_none());
+    cx.background_executor.advance_clock(SIDEBAR_TOOLTIP_HOVER);
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    let preview = cx.debug_bounds("sidebar-thread-tooltip").unwrap();
+    assert!(preview.left() >= agent.right());
+    assert!((preview.top() - agent.top()).abs() <= px(1.0));
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-branch").is_some());
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-model").is_some());
+    if let Some(dir) = std::env::var_os("SHOB_SIDEBAR_SCREENSHOT_DIR") {
+        let path = PathBuf::from(dir).join("session-hover.png");
+        cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+    }
+
+    let actions = cx.debug_bounds("sidebar-thread-menu").unwrap();
+    cx.simulate_mouse_move(actions.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip").is_none());
+    assert!(cx.debug_bounds("sidebar-tooltip").is_some());
+    cx.simulate_mouse_move(inside, None, Modifiers::none());
+    cx.background_executor.advance_clock(SIDEBAR_TOOLTIP_GRACE);
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-model").is_some());
+
+    let terminal = cx.debug_bounds("session-row-2").unwrap();
+    cx.simulate_mouse_move(point(terminal.left() + px(20.0), terminal.center().y), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let preview = cx.debug_bounds("sidebar-thread-tooltip").unwrap();
+    assert!(preview.left() >= terminal.right());
+    assert!(preview.top() > agent.bottom());
+    assert!(cx.debug_bounds("sidebar-thread-tooltip-model").is_none());
+    cx.simulate_mouse_move(point(px(600.0), px(400.0)), None, Modifiers::none());
+    cx.background_executor.advance_clock(SIDEBAR_TOOLTIP_GRACE);
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("sidebar-thread-tooltip").is_none());
 }
 
 #[test]

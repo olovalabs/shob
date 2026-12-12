@@ -35,6 +35,7 @@ use terminal::{ColorPalette, ShellEvent, TerminalConfig, TerminalView};
 
 mod acp_agents;
 mod acp_session;
+mod acp_usage;
 mod agent_appearance;
 mod agent_auth;
 mod agent_bridge;
@@ -43,10 +44,12 @@ mod agent_interaction;
 mod agent_plan;
 mod agent_rules;
 mod agent_writer;
+mod analytics;
 mod ascii_glow;
 mod assets;
 mod attachments;
 mod attention;
+mod background_tray;
 mod bot_avatar;
 mod browser;
 #[cfg_attr(not(embedded_browser), allow(dead_code))]
@@ -57,6 +60,9 @@ mod browser_engine;
 mod browser_surface;
 mod canvas_source;
 mod chat_batch;
+#[path = "app/chat_minimap.rs"]
+mod chat_minimap;
+use chat_minimap::{ChatMinimap, ChatMinimapIndex, ChatMinimapViewport};
 mod cli;
 mod completion;
 mod confirmation_prompt;
@@ -79,6 +85,9 @@ mod session_context;
 mod shob_compat;
 mod shob_storage;
 use terminal::pty_session;
+mod desktop_dictation;
+mod local_cleanup;
+mod response_actions;
 mod session_lifecycle;
 mod settings;
 mod shell_history;
@@ -95,6 +104,7 @@ mod stream_timing;
 mod subagent_chat;
 mod system_detection;
 mod theme;
+mod thread_tools;
 mod token_efficiency;
 mod updater;
 #[cfg(all(

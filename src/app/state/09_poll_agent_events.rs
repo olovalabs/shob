@@ -9,6 +9,7 @@ impl AppState {
         let mut stream_frame_pending = false;
         let mut titled_panes: Vec<usize> = Vec::new();
         let mut done_panes = Vec::new();
+        let mut coordination_events = Vec::new();
         let mut ready_follow_ups = Vec::new();
         let mut removed_providers = Vec::new();
         let save_history = self.settings.restore.agent_history;
@@ -106,6 +107,9 @@ impl AppState {
                             {
                                 pane.chat.status = SessionStatus::Blocked;
                                 changed = true;
+                                if !pane.chat.thread_waiters.is_empty() {
+                                    coordination_events.push((pane.id, false));
+                                }
                             }
                         } else if previous != 0 {
                             if pane.chat.running && pane.chat.status == SessionStatus::Blocked {
@@ -118,8 +122,15 @@ impl AppState {
                         let paint_turn = crate::stream_timing::turn_started_at(trace)
                             .map(|started| (trace, started));
                         let drain_start = std::time::Instant::now();
-                        let drained = bridge.poll();
                         if bridge.jobs().is_some_and(|jobs| jobs.take_changed()) {
+                            changed = true;
+                        }
+                        let (drained, deferred_prompt_sent) = bridge.poll_with_dispatch();
+                        if deferred_prompt_sent
+                            && let Some(thread) = self.sidebar_threads.get_mut(&session.uid)
+                            && thread.snoozed_until_ms.take().is_some()
+                        {
+                            session_changed = true;
                             changed = true;
                         }
                         crate::stream_timing::record_since("ui.drain", drain_start);
@@ -166,6 +177,11 @@ impl AppState {
                             let startup_error = pane.chat.messages.is_empty()
                                 && !pane.chat.running
                                 && matches!(event, agent_bridge::AgentEvent::Error(_));
+                            if matches!(event, agent_bridge::AgentEvent::Done | agent_bridge::AgentEvent::Closed)
+                                && (pane.chat.thread_result_pending || !pane.chat.thread_waiters.is_empty())
+                            {
+                                coordination_events.push((pane.id, true));
+                            }
                             match &event {
                                 agent_bridge::AgentEvent::Error(error) => {
                                     pane.canvas.turn_enabled = false;
@@ -403,6 +419,14 @@ impl AppState {
             self.agent_catalog.invalidate();
         }
         changed |= self.agent_catalog.poll();
+        for (id, settled) in coordination_events {
+            if settled {
+                self.finish_thread_coordination(id, cx);
+            } else if self.pane_ref(id).is_some_and(|pane| pane.chat.running) {
+                self.wake_thread_waiters(id);
+            }
+        }
+        self.poll_thread_calls(cx);
         for pane_id in ready_follow_ups {
             self.send_queued_follow_up(pane_id, cx);
         }
@@ -761,7 +785,7 @@ impl AppState {
                 let status = match command.as_str() {
                     "/help" => AGENT_SLASH_COMMANDS
                         .iter()
-                        .filter(|(name, _)| *name != "/plan" || !agent_bridge::rpc_backend_requested())
+                        .filter(|(name, _)| *name != "/plan" || pane.chat.can_request_plan())
                         .map(|(name, description)| format!("{name} — {description}"))
                         .collect::<Vec<_>>()
                         .join("\n"),

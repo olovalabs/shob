@@ -335,20 +335,19 @@ fn tool_paint_marker(id: Option<&str>, output: bool) -> Option<impl IntoElement>
 }
 
 fn codemode_call_rows(pane_id: usize, index: usize, calls: &[embedded::CodemodeCall], tool: &ChatTool, tokens: ThemeTokens, host: &UiHost) -> Div {
-    div().ml(px(8.0)).pl(px(10.0)).min_w_0().flex().flex_col()
-        .border_l_1().border_color(tokens.chat().border)
+    tool_activity_branch(tokens).ml(px(8.0)).flex().flex_col()
         .children(calls.iter().enumerate().map(|(child, call)| {
             let title = tool_title(&call.name);
             let activity = ToolActivity::from_title(&title);
+            let target = call.target.as_deref().unwrap_or_default();
+            let file = tool_activity_file(pane_id, || format!("tool-file-{pane_id}-{index}-{child}").into(), &title, target, tokens, host);
+            let action = codemode_call_label(call, &title);
+            let label = tool_activity_label(action, call.query.as_deref(), target);
             let row = tool_activity_row(tokens)
                 .cursor(CursorStyle::Arrow)
                 .child(tool_activity_icon(activity.icon()))
-                .child(tool_activity_target(codemode_call_label(call, &title), tokens))
-                .children(codemode_call_query(call, tokens))
-                .when_some(call.target.as_deref(), |row, target| {
-                    row.child(tool_activity_file(pane_id, format!("tool-file-{pane_id}-{index}-{child}").into(), &title, target, tokens, host)
-                        .unwrap_or_else(|| tool_activity_target(target, tokens)))
-                })
+                .child(tool_activity_title(action, &label, file.is_some()))
+                .children(file)
                 .children(codemode_call_status(call, tokens));
             let mut step = div().min_w_0();
             if call.detail().is_some() {
@@ -384,7 +383,7 @@ fn codemode_detail_button(
                 this.toggle_chat_tool_detail(pane_id, index, child, cx);
             }
         }))
-        .child(tool_activity_chevron(expanded, tokens))
+        .when(child.is_none() || expanded, |row| row.child(tool_activity_chevron(expanded, tokens)))
 }
 
 fn codemode_call_detail(pane_id: usize, index: usize, child: usize, call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
@@ -403,20 +402,7 @@ fn codemode_call_label<'a>(call: &embedded::CodemodeCall, title: &'a str) -> &'a
     {
         return tool_display_title(title);
     }
-    match (activity, running, call.query.is_some()) {
-        (ToolActivity::Search, false, true) => "Searched for",
-        (ToolActivity::Search, true, true) => "Searching for",
-        (ToolActivity::WebSearch, false, true) => "Searched the web for",
-        (ToolActivity::WebSearch, true, true) => "Searching the web for",
-        _ if running => activity.verbs().0,
-        _ => activity.verbs().1,
-    }
-}
-
-fn codemode_call_query(call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
-    let query = call.query.as_deref()?;
-    let text = if call.target.is_some() { format!("{query} in") } else { query.to_owned() };
-    Some(div().min_w_0().truncate().text_color(tokens.chat().muted).child(text))
+    activity.action(running, call.query.is_some())
 }
 
 fn codemode_call_status(call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
@@ -1005,6 +991,17 @@ impl ToolActivity {
         }
     }
 
+    fn action(self, running: bool, has_query: bool) -> &'static str {
+        match (self, running, has_query) {
+            (Self::Search, false, true) => "Searched for",
+            (Self::Search, true, true) => "Searching for",
+            (Self::WebSearch, false, true) => "Searched the web for",
+            (Self::WebSearch, true, true) => "Searching the web for",
+            _ if running => self.verbs().0,
+            _ => self.verbs().1,
+        }
+    }
+
     fn summary(self, count: usize) -> String {
         let unit = match self {
             Self::Read | Self::Edit | Self::Write | Self::Delete | Self::Move => "file",
@@ -1031,46 +1028,39 @@ fn tool_display_title(title: &str) -> &str {
     if title == "rg" { "Grep" } else { title }
 }
 
-fn tool_activity_title(title: &str, tokens: ThemeTokens) -> Div {
-    div().min_w_0().truncate().font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(tokens.chat().foreground).child(tool_display_title(title).to_owned())
+fn tool_activity_title(action: &str, label: &SharedString, linked: bool) -> Div {
+    let text = if linked { SharedString::from(action.to_owned()) } else { label.clone() };
+    div().min_w_0().truncate().child(text)
 }
 
-fn tool_activity_target(target: &str, tokens: ThemeTokens) -> Div {
-    div().min_w_0().truncate().text_color(tokens.chat().muted).child(target.to_owned())
-}
-
-fn tool_activity_label(title: &str, target: &str) -> String {
-    let title = tool_display_title(title);
-    if target.is_empty() { title.to_owned() } else { format!("{title} {target}") }
-}
-
-fn tool_activity_sentence(tool: &ChatTool, show_query: bool) -> String {
-    let view = &tool.display.view;
-    let activity = tool.display.activity();
-    let (present, past) = activity.verbs();
-    let mut label = if tool.state == ToolState::Running { present } else { past }.to_owned();
-    if activity == ToolActivity::Other || tool.display.acp_kind.is_some() {
-        label.push(' ');
-        label.push_str(&view.title);
-    }
-    if let Some(query) = view.query.as_deref().filter(|_| show_query) {
+fn tool_activity_label(action: &str, query: Option<&str>, target: &str) -> SharedString {
+    let mut label = action.to_owned();
+    if let Some(query) = query {
         label.push(' ');
         label.push_str(query);
-        if !view.subtitle.is_empty() {
+        if !target.is_empty() {
             label.push_str(" in");
         }
     }
-    if !view.subtitle.is_empty() {
+    if !target.is_empty() {
         label.push(' ');
-        label.push_str(&view.subtitle);
+        label.push_str(target);
     }
-    label
+    label.into()
+}
+
+fn tool_activity_sentence(tool: &ChatTool) -> SharedString {
+    let view = &tool.display.view;
+    let activity = tool.display.activity();
+    let action = activity.action(tool.state == ToolState::Running, view.query.is_some());
+    let named = activity == ToolActivity::Other || tool.display.acp_kind.is_some();
+    let title = named.then(|| format!("{action} {}", view.title));
+    tool_activity_label(title.as_deref().unwrap_or(action), view.query.as_deref(), &view.subtitle)
 }
 
 fn tool_activity_file(
     pane_id: usize,
-    id: SharedString,
+    id: impl FnOnce() -> SharedString,
     title: &str,
     target: &str,
     tokens: ThemeTokens,
@@ -1085,6 +1075,7 @@ fn tool_activity_file(
     {
         return None;
     }
+    let id = id();
     let path = PathBuf::from(target);
     let key_path = path.clone();
     Some(div().min_w_0().child(
@@ -1164,6 +1155,23 @@ fn summarize_tool_kinds(activities: impl Iterator<Item = ToolActivity>) -> (gpui
             kinds.push((kind, 1));
         }
     }
+    if kinds.iter().all(|(kind, _)| matches!(kind, ToolActivity::Read | ToolActivity::Search | ToolActivity::WebSearch)) {
+        let has = |kind| kinds.iter().any(|(found, _)| *found == kind);
+        let read = has(ToolActivity::Read);
+        let search = has(ToolActivity::Search);
+        let web = has(ToolActivity::WebSearch);
+        let label = match (read, search, web) {
+            (true, _, true) => "Read files, searched the web",
+            (true, true, false) => "Read and searched files",
+            (true, false, false) => "Read files",
+            (false, true, true) => "Searched files and the web",
+            (false, false, true) => "Searched the web",
+            (false, true, false) => "Searched files",
+            (false, false, false) => "Reasoning",
+        };
+        let icon = if web || search { IconName::Search } else if read { IconName::BookOpen } else { IconName::Asterisk };
+        return (icon, label.into());
+    }
     let mut label = String::new();
     for (kind, count) in kinds.iter().copied() {
         let part = kind.summary(count);
@@ -1176,32 +1184,34 @@ fn summarize_tool_kinds(activities: impl Iterator<Item = ToolActivity>) -> (gpui
     }
     let icon = match kinds.as_slice() {
         [(kind, _)] => kind.icon(),
-        [] => IconName::Asterisk,
         _ => IconName::Settings2,
     };
-    if label.is_empty() {
-        label.push_str("Reasoning");
-    }
     (icon, label)
+}
+
+fn tool_activity_branch(tokens: ThemeTokens) -> Div {
+    div().min_w_0().border_l_1().border_color(tokens.chat().border).pl(px(15.0))
 }
 
 fn tool_activity_row(tokens: ThemeTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .h(px(28.0))
+        .h(px(33.0))
         .flex()
         .overflow_hidden()
         .items_center()
-        .gap(px(8.0))
-        .text_size(px(13.0))
-        .text_color(tokens.text_secondary)
+        .gap(px(6.0))
+        .text_size(agent_appearance::FONT_SIZE)
+        .text_color(tokens.chat().muted)
         .cursor_pointer()
 }
 
 fn tool_activity_icon(icon: gpui_component::IconName) -> Div {
     use gpui_component::{Icon, IconName};
     let icon = match icon {
+        IconName::Search => Icon::default().path("icons/chat-search.svg"),
+        IconName::BookOpen => Icon::default().path("icons/chat-read.svg"),
         IconName::Replace => Icon::default().path("icons/pencil.svg"),
         IconName::File => Icon::default().path("icons/file-plus.svg"),
         IconName::Check => Icon::default().path("icons/list-checks.svg"),
@@ -1289,21 +1299,31 @@ fn chat_tool_header(
             (ToolActivity::Other.icon(), "Tool activity".into())
         }
     });
-    let expanded = tool.expanded || (summary.is_some() && running);
+    let expanded = tool.expanded;
+    let query = single.and_then(|call| call.query.as_deref()).or(view.query.as_deref());
     let (icon, label) = if let Some((icon, label)) = &summary {
         (icon.clone(), label.as_str())
     } else if let Some((call, title)) = single.zip(call_title.as_deref()) {
         (activity.icon(), codemode_call_label(call, title))
+    } else if matches!(activity, ToolActivity::Batch | ToolActivity::Other | ToolActivity::Agent)
+        || tool.display.acp_kind.is_some() || failed || tool.state == ToolState::Unknown
+    {
+        (activity.icon(), tool_display_title(&view.title))
     } else {
-        (activity.icon(), view.title.as_str())
+        (activity.icon(), activity.action(running, query.is_some()))
     };
     let failed_calls = calls.iter().filter(|call| call.state == embedded::CodemodeCallState::Failed).count();
     let batch_summary = (activity == ToolActivity::Batch).then(|| chat_batch::counts(tool));
-    let target = single.and_then(|call| call.target.as_deref()).or(batch_summary.as_deref()).unwrap_or(&view.subtitle);
-    let tip = tool_activity_label(label, target);
-    let title = tool_activity_title(label, tokens)
-        .debug_selector(move || format!("tool-label-{index}"))
-        .when(!calls.is_empty(), |title| title.text_color(tokens.chat().muted));
+    let (label, target) = match batch_summary.as_deref() {
+        Some(summary) if !summary.is_empty() && !running => (summary, ""),
+        Some(_) if running => ("Running tools", ""),
+        _ => (label, single.and_then(|call| call.target.as_deref()).unwrap_or(&view.subtitle)),
+    };
+    let file = tool_activity_file(pane_id, || format!("tool-file-{pane_id}-{index}").into(),
+        call_title.as_deref().unwrap_or(&view.title), target, tokens, host);
+    let tip = tool_activity_label(label, query, target);
+    let title = tool_activity_title(label, &tip, file.is_some())
+        .debug_selector(move || format!("tool-label-{index}"));
     let title = match tool
         .feedback_at
         .filter(|start| start.elapsed() < TOOL_FEEDBACK_DURATION)
@@ -1311,7 +1331,7 @@ fn chat_tool_header(
         Some(started) => ToolTitleFeedback {
             title,
             started,
-            foreground: tokens.chat().foreground,
+            foreground: tokens.chat().muted,
             accent: match tool.state {
                 ToolState::Completed => tokens.block_success,
                 ToolState::Failed => tokens.block_failure,
@@ -1347,29 +1367,13 @@ fn chat_tool_header(
         }))
         .child(tool_activity_icon(icon).when(failed || failed_calls > 0, |icon| icon.text_color(tokens.block_failure)))
         .child(title)
-        .children(single.and_then(|call| codemode_call_query(call, tokens)))
-        .when(!target.is_empty(), |row| {
-            row.child(tool_activity_file(
-                pane_id,
-                format!("tool-file-{pane_id}-{index}").into(),
-                call_title.as_deref().unwrap_or(&view.title),
-                target,
-                tokens,
-                host,
-            ).unwrap_or_else(|| tool_activity_target(target, tokens)))
-        })
-        .when_some(view.query.as_deref().filter(|_| match_count.is_none()), |row, query| {
-            row.child(tool_activity_target(query, tokens))
-        })
-        .when(single.is_none() && running && activity != ToolActivity::Batch, |row| {
-            row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("Running…"))
-        })
+        .children(file)
         .children(single.and_then(|call| codemode_call_status(call, tokens)))
+        .when(running && (tool.display.acp_kind.is_some() || activity == ToolActivity::Other), |row| {
+            row.child(div().flex_shrink_0().child("Running…"))
+        })
         .when_some(tool.display.change_counts.filter(|_| tool.state == ToolState::Completed), |row, counts| {
             row.child(tool_edit_stat(counts, tokens))
-        })
-        .when(single.is_none() && activity == ToolActivity::Shell && tool.state == ToolState::Completed, |row| {
-            row.child(div().flex_shrink_0().text_color(tokens.chat().muted).child("· Succeeded"))
         })
         .when(calls.len() > 1 && failed_calls > 0, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
             .child(format!("· {failed_calls} failed"))))
@@ -1456,7 +1460,9 @@ fn chat_tool_header(
                         )),
                 )
         })
-        .child(tool_activity_chevron(expanded, tokens));
+        .when(expanded || summary.is_some() || batch_summary.is_some(), |row| {
+            row.child(tool_activity_chevron(expanded, tokens))
+        });
 
     row.into_any_element()
 }

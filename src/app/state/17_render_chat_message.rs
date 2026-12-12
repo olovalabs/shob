@@ -1,6 +1,6 @@
 impl AppState {
     fn render_chat_message(
-        message: &ChatMessage,
+        message: &Arc<ChatMessage>,
         options: ChatMessageOptions<'_>,
         host: &UiHost,
         render: ChatRenderContext<'_>,
@@ -115,15 +115,15 @@ impl AppState {
                     .child(
                         div()
                             .debug_selector(|| "chat-user-bubble".into())
-                            .max_w(relative(0.82))
+                            .max_w(relative(0.70))
                             .min_w_0()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(10.0))
+                            .px(px(16.0))
+                            .py(px(9.0))
+                            .rounded(px(20.0))
                             .bg(tokens.chat().user_background)
                             .border(px(0.5))
                             .border_color(tokens.chat().user_border)
-                            .text_size(px(14.0))
+                            .text_size(agent_appearance::FONT_SIZE)
                             .line_height(agent_appearance::LINE_HEIGHT)
                             .child(
                                 div()
@@ -152,7 +152,7 @@ impl AppState {
                                                 .agent_context(markdown),
                                         )
                                         .selectable(true)
-                                        .text_size(px(14.0))
+                                        .text_size(agent_appearance::FONT_SIZE)
                                         .text_color(tokens.chat().user_foreground),
                                     ),
                             )
@@ -233,7 +233,7 @@ impl AppState {
                     .flex()
                     .flex_col()
                     .gap(px(9.0))
-                    .text_size(px(14.0))
+                    .text_size(agent_appearance::FONT_SIZE)
                     .line_height(agent_appearance::LINE_HEIGHT)
                     .text_color(markdown_text_color);
 
@@ -251,7 +251,7 @@ impl AppState {
                 body = body.child(chat_markdown_view(
                     id,
                     markdown_source,
-                    px(14.0),
+                    agent_appearance::FONT_SIZE,
                     rems(0.65),
                     markdown_text_color,
                     ChatRenderContext { tokens, window, cx, measurement_ready, markdown },
@@ -271,50 +271,8 @@ impl AppState {
                         .child(chat_stream_copy(host, pane_id, index, tokens));
                 }
 
-                if let Some((start, end)) = copy_range {
-                    body = body.child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "chat-copy-assistant-{pane_id}-{index}"
-                            )))
-                            .tab_index(0)
-                            .size(px(20.0))
-                            .opacity(0.0)
-                            .group_hover("chat-message", |style| style.opacity(1.0))
-                            .in_focus(|style| style.opacity(1.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.0))
-                            .cursor(CursorStyle::PointingHand)
-                            .text_color(tokens.text_muted)
-                            .hover(move |style| {
-                                style
-                                    .bg(tokens.sidebar_item_hover)
-                                    .text_color(tokens.text_primary)
-                            })
-                            .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Copy full response")
-                                    .build(window, cx)
-                            })
-                            .role(gpui::Role::Button)
-                            .aria_label("Copy full response")
-                            .on_click(host.listener(move |this, _, _, cx| {
-                                this.copy_chat_response(pane_id, start..=end, cx);
-                            }))
-                            .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
-                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                    cx.stop_propagation();
-                                    this.copy_chat_response(pane_id, start..=end, cx);
-                                }
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/copy.svg")
-                                    .size(px(12.0))
-                                    .text_color(tokens.text_muted),
-                            ),
-                    );
+                if let Some(range) = copy_range {
+                    body = body.child(response_actions::render(message, pane_id, range, host, tokens, window, cx));
                 }
                 body.into_any_element()
             }
@@ -635,6 +593,10 @@ impl AppState {
     }
 
     fn sync_worker_messages(view: &mut WorkerView, mut messages: Vec<Arc<ChatMessage>>) {
+        view.expanded.retain(|&index| {
+            let tool_state = |rows: &[Arc<ChatMessage>]| rows.get(index)?.tool.as_ref().map(|tool| tool.state);
+            tool_state(&view.messages) != Some(ToolState::Running) || tool_state(&messages) == Some(ToolState::Running)
+        });
         for &index in &view.expanded {
             if let Some(msg) = messages.get_mut(index)
                 && (msg.tool.is_some() || msg.role == ChatRole::Thinking)
@@ -742,6 +704,7 @@ impl AppState {
                 ("subagent-transcript", pane_id),
                 "subagent-transcript",
                 true,
+                None,
                 window,
                 cx,
             )
@@ -915,6 +878,7 @@ impl AppState {
             cx.new(|_| AgentChatView {
                 app,
                 pane_id,
+                minimap: None,
                 #[cfg(test)]
                 renders: 0,
             })

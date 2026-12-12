@@ -222,6 +222,7 @@ fn main() -> Result<ExitCode> {
         Some("status-hook") => integrations::run_hook(&args.skip(1).collect::<Vec<_>>()),
         Some("status-event") => cli::run_status_event(),
         Some("status") => cli::run_status(&args.skip(1).collect::<Vec<_>>()),
+        Some("thread") => cli::run_thread(&args.skip(1).collect::<Vec<_>>()),
         Some("update") => updater::run_cli(args.skip(1)),
         Some("browser") => {
             args.next();
@@ -252,7 +253,7 @@ fn main() -> Result<ExitCode> {
         Some("--help" | "-h") => {
             agent_cli::args::print_help();
             println!(
-                "\nShob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run the agent CLI explicitly\n  update [--check]            Check for or install a Shob update\n  token-bench [--fixtures DIR] [--out FILE] Run token-efficiency benchmarks\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ..."
+                "\nShob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run the agent CLI explicitly\n  update [--check]            Check for or install a Shob update\n  token-bench [--fixtures DIR] [--out FILE] Run token-efficiency benchmarks\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ...\n  thread <create|list|read|send|stop|wait> ..."
             );
             #[cfg(embedded_browser)]
             println!("  browser install             Download the embedded Chromium engine");
@@ -317,8 +318,10 @@ fn run_gui() -> Result<()> {
     embedded::set_tool_output_hook(crate::stream_timing::tool_output_arrived);
     let startup_error = Rc::new(std::cell::Cell::new(None));
     let report_error = Rc::clone(&startup_error);
-    gpui_platform::application()
+    let platform = gpui_platform::current_platform(false);
+    gpui::Application::with_platform(platform.clone())
         .with_assets(CombinedAssets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut App| {
             #[cfg(target_os = "linux")]
             std::thread::spawn(ensure_linux_desktop_entry);
@@ -369,7 +372,7 @@ fn run_gui() -> Result<()> {
                 .map(|display| display.visible_bounds())
                 .collect();
             let bounds = settings::window_bounds(app_settings.window, &displays);
-            if let Err(error) = cx.open_window(
+            let window = match cx.open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
                     window_min_size: Some(settings::minimum_window_size()),
@@ -426,6 +429,7 @@ fn run_gui() -> Result<()> {
                         sidebar_thread_menu: None,
                         sidebar_hovered_session: None,
                         sidebar_custom_snooze: None,
+                        sidebar_snooze_undo: None,
                         sidebar_thread_rename: None,
                         system_snapshot: system_detection::Snapshot::default(),
                         system_monitor_open: false,
@@ -477,6 +481,10 @@ fn run_gui() -> Result<()> {
                         shortcut_map: shortcuts::Keymap::new(&app_settings.keybinds),
                         shortcuts_ui: ShortcutsUi::default(),
                         acp_agents: crate::acp_agents::Discovery::default(),
+                        acp_install_revisions: Default::default(),
+                        acp_maintenance: Default::default(),
+                        acp_account_usage: Default::default(),
+                        acp_tab: AcpTab::default(),
                         voice_models: VoiceModelsUi::default(),
                         voice_dictation: VoiceDictationUi::default(),
                         acp_collapsed: [false; 2],
@@ -489,6 +497,12 @@ fn run_gui() -> Result<()> {
                     });
                     app_state.update(cx, |state, cx| {
                         state.install_shortcuts(window, cx);
+                        state.register_desktop_dictation(cx);
+                        #[cfg(target_os = "linux")]
+                        cx.observe_window_activation(window, |_, window, cx| {
+                            crate::background_tray::window_activated(window, cx);
+                        })
+                        .detach();
                         state.ensure_sidebar_search(window, cx);
                         state.observe_appearance(window, cx);
                         state.refresh_project_editors(cx);
@@ -498,16 +512,11 @@ fn run_gui() -> Result<()> {
                         }
                     });
 
-                    // Close button / window-manager close: flush everything
-                    // synchronously before the window goes away.
                     let close_state = app_state.downgrade();
                     window.on_window_should_close(cx, move |window, cx| {
-                        if let Some(state) = close_state.upgrade() {
-                            state.update(cx, |state, cx| {
-                                state.save_all_sync(Some(window), cx);
-                            });
-                        }
-                        true
+                        close_state
+                            .update(cx, |state, cx| state.should_close_workspace(window, cx))
+                            .unwrap_or(true)
                     });
 
                     let weak_state = app_state.downgrade();
@@ -929,11 +938,30 @@ fn run_gui() -> Result<()> {
                     cx.new(|cx| Root::new(app_state, window, cx))
                 },
             ) {
-                report_error.set(Some(error.context("Could not open the Shob window")));
-                cx.quit();
-                return;
-            }
+                Ok(window) => window,
+                Err(error) => {
+                    report_error.set(Some(error.context("Could not open the Shob window")));
+                    cx.quit();
+                    return;
+                }
+            };
 
+            if !restore_disabled {
+                analytics::register_install();
+            }
+            let window: gpui::AnyWindowHandle = window.into();
+            cx.on_window_closed(move |cx, id| {
+                if id == window.window_id() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            crate::background_tray::install(
+                window,
+                cx,
+                #[cfg(target_os = "linux")]
+                platform.clone(),
+            );
             cx.activate(true);
         });
 

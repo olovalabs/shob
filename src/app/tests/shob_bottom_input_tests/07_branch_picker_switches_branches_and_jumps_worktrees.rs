@@ -461,3 +461,149 @@ fn sidebar_always_reveals_the_active_route() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("session-row-1").is_some());
 }
+
+#[test]
+fn sidebar_snooze_orders_deadlines_without_losing_working_or_pinned_placement() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.settings.sidebar.project_folders = false;
+        state.create_project_session(0, SessionKind::Terminal, window, cx);
+        state.create_project_session(0, SessionKind::Terminal, window, cx);
+        for session in &mut state.projects[0].sessions {
+            session.status = SessionStatus::Working;
+        }
+        state.toggle_sidebar_thread_pin(0, 0, cx);
+        let uid = state.projects[0].sessions[0].uid.clone();
+        let pin_order = state.sidebar_thread_state(&uid).pin_order;
+        let groups = state.sidebar_thread_groups();
+        assert_eq!(groups.pinned[0].session_idx, 0);
+        assert_eq!(groups.working_count, 2);
+
+        state.snooze_sidebar_thread(0, 0, u64::MAX - 1, cx);
+        state.snooze_sidebar_thread(0, 1, u64::MAX - 2, cx);
+        state.snooze_sidebar_thread(0, 2, u64::MAX, cx);
+        let groups = state.sidebar_thread_groups();
+        assert!(groups.pinned.is_empty());
+        assert!(groups.working.is_empty());
+        assert_eq!(groups.working_count, 0);
+        assert_eq!(
+            groups.snoozed.iter().map(|row| row.session_idx).collect::<Vec<_>>(),
+            [1, 0, 2]
+        );
+        let saved = state.saved_workspace(cx);
+        let pinned = saved.threads.iter().find(|thread| thread.session_uid == uid).unwrap();
+        assert_eq!(pinned.snoozed_until_ms, Some(u64::MAX - 1));
+        assert_eq!(pinned.pin_order, pin_order);
+
+        state.wake_sidebar_thread(0, 0, cx);
+        let groups = state.sidebar_thread_groups();
+        assert_eq!(groups.pinned[0].session_idx, 0);
+        assert_eq!(state.sidebar_thread_state(&uid).pin_order, pin_order);
+        assert_eq!(state.projects[0].sessions[0].status, SessionStatus::Working);
+    });
+}
+
+#[test]
+fn sidebar_snooze_poll_wakes_on_deadline_or_new_attention_without_reordering_settled() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, _, cx| {
+        let uid = state.projects[0].sessions[0].uid.clone();
+        let pane_id = state.projects[0].sessions[0].panes[0].id;
+        let foregrounds = HashMap::new();
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.active = true;
+        chat.running = true;
+        chat.status = SessionStatus::Working;
+        state.poll_sessions_status_with(&foregrounds, cx);
+        state.settle_sidebar_thread(0, 0, cx);
+        let settled_at = state.sidebar_thread_state(&uid).parked_at_ms;
+
+        state.snooze_sidebar_thread(0, 0, u64::MAX, cx);
+        state.poll_sessions_status_with(&foregrounds, cx);
+        assert_eq!(state.projects[0].sessions[0].status, SessionStatus::Working);
+        assert_eq!(state.sidebar_thread_groups().snoozed[0].session_idx, 0);
+
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.running = false;
+        chat.status = SessionStatus::Done;
+        state.poll_sessions_status_with(&foregrounds, cx);
+        assert_eq!(state.sidebar_thread_state(&uid).snoozed_until_ms, Some(u64::MAX));
+
+        state.pane_mut(pane_id).unwrap().chat.status = SessionStatus::Error;
+        state.poll_sessions_status_with(&foregrounds, cx);
+        assert_eq!(state.sidebar_thread_groups().settled[0].session_idx, 0);
+        assert_eq!(state.sidebar_thread_state(&uid).snoozed_until_ms, None);
+
+        state.snooze_sidebar_thread(0, 0, u64::MAX, cx);
+        state.poll_sessions_status_with(&foregrounds, cx);
+        assert_eq!(state.sidebar_thread_state(&uid).snoozed_until_ms, Some(u64::MAX));
+
+        state.snooze_sidebar_thread(0, 0, 1, cx);
+        state.poll_sessions_status_with(&foregrounds, cx);
+        let saved = state.saved_workspace(cx);
+        let settled = saved.threads.iter().find(|thread| thread.session_uid == uid).unwrap();
+        assert!(settled.settled);
+        assert_eq!(settled.parked_at_ms, settled_at);
+        assert_eq!(settled.snoozed_until_ms, None);
+
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.running = true;
+        chat.status = SessionStatus::Working;
+        state.poll_sessions_status_with(&foregrounds, cx);
+        state.snooze_sidebar_thread(0, 0, u64::MAX, cx);
+        state.pane_mut(pane_id).unwrap().chat.status = SessionStatus::Blocked;
+        state.poll_sessions_status_with(&foregrounds, cx);
+        assert_eq!(state.sidebar_thread_groups().settled[0].session_idx, 0);
+        state.snooze_sidebar_thread(0, 0, u64::MAX, cx);
+        assert_eq!(state.sidebar_thread_state(&uid).snoozed_until_ms, None);
+
+        let pane = state.pane_mut(pane_id).unwrap();
+        pane.chat.active = false;
+        pane.chat.running = false;
+        pane.native_status = Some(SessionStatus::Working);
+        pane.poll_cache = None;
+        state.poll_sessions_status_with(&foregrounds, cx);
+        state.snooze_sidebar_thread(0, 0, u64::MAX, cx);
+        let pane = state.pane_mut(pane_id).unwrap();
+        pane.native_status = Some(SessionStatus::Blocked);
+        pane.poll_cache = None;
+        state.poll_sessions_status_with(&foregrounds, cx);
+        assert_eq!(state.projects[0].sessions[0].status, SessionStatus::Blocked);
+        assert_eq!(state.sidebar_thread_groups().settled[0].session_idx, 0);
+    });
+}
+
+#[test]
+fn sidebar_snooze_survives_local_commands_and_unsent_queued_prompts() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |state, window, cx| {
+        let uid = state.projects[0].sessions[0].uid.clone();
+        let pane_id = state.projects[0].sessions[0].panes[0].id;
+        state.set_chat_mode(pane_id, true, window, cx);
+        state.snooze_sidebar_thread(0, 0, u64::MAX, cx);
+        let input = state.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        input.update(cx, |input, cx| input.set_value("/version", window, cx));
+        state.submit_agent_prompt(pane_id, window, cx);
+        assert_eq!(state.sidebar_thread_state(&uid).snoozed_until_ms, Some(u64::MAX));
+
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.running = true;
+        chat.selected_model = None;
+        input.update(cx, |input, cx| input.set_value("Try the follow-up", window, cx));
+        state.submit_agent_prompt(pane_id, window, cx);
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        assert_eq!(chat.follow_ups.front().map(String::as_str), Some("Try the follow-up"));
+        chat.running = false;
+        assert_eq!(state.sidebar_thread_state(&uid).snoozed_until_ms, Some(u64::MAX));
+
+        state.send_queued_follow_up(pane_id, cx);
+        let chat = &state.pane_ref(pane_id).unwrap().chat;
+        assert!(chat.follow_ups_paused);
+        assert_eq!(chat.follow_ups.front().map(String::as_str), Some("Try the follow-up"));
+        assert_eq!(state.sidebar_thread_state(&uid).snoozed_until_ms, Some(u64::MAX));
+    });
+}

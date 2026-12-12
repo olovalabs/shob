@@ -325,8 +325,6 @@ mod tests {
             ("main.py", "def main():\n    return 42\n"),
             ("app.tsx", "const App = () => <div>Hello</div>;"),
             ("main.go", "package main\nfunc main() {}"),
-            ("main.cs", "class Example { int value = 42; }"),
-            ("main.swift", "let greeting = \"hello\""),
             ("query.graphql", "query { viewer { name } } # comment"),
             (
                 "schema.proto",
@@ -341,6 +339,27 @@ mod tests {
                     .styles(&(0..source.len()), &HighlightTheme::default_dark())
                     .is_empty(),
                 "{path} produced no styles"
+            );
+        }
+    }
+
+    #[test]
+    fn large_grammars_highlight_or_fall_back_to_plain_text() {
+        use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
+        for (path, source) in [
+            ("main.cpp", "namespace example { class Sample {}; }"),
+            ("main.cs", "class Example { int value = 42; }"),
+            ("main.scala", "object Main { val n = 1 }"),
+            ("query.sql", "SELECT id FROM users;"),
+            ("main.swift", "let greeting = \"hello\""),
+        ] {
+            let mut highlighter = SyntaxHighlighter::new(&language(path));
+            highlighter.update(None, &gpui_component::Rope::from_str(source));
+            let styles = highlighter.styles(&(0..source.len()), &HighlightTheme::default_dark());
+            assert_eq!(
+                styles.iter().any(|(_, style)| style.color.is_some()),
+                cfg!(feature = "full-highlighting"),
+                "{path}"
             );
         }
     }

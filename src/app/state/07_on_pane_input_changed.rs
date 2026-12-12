@@ -46,7 +46,8 @@ impl AppState {
     }
 
     fn update_agent_completions(&mut self, pane_id: usize, value: String, cx: &mut Context<Self>) {
-        let items = agent_slash_completions(&value, &self.skills.catalog.installed);
+        let can_request_plan = self.pane_ref(pane_id).is_some_and(|pane| pane.chat.can_request_plan());
+        let items = agent_slash_completions(&value, &self.skills.catalog.installed, can_request_plan);
         let browser_mentioned = agent_bridge::has_browser_mention(&value);
         let skill_mentioned = skills::mention(&value);
         let prompt_empty = value.trim().is_empty();
@@ -663,65 +664,28 @@ impl AppState {
         }
     }
 
-    fn toggle_worked_turn(&mut self, pane_id: usize, start: usize, cx: &mut Context<Self>) {
+    fn toggle_chat_fold(&mut self, pane_id: usize, key: ChatRowKey, was_open: bool, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
-        if let Some(view) = &mut pane.chat.worker_view {
-            let turns = view
-                .expanded_turns
-                .entry(view.conversation_key.clone())
-                .or_default();
-            if !turns.remove(&start) {
-                turns.insert(start);
-                view.list_state.pause_following_tail();
-            }
-            view.invalidate_message_row(start);
-            pane.chat.notify_worker_view(cx);
-            cx.notify();
-            return;
-        }
-        let turns = pane
-            .chat
-            .expanded_turns
-            .entry(pane.chat.conversation_key.clone())
-            .or_default();
-        if !turns.remove(&start) {
-            turns.insert(start);
-            pane.chat.list_state.pause_following_tail();
-        }
-        pane.chat.invalidate_message_row(start);
-        cx.notify();
-    }
-
-    fn toggle_chat_tool_group(&mut self, pane_id: usize, start: usize, cx: &mut Context<Self>) {
-        let Some(pane) = self.pane_mut(pane_id) else {
-            return;
+        let (toggles, list) = if let Some(view) = &mut pane.chat.worker_view {
+            (&mut view.toggled_rows, &view.list_state)
+        } else {
+            let toggles = pane.chat.toggled_rows.entry(pane.chat.conversation_key.clone()).or_default();
+            (toggles, &pane.chat.list_state)
         };
-        if let Some(view) = &mut pane.chat.worker_view {
-            let groups = view
-                .expanded_tool_groups
-                .entry(view.conversation_key.clone())
-                .or_default();
-            if !groups.remove(&start) {
-                groups.insert(start);
-                view.list_state.pause_following_tail();
-            }
-            view.invalidate_message_row(start);
+        if !toggles.remove(&key) {
+            toggles.insert(key);
+        }
+        if !was_open {
+            list.pause_following_tail();
+        }
+        if let Some(view) = &pane.chat.worker_view {
+            view.invalidate_message_row(key.0);
             pane.chat.notify_worker_view(cx);
-            cx.notify();
-            return;
+        } else {
+            pane.chat.invalidate_message_row(key.0);
         }
-        let groups = pane
-            .chat
-            .expanded_tool_groups
-            .entry(pane.chat.conversation_key.clone())
-            .or_default();
-        if !groups.remove(&start) {
-            groups.insert(start);
-            pane.chat.list_state.pause_following_tail();
-        }
-        pane.chat.invalidate_message_row(start);
         cx.notify();
     }
 

@@ -132,7 +132,7 @@ mod table_width_tests {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct LinkMark {
     pub url: SharedString,
-    pub(crate) local: bool,
+    pub(crate) icon: Option<(&'static str, Hsla)>,
 
     pub identifier: Option<SharedString>,
     pub title: Option<SharedString>,
@@ -421,6 +421,41 @@ impl Paragraph {
 }
 
 const CODE_LINE_HEIGHT: gpui::Pixels = px(20.0);
+const CODE_HEADER_HEIGHT: gpui::Pixels = px(48.0);
+
+fn code_action(
+    id: &'static str,
+    label: &'static str,
+    icon: Icon,
+    color: Hsla,
+    action: impl Fn(&mut App) + Clone + 'static,
+) -> impl IntoElement {
+    let keyboard = action.clone();
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .cursor_pointer()
+        .size(px(30.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .text_color(color)
+        .hover(move |style| style.bg(color.opacity(0.1)))
+        .focus_visible(move |style| style.bg(color.opacity(0.15)))
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .on_click(move |_, _, cx| action(cx))
+        .on_key_down(move |event, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+                keyboard(cx);
+            }
+        })
+        .child(icon.size(px(16.)))
+}
 
 #[derive(Debug, Clone)]
 pub struct CodeBlock {
@@ -589,23 +624,27 @@ impl CodeBlock {
             .as_ref()
             .filter(|_| is_first_fragment)
             .map(|state| {
-                use crate::button::{Button, ButtonVariants as _};
                 let state = state.clone();
                 let copy = self.copy_source.clone().unwrap_or_else(|| {
                     CodeCopy::Full(self.state.lock().unwrap().text.clone())
                 });
                 let can_copy = !matches!(&copy, CodeCopy::Live(code) if !code.can_copy());
+                let language = match &self.lang {
+                    Some(lang) if !matches!(lang.as_str(), "" | "text" | "txt" | "plaintext" | "plain") => lang.clone(),
+                    _ => "Plain text".into(),
+                };
                 h_flex()
                     .w_full()
-                    .gap(px(4.))
-                    .px(px(10.))
-                    .py(px(3.))
-                    .border_b_1()
-                    .border_color(border_color)
-                    .text_size(px(11.))
-                    .text_color(colors.text_muted)
-                    .child(self.lang.clone().unwrap_or_else(|| "Text".into()))
-                    .child(div().flex_1())
+                    .min_w_0()
+                    .h(CODE_HEADER_HEIGHT)
+                    .pl(px(20.))
+                    .pr(px(12.))
+                    .gap(px(6.))
+                    .font_family(cx.theme().font_family.clone())
+                    .text_size(px(13.))
+                    .text_color(text_color)
+                    .child(Icon::default().path("icons/code-brackets.svg").size(px(18.)))
+                    .child(div().flex_1().min_w_0().truncate().child(language))
                     .child(
                         div()
                             .debug_selector(move || {
@@ -616,29 +655,26 @@ impl CodeBlock {
                                 }
                             })
                             .child(
-                                Button::new("code-wrap")
-                                    .ghost()
-                                    .small()
-                                    .label(if wrap { "Unwrap" } else { "Wrap" })
-                                    .on_click(move |_, _, cx| {
+                                code_action(
+                                    "code-wrap",
+                                    if wrap { "Unwrap lines" } else { "Wrap lines" },
+                                    Icon::default().path("icons/wrap-lines.svg"),
+                                    if wrap { colors.link } else { text_color },
+                                    move |cx| {
                                         state.fetch_xor(true, Ordering::Relaxed);
                                         cx.notify(view);
-                                    }),
+                                    },
+                                ),
                             ),
                     )
                     .when(can_copy, |header| {
                         header.child(
                             div().debug_selector(|| "chat-code-copy".into()).child(
-                                Button::new("code-copy")
-                                    .ghost()
-                                    .small()
-                                    .icon(IconName::Copy)
-                                    .tooltip("Copy code")
-                                    .on_click(move |_, _, cx| {
-                                        if let Some(text) = copy.text() {
-                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                                        }
-                                    }),
+                                code_action("code-copy", "Copy code", Icon::default().path("icons/chat-copy.svg"), text_color, move |cx| {
+                                    if let Some(text) = copy.text() {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                                    }
+                                }),
                             ),
                         )
                     })
@@ -652,7 +688,7 @@ impl CodeBlock {
                     && !options.is_first
                     && !options.after_heading
                     && !options.in_list,
-                |this| this.pt(px(12.)),
+                |this| this.pt(px(if self.wrap.is_some() { 8. } else { 12. })),
             )
             .when(
                 is_last_fragment && !options.is_last && !options.in_list,
@@ -666,13 +702,13 @@ impl CodeBlock {
                     .when(self.wrap.is_none(), |block| {
                         block.p(px(12.)).overflow_x_scroll().restrict_scroll_to_axis()
                     })
-                    .rounded(px(if self.wrap.is_some() { 8. } else { 6. }))
+                    .rounded(px(if self.wrap.is_some() { 20. } else { 6. }))
                     .border(px(0.5))
                     .border_color(border_color)
                     .bg(code_bg)
                     .text_color(text_color)
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(px(13.))
+                    .text_size(px(if self.wrap.is_some() { 12. } else { 13. }))
                     .line_height(CODE_LINE_HEIGHT)
                     .relative()
                     .refine_style(&style.code_block)
@@ -718,9 +754,8 @@ impl CodeBlock {
                             .w_full()
                             .min_w_0()
                             .when(self.wrap.is_some(), |body| {
-                                body.px(px(12.))
-                                    .when(is_first_fragment, |body| body.pt(px(9.)))
-                                    .when(is_last_fragment, |body| body.pb(px(9.)))
+                                body.px(px(20.))
+                                    .when(is_last_fragment, |body| body.pb(px(12.)))
                                     .when(!wrap, |body| body.overflow_x_scroll().restrict_scroll_to_axis())
                             })
                             .when(!wrap, |body| body.whitespace_nowrap())
@@ -1106,11 +1141,14 @@ impl Paragraph {
                             }
                         }
 
-                        if link_mark.local && !style.code {
-                            code_ranges.push(inner_range.clone());
-                            highlight.font_weight = Some(FontWeight::MEDIUM);
+                        if let Some((previous, link)) = links.last_mut()
+                            && previous.end == inner_range.start
+                            && *link == link_mark
+                        {
+                            previous.end = inner_range.end;
+                        } else {
+                            links.push((inner_range.clone(), link_mark));
                         }
-                        links.push((inner_range.clone(), link_mark));
                     }
 
                     node_highlights.push((inner_range, highlight));
@@ -1348,8 +1386,15 @@ impl Node {
 }
 
 impl Node {
-    fn list_marker_width(index: usize, ordered: bool, checked: Option<bool>) -> gpui::Pixels {
-        px(if checked.is_some() { 21. } else if ordered { 16. + 8. * (index.checked_ilog10().unwrap_or(0) + 1) as f32 } else { 17. })
+    fn list_marker_width(index: usize, ordered: bool, checked: Option<bool>, agent: bool) -> gpui::Pixels {
+        px(if checked.is_some() {
+            21.
+        } else if ordered {
+            let indent = if agent { 20. } else { 16. };
+            indent + 8. * (index.checked_ilog10().unwrap_or(0) + 1) as f32
+        } else {
+            17.
+        })
     }
 
     fn render_list_item_row(
@@ -1362,7 +1407,8 @@ impl Node {
     ) -> Div {
         let colors = MarkdownColors::for_context(node_cx, cx);
         let prefix = list_item_prefix(ix, options.ordered, options.depth);
-        let width = Self::list_marker_width(ix, options.ordered, checked);
+        let agent = node_cx.style.agent_markdown != super::AgentMarkdown::Off;
+        let width = Self::list_marker_width(ix, options.ordered, checked, agent);
         h_flex()
             .w_full()
             .flex_1()
@@ -1380,6 +1426,8 @@ impl Node {
                             .child(Icon::new(IconName::Check).size_2()))
                 } else {
                     div().debug_selector(move || if options.ordered { format!("markdown-list-{ix}") } else { "markdown-list-bullet".into() })
+                        .when(agent, |marker| marker.text_color(colors.text_base))
+                        .when(agent && options.ordered, |marker| marker.pr(px(5.)).text_right().font_weight(FontWeight::BOLD))
                         .whitespace_nowrap().child(prefix)
                 }
             ))

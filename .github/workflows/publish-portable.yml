@@ -1,0 +1,70 @@
+name: Publish portable release
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ inputs.target }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download portable packages
+        uses: actions/download-artifact@v8
+        with:
+          name: shob-${{ inputs.target }}
+
+      - name: Extract and verify standalone Windows executable
+        if: endsWith(inputs.target, '-windows-msvc')
+        run: |
+          unzip -p "shob-$TARGET.zip" "shob-$TARGET/shob.exe" > "shob-$TARGET.exe"
+          sha256sum --check "shob-$TARGET.exe.sha256"
+
+      - name: Upload full downloads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" shob-"$TARGET".* --clobber
+
+      - uses: actions/checkout@v6
+        if: ${{ !contains(github.ref_name, '-') }}
+        with:
+          path: source
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !contains(github.ref_name, '-') }}
+
+      - name: Build optional update delta
+        id: delta
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$TARGET" == *-windows-msvc ]]; then
+            asset="shob-$TARGET.exe"
+            payload="$asset"
+          else
+            asset="shob-$TARGET.tar.gz"
+            tar -xzf "$asset"
+            payload="shob-$TARGET/shob"
+          fi
+          bash source/scripts/build-update-delta.sh "$asset" "$payload"
+
+      - name: Upload update delta
+        if: steps.delta.outputs.file != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DELTA: ${{ steps.delta.outputs.file }}
+        run: gh release upload "$GITHUB_REF_NAME" "$DELTA" --clobber

@@ -132,13 +132,19 @@ fn overrides_apply_per_mode_and_preserve_palette_defaults() {
 fn user_prompt_bubble_colors_follow_theme_mode_and_scheme() {
     let warp_dark =
         ThemeTokens::from_mode_with_scheme(gpui_component::ThemeMode::Dark, PaletteScheme::Shob);
-    assert_eq!(warp_dark.chat().user_background, rgba(0x141414ff).into());
+    assert_ne!(
+        warp_dark.chat().user_background,
+        warp_dark.chat().background
+    );
     assert_eq!(warp_dark.chat().user_foreground, rgba(0xffffffff).into());
     assert_eq!(warp_dark.chat().user_border, rgba(0xffffff1a).into());
 
     let warp_light =
         ThemeTokens::from_mode_with_scheme(gpui_component::ThemeMode::Light, PaletteScheme::Shob);
-    assert_eq!(warp_light.chat().user_background, rgba(0xefefefff).into());
+    assert_ne!(
+        warp_light.chat().user_background,
+        warp_light.chat().background
+    );
     assert_eq!(warp_light.chat().user_foreground, rgba(0x111111ff).into());
     assert_eq!(warp_light.chat().user_border, rgba(0x1111111a).into());
 
@@ -153,8 +159,24 @@ fn user_prompt_bubble_colors_follow_theme_mode_and_scheme() {
     assert!(github_light.chat().user_foreground.l < 0.2);
 
     let mut colors = ThemeColors::complete_defaults(PaletteScheme::Shob);
-    assert_eq!(colors.dark.style["chat.user.bg"], "#141414ff");
-    assert_eq!(colors.light.style["chat.user.bg"], "#efefefff");
+    let mut previous = colors.clone();
+    previous
+        .dark
+        .style
+        .insert("chat.user.bg".into(), "#141414ff".into());
+    previous
+        .light
+        .style
+        .insert("chat.user.bg".into(), "#efefefff".into());
+    previous.migrate_generated_colors(PaletteScheme::Shob);
+    assert_eq!(
+        previous.dark.style["chat.user.bg"],
+        colors.dark.style["chat.user.bg"]
+    );
+    assert_eq!(
+        previous.light.style["chat.user.bg"],
+        colors.light.style["chat.user.bg"]
+    );
     colors.change_scheme(PaletteScheme::Shob, PaletteScheme::MidnightGarden);
     assert_eq!(
         colors.dark.style["chat.user.bg"],

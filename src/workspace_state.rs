@@ -123,6 +123,8 @@ pub struct SavedChat {
     pub(crate) pull_request: Option<crate::git_hosting::ChatPullRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) pull_request_scope: Option<crate::git_hosting::PullRequestScope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) thread_origin: Option<crate::thread_tools::Origin>,
     pub models: Vec<SavedModelChat>,
 }
 
@@ -154,6 +156,7 @@ impl Default for SavedChat {
             workspace_override: None,
             pull_request: None,
             pull_request_scope: None,
+            thread_origin: None,
             models: Vec::new(),
         }
     }

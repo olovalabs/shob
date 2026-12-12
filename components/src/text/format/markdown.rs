@@ -52,6 +52,12 @@ fn local_url(target: &str, cx: &NodeContext) -> Option<url::Url> {
     node::local_markdown_target(target, &cx.style.agent_context.as_ref()?.base)
 }
 
+fn file_icon(target: &str, cx: &NodeContext) -> Option<(&'static str, gpui::Hsla)> {
+    let style = &cx.style;
+    let path = (style.file_icon?)(target, &style.agent_context.as_ref()?.base)?;
+    Some((path, style.colors?.link))
+}
+
 fn local_image_path(target: &str, cx: &NodeContext) -> Option<std::sync::Arc<std::path::Path>> {
     Some(local_url(target, cx)?.to_file_path().ok()?.into())
 }
@@ -62,7 +68,7 @@ fn collect_definitions(node: &Node, cx: &mut NodeContext) {
             def.identifier.clone().into(),
             LinkMark {
                 url: def.url.clone().into(),
-                local: local_url(&def.url, cx).is_some(),
+                icon: file_icon(&def.url, cx),
                 identifier: Some(def.identifier.clone().into()),
                 title: def.title.clone().map(Into::into),
             },
@@ -177,7 +183,7 @@ fn parse_inline(
         Node::Link(val) => {
             let mark = inherited.clone().link(LinkMark {
                 url: val.url.clone().into(),
-                local: local_url(&val.url, cx).is_some(),
+                icon: file_icon(&val.url, cx),
                 title: val.title.clone().map(Into::into),
                 ..Default::default()
             });
