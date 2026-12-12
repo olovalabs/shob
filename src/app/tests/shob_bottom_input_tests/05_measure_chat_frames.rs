@@ -492,7 +492,7 @@ fn loopback_provider_switch_keeps_context() {
             id: model.into(),
             backend: agent_auth::ModelBackend::Embedded,
         });
-        chat.ensure_agent(cwd.clone()).unwrap();
+        chat.ensure_agent(cwd.clone(), Default::default()).unwrap();
         let context = chat.context_prompt(prompt);
         let bridge = chat.bridge.as_mut().unwrap();
         bridge
@@ -532,7 +532,7 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
     agent_bridge::set_wake(Arc::new(move || { let _ = wake_tx.try_send(()); }));
-    let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full).unwrap();
+    let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full, Default::default()).unwrap();
     let mut run = |mode, text: &str| {
         bridge.send_turn(TurnPrompt { text, skill_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode }).unwrap();
         let mut events = Vec::new();
@@ -893,7 +893,7 @@ fn loopback_gemini_tool_round_trip() {
     };
     for phase in ["cold", "warm"] {
         let started = Instant::now();
-        chat.ensure_agent(cwd.clone()).unwrap();
+        chat.ensure_agent(cwd.clone(), Default::default()).unwrap();
         let bridge = chat.bridge.as_mut().unwrap();
         bridge.send_prompt("Run two benchmark tools.").unwrap();
         let mut first_answer = None;

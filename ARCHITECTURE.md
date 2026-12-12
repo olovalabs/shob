@@ -191,10 +191,10 @@ from the upstream library crates.
 - **Isolation.** Embedded sessions build with `no_extensions` because upstream
   extension identity is process-global. Built-in tools/providers, `models.json`,
   `auth.json`, environment credentials and session storage are reused.
-- **Content search.** The built-in `grep` embeds ripgrep's matcher and searcher.
-  Native searches scan files in bounded parallel groups and discover directories
-  incrementally, retaining ignore rules, deterministic ordering,
-  cancellation and bounded output without an external `rg` process.
+- **Content search.** The built-in `grep` runs bgrep directly with configuration disabled.
+  Virtual filesystems supply bytes on stdin, never host paths. Parallel matches
+  are reordered before paging so offsets stay deterministic. A search rejects
+  oversized JSON events and working sets rather than reporting partial coverage as complete.
 - **Shell execution.** `tokio::process::Command` runs Bash/PowerShell with
   concurrently driven stdin, stdout, stderr, status, cancellation and deadlines.
   An eight-record output channel feeds a bounded tail and complete asynchronous

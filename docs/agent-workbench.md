@@ -27,7 +27,7 @@ These are live processes. They are not serialized into workspace history. Closin
 | Test my change, fix failures and check again | `verify` |
 | Start a build check and continue reviewing files | `build` |
 | Test tests/parser.rs in the background | `test` |
-| Check the exit status and show the output tail | `status` |
+| Wait for a specific job without polling | `wait` with `id` |
 | Cancel job 1 | `cancel` |
 
 Install tools on the desktop process PATH. Python uses python3 on Unix and python on Windows. JavaScript uses node. Cells retain variables in separate, serialized processes per embedded session. A 30-second timeout or a cancelled cell discards that worker. Use an empty code string with reset set to true to clear state. No interactive stdin. Debug runs the script from the beginning and stops at the first matching line or unhandled exception. This is a single Python snapshot, without stepping, resume or native breakpoints.
@@ -40,7 +40,7 @@ Project notes are plain text under `project-memory/` in Shob home, keyed by cano
 
 `verify` waits for a test job and returns the exit outcome and output tail to the agent. The agent is instructed to make at most two authorized repairs and retest, stopping on timeout, cancellation or blockers. This is model-directed, not a guarantee of repair. Ordinary permission checks still apply.
 
-Two distinct jobs can run at once. Duplicate running commands share one job. Each job has a 15-minute limit. The first applicable root manifest selects the runner. Rust uses cargo check or cargo test with a specific integration target for tests/name.rs. Node uses npm run build or npm test. Python uses pytest when pyproject.toml or pytest.ini exists. Passing a Python module selects tests/test_NAME.py when present. Unsupported test paths fall back to the package suite. Review the actual returned command.
+Two distinct jobs can run at once. Duplicate running commands share one job. The embedded agent receives a completion report at a turn boundary, so it can continue independent work without polling. Jobs are live only and do not restart with the conversation. Each job has a 15-minute limit. The first applicable root manifest selects the runner. Rust uses cargo check or cargo test with a specific integration target for tests/name.rs. Node uses npm run build or npm test. Python uses pytest when pyproject.toml or pytest.ini exists. Passing a Python module selects tests/test_NAME.py when present. Unsupported test paths fall back to the package suite. Review the actual returned command.
 
 ## Subagents
 

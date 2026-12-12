@@ -250,6 +250,7 @@ async fn grep_native_walk_respects_ignore_rules_and_preserves_breadth_first_orde
         ("nested/skip.tmp", "needle\n"),
         ("nested/deep/a.txt", "needle\n"),
         ("target/output.txt", "needle\n"),
+        (".git/internal.txt", "needle\n"),
     ] {
         std::fs::write(root.join(name), contents).unwrap();
     }
@@ -263,6 +264,17 @@ async fn grep_native_walk_respects_ignore_rules_and_preserves_breadth_first_orde
     assert_eq!(
         text_output(&result),
         "z.txt:1: needle\nnested/keep.tmp:1: needle\nnested/deep/a.txt:1: needle"
+    );
+
+    let extension = run_grep(
+        tool.clone(),
+        serde_json::json!({"pattern": "needle", "mode": "files", "glob": "*.txt"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        text_output(&extension).replace('\\', "/"),
+        "z.txt\nnested/deep/a.txt"
     );
 
     let filtered = run_grep(
@@ -762,7 +774,7 @@ async fn grep_continuation_consumes_matches_already_displayed_as_trailing_contex
 
 #[tokio::test]
 async fn grep_count_labels_binary_terminated_files_partial() {
-    // Keep the NUL beyond ripgrep's initial binary probe, so both backends
+    // Keep the NUL beyond the initial binary probe, so both backends
     // observe matching lines before binary detection stops the file.
     let mut bytes = b"needle\n".repeat(20_000);
     bytes.extend_from_slice(b"\0needle\n");

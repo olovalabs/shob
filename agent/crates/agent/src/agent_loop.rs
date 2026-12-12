@@ -1103,7 +1103,7 @@ async fn fail_tool_calls_from_truncated_message(
     fields(tool_count = tool_calls.len())
 )]
 async fn execute_tool_calls(
-    current_context: &AgentContext,
+    current_context: &mut AgentContext,
     assistant_message: &AssistantMessage,
     tool_calls: &[ToolCall],
     config: &AgentLoopConfig,
@@ -1113,7 +1113,21 @@ async fn execute_tool_calls(
     if let Some(rejected) = reject_ambiguous_tool_batch(tool_calls, emit).await {
         return Ok(rejected);
     }
-    let current_context = &Arc::new(current_context.clone());
+    let context = Arc::new(std::mem::take(current_context));
+    let result =
+        dispatch_tool_batch(&context, assistant_message, tool_calls, config, emit, early).await;
+    *current_context = Arc::unwrap_or_clone(context);
+    result
+}
+
+async fn dispatch_tool_batch(
+    current_context: &Arc<AgentContext>,
+    assistant_message: &AssistantMessage,
+    tool_calls: &[ToolCall],
+    config: &AgentLoopConfig,
+    emit: &Arc<dyn AgentEmitter>,
+    early: &mut EarlyToolPreparation,
+) -> Result<ExecutedToolBatch, AgentError> {
     let assistant_message = &Arc::new(assistant_message.clone());
     let config = &Arc::new(config.clone());
     if config.tool_execution == ToolExecutionMode::Sequential {

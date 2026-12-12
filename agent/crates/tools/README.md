@@ -187,16 +187,16 @@ cleanup.
 
 ### Content search
 
-`grep` uses ripgrep's embedded `grep-regex` and `grep-searcher` crates, not an
-external `rg` process or a separate custom matching loop. Native files stream
-through a reusable search buffer on a blocking worker. Directory discovery is
-incremental and stops at the match/output limit instead of snapshotting the
-entire tree. Virtual filesystems supply bytes to the same ripgrep engine.
+`grep` requires [bgrep](https://blood-lang.org/bgrep) (tested with 0.1.7).
+Set `SHOB_BGREP_BIN` to an absolute executable path, or install bgrep in
+`~/.local/bin` or on PATH. Host searches pass roots directly to bgrep;
+virtual filesystems supply file bytes on stdin without exposing host paths.
+There is no alternate search engine.
 
 The existing pattern, literal, case, glob, context and limit arguments remain.
 Searches retain deterministic breadth-first file order and include hidden
-files while honoring ignore rules and excluding `.git` contents. As with
-ripgrep, NUL detection stops binary-file searches, CRLF line endings are
+files while honoring ignore rules and excluding `.git` contents.
+NUL detection stops binary-file searches, CRLF line endings are
 supported, and overlapping context windows are merged. Match counts are
 global across files; trailing context is retained at the match limit. Output
 remains capped at 50 KiB with individual lines capped at 500 characters.

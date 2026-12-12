@@ -53,10 +53,6 @@ codepage = "0.1"
 regex = { workspace = true }
 regex-automata = "0.4"
 globset = { workspace = true }
-ignore = "0.4.23"
-grep-regex = "0.1.14"
-grep-searcher = "0.1.17"
-grep-matcher = "0.1.8"
 tree-sitter = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-javascript = "0.23"

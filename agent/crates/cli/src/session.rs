@@ -347,7 +347,7 @@ fn builtin_tool_snippet(name: &str) -> Option<&'static str> {
         "ast_edit" => "Replace checked syntax captures using a tree-sitter query",
         "write" => "Create or overwrite files",
         "docs" => "Look up shob commands, extensions, Pi package compatibility and .shob configuration instead of guessing",
-        "grep" => "Search file contents with ripgrep",
+        "grep" => "Search file contents with bgrep",
         "find" => "Find files by glob pattern",
         "ls" => "List directory contents",
         "powershell" => "Execute PowerShell commands on Windows",

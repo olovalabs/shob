@@ -40,5 +40,11 @@ jobs:
         with:
           workspaces: agent
           save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - run: python3 scripts/install-bgrep.py
+      # The full paging suite uses filenames containing colons.
+      - if: runner.os != 'Windows'
+        run: cargo test --locked --manifest-path agent/Cargo.toml -p tools --test grep
+      - if: runner.os == 'Windows'
+        run: cargo test --locked --manifest-path agent/Cargo.toml -p tools --test grep -- grep_native_handles_crlf grep_native_caps_output
       - run: cargo test --locked --manifest-path agent/Cargo.toml -p tools --lib codemode
       - run: cargo test --locked --manifest-path agent/Cargo.toml -p agent --test tool_program

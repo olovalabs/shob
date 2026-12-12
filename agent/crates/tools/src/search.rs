@@ -1,18 +1,14 @@
-//! Ripgrep-backed content search shared by native and virtual filesystems.
-//! Pages rescan file contents. Directory listings never cache matches.
+//! bgrep result paging shared by native and virtual filesystems.
 //! Ordering is breadth-first, case-folded filename order with an exact-name tie
 //! break. Content offsets count matching lines; compact offsets count files.
 
 use std::collections::{HashSet, VecDeque};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
 
-use grep_matcher::LineTerminator;
-use grep_regex::RegexMatcher;
-use grep_searcher::{
-    BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkFinish, SinkMatch,
-};
+mod bgrep;
+pub(crate) use bgrep::search_native;
+const MAX_PENDING: usize = 100_000;
 use tokio_util::sync::CancellationToken;
 
 use crate::env::{check_cancel_file, FileKind, FileSystem};
@@ -43,9 +39,10 @@ pub enum ContentSearchMode {
     Count,
 }
 
-/// Compiled once per tool call, not once per file.
 pub struct ContentSearch {
-    pub matcher: RegexMatcher,
+    pub patterns: Vec<String>,
+    pub literal: bool,
+    pub ignore_case: bool,
     pub glob: Option<(globset::GlobMatcher, bool)>,
     pub before_context: usize,
     pub after_context: usize,
@@ -56,7 +53,6 @@ pub struct ContentSearch {
     pub display_base: Option<PathBuf>,
     pub per_file_limit: Option<u64>,
     pub file_limit: usize,
-    pub fresh: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -72,7 +68,7 @@ pub struct ContentSearchResult {
     /// Matching lines actually displayed (files mode counts first-match witnesses).
     pub matches: u64,
     pub returned_results: usize,
-    /// Observed callbacks, including offset skips and a possible lookahead.
+    /// Observed matches during paging, including offset skips and a possible lookahead.
     /// This is not a total match count when a file or search stops early.
     pub scanned_matches: u64,
     pub next_offset: Option<u64>,
@@ -139,22 +135,6 @@ impl ContentSearch {
             ));
         }
         Ok(())
-    }
-
-    fn searcher(&self) -> Searcher {
-        let (before, after) = if self.mode == ContentSearchMode::Content {
-            (self.before_context, self.after_context)
-        } else {
-            (0, 0)
-        };
-        SearcherBuilder::new()
-            .line_number(self.mode == ContentSearchMode::Content)
-            .line_terminator(LineTerminator::crlf())
-            .before_context(before)
-            .after_context(after)
-            .binary_detection(BinaryDetection::quit(b'\0'))
-            .heap_limit(Some(16 * 1024 * 1024))
-            .build()
     }
 
     fn roots<'a>(&'a self, first: &'a Path) -> impl Iterator<Item = &'a Path> {
@@ -260,8 +240,7 @@ impl<'a> SearchSink<'a> {
         !self.started || number.saturating_sub(self.last_match) > self.search.after_context as u64
     }
 
-    fn content_match(&mut self, mat: &SinkMatch<'_>) -> io::Result<bool> {
-        let number = mat.line_number().unwrap_or(1);
+    fn content_match(&mut self, number: u64, bytes: &[u8]) -> io::Result<bool> {
         self.file_matches += 1;
         if self.file_matches <= self.round_start {
             return Ok(true);
@@ -272,8 +251,7 @@ impl<'a> SearchSink<'a> {
             .is_some_and(|k| self.file_matches - self.round_start > k)
         {
             self.result.file_overflow = true;
-            // Count only skipped dense files, and only far enough to locate
-            // the page's round. Never walk a dense tail just to fill page one.
+            // Count only far enough to locate the page's round.
             return Ok(self.round_start == 0
                 && self.result.position <= self.search.offset
                 && self.file_matches <= self.search.offset);
@@ -295,7 +273,7 @@ impl<'a> SearchSink<'a> {
         // Preserve trailing context, including matching lines. Such displayed
         // matching lines advance the cursor too, so continuation never repeats
         // them as new matches on the next page.
-        let output = self.render(number, mat.bytes(), if at_limit { '-' } else { ':' });
+        let output = self.render(number, bytes, if at_limit { '-' } else { ':' });
         if !self.started {
             // Only the first selected match's before-context belongs here,
             // not a distant skipped match's after-context.
@@ -339,12 +317,8 @@ impl<'a> SearchSink<'a> {
         }
         Ok(true)
     }
-}
 
-impl Sink for SearchSink<'_> {
-    type Error = io::Error;
-
-    fn matched(&mut self, _: &Searcher, mat: &SinkMatch<'_>) -> io::Result<bool> {
+    fn matched(&mut self, number: u64, bytes: &[u8]) -> io::Result<bool> {
         check_cancel_io(self.cancel)?;
         self.result.scanned_matches = self
             .result
@@ -352,7 +326,7 @@ impl Sink for SearchSink<'_> {
             .checked_add(1)
             .ok_or_else(counter_overflow)?;
         if self.search.mode == ContentSearchMode::Content {
-            return self.content_match(mat);
+            return self.content_match(number, bytes);
         }
         if self.file_matches == 0 {
             if self.result.position < self.search.offset {
@@ -388,7 +362,7 @@ impl Sink for SearchSink<'_> {
         Ok(true)
     }
 
-    fn context(&mut self, _: &Searcher, context: &SinkContext<'_>) -> io::Result<bool> {
+    fn context(&mut self, number: u64, bytes: &[u8]) -> io::Result<bool> {
         check_cancel_io(self.cancel)?;
         if self.result.position < self.search.offset
             || self.file_matches < self.round_start
@@ -396,7 +370,6 @@ impl Sink for SearchSink<'_> {
         {
             return Ok(true);
         }
-        let number = context.line_number().unwrap_or(1);
         let round_full = self
             .search
             .per_file_limit
@@ -406,7 +379,7 @@ impl Sink for SearchSink<'_> {
         {
             return Ok(true);
         }
-        let line = self.render(number, context.bytes(), '-');
+        let line = self.render(number, bytes, '-');
         if self.started {
             // Omitted context is not a logical result; the next actual match
             // establishes continuation if it cannot fit.
@@ -424,13 +397,12 @@ impl Sink for SearchSink<'_> {
         Ok(true)
     }
 
-    fn finish(&mut self, _: &Searcher, finish: &SinkFinish) -> io::Result<()> {
+    fn finish(&mut self, partial: bool) -> io::Result<()> {
         check_cancel_io(self.cancel)?;
-        if finish.binary_byte_offset().is_some() && self.round_start == 0 {
+        if partial && self.round_start == 0 {
             self.result.binary_files += 1;
         }
         if self.search.mode == ContentSearchMode::Count && self.file_matches != 0 {
-            let partial = finish.binary_byte_offset().is_some();
             let suffix = if partial {
                 " (partial: binary data)"
             } else {
@@ -462,21 +434,10 @@ fn check_cancel_io(cancel: Option<&CancellationToken>) -> io::Result<()> {
     }
 }
 
-struct CancelReader<'a, R> {
-    inner: R,
-    cancel: Option<&'a CancellationToken>,
-}
-
-impl<R: Read> Read for CancelReader<'_, R> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        check_cancel_io(self.cancel)?;
-        self.inner.read(bytes)
-    }
-}
-
 struct Candidate {
     path: PathBuf,
     root: usize,
+    hits: bgrep::Hits,
 }
 
 /// The cursor enumerates K matches from each file, then the next K from
@@ -573,452 +534,12 @@ fn root_at<'a>(first: &'a Path, search: &'a ContentSearch, index: usize) -> &'a 
     }
 }
 
-fn scan_native(
-    file: &Candidate,
-    first: &Path,
-    search: &ContentSearch,
-    cancel: Option<&CancellationToken>,
-    searcher: &mut Searcher,
-    result: &mut ContentSearchResult,
-    round_start: u64,
-) -> Result<(), FileError> {
-    check_cancel_file(cancel, None)?;
-    let rel = search
-        .label(root_at(first, search, file.root), &file.path)
-        .to_string_lossy();
-    let mut options = std::fs::File::options();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let flags = if file.path == root_at(first, search, file.root) {
-            nix::libc::O_NONBLOCK
-        } else {
-            nix::libc::O_NONBLOCK | nix::libc::O_NOFOLLOW
-        };
-        options.custom_flags(flags);
-    }
-    let Ok(inner) = options.open(&file.path) else {
-        result.skipped_errors += 1;
-        return Ok(());
-    };
-    if !inner.metadata().is_ok_and(|meta| meta.is_file()) {
-        result.skipped_errors += 1;
-        return Ok(());
-    }
-    let reader = CancelReader { inner, cancel };
-    let sink = SearchSink::new(result, search, &rel, cancel, round_start);
-    let scan = searcher.search_reader(&search.matcher, reader, sink);
-    check_cancel_file(cancel, None)?;
-    if let Err(error) = scan {
-        if error.kind() == io::ErrorKind::InvalidInput {
-            return Err(io_to_file_error(error, Some(&rel)));
-        }
-        result.skipped_errors += 1;
-    }
-    Ok(())
-}
-
-type Scanned = Result<ContentSearchResult, FileError>;
-struct Worker {
-    send: mpsc::SyncSender<Candidate>,
-    receive: mpsc::Receiver<(Candidate, Scanned)>,
-}
-
-struct NativeScan<'a> {
-    first: &'a Path,
-    search: &'a ContentSearch,
-    cancel: Option<&'a CancellationToken>,
-    searcher: Searcher,
-    page: Page,
-    workers: Vec<Worker>,
-    next: usize,
-    inflight: usize,
-}
-
-impl NativeScan<'_> {
-    fn submit(&mut self, file: Candidate) -> Result<(), FileError> {
-        if self.workers.is_empty() {
-            return self.commit(file, None);
-        }
-        if self.inflight == self.workers.len() {
-            self.receive()?;
-            if self.page.result.stopped() {
-                return Ok(());
-            }
-        }
-        let slot = (self.next + self.inflight) % self.workers.len();
-        self.workers[slot]
-            .send
-            .send(file)
-            .map_err(|_| worker_error())?;
-        self.inflight += 1;
-        Ok(())
-    }
-
-    fn receive(&mut self) -> Result<(), FileError> {
-        let (file, scanned) = self.workers[self.next]
-            .receive
-            .recv()
-            .map_err(|_| worker_error())?;
-        self.next = (self.next + 1) % self.workers.len();
-        self.inflight -= 1;
-        self.commit(file, Some(scanned?))
-    }
-
-    fn commit(
-        &mut self,
-        file: Candidate,
-        scanned: Option<ContentSearchResult>,
-    ) -> Result<(), FileError> {
-        let search = self.search;
-        let result = &mut self.page.result;
-        let start = counters(result);
-        // Workers format independent bounded groups. Re-stream only a group
-        // crossing the cursor or output boundary to preserve context semantics.
-        if let Some(group) = scanned.filter(|g| {
-            g.scanned_matches == 0
-                || (result.position >= search.offset
-                    && result.groups.len() < search.file_limit
-                    && result.returned_results + g.returned_results <= search.limit
-                    && result.bytes + g.bytes + usize::from(!result.lines.is_empty())
-                        <= MAX_RESULT_BYTES)
-        }) {
-            result.bytes +=
-                group.bytes + usize::from(!result.lines.is_empty() && !group.lines.is_empty());
-            result.lines.extend(group.lines);
-            result.lines_truncated |= group.lines_truncated;
-            result.byte_limit_reached |= group.byte_limit_reached;
-            result.partial_counts |= group.partial_counts;
-            result.returned_results += group.returned_results;
-            result.matches += group.matches;
-            result.scanned_matches += group.scanned_matches;
-            result.position += group.position - search.offset;
-            result.binary_files += group.binary_files;
-            result.skipped_errors += group.skipped_errors;
-            result.file_overflow = group.file_overflow;
-            if group.next_offset.is_some() {
-                result.next_offset = Some(result.position);
-            }
-        } else {
-            scan_native(
-                &file,
-                self.first,
-                search,
-                self.cancel,
-                &mut self.searcher,
-                result,
-                self.page.round_start,
-            )?;
-        }
-        self.page.record(file, self.first, start, search)
-    }
-}
-
-fn worker_error() -> FileError {
-    FileError::new(FileErrorCode::Unknown, "grep worker disconnected")
-}
-
-type Entries = Arc<Vec<(PathBuf, bool)>>;
-const MAX_CACHED_DIRS: usize = 256;
-const MAX_LISTING_BYTES: usize = 32 * 1024;
-const MAX_PENDING: usize = 100_000;
-
-struct Listing {
-    directory: PathBuf,
-    stamp: u64,
-    entries: Entries,
-}
-
-static LISTINGS: Mutex<VecDeque<Listing>> = Mutex::new(VecDeque::new());
-
-/// A listing depends on ignore rules all the way to the filesystem root.
-/// Bypass on uncertain identity, coarse timestamps, links or Git worktrees
-/// whose common exclude file lives outside that chain.
-#[cfg(unix)]
-fn listing_stamp(directory: &Path, global: Option<&Path>) -> Option<u64> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    use std::os::unix::fs::MetadataExt;
-    use std::time::{Duration, SystemTime};
-
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()?;
-    let mut hash = DefaultHasher::new();
-    let mut add = |path: &Path, directory: bool| -> Option<()> {
-        match std::fs::symlink_metadata(path) {
-            Ok(m) => {
-                if (directory && !m.is_dir()) || (!directory && !m.is_file()) || m.ctime_nsec() == 0
-                {
-                    return None;
-                }
-                let changed =
-                    Duration::new(m.ctime().try_into().ok()?, m.ctime_nsec().try_into().ok()?);
-                if now.checked_sub(changed)? < Duration::from_millis(20) {
-                    return None;
-                }
-                (
-                    path,
-                    m.dev(),
-                    m.ino(),
-                    m.len(),
-                    changed,
-                    m.mtime(),
-                    m.mtime_nsec(),
-                )
-                    .hash(&mut hash);
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return None,
-        }
-        Some(())
-    };
-    add(directory, true)?;
-    if let Some(path) = global {
-        add(path, false)?;
-    }
-    for parent in directory.ancestors() {
-        add(&parent.join(".ignore"), false)?;
-        add(&parent.join(".gitignore"), false)?;
-        add(&parent.join(".git"), true)?;
-        add(&parent.join(".git/info/exclude"), false)?;
-    }
-    Some(hash.finish())
-}
-
-#[cfg(not(unix))]
-fn listing_stamp(_: &Path, _: Option<&Path>) -> Option<u64> {
-    None
-}
-
-fn listing(
-    directory: &Path,
-    cancel: Option<&CancellationToken>,
-    global: Option<&Path>,
-    cacheable: bool,
-    errors: &mut usize,
-) -> Result<Entries, FileError> {
-    check_cancel_file(cancel, None)?;
-    let stamp = if cacheable {
-        listing_stamp(directory, global)
-    } else {
-        None
-    };
-    if let Some(stamp) = stamp {
-        let cache = LISTINGS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(hit) = cache
-            .iter()
-            .find(|e| e.directory == directory && e.stamp == stamp)
-        {
-            return Ok(hit.entries.clone());
-        }
-    }
-    let initial_errors = *errors;
-    let mut entries = Vec::new();
-    let mut bytes = directory.as_os_str().len();
-    let walker = ignore::WalkBuilder::new(directory)
-        .hidden(false)
-        .max_depth(Some(1))
-        .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != ".git")
-        .build();
-    for item in walker {
-        check_cancel_file(cancel, None)?;
-        let Ok(entry) = item else {
-            *errors += 1;
-            continue;
-        };
-        if entry.error().is_some() {
-            *errors += 1;
-        }
-        if entry.depth() == 0 {
-            continue;
-        }
-        if let Some(kind) = entry
-            .file_type()
-            .filter(|kind| kind.is_file() || kind.is_dir())
-        {
-            if entries.len() >= MAX_PENDING {
-                return Err(too_broad());
-            }
-            let path = entry.into_path();
-            bytes += path.capacity() + std::mem::size_of::<(PathBuf, bool)>();
-            entries.push((path, kind.is_dir()));
-        }
-    }
-    entries.sort_by_cached_key(|(path, _)| {
-        let name = path.file_name().unwrap_or_default();
-        (name.to_string_lossy().to_lowercase(), name.to_owned())
-    });
-    let entries = Arc::new(entries);
-    if let Some(stamp) = stamp.filter(|stamp| {
-        *errors == initial_errors
-            && bytes <= MAX_LISTING_BYTES
-            && Some(*stamp) == listing_stamp(directory, global)
-    }) {
-        let mut cache = LISTINGS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(index) = cache.iter().position(|e| e.directory == directory) {
-            cache.remove(index);
-        } else if cache.len() >= MAX_CACHED_DIRS {
-            cache.pop_front();
-        }
-        cache.push_back(Listing {
-            directory: directory.to_owned(),
-            stamp,
-            entries: entries.clone(),
-        });
-    }
-    Ok(entries)
-}
-
 fn too_broad() -> FileError {
     FileError::new(
         FileErrorCode::Invalid,
         "Grep working set exceeded; narrow the search paths or glob",
     )
 }
-
-const MAX_WORKERS: usize = 4;
-static WORKER_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_WORKERS);
-
-pub(crate) fn search_native(
-    path: &Path,
-    search: ContentSearch,
-    cancel: Option<&CancellationToken>,
-) -> Result<ContentSearchResult, FileError> {
-    check_cancel_file(cancel, None)?;
-    search.validate()?;
-    let mut directories = Vec::new();
-    for root in search.roots(path) {
-        let meta = std::fs::metadata(root)
-            .map_err(|e| io_to_file_error(e, Some(&root.to_string_lossy())))?;
-        if !meta.is_file() && !meta.is_dir() {
-            return Err(invalid_root());
-        }
-        directories.push(meta.is_dir());
-    }
-    std::thread::scope(|scope| {
-        let search = &search;
-        let stop = cancel
-            .map(CancellationToken::child_token)
-            .unwrap_or_default();
-        let _guard = stop.clone().drop_guard();
-        let mut workers = Vec::new();
-        if directories.len() > 1 || directories[0] {
-            let count = std::thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(MAX_WORKERS);
-            for _ in 0..count {
-                let Ok(permit) = WORKER_SLOTS.try_acquire() else {
-                    break;
-                };
-                let (send, jobs) = mpsc::sync_channel(1);
-                let (results, receive) = mpsc::sync_channel(1);
-                let token = stop.clone();
-                let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
-                    let _permit = permit;
-                    let mut searcher = search.searcher();
-                    for file in jobs {
-                        let mut group = ContentSearchResult {
-                            position: search.offset,
-                            ..Default::default()
-                        };
-                        let scanned = scan_native(
-                            &file,
-                            path,
-                            search,
-                            Some(&token),
-                            &mut searcher,
-                            &mut group,
-                            0,
-                        )
-                        .map(|_| group);
-                        if results.send((file, scanned)).is_err() {
-                            break;
-                        }
-                    }
-                });
-                if worker.is_err() {
-                    break;
-                }
-                workers.push(Worker { send, receive });
-            }
-        }
-        let mut scan = NativeScan {
-            first: path,
-            search,
-            cancel,
-            searcher: search.searcher(),
-            page: Page::default(),
-            workers,
-            next: 0,
-            inflight: 0,
-        };
-        let mut seen = HashSet::new();
-        let global = if !search.fresh && directories.contains(&true) {
-            ignore::gitignore::gitconfig_excludes_path()
-        } else {
-            None
-        };
-        for (root, directory) in directories.into_iter().enumerate() {
-            let base = root_at(path, search, root);
-            let cacheable =
-                directory && !search.fresh && base.canonicalize().is_ok_and(|p| p == base);
-            let mut queue = VecDeque::new();
-            if directory {
-                queue.push_back(base.to_path_buf());
-            } else if search.include_once(base, base, &mut seen)? {
-                scan.submit(Candidate {
-                    path: base.to_path_buf(),
-                    root,
-                })?;
-            }
-            while let Some(directory) = queue.pop_front() {
-                if scan.page.result.stopped() {
-                    break;
-                }
-                let entries = listing(
-                    &directory,
-                    cancel,
-                    global.as_deref(),
-                    cacheable,
-                    &mut scan.page.result.skipped_errors,
-                )?;
-                for (entry, is_dir) in entries.iter() {
-                    check_cancel_file(cancel, None)?;
-                    if *is_dir {
-                        if queue.len() >= MAX_PENDING {
-                            return Err(too_broad());
-                        }
-                        queue.push_back(entry.clone());
-                    } else if search.include_once(base, entry, &mut seen)? {
-                        scan.submit(Candidate {
-                            path: entry.clone(),
-                            root,
-                        })?;
-                        if scan.page.result.stopped() {
-                            break;
-                        }
-                    }
-                }
-            }
-            if scan.page.result.stopped() {
-                break;
-            }
-        }
-        while scan.inflight != 0 && !scan.page.result.stopped() {
-            scan.receive()?;
-        }
-        for file in scan.page.continuation(search) {
-            scan.commit(file, None)?;
-            if scan.page.result.stopped() {
-                break;
-            }
-        }
-        check_cancel_file(cancel, None)?;
-        Ok(scan.page.finish())
-    })
-}
-
 fn invalid_root() -> FileError {
     FileError::new(
         FileErrorCode::Invalid,
@@ -1035,7 +556,7 @@ pub(crate) async fn search_env<E: FileSystem + ?Sized>(
     check_cancel_file(cancel, Some(path))?;
     search.validate()?;
     let mut page = Page::default();
-    let mut searcher = search.searcher();
+    let mut remaining = bgrep::MAX_RETAINED;
     let first = Path::new(path);
     let mut seen = HashSet::new();
     let mut roots = Vec::new();
@@ -1085,16 +606,16 @@ pub(crate) async fn search_env<E: FileSystem + ?Sized>(
                     queue.push_back((entry.path, entry.kind));
                 }
             } else if search.include_once(base, &path, &mut seen)? {
-                scan_env(
-                    env,
-                    Candidate { path, root },
-                    first,
-                    &search,
-                    cancel,
-                    &mut searcher,
-                    &mut page,
-                )
-                .await?;
+                let bytes = match env.read_binary_file(&path.to_string_lossy(), cancel).await {
+                    Ok(bytes) => bytes,
+                    Err(error) if error.code == FileErrorCode::Aborted => return Err(error),
+                    Err(_) => {
+                        page.result.skipped_errors += 1;
+                        continue;
+                    }
+                };
+                let hits = bgrep::search_bytes(&search, &bytes, cancel, &mut remaining).await?;
+                page.apply(Candidate { path, root, hits }, first, &search, cancel)?;
                 if page.result.stopped() {
                     break;
                 }
@@ -1105,40 +626,11 @@ pub(crate) async fn search_env<E: FileSystem + ?Sized>(
         }
     }
     for file in page.continuation(&search) {
-        scan_env(env, file, first, &search, cancel, &mut searcher, &mut page).await?;
+        page.apply(file, first, &search, cancel)?;
         if page.result.stopped() {
             break;
         }
     }
     check_cancel_file(cancel, Some(path))?;
     Ok(page.finish())
-}
-
-async fn scan_env<E: FileSystem + ?Sized>(
-    env: &E,
-    file: Candidate,
-    first: &Path,
-    search: &ContentSearch,
-    cancel: Option<&CancellationToken>,
-    searcher: &mut Searcher,
-    page: &mut Page,
-) -> Result<(), FileError> {
-    let start = counters(&page.result);
-    let rel = search
-        .label(root_at(first, search, file.root), &file.path)
-        .to_string_lossy();
-    match env
-        .read_binary_file(&file.path.to_string_lossy(), cancel)
-        .await
-    {
-        Ok(bytes) => {
-            let sink = SearchSink::new(&mut page.result, search, &rel, cancel, page.round_start);
-            searcher
-                .search_slice(&search.matcher, &bytes, sink)
-                .map_err(|error| io_to_file_error(error, Some(&rel)))?;
-        }
-        Err(error) if error.code == FileErrorCode::Aborted => return Err(error),
-        Err(_) => page.result.skipped_errors += 1,
-    }
-    page.record(file, first, start, search)
 }

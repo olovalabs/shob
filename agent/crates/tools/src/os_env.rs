@@ -69,6 +69,8 @@ struct ShellConfig {
 }
 
 mod append;
+#[cfg(unix)]
+mod native_builtin;
 mod read;
 
 /// Environment variables the **host** sets for its own runtime plumbing, which
@@ -116,6 +118,8 @@ pub struct OsExecutionEnv {
     shell_path: Option<PathBuf>,
     shell_config: tokio::sync::OnceCell<ShellConfig>,
     shell_env: Option<HashMap<String, String>>,
+    #[cfg(unix)]
+    native_builtins: bool,
     active_pids: Arc<Mutex<HashSet<u32>>>,
     registry: Arc<MutationQueueRegistry>,
 }
@@ -131,6 +135,8 @@ impl OsExecutionEnv {
             shell_path: None,
             shell_config: tokio::sync::OnceCell::new(),
             shell_env: None,
+            #[cfg(unix)]
+            native_builtins: std::env::var_os("SHOB_NATIVE_SHELL").is_none_or(|v| v != "0"),
             active_pids: Arc::new(Mutex::new(HashSet::new())),
             registry: Arc::new(MutationQueueRegistry::new()),
         }
@@ -745,10 +751,7 @@ impl FileSystem for OsExecutionEnv {
         cancel: Option<&CancellationToken>,
     ) -> Result<crate::search::ContentSearchResult, FileError> {
         let path = Self::resolve_path(&self.cwd, path);
-        on_file_worker(path, cancel, move |path, cancel| {
-            crate::search::search_native(path, search, cancel)
-        })
-        .await
+        crate::search::search_native(&path, search, cancel).await
     }
 
     async fn canonical_path(
@@ -1030,6 +1033,23 @@ impl Shell for OsExecutionEnv {
                     .get_or_try_init(|| self.get_shell_config())
                     .await?
             }
+        };
+
+        #[cfg(unix)]
+        let options = {
+            let mut options = options;
+            if self.native_builtins
+                && self.shell_path.is_none()
+                && self.shell_env.as_ref().is_none_or(HashMap::is_empty)
+                && shell_cfg.shell == Path::new("/bin/bash")
+            {
+                if let Some(output) =
+                    native_builtin::execute(command, &cwd, timeout, &mut options).await
+                {
+                    return output;
+                }
+            }
+            options
         };
 
         // Build the spawn.

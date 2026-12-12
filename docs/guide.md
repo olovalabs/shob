@@ -226,7 +226,7 @@ The editor shortcut opens the last editor you chose. If you haven’t chosen one
 
 Project scripts are saved per project in `settings.json` and run in a new terminal tab using the project directory.
 
-Native agent tools support opt-in compact shell results (`output_mode: "compact"`), saved-log inspection with `output`, compact and paged ripgrep search through `grep`, and up to eight independent read-only operations in `batch`, with up to four running at a time. Compact shell results retain diagnostics and link to the complete sanitized log. Raw shell output is the default. The TUI and native agent chat share these tools through the embedded and legacy RPC backends. In the TUI, press `Ctrl+O` to expand the individual results of a batch.
+Native agent tools support opt-in compact shell results (`output_mode: "compact"`), saved-log inspection with `output`, compact and paged bgrep search through `grep`, and up to eight independent read-only operations in `batch`, with up to four running at a time. Compact shell results retain diagnostics and link to the complete sanitized log. Raw shell output is the default. The TUI and native agent chat share these tools through the embedded and legacy RPC backends. In the TUI, press `Ctrl+O` to expand the individual results of a batch.
 
 Native agents call workspace tools directly. Large Rust, JavaScript, TypeScript and Python files can open as an outline. To request exact code, specify line ranges (`src/main.rs:12-24,80-92`), a symbol, or `:raw`. `ast_grep` and `ast_edit` use tree-sitter queries. `edit_many` checks all replacements before writing and attempts rollback on failure. Individual replacements use atomic renames, not a crash-proof transaction across files.
 

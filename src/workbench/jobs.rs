@@ -9,6 +9,7 @@ pub(crate) struct Jobs {
     rows: Mutex<VecDeque<Job>>,
 }
 
+#[derive(Clone)]
 struct Job {
     id: u64,
     command: String,
@@ -17,6 +18,26 @@ struct Job {
     stop: smol::channel::Sender<()>,
     completed: smol::channel::Receiver<()>,
     passed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct StopJob(smol::channel::Sender<()>);
+
+impl Drop for StopJob {
+    fn drop(&mut self) {
+        let _ = self.0.try_send(());
+    }
+}
+
+impl Job {
+    async fn result(&self) -> Result<Value> {
+        let _ = self.completed.recv().await;
+        let state = self.done.lock().unwrap().clone().ok_or("Job interrupted")?;
+        let bytes: Vec<u8> = self.log.lock().unwrap().iter().copied().collect();
+        Ok(
+            json!({"id": self.id, "command": self.command, "state": state,
+            "passed": self.passed.load(Ordering::Acquire), "untrusted_output": String::from_utf8_lossy(&bytes)}),
+        )
+    }
 }
 
 async fn drain(mut stream: impl smol::io::AsyncRead + Unpin, log: Arc<Mutex<VecDeque<u8>>>) {
@@ -146,6 +167,53 @@ impl Jobs {
         }).collect())
     }
 
+    fn get(&self, id: u64) -> Result<Job> {
+        self.rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|job| job.id == id)
+            .cloned()
+            .ok_or_else(|| "Unknown or expired job".into())
+    }
+
+    pub(super) async fn wait(&self, id: u64) -> Result<Value> {
+        self.get(id)?.result().await
+    }
+
+    pub(super) async fn start_background(
+        &self,
+        cwd: &Path,
+        action: &str,
+        path: Option<&str>,
+    ) -> Result<Value> {
+        let mut receipt = self.start(cwd, action, path).await?;
+        if let Some(id) = receipt["started"].as_u64() {
+            let job = self.get(id)?;
+            let cancelled = json!({"id": id, "state": "cancelled", "passed": false}).to_string();
+            let tracked = embedded::track_host_job(cancelled, move |signal| {
+                let stop = StopJob(job.stop.clone());
+                async move {
+                    let result = smol::future::race(job.result(), async {
+                        signal.cancelled().await;
+                        let _ = stop.0.try_send(());
+                        job.result().await
+                    })
+                    .await;
+                    drop(stop);
+                    match result {
+                        Ok(result) => result.to_string(),
+                        Err(error) => {
+                            json!({"id": id, "state": error, "passed": false}).to_string()
+                        }
+                    }
+                }
+            });
+            receipt["completion_report"] = tracked.into();
+        }
+        Ok(receipt)
+    }
+
     pub(super) async fn verify(&self, cwd: &Path, path: Option<&str>) -> Result<Value> {
         let started = self.start(cwd, "test", path).await?;
         if let Some(id) = started["existing"].as_u64() {
@@ -154,7 +222,7 @@ impl Jobs {
             ));
         }
         let id = started["started"].as_u64().ok_or("Missing test job")?;
-        let (completed, done, passed, log, failures) = {
+        let (job, failures) = {
             let rows = self.rows.lock().unwrap();
             let job = rows.iter().find(|j| j.id == id).ok_or("Test job expired")?;
             let failures = rows
@@ -163,28 +231,20 @@ impl Jobs {
                 .filter(|j| j.id < id && j.command == job.command)
                 .take_while(|j| !j.passed.load(Ordering::Acquire))
                 .count();
-            (
-                job.completed.clone(),
-                job.done.clone(),
-                job.passed.clone(),
-                job.log.clone(),
-                failures,
-            )
+            (job.clone(), failures)
         };
-        let _ = completed.recv().await;
-        let state = done.lock().unwrap().clone().ok_or("Test job interrupted")?;
-        let bytes: Vec<u8> = log.lock().unwrap().iter().copied().collect();
-        let success = passed.load(Ordering::Acquire);
-        let next = if success {
+        let mut result = job.result().await?;
+        let next = if result["passed"] == true {
             "verified"
-        } else if failures >= 2 || matches!(state.as_str(), "cancelled" | "timed out") {
+        } else if failures >= 2
+            || matches!(result["state"].as_str(), Some("cancelled" | "timed out"))
+        {
             "stop and report the unresolved failure"
         } else {
             "inspect the failure, correct the implementation if authorized, then call verify again with the same path"
         };
-        Ok(
-            json!({"id":id,"command":started["command"],"state":state,"passed":success,"next":next,"untrusted_output":String::from_utf8_lossy(&bytes)}),
-        )
+        result["next"] = next.into();
+        Ok(result)
     }
 
     pub(super) async fn start(
@@ -295,6 +355,35 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_is_shared_by_all_waiters() {
+        smol::block_on(async {
+            let (finish, completed) = smol::channel::bounded(1);
+            let (stop, _cancel) = smol::channel::bounded(1);
+            let jobs = Jobs::default();
+            let done = Arc::new(Mutex::new(None));
+            jobs.rows.lock().unwrap().push_back(Job {
+                id: 1,
+                command: "cargo test".into(),
+                done: done.clone(),
+                log: Arc::new(Mutex::new(VecDeque::from(b"test output".to_vec()))),
+                stop,
+                completed,
+                passed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            });
+            let waiting = smol::future::zip(jobs.wait(1), jobs.wait(1));
+            let complete = async {
+                *done.lock().unwrap() = Some("exit status: 1".into());
+                drop(finish);
+            };
+            let ((left, right), ()) = smol::future::zip(waiting, complete).await;
+            let left = left.unwrap();
+            assert_eq!(left, right.unwrap());
+            assert_eq!(left["passed"], false);
+            assert_eq!(left["untrusted_output"], "test output");
+        });
+    }
 
     #[test]
     fn picks_integration_target_and_related_python_test() {

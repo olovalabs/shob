@@ -48,7 +48,7 @@ pub use tools::tools::codemode::{
 pub use tools::tools::external::ExternalToolDefinition;
 
 mod host_tools;
-pub use host_tools::HostTool;
+pub use host_tools::{track_host_job, HostTool};
 
 mod antigravity;
 pub const ANTIGRAVITY: &str = ai::providers::antigravity::ID;

@@ -103,6 +103,7 @@ impl AppState {
             return false;
         }
         let save_history = self.settings.restore.agent_history;
+        let bridge_settings = agent_bridge::BridgeSettings::from(&self.settings);
         let uses_browser = mode == agent_bridge::TurnMode::Chat && agent_bridge::has_browser_mention(&prompt);
         let uses_canvas = cfg!(embedded_browser)
             && mode == agent_bridge::TurnMode::Chat
@@ -197,7 +198,7 @@ impl AppState {
                 &pane.chat.conversation_key,
             ));
         }
-        if let Err(error) = pane.chat.ensure_agent(cwd) {
+        if let Err(error) = pane.chat.ensure_agent(cwd, bridge_settings) {
             pane.chat.recovery = Some(error.clone());
             pane.chat.status = SessionStatus::Error;
             pane.chat

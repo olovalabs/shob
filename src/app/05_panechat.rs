@@ -249,7 +249,7 @@ impl PaneChat {
             || self.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
     }
 
-    fn ensure_agent(&mut self, cwd: PathBuf) -> Result<(), String> {
+    fn ensure_agent(&mut self, cwd: PathBuf, settings: agent_bridge::BridgeSettings) -> Result<(), String> {
         if self.running
             || (self.bridge.is_some()
                 && !self.auth_refresh_pending
@@ -272,6 +272,7 @@ impl PaneChat {
                 self.bridge_resume.as_deref(),
                 selector.as_deref(),
                 self.permission_mode,
+                settings,
             )?
         };
         if self.selected_model.as_ref().is_some_and(|model| {

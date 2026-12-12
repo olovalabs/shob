@@ -47,7 +47,7 @@ struct Offer {
 }
 
 struct Worker {
-    call_id: String,
+    call_id: Option<String>,
     signal: CancellationToken,
     visible: Arc<AtomicBool>,
     offer: Option<Offer>,
@@ -106,6 +106,39 @@ pub fn launch(
     start(tool, id, params, None)?.ok_or(AgentError::Abort)
 }
 
+/// Attach a report for authorized work already owned by the host. Unlike a
+/// subagent, it has no subagent card or progress events.
+pub fn track_report<F>(
+    cancelled: AgentToolResult,
+    report: fn(&AgentToolResult) -> AgentMessage,
+    run: impl FnOnce(CancellationToken) -> F,
+) -> bool
+where
+    F: Future<Output = AgentToolResult> + Send + 'static,
+{
+    if !available() {
+        return false;
+    }
+    RUN.with(|scope| {
+        let mut workers = scope.workers.borrow_mut();
+        if scope.signal.is_cancelled() || workers.len() >= MAX_WORKERS {
+            return false;
+        }
+        let signal = scope.signal.child_token();
+        let handle = tokio::spawn(run(signal.clone()));
+        workers.push(Worker {
+            call_id: None,
+            signal,
+            visible: Arc::default(),
+            offer: None,
+            handle,
+            cancelled,
+            report,
+        });
+        true
+    })
+}
+
 pub(crate) fn speculate(tool: &dyn SpeculativeTool, call: &ToolCall, params: &Value) {
     // A miss (including capacity or policy) leaves normal dispatch intact.
     let _ = start(tool, &call.id, params, Some(call));
@@ -125,7 +158,10 @@ fn start(
             return Err(AgentError::Abort);
         }
         let mut workers = run.workers.borrow_mut();
-        if let Some(index) = workers.iter().position(|worker| worker.call_id == id) {
+        if let Some(index) = workers
+            .iter()
+            .position(|worker| worker.call_id.as_deref() == Some(id))
+        {
             let worker = &mut workers[index];
             if early.is_some() || worker.offer.is_none() {
                 return Err(AgentError::tool("worker call ID already active"));
@@ -169,7 +205,7 @@ fn start(
             None => (None, Some(task.receipt)),
         };
         workers.push(Worker {
-            call_id: id.to_owned(),
+            call_id: Some(id.to_owned()),
             signal,
             visible,
             offer,
@@ -205,7 +241,7 @@ pub(crate) fn retain_offers(message: Option<&AssistantMessage>) {
                 return false;
             }
             let mut matches = message.content.iter().filter_map(|block| match block {
-                Content::ToolCall(call) if call.id == worker.call_id => Some(call),
+                Content::ToolCall(call) if call.id == offer.call.id => Some(call),
                 _ => None,
             });
             matches.next() == Some(&offer.call) && matches.next().is_none()
@@ -217,7 +253,7 @@ pub(crate) fn dismiss(id: &str) {
     let _ = RUN.try_with(|run| {
         run.workers
             .borrow_mut()
-            .retain(|worker| worker.offer.is_none() || worker.call_id != id);
+            .retain(|worker| worker.offer.is_none() || worker.call_id.as_deref() != Some(id));
     });
 }
 
@@ -293,5 +329,45 @@ async fn deliver(
     if let Some(reports) = reports {
         reports.push((worker.report)(&result));
     }
-    emitter.emit(worker_update(&worker.call_id, result)).await;
+    if let Some(id) = &worker.call_id {
+        emitter.emit(worker_update(id, result)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn tracked_jobs_deliver_one_report_without_subagent_events() {
+        let (emitter, events) = crate::CollectorEmitter::new();
+        let emitter: Arc<dyn AgentEmitter> = Arc::new(emitter);
+        let signal = CancellationToken::new();
+        let (finish, completion) = tokio::sync::oneshot::channel();
+        scope(&signal, &emitter, async {
+            assert!(track_report(
+                AgentToolResult::text("cancelled"),
+                |result| {
+                    let [crate::TextContentOrImage::Text(text)] = result.content.as_slice() else {
+                        unreachable!()
+                    };
+                    ai::types::UserMessage::new(text.text.clone(), 0).into()
+                },
+                |_| async move {
+                    completion.await.unwrap();
+                    AgentToolResult::text("finished")
+                },
+            ));
+            let mut reports = vec![];
+            collect(false, &mut reports).await;
+            assert!(reports.is_empty());
+            finish.send(()).unwrap();
+            collect(true, &mut reports).await;
+            collect(false, &mut reports).await;
+            assert_eq!(reports, [ai::types::UserMessage::new("finished", 0).into()]);
+            assert!(!has_workers());
+        })
+        .await;
+        assert!(events.lock().unwrap().is_empty());
+    }
 }

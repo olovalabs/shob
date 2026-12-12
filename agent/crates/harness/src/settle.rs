@@ -929,7 +929,7 @@ impl SettlingEmitter {
                         .insert(index, entry_id.clone());
                     self.state.injected_indices.lock().unwrap().insert(index);
                 } else if matches!(message, AgentMessage::Custom(custom)
-                    if custom.data["customType"] == "subagent_report")
+                    if matches!(custom.data["customType"].as_str(), Some("subagent_report" | "host_job_report")))
                 {
                     // Like a steering delivery, this must commit any preceding
                     // text-only assistant before it can drive another turn.

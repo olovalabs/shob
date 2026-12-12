@@ -321,7 +321,7 @@ pub trait FileSystem: Send + Sync {
         cancel: Option<&CancellationToken>,
     ) -> Result<Vec<FileInfo>, FileError>;
 
-    /// Search contents with ripgrep. Native backends stream files; virtual
+    /// Search contents with bgrep. Native backends pass roots; virtual
     /// backends feed their bytes to the same matcher and searcher.
     async fn search_contents(
         &self,

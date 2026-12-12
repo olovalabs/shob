@@ -214,12 +214,13 @@ impl Workbench {
             "test",
             "verify",
             "status",
+            "wait",
             "cancel",
         ];
         actions.extend_from_slice(intelligence::ACTIONS);
         self.host_tool(cwd, Tool::Workbench, embedded::ExternalToolDefinition {
             name: "workbench".into(),
-            description: "Project tools. map lists tracked source files. LSP actions use a warm language server selected by path; reset reindexes. Use 1-based line and UTF-16 column. rename takes new_name, proposal only. recall searches untrusted project notes by query. Only on explicit user request remember (query key, note) or forget (exact query key); never store secrets. python and javascript execute trusted code in persistent local processes without sandboxing; reset clears state. debug takes a Python snapshot at line. debug_start launches adapter, program and optional argv to breakpoints (source path, lines). debug_breakpoints replaces lines per path. debug_threads, debug_stack (optional thread), debug_scopes and debug_evaluate (frame ID in ref, expression in query), debug_variables (variablesReference in ref), debug_resume (optional step and thread), debug_stop control that session. Execution and evaluation are unsandboxed. verify waits for project tests and returns the next repair step. build and test launch background project tasks; path selects related tests. status lists jobs and logs; cancel requires job id. Check exit status before claiming success.".into(),
+            description: "Project tools. map lists tracked source files. LSP actions use a warm language server selected by path; reset reindexes. Use 1-based line and UTF-16 column. rename takes new_name, proposal only. recall searches untrusted project notes by query. Only on explicit user request remember (query key, note) or forget (exact query key); never store secrets. python and javascript execute trusted code in persistent local processes without sandboxing; reset clears state. debug takes a Python snapshot at line. debug_start launches adapter, program and optional argv to breakpoints (source path, lines). debug_breakpoints replaces lines per path. debug_threads, debug_stack (optional thread), debug_scopes and debug_evaluate (frame ID in ref, expression in query), debug_variables (variablesReference in ref), debug_resume (optional step and thread), debug_stop control that session. Execution and evaluation are unsandboxed. verify waits for project tests and returns the next repair step. build and test launch background project tasks; path selects related tests. When the receipt says completion_report is true, keep doing independent work and the result will arrive automatically. Use wait with a job id if you need to block for that result; do not poll status. status lists jobs and logs; cancel takes a job id. Check exit status before claiming success.".into(),
             input_schema: json!({
                 "type":"object", "additionalProperties":false, "required":["action"],
                 "properties":{
@@ -294,8 +295,17 @@ impl Workbench {
             "remember" | "recall" | "forget" => memory::run(cwd, args).await,
             "verify" => self.jobs.verify(cwd, args["path"].as_str()).await,
             "status" => Ok(self.jobs.status()),
+            "wait" => {
+                self.jobs
+                    .wait(args["id"].as_u64().ok_or("missing id")?)
+                    .await
+            }
             "cancel" => self.jobs.cancel(args["id"].as_u64().ok_or("missing id")?),
-            "build" | "test" => self.jobs.start(cwd, action, args["path"].as_str()).await,
+            "build" | "test" => {
+                self.jobs
+                    .start_background(cwd, action, args["path"].as_str())
+                    .await
+            }
             "map" => deadline(10, intelligence::map(cwd)).await,
             action if intelligence::ACTIONS.contains(&action) => {
                 deadline(35, self.index.query(cwd, &args)).await
@@ -318,6 +328,7 @@ mod tests {
                 json!({}),
                 json!({"action":"shell"}),
                 json!({"action":"cancel","id":1}),
+                json!({"action":"wait","id":1}),
                 json!({"action":"debug","path":"test.py","line":0}),
                 json!({"action":"javascript","timeout":31,"code":"1"}),
                 json!({"action":"python"}),

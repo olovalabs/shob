@@ -323,6 +323,21 @@ enum Backend {
     Acp(crate::acp_session::Bridge),
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct BridgeSettings {
+    auto_recall_project_notes: bool,
+    token_efficiency: crate::token_efficiency::TokenEfficiencySettings,
+}
+
+impl From<&crate::settings::AppSettings> for BridgeSettings {
+    fn from(settings: &crate::settings::AppSettings) -> Self {
+        Self {
+            auto_recall_project_notes: settings.auto_recall_project_notes,
+            token_efficiency: settings.token_efficiency.clone(),
+        }
+    }
+}
+
 /// Owns one in-process agent conversation. Dropping it cancels the active run
 /// and releases the harness, tools and session storage.
 struct EmbeddedBridge {
@@ -341,6 +356,7 @@ struct EmbeddedBridge {
     workbench: Arc<crate::workbench::Workbench>,
     worker_labels: std::collections::BTreeMap<String, String>,
     efficiency: Option<Arc<crate::token_efficiency::TokenEfficiency>>,
+    settings: BridgeSettings,
     /// Provider turns seen, used as the cache's conversation clock.
     turn: u64,
 }
@@ -348,22 +364,23 @@ struct EmbeddedBridge {
 impl AgentBridge {
     #[cfg(test)]
     pub fn spawn_model(cwd: &Path, model: Option<&str>) -> Result<Self, String> {
-        Self::spawn_session(cwd, None, model)
+        Self::spawn_session(cwd, None, model, BridgeSettings::default())
     }
 
-    /// Reopen a durable shob conversation, optionally with a specific model.
+    #[cfg(test)]
     pub fn spawn_resumed(
         cwd: &Path,
         session: Option<&str>,
         model: Option<&str>,
     ) -> Result<Self, String> {
-        Self::spawn_session(cwd, session, model)
+        Self::spawn_session(cwd, session, model, BridgeSettings::default())
     }
 
     fn spawn_session(
         cwd: &Path,
         session: Option<&str>,
         model: Option<&str>,
+        settings: BridgeSettings,
     ) -> Result<Self, String> {
         let trace_id = crate::stream_timing::new_trace();
         if let Some(id) = session {
@@ -388,7 +405,8 @@ impl AgentBridge {
                 replay: None,
             })
         } else {
-            let backend = EmbeddedBridge::spawn_session(cwd, session, model, trace_id, &browser)?;
+            let backend =
+                EmbeddedBridge::spawn_session(cwd, session, model, trace_id, &browser, settings)?;
             Ok(Self {
                 backend: Backend::Embedded(backend),
                 trace_id,
@@ -426,8 +444,9 @@ impl AgentBridge {
         session: Option<&str>,
         model: Option<&str>,
         mode: PermissionMode,
+        settings: BridgeSettings,
     ) -> Result<Self, String> {
-        let bridge = Self::spawn_resumed(cwd, session, model)?;
+        let bridge = Self::spawn_session(cwd, session, model, settings)?;
         bridge.set_permission_mode(mode);
         Ok(bridge)
     }
@@ -789,6 +808,7 @@ impl EmbeddedBridge {
         model: Option<&str>,
         trace_id: u64,
         browser: &Turn,
+        settings: BridgeSettings,
     ) -> Result<Self, String> {
         let request_trace = trace_id;
         let phase_trace = trace_id;
@@ -843,9 +863,10 @@ impl EmbeddedBridge {
                  - For authorized code fixes with supported project tests, use verify. On failure, inspect \
                  the cause, correct the code and reverify. Stop after two repairs, on cancellation, on \
                  timeout, or if blocked. Never weaken tests or expand scope to get a pass.\n\
-                 - Starting a build or test only schedules it. Check status for the matching job ID, \
-                 command and exit result. Report timeouts and cancellations. A focused test does not \
-                 establish that the entire suite passes.",
+                 - Starting a build or test only schedules it. Continue independent work while it runs; \
+                 do not change its inputs. The completion report gives the job ID, command and exit result. \
+                 Use wait if you need the result immediately or no report was scheduled; do not poll. \
+                 Report timeouts and cancellations. A focused test does not establish that the entire suite passes.",
             );
         options.user_input = true;
         options.subagents = true;
@@ -895,12 +916,13 @@ impl EmbeddedBridge {
         // both hooks. Installed only when a feature is on, and disabled
         // wholesale by `SHOB_TOKEN_EFFICIENCY=0`, so an inert layer costs
         // nothing on the tool path.
-        let settings = crate::settings::load();
         if settings.auto_recall_project_notes {
             options.project_notes = Some(crate::workbench::relevant_notes);
         }
-        let efficiency =
-            crate::token_efficiency::layer_for_workspace(cwd, settings.token_efficiency.resolved());
+        let efficiency = crate::token_efficiency::layer_for_workspace(
+            cwd,
+            settings.token_efficiency.clone().resolved(),
+        );
         if let Some(layer) = &efficiency {
             options.before_tool_call = Some(crate::token_efficiency::compose_before_hook(
                 Arc::clone(layer),
@@ -964,6 +986,7 @@ impl EmbeddedBridge {
             permission,
             planning,
             efficiency,
+            settings,
             workbench,
             worker_labels: Default::default(),
             turn: 0,
@@ -1014,6 +1037,7 @@ impl EmbeddedBridge {
             self.model.as_deref(),
             self.trace_id,
             browser,
+            self.settings.clone(),
         )?;
         replacement
             .permission

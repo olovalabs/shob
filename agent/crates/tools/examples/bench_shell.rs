@@ -1,4 +1,5 @@
-//! Local shell latency benchmark: cargo run -p tools --example bench_shell -- 15
+//! Local shell latency benchmark (from agent/):
+//! cargo run -p tools --example bench_shell -- 15
 //! Samples include shell startup; no inference, network, approvals or UI rendering.
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -38,8 +39,43 @@ async fn main() {
     let dir = tempfile::tempdir().unwrap();
     let env = Arc::new(OsExecutionEnv::with_cwd(dir.path().into()));
     let tool = create_bash_tool(&ExecutionToolContext::new(env.clone(), None), None);
+    let explicit =
+        Arc::new(OsExecutionEnv::with_cwd(dir.path().into()).with_shell_path("/bin/bash".into()));
+    let explicit_tool = create_bash_tool(&ExecutionToolContext::new(explicit.clone(), None), None);
     let capture_env: Arc<dyn tools::ExecutionEnv> = env.clone();
+    for shell in [&env, &explicit] {
+        assert_eq!(
+            shell
+                .exec("printf ready", Default::default())
+                .await
+                .unwrap()
+                .stdout,
+            "ready"
+        );
+    }
+    let params = serde_json::json!({"command": "printf ready"});
     for _ in 0..samples {
+        for (name, shell, tool) in [
+            ("default", &env, &tool),
+            ("bash", &explicit, &explicit_tool),
+        ] {
+            let start = Instant::now();
+            let out = shell
+                .exec("printf ready", Default::default())
+                .await
+                .unwrap();
+            record(&times, &format!("builtin_exec_{name}"), start.elapsed());
+            assert_eq!(out.stdout, "ready");
+
+            let args = params.clone();
+            let start = Instant::now();
+            let result = tool
+                .execute("short", args, CancellationToken::new(), Arc::new(|_| {}))
+                .await
+                .unwrap();
+            record(&times, &format!("builtin_tool_{name}"), start.elapsed());
+            assert_eq!(text(&result), "ready");
+        }
         // Control measurement: only Command::spawn(), not scheduling or execution.
         let mut command = tokio::process::Command::new("/bin/bash");
         command
@@ -91,19 +127,6 @@ async fn main() {
             first_error.lock().unwrap().unwrap(),
         );
         record(&times, "exec_total", start.elapsed());
-
-        let explicit =
-            OsExecutionEnv::with_cwd(dir.path().into()).with_shell_path("/bin/bash".into());
-        let start = Instant::now();
-        assert_eq!(
-            explicit
-                .exec("printf ready", Default::default())
-                .await
-                .unwrap()
-                .stdout,
-            "ready"
-        );
-        record(&times, "explicit_shell_total", start.elapsed());
 
         let updates = Arc::new(Mutex::new(Vec::<(Duration, String)>::new()));
         let callback_updates = updates.clone();

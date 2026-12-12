@@ -40,6 +40,10 @@ See the guide for [building from source](docs/guide.md#prerequisites), [connecti
 
 The embedded desktop agent can [navigate code, debug programs, verify fixes and recall project notes](docs/agent-workbench.md). Debuggers and language servers run locally with your permissions. Notes are stored in plain text; don’t save secrets.
 
+### Agent content search
+
+The agent’s `grep` tool requires [bgrep](https://blood-lang.org/bgrep). Install it on `PATH` or set `SHOB_BGREP_BIN` to its absolute path. From a source checkout, `python3 scripts/install-bgrep.py` verifies and installs bgrep 0.1.7 in `~/.local/bin`, which Shob also checks when launched from the desktop. Use `--baseline` on older x86-64 Linux CPUs. The installer requires curl and does not overwrite an existing binary.
+
 ### Charts and diagrams
 
 In desktop agent chat, ask for an inline stacked bar chart. For example: “Chart weekly merged PRs by model, with switches for PR count and lines added.” Shob renders `shob-chart` blocks as interactive cards and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and carousel selections are temporary.
@@ -106,6 +110,8 @@ On its first desktop launch, Shob sends a random local install ID to `telemetry.
 ## Contributing
 
 Read the [contributing guide](CONTRIBUTING.md) to get started or the [architecture overview](ARCHITECTURE.md) to see how Shob works.
+
+On Linux and macOS, the agent runs simple literal `echo` and `printf` commands without spawning Bash when it can preserve their behavior. Set `SHOB_NATIVE_SHELL=0` to disable this fast path. It does not affect shells in terminal panes.
 
 ## License
 

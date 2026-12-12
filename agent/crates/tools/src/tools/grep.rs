@@ -4,7 +4,7 @@
 //! Read-only — goes through the `FileSystem` trait so it runs against both
 //! `OsExecutionEnv` and `InMemoryExecutionEnv`.
 //!
-//! Uses ripgrep's matcher and streaming searcher through the filesystem backend.
+//! Uses bgrep through the filesystem backend.
 //! Native searches honor ignore rules without first snapshotting the whole tree.
 
 use std::path::PathBuf;
@@ -133,7 +133,7 @@ impl GrepTool {
         Tool {
             name: "grep".to_string(),
             description: format!(
-                "Search file contents with ripgrep. mode=content returns matching lines with paths \
+                "Search file contents with bgrep. mode=content returns matching lines with paths \
                  and line numbers (default), files returns each matching path once, and count returns \
                  matching-line counts per file. Native directory searches respect ignore rules. \
                  Use patterns for OR, paths for multiple roots. Grouped in breadth-first filename order: \
@@ -215,17 +215,8 @@ impl AgentTool for GrepTool {
             )));
         }
 
-        let re = grep_regex::RegexMatcherBuilder::new()
-            .case_insensitive(input.ignore_case.unwrap_or(false))
-            .fixed_strings(input.literal.unwrap_or(false))
-            .multi_line(true)
-            .crlf(true)
-            .build_many(&patterns)
-            .map_err(|e| AgentError::Validation(format!("grep pattern invalid: {e}")))?;
-
         // Compile the optional glob filter. `has_separator` decides whether to
-        // match the full relative path (`**/*.ts`) or just the basename (`*.ts`),
-        // mirroring rg's basename-glob leniency.
+        // match the full relative path (`**/*.ts`) or just the basename (`*.ts`).
         let glob: Option<(globset::GlobMatcher, bool)> = match input.glob.as_deref() {
             Some(g) if !g.is_empty() => {
                 let compiled = globset::Glob::new(g)
@@ -302,7 +293,9 @@ impl AgentTool for GrepTool {
             .search_contents(
                 &search_path,
                 ContentSearch {
-                    matcher: re,
+                    patterns,
+                    literal: input.literal.unwrap_or(false),
+                    ignore_case: input.ignore_case.unwrap_or(false),
                     glob,
                     before_context,
                     after_context,
@@ -313,7 +306,6 @@ impl AgentTool for GrepTool {
                     display_base,
                     per_file_limit: per_file_limit.map(u64::from),
                     file_limit,
-                    fresh: input.fresh.unwrap_or(false),
                 },
                 cancel,
             )
@@ -449,7 +441,10 @@ fn check_cancel(signal: &CancellationToken) -> Result<(), AgentError> {
     Ok(())
 }
 
-/// Map a `FileError` into an `AgentError::Tool` (same shape as `read.rs`).
 fn file_err_to_agent(e: crate::error::FileError) -> AgentError {
-    AgentError::Tool(e.to_string())
+    if e.code == crate::error::FileErrorCode::Invalid {
+        AgentError::Validation(e.to_string())
+    } else {
+        AgentError::Tool(e.to_string())
+    }
 }
