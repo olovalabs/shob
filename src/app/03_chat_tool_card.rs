@@ -75,11 +75,253 @@ fn chat_tool_card(
     card
 }
 
+const THINKING_PREVIEW_BYTES: usize = 2 * 1024;
+const THINKING_PREVIEW_HEIGHT: f32 = 62.0;
+const THINKING_LINE_HEIGHT: f32 = 17.0;
+
+fn preview_end(text: &str, published: usize) -> usize {
+    let end = text.floor_char_boundary(published.min(text.len()));
+    let start = text.ceil_char_boundary(end.saturating_sub(THINKING_PREVIEW_BYTES));
+    let tail = text[start..end].trim_end();
+    if tail.is_empty() { 0 } else { start + tail.len() }
+}
+
+fn reasoning_viewport_top(rows: usize, height: f32) -> f32 {
+    (height - 5.0 - THINKING_LINE_HEIGHT * rows as f32).min(6.0)
+}
+
+fn reasoning_scroll_distance(previous: &[usize], next: &[usize], height: f32) -> f32 {
+    // A shared source-byte boundary identifies the same visual line before
+    // and after wrapping or pruning. Preserve its absolute position; changes
+    // to text on the existing last line must not move the entire viewport.
+    let old_top = reasoning_viewport_top(previous.len(), height);
+    let new_top = reasoning_viewport_top(next.len(), height);
+    previous.iter().enumerate().rev().find_map(|(old_row, start)| {
+        next.iter().position(|other| other == start).map(|new_row| {
+            (old_top - new_top + THINKING_LINE_HEIGHT * (old_row as f32 - new_row as f32))
+                .max(0.0)
+        })
+    }).unwrap_or(0.0)
+}
+
+#[derive(Default)]
+struct ReasoningScroll {
+    remaining: f32,
+    tick: Option<std::time::Instant>,
+}
+
+impl ReasoningScroll {
+    fn sample(
+        &mut self,
+        distance: f32,
+        now: std::time::Instant,
+        snap: bool,
+    ) -> (f32, bool) {
+        if let Some(tick) = self.tick.replace(now) {
+            let elapsed = now.saturating_duration_since(tick).as_secs_f32();
+            self.remaining *= (-elapsed / 0.052).exp();
+        }
+        // Retarget only for new visual rows, never for incoming bytes. Catch
+        // up immediately if a burst would leave more than one row out of view.
+        self.remaining = if snap {
+            0.0
+        } else {
+            (self.remaining + distance).min(THINKING_LINE_HEIGHT)
+        };
+        if self.remaining < 0.18 {
+            self.remaining = 0.0;
+        }
+        (self.remaining, self.remaining > 0.0)
+    }
+}
+
+struct ReasoningLayout {
+    source: SharedString,
+    start: usize,
+    end: usize,
+    size: gpui::Size<Pixels>,
+    font: gpui::Font,
+    color: Hsla,
+    lines: Vec<gpui::WrappedLine>,
+    starts: Vec<usize>,
+    top: f32,
+}
+
+impl ReasoningLayout {
+    fn shape(
+        text: &str,
+        range: std::ops::Range<usize>,
+        size: gpui::Size<Pixels>,
+        font: gpui::Font,
+        color: Hsla,
+        window: &mut Window,
+    ) -> Option<Self> {
+        let text: SharedString = text[range.clone()].into();
+        let run = gpui::TextRun { len: text.len(), font: font.clone(), color, ..Default::default() };
+        let width = (size.width - px(20.0)).max(px(1.0));
+        let lines = window.text_system()
+            .shape_text(text.clone(), px(12.0), &[run], Some(width), None).ok()?;
+        let mut start = range.start;
+        let mut starts = Vec::new();
+        for line in &lines {
+            starts.push(start);
+            starts.extend(line.wrap_boundaries().iter().map(|wrap| {
+                start + line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index
+            }));
+            start += line.len() + 1; // The newline between logical lines.
+        }
+        let top = reasoning_viewport_top(starts.len(), f32::from(size.height));
+        Some(Self {
+            source: text,
+            start: range.start,
+            end: range.end,
+            size,
+            font,
+            color,
+            lines: lines.into_vec(),
+            starts,
+            top,
+        })
+    }
+}
+
+#[derive(Default)]
+struct ReasoningViewport {
+    layout: Option<ReasoningLayout>,
+    scroll: ReasoningScroll,
+}
+
+impl ReasoningViewport {
+    fn update(
+        &mut self,
+        text: &str,
+        published: usize,
+        size: gpui::Size<Pixels>,
+        color: Hsla,
+        window: &mut Window,
+        reduced_motion: bool,
+    ) -> (f32, bool) {
+        let end = preview_end(text, published);
+        let font = window.text_style().font();
+        let cached = self.layout.as_ref().filter(|old| {
+            old.end <= end
+                && old.size == size && old.font == font && old.color == color
+                && text.get(old.start..old.end) == Some(old.source.as_ref())
+        });
+        let mut distance = 0.0;
+        let mut snap = reduced_motion || cached.is_none();
+        if cached.is_none_or(|old| old.end != end) {
+            let start = cached.map_or(0, |old| old.start);
+            let min_start = end.saturating_sub(THINKING_PREVIEW_BYTES);
+            let start = if start < min_start {
+                // Prune at a known wrapped-line start so pruning doesn't pull
+                // the remaining words onto different lines.
+                cached.and_then(|old| old.starts.iter().copied()
+                    .find(|&start| start >= min_start && text.is_char_boundary(start)))
+                    .unwrap_or_else(|| text.ceil_char_boundary(min_start))
+            } else {
+                start
+            };
+            let next = ReasoningLayout::shape(text, start..end, size, font, color, window);
+            if let (Some(old), Some(new)) = (cached, next.as_ref()) {
+                distance = reasoning_scroll_distance(&old.starts, &new.starts, f32::from(size.height));
+                snap |= new.start >= old.end;
+            }
+            self.layout = next;
+        }
+        self.scroll.sample(distance, std::time::Instant::now(), snap)
+    }
+}
+
+fn reasoning_edge(surface: Hsla, top: bool, strength: f32) -> Div {
+    let veil = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(if top { 19.0 } else { 12.0 }))
+        .bg(gpui::linear_gradient(
+            if top { 180.0 } else { 0.0 },
+            gpui::linear_color_stop(surface.opacity(strength), 0.0),
+            gpui::linear_color_stop(surface.opacity(0.0), 1.0),
+        ));
+    if top { veil.top_0() } else { veil.bottom_0() }
+}
+
+fn live_reasoning_preview(
+    id: SharedString,
+    index: usize,
+    message: &Arc<ChatMessage>,
+    published: usize,
+    tokens: ThemeTokens,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let end = preview_end(&message.text, published);
+    let has_text = end != 0;
+    let surface = tokens.card_bg;
+    let track = if has_text {
+        let state = window.use_keyed_state(id.clone(), cx, |_, _| {
+            std::rc::Rc::new(std::cell::RefCell::new(ReasoningViewport::default()))
+        }).read(cx).clone();
+        let message = Arc::clone(message);
+        canvas(
+            move |bounds, window, cx| {
+                let (offset, moving) = state.borrow_mut().update(
+                    &message.text, published, bounds.size, tokens.chat().foreground, window,
+                    cx.reduce_motion(),
+                );
+                if moving {
+                    window.request_animation_frame();
+                }
+                (state, offset)
+            },
+            |bounds, (state, offset), window, cx| {
+                let state = state.borrow();
+                let Some(layout) = &state.layout else { return };
+                let line_height = px(THINKING_LINE_HEIGHT);
+                let mut y = bounds.top() + px(layout.top + offset);
+                for line in &layout.lines {
+                    let next_y = y + line.size(line_height).height;
+                    if next_y > bounds.top() && y < bounds.bottom() {
+                        let _ = line.paint(
+                            gpui::point(bounds.left() + px(10.0), y), line_height,
+                            gpui::TextAlign::Left, None, window, cx,
+                        );
+                    }
+                    y = next_y;
+                }
+            },
+        ).absolute().size_full().into_any_element()
+    } else {
+        div().absolute().left(px(10.0)).top(px(5.0)).text_size(px(12.0))
+            .text_color(tokens.text_muted).child("Receiving reasoning…")
+            .into_any_element()
+    };
+    div()
+        .id(id)
+        .debug_selector(move || format!("thinking-live-preview-{index}"))
+        .w_full()
+        .min_w_0()
+        .h(px(THINKING_PREVIEW_HEIGHT))
+        .relative()
+        .overflow_hidden()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(tokens.border_subtle)
+        .bg(surface)
+        .child(track)
+        .when(has_text, |preview| {
+            preview
+                .child(reasoning_edge(surface, true, 0.8))
+                .child(reasoning_edge(surface, false, 0.8))
+        })
+}
+
 fn chat_thinking_row(
     pane_id: usize,
     worker: bool,
     index: usize,
-    message: &ChatMessage,
+    message: &Arc<ChatMessage>,
     running: bool,
     host: &UiHost,
     render: ChatRenderContext<'_>,
@@ -99,17 +341,12 @@ fn chat_thinking_row(
         .nth(81)
         .map_or(message.text.len(), |(index, _)| index);
     let heading = clip_tool_text(first_line(&message.text[..heading_end]), 80).0;
-    let label = if running { "Thinking" } else { "Thought" };
+    let label = if running { "Thinking…" } else { "Thought" };
 
     let title = div()
         .flex_shrink_0()
         .text_size(agent_appearance::FONT_SIZE)
         .child(label);
-    // The label already reads "Thinking" while streaming and "Thought" after.
-    // A repeating pulse here would repaint the window for the whole reasoning
-    // phase (AGENTS.md: no continuously repainting animations).
-    let title = title.into_any_element();
-
     let prefix = if worker { "worker-" } else { "" };
     let mut header = div()
         .id(SharedString::from(format!(
@@ -138,9 +375,12 @@ fn chat_thinking_row(
                 this.toggle_chat_message_expanded(pane_id, worker, index, cx);
             }
         }))
+        .when(running, |header| header.child(
+            div().size(px(6.0)).flex_shrink_0().rounded_full().bg(tokens.model_picker_accent),
+        ))
         .child(title);
 
-    if !expanded && !heading.is_empty() {
+    if !running && !expanded && !heading.is_empty() {
         header = header.child(
             div()
                 .min_w_0()
@@ -159,6 +399,19 @@ fn chat_thinking_row(
         .flex_col()
         .debug_selector(move || format!("thinking-row-{index}"))
         .child(header);
+
+    if running && !expanded {
+        let published = message.stream.as_ref().map_or(message.text.len(), |view| view.shown);
+        row = row.child(live_reasoning_preview(
+            SharedString::from(format!("{prefix}thinking-preview-{pane_id}-{index}")),
+            index,
+            message,
+            published,
+            tokens,
+            window,
+            cx,
+        ));
+    }
 
     if expanded {
         let body_id = SharedString::from(format!("{prefix}thinking-body-{pane_id}-{index}"));

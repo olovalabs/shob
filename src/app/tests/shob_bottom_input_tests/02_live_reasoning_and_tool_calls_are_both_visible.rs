@@ -371,6 +371,21 @@ fn reasoning_starts_folded_and_can_be_expanded_live_and_after_completion() {
     });
     cx.draw_frame().expect("draw live reasoning header");
     assert!(cx.debug_bounds("thinking-body-0").is_none());
+    let preview = cx.debug_bounds("thinking-live-preview-0").expect("compact live preview");
+    assert_eq!(preview.size.height, px(THINKING_PREVIEW_HEIGHT));
+    capture_chat_test(&mut cx, "reasoning-live.png");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let pane = s.pane_mut(pane_id).unwrap();
+        push_chat_event(
+            &mut pane.chat.messages,
+            agent_bridge::AgentEvent::Thinking("Latest reasoning at the bottom. ".repeat(128)),
+        );
+        pane.chat.invalidate_message_row(0);
+        pane.chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().expect("draw another burst of reasoning");
+    assert_eq!(cx.debug_bounds("thinking-live-preview-0"), Some(preview));
     let row = cx.debug_bounds("thinking-row-0").expect("thinking row");
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.draw_frame().expect("expand live reasoning");
@@ -400,6 +415,8 @@ fn reasoning_starts_folded_and_can_be_expanded_live_and_after_completion() {
         cx.notify();
     });
     cx.draw_frame().expect("draw completed reasoning header");
+    capture_chat_test(&mut cx, "reasoning-settled.png");
+    assert!(cx.debug_bounds("thinking-live-preview-0").is_none());
     assert!(cx.debug_bounds("thinking-body-0").is_none());
     let row = cx.debug_bounds("thinking-row-0").expect("thinking row");
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
@@ -1458,4 +1475,75 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
     }
     assert!(cx.debug_bounds("chat-code-unwrap").is_some());
     capture_chat_test(&mut cx, "agent-rich-markdown.png");
+}
+
+
+#[test]
+fn live_reasoning_preview_respects_published_utf8_boundaries() {
+    let text = "Readable বাংলা 🦀   \nnot published";
+    let unpublished = text.find("not published").unwrap();
+    assert_eq!(&text[..preview_end(text, unpublished)], "Readable বাংলা 🦀");
+    let emoji = text.find('🦀').unwrap();
+    assert_eq!(&text[..preview_end(text, emoji + 2)], "Readable বাংলা");
+}
+
+#[test]
+fn reasoning_scroll_only_moves_when_visual_lines_overflow() {
+    use std::time::{Duration, Instant};
+    let starts = &[0, 32, 80];
+    let next = &[0, 32, 80, 112];
+    let height = THINKING_PREVIEW_HEIGHT;
+    assert_eq!(reasoning_scroll_distance(starts, starts, height), 0.0);
+    assert_eq!(reasoning_scroll_distance(&[0], &[0, 32], height), 0.0);
+    let distance = reasoning_scroll_distance(starts, next, height);
+    assert!(distance > 0.0);
+    assert_eq!(reasoning_scroll_distance(next, &[32, 80, 112], height), 0.0);
+    assert_eq!(reasoning_scroll_distance(next, &[32, 80, 112, 144], height), THINKING_LINE_HEIGHT);
+
+    let start = Instant::now();
+    let mut scroll = ReasoningScroll::default();
+    assert_eq!(scroll.sample(0.0, start, false), (0.0, false));
+    let (initial, moving) = scroll.sample(distance, start, false);
+    assert!(moving && initial <= THINKING_LINE_HEIGHT);
+    let (later, moving) = scroll.sample(0.0, start + Duration::from_millis(60), false);
+    assert!(moving && later < initial);
+    assert_eq!(scroll.sample(0.0, start + Duration::from_secs(1), false), (0.0, false));
+    assert_eq!(scroll.sample(distance, start + Duration::from_secs(1), true), (0.0, false));
+}
+
+
+#[test]
+fn reasoning_viewport_waits_for_real_wraps_and_does_not_reuse_a_different_message() {
+    let mut app = TestAppContext::new();
+    let (mut cx, _) = open_app(&mut app);
+    let mut view = ReasoningViewport::default();
+    cx.update(|window, _| {
+        let viewport = gpui::size(px(200.0), px(THINKING_PREVIEW_HEIGHT));
+        let color = gpui::black();
+        let begin = "Short draft";
+        assert_eq!(view.update(begin, begin.len(), viewport, color, window, false), (0.0, false));
+        let extended = "Short draft continues.";
+        assert_eq!(view.update(extended, extended.len(), viewport, color, window, false), (0.0, false));
+        let wrapped = "Short draft continues.\nChecking the implementation.\nReviewing the result.\nReady for the answer.";
+        let (offset, moving) = view.update(wrapped, wrapped.len(), viewport, color, window, false);
+        assert!(moving && offset > 0.0 && offset <= THINKING_LINE_HEIGHT);
+        let replacement = "x".repeat(wrapped.len());
+        assert_eq!(view.update(&replacement, replacement.len(), viewport, color, window, false), (0.0, false));
+        assert_eq!(view.layout.as_ref().unwrap().source.as_ref(), replacement.as_str());
+        let burst = format!("{replacement}{}", "বাংলা 🙂 lorem. ".repeat(900));
+        view.update(&burst, burst.len(), viewport, color, window, false);
+        assert!(view.layout.as_ref().unwrap().source.len() <= THINKING_PREVIEW_BYTES);
+
+        // A single paragraph must behave the same way when actual native text
+        // wrapping, rather than an explicit newline, creates extra rows.
+        let mut flowing = ReasoningViewport::default();
+        let narrow = gpui::size(px(128.0), px(THINKING_PREVIEW_HEIGHT));
+        assert_eq!(flowing.update(begin, begin.len(), narrow, color, window, false), (0.0, false));
+        let paragraph = format!("{begin} {}", "checking the layout again ".repeat(8));
+        let (offset, moving) = flowing.update(&paragraph, paragraph.len(), narrow, color, window, false);
+        let layout = flowing.layout.as_ref().unwrap();
+        assert_eq!(layout.lines.len(), 1);
+        assert!(layout.starts.len() > 3);
+        assert!(moving && offset > 0.0 && offset <= THINKING_LINE_HEIGHT);
+    });
 }

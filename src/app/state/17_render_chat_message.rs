@@ -29,7 +29,7 @@ impl AppState {
         {
             let kind = match message.role {
                 ChatRole::Assistant => Some(crate::stream_timing::DeltaKind::Answer),
-                ChatRole::Thinking if message.expanded => {
+                ChatRole::Thinking if message.expanded || running && message.streaming => {
                     Some(crate::stream_timing::DeltaKind::Reasoning)
                 }
                 _ => None,
