@@ -130,7 +130,9 @@ impl TerminalConfig {
             line_height_multiplier: 1.2,
             padding: Edges::all(px(0.0)),
             scrollbar_color: colors.foreground(),
-            error_bg: colors.background().blend(colors.ansi_colors()[1].opacity(0.3)),
+            error_bg: colors
+                .background()
+                .blend(colors.ansi_colors()[1].opacity(0.3)),
             error_fg: colors.foreground(),
             colors,
             shell_token: String::new(),
