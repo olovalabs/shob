@@ -15,6 +15,8 @@ struct Job {
     done: Arc<Mutex<Option<String>>>,
     log: Arc<Mutex<VecDeque<u8>>>,
     stop: smol::channel::Sender<()>,
+    completed: smol::channel::Receiver<()>,
+    passed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 async fn drain(mut stream: impl smol::io::AsyncRead + Unpin, log: Arc<Mutex<VecDeque<u8>>>) {
@@ -144,6 +146,47 @@ impl Jobs {
         }).collect())
     }
 
+    pub(super) async fn verify(&self, cwd: &Path, path: Option<&str>) -> Result<Value> {
+        let started = self.start(cwd, "test", path).await?;
+        if let Some(id) = started["existing"].as_u64() {
+            return Err(format!(
+                "Test job {id} started earlier. Check status and verify again after it finishes; it may predate your changes."
+            ));
+        }
+        let id = started["started"].as_u64().ok_or("Missing test job")?;
+        let (completed, done, passed, log, failures) = {
+            let rows = self.rows.lock().unwrap();
+            let job = rows.iter().find(|j| j.id == id).ok_or("Test job expired")?;
+            let failures = rows
+                .iter()
+                .rev()
+                .filter(|j| j.id < id && j.command == job.command)
+                .take_while(|j| !j.passed.load(Ordering::Acquire))
+                .count();
+            (
+                job.completed.clone(),
+                job.done.clone(),
+                job.passed.clone(),
+                job.log.clone(),
+                failures,
+            )
+        };
+        let _ = completed.recv().await;
+        let state = done.lock().unwrap().clone().ok_or("Test job interrupted")?;
+        let bytes: Vec<u8> = log.lock().unwrap().iter().copied().collect();
+        let success = passed.load(Ordering::Acquire);
+        let next = if success {
+            "verified"
+        } else if failures >= 2 || matches!(state.as_str(), "cancelled" | "timed out") {
+            "stop and report the unresolved failure"
+        } else {
+            "inspect the failure, correct the implementation if authorized, then call verify again with the same path"
+        };
+        Ok(
+            json!({"id":id,"command":started["command"],"state":state,"passed":success,"next":next,"untrusted_output":String::from_utf8_lossy(&bytes)}),
+        )
+    }
+
     pub(super) async fn start(
         &self,
         cwd: &Path,
@@ -193,7 +236,11 @@ impl Jobs {
         let (stop, cancel) = smol::channel::bounded(1);
         let done = Arc::new(Mutex::new(None));
         let log = Arc::new(Mutex::new(VecDeque::new()));
+        let (finish, completed) = smol::channel::bounded::<()>(1);
+        let passed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         rows.push_back(Job {
+            completed,
+            passed: passed.clone(),
             id,
             command: label.clone(),
             done: done.clone(),
@@ -205,13 +252,15 @@ impl Jobs {
         let changed = self.changed.clone();
         smol::spawn(async move {
             let drain_both = smol::future::zip(drain(stdout, log.clone()), drain(stderr, log));
-            let result = smol::future::race(
+            let (result, success) = smol::future::race(
                 async {
                     let (status, _) = smol::future::zip(child.status(), drain_both).await;
-                    status.map(|s| s.to_string()).unwrap_or_else(err)
+                    status
+                        .map(|s| (s.to_string(), s.success()))
+                        .unwrap_or_else(|e| (err(e), false))
                 },
                 async {
-                    smol::future::race(
+                    let reason = smol::future::race(
                         async {
                             let _ = cancel.recv().await;
                             "cancelled"
@@ -221,8 +270,8 @@ impl Jobs {
                             "timed out"
                         },
                     )
-                    .await
-                    .to_owned()
+                    .await;
+                    (reason.to_owned(), false)
                 },
             )
             .await;
@@ -239,7 +288,9 @@ impl Jobs {
                 }
             }
             drop(child);
+            passed.store(success, Ordering::Release);
             *done.lock().unwrap() = Some(result);
+            drop(finish);
             changed.store(true, Ordering::Release);
             crate::agent_bridge::signal_wake();
         })

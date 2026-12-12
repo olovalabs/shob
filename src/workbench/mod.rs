@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod debugger;
 mod intelligence;
 pub(crate) mod jobs;
+mod memory;
 
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
@@ -110,6 +112,8 @@ impl Kernel {
 
 #[derive(Default)]
 pub(crate) struct Workbench {
+    index: intelligence::Index,
+    debugger: debugger::Debugger,
     py: Kernel,
     js: Kernel,
     pub(crate) jobs: jobs::Jobs,
@@ -121,14 +125,20 @@ impl Workbench {
         let root = cwd.to_owned();
         embedded::HostTool::new(embedded::ExternalToolDefinition {
             name: "workbench".into(),
-            description: "Project tools. map lists tracked source files. symbols, definition and references use an installed language server (path, 1-based line and UTF-16 column). python and javascript execute trusted code in persistent local processes without sandboxing; reset clears state. debug runs a Python path to a line breakpoint and returns stack and named variables. build and test launch background project tasks; path selects related tests. status lists jobs and logs; cancel requires job id. Check exit status before claiming success.".into(),
+            description: "Project tools. map lists tracked source files. symbols, definition, hover, references and workspace_symbols (query) use a warm language server selected by path; reset reindexes. Use 1-based line and UTF-16 column. recall searches untrusted project notes by query. Only on explicit user request remember (query key, note) or forget (exact query key); never store secrets. python and javascript execute trusted code in persistent local processes without sandboxing; reset clears state. debug takes a Python snapshot at line. debug_start launches adapter, program and optional argv to breakpoints (source path, lines). debug_breakpoints replaces lines per path. debug_threads, debug_stack (optional thread), debug_scopes and debug_evaluate (frame ID in ref, expression in query), debug_variables (variablesReference in ref), debug_resume (optional step and thread), debug_stop control that session. Execution and evaluation are unsandboxed. verify waits for project tests and returns the next repair step. build and test launch background project tasks; path selects related tests. status lists jobs and logs; cancel requires job id. Check exit status before claiming success.".into(),
             input_schema: json!({
                 "type":"object", "additionalProperties":false, "required":["action"],
                 "properties":{
-                    "action":{"type":"string","enum":["map","symbols","definition","references","python","javascript","debug","build","test","status","cancel"]},
+                    "action":{"type":"string","enum":["map","symbols","definition","references","hover","workspace_symbols","remember","recall","forget","python","javascript","debug","debug_start","debug_stop","debug_breakpoints","debug_threads","debug_stack","debug_scopes","debug_evaluate","debug_variables","debug_resume","build","test","verify","status","cancel"]},
                     "path":{"type":"string"}, "code":{"type":"string","maxLength":65536},
                     "reset":{"type":"boolean"}, "line":{"type":"integer","minimum":1},
                     "column":{"type":"integer","minimum":1}, "id":{"type":"integer","minimum":1},
+                    "query":{"type":"string","maxLength":2048},"note":{"type":"string","maxLength":2048},
+                    "adapter":{"type":"string","enum":["gdb","lldb","debugpy"]},"program":{"type":"string"},
+                    "argv":{"type":"array","items":{"type":"string","maxLength":1024},"maxItems":32},
+                    "lines":{"type":"array","items":{"type":"integer","minimum":1},"maxItems":32},
+                    "ref":{"type":"integer","minimum":0},"thread":{"type":"integer","minimum":0},
+                    "step":{"type":"string","enum":["continue","next","stepIn","stepOut"]},
                     "variables":{"type":"array","items":{"type":"string"},"maxItems":20}
                 }
             }),
@@ -158,12 +168,17 @@ impl Workbench {
                     Worker::spawn(cwd, python(), &["-I", "-u", "-c", include_str!("debug.py")])?;
                 deadline(30, worker.cell(&args)).await
             }
+            action if action.starts_with("debug_") => {
+                deadline(30, self.debugger.run(cwd, &args)).await
+            }
+            "remember" | "recall" | "forget" => memory::run(cwd, args).await,
+            "verify" => self.jobs.verify(cwd, args["path"].as_str()).await,
             "status" => Ok(self.jobs.status()),
             "cancel" => self.jobs.cancel(args["id"].as_u64().ok_or("missing id")?),
             "build" | "test" => self.jobs.start(cwd, action, args["path"].as_str()).await,
             "map" => deadline(10, intelligence::map(cwd)).await,
-            "symbols" | "definition" | "references" => {
-                deadline(35, intelligence::query(cwd, &args)).await
+            "symbols" | "definition" | "references" | "hover" | "workspace_symbols" => {
+                deadline(35, self.index.query(cwd, &args)).await
             }
             _ => Err("unknown workbench operation".into()),
         }
@@ -194,6 +209,30 @@ mod tests {
                     .unwrap(),
                 json!([])
             );
+        });
+    }
+
+    #[test]
+    #[ignore = "requires cargo on PATH"]
+    fn verification_reports_failure_then_success() {
+        smol::block_on(async {
+            let state = Workbench::default();
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = dir.path();
+            std::fs::write(
+                cwd.join("Cargo.toml"),
+                "[package]\nname='demo'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='lib.rs'\n",
+            )
+            .unwrap();
+            for passed in [false, true] {
+                std::fs::write(
+                    cwd.join("lib.rs"),
+                    format!("#[test] fn check() {{ assert!({passed}); }}"),
+                )
+                .unwrap();
+                let result = state.run(cwd, json!({"action":"verify"})).await.unwrap();
+                assert_eq!(result["passed"], passed, "{result}");
+            }
         });
     }
 

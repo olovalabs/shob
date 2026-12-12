@@ -38,6 +38,8 @@ With `shob` on your `PATH`, run `shob` for the terminal UI or `shob gui` for the
 
 See the guide for [building from source](docs/guide.md#prerequisites), [connecting existing agents](docs/guide.md#connect-your-agents), and [configuration](docs/guide.md#configuration).
 
+The embedded desktop agent can [navigate code, debug programs, verify fixes and recall project notes](docs/agent-workbench.md). Debuggers and language servers run locally with your permissions. Notes are stored in plain text; don’t save secrets.
+
 ### Charts and diagrams
 
 In desktop agent chat, ask for an inline stacked bar chart. For example: “Chart weekly merged PRs by model, with switches for PR count and lines added.” Shob renders `shob-chart` blocks as interactive cards and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and carousel selections are temporary.

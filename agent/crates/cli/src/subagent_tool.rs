@@ -71,6 +71,59 @@ pub(crate) struct SubagentTool {
     slots: tokio::sync::Semaphore,
 }
 
+fn automatic_role(task: &str, tools: Option<&[String]>) -> &'static str {
+    let lower = task.to_ascii_lowercase();
+    let words = || {
+        lower
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .filter(|s| !s.is_empty())
+    };
+    let first = words().next().unwrap_or_default();
+    if matches!(first, "audit" | "review" | "critique")
+        || words().any(|w| matches!(w, "deadlock" | "regression" | "concurrency" | "security"))
+    {
+        return "Reviewer";
+    }
+    let read_only = tools.is_none_or(|names| {
+        names.iter().all(|n| {
+            matches!(
+                n.as_str(),
+                "read" | "find" | "grep" | "ls" | "docs" | "batch" | "output"
+            )
+        })
+    });
+    if read_only
+        && task.len() <= 512
+        && matches!(
+            first,
+            "find" | "locate" | "list" | "identify" | "where" | "summarize"
+        )
+        && !words().any(|w| {
+            matches!(
+                w,
+                "implement"
+                    | "fix"
+                    | "write"
+                    | "add"
+                    | "change"
+                    | "edit"
+                    | "update"
+                    | "refactor"
+                    | "remove"
+                    | "replace"
+                    | "delete"
+                    | "debug"
+                    | "analyze"
+                    | "review"
+            )
+        })
+    {
+        "Explorer"
+    } else {
+        "Worker"
+    }
+}
+
 fn worker_limit() -> usize {
     std::env::var("SHOB_WORKERS")
         .ok()
@@ -110,7 +163,7 @@ impl SubagentTool {
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 120,
-                            "description": "Short display label or role (e.g. 'Researcher', 'Explorer', 'Reviewer'). Defaults to 'Worker'."
+                            "description": "Short display label or role (e.g. 'Researcher', 'Explorer', 'Reviewer'). Omit or use Auto for task-based routing. Worker inherits the parent model."
                         },
                         "tools": {
                             "type": "array",
@@ -301,7 +354,7 @@ impl AgentTool for SubagentTool {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("Worker")
+            .unwrap_or("Auto")
             .to_owned();
         if role.len() > 120 {
             return Err(AgentError::Validation(
@@ -350,6 +403,12 @@ impl AgentTool for SubagentTool {
             })
             .transpose()?;
 
+        let role = if role.eq_ignore_ascii_case("auto") {
+            automatic_role(&task, requested_tools.as_deref()).to_owned()
+        } else {
+            role
+        };
+
         // Bound admitted work separately from running work. Tokio's FIFO
         // semaphore releases on completion, cancellation and early returns.
         let _permit = self.acquire_permit()?;
@@ -394,7 +453,7 @@ impl AgentTool for SubagentTool {
                     "failed",
                     transcript_path.as_deref(),
                     format!("Could not start subagent: {error}"),
-                )
+                );
             }
         };
 
@@ -992,6 +1051,17 @@ mod tests {
         .unwrap();
         let _ = harness_cell.set(parent.downgrade());
         (parent, provider, harness_cell, env)
+    }
+
+    #[test]
+    fn automatic_roles_reserve_explorer_for_simple_lookups() {
+        assert_eq!(automatic_role("Locate parse()", None), "Explorer");
+        assert_eq!(automatic_role("Find and fix parse()", None), "Worker");
+        assert_eq!(automatic_role("Find a deadlock", None), "Reviewer");
+        assert_eq!(
+            automatic_role("Locate parse()", Some(&["edit".into()])),
+            "Worker"
+        );
     }
 
     #[test]

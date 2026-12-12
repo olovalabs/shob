@@ -16,9 +16,15 @@ These are live processes. They are not serialized into workspace history. Closin
 | List symbols in src/main.rs | `symbols` |
 | Find the definition at line 42, column 9 in src/main.rs | `definition` |
 | Find references to that identifier | `references` |
+| Show the type at that location | `hover` |
+| Search for Parser in this Rust workspace | `workspace_symbols` with a Rust source path and `query` |
+| Remember our test runner under the key "tests" | `remember` with `query` and `note` |
+| Look up or delete the tests note | `recall` or `forget` with `query` |
 | Run x = 39 in a Python cell, then evaluate x + 3 in another cell | `python` |
 | Run const x = 39 in JavaScript, then evaluate x + 3 | `javascript` |
 | Run sample.py up to line 12 and show the variable total | `debug` |
+| Break at line 42 in main.c using GDB, inspect x and step over the next statement | `debug_start`, `debug_stack`, `debug_evaluate`, `debug_resume` |
+| Test my change, fix failures and check again | `verify` |
 | Start a build check and continue reviewing files | `build` |
 | Test tests/parser.rs in the background | `test` |
 | Check the exit status and show the output tail | `status` |
@@ -26,7 +32,13 @@ These are live processes. They are not serialized into workspace history. Closin
 
 Install tools on the desktop process PATH. Python uses python3 on Unix and python on Windows. JavaScript uses node. Cells retain variables in separate, serialized processes per embedded session. A 30-second timeout or a cancelled cell discards that worker. Use an empty code string with reset set to true to clear state. No interactive stdin. Debug runs the script from the beginning and stops at the first matching line or unhandled exception. This is a single Python snapshot, without stepping, resume or native breakpoints.
 
-The native Rust LSP client starts a fresh server per query. It supports rust-analyzer, pyright-langserver, typescript-language-server, gopls and clangd. Locations in the request use one-based lines and UTF-16 columns. Replies retain raw LSP zero-based coordinates. Files must be inside the project and at most 2 MiB. Queries expire after 35 seconds. Cold indexes can return incomplete results.
+For interactive debugging, install GDB with DAP support, `lldb-dap`, or Python with `debugpy` available in isolated mode. Ask for `debug_start` with adapter (`gdb`, `lldb`, `debugpy`), project-local `program`, source `path`, `lines` and optional `argv`. `debug_breakpoints` replaces the lines for one file; use an empty list to clear them. Inspect threads, stack, scopes and variables. Frame IDs and variable references are valid only during the current stop. `debug_resume` accepts `continue`, `next`, `stepIn` or `stepOut`. `debug_stop` disconnects and requests termination. Only one launch per session; each call must finish within 30 seconds. No attach or external terminal. Evaluation can execute code. As with jobs, descendants can survive forced shutdown.
+
+The native Rust LSP client keeps one server and one open document per embedded session. It resyncs the queried source on each call. Changing servers, setting `reset`, or releasing the bridge drops the index. Other files can be stale if the server does not watch disk changes. It supports rust-analyzer, pyright-langserver, typescript-language-server, gopls and clangd. Locations in the request use one-based lines and UTF-16 columns. Replies retain raw LSP zero-based coordinates. Files must be inside the project and at most 2 MiB. Queries expire after 35 seconds. Cold indexes can return incomplete results.
+
+Project notes are plain text under `project-memory/` in Shob home, keyed by canonical working directory. They survive restart and are shared by chats in that directory, not other worktrees. Use only for non-sensitive facts. The agent is instructed to save or delete only on explicit request. Up to 64 keyed notes of 2 KiB each; recall returns up to five by exact key and keyword overlap. Recall is a tool call, not automatic transcript injection.
+
+`verify` waits for a test job and returns the exit outcome and output tail to the agent. The agent is instructed to make at most two authorized repairs and retest, stopping on timeout, cancellation or blockers. This is model-directed, not a guarantee of repair. Ordinary permission checks still apply.
 
 Two distinct jobs can run at once. Duplicate running commands share one job. Each job has a 15-minute limit. The first applicable root manifest selects the runner. Rust uses cargo check or cargo test with a specific integration target for tests/name.rs. Node uses npm run build or npm test. Python uses pytest when pyproject.toml or pytest.ini exists. Passing a Python module selects tests/test_NAME.py when present. Unsupported test paths fall back to the package suite. Review the actual returned command.
 
@@ -34,11 +46,11 @@ Two distinct jobs can run at once. Duplicate running commands share one job. Eac
 
 The admission limit stays at 16. Active workers default to the available processor count clamped to 2–8. SHOB_WORKERS overrides this within 1–16. Waiting workers acquire slots in FIFO order and can be cancelled. Existing tool concurrency limits can further reduce throughput.
 
-The Explorer and Reviewer roles request low and high effort respectively, clamped to model support. SHOB_EXPLORER_MODEL and SHOB_REVIEWER_MODEL accept exact model IDs in the current provider's catalog. Missing IDs fall back to the parent model. Other roles retain parent settings. This does not change the main conversation's model.
+An omitted role or `Auto` uses English task and tool hints to select Explorer for short lookups, Reviewer for reviews and high-risk analysis, or Worker otherwise. Explicit roles override this heuristic. The Explorer and Reviewer roles request low and high effort respectively, clamped to model support. SHOB_EXPLORER_MODEL and SHOB_REVIEWER_MODEL accept exact model IDs in the current provider's catalog. Missing IDs fall back to the parent model. Other roles retain parent settings. This does not change the main conversation's model.
 
 ## Checks
 
-With Rust and desktop dependencies installed, use `cargo test workbench` and `cargo test workbench -- --ignored` for the optional interpreter and mock LSP tests. Use a temporary SHOB_DATA_DIR and SHOB_DISABLE_RESTORE=1 for manual desktop runs.
+With Rust and desktop dependencies installed, use `cargo test workbench`. Run `cargo test workbench -- --ignored` for integrations requiring Python, Node, clangd, GCC, GDB with DAP and Cargo. Use a temporary SHOB_DATA_DIR and SHOB_DISABLE_RESTORE=1 for manual desktop runs.
 
 ## CLI comparison
 
@@ -48,5 +60,7 @@ python3 scripts/agent_benchmark.py --live --model PROVIDER/MODEL --shob /path/to
 ```
 
 The first command previews the test plan. The second makes up to 24 agent invocations and can incur provider charges. Run with both CLIs installed and authenticated in an isolated trusted environment. Use matching model, reasoning, provider and permission settings. Temporary repositories isolate fixtures, not agent permissions. The script does not grant approvals. Standard input is closed. Authentication failures and blocked edits can cause failures.
+
+For repository tasks, add `--suite repository --repairs 1` to either command. This runs two fixes against separate clean exports of Shob commit `67e05b3` (requires Git history, Python 3.12+ and Rust 2024). One tests UTF-8 output budgets and one tests path filtering. The grader compiles the proposed module with the original tests and independent assertions. Failed tests can trigger up to two extra invocations per task (`--repairs 0` by default) with the same model, existing edits and the last 4 KiB of diagnostics. The planner reports the maximum call count. Only use disposable environments: the grader runs agent-written code without sandboxing. Compare first passes separately from final passes. The selector is requested from both CLIs; verify the resolved model and any provider fallbacks independently.
 
 Four synthetic tasks cover import lookup, single-file edits, multi-file edits and search. Order alternates. The JSON lines report wall time, pass count, successful-run median and p95, plus median Shob/OMP time ratio on pairs where both passed. Ratios below 1 favor Shob. Compare correctness first. The CLI test excludes desktop startup, GUI rendering and the embedded workbench. For embedded timing use SHOB_STREAM_TIMINGS=1. No real comparison results are bundled.
