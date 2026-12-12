@@ -8,7 +8,7 @@
 //! `session/context.ts` port) — compaction's `tokens_before` path delegates to
 //! that module's no-options wrapper so the two never diverge.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use agent::message::AgentMessage;
 use ai::types::{AssistantMessage, Content, Message, Usage};
@@ -37,36 +37,66 @@ pub fn create_file_ops() -> FileOperations {
     FileOperations::default()
 }
 
-/// Add file operations from an assistant message's tool calls. Mirrors
-/// `extractFileOpsFromMessage`: only `assistant` messages, only `toolCall`
-/// blocks, classified by tool `name` (`read`/`write`/`edit`) using
-/// `arguments.path`.
-pub fn extract_file_ops_from_message(message: &AgentMessage, file_ops: &mut FileOperations) {
-    let assistant = match message {
-        AgentMessage::Assistant(a) => a,
-        _ => return,
-    };
-    for block in &assistant.content {
-        if let Content::ToolCall(call) = block {
-            let path = match call.arguments.get("path") {
-                Some(v) => match v.as_str() {
-                    Some(s) => s,
-                    None => continue,
-                },
-                None => continue,
-            };
-            match call.name.as_str() {
-                "read" => {
-                    file_ops.read.insert(path.to_string());
+const MAX_TRACKED_FILES: usize = 64;
+
+pub(super) fn record_path(files: &mut BTreeSet<String>, path: &str) {
+    if !path.is_empty()
+        && path.len() <= 1024
+        && !path.contains(['\n', '\r', '\0'])
+        && files.len() < MAX_TRACKED_FILES
+    {
+        files.insert(path.to_owned());
+    }
+}
+
+pub fn extract_completed_file_ops(messages: &[AgentMessage], file_ops: &mut FileOperations) {
+    let mut pending = HashMap::new();
+    for message in messages {
+        match message {
+            AgentMessage::Assistant(assistant) => {
+                pending.clear();
+                for block in &assistant.content {
+                    let Content::ToolCall(call) = block else {
+                        continue;
+                    };
+                    if matches!(
+                        call.name.as_str(),
+                        "read" | "write" | "edit" | "edit_many" | "ast_edit"
+                    ) {
+                        if pending.len() == 128 {
+                            break;
+                        }
+                        pending.insert(call.id.as_str(), call);
+                    }
                 }
-                "write" => {
-                    file_ops.written.insert(path.to_string());
-                }
-                "edit" => {
-                    file_ops.edited.insert(path.to_string());
-                }
-                _ => {}
             }
+            AgentMessage::ToolResult(result) => {
+                let Some(call) = pending.remove(result.tool_call_id.as_str()) else {
+                    continue;
+                };
+                if result.is_error || result.tool_name != call.name {
+                    continue;
+                }
+                if call.name == "edit_many" {
+                    if let Some(files) = call.arguments["files"].as_array() {
+                        for file in files.iter().take(MAX_TRACKED_FILES) {
+                            if let Some(path) = file["path"].as_str() {
+                                record_path(&mut file_ops.edited, path);
+                            }
+                        }
+                    }
+                } else if let Some(path) = call.arguments["path"].as_str() {
+                    match call.name.as_str() {
+                        "read" => record_path(
+                            &mut file_ops.read,
+                            path.strip_suffix(":raw").unwrap_or(path),
+                        ),
+                        "write" => record_path(&mut file_ops.written, path),
+                        _ => record_path(&mut file_ops.edited, path),
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -90,24 +120,31 @@ pub fn compute_file_lists(file_ops: &FileOperations) -> (Vec<String>, Vec<String
 /// `formatFileOperations`: empty input → `""`; non-empty → `"\n\n"` + sections
 /// joined `"\n\n"`.
 pub fn format_file_operations(read_files: &[String], modified_files: &[String]) -> String {
-    let mut sections: Vec<String> = Vec::new();
-    if !read_files.is_empty() {
-        sections.push(format!(
-            "<read-files>\n{}\n</read-files>",
-            read_files.join("\n")
-        ));
+    let mut output = String::new();
+    for (tag, files) in [
+        ("read-files", read_files),
+        ("modified-files", modified_files),
+    ] {
+        if files.is_empty() {
+            continue;
+        }
+        output.push_str(&format!("\n\n<{tag}>\n"));
+        let start = output.len();
+        for path in files {
+            let escaped = path
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            if output.len() - start + escaped.len() + 1 > 4096 {
+                output.push_str("[Additional paths omitted]\n");
+                break;
+            }
+            output.push_str(&escaped);
+            output.push('\n');
+        }
+        output.push_str(&format!("</{tag}>"));
     }
-    if !modified_files.is_empty() {
-        sections.push(format!(
-            "<modified-files>\n{}\n</modified-files>",
-            modified_files.join("\n")
-        ));
-    }
-    if sections.is_empty() {
-        String::new()
-    } else {
-        format!("\n\n{}", sections.join("\n\n"))
-    }
+    output
 }
 
 // ---------------------------------------------------------------------------
@@ -388,13 +425,12 @@ mod tests {
     }
 
     #[test]
-    fn extract_file_ops_classifies_read_write_edit() {
-        // Build a real assistant with three tool calls.
+    fn extract_file_ops_records_only_completed_reads_and_mutations() {
         let mut a = ai::types::AssistantMessage::empty(ai::types::Api::Faux, "faux", "faux", 1);
         a.content.push(Content::tool_call(
             "c1",
             "read",
-            serde_json::json!({"path": "/a"}),
+            serde_json::json!({"path": "/a:raw"}),
         ));
         a.content.push(Content::tool_call(
             "c2",
@@ -406,15 +442,42 @@ mod tests {
             "edit",
             serde_json::json!({"path": "/c"}),
         ));
-        let msg = AgentMessage::Assistant(Box::new(a));
+        a.content.push(Content::tool_call(
+            "c4",
+            "edit_many",
+            serde_json::json!({"files":[{"path":"/d"},{"path":"/e"}]}),
+        ));
+        a.content.push(Content::tool_call(
+            "c5",
+            "ast_edit",
+            serde_json::json!({"path":"/pending"}),
+        ));
+        let result = |id: &str, name: &str, is_error| -> AgentMessage {
+            ai::types::ToolResultMessage {
+                role: ai::types::ToolResultRole,
+                tool_call_id: id.into(),
+                tool_name: name.into(),
+                is_error,
+                content: Vec::new(),
+                details: None,
+                usage: None,
+                added_tool_names: Vec::new(),
+                timestamp: 0,
+            }
+            .into()
+        };
+        let messages = [
+            AgentMessage::Assistant(Box::new(a)),
+            result("c1", "read", false),
+            result("c3", "edit", true),
+            result("c4", "edit_many", false),
+            result("c2", "write", false),
+        ];
         let mut ops = create_file_ops();
-        extract_file_ops_from_message(&msg, &mut ops);
-        assert!(ops.read.contains("/a"));
-        assert!(ops.written.contains("/b"));
-        assert!(ops.edited.contains("/c"));
+        extract_completed_file_ops(&messages, &mut ops);
         let (read, modified) = compute_file_lists(&ops);
-        assert_eq!(read, vec!["/a".to_string()]);
-        assert_eq!(modified, vec!["/b".to_string(), "/c".to_string()]);
+        assert_eq!(read, ["/a"]);
+        assert_eq!(modified, ["/b", "/d", "/e"]);
     }
 
     #[test]
@@ -426,6 +489,11 @@ mod tests {
         assert!(s.contains("/a"));
         assert!(s.contains("<modified-files>"));
         assert!(s.contains("/c"));
+        let paths = vec!["/a<b>&c".into(), "x".repeat(4096)];
+        let s = format_file_operations(&[], &paths);
+        assert!(s.contains("/a&lt;b&gt;&amp;c"));
+        assert!(s.contains("[Additional paths omitted]"));
+        assert!(s.len() < 512);
     }
 
     #[test]

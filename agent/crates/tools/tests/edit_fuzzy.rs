@@ -127,6 +127,38 @@ async fn applies_disjoint_edits_and_returns_diffs() {
 }
 
 #[tokio::test]
+async fn snapshot_edit_rejects_a_file_that_changed_during_approval() {
+    let (env, ctx) = fresh_context();
+    let original = "\u{feff}same\r\nsame\r\n";
+    let modified = format!("{original}new line\r\n");
+    let args = serde_json::json!({
+        "path": "edit.txt",
+        "edits": [{"oldText": original, "newText": "same\nchanged\n"}],
+        "matchEntireFile": true
+    });
+    let tool = tools::create_edit_tool(&ctx);
+    let ai::types::Content::ToolCall(call) = ai::types::Content::tool_call(
+        "edit-anchor",
+        "edit",
+        serde_json::json!({"path":"edit.txt", "anchor":"cafe", "ops":"PUT 2:\nchanged"}),
+    ) else {
+        unreachable!()
+    };
+    assert!(ai::schema::validate_tool_arguments(tool.validation_schema(), &call).is_ok());
+    seed(&env, "edit.txt", modified.as_bytes().to_vec()).await;
+    let error = run_edit(tool.clone(), args.clone()).await.unwrap_err();
+    assert!(error.to_string().contains("changed since the anchor"));
+    assert_eq!(read_back(&env, "edit.txt").await, modified);
+
+    seed(&env, "edit.txt", original.as_bytes().to_vec()).await;
+    run_edit(tool, args).await.unwrap();
+    assert_eq!(
+        read_back(&env, "edit.txt").await,
+        "\u{feff}same\r\nchanged\r\n"
+    );
+}
+
+#[tokio::test]
 async fn rejects_overlapping_edits_and_leaves_file_unchanged() {
     let (env, ctx) = fresh_context();
     seed(&env, "edit.txt", b"one\ntwo\nthree\n".to_vec()).await;

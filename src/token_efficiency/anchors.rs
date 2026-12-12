@@ -3,20 +3,9 @@
 //!
 //! Borrowed from oh-my-pi's `hashline` mode (`crates/edit/src/modes/hashline/`:
 //! `[path#TAG]` headers, `PUT n.==m:` hunks, `<n`/`>n`/`<$` gap cursors), minus
-//! the clipboard registers, moves and syntactic-block locators. Shob's `edit`
-//! tool already validates `oldText` uniqueness and applies a diff, so the whole
-//! job here is *expansion*: turn an anchor operation into the `oldText`/`newText`
-//! pair the existing tool already understands.
-//!
-//! Two guards make this safe to expose to a model:
-//!
-//! - the tag must match the version this session last showed it (otherwise the
-//!   model is addressing lines from a file that has since changed);
-//! - the file's digest must still equal the recorded digest at expansion time,
-//!   so line numbers cannot have shifted between the two checks.
-//!
-//! Both failures produce a message that names the *current* tag, so the model
-//! can retry against the new version without a blind re-read.
+//! the clipboard registers, moves and syntactic-block locators. The tag must
+//! identify the last complete read. The file digest is verified before expansion,
+//! and the edit executor rechecks the exact snapshot after approval.
 
 use crate::token_efficiency::cache::ContentStamp;
 use crate::token_efficiency::hash::Digest;
@@ -133,8 +122,7 @@ impl std::fmt::Display for AnchorError {
     }
 }
 
-/// One expansion result: the `oldText`/`newText` pair for the existing `edit`
-/// tool, plus the new version's stamp so the ledger can advance.
+/// An edit at an exact line range in the snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpandedEdit {
     pub old_text: String,
@@ -145,11 +133,7 @@ pub struct ExpandedEdit {
 
 /// Expand `ops` against `content` (the file's current text).
 ///
-/// Operations are applied bottom-up so each op's line numbers still refer to the
-/// file the model saw. Each op becomes its own `oldText`/`newText` pair, which is
-/// exactly what `create_edit_tool` consumes; the tool re-checks uniqueness, so
-/// two overlapping ops fail there with its own message rather than corrupting
-/// the file here.
+/// Produce ranges in reverse order; all offsets refer to the original snapshot.
 pub fn expand(content: &str, ops: &[AnchorOp]) -> Result<Vec<ExpandedEdit>, AnchorError> {
     if ops.is_empty() {
         return Err(AnchorError::Invalid {
@@ -169,6 +153,35 @@ pub fn expand(content: &str, ops: &[AnchorOp]) -> Result<Vec<ExpandedEdit>, Anch
         edits.push(edit);
     }
     Ok(edits)
+}
+
+pub fn apply(content: &str, ops: &[AnchorOp]) -> Result<(String, usize), AnchorError> {
+    let edits = expand(content, ops)?;
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(content.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut output = String::with_capacity(content.len());
+    let mut cursor = 0;
+    let mut previous_end = 0;
+    let mut pre_image = 0;
+    for edit in edits.iter().rev() {
+        if edit.lines.start <= previous_end {
+            return Err(AnchorError::Invalid {
+                reason: "overlapping line operations".into(),
+            });
+        }
+        let start = starts[edit.lines.start - 1];
+        output.push_str(&content[cursor..start]);
+        output.push_str(&edit.new_text);
+        cursor = start + edit.old_text.len();
+        previous_end = edit.lines.end;
+        pre_image += edit.old_text.len();
+    }
+    output.push_str(&content[cursor..]);
+    if output == content {
+        return Err(AnchorError::NoChange);
+    }
+    Ok((output, pre_image))
 }
 
 fn expand_one(
@@ -466,9 +479,8 @@ mod tests {
     fn ledger_for(content: &str) -> crate::token_efficiency::cache::AnchorLedger {
         let stamp = stamp(content);
         crate::token_efficiency::cache::AnchorLedger {
-            tag: stamp.digest.as_bytes()[..4].try_into().unwrap(),
             stamp,
-            delivered_turn: 1,
+            call_id: "read-1".into(),
         }
     }
 

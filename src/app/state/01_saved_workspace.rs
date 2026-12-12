@@ -56,7 +56,8 @@ impl AppState {
                                     agent_draft,
                                     plan_mode: pane.chat.plan_mode,
                                     pending_plan: if self.settings.restore.agent_history { pane.chat.pending_plan.clone() } else { None },
-                                    queued_messages: pane.chat.follow_ups.iter().cloned().collect(),
+                                    queued_messages: pane.chat.deferred_delegation.iter().map(|waiting| waiting.prompt.clone())
+                                        .chain(pane.chat.follow_ups.iter().cloned()).take(16).collect(),
                                     command_history: pane
                                         .command_history
                                         .iter()

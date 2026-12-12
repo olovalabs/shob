@@ -126,7 +126,7 @@ fn parse_head_file(content: &str) -> Option<String> {
     }
 }
 
-fn git_cmd(dir: &Path) -> Command {
+pub(crate) fn git_cmd(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir);
     cmd.env("GIT_OPTIONAL_LOCKS", "0");

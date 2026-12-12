@@ -10,6 +10,8 @@ mod debugger;
 mod intelligence;
 pub(crate) mod jobs;
 mod memory;
+mod post_edit;
+mod verification;
 pub(crate) use memory::relevant_notes;
 
 type Result<T> = std::result::Result<T, String>;
@@ -143,6 +145,9 @@ impl Kernel {
 #[derive(Default)]
 pub(crate) struct Workbench {
     index: intelligence::Index,
+    diagnostics: post_edit::Diagnostics,
+    remember_verified_tests: bool,
+    semantic_project_notes: bool,
     debugger: debugger::Debugger,
     py: Kernel,
     js: Kernel,
@@ -157,6 +162,14 @@ enum Tool {
 }
 
 impl Workbench {
+    pub(crate) fn new(remember_verified_tests: bool, semantic_project_notes: bool) -> Self {
+        Self {
+            remember_verified_tests,
+            semantic_project_notes,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn lsp_tool(self: &Arc<Self>, cwd: &Path) -> embedded::HostTool {
         self.host_tool(cwd, Tool::Lsp, embedded::ExternalToolDefinition {
             name: "lsp".into(),
@@ -213,6 +226,8 @@ impl Workbench {
             "build",
             "test",
             "verify",
+            "last_verification",
+            "forget_verification",
             "status",
             "wait",
             "cancel",
@@ -220,7 +235,7 @@ impl Workbench {
         actions.extend_from_slice(intelligence::ACTIONS);
         self.host_tool(cwd, Tool::Workbench, embedded::ExternalToolDefinition {
             name: "workbench".into(),
-            description: "Project tools. map lists tracked source files. LSP actions use a warm language server selected by path; reset reindexes. Use 1-based line and UTF-16 column. rename takes new_name, proposal only. recall searches untrusted project notes by query. Only on explicit user request remember (query key, note) or forget (exact query key); never store secrets. python and javascript execute trusted code in persistent local processes without sandboxing; reset clears state. debug takes a Python snapshot at line. debug_start launches adapter, program and optional argv to breakpoints (source path, lines). debug_breakpoints replaces lines per path. debug_threads, debug_stack (optional thread), debug_scopes and debug_evaluate (frame ID in ref, expression in query), debug_variables (variablesReference in ref), debug_resume (optional step and thread), debug_stop control that session. Execution and evaluation are unsandboxed. verify waits for project tests and returns the next repair step. build and test launch background project tasks; path selects related tests. When the receipt says completion_report is true, keep doing independent work and the result will arrive automatically. Use wait with a job id if you need to block for that result; do not poll status. status lists jobs and logs; cancel takes a job id. Check exit status before claiming success.".into(),
+            description: "Project tools. map lists tracked source files. LSP actions use a warm language server selected by path; reset reindexes. Use 1-based line and UTF-16 column. rename takes new_name, proposal only. recall searches untrusted project notes by query. Only on explicit user request remember (query key, note) or forget (exact query key); never store secrets. python and javascript execute trusted code in persistent local processes without sandboxing; reset clears state. debug takes a Python snapshot at line. debug_start launches adapter, program and optional argv to breakpoints (source path, lines). debug_breakpoints replaces lines per path. debug_threads, debug_stack (optional thread), debug_scopes and debug_evaluate (frame ID in ref, expression in query), debug_variables (variablesReference in ref), debug_resume (optional step and thread), debug_stop control that session. Execution and evaluation are unsandboxed. verify waits for project tests and returns the next repair step. With verification memory enabled, last_verification gives advisory history, not evidence that current code passes. Never execute a stored command; use verify to check the current project. Only call forget_verification at the user's explicit request. build and test launch background project tasks; path selects related tests. When the receipt says completion_report is true, keep doing independent work and the result will arrive automatically. Use wait with a job id if you need to block for that result; do not poll status. status lists jobs and logs; cancel takes a job id. Check exit status before claiming success.".into(),
             input_schema: json!({
                 "type":"object", "additionalProperties":false, "required":["action"],
                 "properties":{
@@ -292,8 +307,15 @@ impl Workbench {
             action if action.starts_with("debug_") => {
                 deadline(30, self.debugger.run(cwd, &args)).await
             }
-            "remember" | "recall" | "forget" => memory::run(cwd, args).await,
-            "verify" => self.jobs.verify(cwd, args["path"].as_str()).await,
+            "remember" | "recall" | "forget" => {
+                memory::run(cwd, args, self.semantic_project_notes).await
+            }
+            "verify" => self.verify(cwd, args["path"].as_str()).await,
+            "last_verification" if self.remember_verified_tests => {
+                verification::history(cwd, false).await
+            }
+            "last_verification" => Err("Verification memory is disabled".into()),
+            "forget_verification" => verification::history(cwd, true).await,
             "status" => Ok(self.jobs.status()),
             "wait" => {
                 self.jobs
@@ -313,6 +335,24 @@ impl Workbench {
             _ => Err("unknown workbench operation".into()),
         }
     }
+
+    async fn verify(&self, cwd: &Path, path: Option<&str>) -> Result<Value> {
+        let learning_root = if self.remember_verified_tests && !embedded::is_child_execution() {
+            smol::fs::canonicalize(cwd).await.ok()
+        } else {
+            None
+        };
+        let (mut result, argv) = self
+            .jobs
+            .verify(learning_root.as_deref().unwrap_or(cwd), path)
+            .await?;
+        if result["passed"] == true
+            && let Some(root) = learning_root
+        {
+            result["remembered"] = verification::remember(root, argv).await.into();
+        }
+        Ok(result)
+    }
 }
 
 #[cfg(test)]
@@ -327,6 +367,7 @@ mod tests {
             for request in [
                 json!({}),
                 json!({"action":"shell"}),
+                json!({"action":"last_verification"}),
                 json!({"action":"cancel","id":1}),
                 json!({"action":"wait","id":1}),
                 json!({"action":"debug","path":"test.py","line":0}),
@@ -358,7 +399,14 @@ mod tests {
                 "[package]\nname='demo'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='lib.rs'\n",
             )
             .unwrap();
-            for passed in [false, true] {
+            for (passed, remaining) in [
+                (false, 2),
+                (false, 1),
+                (false, 0),
+                (true, 0),
+                (false, 2),
+                (true, 0),
+            ] {
                 std::fs::write(
                     cwd.join("lib.rs"),
                     format!("#[test] fn check() {{ assert!({passed}); }}"),
@@ -366,6 +414,12 @@ mod tests {
                 .unwrap();
                 let result = state.run(cwd, json!({"action":"verify"})).await.unwrap();
                 assert_eq!(result["passed"], passed, "{result}");
+                assert_eq!(result["repair_attempts_left"], remaining);
+                assert_eq!(
+                    state.jobs.take_repair_job(),
+                    result["id"].as_u64().filter(|_| remaining > 0)
+                );
+                assert_eq!(state.jobs.take_repair_job(), None);
             }
         });
     }

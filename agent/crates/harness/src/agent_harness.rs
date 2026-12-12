@@ -5160,6 +5160,42 @@ impl AgentHarness {
             if let Some(error) = settle_state.identity_error() {
                 return Err(HarnessError::io(error));
             }
+            // A rejected first generation has no tool effects. Retry it once only
+            // if a smaller local checkpoint can be committed without another LLM call.
+            let overflow = retry_attempt == 0
+                && !from_assistant
+                && retry_policy.enabled
+                && retry_policy.max_retries > 0
+                && snap.compaction.enabled
+                && build_opts.entry_transforms.is_empty()
+                && build_opts.entry_projectors.is_empty()
+                && !signal.is_cancelled()
+                && matches!(attempt_result.as_deref(), Ok([AgentMessage::Assistant(a)])
+                    if a.stop_reason == StopReason::Error
+                    && a.content.iter().all(|c| matches!(c, ai::types::Content::Text(t) if t.text.is_empty()))
+                    && a.error_message.as_deref().is_some_and(is_context_rejection));
+            if overflow {
+                let messages = self.branch_context_default().await?.messages;
+                let tokens = estimate_context_tokens(&messages).tokens;
+                let mut settings = snap.compaction;
+                settings.keep_recent_tokens = settings.keep_recent_tokens.min(512);
+                let Some(prep) = prepare_automatic(messages, settings, tokens, self.view())
+                    .await
+                    .map_err(session_to_harness_err)?
+                else {
+                    break attempt_result;
+                };
+                let Some(checkpoint) =
+                    crate::compaction::recover_overflow(prep, snap.model.context_window as i64)
+                else {
+                    break attempt_result;
+                };
+                if signal.is_cancelled() {
+                    break attempt_result;
+                }
+                self.persist_compaction_entry(&run_id, &checkpoint, CompactionReason::Overflow)
+                    .await?;
+            }
             let retry_error = attempt_result
                 .as_ref()
                 .ok()
@@ -5171,7 +5207,12 @@ impl AgentHarness {
                 })
                 .filter(|assistant| {
                     assistant.stop_reason == StopReason::Error
-                        && crate::compaction::is_retryable_assistant_error(assistant)
+                        && (overflow
+                            || (!assistant
+                                .error_message
+                                .as_deref()
+                                .is_some_and(is_context_rejection)
+                                && crate::compaction::is_retryable_assistant_error(assistant)))
                 })
                 .map(|assistant| {
                     assistant
@@ -6668,6 +6709,22 @@ mod queue_tests {
 // ===========================================================================
 // Free helpers
 // ===========================================================================
+
+fn is_context_rejection(message: &str) -> bool {
+    let prefix = message
+        .chars()
+        .take(1024)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    [
+        "context_length_exceeded",
+        "maximum context length",
+        "prompt is too long",
+        "input exceeds the context window",
+    ]
+    .iter()
+    .any(|phrase| prefix.contains(phrase))
+}
 
 /// Map a [`SessionError`] to a [`HarnessError`]. Session storage failures
 /// surface as `Io`; invalid-lane errors surface as `InvalidLane`.

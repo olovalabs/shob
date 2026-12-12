@@ -19,8 +19,8 @@ use crate::compaction::compaction::{
     complete_simple_with_retries, now_ms, CompactionLlmOptions, SUMMARIZATION_SYSTEM_PROMPT,
 };
 use crate::compaction::tokens::{
-    compute_file_lists, create_file_ops, estimate_tokens, extract_file_ops_from_message,
-    format_file_operations, serialize_conversation, FileOperations,
+    compute_file_lists, create_file_ops, estimate_tokens, extract_completed_file_ops,
+    format_file_operations, record_path, serialize_conversation, FileOperations,
 };
 use crate::error::SessionResult;
 use crate::messages::convert_to_llm;
@@ -149,7 +149,7 @@ pub async fn collect_entries_for_branch_summary<S: SessionTree + ?Sized>(
             return Ok(CollectEntriesResult {
                 entries: Vec::new(),
                 common_ancestor_id: None,
-            })
+            });
         }
     };
 
@@ -217,7 +217,7 @@ pub fn prepare_branch_entries(entries: &[Entry], token_budget: i64) -> BranchPre
                 if let Some(arr) = details_value.get("readFiles").and_then(|v| v.as_array()) {
                     for f in arr {
                         if let Some(s) = f.as_str() {
-                            file_ops.read.insert(s.to_string());
+                            record_path(&mut file_ops.read, s);
                         }
                     }
                 }
@@ -227,7 +227,7 @@ pub fn prepare_branch_entries(entries: &[Entry], token_budget: i64) -> BranchPre
                 {
                     for f in arr {
                         if let Some(s) = f.as_str() {
-                            file_ops.edited.insert(s.to_string());
+                            record_path(&mut file_ops.edited, s);
                         }
                     }
                 }
@@ -242,7 +242,6 @@ pub fn prepare_branch_entries(entries: &[Entry], token_budget: i64) -> BranchPre
                 Some(m) => m,
                 None => continue,
             };
-            extract_file_ops_from_message(&message, &mut file_ops);
             let tokens = estimate_tokens(&message);
             if total_tokens + tokens > token_budget {
                 if matches!(entry, Entry::Compaction(_) | Entry::BranchSummary(_))
@@ -260,13 +259,13 @@ pub fn prepare_branch_entries(entries: &[Entry], token_budget: i64) -> BranchPre
         // No budget → include everything in chronological order.
         for entry in entries {
             if let Some(message) = get_message_from_entry(entry) {
-                extract_file_ops_from_message(&message, &mut file_ops);
                 total_tokens += estimate_tokens(&message);
                 messages.push(message);
             }
         }
     }
 
+    extract_completed_file_ops(&messages, &mut file_ops);
     BranchPreparation {
         messages,
         file_ops,
@@ -278,8 +277,7 @@ pub fn prepare_branch_entries(entries: &[Entry], token_budget: i64) -> BranchPre
 // Prompts — verbatim from branch-summarization.ts
 // ---------------------------------------------------------------------------
 
-const BRANCH_SUMMARY_PREAMBLE: &str =
-    "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n";
+const BRANCH_SUMMARY_PREAMBLE: &str = "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n";
 
 const BRANCH_SUMMARY_PROMPT: &str = "Create a structured summary of this conversation branch for context when returning later.\n\nUse this EXACT format:\n\n## Goal\n[What was the user trying to accomplish in this branch?]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Work that was started but not finished]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Next Steps\n1. [What should happen next to continue this work]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages.";
 

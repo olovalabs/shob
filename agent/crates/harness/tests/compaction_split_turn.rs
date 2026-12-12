@@ -67,6 +67,7 @@ fn split_preparation(messages: Vec<AgentMessage>) -> CompactionPreparation {
         is_split_turn: true,
         tokens_before: 100,
         previous_summary: None,
+        previous_checklist: None,
         file_ops: FileOperations::default(),
         settings: CompactionSettings {
             enabled: true,

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use agent::message::AgentMessage;
 use ai::types::Content;
 
-use super::compaction::{checkpoint, prepare_projected};
+use super::compaction::{carry_checklist, checklist_footer, checkpoint, prepare_projected};
 use super::CompactionSettings;
 use super::{
     compact, estimate_tokens, CompactResult, CompactionError, CompactionLlmOptions,
@@ -66,7 +66,7 @@ pub(crate) async fn prepare_automatic(
 
 /// Shorten only reproducible observations. Keep the complete call/result
 /// envelope, failure diagnostics, signed text, images and stateful tools.
-fn shorten(message: &mut AgentMessage) -> Option<i64> {
+fn shorten(message: &mut AgentMessage, superseded: bool) -> Option<i64> {
     let AgentMessage::ToolResult(result) = message else {
         return None;
     };
@@ -83,7 +83,16 @@ fn shorten(message: &mut AgentMessage) -> Option<i64> {
         return None;
     };
     let text = &block.text;
-    if text.len() < MIN_RESULT_BYTES || block.text_signature.is_some() {
+    if block.text_signature.is_some() {
+        return None;
+    }
+    if superseded && text.len() > PREVIEW_EDGE_BYTES {
+        let notice = "[Read superseded by a newer full read below.]";
+        let saved = (text.len() - notice.len()) / 4;
+        block.text = notice.into();
+        return Some(saved as i64);
+    }
+    if text.len() < MIN_RESULT_BYTES {
         return None;
     }
     let mut head = PREVIEW_EDGE_BYTES;
@@ -123,9 +132,102 @@ impl io::Write for Remaining {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Priority {
+    Superseded,
+    Ordinary,
+    Modified,
+}
+
+// Only a complete, still-retained read can replace earlier source. A cached
+// reference, outline or ranged read may itself depend on the older output.
+fn read_priorities(
+    prep: &CompactionPreparation,
+    history: usize,
+) -> [Priority; MAX_CHECKPOINT_MESSAGES] {
+    let mut priorities = [Priority::Ordinary; MAX_CHECKPOINT_MESSAGES];
+    let mut pending = std::collections::HashMap::new();
+    let mut earlier = Vec::new();
+    let mut refreshed = std::collections::HashSet::new();
+    for (i, message) in prep
+        .messages_to_summarize
+        .iter()
+        .chain(&prep.turn_prefix_messages)
+        .chain(&prep.retained_tail)
+        .enumerate()
+    {
+        match message {
+            AgentMessage::Assistant(turn) => {
+                pending.clear();
+                for block in turn.content.iter().take(MAX_RESULTS) {
+                    let Content::ToolCall(call) = block else {
+                        continue;
+                    };
+                    if call.name != "read" || call.namespace.is_some() {
+                        continue;
+                    }
+                    let Some(args) = call.arguments.as_object() else {
+                        continue;
+                    };
+                    if args.len() != 1 {
+                        continue;
+                    }
+                    if let Some(path) = args
+                        .get("path")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|s| !s.is_empty() && s.len() <= 4096)
+                    {
+                        pending.insert(call.id.as_str(), path);
+                    }
+                }
+            }
+            AgentMessage::ToolResult(result) => {
+                let Some(path) = pending.remove(result.tool_call_id.as_str()) else {
+                    continue;
+                };
+                if result.is_error
+                    || result.tool_name != "read"
+                    || !result.added_tool_names.is_empty()
+                {
+                    continue;
+                }
+                let [Content::Text(block)] = result.content.as_slice() else {
+                    continue;
+                };
+                if block.text_signature.is_some() {
+                    continue;
+                }
+                if i < history {
+                    earlier.push((i, path));
+                } else if block.text.len() >= MIN_RESULT_BYTES
+                    && !result.details.as_ref().is_some_and(|d| {
+                        d["partial"] == true
+                            || d["outline"] == true
+                            || !d["truncation"].is_null()
+                            || !d["next_offset"].is_null()
+                    })
+                {
+                    refreshed.insert(path);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (index, path) in earlier {
+        let file = path.strip_suffix(":raw").unwrap_or(path);
+        if refreshed.contains(path) {
+            priorities[index] = Priority::Superseded;
+        } else if prep.file_ops.edited.contains(file) || prep.file_ops.written.contains(file) {
+            priorities[index] = Priority::Modified;
+        }
+    }
+    priorities
+}
+
 fn prune(prep: &mut CompactionPreparation, window: i64) -> bool {
     let history = prep.messages_to_summarize.len() + prep.turn_prefix_messages.len();
     let total = history + prep.retained_tail.len();
+    let priorities = (total <= MAX_CHECKPOINT_MESSAGES).then(|| read_priorities(prep, history));
     // The token cut can precede a newly injected notice. Never shorten the
     // last tool batch before an assistant has had a chance to consume it.
     let protected = prep
@@ -136,25 +238,54 @@ fn prune(prep: &mut CompactionPreparation, window: i64) -> bool {
         .rev()
         .position(AgentMessage::is_assistant)
         .map_or(0, |after| total - after - 1);
-    let saved: i64 = prep
-        .messages_to_summarize
-        .iter_mut()
-        .chain(&mut prep.turn_prefix_messages)
-        .take(protected)
-        .filter_map(shorten)
-        .take(MAX_RESULTS)
-        .sum();
-    // Leave headroom for the summary envelope and estimation error. Use the
-    // original provider usage, not a fresh estimate that drops prompt/tools.
+    // Preserve edited source if pruning recoverable observations buys enough headroom.
     let target =
         window - prep.settings.reserve_tokens - prep.settings.reserve_tokens.clamp(256, 2048);
-    if saved == 0 || prep.tokens_before - saved > target || total > MAX_CHECKPOINT_MESSAGES {
-        return false;
+    let mut saved = 0;
+    let mut count = 0;
+    for priority in [Priority::Superseded, Priority::Ordinary, Priority::Modified] {
+        if priorities.is_none() && priority != Priority::Ordinary {
+            continue;
+        }
+        let before = saved;
+        for (i, message) in prep
+            .messages_to_summarize
+            .iter_mut()
+            .chain(&mut prep.turn_prefix_messages)
+            .take(protected)
+            .enumerate()
+        {
+            if priorities.as_ref().is_some_and(|p| p[i] != priority) {
+                continue;
+            }
+            if let Some(credit) = shorten(message, priority == Priority::Superseded) {
+                saved += credit;
+                count += 1;
+                if count == MAX_RESULTS {
+                    break;
+                }
+            }
+        }
+        if saved > before
+            && prep.tokens_before - saved <= target
+            && priorities.is_some()
+            && fits_checkpoint(prep, target)
+        {
+            return true;
+        }
+        if count == MAX_RESULTS {
+            break;
+        }
     }
+    false
+}
+
+fn fits_checkpoint(prep: &CompactionPreparation, target: i64) -> bool {
     if serde_json::to_writer(
         Remaining(MAX_CHECKPOINT_BYTES),
         &(
             &prep.previous_summary,
+            &prep.previous_checklist,
             &prep.messages_to_summarize,
             &prep.turn_prefix_messages,
             &prep.retained_tail,
@@ -180,7 +311,11 @@ fn prune(prep: &mut CompactionPreparation, window: i64) -> bool {
         .chain(&prep.retained_tail)
         .map(estimate_tokens)
         .sum();
-    remaining + summary_tokens <= target
+    let checklist_tokens = prep
+        .previous_checklist
+        .as_ref()
+        .map_or(0, |list| checklist_footer(list).len().div_ceil(4) as i64);
+    remaining + summary_tokens + checklist_tokens <= target
 }
 
 pub(crate) async fn compact_automatic(
@@ -190,12 +325,36 @@ pub(crate) async fn compact_automatic(
     if opts.signal.is_cancelled() {
         return Err(CompactionError::aborted("Compaction cancelled"));
     }
-    if !prune(&mut prep, opts.model.context_window as i64) {
+    let window = opts.model.context_window as i64;
+    let local = if prep.tokens_before >= 64_000 {
+        let (prepared, fits) = tokio::task::spawn_blocking(move || {
+            let fits = prune(&mut prep, window);
+            (prep, fits)
+        })
+        .await
+        .map_err(|_| CompactionError::summarization_failed("Local compaction interrupted"))?;
+        prep = prepared;
+        fits
+    } else {
+        prune(&mut prep, window)
+    };
+    if !local {
         return compact(&prep, opts).await;
     }
     if opts.signal.is_cancelled() {
         return Err(CompactionError::aborted("Compaction cancelled"));
     }
+    Ok(local_checkpoint(prep))
+}
+
+pub(crate) fn recover_overflow(
+    mut prep: CompactionPreparation,
+    window: i64,
+) -> Option<CompactResult> {
+    prune(&mut prep, window).then(|| local_checkpoint(prep))
+}
+
+fn local_checkpoint(prep: CompactionPreparation) -> CompactResult {
     let mut tail = prep.messages_to_summarize;
     tail.reserve(prep.turn_prefix_messages.len() + prep.retained_tail.len());
     tail.extend(prep.turn_prefix_messages);
@@ -203,13 +362,16 @@ pub(crate) async fn compact_automatic(
     let summary = prep.previous_summary.unwrap_or_else(|| {
         "Older tool outputs were shortened. The conversation and recent results follow.".into()
     });
-    Ok(checkpoint(
+    let active_checklist =
+        carry_checklist(&tail, std::iter::empty(), prep.previous_checklist.as_ref());
+    checkpoint(
         summary,
         prep.tokens_before,
         None,
         tail,
         &prep.file_ops,
-    ))
+        active_checklist,
+    )
 }
 
 #[cfg(test)]
@@ -372,19 +534,79 @@ mod tests {
     }
 
     #[test]
+    fn local_pruning_keeps_the_edited_file_when_other_reads_free_enough_space() {
+        let mut prep = preparation();
+        prep.file_ops.edited.insert("old.rs".into());
+        prep.turn_prefix_messages.push(call("unrelated.rs"));
+        prep.turn_prefix_messages
+            .push(result("unrelated.rs", "x".repeat(50_000)));
+        prep.tokens_before = 24_000;
+        assert!(prune(&mut prep, 18_000));
+        let results = prep
+            .messages_to_summarize
+            .iter()
+            .chain(&prep.turn_prefix_messages)
+            .filter_map(|m| match m {
+                AgentMessage::ToolResult(t) => Some(Content::text_only(&t.content, "").len()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(results[0] > 30_000 && results[1] < MIN_RESULT_BYTES);
+    }
+
+    #[test]
+    fn checkpoint_drops_obsolete_full_reads_but_not_distinct_ranges_or_failed_refreshes() {
+        for (partial, failed, superseded) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let mut prep = preparation();
+            let AgentMessage::Assistant(turn) = &mut prep.retained_tail[0] else {
+                panic!()
+            };
+            let Content::ToolCall(read) = &mut turn.content[0] else {
+                panic!()
+            };
+            read.arguments = serde_json::json!({"path":"old.rs"});
+            if partial {
+                read.arguments["offset"] = 5.into();
+            }
+            let AgentMessage::ToolResult(result) = &mut prep.retained_tail[1] else {
+                panic!()
+            };
+            result.is_error = failed;
+            let tail = prep.retained_tail.clone();
+            assert!(prune(&mut prep, 12_000));
+            assert_eq!(prep.retained_tail, tail);
+            let old = prep
+                .messages_to_summarize
+                .iter()
+                .chain(&prep.turn_prefix_messages)
+                .find_map(|m| match m {
+                    AgentMessage::ToolResult(t) => Some(Content::text_only(&t.content, "")),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(old.contains("superseded"), superseded);
+            assert_eq!(old.contains("head"), !superseded);
+        }
+    }
+
+    #[test]
     fn never_shortens_errors_stateful_tools_or_unconsumed_output() {
         let mut msg = result("id", "e".repeat(3000));
         let AgentMessage::ToolResult(t) = &mut msg else {
             panic!()
         };
         t.is_error = true;
-        assert_eq!(shorten(&mut msg), None);
+        assert_eq!(shorten(&mut msg, false), None);
         let AgentMessage::ToolResult(t) = &mut msg else {
             panic!()
         };
         t.is_error = false;
         t.tool_name = "edit".into();
-        assert_eq!(shorten(&mut msg), None);
+        assert_eq!(shorten(&mut msg, false), None);
         let mut prep = preparation();
         prep.retained_tail.clear();
         let original = prep.turn_prefix_messages.clone();

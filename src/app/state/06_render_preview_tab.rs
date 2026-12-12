@@ -583,6 +583,14 @@ impl AppState {
                 .and_then(|pane| self.active_tool_panel(pane))
                 .is_some_and(|pane| pane.id == pane_id)
         });
+        if self.pane_ref(pane_id).is_some_and(|pane| {
+            Self::is_delegated_thread(pane)
+                || self.thread_targets(pane_id).any(|target| {
+                    target.chat.deferred_delegation.as_ref().is_some_and(|waiting| waiting.owner == pane_id)
+                })
+        }) {
+            let _ = self.stop_thread_with_children(pane_id, agent_bridge::PermissionMode::Full, cx);
+        }
 
         let mut session_removed = false;
         let mut needs_new_session = false;

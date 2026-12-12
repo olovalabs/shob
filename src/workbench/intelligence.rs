@@ -154,6 +154,15 @@ impl Index {
     }
 
     pub(super) async fn query(&self, cwd: &Path, args: &Value) -> Result<Value> {
+        self.query_server(cwd, args, false).await
+    }
+
+    pub(super) async fn warm_diagnostics(&self, cwd: &Path, path: &str) -> Result<Value> {
+        self.query_server(cwd, &json!({"action":"diagnostics","path":path}), true)
+            .await
+    }
+
+    async fn query_server(&self, cwd: &Path, args: &Value, warm_only: bool) -> Result<Value> {
         let root = smol::fs::canonicalize(cwd).await.map_err(err)?;
         let path = smol::fs::canonicalize(root.join(args["path"].as_str().ok_or("path required")?))
             .await
@@ -190,38 +199,56 @@ impl Index {
             .map_err(|_| "Invalid file URI")?
             .to_string();
         let (method, params) = request_params(args, &uri)?;
-        let slot = self.slot(&root, name)?;
-        let mut guard = slot.lock().await;
+        let slot = if warm_only {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|entry| entry.root == root && entry.name == name)
+                .map(|entry| Arc::clone(&entry.slot))
+                .ok_or("No active language server")?
+        } else {
+            self.slot(&root, name)?
+        };
+        let mut guard = if warm_only {
+            slot.try_lock().ok_or("Language server busy")?
+        } else {
+            slot.lock().await
+        };
         let text = source(&path).await?;
-        // Only put a session back after a complete exchange. Dropping an
-        // interrupted future also drops its process and any partial frame.
+        // A cancelled write may leave a partial frame; keep the session only once writes finish.
         let cached = guard
             .take()
             .filter(|s| args["reset"] != true && !s.reader.is_finished());
         let reused = cached.is_some();
         let mut server = if let Some(server) = cached {
             server
+        } else if warm_only {
+            return Err("No active language server".into());
         } else {
             Server::start(&root, Worker::spawn(&root, name, flags)?).await?
         };
-        server.sync(path, &uri, text, language).await?;
+        server.sync(path, &uri, text, language, !warm_only).await?;
         let diagnostics = method == "textDocument/diagnostic";
         let response = if diagnostics && !server.pull {
-            server.published(&uri).await
+            wait_for_result(warm_only, server.published(&uri)).await
         } else {
-            let mut response = server.request(method, params).await?;
-            if let Some(error) = response.get("error") {
-                let reason = error["message"].as_str().unwrap_or("Language server error");
-                Err(reason[..reason.floor_char_boundary(4096)].to_owned())
-            } else if diagnostics {
-                let items = response["result"]
-                    .get_mut("items")
-                    .map(Value::take)
-                    .unwrap_or_default();
-                bounded(items, true)
-            } else {
-                bounded(response["result"].take(), false)
-            }
+            let id = server.send_request(method, params).await?;
+            let response = wait_for_result(warm_only, server.response(id)).await;
+            response.and_then(|mut response| {
+                if let Some(error) = response.get("error") {
+                    let reason = error["message"].as_str().unwrap_or("Language server error");
+                    Err(reason[..reason.floor_char_boundary(4096)].to_owned())
+                } else if diagnostics {
+                    let items = response["result"]
+                        .get_mut("items")
+                        .map(Value::take)
+                        .unwrap_or_default();
+                    bounded(items, true)
+                } else {
+                    bounded(response["result"].take(), false)
+                }
+            })
         };
         *guard = Some(server);
         let (result, truncated) = response?;
@@ -231,6 +258,18 @@ impl Index {
             reply["applied"] = Value::Bool(false);
         }
         Ok(reply)
+    }
+}
+
+async fn wait_for_result<T>(warm_only: bool, result: impl Future<Output = Result<T>>) -> Result<T> {
+    if warm_only {
+        smol::future::race(result, async {
+            smol::Timer::after(Duration::from_millis(300)).await;
+            Err("No diagnostics available yet".into())
+        })
+        .await
+    } else {
+        result.await
     }
 }
 
@@ -409,13 +448,21 @@ impl Server {
     }
 
     async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+        let id = self.send_request(method, params).await?;
+        self.response(id).await
+    }
+
+    async fn send_request(&mut self, method: &str, params: Value) -> Result<i64> {
         self.version += 1;
-        let mut msg = json!({"jsonrpc":"2.0","id":self.version,"method":method});
-        msg["params"] = params;
-        self.send(msg).await?;
+        self.send(json!({"jsonrpc":"2.0","id":self.version,"method":method,"params":params}))
+            .await?;
+        Ok(self.version)
+    }
+
+    async fn response(&self, id: i64) -> Result<Value> {
         loop {
             if let Event::Response(response) = self.events.recv().await.map_err(err)??
-                && response["id"] == self.version
+                && response["id"] == id
             {
                 return Ok(response);
             }
@@ -438,7 +485,14 @@ impl Server {
             .await
     }
 
-    async fn sync(&mut self, path: PathBuf, uri: &str, text: String, language: &str) -> Result<()> {
+    async fn sync(
+        &mut self,
+        path: PathBuf,
+        uri: &str,
+        text: String,
+        language: &str,
+        refresh_others: bool,
+    ) -> Result<()> {
         let current = self
             .open
             .iter()
@@ -448,7 +502,7 @@ impl Server {
             let oldest = self.open.pop_front().unwrap();
             self.close(oldest).await?;
         }
-        for _ in 0..self.open.len() {
+        for _ in 0..if refresh_others { self.open.len() } else { 0 } {
             let doc = self.open.pop_front().unwrap();
             // Never follow a previously open path that now redirects elsewhere.
             if !smol::fs::canonicalize(&doc.path)
@@ -671,6 +725,7 @@ assert first["uri"]!=second["uri"]
 for doc, message in [(edit["textDocument"],"new"), (first,"old")]:
     send({"method":"textDocument/publishDiagnostics","params":dict(doc, diagnostics=[{"message":message}])})
 request=read()
+send({"id":request["id"]-1,"result":[{"name":"stale"}]})
 send({"id":request["id"],"result":[{"name":"test"}]})
 "#,
             ],
@@ -683,7 +738,7 @@ send({"id":request["id"],"result":[{"name":"test"}]})
         let first = root.join("first.py");
         let uri = Url::from_file_path(&first).unwrap().to_string();
         server
-            .sync(first.clone(), &uri, "𐐀".into(), "python")
+            .sync(first.clone(), &uri, "𐐀".into(), "python", true)
             .await
             .unwrap();
         std::fs::write(first, "updated").unwrap();
@@ -693,6 +748,7 @@ send({"id":request["id"],"result":[{"name":"test"}]})
                 "file:///second.py",
                 "value".into(),
                 "python",
+                true,
             )
             .await
             .unwrap();

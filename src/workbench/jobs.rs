@@ -7,12 +7,15 @@ pub(crate) struct Jobs {
     next: AtomicU64,
     changed: Arc<std::sync::atomic::AtomicBool>,
     rows: Mutex<VecDeque<Job>>,
+    // One-shot feedback for the current conversation, not a persisted command.
+    repair_job: AtomicU64,
 }
 
 #[derive(Clone)]
 struct Job {
     id: u64,
     command: String,
+    argv: Arc<[String]>,
     done: Arc<Mutex<Option<String>>>,
     log: Arc<Mutex<VecDeque<u8>>>,
     stop: smol::channel::Sender<()>,
@@ -214,7 +217,16 @@ impl Jobs {
         Ok(receipt)
     }
 
-    pub(super) async fn verify(&self, cwd: &Path, path: Option<&str>) -> Result<Value> {
+    pub(super) fn take_repair_job(&self) -> Option<u64> {
+        let pending = self.repair_job.swap(0, Ordering::AcqRel);
+        pending.checked_sub(1)
+    }
+
+    pub(super) async fn verify(
+        &self,
+        cwd: &Path,
+        path: Option<&str>,
+    ) -> Result<(Value, Arc<[String]>)> {
         let started = self.start(cwd, "test", path).await?;
         if let Some(id) = started["existing"].as_u64() {
             return Err(format!(
@@ -228,23 +240,39 @@ impl Jobs {
             let failures = rows
                 .iter()
                 .rev()
-                .filter(|j| j.id < id && j.command == job.command)
+                .filter(|j| j.id < id && j.argv == job.argv)
                 .take_while(|j| !j.passed.load(Ordering::Acquire))
                 .count();
             (job.clone(), failures)
         };
         let mut result = job.result().await?;
-        let next = if result["passed"] == true {
+        let passed = result["passed"] == true;
+        let stopped = matches!(result["state"].as_str(), Some("cancelled" | "timed out"));
+        let remaining = if passed || stopped {
+            0
+        } else {
+            2usize.saturating_sub(failures)
+        };
+        result["repair_attempts_left"] = remaining.into();
+        if !embedded::is_child_execution() && embedded::nested_parent().is_none() {
+            self.repair_job.store(
+                if remaining > 0 {
+                    id.saturating_add(1)
+                } else {
+                    0
+                },
+                Ordering::Release,
+            );
+        }
+        let next = if passed {
             "verified"
-        } else if failures >= 2
-            || matches!(result["state"].as_str(), Some("cancelled" | "timed out"))
-        {
+        } else if remaining == 0 {
             "stop and report the unresolved failure"
         } else {
             "inspect the failure, correct the implementation if authorized, then call verify again with the same path"
         };
         result["next"] = next.into();
-        Ok(result)
+        Ok((result, job.argv))
     }
 
     pub(super) async fn start(
@@ -258,7 +286,7 @@ impl Jobs {
         let mut rows = self.rows.lock().unwrap();
         if let Some(job) = rows
             .iter()
-            .find(|j| j.command == label && j.done.lock().unwrap().is_none())
+            .find(|j| j.argv.as_ref() == argv.as_slice() && j.done.lock().unwrap().is_none())
         {
             return Ok(json!({"existing":job.id,"command":label}));
         }
@@ -303,6 +331,7 @@ impl Jobs {
             passed: passed.clone(),
             id,
             command: label.clone(),
+            argv: argv.into(),
             done: done.clone(),
             log: log.clone(),
             stop,
@@ -366,6 +395,7 @@ mod tests {
             jobs.rows.lock().unwrap().push_back(Job {
                 id: 1,
                 command: "cargo test".into(),
+                argv: vec!["cargo".into(), "test".into()].into(),
                 done: done.clone(),
                 log: Arc::new(Mutex::new(VecDeque::from(b"test output".to_vec()))),
                 stop,

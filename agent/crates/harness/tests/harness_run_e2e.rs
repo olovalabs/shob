@@ -228,6 +228,51 @@ async fn retryable_provider_failure_emits_retry_progress_and_recovers() {
     )));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn context_overflow_retries_only_after_a_local_checkpoint() {
+    for large in [false, true] {
+        let mut rejected = faux_assistant_message("", ai::types::StopReason::Error);
+        rejected.error_message = Some("400 context_length_exceeded".into());
+        let script = FauxScript::new();
+        script.set_responses(vec![
+            FauxStep::tool_call("read", serde_json::json!({"path":"/source.txt"})),
+            FauxStep::text("read complete"),
+            FauxStep::message(rejected),
+            FauxStep::text("recovered"),
+        ]);
+        let retry = RetryPolicy {
+            enabled: true,
+            max_retries: 2,
+            base_delay_ms: 0,
+            max_agent_delay_ms: 0,
+        };
+        let (harness, provider, env) = harness_with_options(script, retry, None).await;
+        env.seed_file(
+            "/source.txt",
+            "alpha beta gamma\n"
+                .repeat(if large { 1200 } else { 2 })
+                .into_bytes(),
+        )
+        .await;
+        harness
+            .prompt_text("read the source", vec![])
+            .await
+            .unwrap();
+        let result = harness.prompt_text("continue", vec![]).await.unwrap();
+        assert_eq!(
+            matches!(result.outcome, HarnessRunOutcome::Completed { .. }),
+            large
+        );
+        assert_eq!(
+            provider
+                .state()
+                .call_count
+                .load(std::sync::atomic::Ordering::Relaxed),
+            if large { 4 } else { 3 }
+        );
+    }
+}
+
 /// Collect bus events into a shared vec while the closure owns a `Handle`.
 fn record_runtime_events(harness: &AgentHarness) -> Arc<Mutex<Vec<HarnessEvent>>> {
     let collected: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));

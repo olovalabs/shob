@@ -16,6 +16,7 @@ impl PaneChat {
             .sum();
         messages
             + self.follow_ups.iter().map(String::len).sum::<usize>()
+            + self.deferred_delegation.as_ref().map_or(0, |waiting| waiting.prompt.len() + waiting.prerequisite.len())
             + self.agent_draft.len()
             + self.terminal_draft.len()
     }
@@ -1032,6 +1033,7 @@ impl TerminalPane {
             || self.chat.running
             || !self.chat.requests.is_empty()
             || !self.chat.follow_ups.is_empty()
+            || self.chat.deferred_delegation.is_some()
             || !self.pending_approvals.is_empty()
             || self.chat.auth_refresh_pending
             || matches!(self.status, SessionStatus::Working | SessionStatus::Blocked)

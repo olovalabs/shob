@@ -46,6 +46,8 @@ Canvas saves its source with the thread. Inline chat and the right panel share o
 
 Desktop agent chat renders supported `shob-chart` blocks as interactive charts and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and slide selections are temporary. Simple Mermaid flowcharts and sequence diagrams open as expandable previews rendered locally without JavaScript. Unsupported diagrams remain readable as source.
 
+The built-in desktop agent can edit by line against a complete file read. If the file changed since that read, the agent must read it again. When a language server is already running for the project, successful file edits can report new diagnostics. No diagnostics is not proof that the code passes tests.
+
 ### Sidebar
 
 The sidebar groups pinned and active threads above the Working, Snoozed, and Settled shelves. In the project filter, Shift-click projects to combine scopes or turn on **Project folders** for collapsible project groups. Ctrl/Cmd-click threads to select multiple rows; Shift-click extends the selection. Drag or right-click to act on the selection. Archived threads can be restored from Settings.
@@ -64,11 +66,15 @@ In the **New thread** picker, choose **Create bot** below **No project**. The bo
 
 Ask a built-in agent to start a separate thread, delegate a task to another model, or send a result to an existing thread in the same project. Choose a worktree for independent edits; it starts from a commit, not your uncommitted changes. Delegation passes the task and any explicitly selected context, not the whole conversation. The child has its own composer, and its approvals are also available in the parent. Stopping the parent stops its delegated work, not independent threads.
 
+A delegate can wait on an active or waiting sibling created by the same parent. Use `after` on `shob_thread create`, or `shob thread create TITLE PROMPT --delegate --after THREAD` from a Shob terminal. The successor starts after its prerequisite ends normally with an answer. A failure, stop, or restart leaves the task in a paused queue for manual review. Dependencies control launch order only: they don’t pass results or merge files, and `--after` can’t be combined with `--worktree`.
+
 Saved threads created by an agent appear under **Active** in the left sidebar, even while working. An ordinary subagent is a read-only transcript inside its parent chat, not a sidebar thread. If a project filter hides a thread, use **⋯ → Collaborate → Related threads** beside the parent’s title or switch the sidebar to that project.
 
 Open **⋯ → Collaborate** beside the conversation title to create a **New linked thread** without asking a model, copy an `@thread:` reference, fork with recent conversation context, open a side chat, or put the latest reply into another chat's draft without sending it. Saved threads keep their links, model choices, and workspace on relaunch. Interrupted work is not replayed automatically.
 
 On Linux and macOS, agents in a Shob terminal can use `shob thread --help` to launch, read, message, and manage local threads in the same project. Terminal requests run at **Ask for approval** or lower authority; they cannot control a thread with broader permissions. This does not expose your workspace over the network.
+
+To bring back committed worker changes, run `shob worktree review WORKER_DIR` from the target checkout. After reviewing the changes, run `shob worktree integrate WORKER_DIR TARGET_REF BASE TIP` with the ref and full commit IDs from the review. Both checkouts must be clean and belong to the same Git repository. Don’t run other Git writes in either checkout during integration. Shob refuses changed refs, diverged history, or an interrupted Git operation. It only fast-forwards: it doesn’t stash, resolve conflicts, or delete the worker checkout.
 
 ### Themes
 
@@ -258,7 +264,18 @@ The separate `batch` tool still accepts its optional `codemode` line filter for 
 
 Tool-result details include observed duration and displayed bytes, not estimated token savings. Aggregate counters are transient and reset on session start or tool reload; they do not change workspace persistence.
 
-In embedded Agent chat, `/thinking auto` selects reasoning effort for each prompt: low for simple lookups, medium for ordinary changes and high for complex or high-risk work, within the model’s supported levels. Choose a specific effort to turn off automatic selection for that model.
+In embedded Agent chat, `/thinking auto` chooses effort locally, without a second model call. It uses your request rather than injected skill text: simple lookups use low effort, ordinary changes use medium, and planning or complex work uses high, within the model’s supported levels. A short follow-up such as “continue” keeps the previous automatic effort in the live session, with a floor of medium. Choose a specific effort to turn off automatic selection.
+
+Trusted native chat turns automatically include up to eight distinct matching notes (4,096 serialized bytes total). No settings changes are needed. Set `"auto_recall_project_notes": false` to disable automatic recall. Lower `project_note_recall_limit` (0–8) or `project_note_recall_bytes` (0–4,096) to reduce the budget. Short follow-ups like “continue” repeat the previous topic’s search while the embedded session is running. The topic resets on restart. Recall searches the current working directory’s notes using full-text ranking, English word stems and extra weight for matching keys. Retrieved text is untrusted data, not instructions.
+
+Two other features are on by default and can be disabled independently in `settings.json`:
+
+- Semantic search supplements explicit and automatic recall when a local Ollama service advertises `all-minilm` (`ollama pull all-minilm`). Set `"semantic_project_notes": false` to disable it. Shob sends the query and up to 16 not-yet-indexed notes per search to `http://127.0.0.1:11434/api/embed`, with proxies and redirects disabled. It never starts or downloads a model. Vectors are cached in the project database and deleted with their notes. Until indexing finishes, or when Ollama is unavailable, full-text search still works.
+- Project tool learning recognizes standalone statements such as “We use pytest for testing.” or “We use pnpm for package management.” in trusted native chat outside planning mode. Only known tool names and roles (testing, formatting, linting, package management) are stored, not the original prompt. A new choice replaces the learned note for the same role, never a manually saved note. Ask to forget `project-testing`, `project-formatting`, `project-linting` or `project-package-management` to delete it. Set `"learn_project_tools": false` to stop learning without erasing existing notes.
+
+Ask the agent to remember, recall or forget a note by key. Each directory can hold 4,096 notes. Notes stay in a local SQLite database under Shob’s `project-memory/` directory. On first access, Shob imports existing JSON notes in a transaction and removes the unchanged JSON copy after commit. Close older Shob versions before migrating; they cannot read the new database.
+
+Shob remembers the last successful built-in `workbench verify` for each working directory by default. Set `"remember_verified_tests": false` and restart Shob to disable this. Shob stores only the command arguments and timestamp, not prompts or test output. Ask the agent for the last verification, or ask it to forget the record and confirm the deletion. Turning the setting off and restarting stops learning and hides the record; you can still delete it. A saved result is not proof that the current code passes, and Shob never reruns it automatically.
 
 The agent can delegate independent work and continue while workers run. Open a worker to see its live preview and saved transcript. Reports return to the parent automatically. Workers inherit approval rules and cannot delegate again.
 

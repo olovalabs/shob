@@ -82,6 +82,10 @@ pub fn after_tool_call(layer: Arc<TokenEfficiency>) -> embedded::AfterToolCall {
                 |id| delivered(&context.context.messages, id, tool, text),
             ) {
                 After::Continue => None,
+                After::Anchor(tag) => Some(AfterToolCallResult {
+                    content: Some(vec![TextContentOrImage::text(anchored_read(text, &tag))]),
+                    ..AfterToolCallResult::default()
+                }),
                 After::Replace(body) => Some(AfterToolCallResult {
                     content: Some(vec![TextContentOrImage::text(body)]),
                     ..AfterToolCallResult::default()
@@ -99,13 +103,42 @@ fn direct_text(direct: bool, content: &[TextContentOrImage]) -> Option<&str> {
     }
 }
 
+const ANCHOR_FOOTER: &str = "\n\n[Edit anchor: ";
+
+fn anchored_read(text: &str, tag: &str) -> String {
+    format!("{text}{ANCHOR_FOOTER}{tag}]")
+}
+
+fn has_anchor(body: &str, source: &str) -> bool {
+    body.strip_prefix(source)
+        .and_then(|suffix| suffix.strip_prefix(ANCHOR_FOOTER))
+        .and_then(|tag| tag.strip_suffix(']'))
+        .is_some_and(|tag| tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn delivered_text<'a>(messages: &'a [AgentMessage], call_id: &str, tool: &str) -> Option<&'a str> {
+    messages
+        .iter()
+        .rev()
+        .take(128)
+        .find_map(|message| match message {
+            AgentMessage::ToolResult(result)
+                if !result.is_error
+                    && result.tool_call_id == call_id
+                    && result.tool_name == tool =>
+            {
+                match result.content.as_slice() {
+                    [Content::Text(block)] => Some(block.text.as_str()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+}
+
 fn delivered(messages: &[AgentMessage], call_id: &str, tool: &str, text: &str) -> bool {
-    // If a very wide tool batch pushed the body out of this bounded tail, resend.
-    messages.iter().rev().take(128).any(|message| {
-        matches!(message, AgentMessage::ToolResult(result)
-            if !result.is_error && result.tool_call_id == call_id && result.tool_name == tool
-                && matches!(result.content.as_slice(), [Content::Text(block)] if block.text == text))
-    })
+    delivered_text(messages, call_id, tool)
+        .is_some_and(|body| body == text || tool == "read" && has_anchor(body, text))
 }
 
 /// Keep the approved edit when the permission hook returns an implicit allow.
@@ -140,7 +173,15 @@ pub fn compose_before_hook(
     existing: Option<embedded::BeforeToolCall>,
 ) -> embedded::BeforeToolCall {
     Arc::new(move |call, cancelled| {
-        match hooks::intercept(&layer, &call.tool_call.name, call.args) {
+        let decision = if embedded::is_child_execution() || embedded::nested_parent().is_some() {
+            Before::Continue
+        } else {
+            hooks::intercept_visible(&layer, &call.tool_call.name, call.args, |id, source| {
+                delivered_text(&call.context.messages, id, "read")
+                    .is_some_and(|body| has_anchor(body, source))
+            })
+        };
+        match decision {
             Before::ShortCircuit(message) => {
                 return Box::pin(async move {
                     Some(BeforeToolCallResult {

@@ -234,7 +234,18 @@ pub struct AppSettings {
     /// Token-reduction layer. Every field defaults to a working value, so an
     /// older `settings.json` without this key behaves as intended.
     pub token_efficiency: crate::token_efficiency::TokenEfficiencySettings,
+    #[serde(skip_serializing_if = "is_enabled")]
     pub auto_recall_project_notes: bool,
+    #[serde(skip_serializing_if = "is_enabled")]
+    pub semantic_project_notes: bool,
+    #[serde(skip_serializing_if = "is_enabled")]
+    pub learn_project_tools: bool,
+    #[serde(skip_serializing_if = "is_default_recall_bytes")]
+    pub project_note_recall_bytes: usize,
+    #[serde(skip_serializing_if = "is_default_recall_limit")]
+    pub project_note_recall_limit: usize,
+    #[serde(skip_serializing_if = "is_enabled")]
+    pub remember_verified_tests: bool,
     /// Idle-session reclamation. Missing in older files, so it defaults on.
     pub memory: MemorySettings,
     #[serde(skip_serializing_if = "crate::shortcuts::Overrides::is_empty")]
@@ -281,11 +292,29 @@ impl Default for AppSettings {
             window: None,
             restore: RestoreOptions::default(),
             token_efficiency: crate::token_efficiency::TokenEfficiencySettings::default(),
-            auto_recall_project_notes: false,
+            auto_recall_project_notes: true,
+            semantic_project_notes: true,
+            learn_project_tools: true,
+            project_note_recall_bytes: DEFAULT_RECALL_BYTES,
+            project_note_recall_limit: DEFAULT_RECALL_LIMIT,
+            remember_verified_tests: true,
             memory: MemorySettings::default(),
             keybinds: Default::default(),
         }
     }
+}
+
+const DEFAULT_RECALL_BYTES: usize = 4096;
+const DEFAULT_RECALL_LIMIT: usize = 8;
+
+fn is_enabled(value: &bool) -> bool {
+    *value
+}
+fn is_default_recall_bytes(value: &usize) -> bool {
+    *value == DEFAULT_RECALL_BYTES
+}
+fn is_default_recall_limit(value: &usize) -> bool {
+    *value == DEFAULT_RECALL_LIMIT
 }
 
 fn default_true() -> bool {
@@ -576,7 +605,12 @@ mod tests {
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
-            auto_recall_project_notes: true,
+            auto_recall_project_notes: false,
+            semantic_project_notes: false,
+            learn_project_tools: false,
+            project_note_recall_bytes: 1024,
+            project_note_recall_limit: 3,
+            remember_verified_tests: false,
             sidebar: SavedSidebar {
                 visible: false,
                 width: 300.0,
@@ -838,6 +872,26 @@ mod memory_settings_tests {
         let settings: AppSettings =
             serde_json::from_str(r#"{"version":1,"agent_layout":false}"#).unwrap();
         assert_eq!(settings.memory, MemorySettings::default());
+        assert!(settings.auto_recall_project_notes && settings.semantic_project_notes);
+        assert!(settings.learn_project_tools && settings.remember_verified_tests);
+        assert_eq!(
+            (
+                settings.project_note_recall_limit,
+                settings.project_note_recall_bytes
+            ),
+            (8, 4096)
+        );
+        let saved = serde_json::to_value(&settings).unwrap();
+        for key in [
+            "auto_recall_project_notes",
+            "semantic_project_notes",
+            "learn_project_tools",
+            "remember_verified_tests",
+            "project_note_recall_bytes",
+            "project_note_recall_limit",
+        ] {
+            assert!(saved.get(key).is_none(), "unexpected default: {key}");
+        }
         assert!(settings.restore.sessions);
         assert!(!settings.chat_minimap);
     }

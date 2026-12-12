@@ -280,7 +280,7 @@ pub fn run_status_event() -> Result<()> {
 #[cfg(unix)]
 const THREAD_USAGE: &str = "\
 Usage: shob thread <command>
-  create TITLE PROMPT [--model MODEL] [--worktree] [--delegate] [--context TEXT]
+  create TITLE PROMPT [--model MODEL] [--worktree] [--delegate] [--context TEXT] [--after THREAD]
   list
   read THREAD [--before CURSOR]
   send THREAD MESSAGE [--steer]
@@ -297,7 +297,7 @@ fn parse_thread_args(args: &[String]) -> Result<crate::thread_tools::Action> {
     let (command, args) = args.split_first().ok_or_else(invalid)?;
     match (command.as_str(), args) {
         ("create", [title, prompt, options @ ..]) => {
-            let (mut model, mut context) = (None, None);
+            let (mut model, mut context, mut after) = (None, None, None);
             let (mut worktree, mut delegate) = (false, false);
             let mut options = options.iter().map(String::as_str);
             while let Some(option) = options.next() {
@@ -307,6 +307,9 @@ fn parse_thread_args(args: &[String]) -> Result<crate::thread_tools::Action> {
                     }
                     "--context" if context.is_none() => {
                         context = Some(options.next().ok_or_else(invalid)?.to_owned());
+                    }
+                    "--after" if after.is_none() => {
+                        after = Some(options.next().ok_or_else(invalid)?.to_owned());
                     }
                     "--worktree" if !worktree => worktree = true,
                     "--delegate" if !delegate => delegate = true,
@@ -320,6 +323,7 @@ fn parse_thread_args(args: &[String]) -> Result<crate::thread_tools::Action> {
                 worktree,
                 delegate,
                 context,
+                after,
             })
         }
         ("list", []) => Ok(Action::List),
@@ -493,6 +497,26 @@ pub fn run_skill(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn thread_create_routes_the_prerequisite_id() {
+        let args = [
+            "create",
+            "Review",
+            "Review the patch",
+            "--after",
+            "pane-1",
+            "--delegate",
+        ]
+        .map(str::to_owned);
+        assert!(
+            matches!(parse_thread_args(&args).unwrap(), crate::thread_tools::Action::Create {
+            delegate: true, after: Some(after), ..
+        } if after == "pane-1")
+        );
+        assert!(parse_thread_args(&args[..4]).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn adapter_lifecycle_payloads_receive_terminal_owned_route() {

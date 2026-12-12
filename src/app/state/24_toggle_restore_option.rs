@@ -121,6 +121,13 @@ impl AppState {
                 pane.chat.bridge_resume = None;
                 pane.chat.conversation = None;
                 pane.chat.running = false;
+                pane.chat.thread_result_pending = false;
+                pane.chat.thread_waiters.clear();
+                if let Some(waiting) = pane.chat.deferred_delegation.take() {
+                    pane.chat.follow_ups.push_front(waiting.prompt);
+                    pane.chat.follow_ups_paused = true;
+                    pane.chat.follow_ups_collapsed = false;
+                }
                 pane.chat.requests.clear();
             }
         }

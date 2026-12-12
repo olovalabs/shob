@@ -117,18 +117,28 @@ pub enum After {
     Continue,
     /// Replace the result's text content.
     Replace(String),
+    Anchor(String),
 }
 
 // ---- before -------------------------------------------------------------
 
 /// Decide what to do with `(tool, args)` before execution.
 pub fn intercept(layer: &TokenEfficiency, tool: &str, args: &Value) -> Before {
+    intercept_visible(layer, tool, args, |_, _| true)
+}
+
+pub(super) fn intercept_visible(
+    layer: &TokenEfficiency,
+    tool: &str,
+    args: &Value,
+    visible: impl FnOnce(&str, &str) -> bool,
+) -> Before {
     if !layer.settings.enabled {
         return Before::Continue;
     }
 
     if layer.settings.anchor_edits && tool == "edit" {
-        return try_anchor_edit(layer, args).unwrap_or(Before::Continue);
+        return try_anchor_edit(layer, args, visible).unwrap_or(Before::Continue);
     }
 
     Before::Continue
@@ -137,9 +147,22 @@ pub fn intercept(layer: &TokenEfficiency, tool: &str, args: &Value) -> Before {
 /// Translate an anchor-form `edit` into the `edits[]` form the tool already
 /// understands. Returns `None` for ordinary (non-anchor) edits, so the existing
 /// path is untouched.
-fn try_anchor_edit(layer: &TokenEfficiency, args: &Value) -> Option<Before> {
+fn try_anchor_edit(
+    layer: &TokenEfficiency,
+    args: &Value,
+    visible: impl FnOnce(&str, &str) -> bool,
+) -> Option<Before> {
     let path = args.get("path")?.as_str()?;
     let anchor = args.get("anchor").and_then(Value::as_str)?;
+    if args
+        .get("edits")
+        .and_then(Value::as_array)
+        .is_some_and(|edits| !edits.is_empty())
+    {
+        return Some(Before::ShortCircuit(
+            "Use either anchor and ops or edits, not both.".into(),
+        ));
+    }
     let ops = match args.get("ops") {
         Some(Value::String(body)) => match anchors::parse(body) {
             Ok(patch) => patch.ops,
@@ -182,37 +205,32 @@ fn try_anchor_edit(layer: &TokenEfficiency, args: &Value) -> Option<Before> {
         layer.lock().record_anchor_stale();
         return Some(Before::ShortCircuit(error.to_string()));
     }
-    let edits = match anchors::expand(&String::from_utf8_lossy(&bytes), &patch.ops) {
-        Ok(edits) => edits,
+    let Ok(original) = std::str::from_utf8(&bytes) else {
+        return Some(Before::ShortCircuit(
+            "Anchor edits require UTF-8 text.".into(),
+        ));
+    };
+    if !visible(&ledger.call_id, original) {
+        return Some(Before::ShortCircuit(
+            "This anchor's full read is no longer in context. Re-read the file for a usable tag."
+                .into(),
+        ));
+    }
+    let normalized = original
+        .strip_prefix('\u{feff}')
+        .unwrap_or(original)
+        .replace("\r\n", "\n");
+    let (updated, pre_image) = match anchors::apply(&normalized, &patch.ops) {
+        Ok(result) => result,
         Err(error) => return Some(Before::ShortCircuit(error.to_string())),
     };
     layer.lock().record_anchor_expansion();
-
-    // The savings this buys: the model sent `PUT n.==m:` plus new lines instead
-    // of the pre-image. Count what it did not have to send.
-    let pre_image: usize = edits.iter().map(|edit| edit.old_text.len()).sum();
-    let op_body: usize = anchor.len() + patch.ops.len();
-    layer.add_saved(pre_image.saturating_sub(op_body));
-
-    let edits: Vec<Value> = edits
-        .into_iter()
-        .map(|edit| {
-            json!({
-                "oldText": edit.old_text,
-                "newText": edit.new_text,
-            })
-        })
-        .collect();
-
-    // Preserve any other keys the model sent (none are documented, but dropping
-    // an unknown field silently would be a worse failure than passing it on).
-    let mut rewritten = args.clone();
-    if let Some(object) = rewritten.as_object_mut() {
-        object.remove("anchor");
-        object.remove("ops");
-        object.insert("edits".into(), Value::Array(edits));
-    }
-    Some(Before::Rewrite(rewritten))
+    layer.add_saved(pre_image.saturating_sub(anchor.len() + patch.ops.len()));
+    Some(Before::Rewrite(json!({
+        "path": path,
+        "edits": [{"oldText": original, "newText": updated}],
+        "matchEntireFile": true,
+    })))
 }
 
 /// Replays are ordered: every previous successful step reached the prompt.
@@ -226,7 +244,10 @@ pub fn observe_result(
     if is_error {
         return After::Continue;
     }
-    observe_delivery(layer, tool, args, text, &Value::Null, "", |_| true)
+    match observe_delivery(layer, tool, args, text, &Value::Null, "", |_| true) {
+        After::Anchor(_) => After::Continue,
+        other => other,
+    }
 }
 
 fn incomplete(details: &Value, text: &str) -> bool {
@@ -291,7 +312,12 @@ pub(super) fn observe_delivery(
         } else {
             search && settings.search_cache
         };
-    let anchor = read && settings.anchor_edits;
+    let anchor = read
+        && settings.anchor_edits
+        && !text.as_bytes().contains(&0)
+        && text
+            .match_indices('\r')
+            .all(|(i, _)| text.as_bytes().get(i + 1) == Some(&b'\n'));
     if !dedupe && !anchor {
         return After::Continue;
     }
@@ -333,7 +359,8 @@ pub(super) fn observe_delivery(
         return After::Replace(stub);
     }
     if anchor && let Some(path) = path {
-        cache.set_anchor(path, stamp);
+        cache.set_anchor(path, stamp, call_id);
+        return After::Anchor(anchors::tag_of(&stamp.digest));
     }
     After::Continue
 }
@@ -605,34 +632,41 @@ mod tests {
     #[test]
     fn an_anchor_edit_becomes_an_edits_array() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "one\ntwo\nthree");
-        let body = "one\ntwo\nthree";
-        observe_result(&layer, "read", &read_args("/a.rs"), body, false);
-        let tag = layer
-            .lock()
-            .anchor(Path::new("/a.rs"))
-            .expect("ledger")
-            .stamp
-            .digest
-            .tag(4);
-
-        let before = intercept(
+        let body = "one\r\none\r\nthree";
+        fs.write("/a.rs", body);
+        let After::Anchor(tag) = observe_delivery(
             &layer,
-            "edit",
-            &json!({
-                "path": "/a.rs",
-                "anchor": tag,
-                "ops": "PUT 2.==2:\nTWO"
-            }),
+            "read",
+            &read_args("/a.rs"),
+            body,
+            &Value::Null,
+            "read-1",
+            |_| false,
+        ) else {
+            panic!("complete read did not expose an anchor");
+        };
+
+        let args = json!({
+            "path": "/a.rs",
+            "anchor": tag,
+            "ops": "PUT 2.==2:\nTWO"
+        });
+        assert!(
+            matches!(intercept_visible(&layer, "edit", &args, |_, _| false),
+            Before::ShortCircuit(message) if message.contains("no longer in context"))
         );
+        let before = intercept_visible(&layer, "edit", &args, |id, source| {
+            id == "read-1" && source == body
+        });
         match before {
             Before::Rewrite(args) => {
                 assert!(args.get("anchor").is_none(), "the anchor must not survive");
                 assert!(args.get("ops").is_none());
                 let edits = args["edits"].as_array().expect("edits array");
                 assert_eq!(edits.len(), 1);
-                assert_eq!(edits[0]["oldText"], json!("two"));
-                assert_eq!(edits[0]["newText"], json!("TWO"));
+                assert_eq!(edits[0]["oldText"], json!(body));
+                assert_eq!(edits[0]["newText"], json!("one\nTWO\nthree"));
+                assert_eq!(args["matchEntireFile"], true);
                 assert_eq!(args["path"], json!("/a.rs"));
             }
             other => panic!("expected a rewrite, got {other:?}"),
@@ -786,10 +820,12 @@ mod tests {
         ] {
             layer.invalidate_all();
             for meta in [&details, &Value::Null, &details] {
-                assert_eq!(
-                    observe_delivery(&layer, tool, &args, &body, meta, "id", |_| true),
-                    After::Continue
-                );
+                let outcome = observe_delivery(&layer, tool, &args, &body, meta, "id", |_| true);
+                if tool == "read" && meta.is_null() {
+                    assert!(matches!(outcome, After::Anchor(_)));
+                } else {
+                    assert_eq!(outcome, After::Continue);
+                }
             }
         }
         for notice in [

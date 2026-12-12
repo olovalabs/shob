@@ -91,6 +91,7 @@ pub(crate) fn allowed(planning: bool, name: &str, args: &Value) -> bool {
     }
     exploration_tool(name)
         || name == "ast_grep"
+        || (name == "workbench" && args["action"] == "last_verification")
         || (name == "lsp"
             && matches!(
                 args["action"].as_str(),
@@ -137,6 +138,16 @@ mod tests {
     fn plan_tool_policy_fails_closed() {
         assert!(allowed(true, "lsp", &json!({"action":"references"})));
         assert!(!allowed(true, "lsp", &json!({"action":"rename"})));
+        assert!(allowed(
+            true,
+            "workbench",
+            &json!({"action":"last_verification"})
+        ));
+        assert!(!allowed(
+            true,
+            "workbench",
+            &json!({"action":"forget_verification"})
+        ));
         for name in [
             "read", "grep", "ast_grep", "find", "ls", "codemode", "ask_user", TOOL,
         ] {

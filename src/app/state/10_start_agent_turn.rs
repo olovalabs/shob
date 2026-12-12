@@ -90,7 +90,9 @@ impl AppState {
         mode: agent_bridge::TurnMode,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| pane.chat.running) {
+        if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
+            pane.chat.running || pane.chat.deferred_delegation.is_some()
+        }) {
             return false;
         }
         let acp = self.pane_ref(pane_id).and_then(|pane| pane.chat.selected_model.as_ref())

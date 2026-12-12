@@ -223,6 +223,7 @@ fn main() -> Result<ExitCode> {
         Some("status-event") => cli::run_status_event(),
         Some("status") => cli::run_status(&args.skip(1).collect::<Vec<_>>()),
         Some("thread") => cli::run_thread(&args.skip(1).collect::<Vec<_>>()),
+        Some("worktree") => worktree_handoff::run(&args.skip(1).collect::<Vec<_>>()),
         Some("update") => updater::run_cli(args.skip(1)),
         Some("browser") => {
             args.next();
@@ -253,7 +254,7 @@ fn main() -> Result<ExitCode> {
         Some("--help" | "-h") => {
             agent_cli::args::print_help();
             println!(
-                "\nShob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run the agent CLI explicitly\n  update [--check]            Check for or install a Shob update\n  token-bench [--fixtures DIR] [--out FILE] Run token-efficiency benchmarks\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ...\n  thread <create|list|read|send|stop|wait> ..."
+                "\nShob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run the agent CLI explicitly\n  update [--check]            Check for or install a Shob update\n  token-bench [--fixtures DIR] [--out FILE] Run token-efficiency benchmarks\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ...\n  thread <create|list|read|send|stop|wait> ...\n  worktree <review|integrate> Review or fast-forward worker commits"
             );
             #[cfg(embedded_browser)]
             println!("  browser install             Download the embedded Chromium engine");

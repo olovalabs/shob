@@ -146,6 +146,7 @@ async fn compact_maps_error_stop_reason_to_summarization_failed() {
         is_split_turn: false,
         tokens_before: 100,
         previous_summary: None,
+        previous_checklist: None,
         file_ops: harness::compaction::FileOperations::default(),
         settings: CompactionSettings {
             enabled: true,

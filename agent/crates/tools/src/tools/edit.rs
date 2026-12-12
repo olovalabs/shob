@@ -41,8 +41,16 @@ use crate::tools::tool_context::ExecutionToolContext;
 pub struct EditInput {
     /// Path to the file to edit (relative or absolute).
     pub path: String,
-    /// One or more targeted replacements.
+    /// One or more targeted replacements. Omit when using anchor and ops.
+    #[serde(default)]
     pub edits: Vec<ReplaceEditJson>,
+    /// Optional snapshot tag, only when the read tool returned an Edit anchor.
+    pub anchor: Option<String>,
+    /// Line operations for that snapshot: PUT n: (or PUT n.==m:) followed by replacement lines; CUT n removes line content. Use 1-based line numbers.
+    pub ops: Option<String>,
+    #[serde(default, rename = "matchEntireFile")]
+    #[schemars(skip)]
+    match_entire_file: bool,
 }
 
 /// JSON-schema-facing edit shape (camelCase to match the TS wire contract).
@@ -126,7 +134,12 @@ impl AgentTool for EditTool {
     ) -> Result<AgentToolResult, AgentError> {
         let input: EditInput = serde_json::from_value(params)
             .map_err(|e| AgentError::Validation(format!("edit input invalid: {e}")))?;
-        // Validate edits non-empty.
+        if input.anchor.is_some() || input.ops.is_some() {
+            return Err(AgentError::Tool(
+                "No anchor edit was resolved. Use a tag from a complete read, or supply edits with oldText and newText instead.".into(),
+            ));
+        }
+        let match_entire_file = input.match_entire_file;
         if input.edits.is_empty() {
             return Err(AgentError::Tool(
                 "Edit tool input is invalid. edits must contain at least one replacement.".into(),
@@ -207,7 +220,19 @@ impl AgentTool for EditTool {
                     let content = bom_res.text;
                     let original_ending = detect_line_ending(content);
                     let normalized = normalize_to_lf(content);
-                    let apply = apply_edits_to_normalized_content(&normalized, &edits, &path)?;
+                    let apply = if match_entire_file {
+                        match edits.as_slice() {
+                            [edit] if edit.old_text == read => ApplyResult {
+                                new_content: edit.new_text.clone(),
+                                base_content: normalized,
+                                used_fuzzy_match: false,
+                            },
+                            _ => return Err(FileError::new(FileErrorCode::Invalid,
+                                format!("{path} changed since the anchor was checked. Re-read it before editing."))),
+                        }
+                    } else {
+                        apply_edits_to_normalized_content(&normalized, &edits, &path)?
+                    };
                     check_abort(cancel)?;
 
                     let final_content = format!(

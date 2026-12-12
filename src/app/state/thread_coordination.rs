@@ -2,12 +2,19 @@ use crate::thread_tools::{
     Action as ThreadAction, Origin as ThreadOrigin, Relation as ThreadRelation,
 };
 
+struct DeferredDelegation {
+    owner: usize,
+    prerequisite: String,
+    prompt: String,
+}
+
 struct ThreadLaunch {
     title: String,
     prompt: Option<String>,
     model: Option<agent_auth::AgentModel>,
     cwd: PathBuf,
     origin: ThreadOrigin,
+    after: Option<String>,
 }
 
 impl AppState {
@@ -157,6 +164,26 @@ impl AppState {
             .ok_or_else(|| "Thread not found in this pane's project and permission scope.".into())
     }
 
+    fn thread_prerequisite(
+        &self,
+        source: usize,
+        prerequisite: &str,
+        mode: agent_bridge::PermissionMode,
+    ) -> Result<usize, String> {
+        let id = self.thread_target(source, prerequisite, mode)?;
+        let parent = &self.pane_ref(source).ok_or("Source pane closed.")?.uid;
+        let pane = self.pane_ref(id).ok_or("Prerequisite closed.")?;
+        let sibling = pane.chat.thread_origin.as_ref().is_some_and(|origin| {
+            origin.relation == ThreadRelation::Delegated && &origin.parent == parent
+        });
+        let active = (pane.chat.running && pane.chat.thread_result_pending && !pane.chat.follow_ups_paused)
+            || pane.chat.deferred_delegation.is_some();
+        if !sibling || !active {
+            return Err("The prerequisite must be an active or waiting delegate created by this pane.".into());
+        }
+        Ok(id)
+    }
+
     fn thread_model(
         &self,
         source: &TerminalPane,
@@ -211,10 +238,19 @@ impl AppState {
         pane.chat.permission_mode = launch.origin.permission(self.settings.permission_mode);
         pane.chat.thread_origin = Some(launch.origin);
         pane.chat.workspace_override = Some(launch.cwd.clone());
+        let mut prompt = launch.prompt;
+        if let Some(prerequisite) = launch.after {
+            let prompt = prompt.take().ok_or("A waiting delegate requires a prompt.")?;
+            pane.chat.messages.push(Arc::new(ChatMessage::new(
+                ChatRole::Status,
+                format!("Waiting for prerequisite @thread:{prerequisite}."),
+            )));
+            pane.chat.deferred_delegation = Some(DeferredDelegation { owner: source, prerequisite, prompt });
+        }
         self.append_project_session(Some(project), session);
         self.projects[project].expanded = true;
         self.rebuild_session_index();
-        let started = launch.prompt.is_some_and(|prompt| {
+        let started = prompt.is_some_and(|prompt| {
             let started = self.start_agent_turn(id, prompt.clone(), launch.cwd, cx);
             if !started && let Some(pane) = self.pane_mut(id) {
                 pane.chat.thread_result_pending = false;
@@ -240,6 +276,8 @@ impl AppState {
             "blocked"
         } else if pane.chat.running {
             "working"
+        } else if pane.chat.deferred_delegation.is_some() {
+            "waiting"
         } else if pane.chat.status == SessionStatus::Error || pane.chat.startup_error.is_some() {
             "error"
         } else if pane.chat.follow_ups_paused && !pane.chat.follow_ups.is_empty() {
@@ -250,7 +288,9 @@ impl AppState {
         json!({"thread": pane.uid, "title": pane.chat.conversation_title().unwrap_or(&pane.title),
             "model": pane.chat.selected_model.as_ref().map(agent_model_selector), "state": state,
             "parent": pane.chat.thread_origin.as_ref().map(|origin| &origin.parent),
-            "relation": pane.chat.thread_origin.as_ref().map(|origin| origin.relation)})
+            "relation": pane.chat.thread_origin.as_ref().map(|origin| origin.relation),
+            "working_directory": pane.chat.workspace_override.as_deref().map(Path::to_string_lossy),
+            "after": pane.chat.deferred_delegation.as_ref().map(|waiting| &waiting.prerequisite)})
     }
 
     fn thread_latest_answer(pane: &TerminalPane) -> Option<&str> {
@@ -312,6 +352,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Result<&'static str, String> {
         let pane = self.pane_ref(id).ok_or("Target thread closed.")?;
+        if pane.chat.deferred_delegation.is_some() {
+            return Err("The target is waiting for a prerequisite. Stop it to make the prompt available for manual editing.".into());
+        }
         if pane.chat.plan_mode {
             return Err(
                 "The target is in Plan Mode. Leave it from the thread's composer first.".into(),
@@ -431,7 +474,7 @@ impl AppState {
                     return Err("A thread cannot wait for itself.".into());
                 }
                 let pane = self.pane_mut(target).unwrap();
-                if !pane.chat.running
+                if (!pane.chat.running && pane.chat.deferred_delegation.is_none())
                     || pane
                         .chat
                         .requests
@@ -482,6 +525,7 @@ impl AppState {
                 worktree,
                 delegate,
                 context,
+                after,
             } => {
                 let pane = self.pane_ref(id).unwrap();
                 if pane
@@ -491,6 +535,9 @@ impl AppState {
                     .is_some_and(|origin| origin.relation == ThreadRelation::Delegated)
                 {
                     return Err("A delegated thread cannot launch more threads.".into());
+                }
+                if let Some(prerequisite) = after.as_deref() {
+                    self.thread_prerequisite(id, prerequisite, permission)?;
                 }
                 let model = self.thread_model(pane, model.as_deref())?;
                 if agent_bridge::rpc_backend_requested() && !model.is_acp() {
@@ -510,7 +557,7 @@ impl AppState {
                 if self
                     .thread_targets(id)
                     .filter(|target| {
-                        target.chat.running
+                        (target.chat.running || target.chat.deferred_delegation.is_some())
                             && target
                                 .chat
                                 .thread_origin
@@ -521,13 +568,14 @@ impl AppState {
                     .count()
                     == 8
                 {
-                    return Err("This pane already has eight running threads it started.".into());
+                    return Err("This pane already has eight running or waiting threads it started.".into());
                 }
                 let mut launch = ThreadLaunch {
                     title: title.trim().into(),
                     prompt: Some(prompt),
                     model: Some(model),
                     cwd: self.agent_working_directory(pane),
+                    after,
                     origin: ThreadOrigin {
                         parent: pane.uid.clone(),
                         permission,
@@ -623,6 +671,69 @@ impl AppState {
         delivered_to_parent
     }
 
+    fn settle_thread_dependents(&mut self, id: usize, succeeded: bool, cx: &mut Context<Self>) {
+        let mut finished = vec![(id, succeeded)];
+        while let Some((id, succeeded)) = finished.pop() {
+            let Some(prerequisite) = self.pane_ref(id) else { continue; };
+            let next: Vec<_> = self.thread_targets(id)
+                .filter(|pane| pane.chat.deferred_delegation.as_ref()
+                    .is_some_and(|waiting| waiting.prerequisite == prerequisite.uid))
+                .take(8).map(|pane| pane.id).collect();
+            for dependent in next {
+                let owner = self.pane_ref(dependent).and_then(|pane| {
+                    let waiting = pane.chat.deferred_delegation.as_ref()?;
+                    let origin = pane.chat.thread_origin.as_ref()?;
+                    let parent = self.pane_ref(waiting.owner)?;
+                    (parent.uid == origin.parent && !parent.chat.follow_ups_paused && !parent.chat.plan_mode
+                        && self.thread_is_open(parent.id) && self.thread_in_scope(dependent, parent.id))
+                        .then(|| {
+                            let cap = origin.permission(parent.chat.permission_mode);
+                            if pane.chat.permission_mode.value() <= cap.value() {
+                                pane.chat.permission_mode
+                            } else {
+                                cap
+                            }
+                        })
+                });
+                let pane = self.pane_mut(dependent).unwrap();
+                let waiting = pane.chat.deferred_delegation.take().unwrap();
+                let can_start = succeeded && !pane.chat.plan_mode;
+                if can_start && let Some(permission) = owner {
+                    pane.chat.permission_mode = permission;
+                    let cwd = self.agent_working_directory(self.pane_ref(dependent).unwrap());
+                    if self.start_agent_turn(dependent, waiting.prompt.clone(), cwd, cx) {
+                        self.pane_mut(dependent).unwrap().chat.thread_result_pending = true;
+                        self.schedule_workspace_save(cx);
+                        continue;
+                    }
+                }
+                self.park_deferred_thread(dependent, waiting, "Prerequisite did not complete successfully, or the delegate could not start.", cx);
+                finished.push((dependent, false));
+            }
+        }
+    }
+
+    fn park_deferred_thread(
+        &mut self,
+        id: usize,
+        pending: DeferredDelegation,
+        reason: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.pane_mut(id).unwrap();
+        pane.chat.follow_ups.push_front(pending.prompt);
+        pane.chat.follow_ups_paused = true;
+        pane.chat.follow_ups_collapsed = false;
+        pane.chat.visible_messages_mut().push(Arc::new(ChatMessage::new(
+            ChatRole::Status,
+            format!("{reason} The original prompt is in the paused queue."),
+        )));
+        pane.chat.notify_content(cx);
+        self.wake_thread_waiters(id);
+        self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
     fn finish_thread_coordination(&mut self, id: usize, cx: &mut Context<Self>) {
         let delivered = self.wake_thread_waiters(id);
         let Some(pane) = self.pane_mut(id) else {
@@ -631,6 +742,10 @@ impl AppState {
         if !std::mem::take(&mut pane.chat.thread_result_pending) {
             return;
         }
+        let succeeded = !pane.chat.running && pane.chat.status == SessionStatus::Done
+            && !pane.chat.plan_mode && !pane.chat.follow_ups_paused && Self::thread_latest_answer(pane).is_some();
+        self.settle_thread_dependents(id, succeeded, cx);
+        let Some(pane) = self.pane_ref(id) else { return; };
         let Some(origin) = &pane.chat.thread_origin else {
             return;
         };
@@ -723,7 +838,12 @@ impl AppState {
         for target in std::iter::once(id).chain(children) {
             if let Some(pane) = self.pane_mut(target) {
                 pane.chat.thread_result_pending = false;
+                if let Some(waiting) = pane.chat.deferred_delegation.take() {
+                    self.park_deferred_thread(target, waiting, "Delegation stopped.", cx);
+                    stopped = true;
+                }
             }
+            self.settle_thread_dependents(target, false, cx);
             match self.stop_chat_turn(target, cx) {
                 Ok(value) => stopped |= value,
                 Err(error) => {
@@ -785,6 +905,7 @@ impl AppState {
             prompt: None,
             model: source.chat.selected_model.clone(),
             cwd: self.agent_working_directory(source),
+            after: None,
             origin: ThreadOrigin {
                 parent: source.uid.clone(),
                 permission: source.chat.permission_mode,
@@ -987,6 +1108,7 @@ mod thread_coordination_tests {
                 prompt: None,
                 model: None,
                 cwd,
+                after: None,
                 origin: ThreadOrigin {
                     parent,
                     relation: ThreadRelation::Delegated,
@@ -1065,6 +1187,83 @@ mod thread_coordination_tests {
                 parent.chat.follow_ups.is_empty(),
                 "the waiting parent already received the result"
             );
+        });
+    }
+
+    #[test]
+    fn dependent_delegates_wait_and_only_attempt_launch_after_a_successful_answer() {
+        use agent_bridge::PermissionMode;
+        let mut app = TestAppContext::new();
+        let (mut cx, state) = open_app(&mut app);
+        cx.update_window_entity(&state, |app, window, cx| {
+            app.settings.acp_agents_enabled = false;
+            app.projects[0].sessions[0].kind = SessionKind::Agent;
+            let source = app.pane_mut(1).unwrap();
+            source.one_mode = true;
+            source.chat.active = true;
+            source.chat.permission_mode = PermissionMode::Ask;
+            let source_uid = source.uid.clone();
+            let cwd = app.agent_working_directory(app.pane_ref(1).unwrap());
+            let launch = |title: &str, after: Option<String>| ThreadLaunch {
+                title: title.into(),
+                prompt: after.as_ref().map(|_| format!("Run {title}")),
+                model: Some(agent_auth::AgentModel {
+                    provider: "disabled-acp-fixture".into(), id: String::new(), backend: agent_auth::ModelBackend::Acp,
+                }),
+                cwd: cwd.clone(), after,
+                origin: ThreadOrigin { parent: source_uid.clone(), relation: ThreadRelation::Delegated, permission: PermissionMode::Ask, seed: None },
+            };
+            for outcome in ["failed", "completed", "stopped", "closed"] {
+                let completed = outcome == "completed";
+                let (first, _) = app.launch_thread(1, launch("first", None), cx).unwrap();
+                let first_uid = {
+                    let pane = app.pane_mut(first).unwrap();
+                    pane.chat.running = true;
+                    pane.chat.thread_result_pending = true;
+                    pane.uid.clone()
+                };
+                assert_eq!(app.thread_prerequisite(1, &first_uid, PermissionMode::Ask).unwrap(), first);
+                let (second, started) = app.launch_thread(1, launch("second", Some(first_uid)), cx).unwrap();
+                assert!(!started);
+                let waiting = app.pane_ref(second).unwrap();
+                assert_eq!(AppState::thread_description(waiting)["state"], "waiting");
+                assert!(waiting.has_live_work());
+                let second_uid = waiting.uid.clone();
+                assert_eq!(app.thread_prerequisite(1, &second_uid, PermissionMode::Ask).unwrap(), second);
+                let (third, _) = app.launch_thread(1, launch("third", Some(second_uid.clone())), cx).unwrap();
+                let snapshot = app.saved_workspace(cx);
+                let saved = snapshot.projects.iter().flat_map(|p| &p.sessions).flat_map(|s| &s.panes)
+                    .find(|pane| pane.uid == second_uid).unwrap();
+                assert_eq!(saved.queued_messages, ["Run second"]);
+                assert!(app.thread_send(second, "bypass prerequisite".into(), false, cx).is_err());
+                if outcome == "stopped" {
+                    assert!(app.stop_thread_with_children(second, PermissionMode::Ask, cx).unwrap());
+                } else if outcome == "closed" {
+                    app.close_pane(first, window, cx);
+                    assert!(app.pane_ref(first).is_none());
+                } else {
+                    let pane = app.pane_mut(first).unwrap();
+                    pane.chat.running = false;
+                    pane.chat.status = if completed { SessionStatus::Done } else { SessionStatus::Error };
+                    let (reply, completion) = smol::channel::bounded(1);
+                    pane.chat.thread_waiters.push((reply, true));
+                    if completed {
+                        pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, "Finished".into())));
+                    }
+                    app.finish_thread_coordination(first, cx);
+                    assert!(completion.try_recv().is_ok());
+                }
+                let second = &app.pane_ref(second).unwrap().chat;
+                assert_eq!(second.startup_error.is_some(), completed, "only a successful prerequisite may attempt startup");
+                assert!(second.deferred_delegation.is_none());
+                assert!(second.follow_ups_paused);
+                assert_eq!(second.follow_ups.front().unwrap(), "Run second");
+                let third = &app.pane_ref(third).unwrap().chat;
+                assert!(third.startup_error.is_none());
+                assert!(third.deferred_delegation.is_none());
+                assert!(third.follow_ups_paused);
+                assert_eq!(third.follow_ups.front().unwrap(), "Run third");
+            }
         });
     }
 

@@ -65,11 +65,10 @@ struct Delivery {
     call_id: Box<str>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchorLedger {
-    pub tag: [u8; 4],
     pub stamp: ContentStamp,
-    pub delivered_turn: u64,
+    pub call_id: Box<str>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -177,25 +176,21 @@ impl ToolCache {
         None
     }
 
-    pub(super) fn set_anchor(&mut self, path: PathBuf, stamp: ContentStamp) {
-        let tag = stamp.digest.as_bytes()[..4]
-            .try_into()
-            .expect("SHA-256 is 32 bytes");
+    pub(super) fn set_anchor(&mut self, path: PathBuf, stamp: ContentStamp, call_id: &str) {
         if self.anchors.len() == MAX_ENTRIES {
             self.anchors.clear();
         }
         self.anchors.insert(
             path,
             AnchorLedger {
-                tag,
                 stamp,
-                delivered_turn: self.turn,
+                call_id: call_id.into(),
             },
         );
     }
 
     pub(super) fn anchor(&self, path: &Path) -> Option<AnchorLedger> {
-        self.anchors.get(path).copied()
+        self.anchors.get(path).cloned()
     }
 
     pub(super) fn record_anchor_expansion(&mut self) {
@@ -276,7 +271,7 @@ mod tests {
         let search = || Request::new("find", &json!({"pattern":"*"}), None).unwrap();
         cache.observe(search(), stamp, false, "find", |_| true);
         read(&mut cache, false, "read", "");
-        cache.set_anchor("a".into(), stamp);
+        cache.set_anchor("a".into(), stamp, "read-1");
         cache.invalidate_path(Path::new("new"));
         assert!(
             cache

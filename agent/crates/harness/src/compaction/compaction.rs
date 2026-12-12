@@ -35,12 +35,14 @@ use ai::types::{
 };
 use ai::{CacheRetention, Model, Provider, SimpleStreamOptions, ThinkingLevel};
 use tokio_util::sync::CancellationToken;
+use tools::tools::task_list::{self, TaskList, TaskStatus};
 use uuid::Uuid;
 
 use crate::compaction::cut_point::message_cut_point;
 use crate::compaction::tokens::{
     build_session_context, compute_file_lists, create_file_ops, estimate_context_tokens,
-    extract_file_ops_from_message, format_file_operations, serialize_conversation, FileOperations,
+    extract_completed_file_ops, format_file_operations, record_path, serialize_conversation,
+    FileOperations,
 };
 use crate::messages::convert_to_llm;
 use crate::messages::{
@@ -122,6 +124,8 @@ impl std::error::Error for CompactionError {}
 pub struct CompactionDetails {
     pub read_files: Vec<String>,
     pub modified_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_checklist: Option<TaskList>,
 }
 
 /// Generated compaction data ready to be persisted as a compaction entry.
@@ -144,6 +148,7 @@ pub struct CompactionPreparation {
     pub is_split_turn: bool,
     pub tokens_before: i64,
     pub previous_summary: Option<String>,
+    pub previous_checklist: Option<TaskList>,
     pub file_ops: FileOperations,
     pub settings: CompactionSettings,
 }
@@ -210,28 +215,26 @@ pub fn extract_file_operations(
     prev_compaction_index: Option<usize>,
 ) -> FileOperations {
     let mut ops = create_file_ops();
+    extract_completed_file_ops(messages, &mut ops);
     if let Some(i) = prev_compaction_index {
         if let Some(Entry::Compaction(c)) = entries.get(i) {
             if let Some(details) = &c.details {
                 if let Some(arr) = details.get("readFiles").and_then(|v| v.as_array()) {
                     for f in arr {
                         if let Some(s) = f.as_str() {
-                            ops.read.insert(s.to_string());
+                            record_path(&mut ops.read, s);
                         }
                     }
                 }
                 if let Some(arr) = details.get("modifiedFiles").and_then(|v| v.as_array()) {
                     for f in arr {
                         if let Some(s) = f.as_str() {
-                            ops.edited.insert(s.to_string());
+                            record_path(&mut ops.edited, s);
                         }
                     }
                 }
             }
         }
-    }
-    for msg in messages {
-        extract_file_ops_from_message(msg, &mut ops);
     }
     ops
 }
@@ -273,18 +276,35 @@ pub(super) fn prepare_projected(
     tokens_before: i64,
     entries: &[Entry],
 ) -> CompactionPreparation {
-    let previous_summary = messages
+    let mut previous_summary = messages
         .first()
         .and_then(compaction_summary_data)
         .map(|s| s.summary);
-    if previous_summary.is_some() {
-        messages.remove(0);
-    }
-    let cut = message_cut_point(&messages, settings.keep_recent_tokens);
-    let retained_tail = messages.split_off(cut.first_kept_entry_index);
     let previous = entries
         .iter()
         .rposition(|e| matches!(e, Entry::Compaction(_)));
+    let previous_checklist: Option<TaskList> = if previous_summary.is_some() {
+        messages.remove(0);
+        previous.and_then(|i| {
+            let Entry::Compaction(entry) = &entries[i] else {
+                return None;
+            };
+            let list = entry.details.as_ref()?.get("activeChecklist")?;
+            serde_json::from_value(list.clone())
+                .ok()
+                .filter(valid_checklist)
+        })
+    } else {
+        None
+    };
+    if let (Some(summary), Some(list)) = (&mut previous_summary, &previous_checklist) {
+        let footer = checklist_footer(list);
+        if summary.ends_with(&footer) {
+            summary.truncate(summary.len() - footer.len());
+        }
+    }
+    let cut = message_cut_point(&messages, settings.keep_recent_tokens);
+    let retained_tail = messages.split_off(cut.first_kept_entry_index);
     let file_ops = extract_file_operations(&messages, entries, previous);
     let turn_prefix_messages = match cut.turn_start_index {
         Some(start) => messages.split_off(start),
@@ -297,6 +317,7 @@ pub(super) fn prepare_projected(
         is_split_turn: cut.is_split_turn,
         tokens_before,
         previous_summary,
+        previous_checklist,
         file_ops,
         settings,
     }
@@ -731,13 +752,85 @@ pub async fn compact(
     if opts.signal.is_cancelled() {
         return Err(CompactionError::aborted("Compaction cancelled"));
     }
+    let active_checklist = carry_checklist(
+        &preparation.retained_tail,
+        preparation
+            .turn_prefix_messages
+            .iter()
+            .rev()
+            .chain(preparation.messages_to_summarize.iter().rev()),
+        preparation.previous_checklist.as_ref(),
+    );
     Ok(checkpoint(
         summary,
         preparation.tokens_before,
         usage,
         preparation.retained_tail.clone(),
         &preparation.file_ops,
+        active_checklist,
     ))
+}
+
+fn valid_checklist(list: &TaskList) -> bool {
+    !list.tasks.is_empty()
+        && list.tasks.len() <= 12
+        && list.tasks.iter().all(|task| {
+            !task.text.is_empty() && task.text.len() <= 720 && !task.text.contains(['\n', '\r'])
+        })
+}
+
+fn checklist(message: &AgentMessage) -> Option<TaskList> {
+    let AgentMessage::ToolResult(result) = message else {
+        return None;
+    };
+    if result.is_error || result.tool_name != task_list::NAME {
+        return None;
+    }
+    let [Content::Text(text)] = result.content.as_slice() else {
+        return None;
+    };
+    if text.text.len() > 16 * 1024 {
+        return None;
+    }
+    serde_json::from_str(&text.text)
+        .ok()
+        .filter(valid_checklist)
+}
+
+pub(super) fn carry_checklist<'a>(
+    retained: &[AgentMessage],
+    removed_newest_first: impl Iterator<Item = &'a AgentMessage>,
+    previous: Option<&TaskList>,
+) -> Option<TaskList> {
+    if retained
+        .iter()
+        .rev()
+        .any(|message| checklist(message).is_some())
+    {
+        return None;
+    }
+    removed_newest_first
+        .filter_map(checklist)
+        .next()
+        .or_else(|| previous.cloned())
+        .filter(|list| {
+            list.tasks
+                .iter()
+                .any(|task| task.status != TaskStatus::Completed)
+        })
+}
+
+pub(super) fn checklist_footer(list: &TaskList) -> String {
+    let mut footer = String::from("\n\n## Live checklist (last recorded snapshot)\n");
+    for task in &list.tasks {
+        footer.push_str(match task.status {
+            TaskStatus::Pending => "\n- Pending: ",
+            TaskStatus::InProgress => "\n- In progress: ",
+            TaskStatus::Completed => "\n- Completed: ",
+        });
+        footer.push_str(&task.text);
+    }
+    footer
 }
 
 pub(super) fn checkpoint(
@@ -746,10 +839,14 @@ pub(super) fn checkpoint(
     usage: Option<Usage>,
     mut retained_tail: Vec<AgentMessage>,
     file_ops: &FileOperations,
+    active_checklist: Option<TaskList>,
 ) -> CompactResult {
     let (read_files, modified_files) = compute_file_lists(file_ops);
     if usage.is_some() {
         summary.push_str(&format_file_operations(&read_files, &modified_files));
+    }
+    if let Some(list) = &active_checklist {
+        summary.push_str(&checklist_footer(list));
     }
     // Old provider usage describes a different prefix. Keep it on the original
     // durable messages, not as a token-count anchor on the projected copies.
@@ -766,6 +863,7 @@ pub(super) fn checkpoint(
         details: Some(CompactionDetails {
             read_files,
             modified_files,
+            active_checklist,
         }),
     }
 }
@@ -863,6 +961,67 @@ mod tests {
             .iter()
             .any(|m| matches!(m, AgentMessage::User(u) if u.content.as_text()==Some("hi"))));
         assert!(!p.is_split_turn);
+    }
+
+    #[test]
+    fn checkpoint_retains_the_last_active_checklist_until_superseded() {
+        let snapshot = |status| -> AgentMessage {
+            ai::types::ToolResultMessage {
+                role: ai::types::ToolResultRole,
+                tool_call_id: "tasks".into(),
+                tool_name: task_list::NAME.into(),
+                content: vec![Content::text(
+                    serde_json::json!({
+                        "tasks": [{"text":"Verify the build", "status":status}]
+                    })
+                    .to_string(),
+                )],
+                details: None,
+                usage: None,
+                added_tool_names: Vec::new(),
+                is_error: false,
+                timestamp: 0,
+            }
+            .into()
+        };
+        let first = snapshot("in_progress");
+        let finished = snapshot("completed");
+        let carried = carry_checklist(&[], [&first].into_iter(), None);
+        let result = checkpoint(
+            "summary".into(),
+            100,
+            None,
+            Vec::new(),
+            &create_file_ops(),
+            carried,
+        );
+        assert!(result.summary.contains("In progress: Verify the build"));
+        let projected = create_compaction_summary_message(&result.summary, 100, 0);
+        let entry = Entry::Compaction(crate::session::types::CompactionEntry {
+            base: EntryBase {
+                entry_type: "compaction".into(),
+                id: "c1".into(),
+                seq: 1,
+                parent_id: None,
+                timestamp: 0,
+            },
+            summary: result.summary,
+            retained_tail: Vec::new(),
+            tokens_before: 100,
+            details: Some(serde_json::to_value(result.details.unwrap()).unwrap()),
+            usage: None,
+        });
+        let prep = prepare_projected(
+            vec![projected],
+            CompactionSettings::default(),
+            100,
+            &[entry],
+        );
+        assert_eq!(prep.previous_summary.as_deref(), Some("summary"));
+        let previous = prep.previous_checklist.as_ref();
+        assert!(carry_checklist(&[], std::iter::empty(), previous).is_some());
+        assert!(carry_checklist(&[], [&finished, &first].into_iter(), previous).is_none());
+        assert!(carry_checklist(&[finished], [&first].into_iter(), previous).is_none());
     }
 
     #[test]

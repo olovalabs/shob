@@ -84,6 +84,7 @@ mod session_context;
 #[cfg(unix)]
 mod shob_compat;
 mod shob_storage;
+mod worktree_handoff;
 use terminal::pty_session;
 mod desktop_dictation;
 mod local_cleanup;

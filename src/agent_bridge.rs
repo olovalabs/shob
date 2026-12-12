@@ -323,16 +323,31 @@ enum Backend {
     Acp(crate::acp_session::Bridge),
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct BridgeSettings {
-    auto_recall_project_notes: bool,
+    project_note_budget: Option<(usize, usize)>,
+    semantic_project_notes: bool,
+    learn_project_tools: bool,
+    remember_verified_tests: bool,
     token_efficiency: crate::token_efficiency::TokenEfficiencySettings,
+}
+
+impl Default for BridgeSettings {
+    fn default() -> Self {
+        Self::from(&crate::settings::AppSettings::default())
+    }
 }
 
 impl From<&crate::settings::AppSettings> for BridgeSettings {
     fn from(settings: &crate::settings::AppSettings) -> Self {
         Self {
-            auto_recall_project_notes: settings.auto_recall_project_notes,
+            project_note_budget: settings.auto_recall_project_notes.then_some((
+                settings.project_note_recall_bytes,
+                settings.project_note_recall_limit,
+            )),
+            semantic_project_notes: settings.semantic_project_notes,
+            learn_project_tools: settings.learn_project_tools,
+            remember_verified_tests: settings.remember_verified_tests,
             token_efficiency: settings.token_efficiency.clone(),
         }
     }
@@ -635,7 +650,8 @@ impl AgentBridge {
                 turn.resume,
                 turn.context,
                 Some(suffix),
-                true,
+                turn.text,
+                turn.mode,
             );
         }
         if turn.mode == TurnMode::ImplementPlan {
@@ -644,7 +660,8 @@ impl AgentBridge {
                 turn.resume,
                 turn.context,
                 turn.system_prompt_suffix,
-                false,
+                turn.text,
+                turn.mode,
             );
         }
         let (prompt, context) = prepare_prompt(
@@ -659,7 +676,8 @@ impl AgentBridge {
             turn.resume,
             context,
             turn.system_prompt_suffix,
-            false,
+            turn.text,
+            turn.mode,
         )
     }
 
@@ -669,19 +687,25 @@ impl AgentBridge {
         resume: Option<&str>,
         context: Option<String>,
         system_prompt_suffix: Option<Arc<str>>,
-        planning: bool,
+        request: &str,
+        mode: TurnMode,
     ) -> Result<(), String> {
+        let planning = mode == TurnMode::Plan;
         match &mut self.backend {
             Backend::Embedded(bridge) => {
                 if bridge.closed {
                     return Err("The agent session has closed".into());
                 }
                 let previous = bridge.planning.swap(planning, Ordering::SeqCst);
-                let sent = bridge.session.send_prompt_with_system_suffix(
+                let sent = bridge.session.send_prompt_with_intent(
                     prompt,
                     resume,
                     context,
                     system_prompt_suffix,
+                    embedded::PromptIntent {
+                        request,
+                        planning: mode != TurnMode::Chat,
+                    },
                 );
                 if sent.is_err() {
                     bridge.planning.store(previous, Ordering::SeqCst);
@@ -872,7 +896,10 @@ impl EmbeddedBridge {
         options.subagents = true;
         let permission = Arc::new(AtomicU8::new(PermissionMode::Ask.value()));
         let planning = Arc::new(AtomicBool::new(false));
-        let workbench = Arc::new(crate::workbench::Workbench::default());
+        let workbench = Arc::new(crate::workbench::Workbench::new(
+            settings.remember_verified_tests,
+            settings.semantic_project_notes,
+        ));
         options.host_tools.push(workbench.tool(cwd));
         options.host_tools.push(workbench.lsp_tool(cwd));
         options.host_tools.push(workbench.eval_tool(cwd));
@@ -912,18 +939,35 @@ impl EmbeddedBridge {
                     })
                 }));
         }
+        if settings.project_note_budget.is_some() || settings.learn_project_tools {
+            let (bytes, limit) = settings.project_note_budget.unwrap_or_default();
+            let semantic = settings.semantic_project_notes;
+            let learn = settings.learn_project_tools;
+            options.project_notes = Some(Arc::new(move |root, prompt, fresh| {
+                crate::workbench::relevant_notes(
+                    root,
+                    prompt,
+                    bytes,
+                    limit,
+                    semantic,
+                    fresh.filter(|_| learn),
+                )
+            }));
+        }
         // The token-efficiency layer. One instance per conversation, shared by
         // both hooks. Installed only when a feature is on, and disabled
         // wholesale by `SHOB_TOKEN_EFFICIENCY=0`, so an inert layer costs
         // nothing on the tool path.
-        if settings.auto_recall_project_notes {
-            options.project_notes = Some(crate::workbench::relevant_notes);
-        }
         let efficiency = crate::token_efficiency::layer_for_workspace(
             cwd,
             settings.token_efficiency.clone().resolved(),
         );
         if let Some(layer) = &efficiency {
+            if layer.settings().anchor_edits {
+                options.append_system_prompt.get_or_insert_with(String::new).push_str(
+                    "\n- When a full read ends with [Edit anchor: TAG], you can pass path, anchor: TAG, and ops to edit instead of edits. Count source lines from 1, excluding the footer. Use PUT n: or PUT n.==m: followed by replacement text. For an outline or partial read, use exact replacements or request a complete raw read. Re-read if the tag is stale.",
+                );
+            }
             options.before_tool_call = Some(crate::token_efficiency::compose_before_hook(
                 Arc::clone(layer),
                 options.before_tool_call.take(),
@@ -931,7 +975,7 @@ impl EmbeddedBridge {
             options.after_tool_call =
                 Some(crate::token_efficiency::after_tool_call(Arc::clone(layer)));
         }
-        let after_tool = options.after_tool_call.take();
+        let after_tool = workbench.after_edit(cwd, options.after_tool_call.take());
         options.after_tool_call = Some(Arc::new(move |context, cancel| {
             if context.tool_call.name == agent_plan::TOOL && !context.is_error {
                 return Box::pin(async {
@@ -941,11 +985,7 @@ impl EmbeddedBridge {
                     })
                 });
             }
-            if let Some(hook) = &after_tool {
-                hook(context, cancel)
-            } else {
-                Box::pin(async { None })
-            }
+            after_tool(context, cancel)
         }));
         let policy = Arc::clone(&planning);
         let tool_hook = options.before_tool_call.take().unwrap();
@@ -1221,7 +1261,17 @@ fn composer_tool_hook(
             }
         }
         let asks_user = matches!(name, QUESTION | FORM);
+        let forgets_verification =
+            name == "workbench" && call.args["action"] == "forget_verification";
+        if forgets_verification && embedded::is_child_execution() {
+            return Box::pin(async {
+                Some(block_tool(
+                    "Forget verification history from the parent chat.",
+                ))
+            });
+        }
         if !asks_user
+            && !forgets_verification
             && (permission.load(Ordering::Relaxed) == PermissionMode::Full.value()
                 || (permission.load(Ordering::Relaxed) == PermissionMode::Auto.value()
                     && workspace_edit(name, call.args, &cwd))
@@ -1236,10 +1286,10 @@ fn composer_tool_hook(
         Box::pin(async move {
             let deny = |reason: &str| Some(block_tool(reason));
             let scope = (name.clone(), args.to_string());
-            if !asks_user && approvals.lock().unwrap().contains(&scope) {
+            if !asks_user && !forgets_verification && approvals.lock().unwrap().contains(&scope) {
                 return None;
             }
-            let (request, reply) = if asks_user {
+            let (mut request, reply) = if asks_user {
                 let fields = match agent_interaction::fields(&args, name == QUESTION) {
                     Ok(fields) => fields,
                     Err(error) => return deny(error),
@@ -1252,12 +1302,19 @@ fn composer_tool_hook(
                 )
             } else {
                 agent_interaction::request(
-                    format!("Allow {name}?"),
+                    if forgets_verification {
+                        "Forget the last successful verification?".into()
+                    } else {
+                        format!("Allow {name}?")
+                    },
                     Some(serde_json::to_string_pretty(&args).unwrap_or_default()),
                     Vec::new(),
                     true,
                 )
             };
+            if forgets_verification {
+                request.allow_session = false;
+            }
             if sender.try_send(request).is_err() {
                 return deny("The composer cannot accept more input requests.");
             }
@@ -1278,7 +1335,7 @@ fn composer_tool_hook(
                     })
                 }
                 Some(Response::AllowOnce) if !asks_user => None,
-                Some(Response::AllowSession) if !asks_user => {
+                Some(Response::AllowSession) if !asks_user && !forgets_verification => {
                     approvals.lock().unwrap().insert(scope);
                     None
                 }

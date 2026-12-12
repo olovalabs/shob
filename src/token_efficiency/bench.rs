@@ -234,7 +234,15 @@ pub fn run_optimized(task: &Task, settings: &TokenEfficiencySettings) -> ArmResu
             message
         } else {
             super::hooks::note_write(&layer, &step.tool, &args);
-            match super::hooks::observe_result(&layer, &step.tool, &args, &step.result, false) {
+            match super::hooks::observe_delivery(
+                &layer,
+                &step.tool,
+                &args,
+                &step.result,
+                &serde_json::Value::Null,
+                "",
+                |_| true,
+            ) {
                 super::hooks::After::Replace(replacement) => {
                     if step.tool == "read" {
                         result.read_stubs += 1;
@@ -244,6 +252,7 @@ pub fn run_optimized(task: &Task, settings: &TokenEfficiencySettings) -> ArmResu
                     replacement
                 }
                 super::hooks::After::Continue => step.result.clone(),
+                super::hooks::After::Anchor(tag) => super::anchored_read(&step.result, &tag),
             }
         };
 

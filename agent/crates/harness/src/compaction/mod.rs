@@ -32,10 +32,10 @@ pub use compaction::{
     CompactResult, CompactionDetails, CompactionError, CompactionLlmOptions, CompactionPreparation,
 };
 pub use cut_point::{find_cut_point, find_turn_start_index, find_valid_cut_points, CutPointResult};
-pub(crate) use prune::{compact_automatic, prepare_automatic};
+pub(crate) use prune::{compact_automatic, prepare_automatic, recover_overflow};
 pub use settings::{should_compact, CompactionSettings, DEFAULT_COMPACTION_SETTINGS};
 pub use tokens::{
     build_session_context, compute_file_lists, estimate_context_tokens, estimate_tokens,
-    extract_file_ops_from_message, format_file_operations, serialize_conversation,
+    extract_completed_file_ops, format_file_operations, serialize_conversation,
     ContextUsageEstimate, FileOperations, SessionContext,
 };

@@ -1107,6 +1107,8 @@ impl agent::AgentEmitter for HostEmitter {
     }
 }
 
+pub type ProjectNotes = Arc<dyn Fn(&Path, &str, Option<&str>) -> Option<String> + Send + Sync>;
+
 /// Inputs for one embedded conversation.
 #[derive(Clone)]
 pub struct SessionOptions {
@@ -1145,7 +1147,7 @@ pub struct SessionOptions {
     pub user_input: bool,
     pub subagents: bool,
     pub speculative_exploration: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    pub project_notes: Option<fn(&Path, &str) -> Option<String>>,
+    pub project_notes: Option<ProjectNotes>,
     pub host_tools: Vec<HostTool>,
 }
 
@@ -1224,9 +1226,18 @@ impl SessionOptions {
     }
 }
 
+pub struct PromptIntent<'a> {
+    pub request: &'a str,
+    pub planning: bool,
+}
+
+const INTENT_BYTES: usize = 4096;
+
 enum Command {
     Prompt {
         text: String,
+        intent: Option<String>,
+        planning: bool,
         fallback: Option<(Option<String>, String)>,
         system_prompt_suffix: Option<Arc<str>>,
     },
@@ -1412,11 +1423,35 @@ impl EmbeddedSession {
         context: Option<String>,
         system_prompt_suffix: Option<Arc<str>>,
     ) -> Result<(), String> {
+        self.send_prompt_with_intent(
+            prompt,
+            resume,
+            context,
+            system_prompt_suffix,
+            PromptIntent {
+                request: prompt,
+                planning: false,
+            },
+        )
+    }
+
+    /// Supply the visible request separately from skill text and host-added instructions.
+    pub fn send_prompt_with_intent(
+        &mut self,
+        prompt: &str,
+        resume: Option<&str>,
+        context: Option<String>,
+        system_prompt_suffix: Option<Arc<str>>,
+        intent: PromptIntent<'_>,
+    ) -> Result<(), String> {
         if self.closed {
             return Err("The agent session has closed".into());
         }
+        let request = (!std::ptr::eq(intent.request, prompt))
+            .then(|| &intent.request[..intent.request.floor_char_boundary(INTENT_BYTES)]);
         let bytes = prompt
             .len()
+            .saturating_add(request.map_or(0, str::len))
             .saturating_add(context.as_ref().map_or(0, String::len))
             .saturating_add(
                 system_prompt_suffix
@@ -1425,6 +1460,8 @@ impl EmbeddedSession {
             );
         self.enqueue_command(bytes, false, || Command::Prompt {
             text: prompt.to_owned(),
+            intent: request.map(str::to_owned),
+            planning: intent.planning,
             fallback: context.map(|context| (resume.map(str::to_owned), context)),
             system_prompt_suffix,
         })
@@ -1833,6 +1870,9 @@ async fn run_session(
 
     let mut prompt_task: Option<tokio::task::JoinHandle<()>> = None;
     let mut adaptive = false;
+    let mut previous_effort = None;
+    // Keep only the live topic; never persist a second copy of a user's request.
+    let mut recall_topic = String::new();
     #[cfg(not(test))]
     let mut cold = true;
     loop {
@@ -1857,6 +1897,8 @@ async fn run_session(
         match command {
             Command::Prompt {
                 mut text,
+                intent,
+                planning,
                 fallback,
                 system_prompt_suffix,
             } => {
@@ -1874,19 +1916,26 @@ async fn run_session(
                 if std::mem::take(&mut cold) && !cli::args::offline_env_enabled() {
                     resolved.prewarm();
                 }
+                let request = intent.as_deref().unwrap_or(&text);
                 if adaptive {
-                    let level = emitter.model.clamp_thinking_level(adaptive_effort(&text));
+                    let effort = adaptive_effort(request, planning, previous_effort);
+                    let level = emitter.model.clamp_thinking_level(effort);
                     if let Err(error) = harness.set_thinking_level(level).await {
                         let _ = finished.send((Some(error.to_string()), _charge)).await;
                         continue;
                     }
+                    previous_effort = Some(effort);
                 }
                 let mut system_prompt_suffix = system_prompt_suffix;
-                if let Some(recall) = project_notes.filter(|_| trusted) {
+                if let Some(recall) = project_notes.as_ref().filter(|_| trusted) {
+                    let recall = Arc::clone(recall);
                     let root = cwd.clone();
-                    let query: String = text.chars().take(1024).collect();
+                    let query = recall_query(request, &mut recall_topic);
+                    let fresh = (!planning && request.len() <= 128 && query == request.trim())
+                        .then(|| request.to_owned());
                     if let Ok(Some(notes)) =
-                        tokio::task::spawn_blocking(move || recall(&root, &query)).await
+                        tokio::task::spawn_blocking(move || recall(&root, &query, fresh.as_deref()))
+                            .await
                     {
                         let suffix = system_prompt_suffix.as_deref().unwrap_or_default();
                         system_prompt_suffix = Some(Arc::from(format!(
@@ -1940,6 +1989,7 @@ async fn run_session(
             Command::Thinking(level) => {
                 adaptive = level.is_none();
                 if let Some(level) = level {
+                    previous_effort = None;
                     if let Err(error) = harness.set_thinking_level(level).await {
                         let _ = events.send(SessionEvent::Error(error.to_string())).await;
                         wake.signal();
@@ -1999,22 +2049,129 @@ fn resolve_session_model(
         .map_err(|error| error.to_string())
 }
 
-fn adaptive_effort(prompt: &str) -> ai::ThinkingLevel {
-    use ai::ThinkingLevel::{High, Low, Medium};
-    let mut lookup = false;
-    let mut change = false;
-    for word in prompt.split(|c: char| !c.is_alphanumeric()).take(192) {
-        match word.to_ascii_lowercase().as_str() {
-            "architecture" | "architectural" | "deadlock" | "concurrency" | "race" | "security"
-            | "migration" | "redesign" | "investigate" | "audit" => return High,
-            "fix" | "implement" | "change" | "update" | "modify" | "refactor" | "add"
-            | "remove" | "debug" => change = true,
-            "locate" | "find" | "where" | "list" | "show" | "explain" | "rename" | "format"
-            | "typo" => lookup = true,
-            _ => {}
-        }
+fn recall_query(request: &str, topic: &mut String) -> String {
+    let request = request[..request.floor_char_boundary(INTENT_BYTES)].trim();
+    if request.len() <= 48
+        && matches!(
+            request
+                .trim_end_matches(['.', '!', '?'])
+                .to_ascii_lowercase()
+                .as_str(),
+            "continue"
+                | "please continue"
+                | "go on"
+                | "keep going"
+                | "finish it"
+                | "do that"
+                | "try again"
+        )
+    {
+        return topic.clone();
     }
-    if lookup && !change && prompt.len() <= 512 {
+    topic.clear();
+    topic.push_str(request);
+    topic.clone()
+}
+
+#[test]
+fn followup_requeries_the_live_topic_without_caching_note_contents() {
+    let mut topic = String::new();
+    assert!(recall_query("continue", &mut topic).is_empty());
+    recall_query("Fix the parser", &mut topic);
+    assert_eq!(
+        recall_query("Please continue!", &mut topic),
+        "Fix the parser"
+    );
+    recall_query("Update the sidebar", &mut topic);
+    assert_eq!(recall_query("go on", &mut topic), "Update the sidebar");
+    assert_eq!(
+        recall_query("continue with unrelated tasks", &mut topic),
+        "continue with unrelated tasks"
+    );
+}
+
+fn adaptive_effort(
+    request: &str,
+    planning: bool,
+    previous: Option<ai::ThinkingLevel>,
+) -> ai::ThinkingLevel {
+    use ai::ThinkingLevel::{High, Low, Medium};
+    if planning {
+        return High;
+    }
+    let mut fence = None;
+    let intent = request[..request.floor_char_boundary(INTENT_BYTES)]
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            if let Some(marker) = ["```", "~~~"]
+                .into_iter()
+                .find(|marker| line.starts_with(marker))
+            {
+                if fence == Some(marker) {
+                    fence = None;
+                } else if fence.is_none() {
+                    fence = Some(marker);
+                }
+                return false;
+            }
+            fence.is_none() && !line.starts_with('>')
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    let words: Vec<_> = intent
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(192)
+        .collect();
+    let has = |terms: &[&str]| words.iter().any(|word| terms.contains(word));
+    let phrase = |a, b| words.windows(2).any(|pair| pair == [a, b]);
+    if has(&[
+        "architecture",
+        "architectural",
+        "deadlock",
+        "concurrency",
+        "migration",
+        "redesign",
+        "investigate",
+        "audit",
+    ]) || phrase("race", "condition")
+        || phrase("data", "loss")
+        || phrase("still", "fails")
+        || phrase("still", "failing")
+        || phrase("root", "cause")
+        || has(&["security"]) && has(&["fix", "review", "analyze", "analyse"])
+    {
+        return High;
+    }
+    if words.len() <= 8
+        && (has(&["continue", "proceed", "retry"])
+            || phrase("try", "again")
+            || phrase("fix", "it")
+            || phrase("do", "it"))
+    {
+        return previous.unwrap_or(Medium).max(Medium);
+    }
+    let change = has(&[
+        "fix",
+        "implement",
+        "change",
+        "update",
+        "modify",
+        "refactor",
+        "add",
+        "remove",
+        "debug",
+        "rename",
+        "format",
+        "rewrite",
+        "restore",
+        "revert",
+        "test",
+    ]);
+    let lookup = has(&["locate", "find", "where", "list", "show"]);
+    if lookup && !change && !has(&["why", "compare", "failing", "broken"]) && request.len() <= 512 {
         Low
     } else {
         Medium
@@ -2024,9 +2181,30 @@ fn adaptive_effort(prompt: &str) -> ai::ThinkingLevel {
 #[test]
 fn automatic_effort_prioritizes_risk_over_lookup_hints() {
     use ai::ThinkingLevel::{High, Low, Medium};
-    assert_eq!(adaptive_effort("Find the sidebar file"), Low);
-    assert_eq!(adaptive_effort("Find and fix the badge"), Medium);
-    assert_eq!(adaptive_effort("Explain this deadlock"), High);
+    for (request, planning, prior, expected) in [
+        ("Find the sidebar file", false, None, Low),
+        ("Find and fix the badge", false, None, Medium),
+        ("Show me the file and rename it", false, None, Medium),
+        ("Explain this deadlock", false, None, High),
+        ("Find the sidebar file", true, None, High),
+        (
+            "Where is this defined?\n```rust\n// deadlock audit\n```",
+            false,
+            None,
+            Low,
+        ),
+        ("Continue", false, Some(High), High),
+        ("Try again", false, Some(Low), Medium),
+        ("Continue", false, None, Medium),
+        ("Why is this still failing?", false, Some(Low), High),
+        ("Where is the security policy?", false, Some(High), Low),
+    ] {
+        assert_eq!(
+            adaptive_effort(request, planning, prior),
+            expected,
+            "{request}"
+        );
+    }
 }
 
 fn project_trusted(cwd: &Path) -> bool {
@@ -2957,8 +3135,23 @@ mod tests {
         let (mut session, mut commands) = test_session(Arc::clone(&queue));
         session.idle.ready.store(true, Ordering::Release);
         *session.session_id.lock().unwrap() = Some("durable".into());
-        session.send_prompt("prompt").unwrap();
-        let QueuedCommand { _charge, .. } = commands.try_recv().unwrap();
+        session
+            .send_prompt_with_intent(
+                "expanded skill text",
+                None,
+                None,
+                None,
+                PromptIntent {
+                    request: "Find the sidebar file",
+                    planning: true,
+                },
+            )
+            .unwrap();
+        let QueuedCommand { _charge, command } = commands.try_recv().unwrap();
+        assert!(
+            matches!(command, Command::Prompt { text, intent: Some(intent), planning: true, .. }
+            if text == "expanded skill text" && intent == "Find the sidebar file")
+        );
         assert!(
             !session.can_release_idle(),
             "a prompt owns its command charge"
