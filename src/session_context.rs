@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_bridge::ContextUpdate;
+use crate::agent_bridge::{ContextUpdate, PiContextUsage, PiSessionStats};
 use serde::Serialize;
 use std::io::{self, BufWriter, Write};
 
@@ -15,11 +15,13 @@ pub(crate) struct ContextUsage {
     pub total: Option<crate::agent_protocol::AgentUsage>,
     latest: Option<crate::agent_protocol::AgentUsage>,
     snapshot: Option<ContextUpdate>,
+    pi_context: Option<PiContextUsage>,
     latest_at: Option<u64>,
 }
 
 impl ContextUsage {
     pub fn record(&mut self, usage: &crate::agent_protocol::AgentUsage, at: Option<u64>) {
+        self.pi_context = None;
         if usage.token_count() > 0 {
             self.latest = Some(usage.clone());
             self.latest_at = usage
@@ -49,12 +51,56 @@ impl ContextUsage {
         };
     }
 
+    pub fn record_pi_stats(&mut self, stats: &PiSessionStats, at: Option<u64>) {
+        self.snapshot = None;
+        self.pi_context.clone_from(&stats.context);
+        if self.pi_context.is_some() {
+            self.latest_at = at;
+        }
+        let usage = &stats.usage;
+        if usage.token_count() == 0 && usage.cost.is_none() {
+            return;
+        }
+        let existed = self.total.is_some();
+        let total = self.total.get_or_insert_with(Default::default);
+        if stats.baseline {
+            // Reopening Pi and replaying Shob's transcript can report the same usage.
+            total.input = total.input.max(usage.input);
+            total.output = total.output.max(usage.output);
+            total.cache_read = total.cache_read.max(usage.cache_read);
+            total.cache_write = total.cache_write.max(usage.cache_write);
+        } else {
+            total.input = total.input.saturating_add(usage.input);
+            total.output = total.output.saturating_add(usage.output);
+            total.cache_read = total.cache_read.saturating_add(usage.cache_read);
+            total.cache_write = total.cache_write.saturating_add(usage.cache_write);
+        }
+        // A Pi total doesn't establish pricing for responses that did not report it.
+        if let Some(cost) = usage.cost {
+            total.cost = if existed {
+                total.cost.map(|previous| {
+                    if stats.baseline {
+                        previous.max(cost)
+                    } else {
+                        previous + cost
+                    }
+                })
+            } else {
+                Some(cost)
+            };
+        }
+    }
+
     pub fn record_snapshot(&mut self, update: &ContextUpdate, at: Option<u64>) {
+        self.pi_context = None;
         self.snapshot = Some(update.clone());
         self.latest_at = at;
     }
 
     pub(crate) fn tokens(&self) -> Option<u64> {
+        if let Some(context) = &self.pi_context {
+            return context.tokens;
+        }
         if let Some(update) = &self.snapshot {
             return Some(update.used);
         }
@@ -62,6 +108,9 @@ impl ContextUsage {
     }
 
     pub(crate) fn limit(&self) -> Option<u64> {
+        if let Some(context) = &self.pi_context {
+            return Some(context.limit);
+        }
         if let Some(update) = &self.snapshot {
             return Some(update.size).filter(|size| *size > 0);
         }
@@ -851,6 +900,67 @@ mod tests {
                 restored.counts.assistant
             ),
             (2, 1, 1)
+        );
+    }
+
+    #[test]
+    fn pi_stats_replay_preserves_live_totals_and_historical_transcript() {
+        use crate::agent_protocol::AgentUsage;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("conversation.jsonl");
+        let mut log = conversations::Log::at_path(path.clone(), u64::MAX);
+        log.append_user_at("First question", Some(100));
+        log.append_event(&AgentEvent::Text("First answer".into()));
+        let first_usage = AgentUsage {
+            input: 20,
+            output: 10,
+            cost: Some(0.1),
+            ..Default::default()
+        };
+        log.append_event(&AgentEvent::Usage(first_usage.clone()));
+        log.append_event(&AgentEvent::PiSessionStats(PiSessionStats {
+            baseline: true,
+            usage: first_usage,
+            context: Some(PiContextUsage {
+                tokens: Some(30),
+                limit: 100,
+            }),
+        }));
+        log.append_event(&AgentEvent::Usage(AgentUsage {
+            input: 5,
+            output: 2,
+            ..Default::default()
+        }));
+        log.append_event(&AgentEvent::PiSessionStats(PiSessionStats {
+            baseline: false,
+            usage: AgentUsage {
+                input: 2,
+                output: 3,
+                cost: Some(0.05),
+                ..Default::default()
+            },
+            context: Some(PiContextUsage {
+                tokens: None,
+                limit: 100,
+            }),
+        }));
+        log.flush();
+
+        let restored = conversations::restore(&path);
+        assert_eq!(restored.counts.all, 2);
+        let usage = &restored.usage;
+        assert_eq!(
+            usage.tokens(),
+            None,
+            "Pi does not measure the new context until another response"
+        );
+        assert_eq!(usage.limit(), Some(100));
+        let totals = usage.total.as_ref().unwrap();
+        assert_eq!((totals.input, totals.output), (27, 15));
+        assert_eq!(
+            totals.cost, None,
+            "a partial Pi cost must not turn unknown pricing into a known total"
         );
     }
 

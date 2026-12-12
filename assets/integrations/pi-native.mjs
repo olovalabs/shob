@@ -11,8 +11,10 @@ async function host(ctx, payload) {
 export default function (pi) {
   let inherited;
   pi.on("before_agent_start", async (event, ctx) => {
-    const { suffix, level } = await host(ctx, { action: "start" });
-    if (level) {
+    const { suffix, level, thinkingRpc } = await host(ctx, { action: "start" });
+    if (thinkingRpc) {
+      inherited = undefined;
+    } else if (level) {
       inherited ??= pi.getThinkingLevel();
       pi.setThinkingLevel(level);
     } else if (inherited) {

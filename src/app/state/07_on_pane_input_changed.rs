@@ -50,7 +50,17 @@ impl AppState {
             return;
         };
         let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
-        let skills = if native && value.starts_with('/') && !value.chars().any(char::is_whitespace) {
+        let slash = native && value.starts_with('/') && !value.chars().any(char::is_whitespace);
+        let live = if slash {
+            pane.chat.bridge.as_ref().and_then(|bridge| {
+                bridge.live_skills(self.agent_working_directory_ref(pane))
+            })
+        } else {
+            None
+        };
+        let installed = if let Some(live) = &live {
+            live.entries.as_slice()
+        } else if slash {
             let cwd = self.agent_working_directory_ref(pane);
             if self.skills.cwd.as_deref() != Some(cwd) {
                 self.load_skills(cwd.to_path_buf(), cx);
@@ -59,7 +69,21 @@ impl AppState {
         } else {
             &[]
         };
-        let items = agent_slash_completions(&value, skills);
+        let mut items = agent_slash_completions(&value, installed);
+        if let Some(live) = live {
+            let query = value[1..].to_lowercase();
+            items.extend(live.commands.iter()
+                .filter(|command| command.name.to_lowercase().starts_with(&query))
+                .filter(|command| !AGENT_SLASH_COMMANDS.iter()
+                    .any(|(name, _)| name.strip_prefix('/') == Some(command.name.as_str())))
+                .map(|command| completion::CompletionItem {
+                    value: format!("/{}", command.name),
+                    display: format!("/{}", command.name),
+                    detail: command.description.clone(),
+                    kind: completion::CompletionKind::Command,
+                    is_dir: false,
+                }));
+        }
         let browser_mentioned = agent_bridge::has_browser_mention(&value);
         let skill_mentioned = native && skills::mention(&value);
         let prompt_empty = value.trim().is_empty();
@@ -742,7 +766,7 @@ impl AppState {
         let supported = if acp {
             self.acp_effort_for_pane(pane).is_some_and(|effort| effort.choices.iter().any(|choice| choice.id == level))
         } else {
-            model.thinking_levels().iter().any(|supported| supported == level)
+            pane.chat.native_thinking_levels(model).iter().any(|supported| supported == level)
         };
         if !supported { return; }
         let Some(pane) = self.pane_mut(pane_id) else { return; };
@@ -790,12 +814,7 @@ impl AppState {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
-        if !pane
-            .chat
-            .selected_model
-            .as_ref()
-            .is_some_and(agent_auth::AgentModel::supports_reasoning_effort)
-        {
+        if !pane.chat.supports_native_thinking() {
             return;
         }
         pane.chat.fast_mode = fast;

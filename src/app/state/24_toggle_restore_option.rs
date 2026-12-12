@@ -123,6 +123,11 @@ impl AppState {
                 pane.chat.running = false;
                 pane.chat.thread_result_pending = false;
                 pane.chat.thread_waiters.clear();
+                if let Some(prompt) = pane.chat.native_follow_up.take() {
+                    pane.chat.follow_ups.push_front(prompt);
+                    pane.chat.follow_ups_paused = true;
+                    pane.chat.follow_ups_collapsed = false;
+                }
                 if let Some(waiting) = pane.chat.deferred_delegation.take() {
                     pane.chat.follow_ups.push_front(waiting.prompt);
                     pane.chat.follow_ups_paused = true;

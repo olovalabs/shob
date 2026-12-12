@@ -213,6 +213,8 @@ pub struct AppSettings {
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
     pub chat_minimap: bool,
+    /// Off until explicitly enabled: native Pi and its selected provider receive image bytes.
+    pub send_native_image_attachments: bool,
     pub default_voice_model: Option<String>,
     pub voice_input_device: Option<String>,
     pub dictation_cleanup_model: Option<AgentModel>,
@@ -261,6 +263,7 @@ impl Default for AppSettings {
             default_agent_model: None,
             acp_agents_enabled: false,
             chat_minimap: false,
+            send_native_image_attachments: false,
             default_voice_model: None,
             voice_input_device: None,
             dictation_cleanup_model: None,
@@ -545,6 +548,11 @@ mod tests {
     }
 
     #[test]
+    fn native_image_attachments_default_to_path_only() {
+        assert!(!parse_settings("{}").unwrap().send_native_image_attachments);
+    }
+
+    #[test]
     fn settings_roundtrip() {
         let settings = AppSettings {
             preferred_editor: Some("Zed".into()),
@@ -553,6 +561,7 @@ mod tests {
             desktop_dictation_terminal_paste: true,
             close_to_background: false,
             chat_minimap: true,
+            send_native_image_attachments: true,
             keybinds: [
                 ("prompt.submit".into(), "mod+enter, f8 enter".into()),
                 ("terminal.copy".into(), "none".into()),

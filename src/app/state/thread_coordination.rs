@@ -365,7 +365,7 @@ impl AppState {
                 "Browser access must be requested by the user in the target thread.".into(),
             );
         }
-        if steer && pane.chat.running {
+        if steer && pane.chat.running && pane.chat.native_follow_up.is_none() {
             if !pane.chat.requests.is_empty() {
                 return Err(
                     "Answer the target thread's pending request before steering it.".into(),
@@ -383,9 +383,9 @@ impl AppState {
             cx.notify();
             return Ok("steered");
         }
-        if pane.chat.running || !pane.chat.follow_ups.is_empty() {
+        if pane.chat.running || pane.chat.native_follow_up.is_some() || !pane.chat.follow_ups.is_empty() {
             let pane = self.pane_mut(id).unwrap();
-            if pane.chat.follow_ups.len() >= 16 {
+            if pane.chat.follow_ups.len() + usize::from(pane.chat.native_follow_up.is_some()) >= 16 {
                 return Err("The target's follow-up queue is full.".into());
             }
             pane.chat.follow_ups.push_back(prompt);

@@ -301,6 +301,12 @@ impl AppState {
                 .flex_wrap()
                 .gap(px(8.0))
                 .children(thumbnails)
+                .when(self.settings.send_native_image_attachments && pane.chat.active
+                    && pane.chat.selected_model.as_ref().is_some_and(|model| !model.is_acp())
+                    && pane.attachments.iter().any(|file| file.rpc_mime.is_some()), |strip| {
+                    strip.child(div().text_size(px(10.0)).text_color(tokens.text_muted)
+                        .child(if pane.input_submitting { "Preparing images…" } else { "PNG/JPEG images are sent to the model." }))
+                })
                 .into_any_element(),
         )
     }

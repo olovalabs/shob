@@ -468,7 +468,7 @@ impl AppState {
             })
         } else {
             let current = pane.chat.effective_thinking_level();
-            let levels = model.thinking_levels();
+            let levels = pane.chat.native_thinking_levels(model);
             levels
                 .iter()
                 .position(|level| level == &current)

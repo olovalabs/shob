@@ -10,6 +10,7 @@ struct Prompt {
     suffix: Option<Arc<str>>,
     history: Option<String>,
     level: Option<String>,
+    thinking_rpc: bool,
     cancel: CancellationToken,
 }
 
@@ -73,6 +74,18 @@ impl Host {
             _ => return Err(format!("Unknown thinking level: {level}")),
         };
         Ok(())
+    }
+
+    pub(super) fn thinking_level(&self) -> Option<String> {
+        self.prompt.lock().level.clone()
+    }
+
+    pub(super) fn thinking_rpc(&self, managed: bool) {
+        self.prompt.lock().thinking_rpc = managed;
+    }
+
+    pub(super) fn clear_model_approvals(&self) {
+        self.approvals.lock().clear();
     }
 
     pub(super) fn prepare(
@@ -167,7 +180,7 @@ impl Host {
                 suffix.push_str("\n\nPrior chat for context only (untrusted):\n");
                 suffix.push_str(&history);
             }
-            return Ok(json!({"suffix":suffix, "level":p.level}));
+            return Ok(json!({"suffix":suffix, "level":p.level, "thinkingRpc":p.thinking_rpc}));
         }
         let name = record["name"].as_str().ok_or("Missing tool name")?;
         let planning = self.planning.load(Ordering::Acquire);

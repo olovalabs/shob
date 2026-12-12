@@ -427,8 +427,11 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::Plan(plan) => AgentEvent::Plan(plan.clone()),
         AgentEvent::Title(text) => AgentEvent::Title(capped(text, 200)),
         AgentEvent::Usage(usage) => AgentEvent::Usage(usage.clone()),
+        AgentEvent::PiSessionStats(stats) => AgentEvent::PiSessionStats(stats.clone()),
         AgentEvent::ContextUpdate(update) => AgentEvent::ContextUpdate(update.clone()),
         AgentEvent::AcpEffort(effort) => AgentEvent::AcpEffort(effort.clone()),
+        AgentEvent::NativePiCapabilities => AgentEvent::NativePiCapabilities,
+        AgentEvent::NativeFollowUp(delivered) => AgentEvent::NativeFollowUp(*delivered),
         AgentEvent::Done => AgentEvent::Done,
         AgentEvent::Closed => AgentEvent::Closed,
     }
@@ -525,6 +528,7 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
             }
             Entry::Event { event, at_ms } => match event {
                 AgentEvent::Usage(usage) => restored.usage.record(&usage, at_ms),
+                AgentEvent::PiSessionStats(stats) => restored.usage.record_pi_stats(&stats, at_ms),
                 AgentEvent::ContextUpdate(update) => restored.usage.record_snapshot(&update, at_ms),
                 AgentEvent::Done | AgentEvent::Closed => {
                     crate::finish_worked_turn(messages, at_ms);
@@ -667,6 +671,7 @@ impl MessageSearch {
                     event:
                         AgentEvent::Title(_)
                         | AgentEvent::Usage(_)
+                        | AgentEvent::PiSessionStats(_)
                         | AgentEvent::ContextUpdate(_)
                         | AgentEvent::Subagents { .. },
                     ..

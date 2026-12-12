@@ -93,6 +93,8 @@ impl AppState {
         filter.update(cx, |state, cx| state.focus(window, cx));
         let auth = AuthModal {
             page,
+            live_models: None,
+            live_models_pending: None,
             model_filter: ModelPickerFilter::All,
             model_scroll,
             model_cursor,
@@ -109,7 +111,6 @@ impl AppState {
             output: String::new(),
             error: None,
         };
-        self.agent_catalog.refresh();
         if page == AgentDialogPage::Models {
             self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(cwd), false, model.as_ref());
             self.agent_catalog.probe_acp_effort(model, needs_acp_session);
@@ -118,6 +119,56 @@ impl AppState {
             pane.permission_menu_open = false;
             pane.chat.auth = Some(auth);
             cx.notify();
+        }
+        if page == AgentDialogPage::Models {
+            self.refresh_native_model_picker(pane_id, cx);
+        } else {
+            self.agent_catalog.refresh();
+        }
+    }
+
+    fn refresh_native_model_picker(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        let query = self.pane_ref(pane_id).and_then(|pane| {
+            if pane.chat.auth_refresh_pending
+                || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+            {
+                return None;
+            }
+            pane.chat.bridge.as_ref()?.query_models(self.agent_working_directory_ref(pane))
+        });
+        let Some(query) = query else {
+            self.agent_catalog.refresh();
+            return;
+        };
+        let generation = self.agent_catalog.credential_generation;
+        let task = cx.spawn(async move |this, cx| {
+            let result = query.wait().await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(pane) = this.pane_ref(pane_id) else { return; };
+                let Some(auth) = pane.chat.auth.as_ref() else { return; };
+                if auth.page != AgentDialogPage::Models {
+                    return;
+                }
+                let result = result.filter(|result| {
+                    !pane.chat.auth_refresh_pending
+                        && this.agent_catalog.credential_generation == generation
+                        && pane.chat.bridge.as_ref().is_some_and(|bridge| {
+                            bridge.owns_model_availability(this.agent_working_directory_ref(pane), result)
+                        })
+                });
+                if result.is_none() {
+                    this.agent_catalog.refresh();
+                }
+                if let Some(auth) = this.pane_mut(pane_id).and_then(|pane| pane.chat.auth.as_mut()) {
+                    auth.live_models_pending = None;
+                    auth.live_models = result.map(|models| (generation, models));
+                    auth.model_cursor.set(None);
+                }
+                cx.notify();
+            });
+        });
+        if let Some(auth) = self.pane_mut(pane_id).and_then(|pane| pane.chat.auth.as_mut()) {
+            auth.live_models_pending = Some(task);
         }
     }
 
@@ -202,8 +253,11 @@ impl AppState {
             auth.output.clear();
             auth.error = None;
         }
-        if auth.page != page {
+        let changed_page = auth.page != page;
+        if changed_page {
             auth.effort_dragging.set(false);
+            auth.live_models = None;
+            auth.live_models_pending = None;
             let placeholder = if page == AgentDialogPage::Models {
                 "Search models…"
             } else {
@@ -219,6 +273,13 @@ impl AppState {
         if let Some((cwd, model, needs_session)) = acp {
             self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(cwd), false, model.as_ref());
             self.agent_catalog.probe_acp_effort(model, needs_session);
+        }
+        if changed_page {
+            if page == AgentDialogPage::Models {
+                self.refresh_native_model_picker(pane_id, cx);
+            } else {
+                self.agent_catalog.refresh();
+            }
         }
         cx.notify();
     }
@@ -251,6 +312,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
+        let warm_cwd = self.agent_working_directory(pane);
         let keep_picker_open = self.bot_form.is_none()
             && model.as_ref().is_some_and(|model| {
                 !pane.chat.selected_model.as_ref().is_some_and(|current| current.same_selector(model))
@@ -290,6 +352,7 @@ impl AppState {
             pane.chat.startup_error = None;
             pane.chat.selected_model = model;
             pane.chat.model_explicit = true;
+            pane.chat.request_warm_native_model(&warm_cwd);
             self.schedule_workspace_save(cx);
             if keep_picker_open {
                 cx.notify();
@@ -308,6 +371,9 @@ impl AppState {
                     pane.chat.startup_error = None;
                     pane.chat.model_explicit = false;
                     pane.chat.selected_model = model.clone();
+                    if pane.id == pane_id {
+                        pane.chat.request_warm_native_model(&warm_cwd);
+                    }
                 }
             }
         }
@@ -581,6 +647,9 @@ impl AppState {
                     .is_some_and(|model| model.provider == provider)
             {
                 pane.chat.auth_refresh_pending = true;
+                if pane.chat.native_follow_up.is_some() && let Some(bridge) = pane.chat.bridge.as_ref() {
+                    bridge.cancel_native_follow_up();
+                }
             }
         }
     }

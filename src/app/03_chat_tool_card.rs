@@ -1182,8 +1182,11 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         // The session title is metadata, not transcript content.
         agent_bridge::AgentEvent::Title(_)
         | agent_bridge::AgentEvent::Usage(_)
+        | agent_bridge::AgentEvent::PiSessionStats(_)
         | agent_bridge::AgentEvent::ContextUpdate(_)
         | agent_bridge::AgentEvent::AcpEffort(_)
+        | agent_bridge::AgentEvent::NativePiCapabilities
+        | agent_bridge::AgentEvent::NativeFollowUp(_)
         | agent_bridge::AgentEvent::Done
         | agent_bridge::AgentEvent::Closed => return,
     };
@@ -1244,6 +1247,7 @@ struct AgentCatalog {
     error: Option<String>,
     pending: Option<std::sync::mpsc::Receiver<Result<AgentCatalogData, String>>>,
     invalidated: bool,
+    credential_generation: u64,
 }
 
 impl AgentCatalog {
@@ -1464,6 +1468,7 @@ impl AgentCatalog {
     }
 
     fn invalidate(&mut self) {
+        self.credential_generation = self.credential_generation.wrapping_add(1);
         if self.pending.is_some() {
             self.invalidated = true;
         } else {
@@ -1508,6 +1513,8 @@ enum ProviderChange {
 
 struct AuthModal {
     page: AgentDialogPage,
+    live_models: Option<(u64, agent_bridge::LiveModels)>,
+    live_models_pending: Option<gpui::Task<()>>,
     model_filter: ModelPickerFilter,
     model_scroll: VirtualListScrollHandle,
     // Transient keyboard highlight for this popup, not a saved selection.

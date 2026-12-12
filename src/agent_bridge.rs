@@ -144,8 +144,13 @@ pub enum AgentEvent {
     Usage(crate::agent_protocol::AgentUsage),
     /// A CLI session snapshot, not a billable per-response delta.
     ContextUpdate(ContextUpdate),
+    PiSessionStats(PiSessionStats),
     #[serde(skip)]
     AcpEffort(crate::acp_session::Effort),
+    #[serde(skip)]
+    NativePiCapabilities,
+    #[serde(skip)]
+    NativeFollowUp(bool),
     Tool(String),
     ToolStart {
         id: Option<String>,
@@ -199,6 +204,19 @@ pub struct ContextUpdate {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PiSessionStats {
+    pub baseline: bool,
+    pub usage: crate::agent_protocol::AgentUsage,
+    pub context: Option<PiContextUsage>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PiContextUsage {
+    pub tokens: Option<u64>,
+    pub limit: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ContextCost {
     pub amount: f64,
     pub currency: String,
@@ -223,6 +241,7 @@ impl QueuedEvent for AgentEvent {
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
             Self::Plan(plan) => plan.id.len() + plan.markdown.len(),
             Self::Usage(usage) => usage.retained_bytes(),
+            Self::PiSessionStats(stats) => stats.usage.retained_bytes(),
             Self::ContextUpdate(update) => {
                 update.cost.as_ref().map_or(0, |cost| cost.currency.len())
             }
@@ -255,7 +274,7 @@ impl QueuedEvent for AgentEvent {
                     + effort.current.as_ref().map_or(0, String::len)
                     + effort.default.as_ref().map_or(0, String::len)
             }
-            Self::Done | Self::Closed => 0,
+            Self::Done | Self::Closed | Self::NativePiCapabilities | Self::NativeFollowUp(_) => 0,
         }
     }
     fn is_snapshot(&self) -> bool {
@@ -322,7 +341,10 @@ pub(crate) struct TurnPrompt<'a> {
     pub(crate) browser: Option<&'a Path>,
     pub(crate) system_prompt_suffix: Option<Arc<str>>,
     pub(crate) mode: TurnMode,
+    pub(crate) images: Vec<serde_json::Value>,
 }
+
+pub(crate) use agent_bridge_rpc::{LiveModelQuery, LiveModels};
 
 enum Backend {
     Rpc(agent_bridge_rpc::RpcAgentBridge),
@@ -409,6 +431,53 @@ impl AgentBridge {
         Ok(bridge)
     }
 
+    pub(crate) fn spawn_native_after(
+        &self,
+        cwd: &Path,
+        session: Option<&str>,
+        model: Option<&str>,
+        mode: PermissionMode,
+    ) -> Result<Self, String> {
+        let Backend::Rpc(previous) = &self.backend else {
+            return Self::spawn_with_permissions(cwd, session, model, mode);
+        };
+        let trace_id = crate::stream_timing::new_trace();
+        let browser = Turn::default();
+        let replacement =
+            previous.native_replacement(cwd, session, model, trace_id, browser.clone())?;
+        replacement.set_permission_mode(mode);
+        Ok(Self {
+            backend: Backend::Rpc(replacement),
+            trace_id,
+            browser,
+            #[cfg(test)]
+            replay: None,
+        })
+    }
+
+    pub(crate) fn request_native_model(&self, model: &crate::agent_auth::AgentModel) {
+        if !model.is_acp()
+            && let Backend::Rpc(bridge) = &self.backend
+        {
+            bridge.request_model_switch(&model.provider, &model.id);
+        }
+    }
+
+    pub(crate) fn can_use_native_model(&self, selector: &str, already_bound: bool) -> bool {
+        matches!(&self.backend, Backend::Rpc(bridge) if bridge.can_use_model(selector, already_bound))
+    }
+
+    pub(crate) fn model_switch_in_progress(&self) -> bool {
+        matches!(&self.backend, Backend::Rpc(bridge) if bridge.model_switch_in_progress())
+    }
+
+    pub(crate) fn native_thinking_levels(&self, selector: &str) -> Option<Arc<[String]>> {
+        match &self.backend {
+            Backend::Rpc(bridge) => bridge.native_thinking_levels(selector),
+            Backend::Acp(_) => None,
+        }
+    }
+
     pub(crate) fn set_permission_mode(&self, mode: PermissionMode) {
         match &self.backend {
             Backend::Rpc(bridge) => bridge.set_permission_mode(mode),
@@ -427,8 +496,52 @@ impl AgentBridge {
         *active = sender;
     }
 
+    pub(crate) fn send_native_follow_up(&self, text: &str) -> bool {
+        matches!(&self.backend, Backend::Rpc(bridge) if bridge.send_follow_up(text))
+    }
+
+    pub(crate) fn cancel_native_follow_up(&self) {
+        if let Backend::Rpc(bridge) = &self.backend {
+            bridge.cancel_native_follow_up();
+        }
+    }
+
     pub(crate) fn has_browser_sender(&self) -> bool {
         browser_authorized(&self.browser)
+    }
+
+    pub(crate) fn live_skills(&self, cwd: &Path) -> Option<Arc<crate::skills::Catalog>> {
+        match &self.backend {
+            Backend::Rpc(bridge) => bridge.live_skills(cwd),
+            Backend::Acp(_) => None,
+        }
+    }
+
+    pub(crate) fn query_models(&self, cwd: &Path) -> Option<LiveModelQuery> {
+        match &self.backend {
+            Backend::Rpc(bridge) => bridge.query_models(cwd),
+            Backend::Acp(_) => None,
+        }
+    }
+
+    pub(crate) fn owns_model_availability(&self, cwd: &Path, result: &LiveModels) -> bool {
+        match &self.backend {
+            Backend::Rpc(bridge) => bridge.owns_model_availability(cwd, result),
+            Backend::Acp(_) => false,
+        }
+    }
+
+    pub(crate) fn compact_context(&self) -> Result<(), String> {
+        match &self.backend {
+            Backend::Rpc(bridge) => bridge.compact_context(),
+            Backend::Acp(_) => {
+                Err("Context compaction is only available in native Pi chat.".into())
+            }
+        }
+    }
+
+    pub(crate) fn is_compacting(&self) -> bool {
+        matches!(&self.backend, Backend::Rpc(bridge) if bridge.is_compacting())
     }
 
     pub(crate) fn supports_thread_tools(&self) -> bool {
@@ -487,11 +600,15 @@ impl AgentBridge {
             browser,
             system_prompt_suffix: None,
             mode: TurnMode::Chat,
+            images: Vec::new(),
         })
     }
 
     pub(crate) fn send_turn(&mut self, turn: TurnPrompt<'_>) -> Result<(), String> {
         if let Backend::Acp(bridge) = &self.backend {
+            if !turn.images.is_empty() {
+                return Err("Native image attachments are not available for ACP agents.".into());
+            }
             let planning = turn.mode == TurnMode::Plan;
             let (text, context) = if turn.mode == TurnMode::Chat {
                 prepare_prompt(
@@ -533,6 +650,7 @@ impl AgentBridge {
                 turn.context,
                 Some(suffix),
                 turn.mode,
+                turn.images,
             );
         }
         if turn.mode == TurnMode::ImplementPlan {
@@ -542,6 +660,7 @@ impl AgentBridge {
                 turn.context,
                 turn.system_prompt_suffix,
                 turn.mode,
+                turn.images,
             );
         }
         let (prompt, context) = prepare_prompt(
@@ -557,6 +676,7 @@ impl AgentBridge {
             context,
             turn.system_prompt_suffix,
             turn.mode,
+            turn.images,
         )
     }
 
@@ -567,11 +687,12 @@ impl AgentBridge {
         context: Option<String>,
         system_prompt_suffix: Option<Arc<str>>,
         mode: TurnMode,
+        images: Vec<serde_json::Value>,
     ) -> Result<(), String> {
         let Backend::Rpc(bridge) = &mut self.backend else {
             unreachable!()
         };
-        bridge.send_turn(prompt, resume, context, system_prompt_suffix, mode)
+        bridge.send_turn(prompt, resume, context, system_prompt_suffix, mode, images)
     }
 
     pub fn set_thinking_level(&self, level: &str) -> Result<(), String> {

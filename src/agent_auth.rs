@@ -170,6 +170,52 @@ pub(crate) struct Catalog {
 }
 
 impl Catalog {
+    // The native RPC result describes availability in one live project. It never
+    // supplies global provider authentication methods or capability metadata.
+    pub(crate) fn from_pi_availability(models: &[serde_json::Value]) -> Option<Self> {
+        if models.is_empty() || models.len() > 4096 {
+            return None;
+        }
+        let mut catalog = Self::default();
+        let mut providers = std::collections::BTreeSet::new();
+        let mut selectors = std::collections::HashSet::new();
+        for model in models {
+            let provider = model["provider"].as_str()?;
+            let id = model["id"].as_str()?;
+            if provider.is_empty()
+                || provider.contains('/')
+                || id.is_empty()
+                || provider.len() + id.len() > 511
+                || provider.chars().chain(id.chars()).any(char::is_control)
+            {
+                return None;
+            }
+            if crate::acp_agents::by_id(provider).is_some() || !selectors.insert((provider, id)) {
+                continue;
+            }
+            providers.insert(provider);
+            catalog.models.push(AgentModel {
+                provider: provider.to_owned(),
+                id: id.to_owned(),
+                backend: ModelBackend::Embedded,
+            });
+        }
+        if catalog.models.is_empty() {
+            return None;
+        }
+        catalog.providers = providers
+            .into_iter()
+            .map(|id| Provider {
+                id: id.to_owned(),
+                name: None,
+                custom: false,
+                ready: true,
+                source: None,
+            })
+            .collect();
+        Some(catalog)
+    }
+
     pub fn publish(&mut self) {
         METADATA.set(std::mem::take(&mut self.metadata));
     }
@@ -265,5 +311,27 @@ mod tests {
         let restored = restore_efforts(&old);
         assert_eq!(restored["google/model"], "inherit");
         assert_eq!(restored["acp-opencode/model"], "auto");
+    }
+}
+
+#[cfg(test)]
+mod availability_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn live_model_availability_is_deduplicated_and_is_not_auth_metadata() {
+        let catalog = Catalog::from_pi_availability(&[
+            json!({"provider":"custom-api","id":"path/model","apiKey":"ignored"}),
+            json!({"provider":"custom-api","id":"path/model"}),
+            json!({"provider":"custom-api","id":"model-2"}),
+        ])
+        .unwrap();
+        assert_eq!(catalog.providers.len(), 1);
+        assert_eq!(catalog.models.len(), 2);
+        assert_eq!(catalog.models[0].id, "path/model");
+        assert!(catalog.metadata.is_empty());
+        assert!(Catalog::from_pi_availability(&[]).is_none());
+        assert!(Catalog::from_pi_availability(&[json!({"provider":"a/b","id":"c"})]).is_none());
     }
 }

@@ -5,6 +5,7 @@
 //! GPU image element can load them lazily and the agent CLI can receive a
 //! plain path in the prompt.
 
+use base64::Engine as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +23,7 @@ pub struct AttachedFile {
     pub is_image: bool,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub(crate) rpc_mime: Option<&'static str>,
 }
 
 impl AttachedFile {
@@ -40,7 +42,7 @@ pub fn from_path(path: &Path) -> Option<AttachedFile> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let image_dimensions = probe_dimensions(&path);
     let is_image = image_dimensions.is_some();
-    let dimensions = image_dimensions.flatten();
+    let (dimensions, rpc_mime) = image_dimensions.unwrap_or_default();
 
     Some(AttachedFile {
         name: file_name(&path),
@@ -48,6 +50,7 @@ pub fn from_path(path: &Path) -> Option<AttachedFile> {
         is_image,
         width: dimensions.map(|(width, _)| width),
         height: dimensions.map(|(_, height)| height),
+        rpc_mime,
     })
 }
 
@@ -176,17 +179,98 @@ fn extension_for(format: ImageFormat) -> &'static str {
     }
 }
 
-fn probe_dimensions(path: &Path) -> Option<Option<(u32, u32)>> {
+type ImageProbe = (Option<(u32, u32)>, Option<&'static str>);
+
+fn probe_dimensions(path: &Path) -> Option<ImageProbe> {
     // SVGs are rendered by GPUI's SVG path and are not decoded by `image`.
     if is_svg(path) {
-        return Some(None);
+        return Some((None, None));
     }
 
     let reader = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
         .ok()?;
-    reader.into_dimensions().ok().map(Some)
+    let mime = reader.format().and_then(rpc_mime);
+    Some((Some(reader.into_dimensions().ok()?), mime))
+}
+
+fn rpc_mime(format: image::ImageFormat) -> Option<&'static str> {
+    match format {
+        image::ImageFormat::Png => Some("image/png"),
+        image::ImageFormat::Jpeg => Some("image/jpeg"),
+        _ => None,
+    }
+}
+
+pub(crate) const MAX_RPC_IMAGES: usize = 4;
+const MAX_RPC_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Blocking: read and encode only explicitly selected raster files on a worker.
+/// Do not include payload bytes in errors or Shob's transcript.
+pub(crate) fn encode_rpc_images(
+    attachments: &[AttachedFile],
+) -> Result<Vec<serde_json::Value>, String> {
+    if attachments.len() > MAX_RPC_IMAGES {
+        return Err("Send at most four PNG or JPEG images in one prompt.".into());
+    }
+    let mut remaining = MAX_RPC_IMAGE_BYTES;
+    let mut images = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let error = |why| format!("{}: {why}", attachment.name);
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            // A staged path may have been replaced since it was selected.
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options
+            .open(&attachment.path)
+            .map_err(|_| error("could not open image"))?;
+        let metadata = file
+            .metadata()
+            .map_err(|_| error("could not inspect image"))?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(error("image was replaced by a link"));
+            }
+        }
+        if !metadata.is_file() {
+            return Err(error("not a regular image file"));
+        }
+        if metadata.len() > remaining as u64 {
+            return Err(error("images exceed 8 MiB total"));
+        }
+        let mut bytes = Vec::new();
+        file.take(remaining as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| error("could not read image"))?;
+        remaining = remaining
+            .checked_sub(bytes.len())
+            .ok_or_else(|| error("images exceed 8 MiB total"))?;
+        let mime = image::guess_format(&bytes)
+            .ok()
+            .and_then(rpc_mime)
+            .filter(|mime| Some(*mime) == attachment.rpc_mime)
+            .ok_or_else(|| error("file is no longer the selected PNG or JPEG"))?;
+        images.push(serde_json::json!({
+            "type": "image",
+            "mimeType": mime,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+        }));
+    }
+    Ok(images)
 }
 
 fn is_svg(path: &Path) -> bool {
@@ -297,6 +381,80 @@ mod tests {
     }
 
     #[test]
+    fn native_rpc_encoding_uses_contents_and_keeps_non_jpeg_png_path_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("screenshot.bin");
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(4, 3)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&png, bytes.get_ref()).unwrap();
+        let jpeg = dir.path().join("photo.jpeg");
+        image::DynamicImage::new_rgb8(2, 2).save(&jpeg).unwrap();
+        let svg = dir.path().join("drawing.svg");
+        std::fs::write(&svg, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+
+        let attachments = [from_path(&png).unwrap(), from_path(&jpeg).unwrap()];
+        let image = from_path(&svg).unwrap();
+        assert!(image.is_image);
+        assert!(image.rpc_mime.is_none());
+        let images = encode_rpc_images(&attachments).unwrap();
+        assert_eq!(images[0]["type"], "image");
+        assert_eq!(images[0]["mimeType"], "image/png");
+        assert_eq!(images[1]["mimeType"], "image/jpeg");
+        for (record, path) in images.iter().zip([png, jpeg]) {
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(record["data"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(data, std::fs::read(path).unwrap());
+        }
+    }
+
+    #[test]
+    fn native_rpc_encoding_refuses_count_size_and_replaced_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selected.png");
+        write_png(&path, 2, 2);
+        let attachment = from_path(&path).unwrap();
+        assert!(
+            encode_rpc_images(&vec![attachment.clone(); MAX_RPC_IMAGES + 1])
+                .unwrap_err()
+                .contains("at most four")
+        );
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_RPC_IMAGE_BYTES as u64 + 1)
+            .unwrap();
+        assert!(
+            encode_rpc_images(std::slice::from_ref(&attachment))
+                .unwrap_err()
+                .contains("8 MiB")
+        );
+        std::fs::write(&path, "replaced").unwrap();
+        assert!(
+            encode_rpc_images(&[attachment])
+                .unwrap_err()
+                .contains("no longer")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_rpc_encoding_refuses_a_replaced_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selected.png");
+        let replacement = dir.path().join("other.png");
+        write_png(&path, 2, 2);
+        write_png(&replacement, 4, 4);
+        let attachment = from_path(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(replacement, path).unwrap();
+        assert!(encode_rpc_images(&[attachment]).is_err());
+    }
+
+    #[test]
     fn prompt_path_quotes_paths_with_spaces() {
         assert_eq!(prompt_path(Path::new("/tmp/a.png")), "/tmp/a.png");
         assert_eq!(prompt_path(Path::new("/tmp/a b.png")), "\"/tmp/a b.png\"");
@@ -328,6 +486,7 @@ mod tests {
             is_image: false,
             width: None,
             height: None,
+            rpc_mime: None,
         };
 
         let mut attachments = Vec::new();

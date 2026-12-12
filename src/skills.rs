@@ -8,6 +8,11 @@ use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
 const MAX_COMMANDS: usize = 512;
 
+pub(crate) struct SlashCommand {
+    pub name: String,
+    pub description: String,
+}
+
 pub struct Skill {
     pub name: String,
     pub description: String,
@@ -17,6 +22,7 @@ pub struct Skill {
 pub struct Catalog {
     pub entries: Vec<Skill>,
     pub limited: bool,
+    pub(crate) commands: Vec<SlashCommand>,
 }
 
 impl Catalog {
@@ -26,7 +32,7 @@ impl Catalog {
                 return None;
             }
             let name = command["name"].as_str()?.strip_prefix("skill:")?;
-            if name.is_empty() || name.chars().any(char::is_whitespace) {
+            if !valid_command_name(name) {
                 return None;
             }
             let description = command["description"].as_str().unwrap_or_default();
@@ -37,11 +43,42 @@ impl Catalog {
         });
         let mut entries: Vec<_> = skills.by_ref().take(MAX_COMMANDS).collect();
         entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let mut slash_commands: Vec<_> = commands
+            .iter()
+            .filter_map(|command| {
+                if !matches!(command["source"].as_str(), Some("extension" | "prompt")) {
+                    return None;
+                }
+                let name = command["name"].as_str()?;
+                if !valid_command_name(name)
+                    || name == "shob-native-v1"
+                    || name.starts_with("skill:")
+                {
+                    return None;
+                }
+                let description = command["description"].as_str().unwrap_or_default();
+                Some(SlashCommand {
+                    name: name.to_owned(),
+                    description: description[..description.floor_char_boundary(4096)].to_owned(),
+                })
+            })
+            .take(MAX_COMMANDS)
+            .collect();
+        slash_commands.sort_by(|a, b| a.name.cmp(&b.name));
+        slash_commands.dedup_by(|a, b| a.name == b.name);
         Self {
             entries,
             limited: skills.next().is_some(),
+            commands: slash_commands,
         }
     }
+}
+
+fn valid_command_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 256
+        && !name.starts_with('/')
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// Keep existing Shob installations visible alongside Pi's own skill locations.
@@ -135,4 +172,28 @@ pub fn title(name: &str) -> String {
         title.push_str(chars.as_str());
     }
     title
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_user_visible_pi_discovery_commands_are_retained() {
+        let input = [
+            json!({"name":"shob-native-v1","source":"extension"}),
+            json!({"name":"check","source":"prompt","description":"Run checks"}),
+            json!({"name":"check","source":"extension"}),
+            json!({"name":"skill:debug","source":"skill"}),
+            json!({"name":"invalid\ncommand","source":"prompt"}),
+            json!({"name":"skip","source":"unknown"}),
+        ];
+        let catalog = Catalog::from_commands(&input);
+        assert_eq!(catalog.entries.len(), 1);
+        assert_eq!(catalog.entries[0].name, "debug");
+        assert_eq!(catalog.commands.len(), 1);
+        assert_eq!(catalog.commands[0].name, "check");
+        assert_eq!(catalog.commands[0].description, "Run checks");
+    }
 }

@@ -173,6 +173,42 @@ impl AppState {
         div().flex().flex_col().gap(px(18.0))
             .child(div().flex().gap(px(10.0)).children(cards))
             .child(toggle)
+            .child(self.render_native_image_setting(&tokens, cx))
+    }
+
+    fn render_native_image_setting(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let enabled = self.settings.send_native_image_attachments;
+        div()
+            .id("settings-native-image-attachments")
+            .role(gpui::Role::Button)
+            .aria_label(if enabled { "Disable native image attachments" } else { "Enable native image attachments" })
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(tokens.card_border)
+            .bg(tokens.card_bg)
+            .cursor_pointer()
+            .hover({ let color = tokens.card_hover; move |row| row.bg(color) })
+            .focus_visible({ let color = tokens.ring; move |row| row.border_color(color) })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.send_native_image_attachments = !this.settings.send_native_image_attachments;
+                this.schedule_workspace_save(cx);
+                cx.notify();
+            }))
+            .child(
+                div().flex().min_w_0().flex_col().gap(px(2.0))
+                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Send images in native chat"))
+                    .child(div().text_size(px(11.0)).text_color(tokens.text_secondary)
+                        .child("Send attached PNG and JPEG files to the selected model provider, not just their local paths.")),
+            )
+            .child(gpui_component::switch::Switch::new("native-image-attachments-switch").checked(enabled).flex_shrink_0())
     }
 
     fn toggle_chat_minimap(&mut self, cx: &mut Context<Self>) {

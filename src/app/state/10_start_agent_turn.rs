@@ -90,9 +90,29 @@ impl AppState {
         mode: agent_bridge::TurnMode,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.start_agent_turn_with_images(pane_id, prompt, cwd, mode, Vec::new(), cx)
+    }
+
+    fn start_agent_turn_with_images(
+        &mut self,
+        pane_id: usize,
+        prompt: String,
+        cwd: PathBuf,
+        mode: agent_bridge::TurnMode,
+        images: Vec<serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
-            pane.chat.running || pane.chat.deferred_delegation.is_some()
+            pane.chat.running || pane.chat.deferred_delegation.is_some() || pane.chat.native_follow_up.is_some()
+                || pane.chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting)
         }) {
+            return false;
+        }
+        if self.pane_ref(pane_id).is_some_and(|pane| {
+            pane.chat.cwd.as_ref() == Some(&cwd) && !pane.chat.auth_refresh_pending
+                && pane.chat.bridge.as_ref().is_some_and(ModelBridge::model_switch_in_progress)
+        }) {
+            // Keep the draft intact; the next submission will use the confirmed model or restart.
             return false;
         }
         let acp = self.pane_ref(pane_id).and_then(|pane| pane.chat.selected_model.as_ref())
@@ -213,7 +233,7 @@ impl AppState {
             if model.is_acp() {
                 Some(pane.chat.preferred_acp_effort().unwrap_or_default().to_owned())
             } else {
-                model.supports_reasoning_effort().then(|| pane.chat.effective_thinking_level())
+                pane.chat.supports_native_thinking().then(|| pane.chat.effective_thinking_level())
             }
         });
         if let Some(level) = thinking
@@ -264,6 +284,7 @@ impl AppState {
             browser: browser.as_deref(),
             system_prompt_suffix,
             mode,
+            images,
         };
         let dispatch = bridge.send_turn(turn);
         let sent_now = dispatch.is_ok();
@@ -512,6 +533,10 @@ impl AppState {
         }
         let Some(pane) = self.pane_ref(pane_id) else { return; };
         if pane.chat.active {
+            if let Some(cancel) = &pane.input_cancel {
+                let _ = cancel.try_send(());
+                return;
+            }
             let was_running = pane.chat.running;
             let permission = pane.chat.permission_mode;
             match self.stop_thread_with_children(pane_id, permission, cx) {

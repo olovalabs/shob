@@ -195,6 +195,14 @@ impl PaneChat {
                     self.set_usage(total);
                 }
             }
+            AgentEvent::PiSessionStats(stats) => {
+                self.context_usage.record_pi_stats(stats, at_ms);
+                if self.usage != self.context_usage.total
+                    && let Some(total) = self.context_usage.total.clone()
+                {
+                    self.set_usage(total);
+                }
+            }
             AgentEvent::ContextUpdate(update) => {
                 self.record_acp_usage(update.used, Some(update.size).filter(|size| *size > 0));
                 self.context_usage.record_snapshot(update, at_ms);
@@ -252,26 +260,69 @@ impl PaneChat {
         if self.fast_mode { "low" } else { "inherit" }
     }
 
+    fn native_thinking_levels(&self, model: &agent_auth::AgentModel) -> Arc<[String]> {
+        self.bridge
+            .as_ref()
+            .and_then(|bridge| bridge.native_thinking_levels(&agent_model_selector(model)))
+            .map(|levels| if levels.len() <= 1 { Arc::default() } else { levels })
+            .unwrap_or_else(|| model.thinking_levels())
+    }
+
+    fn supports_native_thinking(&self) -> bool {
+        self.selected_model.as_ref().is_some_and(|model| {
+            !model.is_acp() && !self.native_thinking_levels(model).is_empty()
+        })
+    }
+
+    fn request_warm_native_model(&self, cwd: &Path) {
+        if self.running || self.auth_refresh_pending || self.cwd.as_deref() != Some(cwd) {
+            return;
+        }
+        if let (Some(bridge), Some(current), Some(target)) =
+            (&self.bridge, &self.bridge_model, &self.selected_model)
+            && !current.is_acp()
+            && !target.is_acp()
+            && current.provider == target.provider
+        {
+            bridge.request_native_model(target);
+        }
+    }
+
     fn effective_thinking_level(&self) -> String {
         self.mode_thinking_level().to_owned()
     }
 
     fn ensure_agent(&mut self, cwd: PathBuf) -> Result<(), String> {
-        if self.running
-            || (self.bridge.is_some()
-                && !self.auth_refresh_pending
-                && self.bridge_model == self.selected_model
-                && self.cwd.as_ref() == Some(&cwd))
-        {
+        if self.running || self.bridge.as_ref().is_some_and(ModelBridge::is_compacting) {
             return Ok(());
         }
-        self.bridge = None;
+        if !self.auth_refresh_pending
+            && self.cwd.as_ref() == Some(&cwd)
+            && let Some(bridge) = &self.bridge
+        {
+            let already_bound = self.bridge_model == self.selected_model;
+            let usable = match self.selected_model.as_ref() {
+                Some(model) if !model.is_acp() => {
+                    bridge.can_use_native_model(&agent_model_selector(model), already_bound)
+                }
+                _ => already_bound,
+            };
+            if usable {
+                self.bridge_model.clone_from(&self.selected_model);
+                return Ok(());
+            }
+        }
+        let previous = self.bridge.take();
         self.acp_effort = None;
         self.auth_refresh_pending = false;
         let selector = self.selected_model.as_ref().map(agent_model_selector);
         self.bridge_resume = self.shob_session_id.clone();
         let bridge = if let Some(model) = self.selected_model.as_ref().filter(|model| model.is_acp()) {
             ModelBridge::spawn_acp(&cwd, self.bridge_resume.as_deref(), model, self.permission_mode)?
+        } else if let Some(previous) = previous.as_ref() {
+            previous.spawn_native_after(
+                &cwd, self.bridge_resume.as_deref(), selector.as_deref(), self.permission_mode,
+            )?
         } else {
             ModelBridge::spawn_with_permissions(
                 &cwd,
@@ -280,6 +331,7 @@ impl PaneChat {
                 self.permission_mode,
             )?
         };
+        drop(previous);
         if self.selected_model.as_ref().is_some_and(|model| {
             !model.is_acp() && (model.supports_reasoning_effort()
                 || self
@@ -421,7 +473,7 @@ impl PaneChat {
     fn invalidate_event_rows(&self, event: &agent_bridge::AgentEvent) {
         use agent_bridge::AgentEvent;
         if is_task_list_event(event)
-            || matches!(event, AgentEvent::Usage(_) | AgentEvent::ContextUpdate(_) | AgentEvent::Title(_))
+            || matches!(event, AgentEvent::Usage(_) | AgentEvent::PiSessionStats(_) | AgentEvent::ContextUpdate(_) | AgentEvent::Title(_))
         {
             return;
         }
@@ -867,6 +919,8 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/model", "Choose a model"),
     ("/fast", "Toggle fast reasoning"),
     ("/thinking", "Set reasoning effort"),
+    ("/compact", "Summarize context in the current native Pi chat"),
+    ("/follow-up", "Send a message after the current Pi turn"),
 ];
 
 fn agent_slash_completions(

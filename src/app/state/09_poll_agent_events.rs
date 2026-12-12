@@ -1,7 +1,16 @@
 impl AppState {
     fn should_prefetch_agent_catalog(&self, agent_running: bool) -> bool {
         let catalog = &self.agent_catalog;
-        !catalog.loaded
+        let active_picker_uses_live = self.open_agent_auth_pane()
+            .and_then(|id| self.pane_ref(id))
+            .and_then(|pane| pane.chat.auth.as_ref().map(|auth| (pane, auth)))
+            .is_some_and(|(pane, auth)| {
+                auth.page == AgentDialogPage::Models
+                    && (auth.live_models_pending.is_some()
+                        || self.valid_live_model_catalog(pane, auth).is_some())
+            });
+        !active_picker_uses_live
+            && !catalog.loaded
             && catalog.pending.is_none()
             && catalog.error.is_none()
             && (agent_running
@@ -137,6 +146,41 @@ impl AppState {
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {
                             let event_at = chat_timestamp_ms();
+                            if let agent_bridge::AgentEvent::NativeFollowUp(delivered) = event {
+                                if let Some(prompt) = pane.chat.native_follow_up.take() {
+                                    if delivered {
+                                        if let Some(index) = finish_worked_turn(&mut pane.chat.messages, event_at) {
+                                            pane.chat.invalidate_message_row(index);
+                                        }
+                                        finish_chat_tools(&mut pane.chat.messages);
+                                        finish_chat_streaming(&mut pane.chat.messages);
+                                        if save_history && let Some(log) = pane.chat.conversation.as_mut() {
+                                            log.append_user_at(&prompt, event_at);
+                                        }
+                                        let mut message = ChatMessage::new(ChatRole::User, prompt);
+                                        message.source_timestamp = event_at;
+                                        pane.chat.messages.push(Arc::new(message));
+                                        pane.chat.notify_content(cx);
+                                        content_changed = true;
+                                    } else {
+                                        pane.chat.follow_ups.push_front(prompt);
+                                        pane.chat.follow_ups_paused = true;
+                                    }
+                                    session_changed = true;
+                                    changed = true;
+                                }
+                                continue;
+                            }
+                            if matches!(event, agent_bridge::AgentEvent::NativePiCapabilities) {
+                                if !pane.chat.running && !pane.chat.auth_refresh_pending
+                                    && let Some(model) = pane.chat.selected_model.as_ref().filter(|model| !model.is_acp())
+                                    && bridge.can_use_native_model(&agent_model_selector(model), false)
+                                {
+                                    pane.chat.bridge_model = Some(model.clone());
+                                }
+                                changed = true;
+                                continue;
+                            }
                             if is_task_list_event(&event) {
                                 if let Some(list) = task_list_update(&event)
                                     && Self::apply_task_list(pane, list, cx)
@@ -266,6 +310,10 @@ impl AppState {
                                     done_panes.push((pane.id, since));
                                 }
                                 agent_bridge::AgentEvent::Closed => {
+                                    if let Some(prompt) = pane.chat.native_follow_up.take() {
+                                        pane.chat.follow_ups.push_front(prompt);
+                                        session_changed = true;
+                                    }
                                     pane.canvas.turn_enabled = false;
                                     display_changed = true;
                                     pane.chat.follow_ups_paused = true;
@@ -365,7 +413,9 @@ impl AppState {
                     if !pane.chat.running
                         && !pane.chat.plan_mode
                         && !pane.chat.follow_ups_paused
+                        && pane.chat.native_follow_up.is_none()
                         && !pane.chat.follow_ups.is_empty()
+                        && !pane.chat.bridge.as_ref().is_some_and(ModelBridge::model_switch_in_progress)
                     {
                         ready_follow_ups.push(pane.id);
                     }
@@ -385,7 +435,7 @@ impl AppState {
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
-                    if pane.chat.auth_refresh_pending && !pane.chat.running {
+                    if pane.chat.auth_refresh_pending && !pane.chat.running && pane.chat.native_follow_up.is_none() {
                         let mut retry = false;
                         let thinking = pane
                             .chat
@@ -425,6 +475,20 @@ impl AppState {
             self.agent_catalog.invalidate();
         }
         changed |= self.agent_catalog.poll();
+        if let Some(id) = self.open_agent_auth_pane()
+            && let Some(pane) = self.pane_ref(id)
+            && let Some(auth) = pane.chat.auth.as_ref()
+            && auth.live_models.is_some()
+            && self.valid_live_model_catalog(pane, auth).is_none()
+        {
+            if let Some(auth) = self.pane_mut(id).and_then(|pane| pane.chat.auth.as_mut()) {
+                auth.live_models = None;
+            }
+            if !self.agent_catalog.loaded {
+                self.agent_catalog.refresh();
+            }
+            changed = true;
+        }
         changed |= self.prefetch_agent_catalog(streaming);
         for (id, settled) in coordination_events {
             if settled {
@@ -718,7 +782,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        if pane.chat.has_inline_worker() || pane.clipboard_image_pending {
+        if pane.chat.has_inline_worker() || pane.clipboard_image_pending || pane.input_submitting {
             return;
         }
         if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
@@ -762,6 +826,32 @@ impl AppState {
             return;
         }
         match command.as_str() {
+            "/compact" => {
+                let result = if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
+                    Err("Context compaction is only available in native Pi chat.".into())
+                } else if pane.chat.running || !pane.chat.follow_ups.is_empty()
+                    || pane.chat.native_follow_up.is_some() || pane.chat.auth_refresh_pending
+                {
+                    Err("Wait for the current turn and queued prompts to finish.".into())
+                } else if pane.chat.bridge_needs_context || pane.chat.bridge_model != pane.chat.selected_model
+                    || pane.chat.cwd.as_ref() != Some(&cwd)
+                {
+                    Err("Open an active native Pi conversation before compacting context.".into())
+                } else if let Some(bridge) = &pane.chat.bridge {
+                    bridge.compact_context()
+                } else {
+                    Err("Open an active native Pi conversation before compacting context.".into())
+                };
+                let status = result.map_or_else(
+                    |error| error,
+                    |()| "Compacting context. Wait for Pi to finish before sending another prompt.".into(),
+                );
+                input.update(cx, |state, cx| state.set_value("", window, cx));
+                pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Status, status)));
+                pane.chat.notify_content(cx);
+                cx.notify();
+                return;
+            }
             "/plan" => {
                 input.update(cx, |state, cx| state.set_value("", window, cx));
                 self.toggle_plan_mode(pane_id, cx);
@@ -846,12 +936,7 @@ impl AppState {
         if trimmed == "/fast" {
             input.update(cx, |state, cx| state.set_value("", window, cx));
             self.toggle_fast_mode(pane_id, cx);
-            if !self.pane_ref(pane_id).is_some_and(|pane| {
-                pane.chat
-                    .selected_model
-                    .as_ref()
-                    .is_some_and(|model| model.supports_reasoning_effort())
-            }) {
+            if !self.pane_ref(pane_id).is_some_and(|pane| pane.chat.supports_native_thinking()) {
                 return;
             }
             let fast = self
@@ -876,15 +961,14 @@ impl AppState {
         }
         if trimmed == "/thinking" || trimmed.starts_with("/thinking ") {
             let level = trimmed.trim_start_matches("/thinking").trim();
-            let status = if !supported_thinking_effort(level) {
-                "Usage: /thinking inherit|off|minimal|low|medium|high|xhigh|max.".to_owned()
-            } else if !pane
-                .chat
-                .selected_model
-                .as_ref()
-                .is_some_and(|model| model.supports_reasoning_effort())
-            {
+            let levels = pane.chat.selected_model.as_ref()
+                .filter(|model| !model.is_acp())
+                .map(|model| pane.chat.native_thinking_levels(model))
+                .unwrap_or_default();
+            let status = if levels.is_empty() {
                 "The selected model does not advertise adjustable reasoning effort.".to_owned()
+            } else if level != "inherit" && !levels.iter().any(|supported| supported == level) {
+                format!("Usage: /thinking inherit|{}.", levels.join("|"))
             } else {
                 let result = pane
                     .chat
@@ -918,9 +1002,66 @@ impl AppState {
             self.open_settings(window, cx);
             return;
         }
-        if pane.chat.visible_running() {
-            if pane.chat.plan_mode || pane.chat.follow_ups.len() >= 16 {
+        if self.settings.send_native_image_attachments
+            && let Some(pane) = self.pane_ref(pane_id)
+            && pane.chat.selected_model.as_ref().is_some_and(|model| !model.is_acp())
+            && pane.attachments.iter().any(|attachment| attachment.rpc_mime.is_some())
+        {
+            let draft = input.read(cx).value().to_string();
+            self.submit_native_image_prompt(pane_id, draft, prompt, cwd, window, cx);
+            return;
+        }
+        let Some(pane) = self.pane_mut(pane_id) else { return; };
+        if trimmed == "/follow-up" {
+            set_input_text(&input, "/follow-up ".into(), window, cx);
+            return;
+        }
+        if let Some(queued) = trimmed.strip_prefix("/follow-up ").map(str::trim) {
+            if queued.is_empty() || queued.starts_with('/') || !pane.attachments.is_empty()
+                || queued.len() > 64 * 1024 || agent_bridge::has_browser_mention(queued)
+                || canvas_mentioned(queued)
+            {
                 return;
+            }
+            let queued = queued.to_owned();
+            if pane.chat.running && !pane.chat.plan_mode && !pane.canvas.turn_enabled
+                && !pane.chat.auth_refresh_pending && pane.chat.cwd.as_ref() == Some(&cwd)
+                && pane.chat.thread_origin.is_none() && pane.chat.thread_waiters.is_empty()
+                && pane.chat.requests.is_empty()
+                && pane.chat.selected_model == pane.chat.bridge_model
+                && pane.chat.follow_ups.is_empty() && pane.chat.native_follow_up.is_none()
+                && pane.chat.messages.iter().rev().find(|message| message.role == ChatRole::User)
+                    .is_some_and(|message| !agent_bridge::has_browser_mention(&message.text))
+                && pane.chat.bridge.as_ref().is_some_and(|bridge| bridge.send_native_follow_up(&queued))
+            {
+                pane.chat.native_follow_up = Some(queued);
+                input.update(cx, |state, cx| state.set_value("", window, cx));
+                self.schedule_workspace_save(cx);
+                cx.notify();
+                return;
+            }
+            if !pane.chat.visible_running() && !pane.chat.plan_mode && pane.chat.native_follow_up.is_none() {
+                if self.start_agent_turn(pane_id, queued, cwd, cx) {
+                    input.update(cx, |state, cx| state.set_value("", window, cx));
+                }
+                return;
+            }
+            if !pane.chat.plan_mode && pane.chat.follow_ups.len() + usize::from(pane.chat.native_follow_up.is_some()) < 16 {
+                pane.chat.follow_ups.push_back(queued);
+                pane.chat.follow_ups_collapsed = false;
+                input.update(cx, |state, cx| state.set_value("", window, cx));
+                self.schedule_workspace_save(cx);
+                cx.notify();
+            }
+            return;
+        }
+        let switching = pane.chat.bridge.as_ref().is_some_and(ModelBridge::model_switch_in_progress);
+        if pane.chat.visible_running() || switching {
+            if pane.chat.plan_mode || pane.chat.follow_ups.len() + usize::from(pane.chat.native_follow_up.is_some()) >= 16 {
+                return;
+            }
+            if switching && pane.chat.follow_ups.is_empty() {
+                pane.chat.follow_ups_paused = false;
             }
             pane.chat.follow_ups.push_back(prompt);
             pane.chat.follow_ups_collapsed = false;
@@ -936,5 +1077,92 @@ impl AppState {
             }
             input.update(cx, |state, cx| state.set_value("", window, cx));
         }
+    }
+
+    fn submit_native_image_prompt(
+        &mut self,
+        pane_id: usize,
+        draft: String,
+        prompt: String,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_mut(pane_id) else { return; };
+        if pane.chat.visible_running() || !pane.chat.follow_ups.is_empty() {
+            Self::image_draft_error(pane, "Image attachments aren't queued. Send after pending turns finish.".into(), cx);
+            return;
+        }
+        let images: Vec<_> = pane.attachments.iter()
+            .filter(|file| file.rpc_mime.is_some())
+            .take(attachments::MAX_RPC_IMAGES + 1)
+            .cloned()
+            .collect();
+        let paths: Vec<_> = pane.attachments.iter().map(|file| file.path.clone()).collect();
+        let model = pane.chat.selected_model.clone();
+        let planning = pane.chat.plan_mode;
+        let generation = pane.generation.clone();
+        let conversation = pane.chat.conversation_key.clone();
+        let Some(input) = pane.input_state.clone() else { return; };
+        let window = window.window_handle();
+        let target = cx.entity().downgrade();
+        let (cancel, cancelled) = smol::channel::bounded(1);
+        pane.input_submitting = true;
+        pane.input_cancel = Some(cancel);
+        cx.notify();
+        App::spawn(cx, async move |cx: &mut gpui::AsyncApp| {
+            // Cancellation stops dispatch even if the worker is still reading a bounded file.
+            let prepared = smol::future::race(
+                async { Some(smol::unblock(move || attachments::encode_rpc_images(&images)).await) },
+                async { let _ = cancelled.recv().await; None },
+            ).await;
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = target.update(cx, |state, cx| {
+                    let opt_in = state.settings.send_native_image_attachments;
+                    let Some(pane) = state.pane_ref(pane_id).filter(|pane| pane.generation == generation)
+                    else { return; };
+                    let unchanged = opt_in && pane.chat.active &&
+                        !pane.chat.visible_running() && pane.chat.follow_ups.is_empty() &&
+                        !pane.clipboard_image_pending && pane.chat.selected_model == model &&
+                        pane.chat.plan_mode == planning && pane.chat.conversation_key == conversation &&
+                        state.agent_working_directory(pane) == cwd &&
+                        pane.input_state.as_ref() == Some(&input) &&
+                        input.read(cx).value().as_ref() == draft.as_str() &&
+                        pane.attachments.iter().map(|file| &file.path).eq(paths.iter());
+                    let pane = state.pane_mut(pane_id).unwrap();
+                    let cancelled_now = pane.input_cancel.take().is_some_and(|sender| !sender.is_empty());
+                    pane.input_submitting = false;
+                    cx.notify();
+                    let Some(prepared) = prepared else { return; };
+                    if cancelled_now {
+                        return;
+                    }
+                    if !unchanged {
+                        Self::image_draft_error(pane, "Image prompt changed while preparing. Review it and send again.".into(), cx);
+                        return;
+                    }
+                    let images = match prepared {
+                        Ok(images) => images,
+                        Err(error) => {
+                            Self::image_draft_error(pane, error, cx);
+                            return;
+                        }
+                    };
+                    let mode = if planning { agent_bridge::TurnMode::Plan } else { agent_bridge::TurnMode::Chat };
+                    if state.start_agent_turn_with_images(pane_id, prompt, cwd, mode, images, cx) {
+                        if let Some(pane) = state.pane_mut(pane_id) {
+                            pane.attachments.clear();
+                        }
+                        input.update(cx, |state, cx| state.set_value("", window, cx));
+                    }
+                });
+            });
+        }).detach();
+    }
+
+    fn image_draft_error(pane: &mut TerminalPane, error: String, cx: &mut Context<Self>) {
+        pane.chat.visible_messages_mut().push(Arc::new(ChatMessage::new(ChatRole::Error, error)));
+        pane.chat.notify_content(cx);
+        cx.notify();
     }
 }

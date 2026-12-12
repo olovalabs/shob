@@ -115,6 +115,35 @@ impl AgentWriter {
         self.enqueue(WriteCommand::Prompt { id, text }, bytes, false)
     }
 
+    /// Move already prepared image data into the queue without serializing or
+    /// copying it on the UI thread. Use the same admission limits as text.
+    pub(crate) fn send_prompt_with_images(
+        &self,
+        id: String,
+        text: String,
+        images: Vec<serde_json::Value>,
+    ) -> Result<(), String> {
+        use serde_json::Value;
+        if images.is_empty() {
+            return self.send_prompt(id, text);
+        }
+        // Pi may echo the user message, including base64 images. Keep it
+        // comfortably below the reader's per-record cap even with JSON escaping.
+        if text.len() > 1024 * 1024 {
+            return Err("Shorten the text before sending it with images (1 MiB limit).".into());
+        }
+        self.send_json(Value::Object(
+            [
+                ("type".into(), Value::String("prompt".into())),
+                ("id".into(), Value::String(id)),
+                ("message".into(), Value::String(text)),
+                ("images".into(), Value::Array(images)),
+            ]
+            .into_iter()
+            .collect(),
+        ))
+    }
+
     fn enqueue(&self, command: WriteCommand, bytes: usize, abort: bool) -> Result<(), String> {
         let mut admission = self
             .shared
@@ -238,6 +267,39 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn native_image_prompt_preserves_text_and_pipe_order() {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let writer = AgentWriter::spawn(SlowSink::fast(Arc::clone(&bytes), Duration::ZERO), |_| {});
+        let image = serde_json::json!({
+            "type":"image", "mimeType":"image/png", "data":"dGVzdA==",
+        });
+        writer
+            .send_prompt_with_images("one".into(), "text only".into(), Vec::new())
+            .unwrap();
+        writer
+            .send_prompt_with_images("two".into(), "what is this?".into(), vec![image.clone()])
+            .unwrap();
+        writer
+            .send_json(serde_json::json!({"type":"abort"}))
+            .unwrap();
+        writer.shutdown();
+
+        let bytes = bytes.lock().unwrap();
+        let records: Vec<serde_json::Value> = String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            records,
+            [
+                serde_json::json!({"type":"prompt","id":"one","message":"text only"}),
+                serde_json::json!({"type":"prompt","id":"two","message":"what is this?","images":[image]}),
+                serde_json::json!({"type":"abort"}),
+            ]
+        );
     }
 
     #[test]

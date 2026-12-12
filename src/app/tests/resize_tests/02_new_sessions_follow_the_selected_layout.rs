@@ -782,6 +782,7 @@ fn agent_slash_menu_filters_only_command_input() {
     assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len());
     assert_eq!(names("/pl"), vec!["/plan"]);
     assert_eq!(names("/mo"), vec!["/model"]);
+    assert_eq!(names("/comp"), vec!["/compact"]);
     assert_eq!(names("/TH"), vec!["/thinking"]);
     assert!(names("/thinking high").is_empty());
     assert!(names("explain /model").is_empty());
@@ -790,6 +791,25 @@ fn agent_slash_menu_filters_only_command_input() {
     assert_eq!(names("@can"), if cfg!(embedded_browser) { vec!["@canvas"] } else { Vec::new() });
     assert!(names("@canvas make a checklist").is_empty());
     assert!(names("@browser open example.com").is_empty());
+}
+
+#[test]
+fn compact_without_an_active_native_session_never_sends_a_prompt() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane_id = s.projects[0].sessions[0].panes[0].id;
+        s.set_chat_mode(pane_id, true, window, cx);
+        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        set_input_text(&input, "/compact".into(), window, cx);
+        s.submit_agent_prompt(pane_id, window, cx);
+        let chat = &s.pane_ref(pane_id).unwrap().chat;
+        assert!(!chat.running);
+        assert!(chat.bridge.is_none());
+        assert!(chat.messages.iter().all(|message| message.role == ChatRole::Status));
+        assert!(chat.messages.last().unwrap().text.contains("active native Pi"));
+        assert!(input.read(cx).value().is_empty());
+    });
 }
 
 #[test]

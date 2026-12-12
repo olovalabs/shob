@@ -20,6 +20,8 @@ The Files surface restores open files, unsaved drafts, expanded folders, and the
 
 In the desktop composer, press `Ctrl+V` (`Cmd+V` on macOS) to attach a copied image or screenshot without changing your draft.
 
+To send the actual image to a vision-capable native Pi model, turn on **Settings → Appearance → Send images in native chat**. This is off by default. Sending a turn with this enabled passes up to four attached PNG or JPEG files (8 MiB total) to Pi and the selected model provider. Pi may keep the image in its session history. Other attachments, terminal sessions and ACP agents still use paths. Image turns aren't automatically queued behind a running turn; wait, then send the staged draft.
+
 The chat's right-side menu shows the branch, current commit, and working-tree changes for that chat's directory. Chats sharing a worktree share its changes. Open **Commit** to review and stage files, commit, fetch or push to `origin`, or pull from the tracked branch (fast-forward only).
 
 To see GitHub pull request status in Shob, install [GitHub CLI](https://cli.github.com/) and run `gh auth login`. Shob automatically links a new PR to its chat when you create it from the chat menu or when the chat's shell tool successfully runs `gh pr create`. It also discovers PRs created elsewhere when only one chat is associated with the PR's branch or worktree. Shob looks up the pushed branch on `origin`, using `upstream` as the base repository for a configured fork.
@@ -273,6 +275,10 @@ Shob uses Pi’s tool selection, prompts, skills, packages, extensions and MCP c
 **Project trust:** run `shob tui` in the project and use `/trust` to save a decision. Pi skips unapproved project resources in RPC mode by default. Only trust code you have reviewed. Shob applies tool approvals, including inside Codemode, but extensions run with your account’s permissions outside that gate. Shob displays Pi’s confirm, select, input and editor dialogs.
 
 Use `/thinking inherit` for Pi’s default reasoning effort or select an explicit level. Shob no longer adds a separate coding toolkit, project-memory lookup, automatic effort classifier or token cache. Existing saved project notes remain on disk.
+
+Use `/compact` between turns in an active native Pi conversation to summarize older model context without removing the visible transcript. It can make a model request and incur usage. It is not available for ACP agents.
+
+While Pi is working in standard native chat, use `/follow-up your message` to queue one plain-text message after the current work. Shob keeps its normal editable queue for other messages. A native follow-up that cannot be confirmed returns as a paused draft rather than being resent automatically.
 
 ### Skills
 

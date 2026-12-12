@@ -254,6 +254,24 @@ impl AppState {
         .into_any_element()
     }
 
+    fn valid_live_model_catalog<'a>(
+        &self,
+        pane: &TerminalPane,
+        auth: &'a AuthModal,
+    ) -> Option<&'a AgentCatalogData> {
+        let (generation, models) = auth.live_models.as_ref()?;
+        if *generation == self.agent_catalog.credential_generation
+            && !pane.chat.auth_refresh_pending
+            && pane.chat.bridge.as_ref().is_some_and(|bridge| {
+                bridge.owns_model_availability(self.agent_working_directory_ref(pane), models)
+            })
+        {
+            Some(&models.catalog)
+        } else {
+            None
+        }
+    }
+
     fn render_agent_models(
         &self,
         pane_id: usize,
@@ -274,8 +292,10 @@ impl AppState {
         let chat = &pane.chat;
         let selected = chat.selected_model.as_ref();
         let catalog = &self.agent_catalog;
-        let mut providers: Vec<_> = catalog
-            .data
+        let live = self.valid_live_model_catalog(pane, auth);
+        let native = live.unwrap_or(&catalog.data);
+        let catalog_error = live.is_none().then_some(catalog.error.as_ref()).flatten();
+        let mut providers: Vec<_> = native
             .providers
             .iter()
             .filter(|p| crate::acp_agents::by_id(&p.id).is_none())
@@ -298,8 +318,7 @@ impl AppState {
         };
         let favorites = &self.settings.favorite_agent_models;
         let has_connected_providers = !providers.is_empty();
-        let mut models: Vec<_> = catalog
-            .data
+        let mut models: Vec<_> = native
             .models
             .iter()
             .filter(|model| crate::acp_agents::by_id(&model.provider).is_none())
@@ -326,7 +345,9 @@ impl AppState {
             models.sort_by_key(|model| favorites.iter().position(|favorite| favorite.same_selector(model)));
         }
         let empty = models.is_empty();
-        let loading = (!catalog.loaded && catalog.pending.is_some()) || catalog.acp_pending.is_some();
+        let loading = auth.live_models_pending.is_some()
+            || (live.is_none() && !catalog.loaded && catalog.pending.is_some())
+            || catalog.acp_pending.is_some();
         let selected_model = selected.cloned();
         let models = Rc::new(models);
         let shortcuts = models.clone();
@@ -348,7 +369,7 @@ impl AppState {
             } else {
                 px(0.0)
             }
-            + if catalog.error.is_some() {
+            + if catalog_error.is_some() {
                 px(20.0)
             } else {
                 px(0.0)
@@ -364,7 +385,7 @@ impl AppState {
         let item_sizes = Rc::new(models.iter().map(|_| size(px(0.0), row_height)).collect());
         let provider_icons: std::collections::HashMap<_, _> = providers
             .iter()
-            .map(|p| (p.id.clone(), picker_provider_icon(&p.id, p.custom)))
+            .map(|p| (p.id.clone(), picker_provider_icon(&p.id, p.custom || agent_auth::is_custom_provider(&p.id))))
             .collect();
         let row_icons = provider_icons.clone();
         let favorites = favorites.clone();
@@ -785,7 +806,7 @@ impl AppState {
                         )
                     }),
             )
-            .when_some(catalog.error.as_ref(), |v, error| {
+            .when_some(catalog_error, |v, error| {
                 v.child(
                     div()
                         .px(px(12.0))
@@ -839,7 +860,7 @@ impl AppState {
             let choice = effort.selected(preferred).or_else(|| effort.choices.first())?;
             (effort.choices.iter().map(|choice| choice.id.clone()).collect::<Arc<[_]>>(), choice.id.clone(), choice.name.clone(), preferred.is_some())
         } else {
-            let levels = model.thinking_levels();
+            let levels = chat.native_thinking_levels(model);
             if levels.is_empty() { return None; }
             let current = chat.mode_thinking_level();
             let label = picker_effort_label(current).to_owned();

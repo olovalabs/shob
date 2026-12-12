@@ -45,7 +45,7 @@ impl AppState {
                 let width = effort.choices.iter().map(|choice| width(&choice.name)).fold(px(0.0), Pixels::max).min(px(110.0));
                 Some((choice.name.clone(), width))
             } else {
-                let levels = model.thinking_levels();
+                let levels = pane.chat.native_thinking_levels(model);
                 (!levels.is_empty()).then(|| {
                     let level = pane.chat.mode_thinking_level();
                     let width = levels.iter().map(String::as_str).chain(["inherit"])
@@ -294,6 +294,9 @@ impl AppState {
                 .pb(px(if show_welcome_context { 8.0 } else { 12.0 })))
             .flex()
             .flex_col()
+            .when(pane.chat.active && pane.chat.native_follow_up.is_some(), |bar| {
+                bar.child(div().px_2().text_xs().text_color(tokens.text_muted).child("Pi follow-up queued"))
+            })
             .children(pane.chat.active.then(|| self.render_agent_follow_ups(pane, &tokens, cx)).flatten())
             .children(pane.chat.active.then(|| self.render_agent_recovery(pane, &tokens, cx)).flatten())
             .children(

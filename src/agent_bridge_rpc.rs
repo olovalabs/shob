@@ -2,21 +2,167 @@
 use super::{PermissionMode, TurnMode};
 use crate::agent_interaction::Request;
 use crate::browser_automation::Turn;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[path = "agent_bridge/pi_host.rs"]
 mod pi_host;
 use pi_host::Host;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::thread;
 
 use crate::agent_protocol::EventQueue;
 
 use serde_json::{Value, json};
 
-use super::{AgentEvent, coalesce_events, decode_message_update, decode_tool_event};
+use super::{
+    AgentEvent, PiContextUsage, PiSessionStats, coalesce_events, decode_message_update,
+    decode_tool_event,
+};
+use crate::agent_protocol::AgentUsage;
+
+const SESSION_STATS_ID: &str = "shob-stats";
+const FOLLOW_UP_ID: &str = "shob-follow-up";
+const FOLLOW_CLEAR_ID: &str = "shob-follow-clear";
+
+#[derive(Default)]
+struct LiveFollowUp {
+    plain_chat: bool,
+    streaming: bool,
+    pending: Option<PendingFollowUp>,
+}
+
+#[derive(Default)]
+struct PendingFollowUp {
+    wire_text: Option<String>,
+    acknowledged: bool,
+    cancelled: bool,
+    clearing: bool,
+}
+
+impl LiveFollowUp {
+    fn observe(&mut self, record: &Value, writer: &AgentWriter) -> Option<bool> {
+        match record["type"].as_str() {
+            Some("agent_start") => self.streaming = true,
+            Some("agent_end") if record["willRetry"] != true => self.streaming = false,
+            _ => {}
+        }
+        let pending = self.pending.as_mut()?;
+        match record["type"].as_str() {
+            Some("queue_update") => {
+                if let Some([one]) = record["followUp"].as_array().map(Vec::as_slice) {
+                    pending.wire_text = one.as_str().map(str::to_owned);
+                }
+            }
+            Some("message_start") if record["message"]["role"] == "user" => {
+                let content = &record["message"]["content"];
+                let text = content.as_str().or_else(|| {
+                    let [only] = content.as_array()?.as_slice() else {
+                        return None;
+                    };
+                    (only["type"] == "text")
+                        .then(|| only["text"].as_str())
+                        .flatten()
+                });
+                if pending
+                    .wire_text
+                    .as_deref()
+                    .is_some_and(|queued| Some(queued) == text)
+                {
+                    self.pending = None;
+                    return Some(true);
+                }
+            }
+            Some("response") if record["id"] == FOLLOW_UP_ID => {
+                if record["success"] != true || record["data"]["disposition"] != "queued" {
+                    self.pending = None;
+                    return Some(false);
+                }
+                pending.acknowledged = true;
+            }
+            Some("response") if record["id"] == FOLLOW_CLEAR_ID && record["success"] == true => {
+                self.pending = None;
+                return Some(false);
+            }
+            _ => {}
+        }
+        if pending.acknowledged && (!self.streaming || pending.cancelled) && !pending.clearing {
+            pending.clearing = writer
+                .send_json(json!({"type":"clear_queue","id":FOLLOW_CLEAR_ID}))
+                .is_ok();
+        }
+        None
+    }
+}
+const COMPACT_ID: &str = "shob-compact";
+
+#[derive(Default)]
+struct SessionAccounting {
+    accounted: Option<AgentUsage>,
+    observed: AgentUsage,
+}
+
+impl SessionAccounting {
+    fn observe(&mut self, usage: &AgentUsage) {
+        let observed = &mut self.observed;
+        observed.input = observed.input.saturating_add(usage.input);
+        observed.output = observed.output.saturating_add(usage.output);
+        observed.cache_read = observed.cache_read.saturating_add(usage.cache_read);
+        observed.cache_write = observed.cache_write.saturating_add(usage.cache_write);
+        observed.cost = Some(observed.cost.unwrap_or(0.0) + usage.cost.unwrap_or(0.0));
+    }
+
+    fn reconcile(&mut self, data: &Value) -> Option<PiSessionStats> {
+        let tokens = &data["tokens"];
+        let read = |key: &str| tokens[key].as_i64().filter(|n| *n >= 0);
+        let mut usage = AgentUsage {
+            input: read("input")?,
+            output: read("output")?,
+            cache_read: read("cacheRead")?,
+            cache_write: read("cacheWrite")?,
+            cost: data["cost"].as_f64().filter(|n| n.is_finite() && *n > 0.0),
+            ..AgentUsage::default()
+        };
+        let context = data["contextUsage"]["contextWindow"]
+            .as_u64()
+            .filter(|limit| *limit > 0)
+            .map(|limit| PiContextUsage {
+                limit,
+                tokens: data["contextUsage"]["tokens"].as_u64(),
+            });
+        let baseline = self.accounted.is_none();
+        let mut accounted = self.accounted.take().unwrap_or_default();
+        let observed = std::mem::take(&mut self.observed);
+        // Pi's snapshot includes finalized messages already shown by the live stream.
+        macro_rules! update {
+            ($field:ident) => {{
+                let expected = accounted.$field.saturating_add(observed.$field);
+                accounted.$field = usage.$field.max(expected);
+                if !baseline {
+                    usage.$field = usage.$field.saturating_sub(expected).max(0);
+                }
+            }};
+        }
+        update!(input);
+        update!(output);
+        update!(cache_read);
+        update!(cache_write);
+        let total_cost = usage.cost.unwrap_or(0.0);
+        let expected_cost = accounted.cost.unwrap_or(0.0) + observed.cost.unwrap_or(0.0);
+        accounted.cost = Some(total_cost.max(expected_cost));
+        if !baseline {
+            let correction = total_cost - expected_cost;
+            usage.cost = (correction.is_finite() && correction > 1e-12).then_some(correction);
+        }
+        self.accounted = Some(accounted);
+        Some(PiSessionStats {
+            baseline,
+            usage,
+            context,
+        })
+    }
+}
 use crate::agent_writer::AgentWriter;
 
 /// Pipe writes wait for startup on the stdin worker, never on the UI thread.
@@ -56,6 +202,72 @@ impl Write for DeferredStdin {
     }
 }
 
+#[derive(Default)]
+struct LiveDiscovery {
+    skills: OnceLock<Arc<crate::skills::Catalog>>,
+    next_id: AtomicU64,
+    models: Mutex<Option<PendingModels>>,
+}
+
+struct PendingModels {
+    id: String,
+    reply: smol::channel::Sender<Option<crate::agent_auth::Catalog>>,
+}
+
+pub(crate) struct LiveModels {
+    owner: Weak<LiveDiscovery>,
+    pub(crate) catalog: crate::agent_auth::Catalog,
+}
+
+pub(crate) struct LiveModelQuery {
+    owner: Weak<LiveDiscovery>,
+    reply: smol::channel::Receiver<Option<crate::agent_auth::Catalog>>,
+}
+
+impl LiveModelQuery {
+    pub(crate) async fn wait(self) -> Option<LiveModels> {
+        let catalog = smol::future::race(async { self.reply.recv().await.ok().flatten() }, async {
+            smol::Timer::after(std::time::Duration::from_secs(2)).await;
+            None
+        })
+        .await?;
+        Some(LiveModels {
+            owner: self.owner,
+            catalog,
+        })
+    }
+}
+
+impl LiveDiscovery {
+    fn model_response(&self, record: &Value) -> bool {
+        let Some(id) = record["id"]
+            .as_str()
+            .filter(|id| id.starts_with("shob-available-models-"))
+        else {
+            return false;
+        };
+        if record["type"] != "response" || record["command"] != "get_available_models" {
+            return false;
+        }
+        let request = {
+            let mut pending = self.models.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.as_ref().is_none_or(|request| request.id != id) {
+                return true;
+            }
+            pending.take().unwrap()
+        };
+        let catalog = if record["success"] == true {
+            record["data"]["models"]
+                .as_array()
+                .and_then(|models| crate::agent_auth::Catalog::from_pi_availability(models))
+        } else {
+            None
+        };
+        let _ = request.reply.try_send(catalog);
+        true
+    }
+}
+
 /// UI handle only. The lifecycle worker exclusively owns spawn, kill, wait and
 /// joins. Dropping this handle closes the output queue and requests teardown.
 pub(crate) struct RpcAgentBridge {
@@ -65,6 +277,8 @@ pub(crate) struct RpcAgentBridge {
     stop: mpsc::SyncSender<Lifecycle>,
     host: Arc<Host>,
     cleanup: Arc<Cleanup>,
+    compacting: Arc<AtomicBool>,
+    follow_up: Arc<Mutex<LiveFollowUp>>,
     closed: bool,
     next_id: u64,
     trace_id: u64,
@@ -72,7 +286,49 @@ pub(crate) struct RpcAgentBridge {
     binary: Option<PathBuf>,
     session_id: Arc<Mutex<Option<String>>>,
     model: Arc<Mutex<Option<String>>>,
+    model_control: Arc<Mutex<ModelControl>>,
+    discovery: Arc<LiveDiscovery>,
     browser: Turn,
+}
+
+#[derive(Default)]
+struct ModelControl {
+    confirmed: Option<String>,
+    pending: Option<(String, std::time::Instant)>,
+    switched: bool,
+    levels: Option<Arc<[String]>>,
+    inherited: Option<String>,
+    applied: Option<String>,
+}
+
+impl ModelControl {
+    fn observe_state(&mut self, selector: Option<String>, level: Option<&str>) {
+        self.confirmed = selector;
+        self.inherited = level.map(str::to_owned);
+        self.applied = self.inherited.clone();
+        self.levels = None;
+    }
+
+    fn finish_switch(&mut self, selected: Option<String>) -> bool {
+        let Some((expected, _)) = self.pending.take() else {
+            return false;
+        };
+        let confirmed = selected.as_ref() == Some(&expected);
+        self.observe_state(selected, None);
+        self.switched = true;
+        confirmed
+    }
+
+    fn resolve_level(&self, desired: Option<&str>) -> Option<&str> {
+        let levels = self.levels.as_ref()?;
+        match desired {
+            Some(level) => levels
+                .iter()
+                .find(|supported| *supported == level)
+                .map(String::as_str),
+            None => self.inherited.as_deref(),
+        }
+    }
 }
 
 enum Lifecycle {
@@ -92,11 +348,110 @@ impl RpcAgentBridge {
         Self::spawn_session_with(binary, cwd, session, model, trace_id, None, browser)
     }
 
+    pub(super) fn native_replacement(
+        &self,
+        cwd: &Path,
+        session: Option<&str>,
+        model: Option<&str>,
+        trace_id: u64,
+        browser: Turn,
+    ) -> Result<Self, String> {
+        Self::spawn_session_with(
+            None,
+            cwd,
+            session,
+            model,
+            trace_id,
+            Some(Arc::clone(&self.cleanup)),
+            browser,
+        )
+    }
+
     pub(crate) fn set_permission_mode(&self, mode: PermissionMode) {
         self.host.permission.store(mode.value(), Ordering::Relaxed);
     }
     pub(crate) fn set_thinking_level(&self, level: &str) -> Result<(), String> {
         self.host.level(level)
+    }
+
+    pub(super) fn request_model_switch(&self, provider: &str, id: &str) {
+        if self.binary.is_some() || !self.can_release_idle() {
+            return;
+        }
+        let selector = format!("{provider}/{id}");
+        let mut state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending.is_some()
+            || state.confirmed.as_deref() == Some(selector.as_str())
+            || !state.confirmed.as_ref().is_some_and(|model| {
+                model
+                    .split_once('/')
+                    .is_some_and(|(current, _)| current == provider)
+            })
+        {
+            return;
+        }
+        if self
+            .writer
+            .send_json(json!({
+                "type":"set_model", "id":"shob-switch", "provider":provider, "modelId":id
+            }))
+            .is_ok()
+        {
+            state.pending = Some((selector, std::time::Instant::now()));
+        }
+    }
+
+    pub(super) fn can_use_model(&self, selector: &str, already_bound: bool) -> bool {
+        if self.binary.is_some() {
+            return already_bound;
+        }
+        let state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending.is_none()
+            && ((!state.switched && already_bound) || state.confirmed.as_deref() == Some(selector))
+    }
+
+    pub(super) fn model_switch_in_progress(&self) -> bool {
+        self.model_control
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .as_ref()
+            .is_some_and(|(_, started)| started.elapsed() < std::time::Duration::from_secs(5))
+    }
+
+    pub(super) fn native_thinking_levels(&self, selector: &str) -> Option<Arc<[String]>> {
+        let state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending.is_some() || state.confirmed.as_deref() != Some(selector) {
+            return None;
+        }
+        state.levels.clone()
+    }
+
+    fn prepare_thinking(&self) {
+        self.host.thinking_rpc(false);
+        if self.binary.is_some() {
+            return;
+        }
+        let desired = self.host.thinking_level();
+        let mut state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(level) = state.resolve_level(desired.as_deref()) else {
+            return;
+        };
+        self.host.thinking_rpc(true);
+        if state.applied.as_deref() != Some(level) {
+            let level = level.to_owned();
+            if self
+                .writer
+                .send_json(json!({
+                    "type":"set_thinking_level","id":"shob-thinking","level":level
+                }))
+                .is_err()
+            {
+                self.host.thinking_rpc(false);
+                return;
+            }
+            state.applied = Some(level);
+        }
     }
 
     pub(crate) fn poll_requests(&self) -> Vec<Request> {
@@ -113,7 +468,68 @@ impl RpcAgentBridge {
         !self.closed
             && !self.host.active.load(Ordering::Acquire)
             && self.requests.is_empty()
+            && self
+                .follow_up
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pending
+                .is_none()
+            && self
+                .model_control
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pending
+                .is_none()
             && self.session_id().is_some()
+    }
+
+    fn can_discover(&self, cwd: &Path) -> bool {
+        self.binary.is_none()
+            && !self.closed
+            && !self.writer.is_closed()
+            && cwd.is_absolute()
+            && self.cwd == cwd
+            && self.discovery.skills.get().is_some()
+    }
+
+    pub(crate) fn live_skills(&self, cwd: &Path) -> Option<Arc<crate::skills::Catalog>> {
+        self.can_discover(cwd)
+            .then(|| self.discovery.skills.get().cloned())
+            .flatten()
+    }
+
+    pub(crate) fn query_models(&self, cwd: &Path) -> Option<LiveModelQuery> {
+        if !self.can_discover(cwd) {
+            return None;
+        }
+        let mut pending = self
+            .discovery
+            .models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if pending
+            .as_ref()
+            .is_some_and(|request| !request.reply.is_closed())
+        {
+            return None;
+        }
+        let id = format!(
+            "shob-available-models-{}",
+            self.discovery.next_id.fetch_add(1, Ordering::Relaxed)
+        );
+        let (reply, receiver) = smol::channel::bounded(1);
+        self.writer
+            .send_json(json!({"type":"get_available_models","id":id}))
+            .ok()?;
+        *pending = Some(PendingModels { id, reply });
+        Some(LiveModelQuery {
+            owner: Arc::downgrade(&self.discovery),
+            reply: receiver,
+        })
+    }
+
+    pub(crate) fn owns_model_availability(&self, cwd: &Path, result: &LiveModels) -> bool {
+        self.can_discover(cwd) && result.owner.ptr_eq(&Arc::downgrade(&self.discovery))
     }
 
     fn spawn_session_with(
@@ -143,13 +559,21 @@ impl RpcAgentBridge {
         writer.send_json(json!({"type":"get_state","id":"shob-session"}))?;
         let session_id = Arc::new(Mutex::new(None));
         let model_id = Arc::new(Mutex::new(model.map(str::to_owned)));
+        let model_control = Arc::new(Mutex::new(ModelControl::default()));
+        let worker_control = Arc::clone(&model_control);
         let (stop, stopped) = mpsc::sync_channel(2);
         let cleanup = Arc::new(Cleanup::default());
         let cleaned = Arc::clone(&cleanup);
         let installed = binary.is_some();
         if installed {
             writer.send_json(json!({"type":"get_available_thinking_levels","id":"shob-levels"}))?;
+        } else {
+            request_session_stats(&writer)?;
         }
+        let compacting = Arc::new(AtomicBool::new(false));
+        let follow_up = Arc::new(Mutex::new(LiveFollowUp::default()));
+        let worker_follow_up = Arc::clone(&follow_up);
+        let worker_compacting = Arc::clone(&compacting);
         let worker_binary = binary.map(Path::to_path_buf);
         let session = session.map(str::to_owned);
         let model = model.map(str::to_owned);
@@ -157,6 +581,8 @@ impl RpcAgentBridge {
         let worker_writer = writer.clone();
         let worker_session = Arc::clone(&session_id);
         let worker_model = Arc::clone(&model_id);
+        let discovery = Arc::new(LiveDiscovery::default());
+        let worker_discovery = Arc::clone(&discovery);
         let reader_stop = stop.clone();
         let worker_cwd = cwd.to_path_buf();
         let worker = move || {
@@ -263,9 +689,11 @@ impl RpcAgentBridge {
                 let mut reader = BufReader::new(stdout);
                 let mut line = String::new();
                 let started = std::time::Instant::now();
+                let mut turns_since_stats = 0u8;
                 let mut first_record = true;
                 let mut response_model = None;
                 let mut effort_state = None;
+                let mut accounting = SessionAccounting::default();
                 let failure = loop {
                     if let Some(pipe) = stdin.as_mut()
                         && first_record
@@ -316,12 +744,69 @@ impl RpcAgentBridge {
                                     .into(),
                             );
                         }
+                        if !installed && let Some(commands) = record["data"]["commands"].as_array()
+                        {
+                            let _ = worker_discovery
+                                .skills
+                                .set(Arc::new(crate::skills::Catalog::from_commands(commands)));
+                        }
                         if let Some(pipe) = stdin.take() {
                             if stdin_tx.send(pipe).is_err() {
                                 break None;
                             }
                             let _ = reader_stop.try_send(Lifecycle::Ready);
                         }
+                        continue;
+                    }
+                    if record["type"] == "response" && record["id"] == "shob-switch" {
+                        let next = (record["success"] == true)
+                            .then(|| RpcResponseModel::from_pi_model(&record["data"]))
+                            .flatten();
+                        worker_host.clear_model_approvals();
+                        worker_control
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .finish_switch(next.as_ref().map(RpcResponseModel::selector));
+                        if let Some(next) = next {
+                            *worker_model.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(next.selector());
+                            response_model = Some(next);
+                        }
+                        let _ =
+                            reply_writer.send_json(json!({"type":"get_state","id":"shob-session"}));
+                        emit(&reader_events, AgentEvent::NativePiCapabilities);
+                        continue;
+                    }
+                    if record["type"] == "response" && record["id"] == "shob-thinking" {
+                        if record["success"] != true {
+                            worker_control
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .applied = None;
+                            worker_host.thinking_rpc(false);
+                        }
+                        continue;
+                    }
+                    let follow_response = record["type"] == "response"
+                        && matches!(record["id"].as_str(), Some(FOLLOW_UP_ID | FOLLOW_CLEAR_ID));
+                    if follow_response
+                        || matches!(
+                            record["type"].as_str(),
+                            Some("agent_start" | "agent_end" | "queue_update" | "message_start")
+                        )
+                    {
+                        let follow_up = worker_follow_up
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .observe(&record, &reply_writer);
+                        if let Some(delivered) = follow_up {
+                            emit(&reader_events, AgentEvent::NativeFollowUp(delivered));
+                        }
+                        if follow_response {
+                            continue;
+                        }
+                    }
+                    if worker_discovery.model_response(&record) {
                         continue;
                     }
                     if record["type"] == "response" && record["command"] == "get_state" {
@@ -336,13 +821,72 @@ impl RpcAgentBridge {
                         }
                         if installed {
                             effort_state = Some(record["data"].clone());
+                        } else if record["success"] == true && response_model.is_some() {
+                            worker_control
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .observe_state(
+                                    response_model.as_ref().map(RpcResponseModel::selector),
+                                    record["data"]["thinkingLevel"].as_str(),
+                                );
+                            let _ = reply_writer.send_json(
+                                json!({"type":"get_available_thinking_levels","id":"shob-levels"}),
+                            );
                         }
-                    } else if record["id"] == "shob-levels"
-                        && let Some(state) = effort_state.take()
-                    {
-                        let effort = crate::acp_session::Effort::from_pi(&state, &record["data"]);
-                        emit(&reader_events, AgentEvent::AcpEffort(effort));
+                    } else if record["id"] == "shob-levels" && record["type"] == "response" {
+                        if installed {
+                            if let Some(state) = effort_state.take() {
+                                let effort =
+                                    crate::acp_session::Effort::from_pi(&state, &record["data"]);
+                                emit(&reader_events, AgentEvent::AcpEffort(effort));
+                            }
+                        } else if record["success"] == true
+                            && let Some(levels) = record["data"]["levels"].as_array()
+                        {
+                            let levels: Arc<[String]> = levels
+                                .iter()
+                                .take(16)
+                                .filter_map(Value::as_str)
+                                .filter(|level| level.len() <= 32)
+                                .map(str::to_owned)
+                                .collect();
+                            worker_control
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .levels = Some(levels);
+                            emit(&reader_events, AgentEvent::NativePiCapabilities);
+                        }
                         continue;
+                    }
+                    if !installed && record["type"] == "response" {
+                        if record["id"] == SESSION_STATS_ID
+                            && record["command"] == "get_session_stats"
+                        {
+                            if record["success"] == true
+                                && let Some(stats) = accounting.reconcile(&record["data"])
+                            {
+                                emit(&reader_events, AgentEvent::PiSessionStats(stats));
+                            }
+                            continue;
+                        }
+                        if record["id"] == COMPACT_ID && record["command"] == "compact" {
+                            if worker_compacting.swap(false, Ordering::AcqRel) {
+                                let _ = request_session_stats(&reply_writer);
+                                worker_host.active.store(false, Ordering::Release);
+                                let message = if record["success"] == true {
+                                    "Context compacted. The Shob transcript is unchanged."
+                                        .to_owned()
+                                } else {
+                                    let error = record["error"].as_str().unwrap_or("unknown error");
+                                    format!(
+                                        "Could not compact context: {}",
+                                        error.chars().take(300).collect::<String>()
+                                    )
+                                };
+                                emit(&reader_events, AgentEvent::Status(message));
+                            }
+                            continue;
+                        }
                     }
                     if record["type"] == "extension_ui_request" {
                         if record["method"] == "setStatus" && record["statusKey"] == "shob-provider"
@@ -380,7 +924,21 @@ impl RpcAgentBridge {
                         crate::stream_timing::record_since("bridge.rpc.project", project_start);
                         for event in decoded {
                             if matches!(event, AgentEvent::Done) {
+                                if worker_compacting.load(Ordering::Acquire) {
+                                    continue;
+                                }
+                                if !installed {
+                                    turns_since_stats = turns_since_stats.saturating_add(1);
+                                    // Pi totals scan the full session; live deltas cover ordinary turns.
+                                    if turns_since_stats >= 8 {
+                                        let _ = request_session_stats(&reply_writer);
+                                        turns_since_stats = 0;
+                                    }
+                                }
                                 worker_host.active.store(false, Ordering::Release);
+                            }
+                            if !installed && let AgentEvent::Usage(usage) = &event {
+                                accounting.observe(usage);
                             }
                             if matches!(&event, AgentEvent::ToolStart{name,..}|AgentEvent::ToolUpdate{name,..} if name==crate::agent_plan::TOOL)
                             {
@@ -428,6 +986,11 @@ impl RpcAgentBridge {
                     }
                 };
                 reply_writer.close();
+                worker_discovery
+                    .models
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
                 drop(stdin_tx);
                 let _ = reader_stop.try_send(Lifecycle::Stop);
                 worker_host.cancel();
@@ -480,10 +1043,14 @@ impl RpcAgentBridge {
             next_id: 0,
             trace_id,
             cleanup,
+            compacting,
+            follow_up,
             cwd: cwd.to_path_buf(),
             binary: binary.map(Path::to_path_buf),
             session_id,
             model: model_id,
+            model_control,
+            discovery,
             browser,
         })
     }
@@ -523,6 +1090,7 @@ impl RpcAgentBridge {
         context: Option<String>,
         suffix: Option<Arc<str>>,
         mode: TurnMode,
+        images: Vec<Value>,
     ) -> Result<(), String> {
         if self.closed {
             return Err("The Pi process has exited".into());
@@ -532,18 +1100,95 @@ impl RpcAgentBridge {
         } else {
             (context.unwrap_or_else(|| prompt.to_owned()), None)
         };
+        {
+            let mut follow_up = self.follow_up.lock().unwrap_or_else(|e| e.into_inner());
+            if follow_up.pending.is_some() {
+                return Err("Wait for the pending Pi follow-up to settle.".into());
+            }
+            follow_up.plain_chat = mode == TurnMode::Chat && !prompt.starts_with('/');
+            follow_up.streaming = false;
+        }
         self.host.prepare(suffix, history, mode)?;
+        self.prepare_thinking();
         self.next_id = self.next_id.wrapping_add(1);
-        let result = self
-            .writer
-            .send_prompt(format!("shob-{}", self.next_id), text);
+        let result =
+            self.writer
+                .send_prompt_with_images(format!("shob-{}", self.next_id), text, images);
         if result.is_err() {
             self.host.active.store(false, Ordering::Release);
         }
         result
     }
 
+    pub(crate) fn compact_context(&self) -> Result<(), String> {
+        if self.binary.is_some() {
+            return Err("Context compaction is only available in native Pi chat.".into());
+        }
+        if self.closed || self.session_id().is_none() {
+            return Err("Open an active native Pi conversation before compacting context.".into());
+        }
+        if self.host.active.swap(true, Ordering::AcqRel) {
+            return Err("Wait for Pi to finish the current operation.".into());
+        }
+        self.compacting.store(true, Ordering::Release);
+        let result = self
+            .writer
+            .send_json(json!({"type":"compact","id":COMPACT_ID}));
+        if result.is_err() {
+            self.compacting.store(false, Ordering::Release);
+            self.host.active.store(false, Ordering::Release);
+        }
+        result
+    }
+
+    pub(crate) fn is_compacting(&self) -> bool {
+        self.compacting.load(Ordering::Acquire)
+    }
+
+    pub(super) fn send_follow_up(&self, text: &str) -> bool {
+        if self.binary.is_some()
+            || !self.host.active.load(Ordering::Acquire)
+            || super::browser_authorized(&self.browser)
+            || self.is_compacting()
+        {
+            return false;
+        }
+        let mut state = self.follow_up.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.plain_chat || !state.streaming || state.pending.is_some() {
+            return false;
+        }
+        if self
+            .writer
+            .send_json(json!({"type":"follow_up","id":FOLLOW_UP_ID,"message":text}))
+            .is_err()
+        {
+            return false;
+        }
+        state.pending = Some(PendingFollowUp::default());
+        true
+    }
+
+    pub(super) fn cancel_native_follow_up(&self) {
+        if let Some(pending) = self
+            .follow_up
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .as_mut()
+        {
+            pending.cancelled = true;
+            let _ = self.writer.send_json(json!({"type":"clear_queue"}));
+        }
+    }
+
     pub(crate) fn steer(&self, text: &str) -> Result<(), String> {
+        {
+            let mut state = self.follow_up.lock().unwrap_or_else(|e| e.into_inner());
+            if state.pending.is_some() {
+                return Err("Wait for the pending Pi follow-up before steering this turn.".into());
+            }
+            state.plain_chat = false;
+        }
         self.writer
             .send_json(json!({"type":"steer","message":text}))
     }
@@ -553,6 +1198,15 @@ impl RpcAgentBridge {
             return Err("The Pi process has exited".into());
         }
         self.host.cancel();
+        if let Some(pending) = self
+            .follow_up
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .as_mut()
+        {
+            pending.cancelled = true;
+        }
         self.writer.send_json(json!({"type":"clear_queue"}))?;
         self.next_id = self.next_id.wrapping_add(1);
         self.writer
@@ -592,6 +1246,10 @@ fn terminate(child: &mut Child) {
     let _ = child.wait();
 }
 
+fn request_session_stats(writer: &AgentWriter) -> Result<(), String> {
+    writer.send_json(json!({"type":"get_session_stats","id":SESSION_STATS_ID}))
+}
+
 fn emit(events: &EventQueue<AgentEvent>, event: AgentEvent) -> bool {
     let sent = events.send_blocking(event).is_ok();
     if sent {
@@ -609,6 +1267,10 @@ pub(crate) struct RpcResponseModel {
 }
 
 impl RpcResponseModel {
+    fn selector(&self) -> String {
+        format!("{}/{}", self.provider, self.id)
+    }
+
     pub(crate) fn from_pi_model(model: &Value) -> Option<Self> {
         Some(Self {
             provider: model["provider"].as_str()?.to_owned(),
@@ -736,9 +1398,179 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
     events
 }
 
+#[cfg(test)]
+mod model_control_tests {
+    use super::*;
+
+    #[test]
+    fn follow_up_is_not_delivered_until_pi_starts_its_user_message() {
+        let writer = AgentWriter::spawn(io::sink(), |_| {});
+        let mut queue = LiveFollowUp {
+            streaming: true,
+            pending: Some(PendingFollowUp::default()),
+            ..LiveFollowUp::default()
+        };
+        assert_eq!(
+            queue.observe(
+                &json!({
+                    "type":"queue_update", "followUp":["expanded prompt"]
+                }),
+                &writer
+            ),
+            None
+        );
+        assert_eq!(
+            queue.observe(
+                &json!({
+                    "type":"response", "id":FOLLOW_UP_ID, "success":true,
+                    "data":{"disposition":"queued"}
+                }),
+                &writer
+            ),
+            None
+        );
+        assert_eq!(
+            queue.observe(
+                &json!({
+                    "type":"message_start", "message":{"role":"user","content":"unrelated"}
+                }),
+                &writer
+            ),
+            None
+        );
+        assert_eq!(queue.observe(&json!({
+            "type":"message_start", "message":{"role":"user","content":[{"type":"text","text":"expanded prompt"}]}
+        }), &writer), Some(true));
+        assert!(queue.pending.is_none());
+        writer.shutdown();
+    }
+
+    #[test]
+    fn late_native_follow_up_is_cleared_instead_of_leaking_into_the_next_turn() {
+        let writer = AgentWriter::spawn(io::sink(), |_| {});
+        let mut queue = LiveFollowUp {
+            streaming: true,
+            pending: Some(PendingFollowUp::default()),
+            ..LiveFollowUp::default()
+        };
+        assert_eq!(queue.observe(&json!({"type":"agent_end"}), &writer), None);
+        assert_eq!(queue.observe(&json!({
+            "type":"response","id":FOLLOW_UP_ID,"success":true,"data":{"disposition":"queued"}
+        }), &writer), None);
+        assert!(queue.pending.as_ref().unwrap().clearing);
+        assert_eq!(
+            queue.observe(
+                &json!({
+                    "type":"response","id":FOLLOW_CLEAR_ID,"success":true
+                }),
+                &writer
+            ),
+            Some(false)
+        );
+        assert!(queue.pending.is_none());
+        writer.shutdown();
+    }
+
+    #[test]
+    fn confirms_only_the_expected_live_model_and_resets_reasoning_choices() {
+        let mut state = ModelControl::default();
+        state.observe_state(Some("provider/first".into()), Some("medium"));
+        state.levels = Some(vec!["low".into(), "medium".into()].into());
+        assert_eq!(state.resolve_level(Some("low")), Some("low"));
+        assert_eq!(state.resolve_level(None), Some("medium"));
+        assert_eq!(state.resolve_level(Some("max")), None);
+
+        state.pending = Some(("provider/team/next".into(), std::time::Instant::now()));
+        assert!(!state.finish_switch(None));
+        assert_eq!(state.confirmed, None);
+        assert_eq!(state.resolve_level(None), None);
+
+        state.pending = Some(("provider/team/next".into(), std::time::Instant::now()));
+        assert!(state.finish_switch(Some("provider/team/next".into())));
+        assert_eq!(state.confirmed.as_deref(), Some("provider/team/next"));
+        assert_eq!(state.resolve_level(Some("low")), None);
+        assert!(state.switched);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pi_session_stats_only_fill_usage_missing_from_the_stream() {
+        let snapshot = |input, output, cache_read, cache_write, cost, context_tokens| {
+            json!({
+                "tokens": {
+                    "input": input, "output": output,
+                    "cacheRead": cache_read, "cacheWrite": cache_write,
+                },
+                "cost": cost,
+                "contextUsage": { "contextWindow": 200_000, "tokens": context_tokens },
+            })
+        };
+        let mut accounting = SessionAccounting::default();
+        let initial = accounting
+            .reconcile(&snapshot(80, 8, 60, 6, 0.1, Some(120)))
+            .unwrap();
+        assert!(initial.baseline);
+        assert_eq!(initial.usage.input, 80);
+        assert_eq!(initial.context.unwrap().tokens, Some(120));
+
+        accounting.observe(&AgentUsage {
+            input: 100,
+            output: 10,
+            cache_read: 42,
+            cache_write: 8,
+            cost: Some(0.25),
+            ..AgentUsage::default()
+        });
+        let settled = accounting
+            .reconcile(&snapshot(180, 18, 102, 14, 0.35, Some(300)))
+            .unwrap();
+        assert!(!settled.baseline);
+        assert_eq!(
+            settled.usage,
+            AgentUsage::default(),
+            "the live usage was already counted"
+        );
+
+        let after_compact = snapshot(200, 21, 108, 15, 0.5, None);
+        let compacted = accounting.reconcile(&after_compact).unwrap();
+        let usage = compacted.usage;
+        assert_eq!(
+            (
+                usage.input,
+                usage.output,
+                usage.cache_read,
+                usage.cache_write
+            ),
+            (20, 3, 6, 1)
+        );
+        assert!((usage.cost.unwrap() - 0.15).abs() < 1e-12);
+        let context = compacted.context.unwrap();
+        assert_eq!(context.limit, 200_000);
+        assert_eq!(context.tokens, None);
+
+        assert_eq!(
+            accounting.reconcile(&after_compact).unwrap().usage,
+            AgentUsage::default()
+        );
+        let stale = snapshot(190, 20, 100, 7, 0.45, None);
+        assert_eq!(
+            accounting.reconcile(&stale).unwrap().usage,
+            AgentUsage::default()
+        );
+        assert_eq!(
+            accounting.reconcile(&after_compact).unwrap().usage,
+            AgentUsage::default()
+        );
+        assert!(
+            accounting
+                .reconcile(&json!({"tokens":{"input":-1}}))
+                .is_none()
+        );
+    }
 
     #[test]
     fn usage_finalized_rpc_message_includes_failed_request_tokens() {
@@ -848,7 +1680,7 @@ mod tests {
         let prompt = "x".repeat(4 * 1024 * 1024);
         let start = Instant::now();
         bridge
-            .send_turn(&prompt, None, None, None, TurnMode::Chat)
+            .send_turn(&prompt, None, None, None, TurnMode::Chat, Vec::new())
             .unwrap();
         let prompt_time = start.elapsed();
         let start = Instant::now();
@@ -930,5 +1762,45 @@ mod tests {
             &events[..],
             [AgentEvent::Error(_), AgentEvent::Done, AgentEvent::Closed]
         ));
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn availability_ignores_mismatched_and_unsolicited_replies() {
+        let discovery = LiveDiscovery::default();
+        let (reply, receiver) = smol::channel::bounded(1);
+        let id = "shob-available-models-1";
+        *discovery.models.lock().unwrap() = Some(PendingModels {
+            id: id.into(),
+            reply,
+        });
+        let mut response = json!({
+            "type":"response",
+            "id":"shob-available-models-0",
+            "command":"get_available_models",
+            "success":true,
+            "data":{"models":[{"provider":"example","id":"model"}]}
+        });
+        assert!(discovery.model_response(&response));
+        assert_eq!(
+            receiver.try_recv().err(),
+            Some(smol::channel::TryRecvError::Empty)
+        );
+        response["id"] = json!(id);
+        response["command"] = json!("get_state");
+        assert!(!discovery.model_response(&response));
+        assert_eq!(
+            receiver.try_recv().err(),
+            Some(smol::channel::TryRecvError::Empty)
+        );
+        response["command"] = json!("get_available_models");
+        assert!(discovery.model_response(&response));
+        let catalog = receiver.try_recv().unwrap().unwrap();
+        assert_eq!(catalog.models[0].id, "model");
+        assert!(discovery.models.lock().unwrap().is_none());
     }
 }
