@@ -52,10 +52,16 @@ impl PaneChat {
             })
     }
 
+    fn has_inline_worker(&self) -> bool {
+        self.worker_view
+            .as_ref()
+            .is_some_and(|view| !view.in_right_panel)
+    }
+
     /// Called once per drained content batch, never from rendering itself.
     fn notify_content(&self, cx: &mut App) {
         if self.view_visible.get()
-            && self.worker_view.is_none()
+            && !self.has_inline_worker()
             && let Some(view) = self.view.borrow().as_ref()
         {
             view.update(cx, |_, cx| cx.notify());
@@ -63,11 +69,18 @@ impl PaneChat {
     }
 
     fn notify_worker_view(&self, cx: &mut App) {
-        if self.view_visible.get()
-            && self.worker_view.is_some()
-            && let Some(view) = self.view.borrow().as_ref()
-        {
-            view.update(cx, |_, cx| cx.notify());
+        if let Some(view) = &self.worker_view {
+            if view.in_right_panel {
+                if let Some(panel_view) = self.worker_panel_view.borrow().as_ref() {
+                    panel_view.update(cx, |_, cx| cx.notify());
+                }
+            } else if self.view_visible.get()
+                && let Some(view) = self.view.borrow().as_ref()
+            {
+                view.update(cx, |_, cx| cx.notify());
+            }
+        } else if let Some(panel_view) = self.worker_panel_view.borrow().as_ref() {
+            panel_view.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -80,7 +93,7 @@ impl PaneChat {
     fn editing_files(&self) -> bool {
         self.running
             && self.status != SessionStatus::Error
-            && self.worker_view.is_none()
+            && !self.has_inline_worker()
             && self.messages.iter().rev()
                 .take_while(|message| message.role != ChatRole::User)
                 .filter_map(|message| message.tool.as_ref())
@@ -576,12 +589,13 @@ impl ChatRowCache {
 }
 
 impl WorkerView {
-    fn new(index: usize, id: String, load: gpui::Task<()>) -> Self {
+    fn new(index: usize, id: String, in_right_panel: bool, load: gpui::Task<()>) -> Self {
         let conversation_key = format!("worker-{index}-{id}");
         Self {
             index,
             id,
             conversation_key,
+            in_right_panel,
             messages: Vec::new(),
             expanded: HashSet::new(),
             full_output: HashSet::new(),
@@ -746,6 +760,8 @@ pub struct TerminalPane {
     context_tab_open: bool,
     canvas: CanvasState,
     context_tab_selected: bool,
+    subagents_tab_open: bool,
+    subagents_tab_selected: bool,
     tool_panel_chooser: Option<gpui::FocusHandle>,
     tool_panel_file_restore: Option<PathBuf>,
     tool_panel_scroll: Option<gpui::ScrollHandle>,
@@ -966,6 +982,8 @@ impl TerminalPane {
             context_tab_open: false,
             canvas: CanvasState::default(),
             context_tab_selected: false,
+            subagents_tab_open: false,
+            subagents_tab_selected: false,
             tool_panel_chooser: None,
             tool_panel_file_restore: None,
             tool_panel_scroll: None,

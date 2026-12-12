@@ -507,7 +507,7 @@ impl AppState {
         use embedded::task_list::TaskStatus;
         use gpui_component::{Icon, IconName, spinner::Spinner};
 
-        if !pane.chat.active || pane.chat.worker_view.is_some() {
+        if !pane.chat.active || pane.chat.has_inline_worker() {
             return None;
         }
         let checklist = &pane.chat.checklist;

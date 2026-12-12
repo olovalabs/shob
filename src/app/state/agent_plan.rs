@@ -8,7 +8,7 @@ impl AppState {
 
     fn toggle_plan_mode(&mut self, pane_id: usize, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_mut(pane_id).filter(|pane| {
-            pane.chat.active && !pane.chat.running && pane.chat.worker_view.is_none()
+            pane.chat.active && !pane.chat.running && !pane.chat.has_inline_worker()
         }) else {
             return;
         };
@@ -59,7 +59,7 @@ impl AppState {
             pane.chat.active
                 && pane.chat.plan_mode
                 && !pane.chat.running
-                && pane.chat.worker_view.is_none()
+                && !pane.chat.has_inline_worker()
                 && pane.chat.requests.is_empty()
                 && pane
                     .chat
@@ -123,7 +123,7 @@ impl AppState {
                 pane.chat.active
                     && pane.chat.plan_mode
                     && !pane.chat.running
-                    && pane.chat.worker_view.is_none()
+                    && !pane.chat.has_inline_worker()
                     && pane.chat.requests.is_empty()
             })
             .map(|pending| pending.id.as_str())
@@ -265,7 +265,7 @@ impl AppState {
     ) {
         let mut tabs = self.ordered_tool_panel_tabs(pane_id);
         let Some(pane) = self.pane_mut(pane_id).filter(|pane| {
-            pane.chat.conversation_key == conversation && pane.chat.worker_view.is_none()
+            pane.chat.conversation_key == conversation && !pane.chat.has_inline_worker()
         }) else {
             return;
         };
@@ -306,6 +306,7 @@ impl AppState {
             .filter(|pane| pane.chat.plan_tab.is_some())
         {
             pane.context_tab_selected = false;
+            pane.subagents_tab_selected = false;
             pane.canvas.selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;

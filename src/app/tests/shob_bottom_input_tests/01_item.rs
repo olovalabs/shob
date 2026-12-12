@@ -1268,13 +1268,24 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         cx.notify();
     });
     cx.draw_frame().expect("draw worker transcript");
+    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
+    assert!(cx.debug_bounds("tool-panel-subagents").is_some());
     assert!(cx.debug_bounds("subagent-progress").is_some());
+    let parent_row = cx
+        .debug_bounds("subagent-row-Explorer")
+        .expect("parent subagent row stays visible on the left");
     let transcript = cx
         .debug_bounds("subagent-transcript")
         .expect("subagent transcript");
+    assert!(
+        transcript.origin.x >= parent_row.right(),
+        "subagent transcript ({:?}) should render inside the right panel beside parent chat ({:?})",
+        transcript,
+        parent_row,
+    );
     let row_bounds = cx
-        .debug_bounds("agent-chat-row")
-        .expect("centered agent chat row");
+        .debug_bounds("subagent-chat-row")
+        .expect("subagent chat row");
     assert!(
         row_bounds.size.width <= agent_appearance::COLUMN_WIDTH + px(1.0),
         "subagent row width {} should match COLUMN_WIDTH {}",
@@ -1282,15 +1293,18 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         agent_appearance::COLUMN_WIDTH
     );
     assert!(
-        row_bounds.origin.x > transcript.origin.x + px(100.0),
-        "subagent row should be centered inside wide transcript viewport"
+        row_bounds.origin.x >= transcript.origin.x
+            && row_bounds.right() <= transcript.right() + px(1.0),
+        "subagent row ({:?}) should stay aligned inside right-panel transcript ({:?})",
+        row_bounds,
+        transcript,
     );
     let back = cx.debug_bounds("subagent-back").expect("back button");
     assert!(
-        (back.origin.x - row_bounds.origin.x).abs() <= px(24.0),
-        "subagent header back button ({}) should align with centered column ({})",
-        back.origin.x,
-        row_bounds.origin.x
+        back.origin.x >= transcript.origin.x && back.top() < transcript.top(),
+        "subagent back button ({:?}) should sit in the right-panel header above transcript ({:?})",
+        back,
+        transcript,
     );
     assert!(
         cx.debug_bounds("tool-row-1").is_some(),
@@ -1301,9 +1315,20 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         "live running tool should stay visible like main agent UI"
     );
 
+    // Toggling a tool inside the right-panel subagent transcript must mutate the worker, not the parent.
+    let worker_tool = cx.debug_bounds("tool-row-1").expect("worker shell tool");
+    cx.simulate_click(worker_tool.center(), Modifiers::default());
+    cx.draw_frame().expect("draw expanded worker tool");
+    state.read_with(&cx, |state, _| {
+        let pane = state.pane_ref(pane_id).unwrap();
+        let worker = pane.chat.worker_view.as_ref().unwrap();
+        assert!(worker.messages[1].tool.as_ref().unwrap().expanded);
+        assert!(!pane.chat.messages[0].tool.as_ref().unwrap().expanded);
+    });
     cx.update_window_entity(&state, |state, _, cx| {
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;
         let worker = chat.worker_view.as_mut().unwrap();
+        worker.list_state.follow_tail();
         for index in 0..40 {
             worker.messages.push(Arc::new(ChatMessage::new(
                 ChatRole::Assistant,
@@ -1340,5 +1365,29 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         assert_eq!(follows(&cx), following);
         assert_eq!(cx.debug_bounds("scroll-to-bottom-btn").is_none(), following);
     }
+
+    // Back inside the Subagents tab returns to the subagents list inside the right panel.
+    let back = cx.debug_bounds("subagent-back").expect("back button");
+    cx.simulate_click(back.center(), Modifiers::default());
+    cx.draw_frame().expect("draw subagents list");
+    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
+    assert!(cx.debug_bounds("subagent-panel-list").is_some());
+    assert!(cx.debug_bounds("subagent-transcript").is_none());
+    let panel_row = cx
+        .debug_bounds("subagent-panel-row-Explorer")
+        .expect("explorer row inside subagents tab");
+    cx.simulate_click(panel_row.center(), Modifiers::default());
+    cx.draw_frame().expect("reopen explorer from right panel list");
+    assert!(cx.debug_bounds("subagent-transcript").is_some());
+
+    // Closing the Subagents tab closes the right-panel tab while keeping the parent chat visible.
+    let close = cx
+        .debug_bounds("close-subagents-tab")
+        .expect("close subagents tab");
+    cx.simulate_click(close.center(), Modifiers::default());
+    cx.draw_frame().expect("draw after closing subagents tab");
+    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_none());
+    assert!(cx.debug_bounds("subagent-transcript").is_none());
+    assert!(cx.debug_bounds("subagent-row-Explorer").is_some());
 }
 

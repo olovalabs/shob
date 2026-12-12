@@ -37,7 +37,12 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visible = pane.chat.visible_messages();
-        if let Some(view) = &pane.chat.worker_view {
+        if let Some(view) = pane
+            .chat
+            .worker_view
+            .as_ref()
+            .filter(|view| !view.in_right_panel)
+        {
             let workers = subagent_chat::rows(visible);
             minimap.take();
             if let Some(worker) = workers
@@ -311,7 +316,10 @@ impl AppState {
                 .pb(px(6.0))
                 .flex_shrink_0()
                 .child(Self::render_chat_activity(
-                    pane_id,
+                    ChatRowTarget {
+                        pane_id,
+                        worker: false,
+                    },
                     tokens,
                     work_started_at,
                     &activity,
@@ -370,6 +378,34 @@ impl AppState {
             .child(transcript)
             .children(status)
             .into_any_element()
+    }
+
+    fn worker_row_snapshots(
+        rows: &[subagent_chat::Row<'_>],
+        visible: &[Arc<ChatMessage>],
+    ) -> Vec<WorkerRowSnapshot> {
+        rows.iter()
+            .map(|row| {
+                let status = worker_status_label(row.worker.status_label());
+                let mut detail = row.worker.result.as_deref().and_then(worker_detail);
+                if detail.is_none()
+                    && let Some(tool) = visible.get(row.index).and_then(|msg| msg.tool.as_ref())
+                    && tool.name == embedded::subagent_tool::NAME
+                    && (matches!(status, "starting" | "working")
+                        || (status == "was interrupted" && tool.state == ToolState::Failed))
+                {
+                    detail = worker_detail(&tool.preview);
+                }
+                WorkerRowSnapshot {
+                    index: row.index,
+                    id: row.worker.id.clone(),
+                    avatar: row.avatar,
+                    title: row.worker.display_title(),
+                    status,
+                    detail,
+                }
+            })
+            .collect()
     }
 
     fn build_chat_rows(
@@ -431,17 +467,7 @@ impl AppState {
             return std::rc::Rc::clone(source.row_cache);
         }
         if cache.workers_dirty {
-            cache.workers = subagent_chat::rows(visible)
-                .into_iter()
-                .map(|row| WorkerRowSnapshot {
-                    index: row.index,
-                    id: row.worker.id.clone(),
-                    avatar: row.avatar,
-                    title: row.worker.display_title(),
-                    status: worker_status_label(row.worker.status_label()),
-                    detail: row.worker.result.as_deref().and_then(worker_detail),
-                })
-                .collect();
+            cache.workers = Self::worker_row_snapshots(&subagent_chat::rows(visible), visible);
             cache.workers_dirty = false;
         }
         cache.message_count = visible.len();
@@ -742,8 +768,9 @@ impl AppState {
                 };
                 let calls = *calls;
                 let was_open = *open;
+                let id_prefix = if worker { "worker-" } else { "" };
                 div()
-                    .id(("worked-turn", start))
+                    .id((SharedString::from(format!("{id_prefix}worked-turn")), start))
                     .debug_selector(move || format!("worked-turn-{start}"))
                     .w_full()
                     .h(px(28.))
@@ -763,12 +790,12 @@ impl AppState {
                             .focus_visible(move |style| style.text_color(tokens.chat().foreground))
                             .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.toggle_chat_fold(pane_id, ChatRowKey(start, ChatRowKind::Worked), was_open, cx);
+                                this.toggle_chat_fold(pane_id, worker, ChatRowKey(start, ChatRowKind::Worked), was_open, cx);
                             }))
                             .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| {
                                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                                     cx.stop_propagation();
-                                    this.toggle_chat_fold(pane_id, ChatRowKey(start, ChatRowKind::Worked), was_open, cx);
+                                    this.toggle_chat_fold(pane_id, worker, ChatRowKey(start, ChatRowKind::Worked), was_open, cx);
                                 }
                             }))
                     })
@@ -819,8 +846,9 @@ impl AppState {
                 let pane_id = snapshot.pane_id;
                 let key = ChatRowKey::tools(start, messages.len(), *live);
                 let was_open = *open;
+                let id_prefix = if worker { "worker-" } else { "" };
                 let mut group = tool_activity_row(tokens)
-                    .id(SharedString::from(format!("tool-group-{pane_id}-{start}")))
+                    .id(SharedString::from(format!("{id_prefix}tool-group-{pane_id}-{start}")))
                     .debug_selector(move || format!("tool-group-{start}"))
                     .tab_index(0)
                     .role(gpui::Role::Button)
@@ -830,12 +858,12 @@ impl AppState {
                     .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                             cx.stop_propagation();
-                            this.toggle_chat_fold(pane_id, key, was_open, cx);
+                            this.toggle_chat_fold(pane_id, worker, key, was_open, cx);
                         }
                     }))
                     .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_chat_fold(pane_id, key, was_open, cx);
+                        this.toggle_chat_fold(pane_id, worker, key, was_open, cx);
                     }))
                     .child(tool_activity_icon(summary.icon.clone()))
                     .child(div().min_w_0().truncate().child(summary.label.clone()))
@@ -906,7 +934,10 @@ impl AppState {
                 },
             ),
             ChatRow::Running(activity) => Self::render_chat_activity(
-                snapshot.pane_id,
+                ChatRowTarget {
+                    pane_id: snapshot.pane_id,
+                    worker,
+                },
                 tokens,
                 snapshot.work_started_at,
                 activity,
@@ -928,7 +959,14 @@ impl AppState {
             _ => 10.0,
         };
         let mut content = div()
-            .debug_selector(|| "agent-chat-row".to_string())
+            .debug_selector(move || {
+                if worker {
+                    "subagent-chat-row"
+                } else {
+                    "agent-chat-row"
+                }
+                .to_string()
+            })
             .w_full()
             .min_w_0()
             .max_w(agent_appearance::COLUMN_WIDTH)
@@ -943,7 +981,10 @@ impl AppState {
         if worker && let Some(ChatRow::Running(activity)) = cached.rows.get(index + 1) {
             content = content.flex().flex_col().gap(px(row_gap)).pb(px(12.0)).child(
                 Self::render_chat_activity(
-                    snapshot.pane_id,
+                    ChatRowTarget {
+                        pane_id: snapshot.pane_id,
+                        worker: true,
+                    },
                     tokens,
                     snapshot.work_started_at,
                     activity,
@@ -970,7 +1011,7 @@ impl AppState {
     }
 
     fn render_chat_activity(
-        pane_id: usize,
+        target: ChatRowTarget,
         tokens: ThemeTokens,
         work_started_at: Option<u64>,
         activity: &ChatActivity,
@@ -978,6 +1019,8 @@ impl AppState {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
+        let prefix = target.prefix();
+        let pane_id = target.pane_id;
         let ChatActivity {
             label,
             tooltip,
@@ -986,7 +1029,7 @@ impl AppState {
         let failed = *failed;
         let timer = work_started_at.map(|started_at| {
             let color = tokens.text_muted;
-            let timer = window.use_keyed_state(SharedString::from(format!("chat-work-timer-{pane_id}-{started_at}")), cx, |_, cx| {
+            let timer = window.use_keyed_state(SharedString::from(format!("{prefix}chat-work-timer-{pane_id}-{started_at}")), cx, |_, cx| {
                 let executor = cx.background_executor().clone();
                 let ticker = cx.spawn(async move |timer, cx| loop {
                     executor.timer(std::time::Duration::from_secs(1)).await;
@@ -1011,7 +1054,7 @@ impl AppState {
             .min_w_0()
             .gap(px(6.0))
             .py(px(2.0))
-            .id(("agent-activity", pane_id))
+            .id((SharedString::from(format!("{prefix}agent-activity")), pane_id))
             .debug_selector(|| "agent-activity".to_string())
             .tooltip({
                 let tooltip = tooltip.clone();
@@ -1030,7 +1073,7 @@ impl AppState {
             })
             .when(!failed && animate && !cx.reduce_motion(), |status| {
                 status.child(animated_agent_loader(
-                    ("chat-activity-loader", pane_id),
+                    (SharedString::from(format!("{prefix}chat-activity-loader")), pane_id),
                     tokens.text_muted,
                     window,
                     cx,

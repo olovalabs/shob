@@ -1,22 +1,25 @@
 fn chat_tool_card(
     pane_id: usize,
+    worker: bool,
     index: usize,
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
     on_show_more: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let prefix = if worker { "worker-" } else { "" };
     if chat_batch::is_batch(&tool.name) && chat_batch::known_count(tool).is_some() {
         let mut calls = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
-            .child(chat_tool_header(pane_id, index, tool, tokens, host));
+            .child(chat_tool_header(pane_id, worker, index, tool, tokens, host));
         if tool.expanded {
             let details = chat_batch::details(
                 tool_activity_branch(tokens).ml(px(8.0)).flex().flex_col(),
                 pane_id,
+                worker,
                 index,
                 tool,
                 tokens,
@@ -35,9 +38,9 @@ fn chat_tool_card(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(chat_tool_header(pane_id, index, tool, tokens, host));
+        .child(chat_tool_header(pane_id, worker, index, tool, tokens, host));
     if calls.len() > 1 && tool.expanded {
-        card = card.child(codemode_call_rows(pane_id, index, calls, tool, tokens, host));
+        card = card.child(codemode_call_rows(pane_id, worker, index, calls, tool, tokens, host));
     }
 
     if let Some(marker) = tool_paint_marker(tool.id.as_deref(), false) {
@@ -48,17 +51,25 @@ fn chat_tool_card(
             && let Some(detail) = call.detail()
             && detail != tool.output.as_str()
         {
-            card = card.children(codemode_call_detail(pane_id, index, 0, call, tokens));
+            card = card.children(codemode_call_detail(pane_id, prefix, index, 0, call, tokens));
         }
         if calls.len() > 1 && !tool.output.is_empty() {
             let row = tool_activity_row(tokens).pl(px(24.0)).child("Combined output");
-            card = card.child(codemode_detail_button(row, pane_id, index, None, tool.expanded_output, tokens, host));
+            card = card.child(codemode_detail_button(
+                row,
+                ChatRowTarget { pane_id, worker },
+                index,
+                None,
+                tool.expanded_output,
+                tokens,
+                host,
+            ));
         }
         if calls.is_empty()
             || matches!(calls, [call] if call.detail().is_none() || !tool.output.is_empty())
             || tool.expanded_output
         {
-            card = card.child(chat_tool_content(pane_id, index, tool, tokens, on_show_more));
+            card = card.child(chat_tool_content(pane_id, prefix, index, tool, tokens, on_show_more));
         }
     }
     card
@@ -66,6 +77,7 @@ fn chat_tool_card(
 
 fn chat_thinking_row(
     pane_id: usize,
+    worker: bool,
     index: usize,
     message: &ChatMessage,
     running: bool,
@@ -98,9 +110,10 @@ fn chat_thinking_row(
     // phase (AGENTS.md: no continuously repainting animations).
     let title = title.into_any_element();
 
+    let prefix = if worker { "worker-" } else { "" };
     let mut header = div()
         .id(SharedString::from(format!(
-            "thinking-row-{pane_id}-{index}"
+            "{prefix}thinking-row-{pane_id}-{index}"
         )))
         .w_full()
         .min_w_0()
@@ -117,12 +130,12 @@ fn chat_thinking_row(
         .aria_expanded(expanded)
         .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.toggle_chat_message_expanded(pane_id, index, cx);
+            this.toggle_chat_message_expanded(pane_id, worker, index, cx);
         }))
         .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                 cx.stop_propagation();
-                this.toggle_chat_message_expanded(pane_id, index, cx);
+                this.toggle_chat_message_expanded(pane_id, worker, index, cx);
             }
         }))
         .child(title);
@@ -148,7 +161,7 @@ fn chat_thinking_row(
         .child(header);
 
     if expanded {
-        let body_id = SharedString::from(format!("thinking-body-{pane_id}-{index}"));
+        let body_id = SharedString::from(format!("{prefix}thinking-body-{pane_id}-{index}"));
         let stream = message.stream.as_ref();
         let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
         let body = div().w_full().min_w_0().flex().flex_col().gap(px(6.0))
@@ -1319,6 +1332,7 @@ struct WorkerView {
     index: usize,
     id: String,
     conversation_key: String,
+    in_right_panel: bool,
     messages: Vec<Arc<ChatMessage>>,
     expanded: HashSet<usize>,
     full_output: HashSet<usize>,

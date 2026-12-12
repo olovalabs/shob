@@ -720,6 +720,8 @@ struct PaneChat {
     scrollbar_metrics: Rc<std::cell::Cell<(Point<Pixels>, Point<Pixels>)>>,
     view_visible: std::cell::Cell<bool>,
     worker_view: Option<WorkerView>,
+    worker_panel_view: std::cell::RefCell<Option<Entity<SubagentPanelView>>>,
+    worker_panel_focus: std::cell::OnceCell<gpui::FocusHandle>,
     active: bool,
     info_open: Option<bool>,
     info_open_compact: bool,
@@ -803,6 +805,8 @@ impl Default for PaneChat {
             info_open: None,
             info_open_compact: false,
             worker_view: None,
+            worker_panel_view: Default::default(),
+            worker_panel_focus: Default::default(),
             bridge: None,
             bridge_model: None,
 
@@ -888,6 +892,26 @@ impl Render for AgentChatView {
                     return div().into_any_element();
                 };
                 app.render_agent_chat_body(pane, &mut self.minimap, window, cx)
+            })
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+/// Retained render boundary for the right-panel Subagents tab so background
+/// transcript polls and scroll updates only repaint that surface.
+struct SubagentPanelView {
+    app: gpui::WeakEntity<AppState>,
+    pane_id: usize,
+}
+
+impl Render for SubagentPanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.app
+            .update(cx, |app, cx| {
+                let Some(pane) = app.pane_ref(self.pane_id) else {
+                    return div().into_any_element();
+                };
+                app.render_subagents_panel_body(pane, window, cx)
             })
             .unwrap_or_else(|_| div().into_any_element())
     }

@@ -845,6 +845,7 @@ impl AppState {
             ToolPanelTab::Context => pane.context_tab_open,
             ToolPanelTab::Plan => pane.chat.plan_tab.is_some(),
             ToolPanelTab::Canvas => cfg!(embedded_browser) && pane.canvas.open,
+            ToolPanelTab::Subagents => pane.subagents_tab_open,
             ToolPanelTab::Pane(id) => self.pane_ref(id).is_some_and(|pane| {
                 pane.tool_panel && pane.preview_owner == Some(owner)
             }),
@@ -855,6 +856,7 @@ impl AppState {
             .into_iter()
             .chain(pane.chat.plan_tab.is_some().then_some(ToolPanelTab::Plan))
             .chain((cfg!(embedded_browser) && pane.canvas.open).then_some(ToolPanelTab::Canvas))
+            .chain(pane.subagents_tab_open.then_some(ToolPanelTab::Subagents))
             .chain(self.tool_panel_panes(owner).map(|pane| ToolPanelTab::Pane(pane.id)))
         {
             if !tabs.contains(&tab) {
@@ -894,6 +896,7 @@ impl AppState {
         !owner.tool_panel_hidden
             && (owner.tool_panel_chooser.is_some()
                 || owner.context_tab_open
+                || owner.subagents_tab_open
                 || (cfg!(embedded_browser) && owner.canvas.open)
                 || owner.chat.plan_tab.is_some()
                 || self.selected_tool_panel(owner).is_some())
@@ -1070,6 +1073,7 @@ impl AppState {
     fn active_tool_panel(&self, owner: &TerminalPane) -> Option<&TerminalPane> {
         if owner.tool_panel_hidden
             || owner.context_tab_selected
+            || owner.subagents_tab_selected
             || owner.chat.plan_tab_selected
             || (cfg!(embedded_browser) && self.canvas_selected(owner))
             || owner.tool_panel_chooser.is_some()
@@ -1110,6 +1114,7 @@ impl AppState {
             pane.tool_panel_tab = Some(id);
             Self::set_plan_tab_selected(pane, false, cx);
             pane.context_tab_selected = false;
+            pane.subagents_tab_selected = false;
             pane.canvas.selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
@@ -1175,6 +1180,16 @@ impl AppState {
             self.select_plan_tab(owner, window, cx);
             return;
         }
+        if self.pane_ref(owner).is_some_and(|pane| {
+            pane.subagents_tab_open
+                && (pane.subagents_tab_selected
+                    || (!pane.context_tab_open
+                        && !(cfg!(embedded_browser) && pane.canvas.open)
+                        && self.selected_tool_panel(pane).is_none()))
+        }) {
+            self.show_subagents_tab(owner, window, cx);
+            return;
+        }
         if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open
             && (pane.context_tab_selected || self.selected_tool_panel(pane).is_none())) {
             self.show_context_tab(owner, window, cx);
@@ -1219,6 +1234,16 @@ impl AppState {
     ) {
         if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab_selected) {
             self.select_plan_tab(owner, window, cx);
+            return;
+        }
+        if self.pane_ref(owner).is_some_and(|pane| {
+            pane.subagents_tab_open
+                && (pane.subagents_tab_selected
+                    || (!pane.context_tab_open
+                        && !(cfg!(embedded_browser) && pane.canvas.open)
+                        && self.selected_tool_panel(pane).is_none()))
+        }) {
+            self.show_subagents_tab(owner, window, cx);
             return;
         }
         if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open

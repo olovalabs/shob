@@ -376,7 +376,7 @@ fn folding_a_live_turn_keeps_the_visible_answer_at_the_same_scroll_offset() {
         let list = &s.pane_ref(id).unwrap().chat.list_state;
         assert_eq!(list.logical_scroll_top().item_ix, 2);
         assert_eq!(list.logical_scroll_top().offset_in_item, old.offset_in_item);
-        s.toggle_chat_fold(id, ChatRowKey(1, ChatRowKind::Worked), false, cx);
+        s.toggle_chat_fold(id, false, ChatRowKey(1, ChatRowKind::Worked), false, cx);
     });
     cx.draw_frame().unwrap();
     cx.run_until_parked();

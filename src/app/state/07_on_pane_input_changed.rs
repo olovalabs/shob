@@ -539,11 +539,15 @@ impl AppState {
     fn toggle_chat_message_expanded(
         &mut self,
         pane_id: usize,
+        worker: bool,
         index: usize,
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.pane_mut(pane_id) {
-            if let Some(view) = &mut pane.chat.worker_view {
+            if worker {
+                let Some(view) = &mut pane.chat.worker_view else {
+                    return;
+                };
                 if !view.expanded.remove(&index) {
                     view.expanded.insert(index);
                 }
@@ -574,6 +578,7 @@ impl AppState {
                     pane.chat.list_state.pause_following_tail();
                 }
                 pane.chat.invalidate_message_row(index);
+                pane.chat.notify_content(cx);
                 cx.notify();
             }
         }
@@ -582,6 +587,7 @@ impl AppState {
     fn toggle_chat_tool_detail(
         &mut self,
         pane_id: usize,
+        worker: bool,
         index: usize,
         call: Option<usize>,
         cx: &mut Context<Self>,
@@ -589,8 +595,10 @@ impl AppState {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
-        let in_worker = pane.chat.worker_view.is_some();
-        let messages = if let Some(view) = &mut pane.chat.worker_view {
+        let messages = if worker {
+            let Some(view) = &mut pane.chat.worker_view else {
+                return;
+            };
             &mut view.messages
         } else {
             pane.chat.visible_messages_mut()
@@ -610,24 +618,36 @@ impl AppState {
         };
         *expanded = !*expanded;
         let opened = *expanded;
-        if let Some(view) = &pane.chat.worker_view {
-            if opened {
-                view.list_state.pause_following_tail();
+        if worker {
+            if let Some(view) = &pane.chat.worker_view {
+                if opened {
+                    view.list_state.pause_following_tail();
+                }
+                view.invalidate_message_row(index);
+                pane.chat.notify_worker_view(cx);
             }
-            view.invalidate_message_row(index);
-            pane.chat.notify_worker_view(cx);
-        } else if !in_worker {
+        } else {
             if opened {
                 pane.chat.list_state.pause_following_tail();
             }
             pane.chat.invalidate_message_row(index);
+            pane.chat.notify_content(cx);
         }
         cx.notify();
     }
 
-    fn toggle_chat_tool_show_full(&mut self, pane_id: usize, index: usize, cx: &mut Context<Self>) {
+    fn toggle_chat_tool_show_full(
+        &mut self,
+        pane_id: usize,
+        worker: bool,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(pane) = self.pane_mut(pane_id) {
-            if let Some(view) = &mut pane.chat.worker_view {
+            if worker {
+                let Some(view) = &mut pane.chat.worker_view else {
+                    return;
+                };
                 if !view.full_output.remove(&index) {
                     view.full_output.insert(index);
                 }
@@ -658,17 +678,28 @@ impl AppState {
                         pane.chat.list_state.pause_following_tail();
                     }
                     pane.chat.invalidate_message_row(index);
+                    pane.chat.notify_content(cx);
                     cx.notify();
                 }
             }
         }
     }
 
-    fn toggle_chat_fold(&mut self, pane_id: usize, key: ChatRowKey, was_open: bool, cx: &mut Context<Self>) {
+    fn toggle_chat_fold(
+        &mut self,
+        pane_id: usize,
+        worker: bool,
+        key: ChatRowKey,
+        was_open: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.pane_mut(pane_id) else {
             return;
         };
-        let (toggles, list) = if let Some(view) = &mut pane.chat.worker_view {
+        let (toggles, list) = if worker {
+            let Some(view) = &mut pane.chat.worker_view else {
+                return;
+            };
             (&mut view.toggled_rows, &view.list_state)
         } else {
             let toggles = pane.chat.toggled_rows.entry(pane.chat.conversation_key.clone()).or_default();
@@ -680,11 +711,14 @@ impl AppState {
         if !was_open {
             list.pause_following_tail();
         }
-        if let Some(view) = &pane.chat.worker_view {
-            view.invalidate_message_row(key.0);
-            pane.chat.notify_worker_view(cx);
+        if worker {
+            if let Some(view) = &pane.chat.worker_view {
+                view.invalidate_message_row(key.0);
+                pane.chat.notify_worker_view(cx);
+            }
         } else {
             pane.chat.invalidate_message_row(key.0);
+            pane.chat.notify_content(cx);
         }
         cx.notify();
     }

@@ -94,7 +94,7 @@ impl AppState {
                                     .text_size(px(11.5))
                                     .text_color(tokens.pane_header_fg)
                                     .child(pane.display_title.clone()))
-                                .when(pane.chat.active && pane.chat.worker_view.is_none(), |title| {
+                                .when(pane.chat.active && !pane.chat.has_inline_worker(), |title| {
                                     title.child(self.conversation_actions(pane_id, None, tokens, cx))
                                 }),
                         )
@@ -297,7 +297,7 @@ impl AppState {
                     && pane.markdown_preview.is_none()
                     && pane.diff_preview.is_none()
                     && pane.should_show_bottom_input(cx)
-                    && pane.chat.worker_view.is_none(),
+                    && !pane.chat.has_inline_worker(),
                 |this| this.child(self.render_shob_input_bar(pane, false, window, cx)),
             )
     }

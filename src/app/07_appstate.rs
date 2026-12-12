@@ -275,12 +275,12 @@ impl AppState {
                         let panel_open = self.tool_panel_is_open(pane);
                         let wide = workspace_width >= px(1360.0) && !panel_open;
                         let info_visible = if wide {
-                            pane.chat.info_open.unwrap_or(!pane.chat.visible_messages().is_empty() || pane.chat.worker_view.is_some())
+                            pane.chat.info_open.unwrap_or(!pane.chat.visible_messages().is_empty() || pane.chat.has_inline_worker())
                         } else {
                             pane.chat.info_open_compact
                         };
                         let empty_chat = pane.chat.visible_messages().is_empty()
-                            && pane.chat.worker_view.is_none();
+                            && !pane.chat.has_inline_worker();
                         let ascii_welcome = self.palette_scheme == PaletteScheme::MidnightGarden
                             && tokens.is_dark
                             && !self.bots.contains_key(&session.uid)
@@ -343,7 +343,7 @@ impl AppState {
                                                 .child(self.render_agent_chat(pane, _window, cx)),
                                         )
                                     })
-                                    .when(pane.chat.worker_view.is_none(), |content| {
+                                    .when(!pane.chat.has_inline_worker(), |content| {
                                         content.child(
                                             div()
                                                 .w_full()
@@ -360,7 +360,7 @@ impl AppState {
                             .when(
                                 info_visible
                                     && (!pane.chat.visible_messages().is_empty()
-                                        || pane.chat.worker_view.is_some()
+                                        || pane.chat.has_inline_worker()
                                         || pane.chat.info_open == Some(true)
                                         || pane.chat.info_open_compact),
                                 |view| {
@@ -373,7 +373,7 @@ impl AppState {
                                 },
                             )
                             .when(
-                                pane.chat.worker_view.is_none()
+                                !pane.chat.has_inline_worker()
                                     && !pane.chat.visible_messages().is_empty(),
                                 |view| {
                                     let transcript = pane.chat.view.borrow();
@@ -402,8 +402,18 @@ impl AppState {
                             let plan_selected = pane.chat.plan_tab_selected && pane.tool_panel_chooser.is_none();
                             let canvas_selected = cfg!(embedded_browser) && self.canvas_selected(pane)
                                 && pane.tool_panel_chooser.is_none();
+                            let subagents_selected = pane.subagents_tab_open
+                                && !plan_selected
+                                && !canvas_selected
+                                && pane.tool_panel_chooser.is_none()
+                                && panel.is_none()
+                                && (pane.subagents_tab_selected || !pane.context_tab_open);
                             let context_selected = pane.context_tab_open
-                                && !plan_selected && !canvas_selected && pane.tool_panel_chooser.is_none() && panel.is_none();
+                                && !plan_selected
+                                && !canvas_selected
+                                && !subagents_selected
+                                && pane.tool_panel_chooser.is_none()
+                                && panel.is_none();
                             let panel_owner = pane.id;
                             let width = (workspace_width - px(8.0)).max(px(1.0));
                             let ratio = self.tool_panel_chat_ratio(pane);
@@ -423,6 +433,8 @@ impl AppState {
                                 Some(self.render_plan_surface(pane, _window, cx))
                             } else if canvas_selected {
                                 Some(self.render_canvas(pane.id))
+                            } else if subagents_selected {
+                                Some(self.render_subagents_surface(pane, _window, cx))
                             } else if context_selected {
                                 Some(self.render_context_surface(
                                     pane,
@@ -454,6 +466,7 @@ impl AppState {
                                             pane,
                                             panel.map(|tab| tab.id),
                                             context_selected,
+                                            subagents_selected,
                                             cx,
                                         ))
                                         .child(

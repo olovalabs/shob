@@ -141,7 +141,7 @@ impl AppState {
             .any(|context| context.contains("ShobFiles"));
         let canvas = self.canvas_focused(window, cx);
         let agent = !terminal && !in_files && !canvas && pane.is_some_and(|pane| pane.chat.active);
-        let worker = pane.is_some_and(|pane| pane.chat.worker_view.is_some());
+        let worker = pane.is_some_and(|pane| pane.chat.has_inline_worker());
         let completion = pane.is_some_and(|pane| pane.completion_menu.is_some());
         let has_pane = pane.is_some();
         let regular_layout = pane_id.is_some_and(|id| !self.pane_uses_agent_layout(id));

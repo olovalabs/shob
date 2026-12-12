@@ -87,6 +87,15 @@ impl AppState {
                                     tool_panel_hidden: pane.tool_panel_hidden,
                                     context_tab_open: pane.context_tab_open,
                                     canvas: pane.canvas.snapshot(),
+                                    subagents: (pane.subagents_tab_open || pane.chat.worker_view.is_some()).then(|| {
+                                        let worker = pane.chat.worker_view.as_ref();
+                                        workspace_state::SavedSubagentsTab {
+                                            open: pane.subagents_tab_open,
+                                            selected: pane.subagents_tab_open && pane.subagents_tab_selected,
+                                            worker_index: worker.map(|view| view.index),
+                                            worker_id: worker.map(|view| view.id.clone()),
+                                        }
+                                    }),
                                     context_tab_selected: pane.context_tab_selected,
                                     tool_panel_chooser_open: pane.tool_panel_chooser.is_some(),
                                     tool_panel_file: if pane.tool_panel {
@@ -436,6 +445,7 @@ impl AppState {
             .into_iter()
             .map(|bot| (bot.id.clone(), bot))
             .collect();
+        let mut restored_workers: Vec<(usize, usize, String)> = Vec::new();
         let mut focus_by_session: HashMap<usize, Option<usize>> = HashMap::new();
 
         self.sidebar_threads = saved_threads
@@ -551,6 +561,9 @@ impl AppState {
                     pane.context_tab_open = saved_pane.context_tab_open;
                     pane.canvas = CanvasState::restore(saved_pane.canvas);
                     pane.context_tab_selected = saved_pane.context_tab_open && saved_pane.context_tab_selected;
+                    let saved_subagents = saved_pane.subagents.unwrap_or_default();
+                    pane.subagents_tab_open = saved_subagents.open;
+                    pane.subagents_tab_selected = saved_subagents.open && saved_subagents.selected;
                     pane.tool_panel_chooser = saved_pane
                         .tool_panel_chooser_open
                         .then(|| cx.focus_handle());
@@ -688,6 +701,13 @@ impl AppState {
                         pane.legacy_chat |= !pane.chat.agent_draft.is_empty()
                             || !pane.chat.messages.is_empty()
                             || pane.chat.shob_session_id.is_some();
+                    }
+                    if pane.subagents_tab_open
+                        && self.settings.restore.agent_history
+                        && let (Some(worker_index), Some(worker_id)) =
+                            (saved_subagents.worker_index, saved_subagents.worker_id)
+                    {
+                        restored_workers.push((pane.id, worker_index, worker_id));
                     }
 
                     pane.terminal_subscription = Some(terminal_subscription);
@@ -856,6 +876,9 @@ impl AppState {
 
         self.rebuild_session_index();
         self.restore_tool_panel_tabs();
+        for (pane_id, worker_index, worker_id) in restored_workers {
+            self.restore_worker_view(pane_id, worker_index, &worker_id, cx);
+        }
         let restored_changes: Vec<_> = self
             .projects
             .iter()
@@ -887,6 +910,7 @@ impl AppState {
             .flat_map(|session| &session.panes)
             .filter(|pane| {
                 pane.context_tab_selected
+                    || pane.subagents_tab_selected
                     || pane.tool_panel_tab.is_some()
                     || !pane.tool_panel_order.is_empty()
             })
@@ -899,6 +923,8 @@ impl AppState {
             };
             let selected = if owner.canvas.selected {
                 Some(ToolPanelTab::Canvas)
+            } else if owner.subagents_tab_selected {
+                Some(ToolPanelTab::Subagents)
             } else if owner.context_tab_selected {
                 Some(ToolPanelTab::Context)
             } else {

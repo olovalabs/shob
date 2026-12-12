@@ -101,7 +101,7 @@ fn toggle_read_aloud(message: &Arc<ChatMessage>, view: EntityId, window: &Window
 
 pub(super) fn render(
     message: &Arc<ChatMessage>,
-    pane_id: usize,
+    target: crate::ChatRowTarget,
     (start, end): (usize, usize),
     host: &UiHost,
     tokens: ThemeTokens,
@@ -117,8 +117,11 @@ pub(super) fn render(
     let answer = Arc::clone(message);
     let speech = Arc::clone(message);
     let host = host.clone();
+    let prefix = target.prefix();
+    let pane_id = target.pane_id;
+    let worker = target.worker;
     let button = |id: &'static str, title: &'static str, icon: &'static str| {
-        Button::new((id, end))
+        Button::new((gpui::SharedString::from(format!("{prefix}{id}")), end))
             .debug_selector(move || format!("{id}-{end}"))
             .role(gpui::Role::Button)
             .aria_label(title)
@@ -174,7 +177,9 @@ pub(super) fn render(
                 move |menu, _, _| {
                     menu.item(
                         PopupMenuItem::new("Copy full response").on_click(host.listener(
-                            move |this, _, _, cx| this.copy_chat_response(pane_id, start..=end, cx),
+                            move |this, _, _, cx| {
+                                this.copy_chat_response(pane_id, worker, start..=end, cx)
+                            },
                         )),
                     )
                     .item(

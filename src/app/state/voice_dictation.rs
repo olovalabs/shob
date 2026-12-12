@@ -425,7 +425,7 @@ impl AppState {
             && self.pane_ref(session.pane).is_some_and(|pane| {
                 pane.generation == session.generation
                     && pane.chat.active
-                    && pane.chat.worker_view.is_none()
+                    && !pane.chat.has_inline_worker()
             })
     }
 
@@ -472,7 +472,7 @@ impl AppState {
             return;
         };
         let Some(pane) = self.pane_ref(pane_id).filter(|pane| {
-            pane.chat.active && pane.chat.worker_view.is_none() && pane.chat.auth.is_none()
+            pane.chat.active && !pane.chat.has_inline_worker() && pane.chat.auth.is_none()
         }) else {
             return;
         };

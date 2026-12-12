@@ -20,7 +20,7 @@ impl AppState {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
                     let mut display_changed = false;
-                    let showing_transcript = pane.chat.view_visible.get() && pane.chat.worker_view.is_none();
+                    let showing_transcript = pane.chat.view_visible.get() && !pane.chat.has_inline_worker();
                     if let Some(auth) = pane.chat.auth.as_mut() {
                         if let Some(receiver) = &auth.provider_operation {
                             let result = match receiver.try_recv() {
@@ -706,7 +706,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        if pane.chat.worker_view.is_some() || pane.clipboard_image_pending {
+        if pane.chat.has_inline_worker() || pane.clipboard_image_pending {
             return;
         }
         if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)

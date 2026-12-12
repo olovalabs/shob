@@ -243,7 +243,7 @@ impl ThreadCollaborationMenu {
 }
 
 fn collaboration_chat_pane(pane: &TerminalPane) -> bool {
-    AppState::thread_pane_is_chat(pane) && pane.chat.worker_view.is_none()
+    AppState::thread_pane_is_chat(pane) && !pane.chat.has_inline_worker()
 }
 
 fn sidebar_snooze_menu(
@@ -306,7 +306,7 @@ impl AppState {
         if native && Self::thread_latest_answer(pane).is_some() {
             for pane in self
                 .thread_targets(source)
-                .filter(|pane| pane.id != source && pane.chat.worker_view.is_none())
+                .filter(|pane| pane.id != source && !pane.chat.has_inline_worker())
             {
                 let (project, session, _) = self.pane_index[&pane.id];
                 let session = &self.projects[project].sessions[session];

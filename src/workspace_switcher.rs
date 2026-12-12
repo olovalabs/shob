@@ -1081,7 +1081,7 @@ impl AppState {
             .children(self.render_branch_selector(pane, active_dir, snapshot, tokens, window, cx));
 
         let show_usage = in_pill_footer
-            && pane.chat.worker_view.is_none()
+            && !pane.chat.has_inline_worker()
             && pane.chat.usage.as_ref().is_some_and(|usage| {
                 usage.input != 0
                     || usage.output != 0

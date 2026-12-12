@@ -96,7 +96,7 @@ impl AppState {
     fn open_command_palette(&self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.focused_pane_id;
         let pane = id.and_then(|id| self.pane_ref(id));
-        let agent = pane.is_some_and(|pane| pane.chat.active && pane.chat.worker_view.is_none());
+        let agent = pane.is_some_and(|pane| pane.chat.active && !pane.chat.has_inline_worker());
         let terminal =
             pane.is_some_and(|pane| pane.terminal.read(cx).focus_handle().is_focused(window));
         let tool_panel = id.and_then(|id| self.tool_panel_owner(id)).is_some();

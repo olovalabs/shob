@@ -13,6 +13,8 @@ impl AppState {
             copy_range,
             ..
         } = options;
+        let is_worker = conversation.starts_with("worker-");
+        let prefix = if is_worker { "worker-" } else { "" };
         let ChatRenderContext {
             tokens,
             window,
@@ -80,7 +82,7 @@ impl AppState {
                 let folded = can_fold && !message.expanded;
                 let action = can_fold.then(|| {
                     div()
-                        .id(("user-message-disclosure", index))
+                        .id((SharedString::from(format!("{prefix}user-message-disclosure")), index))
                         .debug_selector(move || format!("user-message-disclosure-{index}"))
                         .occlude()
                         .self_start()
@@ -98,12 +100,12 @@ impl AppState {
                         .child(if folded { "Show more" } else { "Show less" })
                         .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.toggle_chat_message_expanded(pane_id, index, cx);
+                            this.toggle_chat_message_expanded(pane_id, is_worker, index, cx);
                         }))
                         .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
                             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                                 cx.stop_propagation();
-                                this.toggle_chat_message_expanded(pane_id, index, cx);
+                                this.toggle_chat_message_expanded(pane_id, is_worker, index, cx);
                             }
                         }))
                 });
@@ -160,7 +162,7 @@ impl AppState {
                     )
                     .child(
                         div()
-                            .id(("user-message-actions", index))
+                            .id((SharedString::from(format!("{prefix}user-message-actions")), index))
                             .opacity(0.)
                             .group_hover("chat-message", |style| style.opacity(1.))
                             .in_focus(|style| style.opacity(1.))
@@ -169,12 +171,12 @@ impl AppState {
                             .justify_end()
                             .gap(px(2.0))
                             .child(chat_copy_button(
-                                format!("chat-copy-user-{pane_id}-{index}").into(),
+                                format!("{prefix}chat-copy-user-{pane_id}-{index}").into(),
                                 text.clone(),
                                 "Copy prompt".into(),
                                 tokens,
                             ))
-                            .when(!conversation.starts_with("worker-"), |actions| {
+                            .when(!is_worker, |actions| {
                                 let text = text.clone();
                                 actions.child(
                                     div()
@@ -202,7 +204,7 @@ impl AppState {
                                         })
                                         .on_click(host.listener(move |this, _, window, cx| {
                                             if let Some(pane) = this.pane_ref(pane_id)
-                                                && pane.chat.worker_view.is_none()
+                                                && !pane.chat.has_inline_worker()
                                                 && let Some(input) = pane.input_state.clone()
                                                 && input.read(cx).value().trim().is_empty()
                                             {
@@ -272,13 +274,25 @@ impl AppState {
                 }
 
                 if let Some(range) = copy_range {
-                    body = body.child(response_actions::render(message, pane_id, range, host, tokens, window, cx));
+                    body = body.child(response_actions::render(
+                        message,
+                        ChatRowTarget {
+                            pane_id,
+                            worker: is_worker,
+                        },
+                        range,
+                        host,
+                        tokens,
+                        window,
+                        cx,
+                    ));
                 }
                 body.into_any_element()
             }
             ChatRole::Thinking => {
                 let mut row = chat_thinking_row(
                     pane_id,
+                    is_worker,
                     index,
                     message,
                     running,
@@ -317,9 +331,9 @@ impl AppState {
                 if let Some(tool) = &message.tool {
                     let on_show_more = host.listener(move |this, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_chat_tool_show_full(pane_id, index, cx);
+                        this.toggle_chat_tool_show_full(pane_id, is_worker, index, cx);
                     });
-                    chat_tool_card(pane_id, index, tool, tokens, host, on_show_more)
+                    chat_tool_card(pane_id, is_worker, index, tool, tokens, host, on_show_more)
                         .into_any_element()
                 } else {
                     div()
@@ -383,12 +397,22 @@ impl AppState {
         }
     }
 
-    fn copy_chat_response(&self, pane_id: usize, range: std::ops::RangeInclusive<usize>, cx: &mut App) {
+    fn copy_chat_response(
+        &self,
+        pane_id: usize,
+        worker: bool,
+        range: std::ops::RangeInclusive<usize>,
+        cx: &mut App,
+    ) {
         let Some(pane) = self.pane_ref(pane_id) else { return; };
-        let messages = pane.chat.worker_view.as_ref().map_or_else(
-            || pane.chat.visible_messages(),
-            |view| view.messages.as_slice(),
-        );
+        let messages = if worker {
+            let Some(view) = pane.chat.worker_view.as_ref() else {
+                return;
+            };
+            view.messages.as_slice()
+        } else {
+            pane.chat.visible_messages()
+        };
         let text = messages.get(range).unwrap_or_default().iter()
             .filter(|message| message.role == ChatRole::Assistant && !message.text.is_empty())
             .map(|message| message.text.as_str())
@@ -416,7 +440,9 @@ impl AppState {
             }))
     }
 
-    fn render_worker_row(
+    fn render_worker_row_card(
+        id_prefix: &'static str,
+        selector_prefix: &'static str,
         pane_id: usize,
         row: &WorkerRowSnapshot,
         tokens: ThemeTokens,
@@ -426,11 +452,11 @@ impl AppState {
         let id = row.id.clone();
         div()
             .id(SharedString::from(format!(
-                "subagent-{pane_id}-{index}-{id}"
+                "{id_prefix}-{pane_id}-{index}-{id}"
             )))
             .debug_selector({
                 let id = id.clone();
-                move || format!("subagent-row-{id}")
+                move || format!("{selector_prefix}-{id}")
             })
             .w_full()
             .min_w_0()
@@ -485,23 +511,32 @@ impl AppState {
             .into_any_element()
     }
 
-    fn open_worker_view(
+    fn render_worker_row(
+        pane_id: usize,
+        row: &WorkerRowSnapshot,
+        tokens: ThemeTokens,
+        host: &UiHost,
+    ) -> AnyElement {
+        Self::render_worker_row_card("subagent", "subagent-row", pane_id, row, tokens, host)
+    }
+
+    fn attach_worker_view(
         &mut self,
         pane_id: usize,
         index: usize,
         id: &str,
-        _window: &mut Window,
+        in_right_panel: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(pane) = self.pane_mut(pane_id) else {
-            return;
+            return false;
         };
         let rows = subagent_chat::rows(pane.chat.visible_messages());
         let Some(row) = rows
             .iter()
             .find(|row| row.index == index && row.worker.id == id)
         else {
-            return;
+            return false;
         };
         let shob_session_root = crate::paths::shob_sessions_dir();
         let legacy_session_root = crate::paths::data_dir().join("provider/agent/sessions");
@@ -569,9 +604,12 @@ impl AppState {
                                     .as_mut()
                                     .filter(|view| view.id == load_id && view.index == index)
                             {
+                                let in_right_panel = view.in_right_panel;
                                 Self::sync_worker_messages(view, messages);
                                 pane.chat.notify_worker_view(cx);
-                                cx.notify();
+                                if !in_right_panel {
+                                    cx.notify();
+                                }
                             }
                         })
                         .is_err()
@@ -587,9 +625,135 @@ impl AppState {
                     .await;
             }
         });
-        pane.chat.worker_view = Some(WorkerView::new(index, id, load));
-        pane.chat.notify_worker_view(cx);
-        cx.notify();
+        pane.chat.worker_view = Some(WorkerView::new(index, id, in_right_panel, load));
+        true
+    }
+
+    fn restore_worker_view(
+        &mut self,
+        pane_id: usize,
+        index: usize,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let in_right_panel = self.pane_uses_agent_layout(pane_id);
+        if self.attach_worker_view(pane_id, index, id, in_right_panel, cx)
+            && let Some(pane) = self.pane_ref(pane_id)
+        {
+            pane.chat.notify_worker_view(cx);
+        }
+    }
+
+    fn open_worker_view(
+        &mut self,
+        pane_id: usize,
+        index: usize,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let in_right_panel = self.pane_uses_agent_layout(pane_id);
+        if !self.attach_worker_view(pane_id, index, id, in_right_panel, cx) {
+            return;
+        }
+        if in_right_panel {
+            self.show_subagents_tab(pane_id, window, cx);
+        } else {
+            if let Some(pane) = self.pane_ref(pane_id) {
+                pane.chat.notify_worker_view(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn show_subagents_tab(
+        &mut self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::workspace_state::ToolPanelTab;
+
+        let mut tabs = self.ordered_tool_panel_tabs(pane_id);
+        if !tabs.contains(&ToolPanelTab::Subagents) {
+            tabs.push(ToolPanelTab::Subagents);
+        }
+        let position = tabs.iter().position(|tab| *tab == ToolPanelTab::Subagents);
+        if let Some(pane) = self.pane_mut(pane_id).filter(|pane| pane.chat.active) {
+            pane.tool_panel_order = tabs;
+            pane.subagents_tab_open = true;
+            pane.subagents_tab_selected = true;
+            pane.context_tab_selected = false;
+            pane.canvas.selected = false;
+            Self::set_plan_tab_selected(pane, false, cx);
+            pane.tool_panel_hidden = false;
+            pane.tool_panel_chooser = None;
+            if let Some(position) = position {
+                pane.tool_panel_scroll
+                    .get_or_insert_with(gpui::ScrollHandle::new)
+                    .scroll_to_item(position);
+            }
+            pane.chat.notify_worker_view(cx);
+            self.focus_pane(pane_id, window, cx);
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        }
+    }
+
+    fn close_subagents_tab(
+        &mut self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        enum Fallback {
+            Pane(usize),
+            Context,
+            Plan,
+            Canvas,
+        }
+        let fallback = self.pane_ref(pane_id).and_then(|pane| {
+            if !pane.subagents_tab_selected {
+                return None;
+            }
+            if let Some(id) = self.selected_tool_panel(pane).map(|panel| panel.id) {
+                Some(Fallback::Pane(id))
+            } else if pane.context_tab_open {
+                Some(Fallback::Context)
+            } else if pane.chat.plan_tab.is_some() {
+                Some(Fallback::Plan)
+            } else if cfg!(embedded_browser) && pane.canvas.open {
+                Some(Fallback::Canvas)
+            } else {
+                None
+            }
+        });
+        if let Some(pane) = self.pane_mut(pane_id) {
+            pane.tool_panel_order
+                .retain(|tab| *tab != crate::workspace_state::ToolPanelTab::Subagents);
+            pane.subagents_tab_open = false;
+            pane.subagents_tab_selected = false;
+            pane.chat.worker_view = None;
+        }
+        match fallback {
+            Some(Fallback::Pane(id)) => self.select_tool_panel_tab(pane_id, id, window, cx),
+            Some(Fallback::Context) => self.show_context_tab(pane_id, window, cx),
+            Some(Fallback::Plan) => self.select_plan_tab(pane_id, window, cx),
+            Some(Fallback::Canvas) => self.show_canvas(pane_id, window, cx),
+            None => {
+                self.schedule_workspace_save(cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn back_to_subagents_list(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pane_mut(pane_id) {
+            pane.chat.worker_view = None;
+            pane.chat.notify_worker_view(cx);
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        }
     }
 
     fn sync_worker_messages(view: &mut WorkerView, mut messages: Vec<Arc<ChatMessage>>) {
@@ -627,7 +791,35 @@ impl AppState {
         }
     }
 
-    fn render_worker_view(
+    fn worker_preview_notice(
+        pane: &TerminalPane,
+        row: &subagent_chat::Row<'_>,
+    ) -> (Option<SharedString>, Option<SharedString>) {
+        let worker = row.worker;
+        let running = matches!(worker.status_label(), "Starting" | "Running");
+        let live_preview = pane
+            .chat
+            .visible_messages()
+            .get(row.index)
+            .and_then(|message| message.tool.as_ref())
+            .filter(|tool| {
+                running && tool.name == embedded::subagent_tool::NAME && tool.state == ToolState::Running
+            })
+            .and_then(|tool| tool.output.lines().rev().find(|line| !line.trim().is_empty()))
+            .map(|line| {
+                let start = line.ceil_char_boundary(line.len().saturating_sub(512));
+                SharedString::from(&line[start..])
+            });
+        let terminal_notice = row
+            .result
+            .filter(|_| matches!(worker.status_label(), "Failed" | "Cancelled"))
+            .and_then(|text| text.lines().next())
+            .filter(|line| !line.is_empty())
+            .map(|line| SharedString::from(&line[..line.floor_char_boundary(line.len().min(512))]));
+        (live_preview, terminal_notice)
+    }
+
+    fn render_worker_transcript_body(
         &self,
         pane: &TerminalPane,
         view: &WorkerView,
@@ -641,52 +833,7 @@ impl AppState {
             pane_id,
             base: Arc::from(self.agent_working_directory_ref(pane)),
         };
-        let worker = row.worker;
-        let running = matches!(worker.status_label(), "Starting" | "Running");
-        let live_preview = pane.chat.visible_messages().get(row.index)
-            .and_then(|message| message.tool.as_ref())
-            .filter(|tool| {
-                running && tool.name == embedded::subagent_tool::NAME && tool.state == ToolState::Running
-            })
-            .and_then(|tool| tool.output.lines().rev().find(|line| !line.trim().is_empty()))
-            .map(|line| {
-                let start = line.ceil_char_boundary(line.len().saturating_sub(512));
-                SharedString::from(&line[start..])
-            });
-        let terminal_notice = row.result
-            .filter(|_| matches!(worker.status_label(), "Failed" | "Cancelled"))
-            .and_then(|text| text.lines().next())
-            .filter(|line| !line.is_empty())
-            .map(|line| SharedString::from(&line[..line.floor_char_boundary(line.len().min(512))]));
-        let back = div()
-            .id(("subagent-back", pane_id))
-            .debug_selector(|| "subagent-back".to_string())
-            .ml(px(-8.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .py(px(5.0))
-            .rounded(px(6.0))
-            .cursor(CursorStyle::PointingHand)
-            .hover(move |style| style.bg(tokens.sidebar_item_hover))
-            .text_size(px(12.0))
-            .text_color(tokens.text_secondary)
-            .child(
-                svg()
-                    .path("icons/arrow-left.svg")
-                    .size(px(13.0))
-                    .text_color(tokens.text_secondary),
-            )
-            .child("Back to parent chat")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(pane) = this.pane_mut(pane_id) {
-                    pane.chat.worker_view = None;
-                    pane.chat.notify_content(cx);
-                    this.focus_pane_input(pane_id, window, cx);
-                }
-            }));
-
+        let running = matches!(row.worker.status_label(), "Starting" | "Running");
         let has_reply = view.messages.iter().any(|message| {
             matches!(
                 message.role,
@@ -697,7 +844,7 @@ impl AppState {
             .then(|| row.result.filter(|result| !result.is_empty()))
             .flatten();
 
-        let body = if !view.messages.is_empty() && report.is_none() {
+        if !view.messages.is_empty() && report.is_none() {
             self.render_chat_transcript(
                 pane_id,
                 view.list_source(running),
@@ -792,7 +939,291 @@ impl AppState {
                 .justify_center()
                 .child(column)
                 .into_any_element()
-        };
+        }
+    }
+
+    fn render_subagents_surface(
+        &self,
+        pane: &TerminalPane,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut view = pane.chat.worker_panel_view.borrow_mut();
+        let view = view.get_or_insert_with(|| {
+            let app = cx.weak_entity();
+            let pane_id = pane.id;
+            cx.new(|_| SubagentPanelView { app, pane_id })
+        });
+        let focus = pane
+            .chat
+            .worker_panel_focus
+            .get_or_init(|| cx.focus_handle().tab_stop(true));
+        let pane_id = pane.id;
+        let panel = view.entity_id();
+        div()
+            .id(("tool-panel-subagents", pane_id))
+            .debug_selector(|| "tool-panel-subagents".into())
+            .size_full()
+            .track_focus(focus)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(list) = this
+                    .pane_ref(pane_id)
+                    .and_then(|pane| pane.chat.worker_view.as_ref())
+                    .map(|worker| &worker.list_state)
+                else {
+                    return;
+                };
+                match event.keystroke.key.as_str() {
+                    "home" => list.scroll_to(gpui::ListOffset::default()),
+                    "end" => list.follow_tail(),
+                    "pageup" => {
+                        list.scroll_by(-list.viewport_bounds().size.height);
+                    }
+                    "pagedown" => {
+                        list.scroll_by(list.viewport_bounds().size.height);
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+                App::notify(cx, panel);
+            }))
+            .child(view.clone())
+            .into_any_element()
+    }
+
+    fn render_subagents_panel_body(
+        &self,
+        pane: &TerminalPane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pane_id = pane.id;
+        let tokens = self.tokens(cx);
+        let visible = pane.chat.visible_messages();
+        let rows = subagent_chat::rows(visible);
+        if let Some(view) = &pane.chat.worker_view
+            && let Some(row) = rows
+                .iter()
+                .find(|row| row.index == view.index && row.worker.id == view.id)
+        {
+            let worker = row.worker;
+            let (live_preview, terminal_notice) = Self::worker_preview_notice(pane, row);
+            let status_color = match worker.status_label() {
+                "Completed" => tokens.block_success,
+                "Failed" | "Cancelled" | "Interrupted" => tokens.block_failure,
+                _ => tokens.text_muted,
+            };
+            let back = div()
+                .id(("subagent-back", pane_id))
+                .debug_selector(|| "subagent-back".to_string())
+                .size(px(26.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .cursor(CursorStyle::PointingHand)
+                .hover(move |style| style.bg(tokens.sidebar_item_hover))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("All subagents").build(window, cx)
+                })
+                .child(
+                    svg()
+                        .path("icons/arrow-left.svg")
+                        .size(px(14.0))
+                        .text_color(tokens.text_secondary),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.back_to_subagents_list(pane_id, cx);
+                }));
+            let body = self.render_worker_transcript_body(pane, view, row, window, cx);
+            return div()
+                .size_full()
+                .bg(tokens.chat().background)
+                .font_family(cx.theme().font_family.clone())
+                .text_color(tokens.chat().foreground)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .border_b_1()
+                        .border_color(tokens.chat().border)
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(back)
+                                .child(Self::worker_avatar(row.avatar, 3.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(tokens.text_primary)
+                                        .child(worker.display_title()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(12.0))
+                                        .text_color(status_color)
+                                        .child(worker.status_label()),
+                                ),
+                        )
+                        .children(live_preview.or(terminal_notice).map(|text| {
+                            div()
+                                .id(("subagent-progress", pane_id))
+                                .debug_selector(|| "subagent-progress".to_string())
+                                .pl(px(34.0))
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.0))
+                                .text_color(tokens.text_secondary)
+                                .child(text)
+                        })),
+                )
+                .child(div().flex_1().min_h_0().w_full().child(body))
+                .into_any_element();
+        }
+
+        let host = UiHost::new(cx.weak_entity());
+        if rows.is_empty() {
+            return div()
+                .id(("subagent-panel-list", pane_id))
+                .debug_selector(|| "subagent-panel-list".into())
+                .size_full()
+                .bg(tokens.chat().background)
+                .font_family(cx.theme().font_family.clone())
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .px(px(24.0))
+                .text_center()
+                .child(
+                    svg()
+                        .path("icons/bot.svg")
+                        .size(px(22.0))
+                        .text_color(tokens.text_muted),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(tokens.text_primary)
+                        .child("No subagents in this conversation yet."),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(tokens.text_muted)
+                        .child("Click any subagent run in the chat to inspect it here."),
+                )
+                .into_any_element();
+        }
+
+        let snapshots = Self::worker_row_snapshots(&rows, visible);
+        let count = snapshots.len();
+        div()
+            .id(("subagent-panel-list", pane_id))
+            .debug_selector(|| "subagent-panel-list".into())
+            .size_full()
+            .bg(tokens.chat().background)
+            .font_family(cx.theme().font_family.clone())
+            .overflow_y_scrollbar()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(agent_appearance::COLUMN_WIDTH)
+                    .px(agent_appearance::GUTTER)
+                    .py(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .pb(px(4.0))
+                            .text_size(px(12.0))
+                            .text_color(tokens.text_muted)
+                            .child(format!(
+                                "{count} {}",
+                                if count == 1 { "subagent" } else { "subagents" }
+                            )),
+                    )
+                    .children(snapshots.iter().map(|row| {
+                        Self::render_worker_row_card(
+                            "subagent-panel",
+                            "subagent-panel-row",
+                            pane_id,
+                            row,
+                            tokens,
+                            &host,
+                        )
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_worker_view(
+        &self,
+        pane: &TerminalPane,
+        view: &WorkerView,
+        row: &subagent_chat::Row<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pane_id = pane.id;
+        let tokens = self.tokens(cx);
+        let worker = row.worker;
+        let (live_preview, terminal_notice) = Self::worker_preview_notice(pane, row);
+        let back = div()
+            .id(("subagent-back", pane_id))
+            .debug_selector(|| "subagent-back".to_string())
+            .ml(px(-8.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(6.0))
+            .cursor(CursorStyle::PointingHand)
+            .hover(move |style| style.bg(tokens.sidebar_item_hover))
+            .text_size(px(12.0))
+            .text_color(tokens.text_secondary)
+            .child(
+                svg()
+                    .path("icons/arrow-left.svg")
+                    .size(px(13.0))
+                    .text_color(tokens.text_secondary),
+            )
+            .child("Back to parent chat")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(pane) = this.pane_mut(pane_id) {
+                    pane.chat.worker_view = None;
+                    pane.chat.notify_content(cx);
+                    this.focus_pane_input(pane_id, window, cx);
+                }
+            }));
+
+        let body = self.render_worker_transcript_body(pane, view, row, window, cx);
 
         div()
             .size_full()
@@ -901,8 +1332,14 @@ impl AppState {
                 let Some(pane) = this.pane_ref(pane_id) else {
                     return;
                 };
-                let list = pane.chat.worker_view.as_ref()
-                    .map_or(&pane.chat.list_state, |worker| &worker.list_state);
+                let list = if pane.chat.has_inline_worker() {
+                    pane.chat
+                        .worker_view
+                        .as_ref()
+                        .map_or(&pane.chat.list_state, |worker| &worker.list_state)
+                } else {
+                    &pane.chat.list_state
+                };
                 match event.keystroke.key.as_str() {
                     "home" => list.scroll_to(gpui::ListOffset::default()),
                     "end" => list.follow_tail(),

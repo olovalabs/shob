@@ -830,6 +830,13 @@ impl AppState {
                 "C",
                 Self::show_context_tab,
             ),
+            (
+                "tool-panel-choose-subagents",
+                "Subagents",
+                Some("icons/bot.svg"),
+                "S",
+                Self::show_subagents_tab,
+            ),
             #[cfg(embedded_browser)]
             (
                 "tool-panel-choose-canvas",
@@ -959,6 +966,7 @@ impl AppState {
         owner: &TerminalPane,
         active: Option<usize>,
         context_selected: bool,
+        subagents_selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         use workspace_state::ToolPanelTab;
@@ -983,6 +991,7 @@ impl AppState {
                     ToolPanelTab::Context => context_selected,
                     ToolPanelTab::Plan => plan_selected,
                     ToolPanelTab::Canvas => self.canvas_selected(owner) && owner.tool_panel_chooser.is_none(),
+                    ToolPanelTab::Subagents => subagents_selected,
                     ToolPanelTab::Pane(id) => Some(id) == active,
                 };
                 let foreground = if selected {
@@ -1055,6 +1064,37 @@ impl AppState {
                             cx.listener(move |this, _, window, cx| this.show_canvas(owner_id, window, cx)))
                         .into_any_element();
                         (("drag-canvas-tab", owner_id), title, element)
+                    }
+                    ToolPanelTab::Subagents => {
+                        let title = SharedString::from("Subagents");
+                        let close = sidebar_icon_button(
+                            ("close-subagents-tab", owner_id),
+                            "icons/x.svg",
+                            11.0,
+                            &tokens,
+                            cx.listener(move |this, _, window, cx| {
+                                this.close_subagents_tab(owner_id, window, cx);
+                            }),
+                        )
+                        .debug_selector(|| "close-subagents-tab".into());
+                        let element = Self::render_regular_tool_panel_tab(
+                            div()
+                                .id(("tool-panel-subagents-tab", owner_id))
+                                .debug_selector(|| "tool-panel-subagents-tab".into()),
+                            Self::tool_panel_icon(Some("icons/bot.svg"), px(13.0), foreground),
+                            title.clone(),
+                            close,
+                            selected,
+                            tokens,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                this.show_subagents_tab(owner_id, window, cx);
+                            }),
+                        )
+                        .into_any_element();
+                        (("drag-subagents-tab", owner_id), title, element)
                     }
                     ToolPanelTab::Pane(id) => {
                         let pane = self.pane_ref(id)?;

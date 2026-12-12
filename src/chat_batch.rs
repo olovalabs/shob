@@ -338,11 +338,13 @@ fn call_label(tool: &ChatTool, index: usize) -> (&str, &str) {
 pub fn details(
     mut body: Div,
     pane_id: usize,
+    worker: bool,
     message_index: usize,
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
 ) -> Div {
+    let prefix = if worker { "worker-" } else { "" };
     let result = tool.batch_result.as_ref();
     let mut showing_output = false;
     for index in 0..known_count(tool).unwrap_or(0).min(MAX_BATCH_CALLS) {
@@ -377,7 +379,7 @@ pub fn details(
         let tooltip = tool_activity_label(action, query, target);
         let file = tool_activity_file(
             pane_id,
-            || format!("tool-file-{pane_id}-{message_index}-{index}").into(),
+            || format!("{prefix}tool-file-{pane_id}-{message_index}-{index}").into(),
             &title,
             target,
             tokens,
@@ -386,7 +388,7 @@ pub fn details(
         let label = tool_activity_title(action, &tooltip, file.is_some());
         let header = tool_activity_row(tokens)
             .id(SharedString::from(format!(
-                "tool-call-{pane_id}-{message_index}-{index}"
+                "{prefix}tool-call-{pane_id}-{message_index}-{index}"
             )))
             .debug_selector(move || format!("tool-call-{message_index}-{index}"))
             .tab_index(0)
@@ -401,13 +403,13 @@ pub fn details(
                 MouseButton::Left,
                 host.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_chat_tool_detail(pane_id, message_index, Some(index), cx);
+                    this.toggle_chat_tool_detail(pane_id, worker, message_index, Some(index), cx);
                 }),
             )
             .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    this.toggle_chat_tool_detail(pane_id, message_index, Some(index), cx);
+                    this.toggle_chat_tool_detail(pane_id, worker, message_index, Some(index), cx);
                 }
             }))
             .child(
@@ -449,7 +451,7 @@ pub fn details(
                         .py(px(6.0))
                         .debug_selector(move || format!("tool-call-output-{message_index}-{index}"))
                         .child(chat_tool_output_block(
-                            format!("call-output-{pane_id}-{message_index}-{index}").into(),
+                            format!("{prefix}call-output-{pane_id}-{message_index}-{index}").into(),
                             if tool.show_full {
                                 item.output.clone()
                             } else {
@@ -478,13 +480,13 @@ pub fn details(
             let hidden_bytes = item.map_or(0, |item| item.omitted_bytes);
             if hidden_bytes > 0 {
                 row = row.child(chat_output_expander(
-                    format!("call-more-{pane_id}-{message_index}-{index}").into(),
+                    format!("{prefix}call-more-{pane_id}-{message_index}-{index}").into(),
                     hidden_bytes,
                     tool.show_full,
                     tokens,
                     host.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_chat_tool_show_full(pane_id, message_index, cx);
+                        this.toggle_chat_tool_show_full(pane_id, worker, message_index, cx);
                     }),
                 ));
             }
@@ -495,7 +497,7 @@ pub fn details(
         showing_output = true;
         body = body
             .child(chat_tool_output_block(
-                format!("calls-error-{pane_id}-{message_index}").into(),
+                format!("{prefix}calls-error-{pane_id}-{message_index}").into(),
                 if tool.show_full {
                     tool.output.clone()
                 } else {
@@ -508,13 +510,13 @@ pub fn details(
             ))
             .when(tool.preview_truncated, |body| {
                 body.child(chat_output_expander(
-                    format!("calls-error-more-{pane_id}-{message_index}").into(),
+                    format!("{prefix}calls-error-more-{pane_id}-{message_index}").into(),
                     tool.output.len().saturating_sub(tool.preview.len()),
                     tool.show_full,
                     tokens,
                     host.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_chat_tool_show_full(pane_id, message_index, cx);
+                        this.toggle_chat_tool_show_full(pane_id, worker, message_index, cx);
                     }),
                 ))
             });

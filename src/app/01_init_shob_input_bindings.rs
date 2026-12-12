@@ -597,6 +597,18 @@ struct ChatRowMeasurement<'a> {
     list_row: Option<(&'a TranscriptListState, usize, bool)>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ChatRowTarget {
+    pub pane_id: usize,
+    pub worker: bool,
+}
+
+impl ChatRowTarget {
+    pub fn prefix(self) -> &'static str {
+        if self.worker { "worker-" } else { "" }
+    }
+}
+
 struct ChatMessageOptions<'a> {
     pane_id: usize,
     conversation: &'a str,

@@ -312,7 +312,7 @@ impl AppState {
             let pane = self.pane_ref(id)?;
             (!pane.tool_panel
                 && !pane.chat.plan_mode
-                && pane.chat.worker_view.is_none()
+                && !pane.chat.has_inline_worker()
                 && !pane.files_active
                 && pane.chat.auth.is_none()
                 && self.pane_uses_agent_layout(id))

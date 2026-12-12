@@ -516,7 +516,7 @@ impl AppState {
     fn handle_pane_ctrl_c(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .pane_ref(pane_id)
-            .is_some_and(|pane| pane.chat.worker_view.is_some())
+            .is_some_and(|pane| pane.chat.has_inline_worker())
         {
             return;
         }

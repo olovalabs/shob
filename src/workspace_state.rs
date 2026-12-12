@@ -177,7 +177,19 @@ pub enum ToolPanelTab {
     Context,
     Plan,
     Canvas,
+    Subagents,
     Pane(usize),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedSubagentsTab {
+    pub open: bool,
+    pub selected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -217,6 +229,8 @@ pub struct SavedPane {
     pub context_tab_selected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub canvas: Option<SavedCanvas>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<SavedSubagentsTab>,
     pub tool_panel_chooser_open: bool,
     pub tool_panel_file: Option<PathBuf>,
     pub tool_panel_chat_ratio: Option<f32>,
@@ -434,7 +448,9 @@ impl SavedWorkspace {
                     let mut seen_tabs = HashSet::new();
                     pane.tool_panel_order.retain_mut(|tab| {
                         match tab {
-                            ToolPanelTab::Context | ToolPanelTab::Canvas => {}
+                            ToolPanelTab::Context
+                            | ToolPanelTab::Canvas
+                            | ToolPanelTab::Subagents => {}
                             ToolPanelTab::Plan => return false,
                             ToolPanelTab::Pane(id) => {
                                 let Some(remapped) = remap(*id) else {

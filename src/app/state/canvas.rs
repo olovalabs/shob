@@ -252,6 +252,7 @@ impl AppState {
         pane.canvas.open
             && (pane.canvas.selected
                 || (!pane.context_tab_open
+                    && !pane.subagents_tab_open
                     && !pane.chat.plan_tab_selected
                     && self.selected_tool_panel(pane).is_none()))
     }
@@ -261,6 +262,7 @@ impl AppState {
         pane.canvas.open = true;
         pane.canvas.selected = true;
         pane.context_tab_selected = false;
+        pane.subagents_tab_selected = false;
         Self::set_plan_tab_selected(pane, false, cx);
         pane.tool_panel_chooser = None;
         pane.tool_panel_hidden = false;
@@ -286,9 +288,16 @@ impl AppState {
     }
 
     fn close_canvas(&mut self, owner: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let fallback = self.pane_ref(owner).is_some_and(|pane| {
+        let fallback_to_subagents = self.pane_ref(owner).is_some_and(|pane| {
             self.canvas_selected(pane)
                 && !pane.context_tab_open
+                && self.selected_tool_panel(pane).is_none()
+                && pane.subagents_tab_open
+        });
+        let fallback_to_plan = self.pane_ref(owner).is_some_and(|pane| {
+            self.canvas_selected(pane)
+                && !pane.context_tab_open
+                && !pane.subagents_tab_open
                 && self.selected_tool_panel(pane).is_none()
                 && pane.chat.plan_tab.is_some()
         });
@@ -298,7 +307,9 @@ impl AppState {
             pane.tool_panel_order
                 .retain(|tab| *tab != workspace_state::ToolPanelTab::Canvas);
         }
-        if fallback {
+        if fallback_to_subagents {
+            self.show_subagents_tab(owner, window, cx);
+        } else if fallback_to_plan {
             self.select_plan_tab(owner, window, cx);
         }
         self.schedule_workspace_save(cx);
@@ -378,7 +389,7 @@ impl AppState {
                 } else {
                     let (index, artifact) = pane.canvas.inline.as_ref()?;
                     let message = pane.chat.messages.get(*index)?;
-                    if message.streaming || pane.chat.worker_view.is_some() {
+                    if message.streaming || pane.chat.has_inline_worker() {
                         return None;
                     }
                     let reply = message.canvas_reply()?;

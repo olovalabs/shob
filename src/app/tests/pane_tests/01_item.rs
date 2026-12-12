@@ -396,6 +396,22 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-context-surface").is_none());
     assert!(cx.debug_bounds("files-workspace").is_some());
+    click(&mut cx, "add-tool-panel-surface");
+    cx.simulate_keystrokes("s");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
+    assert!(cx.debug_bounds("subagent-panel-list").is_some());
+    assert!(cx.debug_bounds("files-workspace").is_none());
+    app_state.read_with(&cx, |state, cx| {
+        let saved = state.saved_workspace(cx);
+        let pane = saved.projects[0].sessions[0].panes.iter().find(|pane| pane.id == owner).unwrap();
+        assert!(pane.subagents.as_ref().is_some_and(|subagents| subagents.open && subagents.selected));
+        assert_eq!(pane.tool_panel_order.last(), Some(&workspace_state::ToolPanelTab::Subagents));
+    });
+    click(&mut cx, "close-subagents-tab");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_none());
+    assert!(cx.debug_bounds("files-workspace").is_some());
     #[cfg(embedded_browser)]
     {
         click(&mut cx, "add-tool-panel-surface");

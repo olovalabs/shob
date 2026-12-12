@@ -334,13 +334,22 @@ fn tool_paint_marker(id: Option<&str>, output: bool) -> Option<impl IntoElement>
     )
 }
 
-fn codemode_call_rows(pane_id: usize, index: usize, calls: &[embedded::CodemodeCall], tool: &ChatTool, tokens: ThemeTokens, host: &UiHost) -> Div {
+fn codemode_call_rows(
+    pane_id: usize,
+    worker: bool,
+    index: usize,
+    calls: &[embedded::CodemodeCall],
+    tool: &ChatTool,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> Div {
+    let prefix = if worker { "worker-" } else { "" };
     tool_activity_branch(tokens).ml(px(8.0)).flex().flex_col()
         .children(calls.iter().enumerate().map(|(child, call)| {
             let title = tool_title(&call.name);
             let activity = ToolActivity::from_title(&title);
             let target = call.target.as_deref().unwrap_or_default();
-            let file = tool_activity_file(pane_id, || format!("tool-file-{pane_id}-{index}-{child}").into(), &title, target, tokens, host);
+            let file = tool_activity_file(pane_id, || format!("{prefix}tool-file-{pane_id}-{index}-{child}").into(), &title, target, tokens, host);
             let action = codemode_call_label(call, &title);
             let label = tool_activity_label(action, call.query.as_deref(), target);
             let row = tool_activity_row(tokens)
@@ -352,9 +361,17 @@ fn codemode_call_rows(pane_id: usize, index: usize, calls: &[embedded::CodemodeC
             let mut step = div().min_w_0();
             if call.detail().is_some() {
                 let expanded = tool.expanded_calls.get(child).copied().unwrap_or(false);
-                step = step.child(codemode_detail_button(row, pane_id, index, Some(child), expanded, tokens, host));
+                step = step.child(codemode_detail_button(
+                    row,
+                    ChatRowTarget { pane_id, worker },
+                    index,
+                    Some(child),
+                    expanded,
+                    tokens,
+                    host,
+                ));
                 if expanded {
-                    step = step.children(codemode_call_detail(pane_id, index, child, call, tokens));
+                    step = step.children(codemode_call_detail(pane_id, prefix, index, child, call, tokens));
                 }
             } else {
                 step = step.child(row);
@@ -364,10 +381,19 @@ fn codemode_call_rows(pane_id: usize, index: usize, calls: &[embedded::CodemodeC
 }
 
 fn codemode_detail_button(
-    row: Div, pane_id: usize, index: usize, child: Option<usize>, expanded: bool, tokens: ThemeTokens, host: &UiHost,
+    row: Div,
+    target: ChatRowTarget,
+    index: usize,
+    child: Option<usize>,
+    expanded: bool,
+    tokens: ThemeTokens,
+    host: &UiHost,
 ) -> impl IntoElement {
+    let prefix = target.prefix();
+    let pane_id = target.pane_id;
+    let worker = target.worker;
     let selector = child.map_or_else(|| format!("script-output-{index}"), |child| format!("tool-detail-{index}-{child}"));
-    row.id(SharedString::from(format!("{pane_id}-{selector}")))
+    row.id(SharedString::from(format!("{prefix}{pane_id}-{selector}")))
         .debug_selector(move || selector.clone())
         .cursor_pointer()
         .tab_index(0)
@@ -375,23 +401,23 @@ fn codemode_detail_button(
         .aria_expanded(expanded)
         .on_mouse_down(MouseButton::Left, host.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.toggle_chat_tool_detail(pane_id, index, child, cx);
+            this.toggle_chat_tool_detail(pane_id, worker, index, child, cx);
         }))
         .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                 cx.stop_propagation();
-                this.toggle_chat_tool_detail(pane_id, index, child, cx);
+                this.toggle_chat_tool_detail(pane_id, worker, index, child, cx);
             }
         }))
         .when(child.is_none() || expanded, |row| row.child(tool_activity_chevron(expanded, tokens)))
 }
 
-fn codemode_call_detail(pane_id: usize, index: usize, child: usize, call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
+fn codemode_call_detail(pane_id: usize, prefix: &str, index: usize, child: usize, call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
     let text = SharedString::from(call.detail()?.to_owned());
     let state = if call.state == embedded::CodemodeCallState::Failed { ToolState::Failed } else { ToolState::Completed };
     Some(div().pl(px(24.0)).pb(px(6.0)).min_w_0()
         .debug_selector(move || format!("tool-detail-output-{index}-{child}"))
-        .child(chat_tool_output_block(format!("tool-detail-output-{pane_id}-{index}-{child}").into(), text.clone(), text, state, is_shell_tool(&call.name), tokens)))
+        .child(chat_tool_output_block(format!("{prefix}tool-detail-output-{pane_id}-{index}-{child}").into(), text.clone(), text, state, is_shell_tool(&call.name), tokens)))
 }
 
 fn codemode_call_label<'a>(call: &embedded::CodemodeCall, title: &'a str) -> &'a str {
@@ -417,6 +443,7 @@ fn codemode_call_status(call: &embedded::CodemodeCall, tokens: ThemeTokens) -> O
 
 fn chat_tool_content(
     pane_id: usize,
+    prefix: &str,
     index: usize,
     tool: &ChatTool,
     tokens: ThemeTokens,
@@ -450,7 +477,7 @@ fn chat_tool_content(
     let display = if tool.show_full { tool.output.clone() } else { tool.preview.clone() };
     body.debug_selector(move || format!("tool-output-{index}"))
         .child(chat_tool_output_block(
-            format!("tool-output-{pane_id}-{index}").into(),
+            format!("{prefix}tool-output-{pane_id}-{index}").into(),
             display,
             tool.output.clone(),
             tool.state,
@@ -459,7 +486,7 @@ fn chat_tool_content(
         ))
         .when(tool.preview_truncated, |body| {
             body.child(chat_output_expander(
-                format!("tool-body-more-{pane_id}-{index}").into(),
+                format!("{prefix}tool-body-more-{pane_id}-{index}").into(),
                 tool.output.len().saturating_sub(tool.preview.len()),
                 tool.show_full,
                 tokens,
@@ -1275,11 +1302,13 @@ impl gpui::RenderOnce for ToolTitleFeedback {
 
 fn chat_tool_header(
     pane_id: usize,
+    worker: bool,
     index: usize,
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
 ) -> impl IntoElement {
+    let prefix = if worker { "worker-" } else { "" };
     let view = &tool.display.view;
     let running = tool.state == ToolState::Running;
     let failed = tool.state == ToolState::Failed;
@@ -1319,7 +1348,7 @@ fn chat_tool_header(
         Some(_) if running => ("Running tools", ""),
         _ => (label, single.and_then(|call| call.target.as_deref()).unwrap_or(&view.subtitle)),
     };
-    let file = tool_activity_file(pane_id, || format!("tool-file-{pane_id}-{index}").into(),
+    let file = tool_activity_file(pane_id, || format!("{prefix}tool-file-{pane_id}-{index}").into(),
         call_title.as_deref().unwrap_or(&view.title), target, tokens, host);
     let tip = tool_activity_label(label, query, target);
     let title = tool_activity_title(label, &tip, file.is_some())
@@ -1342,7 +1371,7 @@ fn chat_tool_header(
         None => title.into_any_element(),
     };
     let row = tool_activity_row(tokens)
-        .id(SharedString::from(format!("tool-row-{pane_id}-{index}")))
+        .id(SharedString::from(format!("{prefix}tool-row-{pane_id}-{index}")))
         .debug_selector(move || format!("tool-row-{index}"))
         .tab_index(0)
         .role(gpui::Role::Button)
@@ -1356,13 +1385,13 @@ fn chat_tool_header(
             MouseButton::Left,
             host.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.toggle_chat_message_expanded(pane_id, index, cx);
+                this.toggle_chat_message_expanded(pane_id, worker, index, cx);
             }),
         )
         .on_key_down(host.listener(move |this, event: &KeyDownEvent, _, cx| {
             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                 cx.stop_propagation();
-                this.toggle_chat_message_expanded(pane_id, index, cx);
+                this.toggle_chat_message_expanded(pane_id, worker, index, cx);
             }
         }))
         .child(tool_activity_icon(icon).when(failed || failed_calls > 0, |icon| icon.text_color(tokens.block_failure)))
