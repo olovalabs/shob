@@ -280,7 +280,13 @@ impl AgentTool for ReadTool {
         let (output_text, details): (String, Option<TruncationResult>) = if truncation
             .first_line_exceeds_limit
         {
-            let first_line_size = format_size(selected_content.split('\n').next().unwrap_or_default().len());
+            let first_line_size = format_size(
+                selected_content
+                    .split('\n')
+                    .next()
+                    .unwrap_or_default()
+                    .len(),
+            );
             (
                 format!(
                     "[Line {start_line_display} is {first_line_size}, exceeds {} limit. \
@@ -484,7 +490,12 @@ fn file_err_to_agent(e: crate::error::FileError) -> AgentError {
 
 /// Borrow the selected UTF-8 range. Newline byte boundaries are always valid
 /// character boundaries. Keep split('\n') semantics for the trailing empty line.
-fn line_window(text: &str, start: usize, limit: Option<u32>, total: usize) -> (&str, Option<usize>) {
+fn line_window(
+    text: &str,
+    start: usize,
+    limit: Option<u32>,
+    total: usize,
+) -> (&str, Option<usize>) {
     let offset = if start == 0 {
         0
     } else {
@@ -502,7 +513,9 @@ fn line_window(text: &str, start: usize, limit: Option<u32>, total: usize) -> (&
     } else if count == total - start {
         tail.len()
     } else {
-        memchr::memchr_iter(b'\n', tail.as_bytes()).nth(count - 1).unwrap_or(tail.len())
+        memchr::memchr_iter(b'\n', tail.as_bytes())
+            .nth(count - 1)
+            .unwrap_or(tail.len())
     };
     (&tail[..end], Some(count))
 }

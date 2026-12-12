@@ -278,7 +278,9 @@ impl QueuedEvent for AgentEvent {
 impl AgentEvent {
     fn snapshot_key(&self) -> Option<(u8, &str, &str)> {
         match self {
-            Self::ToolUpdate { id: Some(id), name, .. } => Some((0, id, name)),
+            Self::ToolUpdate {
+                id: Some(id), name, ..
+            } => Some((0, id, name)),
             Self::Codemode { tool_id, report } if report.elapsed_ms.is_none() => {
                 Some((1, tool_id, ""))
             }
@@ -539,7 +541,8 @@ impl AgentBridge {
             && let Some(layer) = &bridge.efficiency
         {
             let settings = layer.settings();
-            if settings.enabled && settings.route_cheap_tasks
+            if settings.enabled
+                && settings.route_cheap_tasks
                 && let Some(model) = settings.smol_model.as_deref()
                 && !model.trim().is_empty()
             {
@@ -547,8 +550,13 @@ impl AgentBridge {
             }
         }
         self.first_prompt = embedded::SessionTitleRequest::spawn_routed(
-            cwd, title_model, selector, text, signal_wake,
-        ).ok();
+            cwd,
+            title_model,
+            selector,
+            text,
+            signal_wake,
+        )
+        .ok();
         Ok(PromptDispatch::Sent)
     }
 
@@ -1063,9 +1071,17 @@ impl EmbeddedBridge {
                     let workers = crate::subagent_chat::structured(&name, &details, None);
                     for worker in &workers {
                         if matches!(worker.status.as_str(), "running" | "pending" | "queued") {
-                            if self.worker_labels.len() < 16 || self.worker_labels.contains_key(&worker.id) {
-                                self.worker_labels.insert(worker.id.clone(),
-                                    format!("{} · {}", worker.display_title(), worker.status_label()));
+                            if self.worker_labels.len() < 16
+                                || self.worker_labels.contains_key(&worker.id)
+                            {
+                                self.worker_labels.insert(
+                                    worker.id.clone(),
+                                    format!(
+                                        "{} · {}",
+                                        worker.display_title(),
+                                        worker.status_label()
+                                    ),
+                                );
                             }
                         } else {
                             self.worker_labels.remove(&worker.id);
@@ -1254,7 +1270,10 @@ pub(crate) fn coalesce_events(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
     let mut events = events;
     // Walk snapshot runs backwards. Keep the last occurrence in its original
     // position without scanning and shifting the entire output for each delta.
-    if events.windows(2).any(|pair| pair[0].is_snapshot() && pair[1].is_snapshot()) {
+    if events
+        .windows(2)
+        .any(|pair| pair[0].is_snapshot() && pair[1].is_snapshot())
+    {
         let mut seen = std::collections::HashSet::new();
         let mut discard = vec![false; events.len()];
         for (index, event) in events.iter().enumerate().rev() {

@@ -456,10 +456,13 @@ fn head_preserves_utf8_and_trailing_line_semantics() {
         let lines = split_lines_for_counting(text);
         for max_lines in 1..=4 {
             for max_bytes in 1..=12 {
-                let result = truncate_head(text, TruncationOptions {
-                    max_lines: Some(max_lines),
-                    max_bytes: Some(max_bytes),
-                });
+                let result = truncate_head(
+                    text,
+                    TruncationOptions {
+                        max_lines: Some(max_lines),
+                        max_bytes: Some(max_bytes),
+                    },
+                );
                 let expected = if lines.len() <= max_lines && text.len() <= max_bytes {
                     text.to_owned()
                 } else {

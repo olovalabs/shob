@@ -86,7 +86,8 @@ impl AgentHarness {
         max_turns: u32,
         requested_tools: Option<Vec<String>>,
     ) -> HarnessResult<ChildHarness> {
-        self.create_routed_child(session, emitter, max_turns, requested_tools, "").await
+        self.create_routed_child(session, emitter, max_turns, requested_tools, "")
+            .await
     }
 
     pub async fn create_routed_child(
@@ -117,12 +118,13 @@ impl AgentHarness {
             _ => None,
         };
         if let Some((key, effort)) = route {
-            if let Ok(id) = std::env::var(key)
-                && let Some(model) = snap.models.iter()
+            if let Some(model) = std::env::var(key).ok().and_then(|id| {
+                snap.models
+                    .iter()
                     .flat_map(|provider| provider.models().iter())
                     .find(|m| m.provider == snap.model.provider && m.id == id)
                     .cloned()
-            {
+            }) {
                 snap.model = model;
             }
             snap.thinking_level = snap.model.clamp_thinking_level(effort);

@@ -72,7 +72,9 @@ pub(crate) struct SubagentTool {
 }
 
 fn worker_limit() -> usize {
-    std::env::var("SHOB_WORKERS").ok().and_then(|v| v.parse::<usize>().ok())
+    std::env::var("SHOB_WORKERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8)))
         .clamp(1, MAX_ACTIVE_SUBAGENTS)
 }
