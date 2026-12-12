@@ -1,4 +1,29 @@
 #[test]
+fn terminal_only_startup_does_not_prefetch_pi() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, _, _| {
+        let id = s.active_session().unwrap().panes[0].id;
+        s.pane_mut(id).unwrap().chat.active = false;
+        assert!(!s.should_prefetch_agent_catalog(false));
+        assert!(s.should_prefetch_agent_catalog(true), "a running agent still needs model data");
+
+        s.pane_mut(id).unwrap().chat.active = true;
+        assert!(s.should_prefetch_agent_catalog(false), "a visible agent pane warms Pi");
+
+        let (_sender, receiver) = std::sync::mpsc::sync_channel(1);
+        s.agent_catalog.pending = Some(receiver);
+        assert!(!s.should_prefetch_agent_catalog(false), "do not start a second request");
+        s.agent_catalog.pending = None;
+        s.agent_catalog.error = Some("discovery failed".into());
+        assert!(!s.should_prefetch_agent_catalog(false), "do not retry on every pump tick");
+        s.agent_catalog.error = None;
+        s.agent_catalog.loaded = true;
+        assert!(!s.should_prefetch_agent_catalog(false), "reuse a loaded catalog");
+    });
+}
+
+#[test]
 fn model_tab_lists_only_connected_provider_models() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);

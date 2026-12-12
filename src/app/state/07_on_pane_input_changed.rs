@@ -922,6 +922,7 @@ impl AppState {
         if active && let Some(pane) = self.pane_ref(pane_id) {
             let dir = self.agent_working_directory(pane);
             self.schedule_git_refresh(dir, cx);
+            self.prefetch_agent_catalog(false);
         }
         true
     }

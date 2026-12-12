@@ -643,9 +643,10 @@ fn run_gui() -> Result<()> {
                             let _ = wake_tx.try_send(());
                         })
                     });
-                    // Populate model capabilities off the UI thread, including
-                    // for a model restored before the picker is opened.
-                    app_state.update(cx, |state, _| state.agent_catalog.refresh());
+                    // Only warm Pi for an agent pane, not for a terminal-only startup.
+                    app_state.update(cx, |state, _| {
+                        state.prefetch_agent_catalog(false);
+                    });
                     let agent_streaming =
                         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     {

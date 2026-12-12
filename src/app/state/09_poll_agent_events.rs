@@ -1,4 +1,23 @@
 impl AppState {
+    fn should_prefetch_agent_catalog(&self, agent_running: bool) -> bool {
+        let catalog = &self.agent_catalog;
+        !catalog.loaded
+            && catalog.pending.is_none()
+            && catalog.error.is_none()
+            && (agent_running
+                || self.active_session().is_some_and(|session| {
+                    session.panes.iter().any(|pane| !pane.tool_panel && pane.chat.active)
+                }))
+    }
+
+    fn prefetch_agent_catalog(&mut self, agent_running: bool) -> bool {
+        if !self.should_prefetch_agent_catalog(agent_running) {
+            return false;
+        }
+        self.agent_catalog.refresh();
+        true
+    }
+
     fn poll_agent_events(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
         let pump_start = crate::stream_timing::enabled().then(std::time::Instant::now);
         let mut changed = self.poll_conversation_title_request(cx);
@@ -406,6 +425,7 @@ impl AppState {
             self.agent_catalog.invalidate();
         }
         changed |= self.agent_catalog.poll();
+        changed |= self.prefetch_agent_catalog(streaming);
         for (id, settled) in coordination_events {
             if settled {
                 self.finish_thread_coordination(id, cx);
