@@ -69,11 +69,48 @@ jobs:
           gzip -9n -c "$worker" > "shob-$target.cleanup.gz"
           echo "SHOB_CLEANUP_WORKER=$worker" >> "$GITHUB_ENV"
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.24.0'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Prepare self-contained Pi and Node
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/bundle-node-pi.py --target "$CARGO_BUILD_TARGET" --output target/pi-node.tar.xz
+          bundle=$(python -c 'from pathlib import Path; print(Path("target/pi-node.tar.xz").resolve())')
+          echo "SHOB_PI_NODE_XZ=$bundle" >> "$GITHUB_ENV"
+
       - name: Build
         id: build
         env:
           SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
         run: cargo build --locked --release --timings -p shob
+
+      - name: Verify embedded Pi through Shob
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, tempfile
+          from pathlib import Path
+          binary = Path("target", os.environ["CARGO_BUILD_TARGET"], "release",
+                        "shob.exe" if os.name == "nt" else "shob").resolve()
+          with tempfile.TemporaryDirectory() as data:
+              env = dict(os.environ, SHOB_DATA_DIR=data, SHOB_DISABLE_RESTORE="1", PATH="")
+              result = subprocess.check_output([binary, "tui", "--version"], env=env, text=True, timeout=60)
+              assert result.strip() == "1.10.0", result
+              rpc = subprocess.check_output(
+                  [binary, "tui", "--mode", "rpc", "--offline", "--no-session",
+                   "--no-extensions", "--no-mcp", "--no-context-files", "--no-prompt-templates"],
+                  input=json.dumps({"id": "smoke", "type": "get_state"}) + chr(10),
+                  cwd=data, env=env, text=True, timeout=60,
+              )
+              messages = [json.loads(line) for line in rpc.splitlines()]
+              assert any(m.get("id") == "smoke" and m.get("success") for m in messages), messages
+          PY
 
       - name: Package Linux or macOS build
         if: runner.os != 'Windows'

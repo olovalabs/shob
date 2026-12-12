@@ -178,12 +178,11 @@ impl RpcAgentBridge {
             }
             let start = std::time::Instant::now();
             let spawned = (|| -> io::Result<_> {
-                let binary = match worker_binary {
-                    Some(binary) => binary,
-                    None => crate::pi_runtime::binary().map_err(io::Error::other)?,
+                let mut command = match worker_binary {
+                    Some(binary) => Command::new(binary),
+                    None => crate::pi_runtime::command().map_err(io::Error::other)?,
                 };
                 let dir = tempfile::tempdir()?;
-                let mut command = Command::new(binary);
                 Host::configure(&mut command, dir.path())?;
                 let (root, saved) =
                     crate::shob_storage::pi_session(&worker_cwd, session.as_deref())?;

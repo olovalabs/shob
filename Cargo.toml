@@ -54,6 +54,7 @@ earshot = "1.2.2"
 flate2 = "1"
 libloading = "0.8"
 tar = "0.4"
+lzma-rust2 = { version = "0.22", default-features = false, features = ["std", "optimization", "xz"] }
 zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(all(any(target_os = "linux", target_os = "macos", windows), any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
@@ -97,6 +98,7 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 sha2 = "0.10"
 flate2 = "1"
 tar = "0.4"
+lzma-rust2 = { version = "0.22", default-features = false, features = ["std", "optimization", "xz"] }
 zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.build-dependencies]

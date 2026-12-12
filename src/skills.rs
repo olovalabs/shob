@@ -54,7 +54,7 @@ pub(crate) fn add_shob_skills(command: &mut Command) {
 }
 
 pub async fn discover(cwd: &Path) -> Result<Catalog, String> {
-    let mut command = Command::new(crate::pi_runtime::binary()?);
+    let mut command = crate::pi_runtime::command()?;
     // Let Pi decide project trust and package resources, without running extensions or MCP.
     command.current_dir(cwd).args([
         "--mode",

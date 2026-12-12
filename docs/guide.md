@@ -183,6 +183,20 @@ For an optimized release build:
 cargo build --release
 ```
 
+To reproduce the official release's bundled Node and Pi on Linux x64, prepare
+the locked runtime before compiling. This needs Python 3.11+, Node/npm and
+`strip` on the build machine, but no separate Node or Pi install at runtime:
+
+```bash
+python3 scripts/bundle-node-pi.py --target x86_64-unknown-linux-gnu --output target/pi-node.tar.xz
+SHOB_PI_NODE_XZ="$PWD/target/pi-node.tar.xz" cargo build --locked --release
+```
+
+Use the matching native target on other platforms. The bundle keeps Pi's
+production code, essential runtime help and license files. It omits examples,
+source maps, TypeScript declarations, other non-runtime docs, and the original
+source trees of the locked OpenAI and Anthropic SDKs.
+
 For a smaller executable, use `cargo build --release --no-default-features`. C++, C#, Scala, SQL, and Swift display as plain text in file previews, diffs, and chat code blocks. The default build includes all five highlighters.
 
 To install the command from source, run `cargo install --path . --locked` and make sure Cargo’s `bin` directory is on your `PATH`. For a portable download, put the `shob` executable or AppImage (named `shob`) in a directory on your `PATH`.

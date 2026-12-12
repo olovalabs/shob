@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -118,7 +118,7 @@ async fn complete(
 ) -> Option<String> {
     let work = async {
         let mut child = smol::unblock(move || {
-            let mut command = Command::new(crate::pi_runtime::binary().ok()?);
+            let mut command = crate::pi_runtime::command().ok()?;
             command.current_dir(cwd);
             #[cfg(windows)]
             {

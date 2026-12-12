@@ -140,10 +140,16 @@ Environment overrides: `SHOB_DATA_DIR=/absolute/path` (derives config/state/logs
 
 ### 2.6 Bundled Pi agent
 
-Shob embeds one target-specific Pi release archive, not an agent library. The
-build verifies the pinned SHA-256; the host checks the extracted files before
-launching a private, versioned copy. Installation, provider discovery, process
-startup and teardown stay off GPUI. Bundled chat never resolves Pi from PATH. Explicitly selected installed Pi uses the same RPC client.
+Shob embeds one target-specific Pi payload, not an agent library. Portable
+release builds package the locked Pi production modules and a pinned Node
+executable. The bundle omits examples, source maps, TypeScript declarations
+and non-runtime sources and docs, but keeps license files and the help pages
+referenced by authentication and Code Mode. Source builds default to the
+upstream standalone Pi archive. Both formats use a
+private, versioned cache and verify the extracted files against the manifest
+compiled into Shob. Installation, provider discovery, process startup and
+teardown stay off GPUI. Bundled chat needs neither Pi nor Node on PATH.
+Explicitly selected installed Pi uses the same RPC client.
 
 - **Lifecycle.** One Pi RPC process per active native conversation. A bounded
   stdin writer queues prompts until the extension handshake succeeds. A prompt

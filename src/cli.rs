@@ -4,8 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn run_pi(args: impl Iterator<Item = String>) -> Result<std::process::ExitCode> {
-    let binary = crate::pi_runtime::binary().map_err(anyhow::Error::msg)?;
-    let mut command = std::process::Command::new(binary);
+    let mut command = crate::pi_runtime::command().map_err(anyhow::Error::msg)?;
     command.args(args).env("PI_SKIP_VERSION_CHECK", "1");
     const SESSION_DIR: &str = "PI_CODING_AGENT_SESSION_DIR";
     if std::env::var_os(SESSION_DIR).is_none_or(|path| path.is_empty()) {

@@ -2,24 +2,44 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use sha2::{Digest, Sha256};
 
 static ARCHIVE: &[u8] = include_bytes!(env!("SHOB_PI_ARCHIVE_PATH"));
 const RELEASE: &str = env!("SHOB_PI_RELEASE");
-const BINARY: &str = if cfg!(windows) { "pi.exe" } else { "pi" };
+const BINARY: &str = match (cfg!(bundled_node_pi), cfg!(windows)) {
+    (true, true) => "node.exe",
+    (true, false) => "node",
+    (false, true) => "pi.exe",
+    (false, false) => "pi",
+};
 type FileSpec = (u64, bool, [u8; 32]);
 static MANIFEST: &[(&str, Option<FileSpec>)] =
     include!(concat!(env!("OUT_DIR"), "/pi_manifest.rs"));
 
 /// Blocking: verify the runtime before each launch, never on the GPUI thread.
-pub(crate) fn binary() -> Result<PathBuf, String> {
+pub(crate) fn command() -> Result<Command, String> {
     let cache = std::path::absolute(crate::paths::data_dir().join("cache/pi"))
         .map_err(|e| format!("Locate Pi cache: {e}"))?;
     let path = install(&cache).map_err(|e| format!("Prepare Pi in {}: {e}", cache.display()))?;
     crate::agent_auth::prepare_pi_config()?;
-    Ok(path)
+    Ok(command_at(&path))
+}
+
+fn command_at(path: &Path) -> Command {
+    let mut command = Command::new(path);
+    if cfg!(bundled_node_pi) {
+        command
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .arg(
+                path.with_file_name("node_modules")
+                    .join("@earendil-works/pi-coding-agent/dist/bundle/cli.js"),
+            );
+    }
+    command
 }
 
 fn install(cache: &Path) -> io::Result<PathBuf> {
@@ -55,10 +75,15 @@ fn install(cache: &Path) -> io::Result<PathBuf> {
 
     let staging = tempfile::tempdir_in(cache)?;
     let payload = staging.path().join("pi");
-    #[cfg(unix)]
-    tar::Archive::new(flate2::read::GzDecoder::new(ARCHIVE)).unpack(staging.path())?;
-    #[cfg(windows)]
-    zip::ZipArchive::new(io::Cursor::new(ARCHIVE))?.extract(&payload)?;
+    if cfg!(bundled_node_pi) {
+        let decoder = lzma_rust2::XzReader::new_mem_limit(ARCHIVE, false, 65536);
+        tar::Archive::new(decoder).unpack(staging.path())?;
+    } else {
+        #[cfg(unix)]
+        tar::Archive::new(flate2::read::GzDecoder::new(ARCHIVE)).unpack(staging.path())?;
+        #[cfg(windows)]
+        zip::ZipArchive::new(io::Cursor::new(ARCHIVE))?.extract(&payload)?;
+    }
     fs::write(
         payload.join("LICENSE"),
         include_bytes!("../assets/pi-LICENSE"),
@@ -119,6 +144,30 @@ fn verify(root: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(bundled_node_pi)]
+    #[test]
+    fn bundled_node_runs_pi_without_inherited_node_options() {
+        let cache = tempfile::tempdir().unwrap();
+        let binary = install(&cache.path().join("pi")).unwrap();
+        let mut command = command_at(&binary);
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| key == "NODE_OPTIONS" && value.is_none())
+        );
+        let output = command
+            .env("PI_CODING_AGENT_DIR", cache.path().join("home"))
+            .env("PI_SKIP_VERSION_CHECK", "1")
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            RELEASE.split('-').next().unwrap()
+        );
+    }
 
     #[test]
     fn cached_payload_rejects_substituted_and_extra_files() {

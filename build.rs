@@ -80,9 +80,31 @@ fn bundle_pi() {
 
     const VERSION: &str = "1.10.0";
     println!("cargo:rerun-if-env-changed=SHOB_PI_ARCHIVE");
+    println!("cargo:rerun-if-env-changed=SHOB_PI_NODE_XZ");
+    println!("cargo:rustc-check-cfg=cfg(bundled_node_pi)");
     println!("cargo:rerun-if-changed=assets/pi-LICENSE");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    if let Some(source) = env::var_os("SHOB_PI_NODE_XZ") {
+        assert!(
+            env::var_os("SHOB_PI_ARCHIVE").is_none(),
+            "Set only one Pi archive override"
+        );
+        let source = fs::canonicalize(source).expect("Locate SHOB_PI_NODE_XZ");
+        println!("cargo:rerun-if-changed={}", source.display());
+        let manifest = pi_manifest(fs::File::open(&source).unwrap(), os == "windows", true);
+        let mut hash = Sha256::new();
+        io::copy(&mut fs::File::open(&source).unwrap(), &mut hash).unwrap();
+        fs::write(out.join("pi_manifest.rs"), manifest).unwrap();
+        println!("cargo:rustc-cfg=bundled_node_pi");
+        println!(
+            "cargo:rustc-env=SHOB_PI_RELEASE={VERSION}-node-{:x}",
+            hash.finalize()
+        );
+        println!("cargo:rustc-env=SHOB_PI_ARCHIVE_PATH={}", source.display());
+        return;
+    }
     let (asset, digest) = match (os.as_str(), arch.as_str()) {
         ("linux", "x86_64") => (
             "pi-linux-x64.tar.gz",
@@ -110,7 +132,6 @@ fn bundle_pi() {
         ),
         _ => panic!("Pi {VERSION} has no release for {os}/{arch}"),
     };
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let archive = out.join(format!("{VERSION}-{asset}"));
     let verified = |path: &std::path::Path| -> io::Result<bool> {
         let mut hash = Sha256::new();
@@ -148,12 +169,12 @@ fn bundle_pi() {
     println!("cargo:rustc-env=SHOB_PI_RELEASE={VERSION}-{digest}");
     println!("cargo:rustc-env=SHOB_PI_ARCHIVE_PATH={}", archive.display());
     println!("cargo:rerun-if-changed={}", archive.display());
-    let manifest = pi_manifest(fs::File::open(archive).unwrap(), os == "windows");
+    let manifest = pi_manifest(fs::File::open(archive).unwrap(), os == "windows", false);
     fs::write(out.join("pi_manifest.rs"), manifest).unwrap();
 }
 
 // Trust only the pinned archive, never a manifest stored alongside the cached executable.
-fn pi_manifest(archive: std::fs::File, windows: bool) -> String {
+fn pi_manifest(archive: std::fs::File, windows: bool, node_bundle: bool) -> String {
     use sha2::{Digest, Sha256};
     use std::{collections::BTreeMap, io, path::Path};
 
@@ -170,7 +191,7 @@ fn pi_manifest(archive: std::fs::File, windows: bool) -> String {
         });
         assert!(entries.insert(name, file).is_none());
     };
-    if windows {
+    if windows && !node_bundle {
         let mut zip = zip::ZipArchive::new(archive).unwrap();
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).unwrap();
@@ -183,7 +204,12 @@ fn pi_manifest(archive: std::fs::File, windows: bool) -> String {
             );
         }
     } else {
-        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+        let input: Box<dyn io::Read> = if node_bundle {
+            Box::new(lzma_rust2::XzReader::new_mem_limit(archive, false, 65536))
+        } else {
+            Box::new(flate2::read::GzDecoder::new(archive))
+        };
+        let mut tar = tar::Archive::new(input);
         for entry in tar.entries().unwrap() {
             let mut entry = entry.unwrap();
             let kind = entry.header().entry_type();
@@ -203,8 +229,18 @@ fn pi_manifest(archive: std::fs::File, windows: bool) -> String {
         false,
         &mut &include_bytes!("assets/pi-LICENSE")[..],
     );
-    let binary = if windows { "pi.exe" } else { "pi" };
+    let binary = match (node_bundle, windows) {
+        (true, true) => "node.exe",
+        (true, false) => "node",
+        (false, true) => "pi.exe",
+        (false, false) => "pi",
+    };
     assert!(entries[binary].is_some_and(|(_, executable, _)| windows || executable));
+    if node_bundle {
+        assert!(
+            entries["node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"].is_some()
+        );
+    }
     format!("&{:?}", entries.into_iter().collect::<Vec<_>>())
 }
 

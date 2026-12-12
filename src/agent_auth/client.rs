@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -126,7 +126,7 @@ enum Message {
 }
 
 fn start_pi() -> Result<(async_process::Child, tempfile::TempDir), String> {
-    let mut command = Command::new(crate::pi_runtime::binary()?);
+    let mut command = crate::pi_runtime::command()?;
     let agent_dir = config::agent_dir()?;
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]

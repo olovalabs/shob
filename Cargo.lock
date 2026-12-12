@@ -4771,6 +4771,9 @@ name = "lzma-rust2"
 version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7277c9742229dc25243236d578b6471a798c554512c6f6a04365ec2e87c2a3bb"
+dependencies = [
+ "sha2 0.11.0",
+]
 
 [[package]]
 name = "mac"
@@ -7728,6 +7731,7 @@ dependencies = [
  "ksni",
  "libc",
  "libloading",
+ "lzma-rust2",
  "mach2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
