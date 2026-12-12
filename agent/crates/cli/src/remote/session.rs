@@ -299,6 +299,10 @@ impl RemoteSession {
                 content_index,
                 ..
             } => {
+                if event_type == "start" {
+                    self.open_thinking = None;
+                    return;
+                }
                 let Some(delta) = delta else { return };
                 if delta.is_empty() {
                     return;

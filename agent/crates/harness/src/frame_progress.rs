@@ -1120,19 +1120,26 @@ impl FrameRecordingEmitter {
     /// Without this, salvage would replay it again on a crash and duplicate the
     /// message: the run-wide `ClearRun` marker only arrives at the end of the run.
     pub async fn clear_stream(&self, stream_index: usize) -> HarnessResult<()> {
-        if let Some(progress) = &self.shared.volatile {
-            if let Some(run) = progress.lock().unwrap().runs.get_mut(&self.shared.run_id) {
+        Self::clear_stream_records(&self.shared, stream_index).await
+    }
+
+    async fn clear_stream_records(
+        shared: &RecorderShared,
+        stream_index: usize,
+    ) -> HarnessResult<()> {
+        if let Some(progress) = &shared.volatile {
+            if let Some(run) = progress.lock().unwrap().runs.get_mut(&shared.run_id) {
                 run.remove(&stream_index);
             }
             return Ok(());
         }
-        self.shared
+        shared
             .flush_frames(FrameFlushReason::ClearStreamBefore)
             .await?;
-        self.shared
+        shared
             .append_frame_record(stream_index, AssistantFrameOp::ClearStream, None)
             .await?;
-        self.shared
+        shared
             .flush_frames(FrameFlushReason::ClearStreamAfter)
             .await
     }
@@ -1199,6 +1206,25 @@ impl AgentEmitter for FrameRecordingEmitter {
                     assistant_message_event,
                     ..
                 } => {
+                    // A provider restart is a new attempt at the same logical
+                    // assistant message. Retire the old physical stream and let
+                    // the replacement get a new index: cleared streams never replay.
+                    if matches!(assistant_message_event, AssistantMessageEvent::Start { .. }) {
+                        let previous = shared
+                            .state
+                            .lock()
+                            .unwrap()
+                            .current
+                            .take()
+                            .map(|(index, _)| index);
+                        if let Some(index) = previous {
+                            if let Err(error) =
+                                FrameRecordingEmitter::clear_stream_records(&shared, index).await
+                            {
+                                tracing::warn!(stream_index = index, %error, "could not retire abandoned assistant frames");
+                            }
+                        }
+                    }
                     FrameRecordingEmitter::record(&shared, assistant_message_event).await;
                 }
                 AgentEvent::MessageEnd {
@@ -1322,6 +1348,46 @@ mod volatile_tests {
                 .is_empty());
         }
     }
+    #[tokio::test]
+    async fn restart_discards_abandoned_progress_and_recovers_only_the_new_attempt() {
+        for volatile in [false, true] {
+            let session = session(volatile);
+            let recorder = FrameRecordingEmitter::new(
+                Arc::new(CollectorEmitter::default()),
+                session.clone(),
+                "main",
+                "run",
+            );
+            for event in events() {
+                recorder.emit(event).await;
+            }
+            let mut replacement = events();
+            let AgentEvent::MessageStart {
+                message: AgentMessage::Assistant(partial),
+                ..
+            } = replacement.remove(0)
+            else {
+                panic!("assistant start")
+            };
+            let partial = Arc::new(*partial);
+            recorder
+                .emit(AgentEvent::MessageUpdate {
+                    message_id: None,
+                    message: Arc::clone(&partial),
+                    assistant_message_event: AssistantMessageEvent::Start { partial },
+                })
+                .await;
+            for event in replacement.into_iter().take(2) {
+                recorder.emit(event).await;
+            }
+            recorder.flush().await.unwrap();
+            let streams = replay_run_streams(&session, "run").await.unwrap();
+            assert_eq!(streams.len(), 1);
+            assert_eq!(streams[0].stream_index, 1);
+            assert_eq!(streams[0].message.content, [Content::text("ahead")]);
+        }
+    }
+
     #[tokio::test]
     async fn reserved_identity_survives_binding_before_first_frame_in_both_modes() {
         for volatile in [false, true] {

@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -55,7 +56,8 @@ class RepositoryBenchmarkTest(unittest.TestCase):
                                          paired_results=4, paired_dispatches=3, successful_dispatches=2,
                                          invalid_identities=0, recorded_requests=0, unmatched_events=0,
                                          unpaired_requests=0, lost_events=0, repeated_reads=1, first_request_s=1,
-                                         first_tool_s=3, first_edit_attempt_s=4, input=123, cacheRead=7))
+                                         first_tool_s=3, first_edit_attempt_s=4, input=123, cacheRead=7,
+                                         reasoning=None, reasoning_reported_turns=0))
         self.assertNotIn("not retained", repr(vars(turn)))
 
         row = dict(agent="shob", task="fixture", repeat=1, state="pass", seconds=1,
@@ -65,6 +67,31 @@ class RepositoryBenchmarkTest(unittest.TestCase):
         self.assertEqual(tools["successful_dispatches"], 2)
         row["attempts"].append("timeout")
         self.assertIsNone(bench.summary([row])["shob"]["tools"]["dispatch_pair_rate"])
+
+    def test_reasoning_token_coverage_is_distinct_from_zero(self):
+        turn = bench.Turn()
+        for usage in ({"reasoning": 0}, {"reasoningTokens": 7}, {}):
+            turn.event({"type": "message_end", "message": {
+                "role": "assistant", "usage": usage, "content": []}}, 1)
+            if "reasoning" in usage:
+                self.assertEqual(turn.stats["reasoning"], 0)
+            if "reasoningTokens" in usage:
+                self.assertEqual(turn.stats["reasoning"], 7)
+        self.assertEqual(turn.stats["reasoning_reported_turns"], 2)
+        self.assertIsNone(turn.stats["reasoning"])
+
+    def test_timeout_preserves_observed_metrics_as_partial(self):
+        payload = '{"type":"message_end","message":{"role":"assistant","usage":{"reasoning":2},"content":[]}}'
+        command = [sys.executable, "-c",
+                   f"import time; print({payload!r}, flush=True); time.sleep(10)", "--"]
+        opts = argparse.Namespace(repairs=0, model="p/m", thinking="low",
+                                  timeout=0.5, events=True)
+        row = bench.run("shob", command, "lookup", 0, opts)
+        self.assertEqual(row["state"], "timeout")
+        self.assertEqual(row["measurements"][0]["model_turns"], 1)
+        self.assertTrue(row["measurements"][0]["partial"])
+        self.assertEqual(row["measurements"][0]["reasoning_reported_turns"], 1)
+        self.assertIsNone(row["measurements"][0]["reasoning"])
 
     def test_unknown_dispatch_support_is_not_zero_and_denial_is_not_an_edit(self):
         for supported in (False, True):
