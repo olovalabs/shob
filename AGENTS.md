@@ -65,7 +65,7 @@ We need to be on the same page with terminology. When communicating, use this la
 
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling work done, walk this list and say which entries applied:
 
-- **Platforms.** Linux (Wayland and X11), macOS, and Windows all build and run. Linux needs the system packages listed in the README; platform paths go through `src/paths.rs`.
+- **Platforms.** Linux (Wayland and X11), macOS, and Windows all build and run. Linux needs the system packages listed in the [user guide](docs/guide.md#prerequisites); platform paths go through `src/paths.rs`.
 - **Pane modes.** Every pane has two modes: terminal view and agent chat. A capability usually belongs in both or must explicitly not apply to one. Each pane keeps its own conversation, model, and thinking level.
 - **Status sources.** A status or attention change must behave correctly from all five sources. Screen detection can only see what a regex can see; the socket is authenticated by `pane_generation`.
 - **Integrations.** Claude Code, Codex, Pi, OMP, OpenCode, and Command Code each have an integration surface (`shob integration setup|status|doctor|remove`). Agent-shaped features need a decision per integration, even if the decision is "not supported here".
@@ -123,7 +123,7 @@ Most code changes do not need a documentation change. Agents can read the code.
 
 - `ARCHITECTURE.md` carries subsystem design, constraints that span components, data flows, and the reasons behind the performance architecture. Before adding a paragraph, ask what a maintainer would get wrong without it. If reading the relevant code answers the question, leave it out.
 - Do not document every feature, enumerate fields or methods, narrate control flow, or append PR summaries. Types, tests, and code already record the implementation.
-- `README.md` is user-facing: what a feature does, how to start it, and anything unintuitive (environment variables, data locations, provider setup). A settings path is useful; descriptions of visible buttons and layouts are not.
+- The root `README.md` is maintainer-only. Agents must not edit, rename, delete, or replace it, or bypass its protection. Put user-facing documentation in `docs/guide.md` and flag any README changes for a maintainer.
 - When a documented decision or constraint changes, rewrite or remove the affected text. Do not append another account of the new behavior.
 
 ## How it works
@@ -165,5 +165,5 @@ Architecture and its constraints: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Additional tips
 
-- Environment variables are the configuration surface for development and debugging (`SHOB_DATA_DIR`, `SHOB_DISABLE_RESTORE`, `SHOB_STREAM_TIMINGS`, `SHOB_DIAGNOSTICS`, `SHOB_NO_SOUND`, `SHOB_AGENT_BACKEND`, `SHOB_AGENT_BROWSER_BIN`). When you add one, follow the naming pattern and document it in the README section it belongs to.
+- Environment variables are the configuration surface for development and debugging (`SHOB_DATA_DIR`, `SHOB_DISABLE_RESTORE`, `SHOB_STREAM_TIMINGS`, `SHOB_DIAGNOSTICS`, `SHOB_NO_SOUND`, `SHOB_AGENT_BACKEND`, `SHOB_AGENT_BROWSER_BIN`). When you add one, follow the naming pattern and document it in the relevant section of `docs/guide.md`.
 - Security matters, but should not be over-indexed on for dev-only diagnostics paths. The status socket's authentication is not one of those paths — it is a real boundary.

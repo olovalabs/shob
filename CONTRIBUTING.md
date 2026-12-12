@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to Shob! Shob is an open-source, GPU-accelerated terminal emulator designed for orchestrating autonomous AI coding agents across multiple development projects.
 
-This guide outlines our development workflow, standards, and testing procedures.
+This guide outlines our development workflow, standards, and testing procedures. If you plan to publish a fork, see the [Trademark and Branding Policy](TRADEMARK.md).
 
 ---
 

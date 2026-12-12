@@ -32,6 +32,20 @@ Browser runs on x64 and ARM64 Linux, macOS, and Windows. The address bar opens H
 
 On Linux, Browser audio plays through PulseAudio or PipeWire’s PulseAudio compatibility service. The Linux sandbox can play sound but cannot record from your microphone or system audio.
 
+To install the shared Chromium engine without opening the panel, run `shob browser install` (or `cargo run --locked -- browser install` from source). To see Chromium’s terminal logs, start Shob with `SHOB_DIAGNOSTICS=1`.
+
+### Canvas
+
+Open **Canvas** from an agent thread’s right panel, or start a request with `@canvas`, for example `@canvas build an interactive checklist`. Chat previews the artifact inline, and past artifacts can be reopened from their cards. Canvas uses the same Chromium engine as Browser and may download it on first use. Frameworks such as React must be bundled locally; external requests aren’t supported.
+
+For multi-file artifacts, create a named folder under `.shob/canvas/` in the active project with an `index.html` and local, relative asset URLs. The preview gets a private copy of the folder, not access to the rest of the project. Bundles are limited to 128 MiB and 256 entries. Agents can use installed tools such as FFmpeg to generate WebM clips under their normal tool permissions.
+
+Canvas saves its source with the thread. Inline chat and the right panel share one live preview. Temporary state, such as form values, resets when you reopen it.
+
+### Charts and diagrams
+
+Desktop agent chat renders supported `shob-chart` blocks as interactive charts and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and slide selections are temporary. Simple Mermaid flowcharts and sequence diagrams open as expandable previews rendered locally without JavaScript. Unsupported diagrams remain readable as source.
+
 ### Sidebar
 
 The sidebar groups pinned and active threads above the Working, Snoozed, and Settled shelves. In the project filter, Shift-click projects to combine scopes or turn on **Project folders** for collapsible project groups. Ctrl/Cmd-click threads to select multiple rows; Shift-click extends the selection. Drag or right-click to act on the selection. Archived threads can be restored from Settings.
@@ -87,6 +101,10 @@ If your current release predates the updater, install the first release that inc
 With `shob` on your `PATH`, run `shob` from any project folder to start the coding-agent TUI in your current terminal. If no provider is connected, use `/login` inside the TUI. For scripts, configure credentials with `shob auth login --provider <id>`. Run `shob gui` to open the desktop workspace, or `shob --help` for CLI options. Both modes ship in the same executable.
 
 Press `Ctrl+V` or `Alt+V` in the TUI to attach a copied image. Each image gets an inline label such as `[Image 1]`. Reference those numbers in your instructions or delete a label to omit its image. Use `Alt+V` if your terminal intercepts `Ctrl+V`.
+
+### Install count
+
+On its first desktop launch, Shob sends a random local install ID to `telemetry.peermeld.com`. If the request fails, Shob retries on a later launch. After the server accepts it, Shob stops sending. This counts installs, not people; reinstalling creates a new count only if the local ID is lost. No usage or device details are collected, and the server uses the source IP only for rate limiting. Scratch launches with `SHOB_DISABLE_RESTORE=1` do not register.
 
 ### npm launcher
 
@@ -228,6 +246,10 @@ Project scripts are saved per project in `settings.json` and run in a new termin
 
 Native agent tools support opt-in compact shell results (`output_mode: "compact"`), saved-log inspection with `output`, compact and paged bgrep search through `grep`, and up to eight independent read-only operations in `batch`, with up to four running at a time. Compact shell results retain diagnostics and link to the complete sanitized log. Raw shell output is the default. The TUI and native agent chat share these tools through the embedded and legacy RPC backends. In the TUI, press `Ctrl+O` to expand the individual results of a batch.
 
+The agent’s `grep` tool requires [bgrep](https://blood-lang.org/bgrep). Install it on `PATH` or set `SHOB_BGREP_BIN` to its absolute path. From a source checkout, `python3 scripts/install-bgrep.py` uses curl to verify and install the pinned version in `~/.local/bin`, which the desktop app also checks. Use `--baseline` on older x86-64 Linux CPUs. The installer does not overwrite an existing binary.
+
+On Linux and macOS, the agent runs simple literal `echo` and `printf` commands without spawning Bash when it can preserve their behavior. Set `SHOB_NATIVE_SHELL=0` to disable this fast path. It does not affect terminal panes.
+
 Native agents call workspace tools directly. Large Rust, JavaScript, TypeScript and Python files can open as an outline. To request exact code, specify line ranges (`src/main.rs:12-24,80-92`), a symbol, or `:raw`. `ast_grep` and `ast_edit` use tree-sitter queries. `edit_many` checks all replacements before writing and attempts rollback on failure. Individual replacements use atomic renames, not a crash-proof transaction across files.
 
 **Codemode** is optional. It runs JavaScript in Shob’s QuickJS sandbox to combine dependent operations or summarize results. It has no direct filesystem, network or shell access. Nested calls still go through the active tool set, approval policy and Plan Mode. Expand a call to see its result or error. **Combined output** shows what the script returned, which can differ from any individual call’s result. `--exclude-tools codemode` disables scripting in the standalone agent or TUI.
@@ -289,6 +311,22 @@ In **Settings → Appearance**, turn on **Conversation minimap** to preview and 
 For status diagnostics, `SHOB_STATUS_TRACE=1` logs state transitions and their
 evidence. `SHOB_STATUS_DEBUG=1` logs every detection pass, including excerpts
 from the terminal screen.
+
+### Voice dictation and playback
+
+**Read aloud** plays an agent answer locally. Linux needs `espeak-ng` on `PATH`; macOS and Windows use the system voice. Select the same control again to stop playback.
+
+Download a model in **Settings → Voice → Models** and set it as the default to show the mic in the composer. **Settings → Voice → Input Device** lets you follow the system default or save a specific microphone. Linux needs PipeWire’s `pw-record` and `pw-dump`. On macOS, allow microphone access when prompted. Windows uses GGUF models and may need the [x64 Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+
+The first use downloads the speech model’s engine. Transcription runs locally and goes into the draft without sending it. Larger models need more RAM and may only add text after a pause.
+
+In **Settings → Voice → Cleanup**, choose **Install local cleanup** to download the optional engine and Hex’s 27 MB model. If you already have the model, **Install cleanup engine** reuses it. With **Clean** and an English-only speech model selected, Shob removes fillers, stutters, and self-corrections and formats spoken email addresses and times locally. If cleanup fails or the engine is unavailable, you still get the original transcript. **Off** keeps the files without using them; **Remove local cleanup** frees the space. For source builds, see [Installation](#installation).
+
+If you choose a provider or ACP model for cleanup instead, Shob sends it the buffered transcript, not the audio. OpenCode, native Pi, and Oh My Pi run cleanup in a separate session with tools disabled. Choose a model that can run without extended reasoning.
+
+To dictate into another app, record a shortcut in **Settings → Voice → Desktop**. While Shob is open, press it once to record and again to stop. Shob applies your cleanup settings, puts the transcript on the clipboard, and pastes into the focused app. On Linux and Windows, choose **Terminal (Ctrl+Shift+V)** if the target uses that shortcut. On macOS, grant Shob Accessibility access. On Wayland, install `wl-clipboard`, approve the shortcut when saving it, and approve keyboard access on the first paste. The compositor must support the Global Shortcuts and Remote Desktop portals and layer-shell overlays.
+
+When a tray or menu-bar icon is available, closing the workspace window keeps Shob, its sessions, and desktop dictation running. Use **Open Shob** or **Quit Shob** from the icon. To turn this off, go to **Settings → Restore → Keep Shob running when the window closes**. This does not start Shob at login.
 
 ### Idle sessions
 

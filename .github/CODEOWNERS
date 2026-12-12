@@ -1,0 +1,3 @@
+# Require code-owner approval on main to enforce this review policy.
+/README.md @seraprogrammer
+/.github/CODEOWNERS @seraprogrammer
