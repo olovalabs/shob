@@ -1,4 +1,4 @@
-use embedded::{MAX_BATCH_CALLS, MAX_BATCH_OUTPUT_BYTES};
+use crate::agent_protocol::{MAX_BATCH_CALLS, MAX_BATCH_OUTPUT_BYTES};
 use gpui::{
     Div, InteractiveElement, KeyDownEvent, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -45,9 +45,10 @@ pub fn calls(input: Option<&Value>, input_bytes: usize) -> BatchCalls {
         .take(MAX_BATCH_CALLS)
         .map(|call| {
             let name = call.get("tool").and_then(Value::as_str).unwrap_or("tool");
-            let view = tool_view(name, "", Some(call));
+            let args = call.get("args").unwrap_or(call);
+            let view = tool_view(name, "", Some(args));
             let change_counts =
-                tool_input_change_counts(name, &view.title, Some(call), input_bytes);
+                tool_input_change_counts(name, &view.title, Some(args), input_bytes);
             Call {
                 title: view.title.into(),
                 subtitle: view.subtitle.into(),

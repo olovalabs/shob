@@ -1,31 +1,3 @@
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum ProviderSection {
-    Connected,
-    Popular,
-    Services,
-}
-
-impl ProviderSection {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Connected => "Connected",
-            Self::Popular => "Popular",
-            Self::Services => "Services",
-        }
-    }
-}
-
-fn popular_provider_rank(id: &str) -> usize {
-    match id {
-        "opencode-go" => 0,
-        "openai" => 1,
-        "github-copilot" | "copilot" => 2,
-        "anthropic" => 3,
-        "google" => 4,
-        _ => usize::MAX,
-    }
-}
-
 impl AppState {
     fn render_agent_auth(
         &self,
@@ -117,9 +89,11 @@ impl AppState {
             name: SharedString,
             icon: SharedString,
             ready: bool,
+            stored: bool,
+            custom: bool,
         }
         enum Row {
-            Section(ProviderSection),
+            Section(&'static str),
             Provider(usize, ProviderRow),
             Message(SharedString),
             Retry,
@@ -132,51 +106,23 @@ impl AppState {
             .data
             .providers
             .iter()
-            .filter(|provider| {
-                agent_auth::provider_visible_in_chat_ui(&provider.id)
-                    && provider.source.as_deref() != Some("anonymous")
-            })
             .filter_map(|provider| {
-                let (title, description) = provider_metadata(&provider.id);
-                let name = provider.name.as_deref().unwrap_or(if title.is_empty() {
-                    &provider.id
-                } else {
-                    title
-                });
+                let name = provider.name.as_deref().unwrap_or(&provider.id);
                 if !query.is_empty()
                     && !name.to_lowercase().contains(&query)
                     && !provider.id.to_lowercase().contains(&query)
-                    && !title.to_lowercase().contains(&query)
-                    && !description.to_lowercase().contains(&query)
                 {
                     return None;
                 }
-                let rank = popular_provider_rank(&provider.id);
-                let section = if provider.ready {
-                    ProviderSection::Connected
-                } else if rank < usize::MAX {
-                    ProviderSection::Popular
-                } else {
-                    ProviderSection::Services
-                };
-                Some((section, rank, name, provider))
+                Some((name, provider))
             })
             .collect();
-        providers.sort_by_key(|(section, rank, _, provider)| {
-            (
-                *section,
-                if *section == ProviderSection::Popular {
-                    *rank
-                } else {
-                    0
-                },
-                provider.id.as_str(),
-            )
-        });
+        providers.sort_unstable_by_key(|(name, provider)| (!provider.ready, *name));
 
-        let mut rows = Vec::with_capacity(providers.len() + 4);
+        let mut rows = Vec::with_capacity(providers.len() + 3);
         let mut section = None;
-        for (index, (group, _, name, provider)) in providers.into_iter().enumerate() {
+        for (index, (name, provider)) in providers.into_iter().enumerate() {
+            let group = if provider.ready { "Connected" } else { "Services" };
             if section != Some(group) {
                 rows.push(Row::Section(group));
                 section = Some(group);
@@ -188,6 +134,8 @@ impl AppState {
                     name: name.to_owned().into(),
                     icon: provider_icon_path_for(&provider.id, provider.custom),
                     ready: provider.ready,
+                    stored: provider.source.as_deref() == Some("stored"),
+                    custom: provider.custom,
                 },
             ));
         }
@@ -242,7 +190,7 @@ impl AppState {
                         };
                         match &rows[index] {
                             Row::Section(section) => {
-                                let label = section.label();
+                                let label = *section;
                                 row()
                                     .debug_selector(move || format!("auth-section-{label}"))
                                     .items_end()
@@ -256,6 +204,7 @@ impl AppState {
                                 let index = *index;
                                 let id = item.id.clone();
                                 let ready = item.ready;
+                                let show_models = ready && item.stored && !item.custom;
                                 row()
                                     .id(("auth-provider", index))
                                     .debug_selector(move || format!("auth-provider-{index}"))
@@ -282,7 +231,7 @@ impl AppState {
                                             },
                                         ),
                                     )
-                                    .when(ready, |row| {
+                                    .when(ready && item.stored, |row| {
                                         let disconnect_id = id.clone();
                                         row.child(div().flex_1()).child(
                                             div()
@@ -336,7 +285,7 @@ impl AppState {
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
-                                        if ready {
+                                        if show_models {
                                             this.set_agent_dialog_page(
                                                 pane_id,
                                                 AgentDialogPage::Models,
@@ -372,7 +321,6 @@ impl AppState {
                                         .and_then(|pane| pane.chat.auth.as_mut())
                                     {
                                         auth.error = None;
-                                        auth.discover_auth_methods();
                                         this.agent_catalog.refresh();
                                         cx.notify();
                                     }
@@ -497,9 +445,10 @@ impl AppState {
         let tokens = self.tokens(cx);
         let catalog = &self.agent_catalog;
         let name = catalog.provider_name(selected);
-        let methods = agent_auth::auth_methods(selected, &auth.cwd);
+        let methods = agent_auth::auth_methods(selected);
         let provider = catalog.data.providers.iter().find(|p| p.id == selected);
         let connected = provider.is_some_and(|p| p.ready);
+        let stored = provider.is_some_and(|p| p.source.as_deref() == Some("stored"));
         let focused = auth.input.read(cx).focus_handle().is_focused(window);
         div()
             .flex()
@@ -515,7 +464,15 @@ impl AppState {
                 auth.error.as_ref().or(catalog.error.as_ref()).cloned(),
                 |form, error| form.child(div().text_color(tokens.block_failure).child(error)),
             )
-            .when(connected, |form| {
+            .when(!connected && !stored && !methods.oauth && !methods.api_key, |form| {
+                form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                    .child("Configure credentials for this provider in your environment or Pi settings."))
+            })
+            .when(connected && !stored, |form| {
+                form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                    .child("Connected through the environment or models.json. Remove that setting to disconnect."))
+            })
+            .when(stored, |form| {
                 let id = selected.to_owned();
                 form.child(
                     div()
@@ -526,7 +483,7 @@ impl AppState {
                             div()
                                 .text_size(px(12.0))
                                 .text_color(tokens.text_secondary)
-                                .child("Connected"),
+                                .child(if connected { "Connected" } else { "Stored credential unavailable" }),
                         )
                         .child(
                             provider_form_action(
@@ -597,7 +554,7 @@ impl AppState {
                             div()
                                 .text_size(px(12.0))
                                 .text_color(tokens.text_secondary)
-                                .child(format!("API Key ({}):", agent_auth::key_label(selected))),
+                                .child("API key or provider setup"),
                         )
                         .child(style_auth_input(
                             Input::new(&auth.input).cleanable(true),
@@ -609,11 +566,7 @@ impl AppState {
                                 provider_form_action(
                                     pane_id,
                                     "save-api-key-btn",
-                                    if connected {
-                                        "Update API Key"
-                                    } else {
-                                        "Save Key & Connect"
-                                    },
+                                    "Continue",
                                     !methods.oauth,
                                     true,
                                     tokens,

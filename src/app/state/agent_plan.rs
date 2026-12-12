@@ -12,11 +12,6 @@ impl AppState {
         }) else {
             return;
         };
-        if !pane.chat.can_request_plan() {
-            pane.chat.startup_error = Some("Plan Mode requires the embedded backend.".into());
-            cx.notify();
-            return;
-        }
         pane.chat.plan_mode = !pane.chat.plan_mode;
         pane.chat.pending_plan = None;
         pane.chat.retry_prompt = None;
@@ -92,8 +87,7 @@ impl AppState {
                 cx.notify();
                 return;
             }
-            if !pane.chat.can_request_plan()
-                || !self.start_agent_turn_in_mode(
+            if !self.start_agent_turn_in_mode(
                     pane_id,
                     proposal.implementation_prompt(),
                     cwd,

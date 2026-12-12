@@ -194,7 +194,7 @@ fn usage_replays_multiple_finalized_messages() {
     let mut log = temp_log("usage-messages", MAX_FILE_BYTES);
     log.append_user("first");
     log.append_event(&AgentEvent::Text("answer".into()));
-    log.append_event(&AgentEvent::Usage(embedded::AgentUsage {
+    log.append_event(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
         input: 100,
         output: 20,
         cache_read: 40,
@@ -205,7 +205,7 @@ fn usage_replays_multiple_finalized_messages() {
     log.append_event(&AgentEvent::Done);
     log.append_user("second");
     log.append_event(&AgentEvent::Text("another answer".into()));
-    log.append_event(&AgentEvent::Usage(embedded::AgentUsage {
+    log.append_event(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
         input: 200,
         output: 30,
         cache_read: 80,
@@ -218,7 +218,7 @@ fn usage_replays_multiple_finalized_messages() {
 
     assert_eq!(
         load_usage(log.path()),
-        Some(embedded::AgentUsage {
+        Some(crate::agent_protocol::AgentUsage {
             input: 300,
             output: 50,
             cache_read: 120,
@@ -235,7 +235,7 @@ fn usage_replays_multiple_finalized_messages() {
     // Replaying is read-only and never adds the deltas a second time.
     assert_eq!(
         load_usage(log.path()),
-        Some(embedded::AgentUsage {
+        Some(crate::agent_protocol::AgentUsage {
             input: 300,
             output: 50,
             cache_read: 120,
@@ -255,7 +255,7 @@ fn usage_replay_preserves_unknown_cost() {
     for costs in [[Some(0.25), None, Some(0.5)], [None, Some(0.25), Some(0.5)]] {
         let mut log = temp_log("usage-unknown-cost", MAX_FILE_BYTES);
         for cost in costs {
-            log.append_event(&AgentEvent::Usage(embedded::AgentUsage {
+            log.append_event(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
                 input: 10,
                 output: 2,
                 cache_read: 3,
@@ -267,7 +267,7 @@ fn usage_replay_preserves_unknown_cost() {
         log.flush();
         assert_eq!(
             load_usage(log.path()),
-            Some(embedded::AgentUsage {
+            Some(crate::agent_protocol::AgentUsage {
                 input: 30,
                 output: 6,
                 cache_read: 9,
@@ -290,7 +290,7 @@ fn usage_replay_skips_corrupt_lines_and_absent_usage() {
     log.flush();
     assert_eq!(load_usage(log.path()), None);
 
-    let usage = embedded::AgentUsage {
+    let usage = crate::agent_protocol::AgentUsage {
         input: 15,
         output: 5,
         cache_read: 2,
@@ -310,7 +310,7 @@ fn usage_replay_skips_corrupt_lines_and_absent_usage() {
     .unwrap();
     assert_eq!(
         load_usage(log.path()),
-        Some(embedded::AgentUsage {
+        Some(crate::agent_protocol::AgentUsage {
             input: 30,
             output: 10,
             cache_read: 4,
@@ -340,7 +340,7 @@ fn transcript_snapshot_excludes_later_appends_and_keeps_complete_boundary_lines(
 #[test]
 fn usage_replay_uses_the_transcript_read_bound() {
     let log = temp_log("usage-bounded", MAX_FILE_BYTES);
-    let usage = embedded::AgentUsage {
+    let usage = crate::agent_protocol::AgentUsage {
         input: 10,
         output: 2,
         cache_read: 3,
@@ -412,7 +412,7 @@ fn running_tools_are_not_left_spinning() {
         name: "read".into(),
         input: "".into(),
     });
-    let name = embedded::subagent_tool::NAME.to_owned();
+    let name = crate::agent_protocol::subagent_tool::NAME.to_owned();
     log.append_event(&AgentEvent::ToolStart {
         id: Some("t2".into()),
         name: name.clone(),

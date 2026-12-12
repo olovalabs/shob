@@ -1195,7 +1195,7 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
             &mut pane.chat.messages,
             AgentEvent::ToolStart {
                 id: Some("sub-1".into()),
-                name: embedded::subagent_tool::NAME.into(),
+                name: crate::agent_protocol::subagent_tool::NAME.into(),
                 input: String::new(),
             },
         );
@@ -1225,7 +1225,7 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
             &mut pane.chat.messages,
             AgentEvent::ToolUpdate {
                 id: Some("sub-1".into()),
-                name: embedded::subagent_tool::NAME.into(),
+                name: crate::agent_protocol::subagent_tool::NAME.into(),
                 output: "Native worker preview".into(),
             },
         );

@@ -87,7 +87,7 @@ impl PaneChat {
     fn event_updates_root(event: &agent_bridge::AgentEvent) -> bool {
         use agent_bridge::AgentEvent;
         !matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_))
-            && !matches!(event, AgentEvent::ToolUpdate { name, .. } if name == embedded::subagent_tool::NAME)
+            && !matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
     }
 
     fn editing_files(&self) -> bool {
@@ -105,7 +105,7 @@ impl PaneChat {
                 })
     }
 
-    fn set_usage(&mut self, usage: embedded::AgentUsage) {
+    fn set_usage(&mut self, usage: crate::agent_protocol::AgentUsage) {
         fn compact(count: i64) -> String {
             if count >= 1_000_000 {
                 format!("{:.1}m", count as f64 / 1_000_000.0)
@@ -221,49 +221,14 @@ impl PaneChat {
         {
             return level;
         }
-        if self.fast_mode { "low" } else { "high" }
+        if self.fast_mode { "low" } else { "inherit" }
     }
 
     fn effective_thinking_level(&self) -> String {
-        let levels = self
-            .selected_model
-            .as_ref()
-            .map(|model| model.thinking_levels())
-            .unwrap_or_default();
-        Self::resolve_thinking_level(self.mode_thinking_level(), &levels).to_owned()
+        self.mode_thinking_level().to_owned()
     }
 
-    fn resolve_thinking_level<'a>(requested: &'a str, levels: &'a [String]) -> &'a str {
-        let requested = match requested {
-            "off" | "minimal" => "low",
-            level => level,
-        };
-        if levels.is_empty()
-            || levels.iter().any(|level| level == requested)
-            || matches!(requested, "auto" | "inherit")
-        {
-            return requested;
-        }
-        // Match the backend's nearest-lower clamping when switching models.
-        let order = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-        let requested_index = order
-            .iter()
-            .position(|level| *level == requested)
-            .unwrap_or(0);
-        order[..=requested_index]
-            .iter()
-            .rev()
-            .find(|level| levels.iter().any(|supported| supported == **level))
-            .copied()
-            .unwrap_or(levels[0].as_str())
-    }
-
-    fn can_request_plan(&self) -> bool {
-        !agent_bridge::rpc_backend_requested()
-            || self.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
-    }
-
-    fn ensure_agent(&mut self, cwd: PathBuf, settings: agent_bridge::BridgeSettings) -> Result<(), String> {
+    fn ensure_agent(&mut self, cwd: PathBuf) -> Result<(), String> {
         if self.running
             || (self.bridge.is_some()
                 && !self.auth_refresh_pending
@@ -278,15 +243,13 @@ impl PaneChat {
         let selector = self.selected_model.as_ref().map(agent_model_selector);
         self.bridge_resume = self.shob_session_id.clone();
         let bridge = if let Some(model) = self.selected_model.as_ref().filter(|model| model.is_acp()) {
-            self.bridge_resume = None;
-            ModelBridge::spawn_acp(&cwd, model, self.permission_mode)?
+            ModelBridge::spawn_acp(&cwd, self.bridge_resume.as_deref(), model, self.permission_mode)?
         } else {
             ModelBridge::spawn_with_permissions(
                 &cwd,
                 self.bridge_resume.as_deref(),
                 selector.as_deref(),
                 self.permission_mode,
-                settings,
             )?
         };
         if self.selected_model.as_ref().is_some_and(|model| {
@@ -864,8 +827,7 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
 
 fn agent_slash_completions(
     value: &str,
-    installed: &[harness::types::Skill],
-    can_request_plan: bool,
+    installed: &[skills::Skill],
 ) -> Vec<completion::CompletionItem> {
     if value.starts_with('@') && !value.chars().any(char::is_whitespace) {
         let query = value.to_lowercase();
@@ -905,10 +867,7 @@ fn agent_slash_completions(
         .chain(
             AGENT_SLASH_COMMANDS
                 .iter()
-                .filter(|(name, _)| {
-                    name.starts_with(&query)
-                        && (*name != "/plan" || can_request_plan)
-                })
+                .filter(|(name, _)| name.starts_with(&query))
                 .map(|(name, description)| completion::CompletionItem {
                     value: (*name).into(),
                     display: if *name == "/plan" { "Plan Mode" } else { *name }.into(),

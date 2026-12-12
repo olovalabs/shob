@@ -281,10 +281,10 @@ impl StreamFence {
     }
 }
 
-const MAX_CHAT_TOOL_DETAILS: usize = if embedded::MAX_BATCH_CALLS > embedded::MAX_CODEMODE_CALLS {
-    embedded::MAX_BATCH_CALLS
+const MAX_CHAT_TOOL_DETAILS: usize = if crate::agent_protocol::MAX_BATCH_CALLS > crate::agent_protocol::MAX_CODEMODE_CALLS {
+    crate::agent_protocol::MAX_BATCH_CALLS
 } else {
-    embedded::MAX_CODEMODE_CALLS
+    crate::agent_protocol::MAX_CODEMODE_CALLS
 };
 
 #[derive(Clone)]
@@ -301,7 +301,7 @@ struct ChatTool {
     preview: SharedString,
     preview_truncated: bool,
     batch_result: Option<Arc<chat_batch::BatchResult>>,
-    codemode_report: Option<Arc<embedded::CodemodeReport>>,
+    codemode_report: Option<Arc<crate::agent_protocol::CodemodeReport>>,
     state: ToolState,
     feedback_at: Option<std::time::Instant>,
     expanded_calls: [bool; MAX_CHAT_TOOL_DETAILS],

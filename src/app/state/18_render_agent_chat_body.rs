@@ -390,7 +390,7 @@ impl AppState {
                 let mut detail = row.worker.result.as_deref().and_then(worker_detail);
                 if detail.is_none()
                     && let Some(tool) = visible.get(row.index).and_then(|msg| msg.tool.as_ref())
-                    && tool.name == embedded::subagent_tool::NAME
+                    && tool.name == crate::agent_protocol::subagent_tool::NAME
                     && (matches!(status, "starting" | "working")
                         || (status == "was interrupted" && tool.state == ToolState::Failed))
                 {
@@ -513,7 +513,7 @@ impl AppState {
                     if let Some(tool) = &detail.tool {
                         if let Some(report) = &tool.codemode_report {
                             calls += report.calls.len();
-                            failed += report.calls.iter().filter(|call| call.state == embedded::CodemodeCallState::Failed).count();
+                            failed += report.calls.iter().filter(|call| call.state == crate::agent_protocol::CodemodeCallState::Failed).count();
                         } else {
                             calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
                             failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
@@ -579,7 +579,7 @@ impl AppState {
                         let mut worker = workers[worker_index].clone();
                         if worker.detail.is_none()
                             && let Some(tool) = visible[worker.index].tool.as_ref()
-                            && tool.name == embedded::subagent_tool::NAME
+                            && tool.name == crate::agent_protocol::subagent_tool::NAME
                             && (worker.is_active()
                                 || (worker.status == "was interrupted" && tool.state == ToolState::Failed))
                         {

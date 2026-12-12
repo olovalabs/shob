@@ -439,11 +439,11 @@ impl AppState {
                                     )
                                     .await
                                 } else {
-                                    embedded::clean_up_dictation(
+                                    crate::pi_tasks::clean_up_dictation(
                                         cwd,
                                         agent.provider,
                                         agent.id,
-                                        text.clone(),
+                                        &text,
                                     )
                                     .await
                                 };

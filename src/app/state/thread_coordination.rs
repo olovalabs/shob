@@ -360,15 +360,6 @@ impl AppState {
                 "The target is in Plan Mode. Leave it from the thread's composer first.".into(),
             );
         }
-        if agent_bridge::rpc_backend_requested()
-            && !pane
-                .chat
-                .selected_model
-                .as_ref()
-                .is_some_and(agent_auth::AgentModel::is_acp)
-        {
-            return Err("Automated thread turns require embedded or ACP chat. The legacy RPC backend cannot enforce Shob's permissions.".into());
-        }
         if agent_bridge::has_browser_mention(&prompt) {
             return Err(
                 "Browser access must be requested by the user in the target thread.".into(),
@@ -540,12 +531,6 @@ impl AppState {
                     self.thread_prerequisite(id, prerequisite, permission)?;
                 }
                 let model = self.thread_model(pane, model.as_deref())?;
-                if agent_bridge::rpc_backend_requested() && !model.is_acp() {
-                    return Err(
-                        "Automated thread turns require embedded or ACP chat, not legacy RPC."
-                            .into(),
-                    );
-                }
                 if model.is_acp() && !self.settings.acp_agents_enabled {
                     return Err("Enable ACP agents in Settings before launching this model.".into());
                 }

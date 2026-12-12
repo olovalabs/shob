@@ -4,8 +4,7 @@
 Build with cargo test --locked --bin shob --no-run, then pass the printed
 test executable. Use --tools-only for native tool baselines or --tool-workflow
 to compare separate calls, grouped calls, and one-pass grep. Pass --cli
-with the path to a Shob binary to run a matching RPC workload or to select the
-subprocess backend with --rpc.
+with the path to a Shob binary to compare against direct Pi RPC.
 """
 
 import argparse
@@ -31,7 +30,7 @@ TOOL_SAMPLES = 5  # Must match loopback_tool_latency_benchmark.
 TOOL_WORKLOADS = {
     "Benchmark short shell.": [("bash", {"command": "printf ready"})],
     "Benchmark independent reads.": [
-        ("read", {"path": "alpha.txt", "fresh": True}), ("read", {"path": "beta.txt", "fresh": True}),
+        ("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"}),
     ],
     "Benchmark noisy failure.": [("bash", {"command": (
         "i=0; while [ \"$i\" -lt 64 ]; do "
@@ -83,7 +82,7 @@ def workflow_reply(messages, sample, variant):
         )
         return [("codemode", {"code": script})], None
     if variant != "separate" and len(results) == 1:
-        output = re.sub(r"^Script completed \(\d+ ms\)\n", "", results[0]["content"]).strip()
+        output = results[0]["content"].split("\nOutput:\n", 1)[-1].strip()
         if variant in {"context", "direct"}:
             expected = "\n".join(f"{path}:1: workflow_marker\n{path}-2- {value}"
                                  for path, value in files.items())
@@ -99,7 +98,7 @@ def workflow_reply(messages, sample, variant):
                 script = f"return await Promise.all({json.dumps(paths)}.map(path => tools.read({{path}})));"
                 return [("codemode", {"code": script})], None
             if len(results) == 2:
-                output = re.sub(r"^Script completed \(\d+ ms\)\n", "", results[1]["content"])
+                output = results[1]["content"].split("\nOutput:\n", 1)[-1]
                 if [part.strip() for part in json.loads(output)] == [
                     "workflow_marker\n" + files[path] for path in paths
                 ]:
@@ -118,6 +117,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         request = self.rfile.read(int(self.headers["Content-Length"]))
         body = json.loads(request)
         canonical = json.dumps(body, sort_keys=True).encode()
+        for message in body.get("messages", []):
+            content = message.get("content")
+            if isinstance(content, list):
+                message["content"] = "".join(part.get("text", "") for part in content)
         # Only the current (last) user prompt selects the fixture behavior;
         # history may still contain an earlier prompt with a different role.
         prompts = [
@@ -150,25 +153,23 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 time.sleep(self.server.workflow_provider_delay)
         elif "Plan the fixture change." in prompts:
             advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
-            if not {"codemode", "propose_plan", "read", "grep", "write", "batch", "ast_grep", "edit_many"} <= advertised:
+            if not {"codemode", "propose_plan", "read", "grep", "write", "edit"} <= advertised:
                 self.send_error(400, f"Unexpected Plan Mode tool declarations: {sorted(advertised)}")
                 return
-            system = "\n".join(message["content"] for message in messages if message["role"] == "system")
-            standalone, _, _ = system.partition("\nGuidelines:")
-            tool_lines = {line.partition(" — ")[0].strip() for line in standalone.splitlines()}
-            if not {"- read", "- grep", "- write", "- batch"} <= tool_lines:
-                self.send_error(400, "System prompt is missing direct workspace tools")
+            system = "\n".join(message["content"] for message in messages if message["role"] in ("system", "developer"))
+            if "Plan Mode is active" not in system:
+                self.send_error(400, "System prompt is missing Plan Mode instructions")
                 return
             if messages[-1]["role"] == "tool":
                 tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
             else:
                 tools = [("codemode", {"code": (
                              '// @options: {"timeout_ms": 5000}\n'
-                             "if (!describeTool('read')?.parameters || !(await searchTools('read')).length) "
+                             "if (!(await describeTool('read')) || !(await searchTools('read')).length) "
                              "throw Error('missing tool discovery'); "
                              "const [a, b] = await Promise.all(["
                              "tools.read({path: 'alpha.txt'}), tools.read({path: 'beta.txt'})]); "
-                             "if (typeof require !== 'undefined' || typeof fetch !== 'undefined' || tools.codemode) "
+                             "if (typeof require !== 'undefined' || typeof fetch !== 'undefined' || 'codemode' in tools) "
                              "throw Error('unexpected host capability'); "
                              "const path = a.length && b.length ? 'fixture.txt' : 'missing'; "
                              "text(await tools.read({path})); "
@@ -285,10 +286,8 @@ def print_resources(before):
 
 
 def benchmark_cli(executable, env, cwd):
-    source = Path(__file__).resolve().parent.parent / "src" / "agent_ui.rs"
-    catalog = re.search(r'CATALOG_PROMPT: &str = r#"(.*?)"#;', source.read_text(), re.S)[1]
     args = [executable, "--mode", "rpc", "--offline", "--no-extensions",
-            "--model", "bench/fixture", "--append-system-prompt", catalog]
+            "--model", "bench/fixture", "--no-mcp", "--no-approve"]
     for sample in range(SAMPLES):
         cold_start = time.perf_counter_ns()
         with subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE,
@@ -331,7 +330,6 @@ def benchmark_cli(executable, env, cwd):
 def benchmark_tools(executable, env, server):
     # These baselines exercise the native bridge, even in a run comparing RPC.
     env = dict(env, SHOB_STREAM_TIMINGS="1")
-    env.pop("SHOB_AGENT_BACKEND", None)
     start = len(server.requests)
     subprocess.run([executable, "loopback_tool_latency_benchmark", "--ignored", "--nocapture"],
                    env=env, check=True, timeout=60)
@@ -343,10 +341,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("test_executable", type=lambda value: str(Path(value).resolve()))
     parser.add_argument("--cli", metavar="SHOB", type=lambda value: str(Path(value).resolve()))
-    parser.add_argument("--rpc", action="store_true", help="use the subprocess RPC bridge")
     parser.add_argument("--settle", action="store_true", help="allow baseline completion to settle between turns")
     only = parser.add_mutually_exclusive_group()
-    only.add_argument("--plan-mode", action="store_true", help="run only the embedded Plan Mode tool-policy fixture")
+    only.add_argument("--plan-mode", action="store_true", help="run only the native Plan Mode tool-policy fixture")
     only.add_argument("--tools-only", action="store_true", help="run only the native tool latency baselines")
     only.add_argument("--tool-feedback", action="store_true", help="measure headless GPUI tool feedback")
     only.add_argument("--tool-workflow", action="store_true", help="compare separate calls, grouped calls, and context grep")
@@ -357,10 +354,8 @@ def main():
         parser.error("--workflow-provider-delay-ms must be between 0 and 500")
     if args.workflow_provider_delay_ms and not args.tool_workflow:
         parser.error("--workflow-provider-delay-ms requires --tool-workflow")
-    if args.tool_workflow and (args.rpc or args.cli):
-        parser.error("--tool-workflow measures the embedded backend only")
-    if args.rpc and not args.cli:
-        parser.error("--rpc requires --cli pointing to a built Shob binary")
+    if args.tool_workflow and args.cli:
+        parser.error("--tool-workflow measures native chat only")
     with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), Fixture
     ) as server:
@@ -393,17 +388,19 @@ def main():
             "models": [{"id": "gemini-3.8-flash", "reasoning": True}],
         }
         (config / "models.json").write_text(json.dumps({"providers": providers}))
-        env = dict(os.environ, SHOB_CODING_AGENT_DIR=str(config),
-                   SHOB_CODING_AGENT_SESSION_DIR=str(Path(tmp, "sessions")),
+        env = dict(os.environ, PI_CODING_AGENT_DIR=str(config), PI_OFFLINE="1",
+                   PI_CODING_AGENT_SESSION_DIR=str(Path(tmp, "sessions")),
                    SHOB_DATA_DIR=str(Path(tmp, "shob")), SHOB_DISABLE_RESTORE="1",
                    SHOB_BENCH_CWD=str(cwd))
-        for key in ("SHOB_AGENT_BACKEND", "SHOB_BENCH_SETTLE", "SHOB_STREAM_TIMINGS"):
+        for key in ("SHOB_BENCH_SETTLE", "SHOB_STREAM_TIMINGS"):
             env.pop(key, None)
         if args.tool_feedback:
             env["SHOB_STREAM_TIMINGS"] = "1"
             subprocess.run([args.test_executable, "tool_feedback_frame_benchmark", "--ignored", "--nocapture"],
                            env=env, check=True, timeout=60)
             return
+        if args.plan_mode or args.tool_workflow:
+            (config / "settings.json").write_text(json.dumps({"defaultTools": ["+codemode", "+grep"]}))
         if args.plan_mode:
             subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
                             "--ignored", "--nocapture"], env=env, check=True, timeout=60)
@@ -430,9 +427,6 @@ def main():
             return
         if args.settle:
             env["SHOB_BENCH_SETTLE"] = "1"
-        if args.rpc:
-            env["SHOB_AGENT_BACKEND"] = "rpc"
-            env["SHOB_BENCH_CLI"] = args.cli
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         subprocess.run([args.test_executable, "loopback_agent_stream_benchmark",
                         "--ignored", "--nocapture"], env=env, check=True, timeout=60)

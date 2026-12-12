@@ -94,19 +94,18 @@ pub struct SavedModelChat {
     pub prompt_title: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedChat {
-    #[serde(default = "default_true")]
     pub fast_mode: bool,
-    /// Exact OMP reasoning effort; absent means the Fast/Deep preset.
+    /// Legacy pane-wide preference, before reasoning effort was stored per model.
     pub thinking_override: Option<String>,
     pub thinking_by_model: std::collections::HashMap<String, String>,
     pub selected_model: Option<AgentModel>,
     /// Provider that produced the first assistant text in this conversation.
     pub first_response_provider: Option<String>,
     /// True when `selected_model` is a deliberate choice, so `None` can mean
-    /// "Automatic (shob)" instead of "never picked one".
+    /// "Automatic (Pi)" instead of "never picked one".
     #[serde(default)]
     pub model_explicit: bool,
     /// Conversation name reported by the agent itself, when it generates one.
@@ -136,29 +135,6 @@ impl SavedChat {
                     .bytes()
                     .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_' | b'.'))
         })
-    }
-}
-
-impl Default for SavedChat {
-    fn default() -> Self {
-        Self {
-            fast_mode: true,
-            thinking_override: None,
-            thinking_by_model: Default::default(),
-            selected_model: None,
-            first_response_provider: None,
-            model_explicit: false,
-            agent_title: None,
-            prompt_title: None,
-            shob_session_id: None,
-            conversation_key: None,
-            created_at: None,
-            workspace_override: None,
-            pull_request: None,
-            pull_request_scope: None,
-            thread_origin: None,
-            models: Vec::new(),
-        }
     }
 }
 

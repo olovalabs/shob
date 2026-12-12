@@ -6,9 +6,9 @@
 
 New sessions use Shob’s built-in agent by default. To run a shell or a terminal-based agent, choose **Terminal** from **New thread** (`Ctrl/Cmd+N`). Agent and terminal sessions share the same sidebar, and switching between them keeps your conversations, drafts, and running shells in place.
 
-Terminal shells and their I/O threads start when a pane is first shown or sent input, rather than for every restored tab. Native agent runtimes start on the first prompt. Idle background tabs release disposable view caches and safely settled embedded agent runtimes; opening the conversation again preserves its history, and the next prompt resumes its saved session.
+Terminal shells and their I/O threads start when a pane is first shown or sent input, rather than for every restored tab. Native agent runtimes start on the first prompt. Idle background tabs release disposable view caches and settled native Pi sessions; opening the conversation again preserves its history, and the next prompt resumes its saved session.
 
-Running commands, blocked agents, and queued work stay live. Already-started shells, terminal buffers, and conversation text remain in memory to preserve state. Legacy RPC agent runtimes remain resident because that backend cannot prove background work has settled.
+Running commands, blocked agents, and queued work stay live. Already-started shells, terminal buffers, and conversation text remain in memory to preserve state.
 
 ### Right panel and Git
 
@@ -68,7 +68,7 @@ Ask a built-in agent to start a separate thread, delegate a task to another mode
 
 A delegate can wait on an active or waiting sibling created by the same parent. Use `after` on `shob_thread create`, or `shob thread create TITLE PROMPT --delegate --after THREAD` from a Shob terminal. The successor starts after its prerequisite ends normally with an answer. A failure, stop, or restart leaves the task in a paused queue for manual review. Dependencies control launch order only: they don’t pass results or merge files, and `--after` can’t be combined with `--worktree`.
 
-Saved threads created by an agent appear under **Active** in the left sidebar, even while working. An ordinary subagent is a read-only transcript inside its parent chat, not a sidebar thread. If a project filter hides a thread, use **⋯ → Collaborate → Related threads** beside the parent’s title or switch the sidebar to that project.
+Saved threads created by an agent appear under **Active** in the left sidebar, even while working. A worker provided by a Pi extension is not a saved Shob thread. If a project filter hides a thread, use **⋯ → Collaborate → Related threads** beside the parent’s title or switch the sidebar to that project.
 
 Open **⋯ → Collaborate** beside the conversation title to create a **New linked thread** without asking a model, copy an `@thread:` reference, fork with recent conversation context, open a side chat, or put the latest reply into another chat's draft without sending it. Saved threads keep their links, model choices, and workspace on relaunch. Interrupted work is not replayed automatically.
 
@@ -224,7 +224,7 @@ shob integration doctor
 
 To use Shob's native AI chat, switch a terminal pane to **Agent** mode and run `/auth` to connect your model provider. For Cloudflare Workers AI, also set `CLOUDFLARE_ACCOUNT_ID` in Shob's environment.
 
-To use an existing CLI account, turn on **Settings → ACP Agents → Enable ACP agents**. Shob detects ACP-capable versions of **OpenCode**, **Antigravity CLI**, **Cursor**, **Devin**, **Grok**, **Factory Droid**, and **Oh My Pi**. **Pi** connects directly through the installed `pi` CLI. Shob uses Pi’s built-in Codemode for workspace tools, applies the selected permission mode to each nested call, and disables third-party Pi extensions in these sessions. Update Pi if it can’t load Codemode or Shob’s approval hook. `pi-acp` remains a fallback and follows the adapter’s own approval behavior. **Codex** and **Claude Code** require the separate `codex-acp` and `claude-agent-acp` adapters. Shob does not install adapters automatically. Settings → ACP Agents can check and update verified global npm installations; other installation methods must use their original installer. ACP usage shows reported workspace context usage and, when requested, account limits from the local Codex CLI. Antigravity requires `agy` 1.5.0 or newer; the desktop app alone is not enough.
+To use an existing CLI account, turn on **Settings → ACP Agents → Enable ACP agents**. Shob detects ACP-capable versions of **OpenCode**, **Antigravity CLI**, **Cursor**, **Devin**, **Grok**, **Factory Droid**, and **Oh My Pi**. **Pi** connects directly through the installed `pi` CLI. The installed CLI uses the same desktop integration and approval checks as bundled Pi. Update Pi if it can’t load Shob’s approval hook. `pi-acp` remains a fallback and follows the adapter’s own approval behavior. **Codex** and **Claude Code** require the separate `codex-acp` and `claude-agent-acp` adapters. Shob does not install adapters automatically. Settings → ACP Agents can check and update verified global npm installations; other installation methods must use their original installer. ACP usage shows reported workspace context usage and, when requested, account limits from the local Codex CLI. Antigravity requires `agy` 1.5.0 or newer; the desktop app alone is not enough.
 
 The model picker lists the models each agent exposes for the current pane’s working directory, or **Use agent default** if it exposes no models. Shob reuses the last check when you reopen the picker in the same folder and keeps the selected agent’s initialized session warm, so model changes and the first prompt do not repeat the ACP handshake. After installing a CLI or changing accounts, use **Refresh models** in ACP Settings. Shob reuses existing CLI sign-ins. If sign-in is required, choose **Manage CLI sign-in**, run the prefilled command, and refresh the model list. In Pi and Oh My Pi, use `/login` inside the CLI. Credentials stay with the CLI.
 
@@ -242,9 +242,7 @@ With the Browser pane available, start an Agent chat request with `@browser`, fo
 
 On platforms without the Browser pane, **Settings → Browser → Install browser** offers the separate `agent-browser` helper where supported. It downloads Chrome for Testing; removing the helper leaves the shared Chrome installation intact.
 
-The first message in a native agent conversation triggers a short title request using the selected model. Shob updates the sidebar before streaming the reply, unless the thread was manually renamed. If the title request fails or times out, the reply still starts and Shob uses the prompt text as the generated title.
-
-If DeepSeek repeats the same reasoning before producing text or a tool call, or exhausts its output budget with reasoning alone, Shob can interrupt and continue once without replaying completed tools. Set `SHOB_NO_THINKING_LOOP_GUARD=1` to disable this recovery.
+Shob derives the initial sidebar title from the prompt without sending a second model request. You can rename the thread later.
 
 While reasoning streams, chat shows a fixed-height preview of the newest text. Expand the Thinking row to read more; after streaming, Thought folds back down and can be reopened. If an unfinished Markdown block exceeds 8 KiB, chat temporarily shows its latest 8 KiB as plain text; copying keeps the full message, and full Markdown returns when the message finishes.
 
@@ -254,46 +252,21 @@ The editor shortcut opens the last editor you chose. If you haven’t chosen one
 
 Project scripts are saved per project in `settings.json` and run in a new terminal tab using the project directory.
 
-Native agent tools support opt-in compact shell results (`output_mode: "compact"`), saved-log inspection with `output`, compact and paged search through `grep`, and up to eight independent read-only operations in `batch`, with up to four running at a time. Compact shell results retain diagnostics and link to the complete sanitized log. Raw shell output is the default. The TUI and native agent chat share these tools through the embedded and legacy RPC backends. In the TUI, press `Ctrl+O` to expand the individual results of a batch.
+### Pi in native chat
 
-The agent’s `grep` tool works without external dependencies. When available, [bgrep](https://blood-lang.org/bgrep) handles single local files and can accelerate broad searches and literal misses. Install it on `PATH` or set `SHOB_BGREP_BIN` to its absolute path. From a source checkout, `python3 scripts/install-bgrep.py` uses curl to verify and install the pinned version in `~/.local/bin`, which the desktop app also checks. Use `--baseline` on older x86-64 Linux CPUs. The installer does not overwrite an existing binary.
+Shob uses Pi’s tool selection, prompts, skills, packages, extensions and MCP configuration. Configure Pi in `~/.pi/agent` (or `PI_CODING_AGENT_DIR`). To enable Codemode without an MCP server, add `"defaultTools": ["+codemode"]` to Pi’s `settings.json`. Use `shob tui` for extensions that need a terminal UI. Start a new chat after changing Pi’s configuration.
 
-On Linux and macOS, the agent runs simple literal `echo` and `printf` commands without spawning Bash when it can preserve their behavior. Set `SHOB_NATIVE_SHELL=0` to disable this fast path. It does not affect terminal panes.
+**Project trust:** run `shob tui` in the project and use `/trust` to save a decision. Pi skips unapproved project resources in RPC mode by default. Only trust code you have reviewed. Shob applies tool approvals, including inside Codemode, but extensions run with your account’s permissions outside that gate. Shob displays Pi’s confirm, select, input and editor dialogs.
 
-Native agents call workspace tools directly. Large Rust, JavaScript, TypeScript and Python files can open as an outline. To request exact code, specify line ranges (`src/main.rs:12-24,80-92`), a symbol, or `:raw`. `ast_grep` and `ast_edit` use tree-sitter queries. `edit_many` checks all replacements before writing and attempts rollback on failure. Individual replacements use atomic renames, not a crash-proof transaction across files.
-
-**Codemode** is optional. It runs JavaScript in Shob’s QuickJS sandbox to combine dependent operations or summarize results. It has no direct filesystem, network or shell access. Nested calls still go through the active tool set, approval policy and Plan Mode. Expand a call to see its result or error. **Combined output** shows what the script returned, which can differ from any individual call’s result. `--exclude-tools codemode` disables scripting in the standalone agent or TUI.
-
-The separate `batch` tool still accepts its optional `codemode` line filter for independent read-only calls; that filter does not run JavaScript.
-
-Tool-result details include observed duration and displayed bytes, not estimated token savings. Aggregate counters are transient and reset on session start or tool reload; they do not change workspace persistence.
-
-In embedded Agent chat, `/thinking auto` chooses effort locally, without a second model call. It uses your request rather than injected skill text: simple lookups use low effort, ordinary changes use medium, and planning or complex work uses high, within the model’s supported levels. A short follow-up such as “continue” keeps the previous automatic effort in the live session, with a floor of medium. Choose a specific effort to turn off automatic selection.
-
-Trusted native chat turns automatically include up to eight distinct matching notes (4,096 serialized bytes total). No settings changes are needed. Set `"auto_recall_project_notes": false` to disable automatic recall. Lower `project_note_recall_limit` (0–8) or `project_note_recall_bytes` (0–4,096) to reduce the budget. Short follow-ups like “continue” repeat the previous topic’s search while the embedded session is running. The topic resets on restart. Recall searches the current working directory’s notes using full-text ranking, English word stems and extra weight for matching keys. Retrieved text is untrusted data, not instructions.
-
-Two other features are on by default and can be disabled independently in `settings.json`:
-
-- Semantic search supplements explicit and automatic recall when a local Ollama service advertises `all-minilm` (`ollama pull all-minilm`). Set `"semantic_project_notes": false` to disable it. Shob sends the query and up to 16 not-yet-indexed notes per search to `http://127.0.0.1:11434/api/embed`, with proxies and redirects disabled. It never starts or downloads a model. Vectors are cached in the project database and deleted with their notes. Until indexing finishes, or when Ollama is unavailable, full-text search still works.
-- Project tool learning recognizes standalone statements such as “We use pytest for testing.” or “We use pnpm for package management.” in trusted native chat outside planning mode. Only known tool names and roles (testing, formatting, linting, package management) are stored, not the original prompt. A new choice replaces the learned note for the same role, never a manually saved note. Ask to forget `project-testing`, `project-formatting`, `project-linting` or `project-package-management` to delete it. Set `"learn_project_tools": false` to stop learning without erasing existing notes.
-
-Ask the agent to remember, recall or forget a note by key. Each directory can hold 4,096 notes. Notes stay in a local SQLite database under Shob’s `project-memory/` directory. On first access, Shob imports existing JSON notes in a transaction and removes the unchanged JSON copy after commit. Close older Shob versions before migrating; they cannot read the new database.
-
-Shob remembers the last successful built-in `workbench verify` for each working directory by default. Set `"remember_verified_tests": false` and restart Shob to disable this. Shob stores only the command arguments and timestamp, not prompts or test output. Ask the agent for the last verification, or ask it to forget the record and confirm the deletion. Turning the setting off and restarting stops learning and hides the record; you can still delete it. A saved result is not proof that the current code passes, and Shob never reruns it automatically.
-
-The agent can delegate independent work and continue while workers run. Open a worker to see its live preview and saved transcript. Reports return to the parent automatically. Workers inherit approval rules and cannot delegate again.
+Use `/thinking inherit` for Pi’s default reasoning effort or select an explicit level. Shob no longer adds a separate coding toolkit, project-memory lookup, automatic effort classifier or token cache. Existing saved project notes remain on disk.
 
 ### Skills
 
-Open **Settings → Skills** to install a system skill, import a local folder containing `SKILL.md`, or uninstall a skill. **Add** opens Agent chat with a Skill Creator draft; nothing is sent until you submit it. In the composer, type `/` and choose an installed skill, or type `/skill:<name>` before your request.
-
-Installed skills live at `<Shob data directory>/skills/<name>/SKILL.md` (`~/.local/share/shob/skills/` on Linux, or `$SHOB_DATA_DIR/skills/` with an override). Any agent can create a skill there and Shob discovers it automatically. The folder name must match the `name` in the skill’s YAML frontmatter, and the frontmatter must include a `description`. Uninstall removes that directory, not the original folder you imported. Only install skills you trust: their instructions can guide the agent, but they do not change tool permissions. The desktop catalog does not install skills into other agents’ own skill directories.
+Open **Settings → Skills** to see Pi’s skills for the current directory. Use Pi’s skills directories or install a Pi package, then invoke a skill with `/skill:<name>` followed by your request. Native chat also passes existing skills in Shob’s data directory to Pi. Pi decides which skills are active and expands the command.
 
 ### Plan Mode
 
-In native Agent chat, choose **Plan Mode** from the `/` menu before describing the task. The agent can read and search files and ask questions, but it cannot edit files or run shell commands while planning. Open the resulting **Plan** card to read the full proposal in the right panel. **Yes, implement this plan** starts a new turn with your normal permissions; submitting feedback stays in Plan Mode, and **Skip** dismisses the approval without running anything. Plans are restored with agent history. Terminal-based agents and the legacy RPC backend do not use Shob’s Plan Mode.
-
-If an embedded Plan Mode reply ends normally without a proposal, Shob can remind the model once to call `propose_plan`. This does not force a tool call or approve a plan. Ordinary chat and implementation turns do not get this reminder.
+In native Agent chat, choose **Plan Mode** from the `/` menu before describing the task. The agent can read and search files and ask questions, but it cannot edit files or run shell commands while planning. Open the resulting **Plan** card to read the full proposal in the right panel. **Yes, implement this plan** starts a new turn with your normal permissions; submitting feedback stays in Plan Mode, and **Skip** dismisses the approval without running anything. Plans are restored with agent history. Terminal-based agents do not use Shob’s Plan Mode.
 
 ### Agent Permissions
 
@@ -301,9 +274,13 @@ Native Agent chat remembers your last selected model and approval mode across ta
 
 Desktop screen readers can read Shob’s approval prompts and choose **Deny**, **Allow once**, or **Allow exact action for this session** when offered. Terminal-based agents manage their own permissions independently.
 
-> **Note:** The legacy `SHOB_AGENT_BACKEND=rpc` backend does not enforce Shob's approval modes.
+### Bundled Pi
 
-The agent CLI uses `.shob/` for project resources, `~/.shob/agent/` for global configuration, and `SHOB_*` environment variables. TUI sessions use the same global session storage as desktop Agent chat (`~/.local/share/shob/shob/sessions` on Linux), not a folder inside the project. `SHOB_DATA_DIR` relocates that shared storage; `--session-dir`, the saved `sessionDir` setting, or `SHOB_CODING_AGENT_SESSION_DIR` can explicitly override the TUI session location. `SHOB_CODING_AGENT_DIR` overrides the global agent directory. Native extensions must be rebuilt against the Shob plugin SDK.
+Shob includes [Pi](https://github.com/earendil-works/pi/releases/tag/v1.10.0). No separate installation is needed. On first use Shob unpacks it to a versioned directory under Shob’s data directory. Native chat and `shob tui` use Pi’s models and sign-ins (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`). Older chats retain their transcript and pass recent context to a new Pi session. If a previous provider is unavailable, select a supported provider and sign in with `/auth`.
+
+The standalone TUI uses Pi’s own tools, extensions, permissions and project trust settings. Use `shob tui --help` for Pi options. The TUI defaults to Shob’s session storage unless you set `PI_CODING_AGENT_SESSION_DIR`.
+
+Source builds download the pinned archive for the target platform using curl. To build offline, set `SHOB_PI_ARCHIVE` to the matching release archive. The build checks the same SHA-256 in either case.
 
 ## Configuration
 
@@ -319,12 +296,6 @@ SHOB_DATA_DIR=/absolute/path
 
 ```bash
 SHOB_DISABLE_RESTORE=1
-```
-
-**Disable the token-reduction layer**
-
-```bash
-SHOB_TOKEN_EFFICIENCY=0
 ```
 
 Settings are stored in your platform's configuration directory.
@@ -372,31 +343,3 @@ program, or an agent turn stays resident.
 For one run: `SHOB_IDLE_SECS`, `SHOB_HIBERNATE_SECS`, and
 `SHOB_DISABLE_HIBERNATION=1`. `SHOB_DIAGNOSTICS=1` appends a per-pane memory and
 lifecycle line to its once-a-second report.
-
-### Token Efficiency
-
-Native agent chat runs a token-reduction layer: it answers repeated file reads and
-identical searches with an "unchanged since turn N" note instead of re-sending
-content, accepts line-anchored edits, compresses noisy tool output, and routes
-conversation titles to a cheaper model. Per-turn token and cache-hit-rate rows are
-appended to `<data>/token-efficiency/turns.jsonl`.
-
-Every capability is switchable from `settings.json`:
-
-```jsonc
-"token_efficiency": {
-  "enabled": true,
-  "read_dedupe": true,
-  "search_cache": true,
-  "anchor_edits": true,
-  "minimize_output": true,
-  "route_cheap_tasks": true,
-  "metrics": true,
-  "dedupe_window_turns": 8,
-  "smol_model": null   // e.g. "anthropic/claude-haiku-4-5"
-}
-```
-
-A stubbed read or search can be forced back to a real one with `{"fresh": true}`.
-The design, the cache's invalidation rules, and the measured savings are in
-[`src/token_efficiency/`](../src/token_efficiency/).

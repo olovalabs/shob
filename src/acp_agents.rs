@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub(crate) const PI_ID: &str = "acp-pi";
 pub(crate) const OMP_ID: &str = "acp-omp";
@@ -153,9 +154,29 @@ pub(crate) fn by_id(id: &str) -> Option<&'static Agent> {
     AGENTS.iter().find(|agent| agent.id == id)
 }
 
+// Chat dispatch runs on the UI thread; only discovery workers search PATH.
+static INSTALLED_PI: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub(crate) fn installed_pi() -> Option<PathBuf> {
+    INSTALLED_PI.lock().unwrap().clone()
+}
+
+pub(crate) fn refresh_installed_pi() {
+    let _ = by_id(PI_ID).unwrap().detect();
+}
+
 impl Agent {
     pub(crate) fn detect(&self) -> Option<PathBuf> {
-        self.detect_in(search_dirs())
+        let path = self.detect_in(search_dirs());
+        self.remember_pi(path.as_deref());
+        path
+    }
+
+    fn remember_pi(&self, path: Option<&Path>) {
+        if self.id == PI_ID {
+            let native = path.filter(|path| self.uses_pi_rpc(path));
+            *INSTALLED_PI.lock().unwrap() = native.map(Path::to_owned);
+        }
     }
 
     fn detect_in(&self, dirs: impl IntoIterator<Item = impl AsRef<Path>>) -> Option<PathBuf> {
@@ -211,7 +232,11 @@ impl Discovery {
 }
 
 pub(crate) fn discover() -> Detected {
-    discover_in(search_dirs())
+    let paths = discover_in(search_dirs());
+    for (agent, path) in AGENTS.iter().zip(&paths) {
+        agent.remember_pi(path.as_deref());
+    }
+    paths
 }
 
 fn search_dirs() -> impl Iterator<Item = PathBuf> {

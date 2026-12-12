@@ -3,6 +3,28 @@ use base64::Engine as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+pub(crate) fn run_pi(args: impl Iterator<Item = String>) -> Result<std::process::ExitCode> {
+    let binary = crate::pi_runtime::binary().map_err(anyhow::Error::msg)?;
+    let mut command = std::process::Command::new(binary);
+    command.args(args).env("PI_SKIP_VERSION_CHECK", "1");
+    const SESSION_DIR: &str = "PI_CODING_AGENT_SESSION_DIR";
+    if std::env::var_os(SESSION_DIR).is_none_or(|path| path.is_empty()) {
+        command.env(SESSION_DIR, crate::paths::shob_sessions_dir());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        Err(command.exec()).context("Could not launch bundled Pi")
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().context("Could not launch bundled Pi")?;
+        Ok(std::process::ExitCode::from(
+            status.code().unwrap_or(1) as u8
+        ))
+    }
+}
+
 const SKILL: &str = r#"---
 name: shob-status
 description: Report agent turn status to the Shob terminal when available.

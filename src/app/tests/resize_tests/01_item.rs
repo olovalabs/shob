@@ -365,8 +365,6 @@ fn gradient_ascii_colors_provider_and_model_dialog_inputs() {
             .insert("card.bg".into(), "#15385c".into());
         s.apply_theme_preference(Some(window), cx);
         s.open_agent_auth(1, AgentDialogPage::Auth, window, cx);
-        let auth = s.pane_mut(1).unwrap().chat.auth.as_mut().unwrap();
-        auth.methods_discovery = None;
         cx.notify();
     });
     cx.draw_frame().unwrap();
@@ -1217,6 +1215,8 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
                 id: "gemini-3.8-flash".into(),
                 backend: agent_auth::ModelBackend::Shob,
             });
+            s.agent_catalog.data.set_levels(chat.selected_model.as_ref().unwrap(), &["off", "minimal", "low", "medium", "high"]);
+            s.agent_catalog.data.publish();
             s.apply_theme_preference(None, cx);
             cx.notify();
         });
@@ -1293,7 +1293,7 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
                 s.projects[0].sessions[0].panes[0]
                     .chat
                     .effective_thinking_level(),
-                "high"
+                "inherit"
             );
         });
         cx.simulate_click(open_trigger.center(), Modifiers::default());
@@ -1797,7 +1797,7 @@ fn focused_layout_places_usage_above_the_composer() {
         chat.active = true;
         chat.messages
             .push(Arc::new(ChatMessage::new(ChatRole::User, "Hello".into())));
-        chat.set_usage(embedded::AgentUsage {
+        chat.set_usage(crate::agent_protocol::AgentUsage {
             input: 100,
             output: 20,
             ..Default::default()
@@ -1844,7 +1844,7 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
     assert!(cx.debug_bounds("agent-context-usage").is_none());
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
-        chat.observe_status(&AgentEvent::Usage(embedded::AgentUsage::default()));
+        chat.observe_status(&AgentEvent::Usage(crate::agent_protocol::AgentUsage::default()));
         cx.notify();
     });
     cx.draw_frame().unwrap();
@@ -1858,7 +1858,7 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         chat.usage = None;
         chat.context_usage = Default::default();
         chat.running = true;
-        chat.observe_status(&AgentEvent::Usage(embedded::AgentUsage {
+        chat.observe_status(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
             input: 1200,
             output: 80,
             cache_read: 8000,
@@ -1872,13 +1872,13 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
     let no_limit = cx.debug_bounds("agent-context-usage").expect("context shown before Done");
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
-        chat.observe_status(&AgentEvent::Usage(embedded::AgentUsage {
+        chat.observe_status(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
             input: 300,
             output: 20,
             cache_read: 1000,
             cache_write: 0,
             cost: Some(0.003),
-            response: Some(Box::new(embedded::ResponseContext {
+            response: Some(Box::new(crate::agent_protocol::ResponseContext {
                 context_limit: Some(200_000),
                 ..Default::default()
             })),
@@ -1887,7 +1887,7 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         assert!(chat.running);
         assert_eq!(
             chat.usage.as_ref().unwrap().clone(),
-            embedded::AgentUsage {
+            crate::agent_protocol::AgentUsage {
                 input: 1500,
                 output: 100,
                 cache_read: 9000,
@@ -1914,7 +1914,7 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
     }
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
-        chat.observe_status(&AgentEvent::Usage(embedded::AgentUsage {
+        chat.observe_status(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
             input: 5,
             output: 1,
             ..Default::default()

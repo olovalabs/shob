@@ -46,10 +46,22 @@ impl AppState {
     }
 
     fn update_agent_completions(&mut self, pane_id: usize, value: String, cx: &mut Context<Self>) {
-        let can_request_plan = self.pane_ref(pane_id).is_some_and(|pane| pane.chat.can_request_plan());
-        let items = agent_slash_completions(&value, &self.skills.catalog.installed, can_request_plan);
+        let Some(pane) = self.pane_ref(pane_id) else {
+            return;
+        };
+        let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
+        let skills = if native && value.starts_with('/') && !value.chars().any(char::is_whitespace) {
+            let cwd = self.agent_working_directory_ref(pane);
+            if self.skills.cwd.as_deref() != Some(cwd) {
+                self.load_skills(cwd.to_path_buf(), cx);
+            }
+            self.skills.catalog.entries.as_slice()
+        } else {
+            &[]
+        };
+        let items = agent_slash_completions(&value, skills);
         let browser_mentioned = agent_bridge::has_browser_mention(&value);
-        let skill_mentioned = skills::mention(&value);
+        let skill_mentioned = native && skills::mention(&value);
         let prompt_empty = value.trim().is_empty();
         let Some(pane) = self.pane_mut(pane_id) else {
             return;

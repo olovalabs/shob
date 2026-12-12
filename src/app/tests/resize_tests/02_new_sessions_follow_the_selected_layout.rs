@@ -371,7 +371,7 @@ fn agent_checklist_hides_automatically_only_after_all_steps_are_complete() {
     let (mut cx, state) = open_app(&mut app);
     let report = |first: &str, second: &str| AgentEvent::ToolEnd {
         id: Some("checklist".into()),
-        name: embedded::task_list::NAME.into(),
+        name: crate::agent_protocol::task_list::NAME.into(),
         output: serde_json::json!({"tasks": [
             {"text": "Inspect the inputs", "status": first},
             {"text": "Prepare the report", "status": second}
@@ -472,7 +472,7 @@ fn agent_checklist_hides_automatically_only_after_all_steps_are_complete() {
 
 #[test]
 fn agent_checklist_scrolls_to_active_step_unless_user_is_browsing() {
-    use embedded::task_list::{Task, TaskList, TaskStatus};
+    use crate::agent_protocol::task_list::{Task, TaskList, TaskStatus};
 
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
@@ -733,68 +733,54 @@ fn browser_agent_routes_to_the_visible_thread_without_taking_focus() {
 }
 
 #[test]
-fn skills_add_and_slash_completion_draft_without_sending() {
-    let dir = tempfile::tempdir().unwrap();
-    for name in [skills::CREATOR, "code-review"] {
-        skills::Change::InstallSystem(name.into()).apply(dir.path()).unwrap();
-    }
-    let catalog = skills::Catalog::scan(dir.path()).unwrap();
+fn pi_skill_completion_drafts_only_native_skill_commands_without_sending() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
-    cx.simulate_resize(size(px(1120.0), px(760.0)));
     cx.update_window_entity(&state, |s, window, cx| {
         let session = &mut s.projects[0].sessions[0];
         session.kind = SessionKind::Agent;
         session.panes[0].one_mode = true;
         let pane_id = session.panes[0].id;
         s.set_chat_mode(pane_id, true, window, cx);
-        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
-        set_input_text(&input, "My existing draft".into(), window, cx);
-        s.set_skill_catalog(catalog, cx);
-        s.settings_section = SettingsSection::Skills;
-        s.open_settings(window, cx);
-    });
-    cx.draw_frame().unwrap();
-    let screenshot = std::env::var_os("SHOB_SKILLS_SCREENSHOT_DIR").map(PathBuf::from);
-    if let Some(dir) = &screenshot {
-        cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("settings.png")).unwrap());
-    }
-    let add = cx.debug_bounds("skills-add").unwrap();
-    cx.simulate_click(add.center(), Modifiers::default());
-    cx.draw_frame().unwrap();
-    let pane_id = state.read_with(&cx, |s, cx| {
-        assert_eq!(s.active_view, ActiveView::Workspace);
-        let id = s.focused_pane_id.unwrap();
-        let pane = s.pane_ref(id).unwrap();
-        assert_eq!(pane.input_state.as_ref().unwrap().read(cx).value().as_str(),
-            "/skill:skill-creator Help me create a skill.\n\nMy existing draft");
-        assert!(pane.chat.messages.is_empty());
-        id
-    });
-    if let Some(dir) = &screenshot {
-        cx.update(|window, _| window.render_to_image().unwrap().save(dir.join("creator-draft.png")).unwrap());
-    }
-    cx.update_window_entity(&state, |s, window, cx| {
-        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        let pane = s.pane_ref(pane_id).unwrap();
+        let input = pane.input_state.clone().unwrap();
+        s.skills.cwd = Some(s.agent_working_directory(pane));
+        s.skills.catalog = skills::Catalog::from_commands(&[
+            serde_json::json!({"source": "extension", "name": "skill:code-formatter"}),
+            serde_json::json!({"source": "prompt", "name": "skill:code-template"}),
+            serde_json::json!({"source": "skill", "name": "skill:code-review", "description": "Review a change"}),
+        ]);
         set_input_text(&input, "/code".into(), window, cx);
         s.on_pane_input_changed(pane_id, window, cx);
+        let items = &s.pane_ref(pane_id).unwrap().completion_menu.as_ref().unwrap().items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].detail, "Review a change");
         s.accept_completion_at(pane_id, 0, window, cx);
         assert_eq!(input.read(cx).value().as_str(), "/skill:code-review ");
         assert!(s.pane_ref(pane_id).unwrap().chat.messages.is_empty());
+
+        s.pane_mut(pane_id).unwrap().chat.selected_model = Some(agent_auth::AgentModel {
+            provider: "acp-pi".into(),
+            id: String::new(),
+            backend: agent_auth::ModelBackend::Acp,
+        });
+        s.update_agent_completions(pane_id, "/skill:code".into(), cx);
+        let pane = s.pane_ref(pane_id).unwrap();
+        assert!(pane.completion_menu.is_none());
+        assert!(!pane.input_skill_mentioned);
     });
 }
 
 #[test]
 fn agent_slash_menu_filters_only_command_input() {
     let names = |input: &str| {
-        agent_slash_completions(input, &[], true)
+        agent_slash_completions(input, &[])
             .into_iter()
             .map(|item| item.value)
             .collect::<Vec<_>>()
     };
     assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len());
     assert_eq!(names("/pl"), vec!["/plan"]);
-    assert!(agent_slash_completions("/pl", &[], false).is_empty());
     assert_eq!(names("/mo"), vec!["/model"]);
     assert_eq!(names("/TH"), vec!["/thinking"]);
     assert!(names("/thinking high").is_empty());

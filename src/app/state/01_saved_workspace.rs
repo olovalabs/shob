@@ -602,7 +602,7 @@ impl AppState {
                         .thinking_override
                         .clone()
                         .filter(|level| supported_thinking_effort(level));
-                    pane.chat.thinking_by_model = saved_pane.chat.thinking_by_model.clone();
+                    pane.chat.thinking_by_model = agent_auth::restore_efforts(&saved_pane.chat.thinking_by_model);
                     pane.chat.thread_origin = saved_pane.chat.thread_origin.clone();
                     pane.chat.model_explicit = pane.chat.thread_origin.is_some();
                     pane.chat.agent_title = saved_pane.chat.agent_title.clone();
@@ -632,7 +632,7 @@ impl AppState {
                     }
                     pane.chat.terminal_draft = saved_pane.draft.clone();
                     pane.chat.agent_draft = saved_pane.agent_draft.clone();
-                    pane.chat.plan_mode = saved_pane.plan_mode && pane.chat.can_request_plan();
+                    pane.chat.plan_mode = saved_pane.plan_mode;
                     if pane.chat.plan_mode && self.settings.restore.agent_history {
                         pane.chat.pending_plan = saved_pane.pending_plan.clone();
                     }

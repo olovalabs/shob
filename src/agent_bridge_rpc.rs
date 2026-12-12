@@ -1,30 +1,23 @@
-//! Opt-in baseline: the pre-embedding shob RPC subprocess bridge.
-//!
-//! The embedded bridge is the default. Setting `SHOB_AGENT_BACKEND=rpc` keeps
-//! the old process/stdio/JSONL path available for before/after measurements on
-//! a credentialed machine, without changing the UI or the event contract.
-
-use crate::agent_interaction::{self, Field, Kind, Request, Response};
-use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, Write};
+//! Long-lived native Pi process. No model work is sent before the permission handshake.
+use super::{PermissionMode, TurnMode};
+use crate::agent_interaction::Request;
+use crate::browser_automation::Turn;
+use std::sync::atomic::Ordering;
+#[path = "agent_bridge/pi_host.rs"]
+mod pi_host;
+use pi_host::Host;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use embedded::EventQueue;
-use serde::Deserialize;
+use crate::agent_protocol::EventQueue;
+
 use serde_json::{Value, json};
 
-use super::{
-    AgentEvent, BROWSER_TURN_REQUIRED, browser_grant, coalesce_events, decode_message_update,
-    decode_tool_event, signal_wake,
-};
+use super::{AgentEvent, coalesce_events, decode_message_update, decode_tool_event};
 use crate::agent_writer::AgentWriter;
-use crate::browser_automation::{self, Reply, Turn};
-
-const CONFIGURE_BROWSER: &str = "shob-configure-browser";
-const MAX_BROWSER_REQUESTS: usize = 8;
 
 /// Pipe writes wait for startup on the stdin worker, never on the UI thread.
 struct DeferredStdin {
@@ -69,7 +62,8 @@ pub(crate) struct RpcAgentBridge {
     writer: AgentWriter,
     events: Arc<EventQueue<AgentEvent>>,
     requests: smol::channel::Receiver<Request>,
-    stop: mpsc::Sender<()>,
+    stop: mpsc::SyncSender<Lifecycle>,
+    host: Arc<Host>,
     cleanup: Arc<Cleanup>,
     closed: bool,
     next_id: u64,
@@ -81,27 +75,28 @@ pub(crate) struct RpcAgentBridge {
     browser: Turn,
 }
 
+enum Lifecycle {
+    Ready,
+    Stop,
+}
+
 impl RpcAgentBridge {
     pub(crate) fn spawn_resumed(
+        binary: Option<&Path>,
         cwd: &Path,
         session: Option<&str>,
         model: Option<&str>,
         trace_id: u64,
         browser: Turn,
     ) -> Result<Self, String> {
-        #[cfg(not(test))]
-        let binary: Option<PathBuf> = None;
-        #[cfg(test)]
-        let binary = std::env::var_os("SHOB_BENCH_CLI").map(PathBuf::from);
-        Self::spawn_session_with(
-            binary.as_deref(),
-            cwd,
-            session,
-            model,
-            trace_id,
-            None,
-            browser,
-        )
+        Self::spawn_session_with(binary, cwd, session, model, trace_id, None, browser)
+    }
+
+    pub(crate) fn set_permission_mode(&self, mode: PermissionMode) {
+        self.host.permission.store(mode.value(), Ordering::Relaxed);
+    }
+    pub(crate) fn set_thinking_level(&self, level: &str) -> Result<(), String> {
+        self.host.level(level)
     }
 
     pub(crate) fn poll_requests(&self) -> Vec<Request> {
@@ -115,9 +110,10 @@ impl RpcAgentBridge {
     }
 
     pub(crate) fn can_release_idle(&self) -> bool {
-        // agent_settled/get_state do not cover detached extension/subagent work.
-        // A quiet transport is not permission to terminate its process group.
-        false
+        !self.closed
+            && !self.host.active.load(Ordering::Acquire)
+            && self.requests.is_empty()
+            && self.session_id().is_some()
     }
 
     fn spawn_session_with(
@@ -131,8 +127,10 @@ impl RpcAgentBridge {
     ) -> Result<Self, String> {
         let events = Arc::new(EventQueue::default());
         let (request_tx, requests) = smol::channel::bounded(16);
+        let host = Arc::new(Host::new(cwd, trace_id, &browser, request_tx));
+        let worker_host = host.clone();
         let error_events = Arc::clone(&events);
-        let (stdin_tx, stdin_rx) = mpsc::channel();
+        let (stdin_tx, stdin_rx) = mpsc::sync_channel(1);
         let writer = AgentWriter::spawn(
             DeferredStdin {
                 receiver: stdin_rx,
@@ -143,18 +141,15 @@ impl RpcAgentBridge {
             },
         );
         writer.send_json(json!({"type":"get_state","id":"shob-session"}))?;
-        if browser_automation::SUPPORTED {
-            writer.send_json(json!({
-                "type": "configure_external_tools",
-                "id": CONFIGURE_BROWSER,
-                "tools": [browser_automation::tool_definition()],
-            }))?;
-        }
-        let session_id = Arc::new(Mutex::new(session.map(str::to_owned)));
+        let session_id = Arc::new(Mutex::new(None));
         let model_id = Arc::new(Mutex::new(model.map(str::to_owned)));
-        let (stop, stopped) = mpsc::channel();
+        let (stop, stopped) = mpsc::sync_channel(2);
         let cleanup = Arc::new(Cleanup::default());
         let cleaned = Arc::clone(&cleanup);
+        let installed = binary.is_some();
+        if installed {
+            writer.send_json(json!({"type":"get_available_thinking_levels","id":"shob-levels"}))?;
+        }
         let worker_binary = binary.map(Path::to_path_buf);
         let session = session.map(str::to_owned);
         let model = model.map(str::to_owned);
@@ -164,7 +159,6 @@ impl RpcAgentBridge {
         let worker_model = Arc::clone(&model_id);
         let reader_stop = stop.clone();
         let worker_cwd = cwd.to_path_buf();
-        let worker_browser = browser.clone();
         let worker = move || {
             let _cleaned = CleanupSignal(cleaned);
             if let Some(predecessor) = after_cleanup {
@@ -183,19 +177,28 @@ impl RpcAgentBridge {
                 return;
             }
             let start = std::time::Instant::now();
-            let spawned = (|| -> io::Result<Child> {
-                let binary = worker_binary.map_or_else(std::env::current_exe, Ok)?;
+            let spawned = (|| -> io::Result<_> {
+                let binary = match worker_binary {
+                    Some(binary) => binary,
+                    None => crate::pi_runtime::binary().map_err(io::Error::other)?,
+                };
+                let dir = tempfile::tempdir()?;
                 let mut command = Command::new(binary);
+                Host::configure(&mut command, dir.path())?;
+                let (root, saved) =
+                    crate::shob_storage::pi_session(&worker_cwd, session.as_deref())?;
+                worker_host
+                    .resumed
+                    .store(saved.is_some(), Ordering::Release);
                 command
-                    .args(["--mode", "rpc"])
                     .arg("--session-dir")
-                    .arg(crate::paths::shob_sessions_dir())
+                    .arg(root)
                     .current_dir(&worker_cwd)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
-                if let Some(session) = session {
-                    command.args(["--session", &session]);
+                if let Some(saved) = saved {
+                    command.arg("--session").arg(saved);
                 }
                 if let Some(model) = model {
                     command.args(["--model", &model]);
@@ -205,9 +208,9 @@ impl RpcAgentBridge {
                     use std::os::unix::process::CommandExt;
                     command.process_group(0);
                 }
-                command.spawn()
+                Ok((command.spawn()?, dir))
             })();
-            let mut child = match spawned {
+            let (mut child, _dir) = match spawned {
                 Ok(child) => child,
                 Err(error) => {
                     // Disconnect deferred stdin before joining its writer.
@@ -227,7 +230,7 @@ impl RpcAgentBridge {
                 }
             };
             crate::stream_timing::record_since("engine.rpc.spawn", start);
-            let _ = stdin_tx.send(child.stdin.take().expect("piped stdin"));
+            let mut stdin = Some(child.stdin.take().expect("piped stdin"));
             let stdout = child.stdout.take().expect("piped stdout");
             let stderr_pipe = child.stderr.take().expect("piped stderr");
             let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -254,92 +257,150 @@ impl RpcAgentBridge {
             });
             let reader_events = Arc::clone(&worker_events);
             let reply_writer = worker_writer.clone();
+            let reader_host = worker_host.clone();
             let reader = thread::spawn(move || {
-                let mut active_dialogs = HashMap::new();
-                let mut browser_requests = BrowserRequests {
-                    registered: false,
-                    turn: worker_browser,
-                    pending: HashMap::new(),
-                };
+                let worker_host = reader_host;
+                let mut previews = crate::acp_session::NestedPreviews::default();
                 let mut reader = BufReader::new(stdout);
                 let mut line = String::new();
                 let started = std::time::Instant::now();
                 let mut first_record = true;
                 let mut response_model = None;
+                let mut effort_state = None;
                 let failure = loop {
+                    if let Some(pipe) = stdin.as_mut()
+                        && first_record
+                        && let Err(err) =
+                            pipe.write_all(b"{\"id\":\"shob-hook\",\"type\":\"get_commands\"}\n")
+                    {
+                        break Some(err.to_string());
+                    }
                     line.clear();
-                    match reader.read_line(&mut line) {
+                    const LIMIT: u64 = 32 * 1024 * 1024;
+                    match std::io::Read::by_ref(&mut reader)
+                        .take(LIMIT)
+                        .read_line(&mut line)
+                    {
                         Ok(0) => break None,
-                        Err(error) => {
-                            break Some(format!("Failed reading Shob RPC output: {error}"));
+                        Ok(_) if !line.ends_with('\n') => {
+                            break Some("Pi RPC record exceeds 32 MiB or is incomplete".into());
                         }
-                        Ok(_) => {}
+                        Err(error) => break Some(format!("Failed reading Pi RPC output: {error}")),
+                        _ => {}
                     }
                     let parse_start = std::time::Instant::now();
                     let record: Value = match serde_json::from_str(&line) {
                         Ok(record) => record,
-                        Err(error) => {
-                            if !emit(
-                                &reader_events,
-                                AgentEvent::Error(format!("Invalid Shob RPC output: {error}")),
-                            ) {
-                                break None;
-                            }
-                            continue;
-                        }
+                        Err(error) => break Some(format!("Invalid Pi RPC output: {error}")),
                     };
                     crate::stream_timing::record_since("bridge.rpc.decode", parse_start);
                     if first_record {
                         first_record = false;
-                        crate::stream_timing::record_since("engine.rpc.first_record", started);
+                        crate::stream_timing::record_for_trace(
+                            trace_id,
+                            "engine.rpc.first_record",
+                            started.elapsed(),
+                        );
+                    }
+                    if record["id"] == "shob-hook" && record["type"] == "response" {
+                        if record["success"] != true
+                            || !record["data"]["commands"]
+                                .as_array()
+                                .is_some_and(|commands| {
+                                    commands.iter().any(|c| {
+                                        c["name"] == "shob-native-v1" && c["source"] == "extension"
+                                    })
+                                })
+                        {
+                            break Some(
+                                "Pi did not load Shob's approval extension. No prompt was sent."
+                                    .into(),
+                            );
+                        }
+                        if let Some(pipe) = stdin.take() {
+                            if stdin_tx.send(pipe).is_err() {
+                                break None;
+                            }
+                            let _ = reader_stop.try_send(Lifecycle::Ready);
+                        }
+                        continue;
                     }
                     if record["type"] == "response" && record["command"] == "get_state" {
-                        response_model = RpcResponseModel::from_state(&record["data"]);
+                        response_model = RpcResponseModel::from_pi_model(&record["data"]["model"]);
                         if let Some(id) = record["data"]["sessionId"].as_str() {
                             *worker_session.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(id.to_owned());
                         }
-                        if let (Some(provider), Some(model)) = (
-                            record["data"]["provider"].as_str(),
-                            record["data"]["modelId"].as_str(),
-                        ) {
+                        if let Some(model) = &response_model {
                             *worker_model.lock().unwrap_or_else(|e| e.into_inner()) =
-                                Some(format!("{provider}/{model}"));
+                                Some(format!("{}/{}", model.provider, model.id));
                         }
+                        if installed {
+                            effort_state = Some(record["data"].clone());
+                        }
+                    } else if record["id"] == "shob-levels"
+                        && let Some(state) = effort_state.take()
+                    {
+                        let effort = crate::acp_session::Effort::from_pi(&state, &record["data"]);
+                        emit(&reader_events, AgentEvent::AcpEffort(effort));
+                        continue;
                     }
-                    if record["type"] == "response" && record["id"] == CONFIGURE_BROWSER {
-                        browser_requests.registered =
-                            browser_automation::SUPPORTED && record["success"] == true;
-                    }
-                    if record["type"] == "agent_settled" {
-                        browser_requests.pending.clear();
-                    }
-                    if record["type"] == "ui_dialog_request" {
-                        if let Some((id, close)) =
-                            handle_native_dialog(&record, &reply_writer, &request_tx)
+                    if record["type"] == "extension_ui_request" {
+                        if record["method"] == "setStatus" && record["statusKey"] == "shob-provider"
                         {
-                            active_dialogs.insert(id, close);
+                            crate::stream_timing::turn_provider_request(trace_id);
+                            continue;
                         }
-                    } else if record["type"] == "ui_dialog_closed" {
-                        if let Some(id) = record["requestId"].as_str()
-                            && let Some(close) = active_dialogs.remove(id)
+                        if matches!(
+                            record["method"].as_str(),
+                            Some("input" | "confirm" | "editor" | "select")
+                        ) {
+                            // Startup extensions can request input before get_commands completes.
+                            if let Some(pipe) = stdin.as_mut() {
+                                let response = smol::block_on(worker_host.reply(&record));
+                                if let Err(error) = writeln!(pipe, "{response}") {
+                                    break Some(error.to_string());
+                                }
+                            } else if let Err(error) = worker_host.dispatch(record, &reply_writer) {
+                                break Some(error);
+                            }
+                        } else if record["method"] == "notify"
+                            && let Some(message) = record["message"].as_str()
                         {
-                            close.close();
-                            super::signal_wake();
+                            emit(&reader_events, AgentEvent::Status(message.to_owned()));
                         }
-                    } else if record["type"] == "external_tool_request" {
-                        browser_requests.start(record, &reply_writer, &request_tx);
-                    } else if record["type"] == "external_tool_request_closed" {
-                        if let Some(id) = record["requestId"].as_str() {
-                            browser_requests.pending.remove(id);
-                        }
-                    } else if record["type"] == "extension_ui_request" {
-                        handle_extension_ui(&record, &reply_writer, &reader_events, &request_tx);
                     } else {
+                        if let Some(report) = previews.observe(&record) {
+                            emit(&reader_events, report);
+                        }
+                        if record["parentToolCallId"].is_string() {
+                            continue;
+                        }
                         let project_start = std::time::Instant::now();
                         let decoded = decode_event_with_model(&record, response_model.as_ref());
                         crate::stream_timing::record_since("bridge.rpc.project", project_start);
                         for event in decoded {
+                            if matches!(event, AgentEvent::Done) {
+                                worker_host.active.store(false, Ordering::Release);
+                            }
+                            if matches!(&event, AgentEvent::ToolStart{name,..}|AgentEvent::ToolUpdate{name,..} if name==crate::agent_plan::TOOL)
+                            {
+                                continue;
+                            }
+                            if let AgentEvent::ToolEnd {
+                                name,
+                                output,
+                                failed: false,
+                                ..
+                            } = &event
+                                && name == crate::agent_plan::TOOL
+                                && worker_host.planning.load(Ordering::Acquire)
+                                && let Some(proposal) =
+                                    crate::agent_plan::Proposal::from_tool_output(output)
+                            {
+                                emit(&reader_events, AgentEvent::Plan(proposal));
+                                continue;
+                            }
                             match &event {
                                 AgentEvent::Text(text) if !text.is_empty() => {
                                     crate::stream_timing::turn_delta_arrived(
@@ -353,6 +414,9 @@ impl RpcAgentBridge {
                                         crate::stream_timing::DeltaKind::Reasoning,
                                     )
                                 }
+                                AgentEvent::ToolStart { name, .. } => {
+                                    crate::stream_timing::turn_tool_started(trace_id, name)
+                                }
                                 AgentEvent::ToolEnd { id: Some(id), .. } => {
                                     crate::stream_timing::turn_tool_finished(trace_id, id)
                                 }
@@ -364,16 +428,17 @@ impl RpcAgentBridge {
                         }
                     }
                 };
-                for (_, pending) in active_dialogs {
-                    pending.close();
-                }
-                drop(browser_requests);
                 reply_writer.close();
-                let _ = reader_stop.send(());
+                drop(stdin_tx);
+                let _ = reader_stop.try_send(Lifecycle::Stop);
+                worker_host.cancel();
                 failure
             });
-            // EOF and handle drop both wake the lifecycle owner. No UI joins.
-            let _ = stopped.recv();
+            let startup = stopped.recv_timeout(std::time::Duration::from_secs(30));
+            if matches!(startup, Ok(Lifecycle::Ready)) {
+                let _ = stopped.recv();
+            }
+            worker_host.cancel();
             terminate(&mut child);
             worker_writer.shutdown();
             let failure = reader.join().ok().flatten();
@@ -382,7 +447,13 @@ impl RpcAgentBridge {
                 String::from_utf8_lossy(&stderr.lock().unwrap_or_else(|e| e.into_inner()))
                     .trim()
                     .to_owned();
-            let mut error = failure.unwrap_or_else(|| "Shob RPC process exited".into());
+            let mut error = failure.unwrap_or_else(|| {
+                if startup.is_err() {
+                    "Pi startup timed out".into()
+                } else {
+                    "Pi process exited".into()
+                }
+            });
             if !diagnostic.is_empty() {
                 error.push_str(&format!(": {diagnostic}"));
             }
@@ -402,6 +473,7 @@ impl RpcAgentBridge {
         }
         Ok(Self {
             writer,
+            host,
             events,
             requests,
             stop,
@@ -437,42 +509,52 @@ impl RpcAgentBridge {
             predecessor,
             self.browser.clone(),
         )?;
+        replacement.host.permission.store(
+            self.host.permission.load(Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
         *self = replacement;
         Ok(())
     }
 
-    pub(crate) fn send_prompt(
+    pub(crate) fn send_turn(
         &mut self,
         prompt: &str,
-        system_prompt_suffix: Option<&str>,
+        resume: Option<&str>,
+        context: Option<String>,
+        suffix: Option<Arc<str>>,
+        mode: TurnMode,
     ) -> Result<(), String> {
         if self.closed {
-            return Err("The shob process has exited".into());
+            return Err("The Pi process has exited".into());
         }
-        self.next_id = self.next_id.wrapping_add(1);
-        let id = format!("shob-{}", self.next_id);
-        if let Some(suffix) = system_prompt_suffix.filter(|suffix| !suffix.is_empty()) {
-            // JSONL keeps these instructions out of argv and never treats them as a path.
-            self.writer.send_json(json!({
-                "type": "prompt",
-                "id": id,
-                "message": prompt,
-                "systemPromptSuffix": suffix,
-            }))
+        let (text, history) = if resume.is_some() || prompt.starts_with('/') {
+            (prompt.to_owned(), context)
         } else {
-            self.writer.send_prompt(id, prompt.to_owned())
+            (context.unwrap_or_else(|| prompt.to_owned()), None)
+        };
+        self.host.prepare(suffix, history, mode)?;
+        self.next_id = self.next_id.wrapping_add(1);
+        let result = self
+            .writer
+            .send_prompt(format!("shob-{}", self.next_id), text);
+        if result.is_err() {
+            self.host.active.store(false, Ordering::Release);
         }
+        result
     }
 
     pub(crate) fn steer(&self, text: &str) -> Result<(), String> {
         self.writer
-            .send_json(json!({"type":"queue_message","deliverAs":"steer","message":text}))
+            .send_json(json!({"type":"steer","message":text}))
     }
 
     pub(crate) fn cancel(&mut self) -> Result<(), String> {
         if self.closed {
-            return Err("The shob process has exited".into());
+            return Err("The Pi process has exited".into());
         }
+        self.host.cancel();
+        self.writer.send_json(json!({"type":"clear_queue"}))?;
         self.next_id = self.next_id.wrapping_add(1);
         self.writer
             .send_json(json!({"type":"abort","id":format!("shob-{}", self.next_id)}))
@@ -497,7 +579,8 @@ impl Drop for RpcAgentBridge {
     fn drop(&mut self) {
         self.events.close();
         self.writer.close();
-        let _ = self.stop.send(());
+        self.host.cancel();
+        let _ = self.stop.try_send(Lifecycle::Stop);
     }
 }
 
@@ -516,306 +599,6 @@ fn emit(events: &EventQueue<AgentEvent>, event: AgentEvent) -> bool {
         super::signal_wake();
     }
     sent
-}
-
-struct BrowserRequests {
-    registered: bool,
-    turn: Turn,
-    pending: HashMap<String, smol::channel::Sender<()>>,
-}
-
-impl BrowserRequests {
-    fn start(
-        &mut self,
-        mut record: Value,
-        writer: &AgentWriter,
-        requests: &smol::channel::Sender<Request>,
-    ) {
-        let Value::String(id) = record["requestId"].take() else {
-            return;
-        };
-        if id.is_empty() || id.len() > 128 || self.pending.contains_key(&id) {
-            return;
-        }
-        let reject = |error: &str| send_browser_response(writer, &id, Err(error.to_owned()));
-        if !self.registered || record["toolName"] != browser_automation::TOOL {
-            return reject("Unknown external tool.");
-        }
-        let sender = browser_grant(&self.turn)
-            .as_ref()
-            .filter(|sender| !sender.is_closed())
-            .cloned();
-        let Some(sender) = sender else {
-            return reject(BROWSER_TURN_REQUIRED);
-        };
-        if self.pending.len() == MAX_BROWSER_REQUESTS {
-            return reject("Too many pending browser requests.");
-        }
-
-        let (cancel, cancelled) = smol::channel::bounded(1);
-        self.pending.insert(id.clone(), cancel);
-        let args = record["arguments"].take();
-        let writer = writer.clone();
-        let requests = requests.clone();
-        // Capture this turn's sender. An old approval must never reach a newer turn.
-        let turn = Arc::new(Mutex::new(Some(sender.clone())));
-        smol::spawn(async move {
-            let operation = async {
-                if cancelled.is_closed() || writer.is_closed() {
-                    return None;
-                }
-                if !browser_automation::read_only(&args) {
-                    let (mut request, reply) = agent_interaction::request(
-                        format!("Allow {}?", browser_automation::TOOL),
-                        Some(serde_json::to_string_pretty(&args).unwrap_or_default()),
-                        Vec::new(),
-                        true,
-                    );
-                    request.allow_session = false;
-                    if requests.try_send(request).is_err() {
-                        return Some(Err("The composer cannot accept more input requests.".into()));
-                    }
-                    signal_wake();
-                    if !matches!(reply.recv().await, Ok(Response::AllowOnce)) {
-                        return Some(Err("The user dismissed or denied the request.".into()));
-                    }
-                }
-                if cancelled.is_closed() || writer.is_closed() {
-                    return None;
-                }
-                Some(browser_automation::execute(&turn, args).await)
-            };
-            let result = smol::future::or(
-                async {
-                    let _ = cancelled.recv().await;
-                    None
-                },
-                smol::future::or(
-                    async {
-                        sender.closed().await;
-                        Some(Err(BROWSER_TURN_REQUIRED.into()))
-                    },
-                    operation,
-                ),
-            )
-            .await;
-            if let Some(result) = result
-                && !cancelled.is_closed()
-            {
-                send_browser_response(&writer, &id, result);
-            }
-            signal_wake();
-        })
-        .detach();
-    }
-}
-
-fn send_browser_response(writer: &AgentWriter, id: &str, result: Result<Reply, String>) {
-    let response = match result {
-        Ok(reply) => {
-            let mut content = Vec::with_capacity(1 + usize::from(reply.jpeg.is_some()));
-            content.push(json!({"type": "text", "text": reply.text}));
-            if let Some(data) = reply.jpeg {
-                content.push(json!({"type": "image", "mimeType": "image/jpeg", "data": data}));
-            }
-            json!({"type": "external_tool_response", "requestId": id, "result": {"content": content}})
-        }
-        Err(error) => json!({"type": "external_tool_response", "requestId": id, "error": error}),
-    };
-    let _ = writer.send_json(response);
-}
-
-fn handle_native_dialog(
-    record: &Value,
-    writer: &AgentWriter,
-    requests: &smol::channel::Sender<Request>,
-) -> Option<(String, smol::channel::Sender<Response>)> {
-    let id = record["requestId"].as_str()?.to_owned();
-    let ui = &record["ui"];
-    let question = ui["questions"]
-        .as_array()
-        .and_then(|questions| questions.first())
-        .unwrap_or(ui);
-    let prompt = question["question"]
-        .as_str()
-        .or_else(|| question["title"].as_str())
-        .unwrap_or("Extension request");
-    let options: Vec<String> = question["options"]
-        .as_array()
-        .or_else(|| ui["options"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|option| option.as_str().or_else(|| option["title"].as_str()))
-        .map(str::to_owned)
-        .collect();
-    let choices = !options.is_empty();
-    let permission = ui["purpose"] == "permission";
-    let confirm = !choices && ui["kind"] == "confirm";
-    let custom = !permission
-        && (!choices
-            || question["allowFreeform"] == true
-            || question["allow_custom"] == true
-            || ui["allowFreeform"] == true);
-    let fields = if confirm {
-        Vec::new()
-    } else {
-        vec![Field {
-            label: prompt.to_owned(),
-            kind: if !choices {
-                Kind::Text
-            } else if !permission
-                && (question["allowMultiple"] == true
-                    || question["multiple"] == true
-                    || ui["allowMultiple"] == true)
-            {
-                Kind::Multiple
-            } else {
-                Kind::Single
-            },
-            options: options.clone(),
-            required: true,
-            custom,
-        }]
-    };
-    let title = if confirm {
-        prompt
-    } else if permission {
-        "Permission request"
-    } else {
-        "Extension question"
-    };
-    let (mut request, reply) = agent_interaction::request(
-        title.into(),
-        question["context"]
-            .as_str()
-            .or_else(|| ui["message"].as_str())
-            .map(str::to_owned),
-        fields,
-        confirm,
-    );
-    request.allow_session = false;
-    let close = request.reply.clone();
-    if requests.try_send(request).is_err() {
-        let _ =
-            writer.send_json(json!({"type":"ui_dialog_response","requestId":id,"cancelled":true}));
-        return None;
-    }
-    super::signal_wake();
-    let writer = writer.clone();
-    let reply_id = id.clone();
-    std::thread::spawn(move || {
-        let message = match reply.recv_blocking() {
-            Ok(Response::Submit(values)) => {
-                let value = &values[0]["value"];
-                let chosen = value.as_array().is_some()
-                    || value
-                        .as_str()
-                        .is_some_and(|text| options.iter().any(|option| option == text));
-                let answer = if chosen {
-                    let values = value
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_else(|| vec![value.clone()]);
-                    json!({"kind":"selector","values":values})
-                } else {
-                    json!({"kind":"input","value":value,"text":value,"values":[value]})
-                };
-                json!({"type":"ui_dialog_response","requestId":reply_id,"answer":answer})
-            }
-            Ok(Response::AllowOnce) => {
-                json!({"type":"ui_dialog_response","requestId":reply_id,"answer":true})
-            }
-            Ok(Response::Deny) => {
-                json!({"type":"ui_dialog_response","requestId":reply_id,"cancelled":true})
-            }
-            _ => return,
-        };
-        let _ = writer.send_json(message);
-    });
-    Some((id, close))
-}
-
-fn handle_extension_ui(
-    record: &Value,
-    writer: &AgentWriter,
-    events: &EventQueue<AgentEvent>,
-    requests: &smol::channel::Sender<Request>,
-) {
-    let method = record["method"].as_str().unwrap_or("");
-    match method {
-        "select" | "confirm" | "input" | "editor" => {
-            let fields = if method == "confirm" {
-                Vec::new()
-            } else {
-                vec![Field {
-                    label: if method == "select" {
-                        "Choose an option"
-                    } else {
-                        "Your response"
-                    }
-                    .into(),
-                    kind: if method == "select" {
-                        Kind::Single
-                    } else {
-                        Kind::Text
-                    },
-                    options: record["options"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect(),
-                    required: method == "select",
-                    custom: false,
-                }]
-            };
-            let (mut request, receiver) = agent_interaction::request(
-                record["title"]
-                    .as_str()
-                    .unwrap_or("Extension request")
-                    .into(),
-                record["message"].as_str().map(str::to_owned),
-                fields,
-                method == "confirm",
-            );
-            request.allow_session = false;
-            let id = record["id"].clone();
-            if requests.try_send(request).is_err() {
-                let _ = writer
-                    .send_json(json!({"type":"extension_ui_response","id":id,"cancelled":true}));
-                return;
-            }
-            super::signal_wake();
-            let writer = writer.clone();
-            let confirm = method == "confirm";
-            std::thread::spawn(move || {
-                let mut result = json!({"type":"extension_ui_response","id":id});
-                match receiver.recv_blocking() {
-                    Ok(Response::Submit(values)) => result["value"] = values[0]["value"].clone(),
-                    Ok(Response::AllowOnce | Response::AllowSession) => {
-                        result["confirmed"] = json!(true)
-                    }
-                    _ if confirm => result["confirmed"] = json!(false),
-                    _ => result["cancelled"] = json!(true),
-                }
-                let _ = writer.send_json(result);
-            });
-        }
-        "notify" => {
-            if let Some(message) = record["message"].as_str() {
-                emit(
-                    events,
-                    if record["notifyType"] == "error" {
-                        AgentEvent::Error(message.to_owned())
-                    } else {
-                        AgentEvent::Tool(message.to_owned())
-                    },
-                );
-            }
-        }
-        _ => {}
-    }
 }
 
 pub(crate) struct RpcResponseModel {
@@ -838,36 +621,19 @@ impl RpcResponseModel {
                 .any(|key| model["cost"][key].as_f64().is_some_and(|n| n > 0.0)),
         })
     }
-
-    fn from_state(data: &Value) -> Option<Self> {
-        Some(Self {
-            provider: data["provider"].as_str()?.to_owned(),
-            id: data["modelId"].as_str()?.to_owned(),
-            name: data["modelName"].as_str().map(str::to_owned),
-            context_limit: data["context"]["window"]
-                .as_u64()
-                .filter(|window| *window > 0),
-            has_pricing: data["modelHasPricing"].as_bool().unwrap_or_default(),
-        })
-    }
-}
-
-#[cfg(test)]
-pub(super) fn decode_usage(message: &Value) -> Option<embedded::AgentUsage> {
-    decode_usage_with_model(message, None)
 }
 
 pub(crate) fn decode_usage_with_model(
     message: &Value,
     model: Option<&RpcResponseModel>,
-) -> Option<embedded::AgentUsage> {
+) -> Option<crate::agent_protocol::AgentUsage> {
     let usage = message["usage"].as_object()?;
     let count = |key: &str| usage.get(key).and_then(Value::as_i64);
     let identity = message["provider"].as_str().zip(message["model"].as_str());
     let model =
         model.filter(|active| identity == Some((active.provider.as_str(), active.id.as_str())));
     let response = identity.map(|(provider, id)| {
-        Box::new(embedded::ResponseContext {
+        Box::new(crate::agent_protocol::ResponseContext {
             provider: provider.to_owned(),
             model: id.to_owned(),
             model_name: model.and_then(|model| model.name.clone()),
@@ -878,7 +644,7 @@ pub(crate) fn decode_usage_with_model(
     let reported_tokens = ["input", "output", "cacheRead", "cacheWrite"]
         .iter()
         .any(|key| count(key).is_some_and(|count| count > 0));
-    Some(embedded::AgentUsage {
+    Some(crate::agent_protocol::AgentUsage {
         input: count("input").unwrap_or_default(),
         output: count("output").unwrap_or_default(),
         cache_read: count("cacheRead").unwrap_or_default(),
@@ -899,7 +665,7 @@ pub(crate) fn decode_usage_with_model(
 }
 
 #[cfg(test)]
-fn decode_event(record: &Value) -> Vec<AgentEvent> {
+pub(super) fn decode_event(record: &Value) -> Vec<AgentEvent> {
     decode_event_with_model(record, None)
 }
 
@@ -910,7 +676,7 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             let command = record["command"].as_str().unwrap_or("command");
             if record["success"] == false {
                 let error = record["error"].as_str().unwrap_or("unknown error");
-                events.push(AgentEvent::Error(format!("shob {command}: {error}")));
+                events.push(AgentEvent::Error(format!("Pi {command}: {error}")));
                 if command == "prompt" {
                     events.push(AgentEvent::Done);
                 }
@@ -938,21 +704,22 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             }
         }
         "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
-            if record["toolName"] == "codemode"
-                && let Some(id) = record["toolCallId"].as_str()
-                && let Some(payload) = record.get(if record["type"] == "tool_execution_end" {
+            if let (Some(id), Some(name)) =
+                (record["toolCallId"].as_str(), record["toolName"].as_str())
+                && name == crate::agent_protocol::subagent_tool::NAME
+            {
+                let key = if record["type"] == "tool_execution_end" {
                     "result"
                 } else {
                     "partialResult"
-                })
-                && let Ok(mut report) =
-                    embedded::CodemodeReport::deserialize(&payload["details"]["codemode"])
-            {
-                report.calls.truncate(embedded::MAX_CODEMODE_CALLS);
-                events.push(AgentEvent::Codemode {
-                    tool_id: id.to_owned(),
-                    report,
-                });
+                };
+                let workers = crate::subagent_chat::structured(name, &record[key]["details"], None);
+                if !workers.is_empty() {
+                    events.push(AgentEvent::Subagents {
+                        tool_id: id.into(),
+                        workers,
+                    });
+                }
             }
             if let Some(event) = decode_tool_event(record) {
                 events.push(event);
@@ -963,7 +730,7 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             let error = record["error"]
                 .as_str()
                 .unwrap_or("Unknown extension error");
-            events.push(AgentEvent::Error(format!("shob extension: {error}")));
+            events.push(AgentEvent::Error(format!("Pi extension: {error}")));
         }
         _ => {}
     }
@@ -973,37 +740,6 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn browser_rpc_closed_request_cancels_pending_mutation_approval() {
-        let (sender, calls) = browser_automation::channel();
-        let (request_tx, requests) = smol::channel::bounded(1);
-        let writer = AgentWriter::spawn(io::sink(), |_| {});
-        let mut browser = BrowserRequests {
-            registered: true,
-            turn: Arc::new(Mutex::new(Some(sender))),
-            pending: HashMap::new(),
-        };
-        browser.start(
-            json!({
-                "type": "external_tool_request",
-                "requestId": "request-1",
-                "toolName": browser_automation::TOOL,
-                "arguments": {"action": "open", "url": "https://example.test/"},
-            }),
-            &writer,
-            &request_tx,
-        );
-        let request = requests.recv_blocking().unwrap();
-        assert!(request.approval);
-        assert!(!request.allow_session);
-        assert!(calls.is_empty());
-        assert!(browser.pending.remove("request-1").is_some());
-        smol::block_on(request.reply.closed());
-        assert!(request.reply.try_send(Response::AllowOnce).is_err());
-        assert!(calls.is_empty());
-        writer.shutdown();
-    }
 
     #[test]
     fn usage_finalized_rpc_message_includes_failed_request_tokens() {
@@ -1027,11 +763,7 @@ mod tests {
         }));
         assert!(matches!(&events[..], [AgentEvent::Usage(usage)] if usage.cost.is_none()));
 
-        let model = RpcResponseModel::from_state(&json!({
-            "provider": "test", "modelId": "free", "modelName": "Free", "modelHasPricing": true,
-            "context": {"window": 200_000}
-        }))
-        .unwrap();
+        let model=RpcResponseModel::from_pi_model(&json!({"provider":"test","id":"free","name":"Free","cost":{"input":1.0},"contextWindow":200_000})).unwrap();
         let mut message = json!({
             "provider": "test", "model": "free", "timestamp": 123,
             "usage": {"input": 2, "output": 4, "reasoning": 1, "cost": {"total": 0.0}}
@@ -1061,22 +793,14 @@ mod tests {
             AgentEvent::ToolEnd { id: Some(id), name, output: text, failed: true }
         ] if id == "call-1" && name == "read" && text == output));
 
-        let events = decode_event(&json!({
-            "type": "tool_execution_end",
-            "toolCallId": "script",
-            "toolName": "codemode",
-            "result": {
-                "content": [{"type": "text", "text": "contents"}],
-                "details": {"codemode": {
-                    "calls": [{"name": "read", "state": "Completed", "elapsed_ms": 5}],
-                    "elapsed_ms": 9
-                }}
-            }
-        }));
-        assert!(matches!(&events[..], [
-            AgentEvent::Codemode { tool_id, report },
-            AgentEvent::ToolEnd { output, .. },
-        ] if tool_id == "script" && report.calls[0].name == "read" && output == "contents"));
+        let record = json!({"type":"tool_execution_end","toolCallId":"script","toolName":"codemode","durationMs":9,"result":{"content":[{"type":"text","text":"contents"}],"details":{"calls":[{"name":"read","status":"ok","durationMs":5}]}}});
+        let mut previews = crate::acp_session::NestedPreviews::default();
+        assert!(
+            matches!(previews.observe(&record),Some(AgentEvent::Codemode{tool_id,report}) if tool_id=="script" && report.calls[0].name=="read" && report.elapsed_ms==Some(9))
+        );
+        assert!(
+            matches!(&decode_event(&record)[..],[AgentEvent::ToolEnd{output,..}] if output=="contents")
+        );
     }
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
@@ -1124,7 +848,9 @@ mod tests {
             .unwrap();
         let prompt = "x".repeat(4 * 1024 * 1024);
         let start = Instant::now();
-        bridge.send_prompt(&prompt, None).unwrap();
+        bridge
+            .send_turn(&prompt, None, None, None, TurnMode::Chat)
+            .unwrap();
         let prompt_time = start.elapsed();
         let start = Instant::now();
         bridge.cancel().unwrap();

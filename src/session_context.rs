@@ -12,14 +12,14 @@ pub(crate) const CONTEXT_ICON: &str = "icons/context.svg";
 
 #[derive(Clone, Default)]
 pub(crate) struct ContextUsage {
-    pub total: Option<embedded::AgentUsage>,
-    latest: Option<embedded::AgentUsage>,
+    pub total: Option<crate::agent_protocol::AgentUsage>,
+    latest: Option<crate::agent_protocol::AgentUsage>,
     snapshot: Option<ContextUpdate>,
     latest_at: Option<u64>,
 }
 
 impl ContextUsage {
-    pub fn record(&mut self, usage: &embedded::AgentUsage, at: Option<u64>) {
+    pub fn record(&mut self, usage: &crate::agent_protocol::AgentUsage, at: Option<u64>) {
         if usage.token_count() > 0 {
             self.latest = Some(usage.clone());
             self.latest_at = usage
@@ -270,11 +270,11 @@ struct ExportInfo<'a> {
     id: &'a str,
     title: &'a str,
     created_at: Option<u64>,
-    latest_response: Option<&'a embedded::AgentUsage>,
+    latest_response: Option<&'a crate::agent_protocol::AgentUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     context_snapshot: Option<&'a ContextUpdate>,
     last_activity: Option<u64>,
-    totals: Option<&'a embedded::AgentUsage>,
+    totals: Option<&'a crate::agent_protocol::AgentUsage>,
 }
 
 fn write_export(
@@ -781,7 +781,7 @@ mod tests {
         let mut log = conversations::Log::at_path(path.clone(), u64::MAX);
         log.append_user_at("Hello", Some(100));
         log.append_event_at(
-            &AgentEvent::Usage(embedded::AgentUsage {
+            &AgentEvent::Usage(crate::agent_protocol::AgentUsage {
                 input: 20_000,
                 cost: Some(0.03),
                 ..Default::default()
@@ -790,13 +790,13 @@ mod tests {
         );
         log.append_event_at(&AgentEvent::Text("Welcome".into()), Some(300));
         log.append_event_at(
-            &AgentEvent::Usage(embedded::AgentUsage {
+            &AgentEvent::Usage(crate::agent_protocol::AgentUsage {
                 input: 161,
                 output: 136,
                 cache_read: 5_888,
                 reasoning: Some(12),
                 cost: Some(0.0),
-                response: Some(Box::new(embedded::ResponseContext {
+                response: Some(Box::new(crate::agent_protocol::ResponseContext {
                     provider: "actual-provider".into(),
                     model: "actual-model".into(),
                     model_name: Some("Actual Model".into()),
@@ -808,7 +808,7 @@ mod tests {
             Some(400),
         );
         log.append_event_at(
-            &AgentEvent::Usage(embedded::AgentUsage {
+            &AgentEvent::Usage(crate::agent_protocol::AgentUsage {
                 cost: Some(0.01),
                 ..Default::default()
             }),
@@ -832,7 +832,7 @@ mod tests {
         assert_eq!(usage.total.as_ref().unwrap().cost, Some(0.04));
         let mut missing_limit = ContextUsage::default();
         missing_limit.record(
-            &embedded::AgentUsage {
+            &crate::agent_protocol::AgentUsage {
                 input: 450,
                 ..Default::default()
             },

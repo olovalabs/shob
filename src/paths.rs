@@ -104,7 +104,7 @@ pub fn sessions_dir() -> PathBuf {
 }
 
 pub fn shob_sessions_dir() -> PathBuf {
-    agent_cli::session::session_dir_in(&data_dir())
+    data_dir().join("shob").join("sessions")
 }
 
 pub fn conversations_dir() -> PathBuf {

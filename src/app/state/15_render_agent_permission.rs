@@ -150,14 +150,6 @@ impl AppState {
                                 },
                             ))
                         })
-                        .when(agent_bridge::rpc_backend_requested(), |menu| {
-                            menu.child(
-                                div()
-                                    .p(px(6.0))
-                                    .text_color(tokens.text_muted)
-                                    .child("The legacy RPC backend does not enforce this mode."),
-                            )
-                        })
                         .children(options.map(|(mode, icon, description)| {
                             let active = current == mode;
                             let foreground = if active && !in_picker {

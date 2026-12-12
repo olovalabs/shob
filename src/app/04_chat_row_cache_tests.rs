@@ -60,9 +60,9 @@ mod chat_row_cache_tests {
         apply(&mut chat, AgentEvent::ToolStart { id: Some("script".into()), name: "codemode".into(), input: "{}".into() });
         apply(&mut chat, AgentEvent::Codemode {
             tool_id: "script".into(),
-            report: embedded::CodemodeReport {
-                calls: [("read", embedded::CodemodeCallState::Completed), ("write", embedded::CodemodeCallState::Failed)]
-                    .into_iter().map(|(name, state)| embedded::CodemodeCall { state, elapsed_ms: Some(1), ..embedded::CodemodeCall::running(name, None) }).collect(),
+            report: crate::agent_protocol::CodemodeReport {
+                calls: [("read", crate::agent_protocol::CodemodeCallState::Completed), ("write", crate::agent_protocol::CodemodeCallState::Failed)]
+                    .into_iter().map(|(name, state)| crate::agent_protocol::CodemodeCall { state, elapsed_ms: Some(1), ..crate::agent_protocol::CodemodeCall::running(name, None) }).collect(),
                 elapsed_ms: Some(2),
             },
         });
@@ -321,7 +321,7 @@ mod chat_row_cache_tests {
     #[test]
     fn joined_worker_shows_progress_and_does_not_stay_running_without_a_final_report() {
         let mut chat = PaneChat { running: true, ..Default::default() };
-        let name = embedded::subagent_tool::NAME.to_owned();
+        let name = crate::agent_protocol::subagent_tool::NAME.to_owned();
         let id = "delegation".to_owned();
         let mut worker = subagent_chat::Worker {
             id: "worker".into(),
@@ -467,7 +467,7 @@ fn worker_status_label(label: &str) -> &'static str {
 
 fn script_activity(tool: &ChatTool) -> &'static str {
     tool.codemode_report.as_ref()
-        .and_then(|report| report.calls.iter().rev().find(|call| call.state == embedded::CodemodeCallState::Running))
+        .and_then(|report| report.calls.iter().rev().find(|call| call.state == crate::agent_protocol::CodemodeCallState::Running))
         .map_or("Running tools…", |call| tool_activity(&call.name))
 }
 
@@ -687,12 +687,13 @@ mod chat_activity_tests {
 fn supported_thinking_effort(level: &str) -> bool {
     matches!(
         level,
-        "auto" | "inherit" | "low" | "medium" | "high" | "xhigh" | "max"
+        "off" | "minimal" | "inherit" | "low" | "medium" | "high" | "xhigh" | "max"
     )
 }
 
 fn reasoning_effort_label(level: &str) -> &str {
     match level {
+        "inherit" => "Pi default",
         "off" => "Off",
         "minimal" => "Minimal",
         "low" => "Light",
@@ -706,7 +707,7 @@ fn reasoning_effort_label(level: &str) -> &str {
 
 #[derive(Default)]
 struct AgentChecklist {
-    list: Option<embedded::task_list::TaskList>,
+    list: Option<crate::agent_protocol::task_list::TaskList>,
     dismissal: Option<gpui::Task<()>>,
     scroll: gpui::ScrollHandle,
     browsing: bool,
@@ -756,7 +757,7 @@ struct PaneChat {
     status: SessionStatus,
     /// Completed turns in this conversation.
     completed_turns: u64,
-    usage: Option<embedded::AgentUsage>,
+    usage: Option<crate::agent_protocol::AgentUsage>,
     context_usage: session_context::ContextUsage,
     // Live attribution only; restored usage is not assigned to an agent by the current selection.
     acp_usage: Option<(&'static str, u64, Option<u64>)>,
@@ -858,7 +859,7 @@ impl Default for PaneChat {
             prompt_title: None,
             conversation_key: conversations::conversation_key(None),
             legacy_models: Vec::new(),
-            fast_mode: true,
+            fast_mode: false,
             thinking_override: None,
             thinking_by_model: HashMap::new(),
             acp_effort: None,

@@ -10,13 +10,11 @@ pub(crate) struct Field {
     pub custom: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     Text,
-    Number,
-    Toggle,
+    Editor(String),
     Single,
-    Multiple,
 }
 
 #[derive(Clone)]
@@ -43,56 +41,6 @@ impl Request {
     }
 }
 
-pub(crate) fn fields(args: &Value, questions: bool) -> Result<Vec<Field>, &'static str> {
-    args[if questions { "questions" } else { "fields" }]
-        .as_array()
-        .ok_or("Missing input fields")?
-        .iter()
-        .map(|field| {
-            let label = field["label"].as_str().ok_or("Missing field label")?.trim();
-            let options: Vec<String> = field["options"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-                .collect();
-            let kind = if questions {
-                if options.is_empty() {
-                    Kind::Text
-                } else if field["multiple"] == true {
-                    Kind::Multiple
-                } else {
-                    Kind::Single
-                }
-            } else {
-                match field["type"].as_str() {
-                    Some("text") => Kind::Text,
-                    Some("number") => Kind::Number,
-                    Some("toggle") => Kind::Toggle,
-                    Some("select") => Kind::Single,
-                    Some("multiselect") => Kind::Multiple,
-                    _ => return Err("Unsupported field type"),
-                }
-            };
-            if label.is_empty()
-                || (matches!(kind, Kind::Single | Kind::Multiple) && options.is_empty())
-            {
-                return Err("A field needs a label and choice fields need options");
-            }
-            Ok(Field {
-                label: label.into(),
-                kind,
-                options,
-                required: questions || field["required"] == true,
-                custom: questions,
-            })
-        })
-        .collect()
-}
-
 pub(crate) fn request(
     title: String,
     detail: Option<String>,
@@ -117,35 +65,11 @@ pub(crate) fn request(
 }
 
 pub(crate) fn field_value(field: &Field, text: &str, choices: &[usize]) -> Result<Value, String> {
-    let text = text.trim();
-    let mut picked = choices
-        .iter()
-        .filter_map(|&index| field.options.get(index))
-        .cloned()
-        .collect::<Vec<_>>();
-    let answer = match field.kind {
-        Kind::Toggle => return Ok(json!(!choices.is_empty())),
-        Kind::Text if !text.is_empty() => json!(text),
-        Kind::Number if !text.is_empty() => {
-            let number = text
-                .parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite())
-                .ok_or_else(|| format!("Enter a number for {}.", field.label))?;
-            json!(number)
-        }
-        Kind::Single if field.custom && !text.is_empty() => json!(text),
-        Kind::Single if !picked.is_empty() => json!(picked[0]),
-        Kind::Multiple => {
-            if field.custom && !text.is_empty() {
-                picked.push(text.to_owned());
-            }
-            if picked.is_empty() {
-                Value::Null
-            } else {
-                json!(picked)
-            }
-        }
+    let answer = match &field.kind {
+        Kind::Editor(_) => json!(text),
+        Kind::Text if !field.required || !text.trim().is_empty() => json!(text),
+        Kind::Single if field.custom && !text.trim().is_empty() => json!(text.trim()),
+        Kind::Single => json!(choices.first().and_then(|&index| field.options.get(index))),
         _ => Value::Null,
     };
     if answer.is_null() && field.required {

@@ -39,39 +39,33 @@ fn model_tab_lists_only_connected_provider_models() {
                 source: Some("environment".into()),
             },
             agent_auth::Provider {
-                name: None,
+                name: Some("Google Antigravity".into()),
                 custom: false,
                 id: "google-antigravity".into(),
                 ready: true,
-                source: Some("Shob credential".into()),
+                source: Some("stored".into()),
             },
             agent_auth::Provider {
-                name: None,
-                custom: false,
+                name: Some("Local Ollama".into()),
+                custom: true,
                 id: "ollama".into(),
                 ready: true,
-                source: Some("Stored API key".into()),
-            },
-            agent_auth::Provider {
-                name: None,
-                custom: false,
-                id: "web".into(),
-                ready: true,
-                source: Some("anonymous".into()),
+                source: Some("stored".into()),
             },
         ];
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        sender
-            .send(Ok(AgentCatalogData {
-                providers,
-                models: vec![disconnected, connected.clone(), local],
-            }))
-            .unwrap();
+        let mut data = AgentCatalogData::default();
+        data.providers = providers;
+        data.models = vec![disconnected, connected.clone(), local];
+        data.set_levels(&connected, &["low", "medium", "high"]);
+        sender.send(Ok(data)).unwrap();
         s.agent_catalog.pending = Some(receiver);
         s.poll_agent_events(cx);
         s.pane_mut(id).unwrap().chat.selected_model = Some(connected);
         s.close_agent_auth(id, window, cx);
         s.open_agent_auth(id, AgentDialogPage::Models, window, cx);
+        // Keep the fixture independent of providers configured on the host.
+        s.agent_catalog.pending = None;
     });
     cx.draw_frame().expect("draw model tab");
     assert!(
@@ -80,7 +74,7 @@ fn model_tab_lists_only_connected_provider_models() {
     );
     assert!(
         cx.debug_bounds("agent-model-1").is_none(),
-        "models from disconnected and local providers are hidden"
+        "the active provider filter excludes other providers"
     );
     for selector in [
         "model-provider-filter-google-antigravity",
@@ -89,15 +83,18 @@ fn model_tab_lists_only_connected_provider_models() {
         assert!(cx.debug_bounds(selector).is_some());
     }
     assert!(cx.debug_bounds("model-provider-filter-anthropic").is_none());
-    assert!(cx.debug_bounds("model-provider-filter-ollama").is_none());
-    assert!(cx.debug_bounds("model-provider-filter-web").is_none());
-    let cloud = cx
-        .debug_bounds("model-provider-filter-ollama-cloud")
-        .unwrap();
+    let local = cx.debug_bounds("model-provider-filter-ollama").unwrap();
     assert!(
         cx.debug_bounds("picker-reasoning-provider-Google Antigravity")
             .is_some()
     );
+    cx.simulate_click(local.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-model-0").is_some());
+    assert!(cx.debug_bounds("model-effort-slider").is_none());
+    let cloud = cx
+        .debug_bounds("model-provider-filter-ollama-cloud")
+        .unwrap();
     cx.simulate_click(cloud.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-0").is_none());
@@ -116,11 +113,12 @@ fn model_tab_lists_only_connected_provider_models() {
     cx.simulate_click(manage.center(), Modifiers::default());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-provider-panel").is_some());
-    assert!(cx.debug_bounds("auth-provider-3").is_none());
+    assert!(cx.debug_bounds("auth-provider-4").is_none());
     assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
     assert!(cx.debug_bounds("auth-provider-connected-1").is_some());
-    assert!(cx.debug_bounds("auth-provider-connected-2").is_none());
-    let connect = cx.debug_bounds("auth-provider-2").unwrap();
+    assert!(cx.debug_bounds("auth-provider-connected-2").is_some());
+    assert!(cx.debug_bounds("auth-provider-connected-3").is_none());
+    let connect = cx.debug_bounds("auth-provider-3").unwrap();
     cx.simulate_click(connect.center(), Modifiers::default());
     state.read_with(&cx, |s, _| {
         let auth = s.pane_ref(id).unwrap().chat.auth.as_ref().unwrap();
@@ -206,7 +204,7 @@ fn provider_icons_resolve_to_the_downloaded_set() {
     }
 }
 #[test]
-fn provider_page_groups_connected_popular_and_other_services() {
+fn provider_page_groups_connected_and_available_services() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
@@ -236,11 +234,9 @@ fn provider_page_groups_connected_popular_and_other_services() {
     let c3 = cx.debug_bounds("auth-provider-3").unwrap();
 
     let connected = cx.debug_bounds("auth-section-Connected").unwrap();
-    let popular = cx.debug_bounds("auth-section-Popular").unwrap();
     let services = cx.debug_bounds("auth-section-Services").unwrap();
-    assert!(connected.top() < c0.top() && c0.top() < popular.top());
-    assert!(popular.top() < c1.top() && c1.top() < c2.top());
-    assert!(c2.top() < services.top() && services.top() < c3.top());
+    assert!(connected.top() < c0.top() && c0.top() < services.top());
+    assert!(services.top() < c1.top() && c1.top() < c2.top() && c2.top() < c3.top());
     assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
 }
 
@@ -262,7 +258,7 @@ fn provider_disconnect_button_disconnects_without_switching_models() {
             custom: false,
             id: "commandcode".into(),
             ready: true,
-            source: Some("Stored API key".into()),
+            source: Some("stored".into()),
         }];
     });
     cx.draw_frame()
@@ -404,7 +400,7 @@ fn agent_dialog_filters_providers() {
         "non-matching providers are filtered out"
     );
     assert!(cx.debug_bounds("auth-section-Connected").is_some());
-    assert!(cx.debug_bounds("auth-section-Popular").is_none());
+    assert!(cx.debug_bounds("auth-section-Services").is_none());
     cx.update_window_entity(&state, |s, window, cx| {
         let auth = s.pane_ref(id).unwrap().chat.auth.as_ref().unwrap();
         auth.filter.update(cx, |input, cx| input.set_value("", window, cx));

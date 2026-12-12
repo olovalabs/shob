@@ -9,7 +9,7 @@ pub(crate) const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
 
 pub(crate) const ACP_INSTRUCTIONS: &str = "Shob Plan Mode is active. Inspect files using read-only tools. Do not edit, run shell commands, use browser tools, or request a mode switch. When ready, return the complete plan as your final answer, starting with a single Markdown H1 title. Include concrete ordered steps, tradeoffs, and how to verify the outcome. Shob will ask the user to approve it before implementation. If the user gives feedback, revise the plan; do not implement it.";
 
-pub(crate) const INSTRUCTIONS: &str = "Plan Mode is active. Do not implement, edit, or run shell commands. Inspect relevant code with read, grep, ast_grep, find and ls. Run independent lookups together. Use approved lsp navigation only when needed. Ask the user with ask_user only when a decision cannot reasonably be inferred and would materially change the plan. Once decisions are resolved, call propose_plan by itself with Markdown starting with a single H1 title. Include the goal, concrete ordered steps, significant assumptions or tradeoffs, and how to verify the outcome. Make the plan actionable for another agent without another round of discovery. Do not emit the plan a second time as chat text. If the user gives feedback, revise the proposal rather than implementing it.";
+pub(crate) const INSTRUCTIONS: &str = "Plan Mode is active. Do not implement, edit, or run shell commands. Inspect relevant code with available read-only tools. Ask the user only when a decision cannot reasonably be inferred and would materially change the plan. Once decisions are resolved, call propose_plan by itself with Markdown starting with a single H1 title. Include the goal, concrete ordered steps, significant assumptions or tradeoffs, and how to verify the outcome. Make the plan actionable for another agent without another round of discovery. Do not emit the plan a second time as chat text. If the user gives feedback, revise the proposal rather than implementing it.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proposal {
@@ -73,61 +73,29 @@ impl Proposal {
     }
 }
 
-fn exploration_tool(name: &str) -> bool {
-    matches!(name, "read" | "find" | "grep" | "ls")
+pub(crate) fn read_only(name: &str) -> bool {
+    matches!(name, "read" | "find" | "grep" | "ls" | "codemode")
 }
 
-pub(crate) fn allowed(planning: bool, name: &str, args: &Value) -> bool {
-    if !planning {
-        return name != TOOL;
+pub(crate) fn allowed(planning: bool, name: &str) -> bool {
+    if planning {
+        read_only(name) || name == TOOL
+    } else {
+        name != TOOL
     }
-    if name == "batch" {
-        return args["calls"].as_array().is_some_and(|calls| {
-            !calls.is_empty()
-                && calls
-                    .iter()
-                    .all(|call| call["tool"].as_str().is_some_and(exploration_tool))
-        });
-    }
-    exploration_tool(name)
-        || name == "ast_grep"
-        || (name == "workbench" && args["action"] == "last_verification")
-        || (name == "lsp"
-            && matches!(
-                args["action"].as_str(),
-                Some(
-                    "symbols"
-                        | "workspace_symbols"
-                        | "definition"
-                        | "references"
-                        | "hover"
-                        | "implementations"
-                        | "diagnostics"
-                )
-            ))
-        || matches!(
-            name,
-            "codemode" | embedded::user_input::QUESTION | embedded::user_input::FORM | TOOL
-        )
 }
 
-pub(crate) fn tool() -> embedded::HostTool {
-    embedded::HostTool::new(
-        embedded::ExternalToolDefinition {
-            name: TOOL.into(),
-            description: "Submit a finished Markdown proposal for approval in Shob Plan Mode. Does not implement it.".into(),
-            input_schema: json!({
-                "type": "object",
-                "required": ["markdown"],
-                "additionalProperties": false,
-                "properties": {"markdown": {"type": "string", "maxLength": MAX_MARKDOWN_BYTES}}
-            }),
-        },
-        |args: Value| Box::pin(async move {
-            let proposal = Proposal::new(args["markdown"].as_str().unwrap_or_default())?;
-            Ok(vec![embedded::TextContentOrImage::text(format!("{}\n{}", proposal.id, proposal.markdown))])
-        }),
-    )
+pub(crate) fn tool_definition() -> Value {
+    json!({
+        "name": TOOL,
+        "description": "Submit a finished Markdown proposal for approval in Shob Plan Mode. Does not implement it.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["markdown"],
+            "additionalProperties": false,
+            "properties": {"markdown": {"type": "string", "maxLength": MAX_MARKDOWN_BYTES}}
+        }
+    })
 }
 
 #[cfg(test)]
@@ -136,51 +104,23 @@ mod tests {
 
     #[test]
     fn plan_tool_policy_fails_closed() {
-        assert!(allowed(true, "lsp", &json!({"action":"references"})));
-        assert!(!allowed(true, "lsp", &json!({"action":"rename"})));
-        assert!(allowed(
-            true,
-            "workbench",
-            &json!({"action":"last_verification"})
-        ));
-        assert!(!allowed(
-            true,
-            "workbench",
-            &json!({"action":"forget_verification"})
-        ));
-        for name in [
-            "read", "grep", "ast_grep", "find", "ls", "codemode", "ask_user", TOOL,
-        ] {
-            assert!(allowed(true, name, &Value::Null), "{name}");
+        for name in ["read", "grep", "find", "ls", "codemode", TOOL] {
+            assert!(allowed(true, name), "{name}");
         }
         for name in [
             "bash",
             "edit",
-            "edit_many",
-            "ast_edit",
-            "eval",
             "write",
             "batch",
-            "task",
+            "lsp",
             "preview_browser",
             "custom",
+            "mcp__example__write",
         ] {
-            assert!(!allowed(true, name, &Value::Null), "{name}");
+            assert!(!allowed(true, name), "{name}");
         }
-        assert!(allowed(
-            true,
-            "batch",
-            &json!({"calls":[{"tool":"grep"},{"tool":"read"}]})
-        ));
-        for child in ["bash", "write", "output", "batch", TOOL, "custom"] {
-            assert!(!allowed(
-                true,
-                "batch",
-                &json!({"calls":[{"tool":"read"},{"tool":child}]})
-            ));
-        }
-        assert!(!allowed(false, TOOL, &Value::Null));
-        assert!(allowed(false, "edit", &Value::Null));
+        assert!(!allowed(false, TOOL));
+        assert!(allowed(false, "edit"));
     }
 
     #[test]

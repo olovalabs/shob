@@ -272,10 +272,7 @@ impl AppState {
         let row_height = px(27.0);
         let pane = self.pane_ref(pane_id).unwrap();
         let chat = &pane.chat;
-        let selected = chat
-            .selected_model
-            .as_ref()
-            .filter(|model| agent_auth::provider_visible_in_chat_ui(&model.provider));
+        let selected = chat.selected_model.as_ref();
         let catalog = &self.agent_catalog;
         let mut providers: Vec<_> = catalog
             .data
@@ -283,10 +280,9 @@ impl AppState {
             .iter()
             .filter(|p| crate::acp_agents::by_id(&p.id).is_none())
             .chain(&catalog.acp_data.providers)
-            .filter(|p| p.ready && agent_auth::provider_visible_in_chat_ui(&p.id))
+            .filter(|p| p.ready)
             .collect();
-        providers.sort_by_key(|p| (provider_featured_rank(&p.id), p.id.as_str()));
-        providers.dedup_by(|a, b| a.id == b.id);
+        providers.sort_unstable_by_key(|p| p.id.as_str());
         let provider_ids: std::collections::HashSet<_> =
             providers.iter().map(|p| p.id.as_str()).collect();
         let default_filter = selected
@@ -312,7 +308,7 @@ impl AppState {
                 provider_ids.contains(model.provider.as_str())
                     && match filter {
                         ModelPickerFilter::All => true,
-                        ModelPickerFilter::Favorites => favorites.contains(model),
+                        ModelPickerFilter::Favorites => favorites.iter().any(|favorite| favorite.same_selector(model)),
                         ModelPickerFilter::Provider(provider) => provider == &model.provider,
                     }
                     && (query.is_empty()
@@ -327,7 +323,7 @@ impl AppState {
             .cloned()
             .collect();
         if *filter == ModelPickerFilter::Favorites {
-            models.sort_by_key(|model| favorites.iter().position(|favorite| favorite == model));
+            models.sort_by_key(|model| favorites.iter().position(|favorite| favorite.same_selector(model)));
         }
         let empty = models.is_empty();
         let loading = (!catalog.loaded && catalog.pending.is_some()) || catalog.acp_pending.is_some();
@@ -382,8 +378,8 @@ impl AppState {
                     .map(|index| {
                         let model = &models[index];
                         let choice = model.clone();
-                        let is_selected = selected_model.as_ref() == Some(model);
-                        let favorite = favorites.contains(model);
+                        let is_selected = selected_model.as_ref().is_some_and(|selected| selected.same_selector(model));
+                        let favorite = favorites.iter().any(|favorite| favorite.same_selector(model));
                         let star_color = if favorite {
                             accent
                         } else {
@@ -841,22 +837,20 @@ impl AppState {
             if effort.choices.len() < 2 { return None; }
             let preferred = chat.preferred_acp_effort();
             let choice = effort.selected(preferred).or_else(|| effort.choices.first())?;
-            (effort.choices.iter().map(|choice| choice.id.clone()).collect::<Vec<_>>(), choice.id.clone(), choice.name.clone(), preferred.is_some())
+            (effort.choices.iter().map(|choice| choice.id.clone()).collect::<Arc<[_]>>(), choice.id.clone(), choice.name.clone(), preferred.is_some())
         } else {
             let levels = model.thinking_levels();
             if levels.is_empty() { return None; }
-            let current = PaneChat::resolve_thinking_level(chat.mode_thinking_level(), &levels);
+            let current = chat.mode_thinking_level();
             let label = picker_effort_label(current).to_owned();
-            let can_reset = chat.fast_mode || current != PaneChat::resolve_thinking_level("high", &levels);
+            let can_reset = chat.fast_mode || current != "inherit";
             let current = current.to_owned();
             (levels, current, label, can_reset)
         };
         let tokens = self.tokens(cx);
         let accent = tokens.model_picker_accent;
-        let active = levels
-            .iter()
-            .position(|level| level == &current)
-            .unwrap_or(0);
+        let selected = levels.iter().position(|level| level == &current);
+        let active = selected.unwrap_or(0);
         let last = levels.len() - 1;
         let fraction = |index| {
             if last == 0 {
@@ -993,16 +987,18 @@ impl AppState {
                                 tokens.text_primary.opacity(0.32)
                             }))
                     }))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(relative(stop))
-                            .ml(px(-14.0))
-                            .top_0()
-                            .size(px(28.0))
-                            .rounded_full()
-                            .bg(gpui::white()),
-                    ),
+                    .when(selected.is_some(), |track| {
+                        track.child(
+                            div()
+                                .absolute()
+                                .left(relative(stop))
+                                .ml(px(-14.0))
+                                .top_0()
+                                .size(px(28.0))
+                                .rounded_full()
+                                .bg(gpui::white()),
+                        )
+                    }),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -1015,13 +1011,13 @@ impl AppState {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 let index = match event.keystroke.key.as_str() {
                     "left" | "down" => active.saturating_sub(1),
-                    "right" | "up" => (active + 1).min(last),
+                    "right" | "up" => selected.map_or(0, |i| (i + 1).min(last)),
                     "home" => 0,
                     "end" => last,
                     _ => return,
                 };
                 cx.stop_propagation();
-                if index != active {
+                if Some(index) != selected {
                     this.set_reasoning_effort(pane_id, &levels[index], cx);
                 }
             }));

@@ -236,13 +236,6 @@ fn main() -> Result<ExitCode> {
             #[cfg(not(embedded_browser))]
             anyhow::bail!("The embedded browser engine is unavailable on this platform");
         }
-        Some("token-bench") => {
-            let code = token_efficiency::bench_main::run(args.skip(1));
-            return match code {
-                std::process::ExitCode::SUCCESS => Ok(ExitCode::SUCCESS),
-                _ => anyhow::bail!("token-efficiency benchmark failed"),
-            };
-        }
         Some("pane") => {
             #[cfg(unix)]
             {
@@ -252,12 +245,13 @@ fn main() -> Result<ExitCode> {
             anyhow::bail!("native reporting compatibility requires a Unix socket");
         }
         Some("--help" | "-h") => {
-            agent_cli::args::print_help();
             println!(
-                "\nShob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run the agent CLI explicitly\n  update [--check]            Check for or install a Shob update\n  token-bench [--fixtures DIR] [--out FILE] Run token-efficiency benchmarks\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ...\n  thread <create|list|read|send|stop|wait> ...\n  worktree <review|integrate> Review or fast-forward worker commits"
+                "Usage: shob [command] [options]\n\n\
+                 Shob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run bundled Pi (shob tui --help for all options)\n  update [--check]            Check for or install a Shob update\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ...\n  thread <create|list|read|send|stop|wait> ...\n  worktree <review|integrate> Review or fast-forward worker commits"
             );
             #[cfg(embedded_browser)]
             println!("  browser install             Download the embedded Chromium engine");
+            println!("\nPi options can also be passed directly, e.g. shob -p \"prompt\" or shob --mode rpc.");
             Ok(())
         }
         Some("--version" | "-V" | "-v") => {
@@ -269,25 +263,8 @@ fn main() -> Result<ExitCode> {
             run_gui()
         }
         None if launched_by_cargo() || launched_without_terminal() => run_gui(),
-        _ => {
-            if args.peek().is_some_and(|arg| arg == "tui") {
-                args.next();
-            }
-            if args.peek().is_some_and(|arg| arg == "update") {
-                updater::run_cli(args.skip(1))?;
-                return Ok(ExitCode::SUCCESS);
-            }
-            if updater::enabled() {
-                agent_cli::updates::set_app_update_check(|| {
-                    Box::pin(smol::unblock(updater::tui_notice))
-                });
-            }
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?;
-            let code = runtime.block_on(agent_cli::app::run_with_args(args.collect()));
-            return Ok(ExitCode::from(code as u8));
-        }
+        Some("tui") => return cli::run_pi(args.skip(1)),
+        _ => return cli::run_pi(args),
     }
     .map(|()| ExitCode::SUCCESS)
 }
@@ -314,9 +291,7 @@ fn launched_without_terminal() -> bool {
 }
 
 fn run_gui() -> Result<()> {
-    embedded::set_tool_arrival_hook(crate::stream_timing::tool_arrived);
-    embedded::set_tool_end_hook(crate::stream_timing::tool_finished);
-    embedded::set_tool_output_hook(crate::stream_timing::tool_output_arrived);
+    crate::acp_agents::refresh_installed_pi();
     let startup_error = Rc::new(std::cell::Cell::new(None));
     let report_error = Rc::clone(&startup_error);
     let platform = gpui_platform::current_platform(false);
@@ -670,10 +645,7 @@ fn run_gui() -> Result<()> {
                     });
                     // Populate model capabilities off the UI thread, including
                     // for a model restored before the picker is opened.
-                    app_state.update(cx, |state, cx| {
-                        state.agent_catalog.refresh();
-                        state.watch_skills(cx);
-                    });
+                    app_state.update(cx, |state, _| state.agent_catalog.refresh());
                     let agent_streaming =
                         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     {

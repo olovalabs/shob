@@ -1,16 +1,21 @@
-//! Provider discovery and authentication through the embedded agent.
+//! Provider discovery and authentication via the bundled Pi SDK.
 
+mod client;
+mod config;
+
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{LazyLock, RwLock};
+use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
-type ThinkingLevels = HashMap<(String, String), Vec<String>>;
+pub use client::{Login, LoginEvent};
+pub(crate) use config::prepare_pi_config;
+pub use config::{add_openai_compatible_provider, remove_custom_provider};
 
-static THINKING_LEVELS: LazyLock<RwLock<ThinkingLevels>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+const ID_TAKEN: &str = "Provider ID already exists. Choose a unique ID.";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Provider {
     pub id: String,
     pub name: Option<String>,
@@ -28,9 +33,7 @@ pub enum ModelBackend {
 
 impl<'de> Deserialize<'de> for ModelBackend {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Workspaces from earlier releases name the backends differently. An
-        // unknown name must not fail the whole restore, and `Embedded` is the
-        // backend every current release actually runs, so it is the safe map.
+        // Preserve the workspace wire names; both non-ACP variants now use Pi.
         let name = String::deserialize(deserializer)?;
         Ok(match name.as_str() {
             "Shob" | "Omp" => Self::Shob,
@@ -40,8 +43,52 @@ impl<'de> Deserialize<'de> for ModelBackend {
     }
 }
 
+fn pi_provider(id: &str) -> &str {
+    match id {
+        "azure-openai-responses" => "azure",
+        "opencode-zen" => "opencode",
+        "openai-codex-device" => "openai-codex",
+        _ => id,
+    }
+}
+
+pub(crate) fn restore_efforts(efforts: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut restored = HashMap::with_capacity(efforts.len());
+    for (selector, level) in efforts {
+        let parts = selector.split_once('/');
+        let level = if level == "auto"
+            && parts.is_none_or(|(provider, _)| crate::acp_agents::by_id(provider).is_none())
+        {
+            "inherit"
+        } else {
+            level.as_str()
+        };
+        if let Some((provider, model)) = parts
+            && provider != pi_provider(provider)
+        {
+            restored
+                .entry(format!("{}/{model}", pi_provider(provider)))
+                .or_insert_with(|| level.to_owned());
+        } else {
+            restored.insert(selector.clone(), level.to_owned());
+        }
+    }
+    restored
+}
+
+fn deserialize_provider<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let provider = String::deserialize(d)?;
+    let canonical = pi_provider(&provider);
+    if canonical == provider {
+        Ok(provider)
+    } else {
+        Ok(canonical.to_owned())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AgentModel {
+    #[serde(deserialize_with = "deserialize_provider")]
     pub provider: String,
     pub id: String,
     pub backend: ModelBackend,
@@ -60,111 +107,142 @@ impl AgentModel {
         }
     }
 
-    pub fn is_gemini_flash(&self) -> bool {
-        matches!(self.provider.as_str(), "google" | "google-antigravity")
-            && self.id == "gemini-3.8-flash"
+    pub(crate) fn same_selector(&self, other: &Self) -> bool {
+        self.provider == other.provider && self.id == other.id && self.is_acp() == other.is_acp()
     }
 
     pub fn supports_reasoning_effort(&self) -> bool {
-        !self.thinking_levels().is_empty()
+        self.with_levels(|levels| !levels.is_empty())
     }
 
-    pub fn thinking_levels(&self) -> Vec<String> {
-        if self.is_acp() {
-            return Vec::new();
-        }
-        let catalog = THINKING_LEVELS
-            .read()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(levels) = catalog.get(&(self.provider.clone(), self.id.clone())) {
-            return levels.clone();
-        }
-        if self.provider == "google-antigravity" || self.is_gemini_flash() {
-            return ["low", "medium", "high"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-        }
-        Vec::new()
+    pub fn thinking_levels(&self) -> Arc<[String]> {
+        self.with_levels(Arc::clone)
+    }
+
+    fn with_levels<T>(&self, f: impl FnOnce(&Arc<[String]>) -> T) -> T {
+        static EMPTY: LazyLock<Arc<[String]>> = LazyLock::new(Arc::default);
+        METADATA.with_borrow(|metadata| {
+            f(metadata
+                .get(&self.provider)
+                .filter(|_| !self.is_acp())
+                .and_then(|provider| provider.levels.get(&self.id))
+                .unwrap_or(&EMPTY))
+        })
     }
 }
 
-pub fn available_models() -> Result<Vec<AgentModel>, String> {
-    let catalog = embedded::chat_catalog()?;
-    {
-        let mut levels = THINKING_LEVELS
-            .write()
-            .unwrap_or_else(|error| error.into_inner());
-        levels.clear();
-        for model in &catalog {
-            levels.insert(
-                (model.provider.clone(), model.id.clone()),
-                model.thinking_levels.clone(),
+#[derive(Clone, Copy, Default, Deserialize)]
+pub struct AuthMethods {
+    pub oauth: bool,
+    pub api_key: bool,
+}
+
+#[derive(Deserialize)]
+struct CatalogModel {
+    id: String,
+    levels: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CatalogRow {
+    provider: Provider,
+    methods: AuthMethods,
+    models: Vec<CatalogModel>,
+}
+
+#[derive(Default)]
+struct ProviderMetadata {
+    custom: bool,
+    methods: AuthMethods,
+    levels: HashMap<String, Arc<[String]>>,
+}
+
+// Persisted model selectors have no capabilities. Publish only the snapshot accepted by the UI.
+thread_local! {
+    static METADATA: RefCell<HashMap<String, ProviderMetadata>> = RefCell::default();
+}
+
+#[derive(Default)]
+pub(crate) struct Catalog {
+    pub providers: Vec<Provider>,
+    pub models: Vec<AgentModel>,
+    metadata: HashMap<String, ProviderMetadata>,
+}
+
+impl Catalog {
+    pub fn publish(&mut self) {
+        METADATA.set(std::mem::take(&mut self.metadata));
+    }
+
+    #[cfg(test)]
+    pub fn set_auth_methods(&mut self, provider: &str, methods: AuthMethods) {
+        self.metadata.entry(provider.into()).or_default().methods = methods;
+    }
+
+    #[cfg(test)]
+    pub fn set_levels(&mut self, model: &AgentModel, levels: &[&str]) {
+        self.metadata
+            .entry(model.provider.clone())
+            .or_default()
+            .levels
+            .insert(
+                model.id.clone(),
+                levels.iter().map(|s| s.to_string()).collect(),
             );
+    }
+}
+
+pub(crate) fn catalog() -> Result<Catalog, String> {
+    let rows = client::Request::new("catalog", "").run()?;
+    let mut providers = Vec::with_capacity(rows.len());
+    let mut models = Vec::with_capacity(rows.iter().map(|row| row.models.len()).sum());
+    let mut metadata = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let mut levels = HashMap::new();
+        for model in row.models {
+            if model.levels.len() > 1 {
+                levels.insert(model.id.clone(), model.levels.into());
+            }
+            models.push(AgentModel {
+                provider: row.provider.id.clone(),
+                id: model.id,
+                backend: ModelBackend::Embedded,
+            });
         }
+        metadata.insert(
+            row.provider.id.clone(),
+            ProviderMetadata {
+                custom: row.provider.custom,
+                methods: row.methods,
+                levels,
+            },
+        );
+        providers.push(row.provider);
     }
-    let mut models: Vec<_> = catalog
-        .into_iter()
-        .map(|model| AgentModel {
-            provider: model.provider,
-            id: model.id,
-            backend: ModelBackend::Embedded,
-        })
-        .collect();
-    models.sort_by(|a, b| (&a.provider, &a.id).cmp(&(&b.provider, &b.id)));
-    models.dedup();
-    Ok(models)
+    Ok(Catalog {
+        providers,
+        models,
+        metadata,
+    })
 }
 
-pub fn provider_visible_in_chat_ui(id: &str) -> bool {
-    !matches!(
-        id.to_ascii_lowercase().as_str(),
-        "apple"
-            | "web"
-            | "local"
-            | "ollama"
-            | "lm-studio"
-            | "lmstudio"
-            | "llama.cpp"
-            | "llama-cpp"
-            | "vllm"
-            | "litellm"
-            | "localai"
-            | "local-ai"
-    )
+pub fn auth_methods(provider: &str) -> AuthMethods {
+    METADATA.with_borrow(|data| data.get(provider).map(|p| p.methods).unwrap_or_default())
 }
 
-pub fn providers() -> Result<Vec<Provider>, String> {
-    Ok(embedded::providers()?
-        .into_iter()
-        .map(|state| Provider {
-            id: state.id,
-            name: state.name,
-            custom: state.custom,
-            ready: state.ready,
-            source: state.source,
-        })
-        .collect())
+pub fn is_custom_provider(provider: &str) -> bool {
+    METADATA.with_borrow(|data| data.get(provider).is_some_and(|p| p.custom))
 }
 
-pub use embedded::{add_openai_compatible_provider, remove_custom_provider};
-
-pub use embedded::{Login, LoginEvent, cached_auth_methods as auth_methods};
-
-pub fn key_label(provider: &str) -> &'static str {
-    if provider == "google" {
-        "Gemini API key"
-    } else {
-        "API key"
+fn validate_key(key: &str) -> Result<(), String> {
+    if key.trim().is_empty() || key.len() > 4096 || key.contains(['\r', '\n', '\0']) {
+        return Err("Enter a nonempty API key on one line (up to 4096 characters).".into());
     }
-}
-
-pub fn save_api_key(provider: &str, key: &str) -> Result<(), String> {
-    embedded::save_api_key(provider, key)
+    Ok(())
 }
 
 pub fn disconnect_provider(provider: &str) -> Result<(), String> {
-    embedded::disconnect_provider(provider)
+    client::Request::new("logout", provider).run().map(|_| ())
 }
 
 #[cfg(test)]
@@ -172,51 +250,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn discovers_gemini_and_antigravity_models_through_the_embedded_catalog() {
-        let models = available_models().unwrap();
-        assert!(models.iter().all(|model| {
-            model
-                .thinking_levels()
-                .iter()
-                .all(|level| level != "off" && level != "minimal")
-        }));
-        assert!(
-            models
-                .iter()
-                .any(|model| model.provider == "google" && model.is_gemini_flash())
-        );
-        for id in [
-            "gemini-3.8-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "claude-sonnet-4-6",
-        ] {
-            assert!(
-                models
-                    .iter()
-                    .any(|model| model.provider == "google-antigravity" && model.id == id),
-                "missing Antigravity model {id}"
-            );
-        }
-        assert!(
-            models
-                .iter()
-                .filter(|model| model.provider == "google-antigravity")
-                .all(AgentModel::supports_reasoning_effort)
-        );
-        assert!(
-            !models
-                .iter()
-                .any(|model| model.provider == "google-antigravity"
-                    && model.id == "gemini-3.1-flash-image")
-        );
-        assert!(
-            providers()
-                .unwrap()
-                .iter()
-                .any(|provider| provider.id == "google")
-        );
+    fn legacy_model_and_thinking_selectors_stay_paired() {
+        let model: AgentModel = serde_json::from_str(
+            r#"{"provider":"opencode-zen","id":"vendor/model","backend":"Shob"}"#,
+        )
+        .unwrap();
+        assert_eq!(model.provider, "opencode");
+        let mut old = HashMap::from([("opencode-zen/vendor/model".into(), "high".into())]);
+        assert_eq!(restore_efforts(&old)["opencode/vendor/model"], "high");
+        old.insert("opencode/vendor/model".into(), "low".into());
+        assert_eq!(restore_efforts(&old)["opencode/vendor/model"], "low");
+        old.insert("google/model".into(), "auto".into());
+        old.insert("acp-opencode/model".into(), "auto".into());
+        let restored = restore_efforts(&old);
+        assert_eq!(restored["google/model"], "inherit");
+        assert_eq!(restored["acp-opencode/model"], "auto");
     }
 }

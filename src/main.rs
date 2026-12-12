@@ -42,6 +42,7 @@ mod agent_bridge;
 mod agent_composer;
 mod agent_interaction;
 mod agent_plan;
+mod agent_protocol;
 mod agent_rules;
 mod agent_writer;
 mod analytics;
@@ -79,6 +80,8 @@ mod integrations;
 mod local_storage;
 mod logos;
 mod paths;
+mod pi_runtime;
+mod pi_tasks;
 mod project_diff;
 mod session_context;
 #[cfg(unix)]
@@ -106,7 +109,6 @@ mod subagent_chat;
 mod system_detection;
 mod theme;
 mod thread_tools;
-mod token_efficiency;
 mod updater;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
@@ -116,7 +118,6 @@ mod voice_cpp;
 mod voice_dictation;
 mod voice_input;
 mod window_chrome;
-mod workbench;
 mod workspace_state;
 use workspace_state::SessionKind;
 mod workspace_switcher;

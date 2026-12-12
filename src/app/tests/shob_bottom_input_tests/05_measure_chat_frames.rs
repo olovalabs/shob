@@ -492,7 +492,7 @@ fn loopback_provider_switch_keeps_context() {
             id: model.into(),
             backend: agent_auth::ModelBackend::Embedded,
         });
-        chat.ensure_agent(cwd.clone(), Default::default()).unwrap();
+        chat.ensure_agent(cwd.clone()).unwrap();
         let context = chat.context_prompt(prompt);
         let bridge = chat.bridge.as_mut().unwrap();
         bridge
@@ -532,9 +532,9 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
     agent_bridge::set_wake(Arc::new(move || { let _ = wake_tx.try_send(()); }));
-    let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full, Default::default()).unwrap();
+    let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full).unwrap();
     let mut run = |mode, text: &str| {
-        bridge.send_turn(TurnPrompt { text, skill_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode }).unwrap();
+        bridge.send_turn(TurnPrompt { text, enriched_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode }).unwrap();
         let mut events = Vec::new();
         loop {
             wake_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
@@ -564,10 +564,10 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     let report = restored.messages.iter().find_map(|message| message.tool.as_ref()?.codemode_report.as_deref()).expect("Codemode report restored");
     assert!(report.elapsed_ms.is_some());
     assert_eq!(report.calls.iter().map(|call| (call.name.as_str(), call.state)).collect::<Vec<_>>(), [
-        ("read", embedded::CodemodeCallState::Completed),
-        ("read", embedded::CodemodeCallState::Completed),
-        ("read", embedded::CodemodeCallState::Completed),
-        ("write", embedded::CodemodeCallState::Failed),
+        ("read", crate::agent_protocol::CodemodeCallState::Completed),
+        ("read", crate::agent_protocol::CodemodeCallState::Completed),
+        ("read", crate::agent_protocol::CodemodeCallState::Completed),
+        ("write", crate::agent_protocol::CodemodeCallState::Failed),
     ]);
     assert_eq!(report.calls.iter().map(|call| call.target.as_deref().unwrap()).collect::<Vec<_>>(), ["alpha.txt", "beta.txt", "fixture.txt", "plan-marker.txt"]);
     assert!(report.calls[3].error.as_deref().unwrap().contains("Plan Mode"));
@@ -604,9 +604,6 @@ fn loopback_tool_latency_benchmark() {
         ("noisy_failure", "Benchmark noisy failure.", "bash", 1, true),
         ("long_shell", "Benchmark long shell.", "bash", 1, false),
     ];
-    embedded::set_tool_arrival_hook(timing::tool_arrived);
-    embedded::set_tool_end_hook(timing::tool_finished);
-    embedded::set_tool_output_hook(timing::tool_output_arrived);
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
     agent_bridge::set_wake(Arc::new(move || {
@@ -893,7 +890,7 @@ fn loopback_gemini_tool_round_trip() {
     };
     for phase in ["cold", "warm"] {
         let started = Instant::now();
-        chat.ensure_agent(cwd.clone(), Default::default()).unwrap();
+        chat.ensure_agent(cwd.clone()).unwrap();
         let bridge = chat.bridge.as_mut().unwrap();
         bridge.send_prompt("Run two benchmark tools.").unwrap();
         let mut first_answer = None;
@@ -976,13 +973,13 @@ fn agent_chat_appearance_capture() {
                 if codemode {
                     push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Codemode {
                         tool_id: id.into(),
-                        report: embedded::CodemodeReport {
+                        report: crate::agent_protocol::CodemodeReport {
                             calls: [
                                 ("read", serde_json::json!({"path":"src/main.rs"})),
                                 ("find", serde_json::json!({"pattern":"*.rs", "path":"src"})),
-                            ].into_iter().map(|(name, args)| embedded::CodemodeCall {
-                                state: embedded::CodemodeCallState::Completed, elapsed_ms: Some(12),
-                                ..embedded::CodemodeCall::running(name, Some(&args))
+                            ].into_iter().map(|(name, args)| crate::agent_protocol::CodemodeCall {
+                                state: crate::agent_protocol::CodemodeCallState::Completed, elapsed_ms: Some(12),
+                                ..crate::agent_protocol::CodemodeCall::running(name, Some(&args))
                             }).collect(),
                             elapsed_ms: Some(18),
                         },

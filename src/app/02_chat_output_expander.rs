@@ -338,7 +338,7 @@ fn codemode_call_rows(
     pane_id: usize,
     worker: bool,
     index: usize,
-    calls: &[embedded::CodemodeCall],
+    calls: &[crate::agent_protocol::CodemodeCall],
     tool: &ChatTool,
     tokens: ThemeTokens,
     host: &UiHost,
@@ -412,18 +412,18 @@ fn codemode_detail_button(
         .when(child.is_none() || expanded, |row| row.child(tool_activity_chevron(expanded, tokens)))
 }
 
-fn codemode_call_detail(pane_id: usize, prefix: &str, index: usize, child: usize, call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
+fn codemode_call_detail(pane_id: usize, prefix: &str, index: usize, child: usize, call: &crate::agent_protocol::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
     let text = SharedString::from(call.detail()?.to_owned());
-    let state = if call.state == embedded::CodemodeCallState::Failed { ToolState::Failed } else { ToolState::Completed };
+    let state = if call.state == crate::agent_protocol::CodemodeCallState::Failed { ToolState::Failed } else { ToolState::Completed };
     Some(div().pl(px(24.0)).pb(px(6.0)).min_w_0()
         .debug_selector(move || format!("tool-detail-output-{index}-{child}"))
         .child(chat_tool_output_block(format!("{prefix}tool-detail-output-{pane_id}-{index}-{child}").into(), text.clone(), text, state, is_shell_tool(&call.name), tokens)))
 }
 
-fn codemode_call_label<'a>(call: &embedded::CodemodeCall, title: &'a str) -> &'a str {
-    let running = call.state == embedded::CodemodeCallState::Running;
+fn codemode_call_label<'a>(call: &crate::agent_protocol::CodemodeCall, title: &'a str) -> &'a str {
+    let running = call.state == crate::agent_protocol::CodemodeCallState::Running;
     let activity = ToolActivity::from_title(title);
-    if matches!(call.state, embedded::CodemodeCallState::Failed | embedded::CodemodeCallState::Cancelled)
+    if matches!(call.state, crate::agent_protocol::CodemodeCallState::Failed | crate::agent_protocol::CodemodeCallState::Cancelled)
         || activity == ToolActivity::Other
     {
         return tool_display_title(title);
@@ -431,8 +431,8 @@ fn codemode_call_label<'a>(call: &embedded::CodemodeCall, title: &'a str) -> &'a
     activity.action(running, call.query.is_some())
 }
 
-fn codemode_call_status(call: &embedded::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
-    use embedded::CodemodeCallState;
+fn codemode_call_status(call: &crate::agent_protocol::CodemodeCall, tokens: ThemeTokens) -> Option<Div> {
+    use crate::agent_protocol::CodemodeCallState;
     let (status, color) = match call.state {
         CodemodeCallState::Failed => ("Failed", tokens.block_failure),
         CodemodeCallState::Cancelled => ("Cancelled", tokens.chat().muted),
@@ -1320,7 +1320,7 @@ fn chat_tool_header(
     let call_title = single.map(|call| tool_title(&call.name));
     let activity = call_title.as_deref().map_or_else(|| tool.display.activity(), ToolActivity::from_title);
     let summary = (calls.len() > 1).then(|| {
-        let mut completed = calls.iter().filter(|call| call.state == embedded::CodemodeCallState::Completed)
+        let mut completed = calls.iter().filter(|call| call.state == crate::agent_protocol::CodemodeCallState::Completed)
             .map(|call| ToolActivity::from_title(&tool_title(&call.name))).peekable();
         if completed.peek().is_some() {
             summarize_tool_kinds(completed)
@@ -1341,7 +1341,7 @@ fn chat_tool_header(
     } else {
         (activity.icon(), activity.action(running, query.is_some()))
     };
-    let failed_calls = calls.iter().filter(|call| call.state == embedded::CodemodeCallState::Failed).count();
+    let failed_calls = calls.iter().filter(|call| call.state == crate::agent_protocol::CodemodeCallState::Failed).count();
     let batch_summary = (activity == ToolActivity::Batch).then(|| chat_batch::counts(tool));
     let (label, target) = match batch_summary.as_deref() {
         Some(summary) if !summary.is_empty() && !running => (summary, ""),

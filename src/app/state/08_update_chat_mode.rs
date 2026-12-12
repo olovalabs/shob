@@ -21,7 +21,8 @@ impl AppState {
         };
         pane.chat.active = active;
         pane.input_browser_mentioned = active && agent_bridge::has_browser_mention(&draft);
-        pane.input_skill_mentioned = active && skills::mention(&draft);
+        pane.input_skill_mentioned = active && skills::mention(&draft)
+            && !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
         pane.input_prompt_empty = draft.trim().is_empty();
         pane.chat.worker_view = None;
         pane.completion_menu = None;
@@ -66,6 +67,7 @@ impl AppState {
         self.focused_pane_id = Some(pane_id);
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter API key or credential"));
+        input.update(cx, |state, cx| state.set_masked(true, window, cx));
         let filter = cx.new(|cx| {
             InputState::new(window, cx).placeholder(if page == AgentDialogPage::Models {
                 "Search models…"
@@ -89,7 +91,7 @@ impl AppState {
         });
         let focus = cx.focus_handle();
         filter.update(cx, |state, cx| state.focus(window, cx));
-        let mut auth = AuthModal {
+        let auth = AuthModal {
             page,
             model_filter: ModelPickerFilter::All,
             model_scroll,
@@ -98,8 +100,6 @@ impl AppState {
             provider_scroll,
             _filter_subscription: filter_subscription,
             focus,
-            cwd,
-            methods_discovery: None,
             custom_provider: None,
             provider_operation: None,
             filter,
@@ -111,11 +111,8 @@ impl AppState {
         };
         self.agent_catalog.refresh();
         if page == AgentDialogPage::Models {
-            self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(auth.cwd.clone()), false, model.as_ref());
+            self.agent_catalog.refresh_acp(self.settings.acp_agents_enabled, Some(cwd), false, model.as_ref());
             self.agent_catalog.probe_acp_effort(model, needs_acp_session);
-        }
-        if page == AgentDialogPage::Auth {
-            auth.discover_auth_methods();
         }
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.permission_menu_open = false;
@@ -152,10 +149,10 @@ impl AppState {
     fn close_agent_auth(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.permission_menu_open = false;
-            if let Some(mut auth) = pane.chat.auth.take() {
-                if let Some(mut login) = auth.login.take() {
-                    login.cancel();
-                }
+            if pane.chat.auth.as_ref().is_some_and(|auth| auth.provider_operation.is_some()) {
+                return;
+            }
+            if let Some(auth) = pane.chat.auth.take() {
                 auth.input
                     .update(cx, |state, cx| state.set_value("", window, cx));
             }
@@ -193,11 +190,12 @@ impl AppState {
         else {
             return;
         };
+        if auth.provider_operation.is_some() {
+            return;
+        }
         if page == AgentDialogPage::Models && auth.page != page {
             auth.custom_provider = None;
-            if let Some(mut login) = auth.login.take() {
-                login.cancel();
-            }
+            auth.login = None;
             auth.input
                 .update(cx, |state, cx| state.set_value("", window, cx));
             auth.selected = None;
@@ -215,9 +213,6 @@ impl AppState {
                 state.set_placeholder(placeholder, window, cx);
                 state.set_value("", window, cx);
             });
-        }
-        if page == AgentDialogPage::Auth && auth.page != page {
-            auth.discover_auth_methods();
         }
         auth.page = page;
         auth.filter.update(cx, |state, cx| state.focus(window, cx));
@@ -258,7 +253,7 @@ impl AppState {
         };
         let keep_picker_open = self.bot_form.is_none()
             && model.as_ref().is_some_and(|model| {
-                Some(model) != pane.chat.selected_model.as_ref()
+                !pane.chat.selected_model.as_ref().is_some_and(|current| current.same_selector(model))
                     && model.supports_reasoning_effort()
             })
             && pane.chat.active
@@ -329,7 +324,7 @@ impl AppState {
             .settings
             .favorite_agent_models
             .iter()
-            .position(|favorite| favorite == model)
+            .position(|favorite| favorite.same_selector(model))
         {
             self.settings.favorite_agent_models.remove(index);
         } else {
@@ -354,9 +349,7 @@ impl AppState {
         if auth.provider_operation.is_some() {
             return;
         }
-        if let Some(mut login) = auth.login.take() {
-            login.cancel();
-        }
+        auth.login = None;
         auth.selected = None;
         auth.custom_provider = None;
         auth.error = None;
@@ -380,14 +373,14 @@ impl AppState {
         else {
             return;
         };
-        if let Some(mut login) = auth.login.take() {
-            login.cancel();
+        if auth.provider_operation.is_some() {
+            return;
         }
-        let primary_var = agent_auth::key_label(&provider);
+        auth.login = None;
         let input_to_focus = auth.input.clone();
         auth.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
-            state.set_placeholder(format!("Paste {primary_var} here..."), window, cx);
+            state.set_placeholder("API key, or leave blank for setup prompts", window, cx);
             state.focus(window, cx);
         });
         auth.selected = Some(provider.clone());
@@ -414,8 +407,8 @@ impl AppState {
         else {
             return;
         };
-        if let Some(mut login) = auth.login.take() {
-            login.cancel();
+        if auth.provider_operation.is_some() {
+            return;
         }
         auth.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
@@ -425,7 +418,7 @@ impl AppState {
         auth.selected = Some(provider.clone());
         auth.output.clear();
         auth.error = None;
-        match agent_auth::Login::start(&provider, &auth.cwd) {
+        match agent_auth::Login::start(&provider, None) {
             Ok(login) => auth.login = Some(login),
             Err(error) => auth.error = Some(error),
         }
@@ -449,9 +442,10 @@ impl AppState {
         fields[3].update(cx, |state, cx| state.set_masked(true, window, cx));
         fields[0].update(cx, |state, cx| state.focus(window, cx));
         if let Some(auth) = self.pane_mut(pane_id).and_then(|p| p.chat.auth.as_mut()) {
-            if let Some(mut login) = auth.login.take() {
-                login.cancel();
+            if auth.provider_operation.is_some() {
+                return;
             }
+            auth.login = None;
             auth.selected = None;
             auth.error = None;
             auth.filter
@@ -474,11 +468,6 @@ impl AppState {
         let [id, name, endpoint, key, models] = fields
             .each_ref()
             .map(|field| field.read(cx).value().trim().to_string());
-        if !agent_auth::provider_visible_in_chat_ui(&id) {
-            auth.error = Some("That provider ID is reserved. Choose a different ID.".into());
-            cx.notify();
-            return;
-        }
         let models = models
             .split([',', '\n'])
             .map(str::trim)
@@ -486,14 +475,9 @@ impl AppState {
             .take(129)
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        auth.provider_operation = Some(receiver);
-        auth.error = None;
-        std::thread::spawn(move || {
-            let result =
-                agent_auth::add_openai_compatible_provider(&id, &name, &endpoint, &key, &models)
-                    .map(|()| None);
-            let _ = sender.send(result);
+        auth.change_provider(move || {
+            agent_auth::add_openai_compatible_provider(&id, &name, &endpoint, &key, &models)
+                .map(|()| ProviderChange::Added)
         });
         cx.notify();
     }
@@ -505,7 +489,7 @@ impl AppState {
         let Some(auth) = pane.chat.auth.as_mut() else {
             return;
         };
-        if auth.page != AgentDialogPage::Auth {
+        if auth.page != AgentDialogPage::Auth || auth.provider_operation.is_some() {
             return;
         }
         if auth.custom_provider.is_some() {
@@ -516,58 +500,30 @@ impl AppState {
         // Forward input to an interactive login while it is active.
         if let Some(login) = auth.login.as_mut() {
             let value = auth.input.read(cx).value().to_string();
-            let result = login.submit(&value);
-            auth.input
-                .update(cx, |state, cx| state.set_value("", window, cx));
-            if let Err(error) = result {
-                auth.error = Some(error);
+            auth.error = login.submit(&value).err();
+            if auth.error.is_none() {
+                auth.input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
             }
             cx.notify();
             return;
         }
 
-        // Save a key for the provider being configured.
-        if let Some(provider) = auth.selected.clone() {
-            let key = auth.input.read(cx).value().trim().to_string();
-            if key.is_empty() {
-                auth.error = Some("API key cannot be empty".to_string());
-                cx.notify();
-                return;
-            }
-
-            match agent_auth::save_api_key(&provider, &key) {
-                Ok(()) => {
-                    pane.chat.auth_refresh_pending = pane.chat.bridge.is_some();
+        if let Some(provider) = &auth.selected
+            && agent_auth::auth_methods(provider).api_key
+        {
+            let key = auth.input.read(cx).value().trim().to_owned();
+            match agent_auth::Login::start(provider, Some(key)) {
+                Ok(login) => {
+                    auth.login = Some(login);
                     auth.error = None;
-                    auth.output = format!("Connected to {provider} successfully with API key!");
-                    auth.input
-                        .update(cx, |state, cx| state.set_value("", window, cx));
-
-                    // Update live readiness in provider list
-                    let mut found = false;
-                    for p in &mut self.agent_catalog.data.providers {
-                        if p.id == provider {
-                            p.ready = true;
-                            p.source = Some("Stored API key".to_string());
-                            found = true;
-                        }
-                    }
-                    if !found {
-                        self.agent_catalog.data.providers.push(agent_auth::Provider {
-                            name: None,
-                            custom: false,
-                            id: provider.clone(),
-                            ready: true,
-                            source: Some("Stored API key".to_string()),
-                        });
-                    }
-
-                    // Refresh the catalog off the UI thread.
-                    self.agent_catalog.invalidate();
+                    auth.output.clear();
+                    auth.input.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                        state.set_placeholder("Enter a response if prompted…", window, cx);
+                    });
                 }
-                Err(error) => {
-                    auth.error = Some(format!("Could not save API key: {error}"));
-                }
+                Err(error) => auth.error = Some(error),
             }
             cx.notify();
         }
@@ -577,14 +533,8 @@ impl AppState {
         let Some(auth) = self.pane_mut(pane_id).and_then(|p| p.chat.auth.as_mut()) else {
             return;
         };
-        if auth.provider_operation.is_some() {
-            return;
-        }
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        auth.provider_operation = Some(receiver);
-        std::thread::spawn(move || {
-            let _ =
-                sender.send(agent_auth::remove_custom_provider(&provider).map(|()| Some(provider)));
+        auth.change_provider(move || {
+            agent_auth::remove_custom_provider(&provider).map(|()| ProviderChange::Removed(provider))
         });
         cx.notify();
     }
@@ -602,30 +552,16 @@ impl AppState {
         let Some(auth) = pane.chat.auth.as_mut() else {
             return;
         };
-        if let Some(mut login) = auth.login.take() {
-            login.cancel();
+        if auth.provider_operation.is_some() {
+            return;
         }
-
-        match agent_auth::disconnect_provider(&provider) {
-            Ok(()) => {
-                auth.error = None;
-                auth.output = format!("Disconnected from {provider}.");
-
-                // Mark provider not ready
-                for p in &mut self.agent_catalog.data.providers {
-                    if p.id == provider {
-                        p.ready = false;
-                        p.source = None;
-                    }
-                }
-
-                // Refresh providers and models off the UI thread.
-                self.agent_catalog.invalidate();
-                self.refresh_bridges_for_provider(&provider);
-            }
-            Err(error) => {
-                auth.error = Some(format!("Could not disconnect {provider}: {error}"));
-            }
+        let id = provider.clone();
+        auth.change_provider(move || {
+            agent_auth::disconnect_provider(&provider).map(|()| ProviderChange::Disconnected(provider))
+        });
+        // Do not offer new turns with a credential being removed.
+        if let Some(provider) = self.agent_catalog.data.providers.iter_mut().find(|p| p.id == id) {
+            provider.ready = false;
         }
         cx.notify();
     }

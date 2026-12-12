@@ -335,13 +335,13 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
             prompt.source_timestamp = created_at;
             chat.visible_messages_mut().push(Arc::new(prompt));
             push_chat_event_at(chat.visible_messages_mut(), AgentEvent::Text("Hello! How can I help?".into()), created_at);
-            chat.observe_status_at(&AgentEvent::Usage(embedded::AgentUsage {
+            chat.observe_status_at(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
                 input: 161,
                 output: 136,
                 cache_read: 5888,
                 reasoning: Some(0),
                 cost: Some(0.0),
-                response: Some(Box::new(embedded::ResponseContext {
+                response: Some(Box::new(crate::agent_protocol::ResponseContext {
                     provider: "deepseek".into(),
                     model: "deepseek-v4-flash".into(),
                     model_name: Some("DeepSeek V4 Flash".into()),

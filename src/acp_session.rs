@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use embedded::EventQueue;
+use crate::agent_protocol::EventQueue;
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
 use smol::future::race;
@@ -18,8 +18,10 @@ use crate::agent_bridge::{
 };
 use crate::agent_interaction::{self, Request, Response};
 
+mod codemode;
 mod mcp;
 mod pi;
+pub(crate) use codemode::NestedPreviews;
 
 use crate::browser_automation::{self, Turn};
 
@@ -28,7 +30,7 @@ pub(crate) async fn clean_up_dictation(
     model: &str,
     transcript: &str,
 ) -> Option<String> {
-    if transcript.trim().is_empty() || transcript.len() > embedded::MAX_DICTATION_BYTES {
+    if transcript.trim().is_empty() || transcript.len() > crate::pi_tasks::MAX_DICTATION_BYTES {
         return None;
     }
     use crate::acp_agents::DictationCleanup;
@@ -47,17 +49,8 @@ pub(crate) async fn clean_up_dictation(
         let path = path.ok_or("This ACP executable does not support transcript cleanup.")?;
         let scratch = scratch.map_err(error_string)?;
         match agent.cleanup_mode(&path) {
-            DictationCleanup::PiRpc => {
-                pi::Session::open_probe(&path, scratch.path())
-                    .await?
-                    .clean_up_dictation(model, transcript)
-                    .await
-            }
-            DictationCleanup::OmpRpc => {
-                pi::Session::open_omp_cleanup(&path, scratch.path(), model)
-                    .await?
-                    .clean_up_dictation(model, transcript)
-                    .await
+            mode @ (DictationCleanup::PiRpc | DictationCleanup::OmpRpc) => {
+                pi::clean_up_dictation(&path, scratch.path(), mode, model, transcript).await
             }
             DictationCleanup::OpenCodeAcp => {
                 let config = scratch.path().join("opencode.json");
@@ -67,7 +60,7 @@ pub(crate) async fn clean_up_dictation(
                     "update": "disable",
                     "agents": {"shob-dictation": {
                         "mode": "primary",
-                        "system": embedded::DICTATION_CLEANUP_INSTRUCTIONS,
+                        "system": crate::pi_tasks::DICTATION_CLEANUP_INSTRUCTIONS,
                         "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
                     }}
                 });
@@ -88,10 +81,10 @@ pub(crate) async fn clean_up_dictation(
                     ],
                 )
                 .await?;
-                let (mut session, _) =
-                    Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation"), false)
-                        .await?;
-                session.clean_up_dictation(model, transcript).await
+                Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation"), false)
+                    .await?
+                    .clean_up_dictation(model, transcript)
+                    .await
             }
             DictationCleanup::Unavailable => {
                 Err("This ACP agent does not support transcript cleanup.".into())
@@ -278,7 +271,7 @@ impl Bridge {
                 let result = match result {
                     Some(Ok(overridden)) => {
                         had_override = overridden;
-                        session.run(prompt, &output, &approvals, &stop).await
+                        session.run_turn(prompt, &output, &approvals, &stop).await
                     }
                     Some(Err(error)) => Err(error),
                     None => {
@@ -387,6 +380,11 @@ pub(crate) async fn probe_with_cache(
     cwd: Option<&Path>,
     retain: bool,
 ) -> Result<Probe, String> {
+    if agent.uses_pi_rpc(&path) {
+        return with_timeout(SETUP_TIMEOUT, pi::probe(&path))
+            .await
+            .map_err(|error| agent.format_error(error));
+    }
     let retain = retain && cwd.is_some();
     let mut preparing = None;
     if retain {
@@ -419,25 +417,18 @@ pub(crate) async fn probe_with_cache(
         .unwrap();
     let _preparing = preparing;
     let result = with_timeout(SETUP_TIMEOUT, async {
-        if agent.uses_pi_rpc(&path) {
-            if !retain {
-                return pi::Session::probe(&path, cwd).await;
-            }
-            let mut session = pi::Session::open(&path, cwd).await?;
-            let probe = session.discover_probe().await?;
-            cache_session(agent, &path, cwd, CliSession::Pi(session));
-            return Ok(probe);
-        }
-        let (session, catalog) = Session::open(agent, &path, cwd, retain).await?;
-        let probe = Probe {
-            models: catalog.models.clone(),
-            current: catalog.current.clone(),
-            effort: session.effort.clone(),
-        };
+        let session = Session::open(agent, &path, cwd, retain).await?;
         if retain {
-            cache_session(agent, &path, cwd, CliSession::Acp(session));
+            let probe = session.probe();
+            cache_session(agent, &path, cwd, session);
+            Ok(probe)
+        } else {
+            Ok(Probe {
+                models: session.catalog.models,
+                current: session.catalog.current,
+                effort: session.effort,
+            })
         }
-        Ok(probe)
     })
     .await;
     if let Some(scratch) = scratch {
@@ -460,7 +451,7 @@ fn with_live_cache<T>(
         let alive = cache.get_mut(key).is_some_and(|cached| {
             cached.idle_since.elapsed() <= CACHED_SESSION_TTL
                 && executable.is_none_or(|path| cached.executable == path)
-                && cached.session.is_alive()
+                && cached.session.wire.is_alive()
         });
         if alive {
             cache.get(key).map(read)
@@ -481,42 +472,15 @@ fn has_cached_session(agent: &Agent, path: &Path, cwd: &Path) -> bool {
 
 pub(crate) fn cached_session_model(agent: &Agent, cwd: &Path) -> Option<String> {
     with_live_cache(&session_key(agent, cwd), None, |cached| {
-        match &cached.session {
-            CliSession::Acp(session) => session.catalog.current.clone(),
-            CliSession::Pi(session) => session.selected_model().map(str::to_owned),
-        }
+        cached.session.catalog.current.clone()
     })
     .flatten()
 }
 
 fn cached_probe_at(agent: &Agent, path: &Path, cwd: &Path) -> Option<Probe> {
-    with_live_cache(
-        &session_key(agent, cwd),
-        Some(path),
-        |cached| match &cached.session {
-            CliSession::Acp(session) => Some(Probe {
-                models: session.catalog.models.clone(),
-                current: session.catalog.current.clone(),
-                effort: session.effort.clone(),
-            }),
-            CliSession::Pi(session) => session.cached_probe(),
-        },
-    )
-    .flatten()
-}
-
-pub(crate) fn cached_probe(agent: &Agent, cwd: &Path) -> Option<Probe> {
-    with_live_cache(&session_key(agent, cwd), None, |cached| {
-        match &cached.session {
-            CliSession::Acp(session) => Some(Probe {
-                models: session.catalog.models.clone(),
-                current: session.catalog.current.clone(),
-                effort: session.effort.clone(),
-            }),
-            CliSession::Pi(session) => session.cached_probe(),
-        }
+    with_live_cache(&session_key(agent, cwd), Some(path), |cached| {
+        cached.session.probe()
     })
-    .flatten()
 }
 
 pub(crate) fn clear_cached_sessions() {
@@ -538,6 +502,11 @@ pub(crate) async fn prepare_selected(
     let path = smol::unblock(move || agent.detect())
         .await
         .ok_or("ACP agent no longer installed.")?;
+    if agent.uses_pi_rpc(&path) {
+        return with_timeout(SETUP_TIMEOUT, pi::effort(&path, model))
+            .await
+            .map_err(|error| agent.format_error(error));
+    }
     prepare_selected_at(agent, &path, cwd, model).await
 }
 
@@ -568,17 +537,12 @@ async fn prepare_selected_at(
             }
             None => open_selected_at(agent, path, cwd, model).await?,
         };
-        let effort = session.effort().clone();
+        let effort = session.effort.clone();
         cache_session(agent, path, cwd, session);
         Ok(effort)
     })
     .await
     .map_err(|error| agent.format_error(error))
-}
-
-enum CliSession {
-    Acp(Session),
-    Pi(pi::Session),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -588,7 +552,7 @@ struct SessionKey {
 }
 
 struct CachedSession {
-    session: CliSession,
+    session: Session,
     executable: PathBuf,
     idle_since: Instant,
 }
@@ -596,36 +560,35 @@ struct CachedSession {
 static SESSION_CACHE: OnceLock<Mutex<HashMap<SessionKey, CachedSession>>> = OnceLock::new();
 static PREPARING: OnceLock<Mutex<HashSet<SessionKey>>> = OnceLock::new();
 
-impl CliSession {
+impl Session {
+    fn probe(&self) -> Probe {
+        Probe {
+            models: self.catalog.models.clone(),
+            current: self.catalog.current.clone(),
+            effort: self.effort.clone(),
+        }
+    }
+
     async fn next_prompt(
         &mut self,
         incoming: &Receiver<Prompt>,
         events: &EventQueue<AgentEvent>,
     ) -> Option<Prompt> {
-        if let Self::Acp(session) = self {
-            loop {
-                let message = race(async { Ok(incoming.recv().await.ok()) }, async {
-                    Err(session.wire.read().await)
-                })
-                .await;
-                match message {
-                    Ok(prompt) => return prompt,
-                    Err(Ok(message)) => {
-                        if with_timeout(
-                            CANCEL_TIMEOUT,
-                            session.handle_out_of_turn(&message, events),
-                        )
+        loop {
+            let message = race(async { Ok(incoming.recv().await.ok()) }, async {
+                Err(self.wire.read().await)
+            })
+            .await;
+            match message {
+                Ok(prompt) => return prompt,
+                Err(Ok(message)) => {
+                    with_timeout(CANCEL_TIMEOUT, self.handle_out_of_turn(&message, events))
                         .await
-                        .is_err()
-                        {
-                            return None;
-                        }
-                    }
-                    Err(Err(_)) => return None,
+                        .ok()?;
                 }
+                Err(Err(_)) => return None,
             }
         }
-        incoming.recv().await.ok()
     }
 
     async fn prepare(
@@ -634,7 +597,7 @@ impl CliSession {
         had_override: bool,
         events: &EventQueue<AgentEvent>,
     ) -> Result<bool, String> {
-        let effort = self.effort();
+        let effort = &self.effort;
         if let Some(choice) = preferred.filter(|choice| !effort.supports(choice)) {
             emit(
                 events,
@@ -655,60 +618,10 @@ impl CliSession {
             .filter(|target| effort.current.as_deref() != Some(*target))
             .map(str::to_owned)
         {
-            match self {
-                Self::Acp(session) => session.set_effort(&target).await?,
-                Self::Pi(session) => session.set_effort(&target).await?,
-            }
+            self.set_effort(&target).await?;
         }
-        emit(events, AgentEvent::AcpEffort(self.effort().clone())).await;
+        emit(events, AgentEvent::AcpEffort(self.effort.clone())).await;
         Ok(preferred.is_some())
-    }
-
-    fn effort(&self) -> &Effort {
-        match self {
-            Self::Acp(session) => &session.effort,
-            Self::Pi(session) => &session.effort,
-        }
-    }
-
-    async fn select(&mut self, id: &str) -> Result<(), String> {
-        match self {
-            Self::Acp(session) => session.select(id).await,
-            Self::Pi(session) => {
-                if session.selected_model() == Some(id) {
-                    return Ok(());
-                }
-                session.select(id).await?;
-                session.discover_effort().await?;
-                Ok(())
-            }
-        }
-    }
-
-    fn is_alive(&mut self) -> bool {
-        match self {
-            Self::Acp(session) => session.wire.is_alive(),
-            Self::Pi(session) => session.is_alive(),
-        }
-    }
-
-    async fn run(
-        &mut self,
-        prompt: Prompt,
-        events: &EventQueue<AgentEvent>,
-        approvals: &Approvals,
-        stop: &Receiver<()>,
-    ) -> Result<(), String> {
-        match self {
-            Self::Acp(session) => session.run_turn(prompt, events, approvals, stop).await,
-            Self::Pi(_) if prompt.browser.is_some() => {
-                Err("This Pi connection does not accept Shob's Browser MCP server.".into())
-            }
-            Self::Pi(_) if prompt.planning => {
-                Err("This Pi connection does not expose a native Plan Mode.".into())
-            }
-            Self::Pi(session) => session.turn(prompt.text, events, approvals, stop).await,
-        }
     }
 }
 
@@ -719,9 +632,8 @@ fn session_key(agent: &Agent, cwd: &Path) -> SessionKey {
     }
 }
 
-fn cache_session(agent: &Agent, path: &Path, cwd: &Path, session: CliSession) {
-    let mut session = session;
-    if !session.is_alive() {
+fn cache_session(agent: &Agent, path: &Path, cwd: &Path, mut session: Session) {
+    if !session.wire.is_alive() {
         return;
     }
     let key = session_key(agent, cwd);
@@ -734,7 +646,7 @@ fn cache_session(agent: &Agent, path: &Path, cwd: &Path, session: CliSession) {
         let keys: Vec<_> = cache.keys().cloned().collect();
         for key in keys {
             let expired = cache.get_mut(&key).is_some_and(|cached| {
-                cached.idle_since.elapsed() > CACHED_SESSION_TTL || !cached.session.is_alive()
+                cached.idle_since.elapsed() > CACHED_SESSION_TTL || !cached.session.wire.is_alive()
             });
             if expired && let Some(cached) = cache.remove(&key) {
                 discarded.push(cached.session);
@@ -767,7 +679,7 @@ fn cache_session(agent: &Agent, path: &Path, cwd: &Path, session: CliSession) {
     }
 }
 
-fn take_cached_session(agent: &Agent, path: &Path, cwd: &Path) -> Option<CliSession> {
+fn take_cached_session(agent: &Agent, path: &Path, cwd: &Path) -> Option<Session> {
     let mut expired = Vec::new();
     let session = {
         let key = session_key(agent, cwd);
@@ -778,7 +690,7 @@ fn take_cached_session(agent: &Agent, path: &Path, cwd: &Path) -> Option<CliSess
         let alive = cache.get_mut(&key).is_some_and(|cached| {
             cached.idle_since.elapsed() <= CACHED_SESSION_TTL
                 && cached.executable == path
-                && cached.session.is_alive()
+                && cached.session.wire.is_alive()
         });
         if alive {
             cache.remove(&key).map(|cached| cached.session)
@@ -843,14 +755,9 @@ async fn open_selected_at(
     path: &Path,
     cwd: &Path,
     id: &str,
-) -> Result<CliSession, String> {
+) -> Result<Session, String> {
     with_timeout(SETUP_TIMEOUT, async {
-        let mut session = if agent.uses_pi_rpc(path) {
-            CliSession::Pi(pi::Session::open(path, cwd).await?)
-        } else {
-            let (session, _) = Session::open(agent, path, cwd, true).await?;
-            CliSession::Acp(session)
-        };
+        let mut session = Session::open(agent, path, cwd, true).await?;
         session.select(id).await?;
         Ok(session)
     })
@@ -858,13 +765,16 @@ async fn open_selected_at(
     .map_err(|error| agent.format_error(error))
 }
 
-async fn open_or_cached(agent: &'static Agent, cwd: &Path, id: &str) -> Result<CliSession, String> {
+async fn open_or_cached(agent: &'static Agent, cwd: &Path, id: &str) -> Result<Session, String> {
     let path = smol::unblock(move || agent.detect()).await.ok_or_else(|| {
         format!(
             "{} is no longer installed. Check Settings → ACP Agents.",
             agent.name
         )
     })?;
+    if agent.uses_pi_rpc(&path) {
+        return Err("Pi installation changed. Retry to use the installed Pi CLI.".into());
+    }
     open_or_cached_at(agent, &path, cwd, id).await
 }
 
@@ -873,7 +783,7 @@ async fn open_or_cached_at(
     path: &Path,
     cwd: &Path,
     id: &str,
-) -> Result<CliSession, String> {
+) -> Result<Session, String> {
     let key = session_key(agent, cwd);
     if is_preparing(&key) {
         wait_for_preparation(agent, path, cwd).await;
@@ -905,7 +815,6 @@ fn error_string(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-#[derive(Clone)]
 struct Catalog {
     models: Vec<Model>,
     current: Option<String>,
@@ -1123,12 +1032,7 @@ fn effort_option(options: &Value) -> (Option<String>, Effort) {
 }
 
 impl Session {
-    async fn open(
-        agent: &Agent,
-        path: &Path,
-        cwd: &Path,
-        chat: bool,
-    ) -> Result<(Self, Catalog), String> {
+    async fn open(agent: &Agent, path: &Path, cwd: &Path, chat: bool) -> Result<Self, String> {
         let wire = Wire::spawn(path, agent.args, cwd).await?;
         Self::open_wire(agent, wire, cwd, None, chat).await
     }
@@ -1139,7 +1043,7 @@ impl Session {
         cwd: &Path,
         required_mode: Option<&str>,
         chat: bool,
-    ) -> Result<(Self, Catalog), String> {
+    ) -> Result<Self, String> {
         let init = wire
             .call(
                 "initialize",
@@ -1190,19 +1094,15 @@ impl Session {
             .ok_or("The ACP agent did not return a session ID.")?
             .to_owned();
         let (effort_id, effort) = effort_option(&response["configOptions"]);
-        let catalog = Catalog::from_session(&response);
-        Ok((
-            Self {
-                wire,
-                id,
-                catalog: catalog.clone(),
-                effort,
-                effort_id,
-                browser,
-                plan_modes: PlanModes::from_response(&response),
-            },
-            catalog,
-        ))
+        Ok(Self {
+            wire,
+            id,
+            catalog: Catalog::from_session(&response),
+            effort,
+            effort_id,
+            browser,
+            plan_modes: PlanModes::from_response(&response),
+        })
     }
 
     async fn select(&mut self, id: &str) -> Result<(), String> {
@@ -1356,7 +1256,7 @@ impl Session {
                         Some("agent_message_chunk") if update["content"]["type"] == "text" => {
                             if let Some(part) = update["content"]["text"].as_str() {
                                 if text.len().saturating_add(part.len())
-                                    > embedded::MAX_DICTATION_BYTES
+                                    > crate::pi_tasks::MAX_DICTATION_BYTES
                                 {
                                     return Err("ACP cleanup response was too long.".into());
                                 }
@@ -1552,10 +1452,6 @@ impl Session {
             }
         }
     }
-}
-
-async fn approval(params: &Value, approvals: &Approvals) -> Value {
-    approve_tool(params, approvals, false).await
 }
 
 async fn approve_tool(params: &Value, approvals: &Approvals, planning: bool) -> Value {
@@ -1997,7 +1893,7 @@ mod tests {
             let (approvals, changes) = Approvals::new(sender, PermissionMode::Full);
             let allowed = json!({"outcome": "selected", "optionId": "once"});
             assert_eq!(
-                smol::future::poll_once(approval(&params, &approvals)).await,
+                smol::future::poll_once(approve_tool(&params, &approvals, false)).await,
                 Some(allowed.clone())
             );
             assert!(requests.is_empty());
@@ -2010,7 +1906,7 @@ mod tests {
                 .store(PermissionMode::Auto.value(), Ordering::Release);
             assert!(approvals.permits(&json!({"toolCallId": "read-1", "kind": "read"})));
             assert!(!approvals.permits(&params["toolCall"]));
-            let pending = std::pin::pin!(approval(&params, &approvals));
+            let pending = std::pin::pin!(approve_tool(&params, &approvals, false));
             let mut pending = pending;
             assert!(smol::future::poll_once(pending.as_mut()).await.is_none());
             let request = requests.try_recv().unwrap();
@@ -2057,7 +1953,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
                     .is_err()
             );
             let wire = Wire::spawn(Path::new("/bin/sh"), ["-c", script], scratch.path()).await?;
-            let (mut session, _) =
+            let mut session =
                 Session::open_wire(agent, wire, scratch.path(), Some("shob-dictation"), false)
                     .await?;
             assert_eq!(
@@ -2214,12 +2110,11 @@ printf '%s\n' '{"jsonrpc":"2.0","id":14,"result":{"configOptions":[{"id":"mode",
             let probe = probe_with_cache(agent, executable.clone(), Some(root.path()), false).await?;
             assert_eq!(probe.models[1].id, "p/second");
             assert!(probe.effort.choices.is_empty());
-            let (mut session, catalog) = Session::open(agent, &executable, root.path(), true).await?;
-            assert_eq!(catalog.models[1].name, "Second");
+            let mut session = Session::open(agent, &executable, root.path(), true).await?;
+            assert_eq!(session.catalog.models[1].name, "Second");
             session.select("p/second").await?;
             assert_eq!(session.effort.selected(Some("deep-v2")).unwrap().name, "Extended");
             let events = EventQueue::default();
-            let mut session = CliSession::Acp(session);
             assert!(session.prepare(Some("deep-v2"), false, &events).await?);
             assert!(matches!(&events.drain().0[..], [AgentEvent::AcpEffort(effort)]
                 if effort.current.as_deref() == Some("deep-v2") && effort.default.as_deref() == Some("base")));
@@ -2228,7 +2123,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":14,"result":{"configOptions":[{"id":"mode",
             let (cancel, stop) = smol::channel::bounded(1);
             let prompt = |text: &str, planning| Prompt { text: text.into(), planning, effort: None, browser: None };
             let (result, ()) = smol::future::zip(
-                session.run(prompt("Hello", false), &events, &approvals, &stop),
+                session.run_turn(prompt("Hello", false), &events, &approvals, &stop),
                 async {
                     let req = requests.recv().await.unwrap();
                     assert_eq!(req.title, "Read file");
@@ -2248,7 +2143,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":14,"result":{"configOptions":[{"id":"mode",
             assert!(matches!(&events.drain().0[..], [AgentEvent::AcpEffort(effort)]
                 if effort.current.as_deref() == Some("base")));
             let (result, ()) = smol::future::zip(
-                session.run(prompt("Stop", false), &events, &approvals, &stop),
+                session.run_turn(prompt("Stop", false), &events, &approvals, &stop),
                 async {
                     let _request = requests.recv().await.unwrap();
                     cancel.try_send(()).unwrap();
@@ -2259,13 +2154,13 @@ printf '%s\n' '{"jsonrpc":"2.0","id":14,"result":{"configOptions":[{"id":"mode",
             assert!(matches!(&events.drain().0[..], [AgentEvent::ContextUpdate(usage)]
                 if usage.used == 0 && usage.size == 200 && usage.cost.is_none()));
             approvals.mode.store(PermissionMode::Full.value(), Ordering::Release);
-            session.run(prompt("Plan this", true), &events, &approvals, &stop).await?;
+            session.run_turn(prompt("Plan this", true), &events, &approvals, &stop).await?;
             assert!(matches!(&events.drain().0[..], [AgentEvent::Plan(proposal)]
                 if proposal.markdown == "# Plan\n\n1. Review and test."));
-            let error = session.run(prompt("Partial", false), &events, &approvals, &stop).await.unwrap_err();
+            let error = session.run_turn(prompt("Partial", false), &events, &approvals, &stop).await.unwrap_err();
             assert!(error.contains("max_tokens"));
             assert!(matches!(&events.drain().0[..], [AgentEvent::Text(text)] if text == "unfinished"));
-            let error = session.run(prompt("Partial plan", true), &events, &approvals, &stop).await.unwrap_err();
+            let error = session.run_turn(prompt("Partial plan", true), &events, &approvals, &stop).await.unwrap_err();
             assert!(error.contains("max_turn_requests"));
             assert!(events.drain().0.is_empty());
             assert!(requests.is_empty());

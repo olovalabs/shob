@@ -126,18 +126,6 @@ pub fn enabled() -> bool {
         && std::env::var_os("SHOB_DISABLE_RESTORE").is_none()
 }
 
-pub(crate) fn tui_notice() -> Option<agent_cli::updates::UpdateNotice> {
-    let State::Available(update) = check().ok()? else {
-        return None;
-    };
-    Some(agent_cli::updates::UpdateNotice {
-        name: "shob".into(),
-        current: env!("CARGO_PKG_VERSION").into(),
-        latest: update.version().to_string(),
-        command: "shob update".into(),
-    })
-}
-
 pub(crate) fn run_cli(mut args: impl Iterator<Item = String>) -> Result<()> {
     let option = args.next();
     anyhow::ensure!(args.next().is_none(), "usage: shob update [--check]");

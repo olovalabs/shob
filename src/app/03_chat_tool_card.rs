@@ -537,7 +537,7 @@ fn update_chat_tool(
         if state != ToolState::Running {
             tool.expanded = false;
             tool.feedback_at = live.then(std::time::Instant::now);
-            if tool.name == embedded::subagent_tool::NAME {
+            if tool.name == crate::agent_protocol::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
             }
         } else if tool.output.is_empty() && !full.is_empty() {
@@ -604,8 +604,6 @@ fn update_chat_tool(
 
 static PROVIDER_ICONS: std::sync::LazyLock<HashMap<String, SharedString>> =
     std::sync::LazyLock::new(collect_provider_icons);
-static CUSTOM_PROVIDER_IDS: std::sync::LazyLock<parking_lot::RwLock<HashSet<String>>> =
-    std::sync::LazyLock::new(Default::default);
 
 fn collect_provider_icons() -> HashMap<String, SharedString> {
         assets::AppAssets::iter()
@@ -623,7 +621,7 @@ fn load_provider_icons() {
 fn provider_icon_stem(id: &str) -> &str {
     match id {
         "opencode" | "opencode-zen" => "opencode",
-        "google-antigravity" | "google-gemini-cli" => "google",
+        "google-antigravity" | "google-gemini-cli" | "google-ai-ultra" => "google",
         "xai-oauth" => "xai",
         "lm-studio" => "lmstudio",
         "ollama" => "ollama-cloud",
@@ -646,7 +644,7 @@ fn provider_icon_stem(id: &str) -> &str {
 /// Providers added through the OpenAI-compatible API form (or hand-added to
 /// `models.json`) get the OpenAI-compatible logo; the rest get monochrome stems.
 fn provider_icon_path(id: &str) -> SharedString {
-    provider_icon_path_for(id, is_custom_provider(id))
+    provider_icon_path_for(id, agent_auth::is_custom_provider(id))
 }
 
 fn provider_icon_path_for(id: &str, custom: bool) -> SharedString {
@@ -671,55 +669,11 @@ fn picker_provider_icon(id: &str, custom: bool) -> SharedString {
 
 fn picker_effort_label(level: &str) -> &str {
     match level {
-        "off" | "none" => "None",
+        "inherit" => "Pi default",
         "low" => "Low",
         "xhigh" => "Extra High",
         "max" => "Max",
         level => reasoning_effort_label(level),
-    }
-}
-
-fn is_custom_provider(id: &str) -> bool {
-    CUSTOM_PROVIDER_IDS.read().contains(id)
-}
-
-/// Human-readable provider title and optional descriptive subtitle.
-fn provider_metadata(id: &str) -> (&'static str, &'static str) {
-    match id {
-        "opencode-go" => ("OpenCode Go", "Low cost subscription for everyone"),
-        "opencode-zen" | "opencode" => ("OpenCode Console", "Reliable optimized models"),
-        "openai" => ("OpenAI", ""),
-        "anthropic" => ("Anthropic", ""),
-        "google" => ("Google", ""),
-        "github-copilot" | "copilot" => ("GitHub Copilot", ""),
-        "google-antigravity" => ("Google Antigravity", ""),
-        "google-gemini-cli" => ("Gemini CLI", ""),
-        "commandcode" => ("Command Code", ""),
-        "cursor" => ("Cursor", ""),
-        "devin" | "devin-cli" | "devin-windsurf" => ("Devin", ""),
-        "openrouter" => ("OpenRouter", ""),
-        "deepseek" => ("DeepSeek", ""),
-        "ollama" | "ollama-cloud" => ("Ollama", ""),
-        "groq" => ("Groq", ""),
-        "mistral" | "mistral-api" => ("Mistral", ""),
-        "together" | "togetherai" => ("Together AI", ""),
-        "xai" => ("xAI", ""),
-        "xai-oauth" => ("xAI Grok", ""),
-        "lmstudio" | "lm-studio" => ("LM Studio", ""),
-        "bedrock" | "amazon-bedrock" | "aws-bedrock" => ("Amazon Bedrock", ""),
-        "azure" | "azure-openai" => ("Azure OpenAI", ""),
-        "cloudflare" | "cloudflare-workers-ai" => ("Cloudflare", ""),
-        "cohere" => ("Cohere", ""),
-        "cerebras" => ("Cerebras", ""),
-        "fireworks" | "fireworks-ai" => ("Fireworks AI", ""),
-        "perplexity" => ("Perplexity", ""),
-        "minimax" | "minimax-api" | "minimax-code" | "minimax-code-cn" => ("MiniMax", ""),
-        "moonshot" | "moonshotai" => ("Moonshot AI", ""),
-        "alibaba" | "alibaba-coding-plan" => ("Alibaba", ""),
-        "huggingface" => ("Hugging Face", ""),
-        "zai" | "zai-coding-plan" => ("Z.AI", ""),
-        "kimi" | "kimi-code" => ("Kimi Code", ""),
-        _ => ("", ""),
     }
 }
 
@@ -728,26 +682,10 @@ fn provider_display_name(id: &str) -> String {
         let suffix = if id == crate::acp_agents::PI_ID { "CLI" } else { "ACP" };
         return format!("{} · {suffix}", agent.name);
     }
-    let (name, _) = provider_metadata(id);
-    if !name.is_empty() {
-        name.to_string()
-    } else {
-        id.to_string()
-    }
+    id.to_owned()
 }
 
-fn provider_featured_rank(id: &str) -> usize {
-    match id {
-        "openai" => 0,
-        "anthropic" => 1,
-        "google" => 2,
-        "github-copilot" | "copilot" => 3,
-        "google-antigravity" => 4,
-        _ => usize::MAX,
-    }
-}
-
-/// Fallback sidebar title when the first prompt's title request fails.
+/// Initial sidebar title before an explicit rename.
 fn agent_title_from_prompt(prompt: &str) -> Option<String> {
     let line = prompt
         .lines()
@@ -979,7 +917,7 @@ fn finish_chat_tools(messages: &mut [Arc<ChatMessage>]) {
         {
             tool.state = ToolState::Unknown;
             tool.expanded = false;
-            if tool.name == embedded::subagent_tool::NAME {
+            if tool.name == crate::agent_protocol::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
             }
         }
@@ -995,34 +933,34 @@ fn is_task_list_event(event: &agent_bridge::AgentEvent) -> bool {
         AgentEvent::ToolStart { name, .. }
             | AgentEvent::ToolUpdate { name, .. }
             | AgentEvent::ToolEnd { name, .. }
-            if name == embedded::task_list::NAME
+            if name == crate::agent_protocol::task_list::NAME
     )
 }
 
-fn task_list_update(event: &agent_bridge::AgentEvent) -> Option<embedded::task_list::TaskList> {
+fn task_list_update(event: &agent_bridge::AgentEvent) -> Option<crate::agent_protocol::task_list::TaskList> {
     match event {
         agent_bridge::AgentEvent::ToolEnd {
             name,
             output,
             failed: false,
             ..
-        } if name == embedded::task_list::NAME => serde_json::from_str(output).ok(),
+        } if name == crate::agent_protocol::task_list::NAME => serde_json::from_str(output).ok(),
         _ => None,
     }
 }
 
-fn active_task_index(list: &embedded::task_list::TaskList) -> Option<usize> {
+fn active_task_index(list: &crate::agent_protocol::task_list::TaskList) -> Option<usize> {
     list.tasks
         .iter()
-        .position(|task| task.status == embedded::task_list::TaskStatus::InProgress)
+        .position(|task| task.status == crate::agent_protocol::task_list::TaskStatus::InProgress)
 }
 
-fn task_list_completed(list: &embedded::task_list::TaskList) -> bool {
+fn task_list_completed(list: &crate::agent_protocol::task_list::TaskList) -> bool {
     !list.tasks.is_empty()
         && list
             .tasks
             .iter()
-            .all(|task| task.status == embedded::task_list::TaskStatus::Completed)
+            .all(|task| task.status == crate::agent_protocol::task_list::TaskStatus::Completed)
 }
 
 fn push_chat_event(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge::AgentEvent) {
@@ -1156,7 +1094,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                         && (tool.state == ToolState::Running || report.elapsed_ms.is_some())
                 })
             }) && let Some(tool) = Arc::make_mut(message).tool.as_mut() {
-                report.calls.truncate(embedded::MAX_CODEMODE_CALLS);
+                report.calls.truncate(crate::agent_protocol::MAX_CODEMODE_CALLS);
                 if tool.state == ToolState::Running && report.calls.len() > 1
                     && tool.codemode_report.as_ref().is_none_or(|previous| previous.calls.len() <= 1)
                 {
@@ -1237,11 +1175,7 @@ enum ModelPickerFilter {
     Provider(String),
 }
 
-#[derive(Default)]
-struct AgentCatalogData {
-    providers: Vec<agent_auth::Provider>,
-    models: Vec<agent_auth::AgentModel>,
-}
+type AgentCatalogData = agent_auth::Catalog;
 
 type AcpProbe = (usize, Option<Result<crate::acp_session::Probe, String>>);
 type AcpModelNames = std::collections::HashMap<String, std::collections::HashMap<String, String>>;
@@ -1291,11 +1225,7 @@ impl AgentCatalog {
         self.pending = Some(receiver);
         std::thread::spawn(move || {
             load_provider_icons();
-            let models = agent_auth::available_models();
-            let providers = agent_auth::providers();
-            let result = models.and_then(|models| {
-                providers.map(|providers| AgentCatalogData { providers, models })
-            });
+            let result = agent_auth::catalog();
             let _ = sender.send(result);
             crate::agent_bridge::signal_wake();
         });
@@ -1380,14 +1310,13 @@ impl AgentCatalog {
         let Some(model) = model.filter(|model| model.is_acp() && !model.id.is_empty()) else { return; };
         let Some(cwd) = self.acp_cwd.clone() else { return; };
         let Some(agent) = crate::acp_agents::by_id(&model.provider) else { return; };
-        let effort_known = self.acp_efforts.contains_key(&model)
-            || self.acp_model_effort.as_ref().is_some_and(|(cached, _)| cached == &model)
-            || crate::acp_session::cached_probe(agent, &cwd)
-                .is_some_and(|probe| probe.current.as_deref() == Some(model.id.as_str()));
-        let session_ready = crate::acp_session::cached_session_model(agent, &cwd)
-            .as_deref()
-            == Some(model.id.as_str());
-        if effort_known && session_ready {
+        let ready = if agent.id == crate::acp_agents::PI_ID && crate::acp_agents::installed_pi().is_some() {
+            self.acp_efforts.contains_key(&model)
+                || self.acp_model_effort.as_ref().is_some_and(|(cached, _)| cached == &model)
+        } else {
+            crate::acp_session::cached_session_model(agent, &cwd).as_deref() == Some(model.id.as_str())
+        };
+        if ready {
             return;
         }
         if self.acp_effort_pending.as_ref().is_some_and(|(pending, ..)| pending == &model) {
@@ -1518,13 +1447,8 @@ impl AgentCatalog {
             self.refresh();
         } else {
             match result {
-                Ok(data) => {
-                    *CUSTOM_PROVIDER_IDS.write() = data
-                        .providers
-                        .iter()
-                        .filter(|provider| provider.custom)
-                        .map(|provider| provider.id.clone())
-                        .collect();
+                Ok(mut data) => {
+                    data.publish();
                     self.data = data;
                     self.loaded = true;
                 }
@@ -1533,6 +1457,12 @@ impl AgentCatalog {
         }
         true
     }
+}
+
+enum ProviderChange {
+    Added,
+    Removed(String),
+    Disconnected(String),
 }
 
 struct AuthModal {
@@ -1545,10 +1475,8 @@ struct AuthModal {
     provider_scroll: VirtualListScrollHandle,
     _filter_subscription: gpui::Subscription,
     focus: gpui::FocusHandle,
-    cwd: PathBuf,
-    methods_discovery: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     custom_provider: Option<[Entity<InputState>; 5]>,
-    provider_operation: Option<std::sync::mpsc::Receiver<Result<Option<String>, String>>>,
+    provider_operation: Option<std::sync::mpsc::Receiver<Result<ProviderChange, String>>>,
     filter: Entity<InputState>,
     input: Entity<InputState>,
     login: Option<agent_auth::Login>,
@@ -1565,15 +1493,16 @@ impl AuthModal {
         self.model_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
     }
 
-    fn discover_auth_methods(&mut self) {
-        if self.methods_discovery.is_some() {
+    fn change_provider(&mut self, operation: impl FnOnce() -> Result<ProviderChange, String> + Send + 'static) {
+        if self.provider_operation.is_some() {
             return;
         }
+        self.login = None;
+        self.error = None;
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        self.methods_discovery = Some(receiver);
-        let cwd = self.cwd.clone();
+        self.provider_operation = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send(embedded::refresh_auth_methods(&cwd));
+            let _ = sender.send(operation());
             crate::agent_bridge::signal_wake();
         });
     }

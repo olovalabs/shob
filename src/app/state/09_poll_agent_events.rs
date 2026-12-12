@@ -3,7 +3,7 @@ impl AppState {
         let pump_start = crate::stream_timing::enabled().then(std::time::Instant::now);
         let mut changed = self.poll_conversation_title_request(cx);
         let mut session_changed = false;
-        let mut authenticated = false;
+        let mut changed_providers = Vec::new();
         let mut catalog_invalidated = false;
         let mut streaming = false;
         let mut stream_frame_pending = false;
@@ -33,35 +33,18 @@ impl AppState {
                             if let Some(result) = result {
                                 auth.provider_operation = None;
                                 match result {
-                                    Ok(removed) => {
+                                    Ok(change) => {
                                         auth.custom_provider = None;
                                         auth.selected = None;
-                                        if let Some(provider) = removed {
-                                            removed_providers.push(provider);
+                                        match change {
+                                            ProviderChange::Added => {}
+                                            ProviderChange::Removed(id) => removed_providers.push(id),
+                                            ProviderChange::Disconnected(id) => changed_providers.push(id),
                                         }
-                                        pane.chat.auth_refresh_pending = pane.chat.bridge.is_some();
-                                        catalog_invalidated = true;
                                     }
                                     Err(error) => auth.error = Some(error),
                                 }
-                                changed = true;
-                            }
-                        }
-                        if let Some(receiver) = &auth.methods_discovery {
-                            use std::sync::mpsc::TryRecvError;
-
-                            let result = match receiver.try_recv() {
-                                Ok(result) => Some(result),
-                                Err(TryRecvError::Disconnected) => Some(Err(
-                                    "Authentication method discovery stopped unexpectedly.".into(),
-                                )),
-                                Err(TryRecvError::Empty) => None,
-                            };
-                            if let Some(result) = result {
-                                auth.methods_discovery = None;
-                                if let Err(error) = result {
-                                    auth.error = Some(error);
-                                }
+                                catalog_invalidated = true;
                                 changed = true;
                             }
                         }
@@ -74,7 +57,11 @@ impl AppState {
                                         cx.open_url(&url);
                                         auth.output.push_str("Complete sign-in in your browser.");
                                     }
-                                    agent_auth::LoginEvent::Output(text) => {
+                                    agent_auth::LoginEvent::Prompt(text) | agent_auth::LoginEvent::Output(text) => {
+                                        if auth.output.len() + text.len() > 16 * 1024 {
+                                            auth.output.clear();
+                                        }
+                                        auth.output.push('\n');
                                         auth.output.push_str(&text);
                                     }
                                     agent_auth::LoginEvent::Finished(result) => {
@@ -88,7 +75,10 @@ impl AppState {
                             auth.login = None;
                             match result {
                                 Ok(()) => {
-                                    authenticated = true;
+                                    if let Some(provider) = &auth.selected {
+                                        changed_providers.push(provider.clone());
+                                    }
+                                    auth.error = None;
                                     auth.output.push_str("\nAuthentication complete.");
                                     catalog_invalidated = true;
                                 }
@@ -122,9 +112,6 @@ impl AppState {
                         let paint_turn = crate::stream_timing::turn_started_at(trace)
                             .map(|started| (trace, started));
                         let drain_start = std::time::Instant::now();
-                        if bridge.jobs().is_some_and(|jobs| jobs.take_changed()) {
-                            changed = true;
-                        }
                         let drained = bridge.poll();
                         crate::stream_timing::record_since("ui.drain", drain_start);
                         let previous_messages = pane.chat.messages.len();
@@ -355,14 +342,18 @@ impl AppState {
                 }
             }
         }
+        if !removed_providers.is_empty() {
+            self.agent_catalog
+                .data
+                .providers
+                .retain(|provider| !removed_providers.contains(&provider.id));
+        }
+        for provider in changed_providers.into_iter().chain(removed_providers) {
+            self.refresh_bridges_for_provider(&provider);
+        }
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
-                    if authenticated && pane.chat.bridge.is_some()
-                        && !pane.chat.bridge_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
-                    {
-                        pane.chat.auth_refresh_pending = true;
-                    }
                     if pane.chat.auth_refresh_pending && !pane.chat.running {
                         let mut retry = false;
                         let thinking = pane
@@ -379,7 +370,7 @@ impl AppState {
                             });
                             match result {
                                 Ok(()) => {}
-                                // The embedded harness is still opening its
+                                // Pi is still opening its
                                 // session; retry on the next tick instead of
                                 // surfacing a spurious error.
                                 Err(error) if error.contains("still starting") => retry = true,
@@ -397,15 +388,6 @@ impl AppState {
                         changed = true;
                     }
                 }
-            }
-        }
-        if !removed_providers.is_empty() {
-            self.agent_catalog
-                .data
-                .providers
-                .retain(|provider| !removed_providers.contains(&provider.id));
-            for provider in removed_providers {
-                self.refresh_bridges_for_provider(&provider);
             }
         }
         if catalog_invalidated {
@@ -495,9 +477,7 @@ impl AppState {
                     }
                     let mut threads = terminal.thread_count();
                     if pane.chat.bridge.is_some() {
-                        // The embedded backend owns its own runtime; count the
-                        // handle as one provider thread rather than guessing
-                        // the runtime's worker count.
+                        // Count the bridge handle, not Pi's internal workers.
                         tasks += 1;
                         threads += 1;
                     }
@@ -778,7 +758,6 @@ impl AppState {
                 let status = match command.as_str() {
                     "/help" => AGENT_SLASH_COMMANDS
                         .iter()
-                        .filter(|(name, _)| *name != "/plan" || pane.chat.can_request_plan())
                         .map(|(name, description)| format!("{name} — {description}"))
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -831,7 +810,7 @@ impl AppState {
         if trimmed.is_empty() {
             return;
         }
-        // Reasoning controls update the embedded session before the next prompt.
+        // Reasoning controls update the session before the next prompt.
         if trimmed == "/fast" {
             input.update(cx, |state, cx| state.set_value("", window, cx));
             self.toggle_fast_mode(pane_id, cx);
@@ -850,7 +829,7 @@ impl AppState {
             let msg = if fast {
                 "⚡ Fast mode enabled (reduced reasoning for rapid responses)."
             } else {
-                "🧠 Deep mode enabled (full reasoning for complex logic)."
+                "🧠 Using Pi’s default reasoning level."
             };
             if let Some(pane) = self.pane_mut(pane_id) {
                 pane.chat
@@ -866,7 +845,7 @@ impl AppState {
         if trimmed == "/thinking" || trimmed.starts_with("/thinking ") {
             let level = trimmed.trim_start_matches("/thinking").trim();
             let status = if !supported_thinking_effort(level) {
-                "Usage: /thinking auto|inherit|low|medium|high|xhigh|max.".to_owned()
+                "Usage: /thinking inherit|off|minimal|low|medium|high|xhigh|max.".to_owned()
             } else if !pane
                 .chat
                 .selected_model

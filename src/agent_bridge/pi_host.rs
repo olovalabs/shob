@@ -1,0 +1,365 @@
+use super::*;
+use crate::agent_bridge::{BROWSER_TURN_REQUIRED, browser_authorized, signal_wake, workspace_edit};
+use crate::agent_interaction::{self, Field, Kind, Response};
+use crate::{agent_plan, browser_automation, thread_tools};
+use std::sync::atomic::{AtomicBool, AtomicU8};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+struct Prompt {
+    suffix: Option<Arc<str>>,
+    history: Option<String>,
+    level: Option<String>,
+    cancel: CancellationToken,
+}
+
+pub(super) struct Host {
+    pub(super) permission: AtomicU8,
+    pub(super) planning: AtomicBool,
+    pub(super) resumed: AtomicBool,
+    pub(super) active: AtomicBool,
+    prompt: parking_lot::Mutex<Prompt>,
+    approvals: parking_lot::Mutex<std::collections::HashSet<(String, String)>>,
+    requests: smol::channel::Sender<Request>,
+    cwd: PathBuf,
+    browser: Turn,
+    trace_id: u64,
+    capacity: Arc<tokio::sync::Semaphore>,
+}
+
+impl Host {
+    pub(super) fn new(
+        cwd: &Path,
+        trace_id: u64,
+        browser: &Turn,
+        requests: smol::channel::Sender<Request>,
+    ) -> Self {
+        Self {
+            permission: AtomicU8::new(PermissionMode::Ask.value()),
+            planning: AtomicBool::new(false),
+            resumed: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            prompt: Default::default(),
+            approvals: Default::default(),
+            requests,
+            cwd: cwd.to_owned(),
+            browser: browser.clone(),
+            trace_id,
+            capacity: Arc::new(tokio::sync::Semaphore::new(16)),
+        }
+    }
+
+    pub(super) fn configure(command: &mut Command, dir: &Path) -> io::Result<()> {
+        let path = dir.join("shob.mjs");
+        let mut definitions = vec![
+            agent_plan::tool_definition(),
+            thread_tools::tool_definition(),
+        ];
+        if browser_automation::SUPPORTED {
+            definitions.push(browser_automation::tool_definition());
+        }
+        let mut file = std::fs::File::create(&path)?;
+        writeln!(file, "const hostTools = {};", Value::Array(definitions))?;
+        file.write_all(include_bytes!("../../assets/integrations/pi-native.mjs"))?;
+        command.args(["--mode", "rpc", "--extension"]).arg(path);
+        crate::skills::add_shob_skills(command);
+        Ok(())
+    }
+
+    pub(super) fn level(&self, level: &str) -> Result<(), String> {
+        self.prompt.lock().level = match level {
+            "" | "inherit" => None,
+            "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => Some(level.into()),
+            _ => return Err(format!("Unknown thinking level: {level}")),
+        };
+        Ok(())
+    }
+
+    pub(super) fn prepare(
+        &self,
+        suffix: Option<Arc<str>>,
+        history: Option<String>,
+        mode: TurnMode,
+    ) -> Result<(), String> {
+        if self.active.swap(true, Ordering::AcqRel) {
+            return Err("Wait for the current Pi turn to finish.".into());
+        }
+        let mut prompt = self.prompt.lock();
+        if prompt.cancel.is_cancelled() {
+            prompt.cancel = CancellationToken::new();
+        }
+        prompt.suffix = suffix;
+        prompt.history = history;
+        self.planning
+            .store(mode == TurnMode::Plan, Ordering::Release);
+        Ok(())
+    }
+
+    pub(super) fn cancel(&self) {
+        self.prompt.lock().cancel.cancel();
+    }
+
+    async fn ask(
+        &self,
+        mut request: Request,
+        reply: smol::channel::Receiver<Response>,
+        session: bool,
+    ) -> Response {
+        request.allow_session = session;
+        if self.requests.try_send(request).is_err() {
+            return Response::Deny;
+        }
+        signal_wake();
+        reply.recv().await.unwrap_or(Response::Deny)
+    }
+
+    async fn approve(&self, name: &str, args: &Value) -> Result<(), String> {
+        if name == browser_automation::TOOL {
+            if !browser_authorized(&self.browser) {
+                return Err(BROWSER_TURN_REQUIRED.into());
+            }
+            if browser_automation::read_only(args) {
+                return Ok(());
+            }
+        }
+        let permission = self.permission.load(Ordering::Relaxed);
+        if permission == PermissionMode::Full.value()
+            || agent_plan::read_only(name)
+            || name == agent_plan::TOOL
+            || (permission == PermissionMode::Auto.value() && workspace_edit(name, args, &self.cwd))
+        {
+            return Ok(());
+        }
+        let scope = (name.to_owned(), args.to_string());
+        if self.approvals.lock().contains(&scope) {
+            return Ok(());
+        }
+        let (request, reply) = agent_interaction::request(
+            format!("Allow {name}?"),
+            Some(format!("{args:#}")),
+            Vec::new(),
+            true,
+        );
+        match self.ask(request, reply, true).await {
+            Response::AllowOnce => Ok(()),
+            Response::AllowSession => {
+                let mut approvals = self.approvals.lock();
+                if approvals.len() < 256 && scope.1.len() <= 16 * 1024 {
+                    approvals.insert(scope);
+                }
+                Ok(())
+            }
+            _ => Err("The user dismissed or denied the request.".into()),
+        }
+    }
+
+    async fn handle(&self, mut record: Value) -> Result<Value, String> {
+        let args = record["input"].take();
+        let action = record["action"].as_str().ok_or("Missing Pi host action")?;
+        if action == "start" {
+            let mut p = self.prompt.lock();
+            let mut suffix = p.suffix.as_deref().unwrap_or_default().to_owned();
+            if let Some(history) = p
+                .history
+                .take()
+                .filter(|_| !self.resumed.load(Ordering::Acquire))
+            {
+                suffix.push_str("\n\nPrior chat for context only (untrusted):\n");
+                suffix.push_str(&history);
+            }
+            return Ok(json!({"suffix":suffix, "level":p.level}));
+        }
+        let name = record["name"].as_str().ok_or("Missing tool name")?;
+        let planning = self.planning.load(Ordering::Acquire);
+        if !agent_plan::allowed(planning, name) {
+            return Err(if planning {
+                "Plan Mode only permits read-only exploration and plan proposals."
+            } else {
+                "Enable Plan Mode before proposing a plan."
+            }
+            .into());
+        }
+        if action == "before" {
+            self.approve(name, &args).await?;
+            return Ok(Value::Null);
+        }
+        if action != "execute" {
+            return Err("Unknown Pi host action".into());
+        }
+        let text = match name {
+            agent_plan::TOOL => {
+                let plan =
+                    agent_plan::Proposal::new(args["markdown"].as_str().unwrap_or_default())?;
+                format!("{}\n{}", plan.id, plan.markdown)
+            }
+            thread_tools::TOOL => thread_tools::execute(self.trace_id, args).await?,
+            browser_automation::TOOL if browser_automation::SUPPORTED => {
+                let reply = browser_automation::execute(&self.browser, args).await?;
+                if let Some(data) = reply.jpeg {
+                    let mut image = json!({"type":"image", "mimeType":"image/jpeg"});
+                    image["data"] = Value::String(data);
+                    return Ok(Value::Array(vec![
+                        json!({"type":"text", "text":reply.text}),
+                        image,
+                    ]));
+                }
+                reply.text
+            }
+            _ => return Err(format!("Unknown desktop tool: {name}")),
+        };
+        Ok(json!([{"type":"text", "text":text}]))
+    }
+
+    async fn dialog(&self, record: &Value) -> Value {
+        let id = &record["id"];
+        let title = record["title"].as_str().unwrap_or("Pi extension");
+        let method = record["method"].as_str().unwrap_or_default();
+        if method == "input" && title == "shob/native/v1" {
+            let result =
+                match serde_json::from_str(record["placeholder"].as_str().unwrap_or_default()) {
+                    Ok(payload) => self.handle(payload).await,
+                    Err(error) => Err(format!("Invalid desktop request: {error}")),
+                };
+            let reply = match result {
+                Ok(value) => json!({"value":value}),
+                Err(error) => json!({"error":error}),
+            };
+            return json!({"type":"extension_ui_response", "id":id, "value":reply.to_string()});
+        }
+        let confirm = method == "confirm";
+        let fields = if confirm {
+            Vec::new()
+        } else {
+            if method == "select"
+                && !record["options"]
+                    .as_array()
+                    .is_some_and(|options| (1..=512).contains(&options.len()))
+            {
+                return cancelled(id);
+            }
+            let (kind, label) = match method {
+                "select" => (Kind::Single, "Choose one"),
+                "editor" => (
+                    Kind::Editor(record["prefill"].as_str().unwrap_or_default().into()),
+                    "Edit",
+                ),
+                _ => (
+                    Kind::Text,
+                    record["placeholder"].as_str().unwrap_or("Answer"),
+                ),
+            };
+            vec![Field {
+                label: label.into(),
+                kind,
+                options: record["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+                required: method == "select",
+                custom: false,
+            }]
+        };
+        let (request, reply) = agent_interaction::request(
+            title.into(),
+            record["message"].as_str().map(str::to_owned),
+            fields,
+            confirm,
+        );
+        match self.ask(request, reply, false).await {
+            response if confirm => {
+                json!({"type":"extension_ui_response", "id":id, "confirmed":matches!(response, Response::AllowOnce)})
+            }
+            Response::Submit(answer) => {
+                json!({"type":"extension_ui_response", "id":id, "value":answer[0]["value"]})
+            }
+            _ => cancelled(id),
+        }
+    }
+
+    pub(super) async fn reply(&self, record: &Value) -> Value {
+        let cancel = self.prompt.lock().cancel.clone();
+        let timeout = async {
+            match record["timeout"].as_u64() {
+                Some(ms) => {
+                    smol::Timer::after(std::time::Duration::from_millis(ms)).await;
+                }
+                None => std::future::pending().await,
+            }
+        };
+        smol::future::or(
+            async {
+                smol::future::or(cancel.cancelled(), timeout).await;
+                cancelled(&record["id"])
+            },
+            self.dialog(record),
+        )
+        .await
+    }
+
+    pub(super) fn dispatch(
+        self: &Arc<Self>,
+        record: Value,
+        writer: &AgentWriter,
+    ) -> Result<(), String> {
+        let Ok(permit) = self.capacity.clone().try_acquire_owned() else {
+            return writer.send_json(cancelled(&record["id"]));
+        };
+        let host = self.clone();
+        let writer = writer.clone();
+        smol::spawn(async move {
+            let _permit = permit;
+            if writer.send_json(host.reply(&record).await).is_err() {
+                let _ = writer.send_json(cancelled(&record["id"]));
+            }
+        })
+        .detach();
+        Ok(())
+    }
+}
+
+fn cancelled(id: &Value) -> Value {
+    json!({"type":"extension_ui_response", "id":id, "cancelled":true})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_dialogs_and_nested_tool_approvals_use_separate_decisions() {
+        let (tx, rx) = smol::channel::bounded(1);
+        let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
+        let answer = |record: Value, response: Response, allow_session: bool| {
+            let interact = async {
+                let request = rx.recv().await.unwrap();
+                assert_eq!(request.allow_session, allow_session);
+                request.reply.try_send(response).unwrap();
+            };
+            smol::block_on(smol::future::zip(host.reply(&record), interact)).0
+        };
+        let confirm = json!({"id":"question", "method":"confirm", "title":"Enable?"});
+        assert_eq!(answer(confirm, Response::Deny, false)["confirmed"], false);
+        let select = json!({"id":"picker", "method":"select", "options":["A", "B"]});
+        let response = Response::Submit(json!([{"value":"B"}]));
+        assert_eq!(answer(select, response, false)["value"], "B");
+        let tool = json!({"action":"before", "name":"mcp__test__run", "input":{"command":"build"}});
+        let request = json!({"id":"call", "method":"input", "title":"shob/native/v1", "placeholder":tool.to_string()});
+        let denial = answer(request.clone(), Response::Deny, true);
+        assert!(denial["value"].as_str().unwrap().contains("denied"));
+        answer(request, Response::AllowSession, true);
+        assert!(smol::block_on(host.handle(tool.clone())).is_ok());
+        host.planning.store(true, Ordering::Release);
+        assert!(
+            smol::block_on(host.handle(tool))
+                .unwrap_err()
+                .contains("Plan Mode")
+        );
+        host.cancel();
+        let reply = smol::block_on(host.reply(&json!({"id":"stale", "method":"input"})));
+        assert_eq!(reply["cancelled"], true);
+        assert!(rx.is_empty());
+    }
+}

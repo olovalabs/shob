@@ -420,8 +420,7 @@ impl AppState {
                     menu = menu.separator().item(PopupMenuItem::label("Connected providers"));
                     let data = &app.agent_catalog.data;
                     for model in data.models.iter().filter(|model| {
-                        model.provider != embedded::ANTIGRAVITY
-                            && data.providers.iter().any(|p| p.id == model.provider && p.ready)
+                        data.providers.iter().any(|p| p.id == model.provider && p.ready)
                     }) {
                         menu = menu.item(model_item(model));
                     }

@@ -8,15 +8,11 @@ fn automatic_approval_only_covers_existing_workspace_files() {
     let args = |path: &str| serde_json::json!({"path": path});
     assert!(super::workspace_edit("edit", &args("file"), &workspace));
     assert!(super::workspace_edit("write", &args("file"), &workspace));
-    assert!(super::workspace_edit("ast_edit", &args("file"), &workspace));
-    let many = |files: &[&str]| {
-        let files = files.iter().map(|path| args(path)).collect::<Vec<_>>();
-        super::workspace_edit("edit_many", &serde_json::json!({"files":files}), &workspace)
-    };
-    assert!(many(&["file"]));
-    assert!(!many(&["file", "../outside"]));
-    assert!(!many(&["file", "new"]));
-    assert!(!many(&[]));
+    assert!(!super::workspace_edit(
+        "ast_edit",
+        &args("file"),
+        &workspace
+    ));
     assert!(!super::workspace_edit("bash", &args("file"), &workspace));
     assert!(!super::workspace_edit("write", &args("new"), &workspace));
     assert!(!super::workspace_edit(
@@ -222,17 +218,6 @@ fn coalescing_merges_deltas_and_keeps_structural_events() {
 }
 
 #[test]
-fn every_antigravity_model_uses_the_embedded_approval_path() {
-    assert!(uses_gemini(Some("google-antigravity/gemini-3.8-flash")));
-    assert!(uses_gemini(Some(
-        "google-antigravity/gemini-3.1-flash-lite"
-    )));
-    assert!(uses_gemini(Some("google-antigravity/claude-sonnet-4-6")));
-    assert!(uses_gemini(Some("google/gemini-3.8-flash")));
-    assert!(!uses_gemini(Some("openai-codex/gpt-6.1-sol")));
-}
-
-#[test]
 fn coalescing_does_not_cross_structural_events_or_the_entry_cap() {
     let out = coalesce_events(vec![
         AgentEvent::Text("a".into()),
@@ -280,13 +265,6 @@ fn unidentified_snapshots_and_structural_boundaries_are_lossless() {
     assert!(matches!(&out[4], AgentEvent::Error(text) if text == "boundary"));
     assert!(matches!(&out[6], AgentEvent::ToolEnd { output, .. } if output == "final"));
     assert!(matches!(out.last(), Some(AgentEvent::Done)));
-}
-
-#[test]
-fn composer_tool_hook_auto_allows_subagent_calls() {
-    assert!(auto_allowed_tool(embedded::subagent_tool::NAME));
-    assert!(auto_allowed_tool(embedded::task_list::NAME));
-    assert!(!auto_allowed_tool("bash"));
 }
 
 #[test]

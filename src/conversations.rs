@@ -278,7 +278,7 @@ impl Log {
     pub fn append_event_at(&mut self, event: &AgentEvent, at_ms: Option<u64>) {
         // Native worker previews are replaceable snapshots. The child transcript
         // and final tool result are durable, not repeated copies of the live tail.
-        if matches!(event, AgentEvent::ToolUpdate { name, .. } if name == embedded::subagent_tool::NAME)
+        if matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
             || matches!(event, AgentEvent::Codemode { report, .. } if report.elapsed_ms.is_none())
         {
             return;
@@ -434,7 +434,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
 }
 
 fn entry_bytes(entry: &Entry) -> usize {
-    use embedded::QueuedEvent;
+    use crate::agent_protocol::QueuedEvent;
     std::mem::size_of::<Entry>()
         + match entry {
             Entry::User { text, .. } | Entry::Local { text, .. } => text.capacity(),
@@ -486,7 +486,7 @@ fn sanitize(value: &str) -> String {
 #[derive(Default)]
 pub(crate) struct RestoredConversation {
     pub messages: Vec<Arc<ChatMessage>>,
-    pub checklist: Option<embedded::task_list::TaskList>,
+    pub checklist: Option<crate::agent_protocol::task_list::TaskList>,
     pub usage: crate::session_context::ContextUsage,
     pub counts: crate::session_context::MessageCounts,
     pub created_pull_request: Option<crate::git_hosting::PullRequestKey>,
@@ -547,7 +547,7 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
 }
 
 #[cfg(test)]
-fn load_usage(path: &Path) -> Option<embedded::AgentUsage> {
+fn load_usage(path: &Path) -> Option<crate::agent_protocol::AgentUsage> {
     restore(path).usage.total
 }
 
@@ -861,7 +861,7 @@ fn normalize_replay(messages: &mut [std::sync::Arc<ChatMessage>]) {
         {
             tool.state = ToolState::Unknown;
             tool.expanded = false;
-            if tool.name == embedded::subagent_tool::NAME {
+            if tool.name == crate::agent_protocol::subagent_tool::NAME {
                 tool.workers
                     .iter_mut()
                     .for_each(crate::subagent_chat::Worker::mark_interrupted);

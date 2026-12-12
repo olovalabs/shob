@@ -9,7 +9,7 @@ pub(super) struct TitleRequest {
     pane_id: usize,
     conversation: String,
     window: gpui::AnyWindowHandle,
-    request: embedded::SessionTitleRequest,
+    request: crate::pi_tasks::SessionTitleRequest,
 }
 
 impl AppState {
@@ -480,7 +480,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        let result = embedded::SessionTitleRequest::spawn(
+        let result = crate::pi_tasks::SessionTitleRequest::spawn(
             self.agent_working_directory_ref(pane),
             &agent_model_selector(model),
             prompt,

@@ -1,16 +1,11 @@
 import argparse
-from pathlib import Path
-import subprocess
 import sys
-import tempfile
 import unittest
-from unittest.mock import patch
 
 import agent_benchmark as bench
-import repository_tasks as repo
 
 
-class RepositoryBenchmarkTest(unittest.TestCase):
+class AgentBenchmarkTest(unittest.TestCase):
     def start(self, turn, calls):
         message = {"role": "assistant", "content": [
             {"type": "toolCall", "id": identity, "name": name} for identity, name in calls]}
@@ -61,12 +56,13 @@ class RepositoryBenchmarkTest(unittest.TestCase):
         self.assertNotIn("not retained", repr(vars(turn)))
 
         row = dict(agent="shob", task="fixture", repeat=1, state="pass", seconds=1,
-                   attempts=["pass"], measurements=[turn.stats])
+                   measurements=[turn.stats])
         tools = bench.summary([row])["shob"]["tools"]
         self.assertEqual(tools["dispatch_pair_rate"], 1.0)
         self.assertEqual(tools["successful_dispatches"], 2)
-        row["attempts"].append("timeout")
-        self.assertIsNone(bench.summary([row])["shob"]["tools"]["dispatch_pair_rate"])
+        timeout = dict(agent="shob", task="fixture", repeat=2, state="timeout", seconds=1,
+                       measurements=[])
+        self.assertIsNone(bench.summary([row, timeout])["shob"]["tools"]["dispatch_pair_rate"])
 
     def test_reasoning_token_coverage_is_distinct_from_zero(self):
         turn = bench.Turn()
@@ -84,7 +80,7 @@ class RepositoryBenchmarkTest(unittest.TestCase):
         payload = '{"type":"message_end","message":{"role":"assistant","usage":{"reasoning":2},"content":[]}}'
         command = [sys.executable, "-c",
                    f"import time; print({payload!r}, flush=True); time.sleep(10)", "--"]
-        opts = argparse.Namespace(repairs=0, model="p/m", thinking="low",
+        opts = argparse.Namespace(model="p/m", thinking="low",
                                   timeout=0.5, events=True)
         row = bench.run("shob", command, "lookup", 0, opts)
         self.assertEqual(row["state"], "timeout")
@@ -135,35 +131,6 @@ class RepositoryBenchmarkTest(unittest.TestCase):
         turn.event({"type": "events_lagged", "count": 3}, 9)
         self.assertIsNone(turn.stats["tool_calls"])
         self.assertEqual(turn.stats["lost_events"], 3)
-
-    def test_baseline_fails_and_local_repair_passes(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project = Path(temp).resolve()
-            original = repo.checkout(project)
-            for task in repo.TASKS:
-                passed, message = repo.grade(project, task, original)
-                self.assertFalse(passed)
-                self.assertIn('1 failed', message)
-            source = original.decode().replace('let cut = floor_char_boundary(&joined, max_bytes);',
-                                               'let cut = floor_char_boundary(&joined, max_bytes.saturating_sub(80));')
-            source = source.replace('stats.capped = true;',
-                                    'joined.truncate(floor_char_boundary(&joined, max_bytes)); stats.capped = true;')
-            (project / repo.SOURCE).write_text(source)
-            passed, message = repo.grade(project, 'output-budget', original)
-            self.assertTrue(passed, message)
-
-    def test_repairs_are_bounded_and_keep_the_model_and_checkout(self):
-        opts = argparse.Namespace(repairs=2, model='p/m', thinking='medium', timeout=10)
-        with patch.object(repo, 'checkout'), patch.object(repo, 'grade', return_value=(False, 'diagnostic')), \
-                patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as invoke:
-            row = bench.run('shob', ['shob', 'tui'], 'path-noise', 0, opts)
-        self.assertEqual(row['attempts'], ['incorrect'] * 3)
-        self.assertEqual(invoke.call_count, 3)
-        first, second, last = invoke.call_args_list
-        self.assertEqual(first.args[0][:-1], last.args[0][:-1])
-        self.assertEqual(first.kwargs['cwd'], last.kwargs['cwd'])
-        self.assertNotIn('diagnostic', first.args[0][-1])
-        self.assertIn('diagnostic', second.args[0][-1])
 
 
 if __name__ == '__main__':

@@ -267,9 +267,6 @@ fn long_tool_activity_uses_the_transcripts_scroll_position() {
 
 #[test]
 fn plan_mode_card_opens_a_right_tab_and_skip_does_not_implement() {
-    if agent_bridge::rpc_backend_requested() {
-        return;
-    }
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let output = std::env::var_os("SHOB_CHAT_CAPTURE_DIR").map(PathBuf::from);
@@ -436,7 +433,7 @@ fn reasoning_starts_folded_and_can_be_expanded_live_and_after_completion() {
 }
 
 #[test]
-fn saved_antigravity_flash_uses_native_gemini() {
+fn saved_model_inherits_pi_thinking_unless_fast_mode_is_enabled() {
     let mut chat = PaneChat {
         selected_model: Some(agent_auth::AgentModel {
             provider: "google-antigravity".into(),
@@ -445,14 +442,11 @@ fn saved_antigravity_flash_uses_native_gemini() {
         }),
         ..PaneChat::default()
     };
-    assert_eq!(chat.mode_thinking_level(), "low");
+    assert_eq!(chat.mode_thinking_level(), "inherit");
     assert_eq!(
         agent_model_selector(chat.selected_model.as_ref().unwrap()),
         "google-antigravity/gemini-3.8-flash"
     );
-    chat.fast_mode = false;
-    assert_eq!(chat.mode_thinking_level(), "high");
-
     chat.fast_mode = true;
     chat.selected_model.as_mut().unwrap().provider = "google".into();
     assert_eq!(chat.mode_thinking_level(), "low");
@@ -475,7 +469,7 @@ fn reasoning_preferences_follow_the_selected_model() {
     chat.selected_model = Some(model("second"));
     assert_eq!(chat.mode_thinking_level(), "high");
     chat.selected_model = Some(model("third"));
-    assert_eq!(chat.mode_thinking_level(), "low");
+    assert_eq!(chat.mode_thinking_level(), "inherit");
 }
 
 #[test]
@@ -512,12 +506,16 @@ fn reasoning_selection_is_saved_and_rejects_unsupported_levels() {
     let (mut cx, state) = open_app(&mut app);
     let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |s, _, cx| {
-        s.pane_mut(id).unwrap().chat.selected_model = Some(agent_auth::AgentModel {
+        let model = agent_auth::AgentModel {
             provider: "google-antigravity".into(),
             id: "gemini-3.8-flash".into(),
             backend: agent_auth::ModelBackend::Embedded,
-        });
+        };
+        s.agent_catalog.data.set_levels(&model, &["off", "minimal", "medium"]);
+        s.agent_catalog.data.publish();
+        s.pane_mut(id).unwrap().chat.selected_model = Some(model);
         s.set_reasoning_effort(id, "medium", cx);
+        s.set_reasoning_effort(id, "high", cx);
         s.set_reasoning_effort(id, "unsupported", cx);
         assert_eq!(s.pane_ref(id).unwrap().chat.mode_thinking_level(), "medium");
         assert_eq!(
@@ -542,12 +540,15 @@ fn explicit_effort_preserves_model_and_fast_deep_clears_override() {
         id: "gemini-3.8-flash".into(),
         backend: agent_auth::ModelBackend::Embedded,
     };
+    let efforts = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
     cx.update_window_entity(&state, |s, _, _| {
+        s.agent_catalog.data.set_levels(&model, &efforts);
+        s.agent_catalog.data.publish();
         let chat = &mut s.pane_mut(id).unwrap().chat;
         chat.active = true;
         chat.selected_model = Some(model.clone());
     });
-    for effort in ["auto", "inherit", "low", "medium", "high", "xhigh", "max"] {
+    for effort in std::iter::once("inherit").chain(efforts) {
         cx.update_window_entity(&state, |s, window, cx| {
             let input = s.pane_ref(id).unwrap().input_state.clone().unwrap();
             input.update(cx, |input, cx| {
@@ -898,13 +899,15 @@ fn model_selection_does_not_reauthenticate_ready_provider() {
         input.update(cx, |input, cx| input.set_value("/model", window, cx));
         s.execute_pane_input(id, window, cx);
         s.agent_catalog.data.providers = vec![agent_auth::Provider {
-            name: None,
+            name: Some("Google Antigravity".into()),
             custom: false,
             id: "google-antigravity".into(),
             ready: true,
-            source: Some("Shob credential".into()),
+            source: Some("stored".into()),
         }];
         s.agent_catalog.data.models = vec![model.clone()];
+        s.agent_catalog.data.set_levels(&model, &["low", "medium", "high"]);
+        s.agent_catalog.data.publish();
     });
     cx.draw_frame().unwrap();
     state.read_with(&cx, |s, _| {
@@ -974,7 +977,6 @@ fn custom_provider_form_can_be_opened_and_cancelled_without_saving() {
     cx.update_window_entity(&state, |s, window, cx| {
         s.open_agent_auth(id, AgentDialogPage::Auth, window, cx);
         let auth = s.pane_mut(id).unwrap().chat.auth.as_mut().unwrap();
-        auth.methods_discovery = None;
         auth.selected = None;
         cx.notify();
     });
@@ -1018,6 +1020,11 @@ fn test_api_key_input_typing() {
 
     cx.update_window_entity(&state, |s, window, cx| {
         s.open_agent_auth(id, AgentDialogPage::Auth, window, cx);
+        s.agent_catalog.data.set_auth_methods("commandcode", agent_auth::AuthMethods {
+            api_key: true,
+            oauth: false,
+        });
+        s.agent_catalog.data.publish();
         s.select_provider_for_auth(id, "commandcode".into(), window, cx);
     });
     cx.draw_frame().unwrap();
@@ -1105,6 +1112,11 @@ fn model_favorites_filter_the_list_without_hiding_models() {
         assert_eq!(migrated.favorite_agent_models, vec![model.clone()]);
     });
 
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.settings.favorite_agent_models[0].backend = agent_auth::ModelBackend::Shob;
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
     let star = cx.debug_bounds("favorite-model-0").unwrap();
     cx.simulate_click(star.center(), Modifiers::default());
     cx.draw_frame().unwrap();
@@ -1314,11 +1326,11 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
         push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::ToolStart { id: Some("script".into()), name: "codemode".into(), input: "{}".into() });
         push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Codemode {
             tool_id: "script".into(),
-            report: embedded::CodemodeReport {
-                calls: [("alpha.txt", "alpha contents"), ("beta.txt", "beta contents")].into_iter().map(|(path, text)| embedded::CodemodeCall {
-                    state: embedded::CodemodeCallState::Completed,
+            report: crate::agent_protocol::CodemodeReport {
+                calls: [("alpha.txt", "alpha contents"), ("beta.txt", "beta contents")].into_iter().map(|(path, text)| crate::agent_protocol::CodemodeCall {
+                    state: crate::agent_protocol::CodemodeCallState::Completed,
                     preview: Some(text.into()),
-                    ..embedded::CodemodeCall::running("read", Some(&serde_json::json!({ "path": path })))
+                    ..crate::agent_protocol::CodemodeCall::running("read", Some(&serde_json::json!({ "path": path })))
                 }).collect(),
                 elapsed_ms: Some(2),
             },

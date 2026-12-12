@@ -1,10 +1,12 @@
 use super::*;
 
 #[test]
-fn legacy_chat_defaults_to_presets_without_an_effort_override() {
-    let chat: SavedChat = serde_json::from_str(r#"{"fast_mode":false}"#).unwrap();
+fn legacy_chat_respects_explicit_fast_mode_without_forcing_it_on() {
+    let chat: SavedChat = serde_json::from_str("{}").unwrap();
     assert!(!chat.fast_mode);
     assert!(chat.thinking_override.is_none());
+    let fast: SavedChat = serde_json::from_str(r#"{"fast_mode":true}"#).unwrap();
+    assert!(fast.fast_mode);
 }
 
 #[test]

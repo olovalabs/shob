@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
+    !matches!(id, "" | "." | "..")
         && id
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
@@ -25,9 +25,44 @@ fn session_file(name: &str, id: &str) -> bool {
         == Some(id)
 }
 
-/// Copy a project-local session only when it has not already been copied.
-pub fn copy_legacy_session(cwd: &Path, id: &str) -> io::Result<()> {
-    copy_legacy_session_to(cwd, id, &crate::paths::shob_sessions_dir())
+/// Pi must never append to a Rust runtime transcript. For an older session
+/// the desktop supplies its bounded conversation history on the first turn.
+pub(crate) fn pi_session(cwd: &Path, id: Option<&str>) -> io::Result<(PathBuf, Option<PathBuf>)> {
+    pi_session_in(&crate::paths::shob_sessions_dir(), cwd, id)
+}
+
+fn pi_session_in(
+    root: &Path,
+    cwd: &Path,
+    id: Option<&str>,
+) -> io::Result<(PathBuf, Option<PathBuf>)> {
+    let dir = root.join(format!("pi{}", project_dir(cwd)));
+    let Some(id) = id else { return Ok((dir, None)) };
+    if !valid_id(id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Pi session id",
+        ));
+    }
+    match fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                if entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| session_file(name, id))
+                    && entry.file_type()?.is_file()
+                {
+                    return Ok((dir, Some(entry.path())));
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    copy_legacy_session_to(cwd, id, root)?;
+    Ok((dir, None))
 }
 
 fn copy_legacy_session_to(cwd: &Path, id: &str, root: &Path) -> io::Result<()> {
@@ -142,7 +177,24 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("date_abc.jsonl"), "old").unwrap();
         fs::write(old.join("date_abc.jsonl.progress.jsonl"), "progress").unwrap();
-        copy_legacy_session_to(&project, "abc", &root).unwrap();
+        let (pi_dir, saved) = pi_session_in(&root, &project, Some("abc")).unwrap();
+        assert!(saved.is_none());
+        fs::create_dir_all(&pi_dir).unwrap();
+        let pi_file = pi_dir.join("timestamp_pi-id.jsonl");
+        fs::write(&pi_file, "pi").unwrap();
+        assert_eq!(
+            pi_session_in(&root, &project, Some("pi-id")).unwrap().1,
+            Some(pi_file.clone())
+        );
+        assert!(
+            pi_session_in(&root, &project, Some("pi"))
+                .unwrap()
+                .1
+                .is_none()
+        );
+        assert!(pi_session_in(&root, &project, Some("..")).is_err());
+        delete_sessions_in(&root, &["pi-id".into()]).unwrap();
+        assert!(!pi_file.exists());
         let new = root.join(project_dir(&project));
         assert_eq!(
             fs::read_to_string(new.join("date_abc.jsonl")).unwrap(),

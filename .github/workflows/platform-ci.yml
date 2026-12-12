@@ -29,22 +29,19 @@ jobs:
           cargo test --locked --bin shob --
           browser_engine:: browser_surface:: browser_automation::
 
-  codemode:
-    name: Codemode (${{ inputs.runner }})
+  pi:
+    name: Bundled Pi (${{ inputs.runner }})
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-x11-dev libxkbcommon-dev libfreetype6-dev libxcb1-dev libvulkan1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: agent
           save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      - run: python3 scripts/install-bgrep.py
-      # The full paging suite uses filenames containing colons.
-      - if: runner.os != 'Windows'
-        run: cargo test --locked --manifest-path agent/Cargo.toml -p tools --test grep
-      - if: runner.os == 'Windows'
-        run: cargo test --locked --manifest-path agent/Cargo.toml -p tools --test grep -- grep_native_handles_crlf grep_native_caps_output
-      - run: cargo test --locked --manifest-path agent/Cargo.toml -p tools --lib codemode
-      - run: cargo test --locked --manifest-path agent/Cargo.toml -p agent --test tool_program
+      - run: >-
+          cargo test --locked --bin shob -- pi_runtime:: agent_bridge:: acp_session::pi::

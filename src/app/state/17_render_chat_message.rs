@@ -544,7 +544,7 @@ impl AppState {
             path.starts_with(&shob_session_root) || path.starts_with(&legacy_session_root)
         });
         let tool = pane.chat.visible_messages()[index].tool.as_ref();
-        let native = tool.is_some_and(|tool| tool.name == embedded::subagent_tool::NAME);
+        let native = tool.is_some_and(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME);
         let tool_id = tool.and_then(|tool| tool.id.clone());
         let id = id.to_owned();
         let worker_id = id.clone();
@@ -803,7 +803,7 @@ impl AppState {
             .get(row.index)
             .and_then(|message| message.tool.as_ref())
             .filter(|tool| {
-                running && tool.name == embedded::subagent_tool::NAME && tool.state == ToolState::Running
+                running && tool.name == crate::agent_protocol::subagent_tool::NAME && tool.state == ToolState::Running
             })
             .and_then(|tool| tool.output.lines().rev().find(|line| !line.trim().is_empty()))
             .map(|line| {

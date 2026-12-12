@@ -47,8 +47,8 @@ impl AppState {
             } else {
                 let levels = model.thinking_levels();
                 (!levels.is_empty()).then(|| {
-                    let level = PaneChat::resolve_thinking_level(pane.chat.mode_thinking_level(), &levels);
-                    let width = levels.iter().map(String::as_str).chain(["auto", "inherit"])
+                    let level = pane.chat.mode_thinking_level();
+                    let width = levels.iter().map(String::as_str).chain(["inherit"])
                         .map(|level| width(picker_effort_label(level)))
                         .fold(px(0.0), Pixels::max);
                     (picker_effort_label(level).to_owned(), width)

@@ -109,16 +109,17 @@ impl AppState {
                 .fields
                 .iter()
                 .map(|field| FieldDraft {
-                    input: (field.custom && field.kind != Kind::Toggle
-                        || matches!(field.kind, Kind::Text | Kind::Number))
-                    .then(|| {
+                    input: (field.custom || field.kind != Kind::Single).then(|| {
                         cx.new(|cx| {
-                            let placeholder = if field.options.is_empty() {
-                                "Type your answer"
-                            } else {
-                                "Or write your own response"
-                            };
-                            InputState::new(window, cx).placeholder(placeholder)
+                            let input = InputState::new(window, cx);
+                            match &field.kind {
+                                Kind::Editor(prefill) => input
+                                    .multi_line(true)
+                                    .auto_grow(2, 8)
+                                    .default_value(prefill.clone()),
+                                Kind::Single => input.placeholder("Or write your own response"),
+                                Kind::Text => input.placeholder("Type your answer"),
+                            }
                         })
                     }),
                     choices: Vec::new(),
@@ -145,20 +146,11 @@ impl AppState {
                 .flex_col()
                 .gap(px(4.0))
                 .child(field.label.clone());
-            let labels = if field.kind == Kind::Toggle {
-                vec![if state.choices.is_empty() {
-                    "Off".into()
-                } else {
-                    "On".into()
-                }]
-            } else {
-                field.options.clone()
-            };
+            let labels = &field.options;
             if !labels.is_empty() {
                 let choices = div().flex().flex_col().gap(px(2.0)).children(
-                    labels.into_iter().enumerate().map(|(option, label)| {
+                    labels.iter().cloned().enumerate().map(|(option, label)| {
                         let draft = draft.clone();
-                        let kind = field.kind;
                         let selected = state.choices.contains(&option);
                         div()
                             .id(("agent-request-choice", index * 16 + option))
@@ -208,13 +200,11 @@ impl AppState {
                                     {
                                         field.choices.remove(position);
                                     } else {
-                                        if kind != Kind::Multiple {
-                                            field.choices.clear();
-                                            if let Some(input) = &field.input {
-                                                input.update(cx, |input, cx| {
-                                                    input.set_value("", window, cx)
-                                                });
-                                            }
+                                        field.choices.clear();
+                                        if let Some(input) = &field.input {
+                                            input.update(cx, |input, cx| {
+                                                input.set_value("", window, cx)
+                                            });
                                         }
                                         field.choices.push(option);
                                     }
@@ -593,20 +583,7 @@ impl AppState {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let jobs = pane
-            .chat
-            .bridge
-            .as_ref()
-            .and_then(|bridge| bridge.jobs())
-            .map(|jobs| jobs.labels())
-            .unwrap_or_default();
-        let workers = pane
-            .chat
-            .bridge
-            .as_ref()
-            .map(|b| b.worker_labels())
-            .unwrap_or_default();
-        if pane.chat.follow_ups.is_empty() && jobs.is_empty() && workers.is_empty() {
+        if pane.chat.follow_ups.is_empty() {
             return None;
         }
         let id = pane.id;
@@ -791,93 +768,13 @@ impl AppState {
                         })),
                     ),
                 )
-                .when(
-                    !workers.is_empty() && !pane.chat.follow_ups_collapsed,
-                    |card| {
-                        card.child(
-                            div()
-                                .px(px(12.0))
-                                .text_size(px(11.0))
-                                .text_color(tokens.text_secondary)
-                                .child(format!("Active agents · {}", workers.len())),
-                        )
-                        .child(
-                            div()
-                                .px(px(12.0))
-                                .truncate()
-                                .text_size(px(12.0))
-                                .text_color(tokens.text_primary)
-                                .child(workers.join("   •   ")),
-                        )
-                    },
-                )
-                .when(
-                    !jobs.is_empty() && !pane.chat.follow_ups_collapsed,
-                    |card| {
-                        card.child(
-                            div()
-                                .px(px(12.0))
-                                .text_size(px(11.0))
-                                .text_color(tokens.text_secondary)
-                                .child("Background jobs"),
-                        )
-                        .children(jobs.iter().map(
-                            |(job_id, label, running)| {
-                                let job_id = *job_id;
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .px(px(12.0))
-                                    .h(px(28.0))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(12.0))
-                                            .text_color(tokens.text_primary)
-                                            .child(label.clone()),
-                                    )
-                                    .when(*running, |row| {
-                                        row.child(
-                                            queue_icon_button(
-                                                ("job-stop", job_id as usize),
-                                                "icons/queue-trash.svg",
-                                                "Stop background job",
-                                                *tokens,
-                                            )
-                                            .on_click(
-                                                cx.listener(move |this, _, _, cx| {
-                                                    if let Some(pane) = this.pane_mut(id)
-                                                        && let Some(jobs) = pane
-                                                            .chat
-                                                            .bridge
-                                                            .as_ref()
-                                                            .and_then(|b| b.jobs())
-                                                    {
-                                                        let _ = jobs.cancel(job_id);
-                                                        cx.notify();
-                                                    }
-                                                }),
-                                            ),
-                                        )
-                                    })
-                            },
-                        ))
-                    },
-                )
                 .when(pane.chat.follow_ups_collapsed, |card| {
                     card.h(px(36.0)).child(
                         div()
                             .px(px(12.0))
                             .text_size(px(11.0))
                             .text_color(tokens.text_muted)
-                            .child(format!(
-                                "{} queued · {} agents · {} running jobs",
-                                pane.chat.follow_ups.len(),
-                                workers.len(),
-                                jobs.iter().filter(|row| row.2).count()
-                            )),
+                            .child(format!("{} queued", pane.chat.follow_ups.len())),
                     )
                 })
                 .when(!pane.chat.follow_ups_collapsed, |card| {

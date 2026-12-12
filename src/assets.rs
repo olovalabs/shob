@@ -12,7 +12,6 @@ pub const MONO_FONT: &str = "Lilex";
 #[exclude = "icons/shob.png"]
 #[exclude = "integrations/*"]
 #[exclude = "shell-integration/*"]
-#[exclude = "skills/**"]
 #[exclude = "speech-models.json"]
 #[exclude = "macos/*"]
 pub struct AppAssets;

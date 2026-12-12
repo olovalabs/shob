@@ -462,7 +462,7 @@ impl AppState {
 
     fn apply_task_list(
         pane: &mut TerminalPane,
-        list: embedded::task_list::TaskList,
+        list: crate::agent_protocol::task_list::TaskList,
         cx: &mut Context<Self>,
     ) -> bool {
         let checklist = &mut pane.chat.checklist;
@@ -504,7 +504,7 @@ impl AppState {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        use embedded::task_list::TaskStatus;
+        use crate::agent_protocol::task_list::TaskStatus;
         use gpui_component::{Icon, IconName, spinner::Spinner};
 
         if !pane.chat.active || pane.chat.has_inline_worker() {
