@@ -43,6 +43,13 @@ pub trait AgentTool: Send + Sync {
         self.schema()
     }
 
+    /// Contract for an explicit replacement returned by the authorization hook.
+    /// A tool with a private host-supplied payload (e.g. a user's submitted
+    /// answer) can declare it here without exposing it to the provider.
+    fn hook_execution_schema(&self) -> &Tool {
+        self.validation_schema()
+    }
+
     /// Human-readable label for UI display.
     fn label(&self) -> &str;
 
@@ -64,6 +71,24 @@ pub trait AgentTool: Send + Sync {
     /// validation. Default is identity. Mirrors TS `prepareArguments`.
     fn prepare_arguments(&self, args: serde_json::Value) -> Result<serde_json::Value, AgentError> {
         Ok(args)
+    }
+
+    /// Report entry to execution, not intent. A host with a durable barrier
+    /// defers this callback until its checkpoint and final cancel check pass.
+    /// No await may intervene between the notification and execute.
+    async fn execute_with_dispatch(
+        &self,
+        tool_call_id: &str,
+        params: serde_json::Value,
+        signal: CancellationToken,
+        on_update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
+        on_dispatch: &(dyn Fn() + Send + Sync),
+    ) -> Result<AgentToolResult, AgentError> {
+        if signal.is_cancelled() {
+            return Err(AgentError::Abort);
+        }
+        on_dispatch();
+        self.execute(tool_call_id, params, signal, on_update).await
     }
 
     /// Execute the tool call. Throw via `Err(AgentError)` on failure — the loop

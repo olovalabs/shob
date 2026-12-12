@@ -37,7 +37,7 @@ pub fn event_tag_for(event: &AgentEvent) -> Option<EventTag> {
     match event {
         AgentEvent::AgentStart => Some(EventTag::AgentStart),
         AgentEvent::AgentEnd { .. } => Some(EventTag::AgentEnd),
-        AgentEvent::RetryScheduled { .. } => None,
+        AgentEvent::RetryScheduled { .. } | AgentEvent::ToolExecutionDispatch { .. } => None,
         AgentEvent::TurnStart => Some(EventTag::TurnStart),
         // The lifecycle tag stays payload-free; the payload rides under its own
         // tag so a host that predates the payload can never be made to read
@@ -204,7 +204,7 @@ pub fn translate(event: &AgentEvent) -> Option<StablePluginEvent> {
             Some(StablePluginEvent::empty(tag))
         }
 
-        AgentEvent::RetryScheduled { .. } => None,
+        AgentEvent::RetryScheduled { .. } | AgentEvent::ToolExecutionDispatch { .. } => None,
     }
 }
 

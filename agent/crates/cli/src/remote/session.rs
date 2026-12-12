@@ -340,6 +340,7 @@ impl RemoteSession {
                     _ => {}
                 }
             }
+            RemoteEvent::ToolExecutionDispatch { .. } => {}
             RemoteEvent::ToolExecutionStart {
                 tool_call_id,
                 tool_name,

@@ -132,6 +132,9 @@ impl AgentTool for TransformedTool {
     fn validation_schema(&self) -> &Tool {
         self.tool.validation_schema()
     }
+    fn hook_execution_schema(&self) -> &Tool {
+        self.tool.hook_execution_schema()
+    }
     fn label(&self) -> &str {
         self.tool.label()
     }

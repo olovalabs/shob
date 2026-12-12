@@ -1,64 +1,11 @@
-//! Only bgrep reads host files. Virtual paths must never reach its argv.
+//! Optional native fast paths. Never pass virtual paths.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-const MAX_EVENT: u64 = 4 * 1024 * 1024;
-pub(super) const MAX_RETAINED: usize = 16 * 1024 * 1024;
 const MAX_DIAGNOSTIC: u64 = 4096;
-static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-
-#[derive(Default)]
-pub(super) struct Hits {
-    lines: Vec<Line>,
-    matches: u64,
-    binary: bool,
-}
-
-struct Line {
-    number: u64,
-    text: Vec<u8>,
-    matched: bool,
-}
-
-impl Page {
-    pub(super) fn apply(
-        &mut self,
-        file: Candidate,
-        first: &Path,
-        search: &ContentSearch,
-        cancel: Option<&CancellationToken>,
-    ) -> Result<(), FileError> {
-        check_cancel_file(cancel, None)?;
-        let start = counters(&self.result);
-        let label = search
-            .label(root_at(first, search, file.root), &file.path)
-            .to_string_lossy();
-        let mut sink = SearchSink::new(&mut self.result, search, &label, cancel, self.round_start);
-        let mut render = || -> io::Result<()> {
-            if search.mode == ContentSearchMode::Content {
-                for line in &file.hits.lines {
-                    let more = if line.matched {
-                        sink.matched(line.number, &line.text)?
-                    } else {
-                        sink.context(line.number, &line.text)?
-                    };
-                    if !more {
-                        break;
-                    }
-                }
-            } else if file.hits.matches > 0 && sink.matched(0, &[])? {
-                sink.result.scanned_matches += file.hits.matches - 1;
-                sink.file_matches = file.hits.matches;
-            }
-            sink.finish(file.hits.binary)
-        };
-        render().map_err(|e| io_to_file_error(e, Some(&label)))?;
-        self.record(file, first, start, search)
-    }
-}
 
 #[derive(Deserialize)]
 struct Event {
@@ -74,11 +21,20 @@ struct Data {
     line_number: Option<u64>,
     binary_offset: Option<u64>,
     stats: Option<Stats>,
+    #[serde(default)]
+    submatches: Vec<Span>,
+}
+
+#[derive(Deserialize)]
+struct Span {
+    start: usize,
+    end: usize,
 }
 
 #[derive(Deserialize)]
 struct Stats {
     searches: usize,
+    searches_with_match: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -115,87 +71,91 @@ fn malformed() -> FileError {
     )
 }
 
-#[derive(Default)]
-struct Scan {
-    files: Vec<(PathBuf, Hits)>,
-    searched: usize,
-    remaining: usize,
+fn feed(
+    sink: &mut SearchSink<'_>,
+    kind: &str,
+    data: Data,
+    binary: &mut bool,
+) -> Result<bool, FileError> {
+    let bytes = data.lines.ok_or_else(malformed)?.bytes()?;
+    let number = data.line_number.ok_or_else(malformed)?;
+    if bytes.contains(&0) {
+        *binary = true;
+        return Ok(false);
+    }
+    if kind == "match" {
+        let span = data
+            .submatches
+            .first()
+            .filter(|s| s.start <= s.end && s.end <= bytes.len())
+            .ok_or_else(malformed)?;
+        sink.matched(number, &bytes, span.start..span.end)
+    } else {
+        sink.context(number, &bytes)
+    }
+    .map_err(io_error)
 }
 
-impl Scan {
-    fn charge(&mut self, bytes: usize) -> Result<(), FileError> {
-        self.remaining = self.remaining.checked_sub(bytes).ok_or_else(too_broad)?;
-        Ok(())
-    }
-
-    async fn read(
-        &mut self,
-        stdout: tokio::process::ChildStdout,
-        search: &ContentSearch,
-        root: Option<&Path>,
-    ) -> Result<bool, FileError> {
-        let mut reader = BufReader::new(stdout);
-        let mut buf = Vec::new();
-        let mut current = None;
-        let mut summary = false;
-        let mut in_file = false;
-        loop {
-            buf.clear();
-            let n = (&mut reader)
-                .take(MAX_EVENT)
-                .read_until(b'\n', &mut buf)
-                .await
-                .map_err(io_error)?;
-            if n == 0 {
-                return Ok(summary);
-            }
-            if n as u64 == MAX_EVENT {
-                return Err(too_broad());
-            }
+async fn read(
+    stdout: tokio::process::ChildStdout,
+    path: &Path,
+    sink: &mut SearchSink<'_>,
+) -> Result<bool, FileError> {
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::new();
+    let mut summary = false;
+    let mut in_file = false;
+    let mut done = false;
+    let mut more = true;
+    let mut binary = false;
+    loop {
+        buf.clear();
+        let n = (&mut reader)
+            .take(MAX_EVENT)
+            .read_until(b'\n', &mut buf)
+            .await
+            .map_err(io_error)?;
+        if n == 0 {
             if summary {
-                return Err(malformed());
+                sink.finish(binary).map_err(io_error)?;
             }
-            let Event { kind, data } = serde_json::from_slice(&buf).map_err(|_| malformed())?;
-            match kind.as_str() {
-                "begin" if !in_file => {
-                    in_file = true;
-                    let path = data.path.ok_or_else(malformed)?.path()?;
-                    if root.is_some_and(|root| !search.includes(root, &path)) {
-                        current = None;
-                        continue;
-                    }
-                    self.charge(path.capacity() + std::mem::size_of::<(PathBuf, Hits)>())?;
-                    current = Some((path, Hits::default()));
+            return Ok(summary);
+        }
+        if n as u64 == MAX_EVENT {
+            return Err(FileError::new(
+                FileErrorCode::NotSupported,
+                "bgrep event too large",
+            ));
+        }
+        if summary {
+            return Err(malformed());
+        }
+        let Event { kind, data } = serde_json::from_slice(&buf).map_err(|_| malformed())?;
+        match kind.as_str() {
+            "begin" if !in_file && !done => {
+                if data.path.ok_or_else(malformed)?.path()? != path {
+                    return Err(malformed());
                 }
-                "match" | "context" if in_file => {
-                    let Some((_, hits)) = &mut current else {
-                        continue;
-                    };
-                    let matched = kind == "match";
-                    hits.matches += u64::from(matched);
-                    if search.mode == ContentSearchMode::Content {
-                        let text = data.lines.ok_or_else(malformed)?.bytes()?;
-                        self.charge(text.capacity() + std::mem::size_of::<Line>())?;
-                        hits.lines.push(Line {
-                            number: data.line_number.ok_or_else(malformed)?,
-                            text,
-                            matched,
-                        });
-                    }
-                }
-                "end" if in_file => {
-                    in_file = false;
-                    if let Some((path, mut hits)) = current.take() {
-                        hits.binary = data.binary_offset.is_some();
-                        self.files.push((path, hits));
-                    }
-                }
-                "summary" if !in_file => {
-                    self.searched = data.stats.ok_or_else(malformed)?.searches;
-                    summary = true;
-                }
-                _ => return Err(malformed()),
+                in_file = true;
             }
+            "match" | "context" if in_file => {
+                if !more {
+                    continue;
+                }
+                more = feed(sink, &kind, data, &mut binary)?;
+            }
+            "end" if in_file => {
+                in_file = false;
+                done = true;
+                binary |= data.binary_offset.is_some();
+            }
+            "summary" if !in_file => {
+                if data.stats.ok_or_else(malformed)?.searches != 1 {
+                    return Err(malformed());
+                }
+                summary = true;
+            }
+            _ => return Err(malformed()),
         }
     }
 }
@@ -234,221 +194,249 @@ async fn executable() -> Result<PathBuf, FileError> {
     ))
 }
 
-async fn run(
-    search: &ContentSearch,
-    root: Option<&Path>,
-    bytes: &[u8],
-    cancel: Option<&CancellationToken>,
-    remaining: usize,
-) -> Result<Scan, FileError> {
-    let execute = async {
-        let _permit = SLOTS.acquire().await.expect("search slots remain open");
-        let mut cmd = tokio::process::Command::new(executable().await?);
-        cmd.kill_on_drop(true)
-            .stdin(if root.is_some() {
-                Stdio::null()
-            } else {
-                Stdio::piped()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .args([
-                "--no-config",
-                "--json",
-                "--crlf",
-                "--hidden",
-                "-g",
-                "!**/.git/**",
-            ]);
-        #[cfg(windows)]
-        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        // Positive -g globs override ignore rules. A file type filters the
-        // walk without reviving ignored files. Recheck every glob in Shob.
-        if root.is_some() {
-            if let Some((matcher, false)) = &search.glob {
-                let glob = matcher.glob().glob();
-                if glob.strip_prefix("*.").is_some_and(|ext| {
-                    !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-                }) {
-                    cmd.arg("--type-add")
-                        .arg(format!("shob:{glob}"))
-                        .args(["-t", "shob"]);
-                }
-            }
+fn command(executable: &Path, search: &ContentSearch) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(executable);
+    cmd.kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .args(["--no-config", "--json", "--crlf"]);
+    #[cfg(windows)]
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    if search.literal {
+        cmd.arg("-F");
+    }
+    if search.ignore_case {
+        cmd.arg("-i");
+    }
+    match search.mode {
+        ContentSearchMode::Content => {
+            let limit = search
+                .per_file_limit
+                .unwrap_or(search.limit as u64)
+                .min(search.limit as u64);
+            let max = search
+                .offset
+                .saturating_add(limit)
+                .saturating_add(search.after_context as u64 + 1);
+            cmd.arg("-m")
+                .arg(max.to_string())
+                .arg("-B")
+                .arg(search.before_context.to_string())
+                .arg("-A")
+                .arg(search.after_context.to_string());
         }
-        if search.literal {
-            cmd.arg("-F");
+        ContentSearchMode::Files => {
+            cmd.arg("-m1");
         }
-        if search.ignore_case {
-            cmd.arg("-i");
-        }
-        match search.mode {
-            ContentSearchMode::Content => {
-                let limit = search
-                    .per_file_limit
-                    .unwrap_or(search.limit as u64)
-                    .min(search.limit as u64);
-                let max = search
-                    .offset
-                    .saturating_add(limit)
-                    .saturating_add(search.after_context as u64 + 1);
-                cmd.arg("-m")
-                    .arg(max.to_string())
-                    .arg("-B")
-                    .arg(search.before_context.to_string())
-                    .arg("-A")
-                    .arg(search.after_context.to_string());
-            }
-            ContentSearchMode::Files => {
-                cmd.arg("-m1");
-            }
-            ContentSearchMode::Count => {}
-        }
-        for pattern in &search.patterns {
-            cmd.arg("-e").arg(pattern);
-        }
-        cmd.arg("--").arg(root.unwrap_or(Path::new("-")));
-        let mut child = cmd.spawn().map_err(|e| {
-            FileError::new(
-                FileErrorCode::Unknown,
-                format!(
-                "Cannot start bgrep: {e}. Install bgrep or set SHOB_BGREP_BIN to its absolute path."
-            ),
-            )
-        })?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let mut scan = Scan {
-            remaining,
-            ..Default::default()
-        };
-        let mut diagnostic = Vec::new();
-        let input = async move {
-            if let Some(mut pipe) = stdin {
-                if let Err(e) = pipe.write_all(bytes).await {
-                    if e.kind() != io::ErrorKind::BrokenPipe {
-                        return Err(io_error(e));
-                    }
-                }
-            }
-            Ok(())
-        };
-        let errors = async {
-            let mut reader = BufReader::new(stderr);
-            (&mut reader)
-                .take(MAX_DIAGNOSTIC)
-                .read_to_end(&mut diagnostic)
-                .await
-                .map_err(io_error)?;
-            tokio::io::copy(&mut reader, &mut tokio::io::sink())
-                .await
-                .map_err(io_error)?;
-            Ok(())
-        };
-        let (summary, (), (), status) =
-            tokio::try_join!(scan.read(stdout, search, root), input, errors, async {
-                child.wait().await.map_err(io_error)
-            })?;
-        if !matches!(status.code(), Some(0 | 1)) || !diagnostic.is_empty() {
-            let reason = String::from_utf8_lossy(&diagnostic);
-            let code = if reason.contains("regex:") {
-                FileErrorCode::Invalid
-            } else {
-                FileErrorCode::Unknown
-            };
-            return Err(FileError::new(
-                code,
-                format!("bgrep {status}: {}", reason.trim()),
-            ));
-        }
-        if !summary {
-            return Err(malformed());
-        }
-        Ok(scan)
+        ContentSearchMode::Count => {}
+    }
+    for pattern in &search.patterns {
+        cmd.arg("-e").arg(pattern);
+    }
+    cmd
+}
+
+async fn run(executable: &Path, path: &Path, sink: &mut SearchSink<'_>) -> Result<(), FileError> {
+    let mut child = command(executable, sink.search)
+        .arg("--")
+        .arg(path)
+        .spawn()
+        .map_err(io_error)?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let mut diagnostic = Vec::new();
+    let errors = async {
+        let mut reader = BufReader::new(stderr);
+        (&mut reader)
+            .take(MAX_DIAGNOSTIC)
+            .read_to_end(&mut diagnostic)
+            .await
+            .map_err(io_error)?;
+        tokio::io::copy(&mut reader, &mut tokio::io::sink())
+            .await
+            .map_err(io_error)?;
+        Ok(())
     };
-    tokio::select! {
-        biased;
-        _ = async { match cancel { Some(token) => token.cancelled().await, None => std::future::pending().await } } => Err(FileError::aborted()),
-        result = execute => result,
+    let (summary, (), status) = tokio::try_join!(read(stdout, path, sink), errors, async {
+        child.wait().await.map_err(io_error)
+    })?;
+    if !matches!(status.code(), Some(0 | 1)) || !diagnostic.is_empty() {
+        let reason = String::from_utf8_lossy(&diagnostic);
+        let code = if reason.contains("regex:") {
+            FileErrorCode::Invalid
+        } else {
+            FileErrorCode::Unknown
+        };
+        return Err(FileError::new(
+            code,
+            format!("bgrep {status}: {}", reason.trim()),
+        ));
     }
+    if !summary {
+        return Err(malformed());
+    }
+    Ok(())
 }
 
-pub(super) async fn search_bytes(
+pub(super) async fn search_file(
+    path: &Path,
     search: &ContentSearch,
-    bytes: &[u8],
-    cancel: Option<&CancellationToken>,
-    remaining: &mut usize,
-) -> Result<Hits, FileError> {
-    let mut scan = run(search, None, bytes, cancel, *remaining).await?;
-    let hits = scan.files.pop().map(|(_, hits)| hits).unwrap_or_default();
-    if search
-        .per_file_limit
-        .is_some_and(|limit| hits.matches > limit)
-    {
-        *remaining = scan.remaining;
-    }
-    Ok(hits)
-}
-
-pub(crate) async fn search_native(
-    first: &Path,
-    search: ContentSearch,
     cancel: Option<&CancellationToken>,
 ) -> Result<ContentSearchResult, FileError> {
-    check_cancel_file(cancel, None)?;
-    search.validate()?;
+    let executable = executable().await?;
+    let label = search.label(path, path).to_string_lossy();
     let mut page = Page::default();
-    let mut seen = HashSet::new();
-    let mut remaining = MAX_RETAINED;
-    let mut scanned = 0;
-    for (root, path) in search.roots(first).enumerate() {
-        let metadata = tokio::fs::metadata(path).await.map_err(io_error)?;
-        if !metadata.is_file() && !metadata.is_dir() {
-            return Err(invalid_root());
+    let mut current = Some(Candidate {
+        path: path.to_owned(),
+        root: 0,
+    });
+    while let Some(file) = current {
+        let start = counters(&page.result);
+        let mut sink = SearchSink::new(&mut page.result, search, &label, cancel, page.round_start);
+        run(&executable, path, &mut sink).await?;
+        page.record(file, path, start, search)?;
+        current = page.continuation(search).next();
+    }
+    Ok(page.finish())
+}
+
+// A broad page with sparse hits often fits in one small batch. On overflow
+// discard the probe entirely; the ordered walker starts fresh. For small
+// literal pages accept only an empty summary and stop at the first hit.
+pub(super) async fn sparse_page(
+    path: &Path,
+    search: &ContentSearch,
+    cancel: Option<&CancellationToken>,
+    empty_only: bool,
+) -> Result<Option<ContentSearchResult>, FileError> {
+    const MAX_BATCH: u64 = 1024 * 1024;
+    let executable = match executable().await {
+        Ok(path) => path,
+        Err(e) if e.code == FileErrorCode::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut cmd = command(&executable, search);
+    cmd.args(["--hidden", "-g", "!**/.git/**"]);
+    if empty_only {
+        cmd.arg("--line-buffered");
+    }
+    if let Some((matcher, false)) = &search.glob {
+        let glob = matcher.glob().glob();
+        if glob
+            .strip_prefix("*.")
+            .is_some_and(|ext| !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+        {
+            cmd.arg("--type-add")
+                .arg(format!("shob:{glob}"))
+                .args(["-t", "shob"]);
         }
-        let mut scan = run(&search, Some(path), &[], cancel, remaining).await?;
-        remaining = scan.remaining;
-        scanned += scan.searched;
-        // bgrep's parallel output order is not stable across page requests.
-        scan.files.sort_by_cached_key(|(file, _)| {
-            let rel = relative_file(path, file);
-            (
-                rel.components().count(),
-                rel.to_string_lossy().to_lowercase(),
-                rel.to_owned(),
-            )
-        });
-        for (file, hits) in scan.files {
-            if !search.include_once(path, &file, &mut seen)? {
-                scanned = scanned.saturating_sub(1);
-                continue;
+    }
+    let mut child = match cmd.arg("--").arg(path).spawn() {
+        Ok(child) => child,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_error(e)),
+    };
+    let max = if empty_only {
+        MAX_DIAGNOSTIC
+    } else {
+        MAX_BATCH
+    };
+    let mut stdout = BufReader::new(child.stdout.take().unwrap()).take(max);
+    let mut stderr = child.stderr.take().unwrap();
+    let read_batch = async {
+        let mut files = Vec::new();
+        let mut current: Option<(PathBuf, Vec<Event>)> = None;
+        let mut summary = None;
+        let mut line = Vec::new();
+        for _ in 0..8192 {
+            check_cancel_file(cancel, None).map_err(|_| ())?;
+            line.clear();
+            let len = stdout.read_until(b'\n', &mut line).await.map_err(|_| ())?;
+            if stdout.limit() == 0 {
+                return Err(());
             }
-            page.apply(
-                Candidate {
-                    path: file,
-                    root,
-                    hits,
-                },
-                first,
-                &search,
-                cancel,
-            )?;
-            if page.result.stopped() {
+            if len == 0 {
+                return Ok((files, summary.ok_or(())?));
+            }
+            if summary.is_some() {
+                return Err(());
+            }
+            let event: Event = serde_json::from_slice(&line).map_err(|_| ())?;
+            match event.kind.as_str() {
+                "begin" if !empty_only && current.is_none() => {
+                    let file = event.data.path.ok_or(())?.path().map_err(|_| ())?;
+                    if !file.starts_with(path) {
+                        return Err(());
+                    }
+                    current = Some((file, Vec::new()));
+                }
+                "match" | "context" => current.as_mut().ok_or(())?.1.push(event),
+                "end" => {
+                    let (file, lines) = current.take().ok_or(())?;
+                    files.push((file, lines, event.data.binary_offset.is_some()));
+                }
+                "summary" if current.is_none() => {
+                    let stats = event.data.stats.ok_or(())?;
+                    if stats.searches_with_match != Some(files.len()) {
+                        return Err(());
+                    }
+                    summary = Some(stats.searches);
+                }
+                _ => return Err(()),
+            }
+        }
+        Err(())
+    };
+    let quiet = async {
+        if stderr.read(&mut [0]).await.map_err(|_| ())? == 0 {
+            Ok(())
+        } else {
+            Err(())
+        }
+    };
+    let status = async { child.wait().await.map_err(|_| ())?.code().ok_or(()) };
+    let Ok(((mut files, searched), (), code)) = tokio::try_join!(read_batch, quiet, status) else {
+        return Ok(None);
+    };
+    if code != i32::from(files.is_empty()) {
+        return Ok(None);
+    }
+    files.sort_by_cached_key(|(file, _, _)| {
+        let parts: Vec<_> = relative_file(path, file)
+            .iter()
+            .map(|p| (p.to_string_lossy().to_lowercase(), p.to_owned()))
+            .collect();
+        (parts.len(), parts)
+    });
+    let mut page = Page::default();
+    for (file, lines, mut binary) in files {
+        check_cancel_file(cancel, None)?;
+        if !search.includes(path, &file) {
+            continue;
+        }
+        let start = counters(&page.result);
+        let label = search.label(path, &file).to_string_lossy();
+        let mut sink = SearchSink::new(&mut page.result, search, &label, cancel, 0);
+        for event in lines {
+            if !feed(&mut sink, &event.kind, event.data, &mut binary)? {
                 break;
             }
         }
+        sink.finish(binary).map_err(io_error)?;
+        page.record(
+            Candidate {
+                path: file,
+                root: 0,
+            },
+            path,
+            start,
+            search,
+        )?;
         if page.result.stopped() {
             break;
         }
     }
-    page.result.scanned_files = scanned;
-    for file in page.continuation(&search) {
-        page.apply(file, first, &search, cancel)?;
-        if page.result.stopped() {
-            break;
-        }
-    }
-    check_cancel_file(cancel, None)?;
-    Ok(page.finish())
+    page.result.scanned_files = searched;
+    Ok(Some(page.finish()))
 }

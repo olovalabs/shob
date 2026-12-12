@@ -84,11 +84,17 @@ pub enum AgentEvent {
         message: AgentMessage,
         message_id: Option<String>,
     },
-    /// Emitted before a tool call starts executing.
+    /// UI intent: may precede validation, denial, or an upstream recording.
     ToolExecutionStart {
         tool_call_id: String,
         tool_name: String,
         args: serde_json::Value,
+    },
+    /// The host entered local execution after validation and authorization.
+    /// Contains no private hook arguments. This is not proof of success.
+    ToolExecutionDispatch {
+        tool_call_id: String,
+        tool_name: String,
     },
     /// Emitted on a partial tool result pushed via `on_update`.
     ToolExecutionUpdate {
@@ -119,6 +125,7 @@ impl AgentEvent {
             AgentEvent::MessageUpdate { .. } => "message_update",
             AgentEvent::MessageEnd { .. } => "message_end",
             AgentEvent::ToolExecutionStart { .. } => "tool_execution_start",
+            AgentEvent::ToolExecutionDispatch { .. } => "tool_execution_dispatch",
             AgentEvent::ToolExecutionUpdate { .. } => "tool_execution_update",
             AgentEvent::ToolExecutionEnd { .. } => "tool_execution_end",
         }
@@ -159,7 +166,7 @@ pub trait AgentEmitter: Send + Sync {
         self.emit(event)
     }
 
-    /// Sync non-blocking emit for the tool `on_update` path. Must never panic
+    /// Sync non-blocking emit for dispatch and tool updates. Must never panic
     /// and must never block (it's called from a `&dyn Fn` closure inside
     /// `execute`). Default impl is a no-op so custom emitters opt in.
     fn try_emit(&self, _event: AgentEvent) {}

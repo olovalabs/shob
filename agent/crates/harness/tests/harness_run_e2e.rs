@@ -229,6 +229,157 @@ async fn retryable_provider_failure_emits_retry_progress_and_recovers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turn_recovery_corrects_one_empty_malformed_call_before_execution() {
+    use ai::types::{Message, StopReason};
+    use std::sync::atomic::Ordering;
+    let mut malformed = faux_assistant_message(Vec::<FauxBlock>::new(), StopReason::Error);
+    malformed.raw_stop_reason = Some("MALFORMED_FUNCTION_CALL".into());
+    malformed.error_message = Some("MALFORMED_FUNCTION_CALL".into());
+    let script = FauxScript::new();
+    script.set_responses(vec![
+        FauxStep::message(malformed),
+        FauxStep::factory(|ctx| {
+            assert!(ctx.system_prompt.as_deref().unwrap().contains("malformed function call"));
+            assert!(matches!(&ctx.messages[..], [Message::User(_)]));
+            faux_assistant_message(vec![FauxBlock::tool_call("read", serde_json::json!({"path":"/source.txt"}))], StopReason::ToolUse)
+        }),
+        FauxStep::factory(|ctx| {
+            assert!(!ctx.system_prompt.as_deref().unwrap_or_default().contains("malformed function call"));
+            assert!(matches!(&ctx.messages[..], [Message::User(_), Message::Assistant(_), Message::ToolResult(result)] if !result.is_error));
+            faux_assistant_message("done", StopReason::Stop)
+        }),
+    ]);
+    let (collector, events) = CollectorEmitter::new();
+    let (harness, provider, env) =
+        harness_with_options(script, RetryPolicy::default(), Some(Arc::new(collector))).await;
+    env.seed_file("/source.txt", b"hello".to_vec()).await;
+    let result = harness.prompt_text("read", vec![]).await.unwrap();
+    assert!(matches!(
+        result.outcome,
+        HarnessRunOutcome::Completed { .. }
+    ));
+    assert_eq!(provider.state().call_count.load(Ordering::Relaxed), 3);
+    let events = events.lock().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, AgentEvent::RetryScheduled { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, AgentEvent::ToolExecutionEnd { .. }))
+            .count(),
+        1
+    );
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::MessageEnd { message: AgentMessage::Assistant(a), .. } if a.stop_reason == StopReason::Error)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turn_recovery_does_not_replay_partial_aborted_or_prior_work() {
+    use ai::types::StopReason;
+    use std::sync::atomic::Ordering;
+    let mut malformed = faux_assistant_message(Vec::<FauxBlock>::new(), StopReason::Error);
+    malformed.raw_stop_reason = Some("MALFORMED_FUNCTION_CALL".into());
+    malformed.error_message = Some("MALFORMED_FUNCTION_CALL: please retry your request".into());
+    let mut partial = malformed.clone();
+    partial.content.push(ai::types::Content::text("partial"));
+    let mut aborted = malformed.clone();
+    aborted.stop_reason = StopReason::Aborted;
+    let mut ordinary = malformed.clone();
+    ordinary.raw_stop_reason = None;
+    ordinary.error_message = Some("MALFORMED_FUNCTION_CALL".into());
+    let bad = FauxStep::message(malformed);
+    for steps in [
+        vec![bad.clone(), bad.clone()],
+        vec![FauxStep::message(partial)],
+        vec![FauxStep::message(aborted)],
+        vec![FauxStep::message(ordinary)],
+        vec![
+            FauxStep::tool_call("read", serde_json::json!({"path":"/source.txt"})),
+            bad,
+        ],
+    ] {
+        let expected = steps.len();
+        let script = FauxScript::new();
+        script.set_responses(steps);
+        script.append_responses(vec![FauxStep::text("unexpected replay")]);
+        let (harness, provider, env) = harness_with(script).await;
+        env.seed_file("/source.txt", b"hello".to_vec()).await;
+        let result = harness.prompt_text("read", vec![]).await.unwrap();
+        assert!(!matches!(
+            result.outcome,
+            HarnessRunOutcome::Completed { .. }
+        ));
+        assert_eq!(
+            provider.state().call_count.load(Ordering::Relaxed),
+            expected
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turn_recovery_reminds_only_for_a_pending_available_host_requirement() {
+    use ai::types::{Message, StopReason};
+    use std::sync::atomic::Ordering;
+    let read = FauxStep::tool_call("read", serde_json::json!({"path":"/source.txt"}));
+    let stop = FauxStep::text("answer");
+    let reminder = FauxStep::factory(|ctx| {
+        assert!(
+            matches!(ctx.messages.last(), Some(Message::User(user)) if user.content.as_text().unwrap_or_default().contains("read is still pending"))
+        );
+        faux_assistant_message("blocked", StopReason::Stop)
+    });
+    for (required, steps) in [
+        (Some("read"), vec![stop.clone(), reminder]),
+        (Some("read"), vec![stop.clone(), read.clone(), stop.clone()]),
+        (Some("read"), vec![read, stop.clone()]),
+        (None, vec![stop.clone()]),
+        (Some("unavailable"), vec![stop.clone()]),
+        (
+            Some("read"),
+            vec![FauxStep::message(faux_assistant_message(
+                "partial",
+                StopReason::Length,
+            ))],
+        ),
+        (
+            Some("read"),
+            vec![
+                FauxStep::tool_call("read", serde_json::json!({"path":"/missing"})),
+                stop,
+            ],
+        ),
+    ] {
+        let expected = steps.len();
+        let script = FauxScript::new();
+        script.set_responses(steps);
+        script.append_responses(vec![FauxStep::text("ordinary follow-up")]);
+        let (harness, provider, env) = harness_with(script).await;
+        env.seed_file("/source.txt", b"hello".to_vec()).await;
+        let result = harness
+            .prompt_user_content_with_requirement("inspect".into(), None, required)
+            .await
+            .unwrap();
+        assert!(matches!(
+            result.outcome,
+            HarnessRunOutcome::Completed { .. }
+        ));
+        assert_eq!(
+            provider.state().call_count.load(Ordering::Relaxed),
+            expected
+        );
+        harness.prompt_text("ordinary chat", vec![]).await.unwrap();
+        assert_eq!(
+            provider.state().call_count.load(Ordering::Relaxed),
+            expected + 1
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn context_overflow_retries_only_after_a_local_checkpoint() {
     for large in [false, true] {
         let mut rejected = faux_assistant_message("", ai::types::StopReason::Error);
@@ -4900,6 +5051,32 @@ async fn stop_round_requested_during_retry_backoff_is_honored() {
         1,
         "a StopRound requested while the retry was scheduled must stop before the next attempt"
     );
+    *emitter.harness.lock().unwrap() = None;
+    let mut bad = faux_assistant_message(Vec::<FauxBlock>::new(), ai::types::StopReason::Error);
+    bad.raw_stop_reason = Some("MALFORMED_FUNCTION_CALL".into());
+    for first in [FauxStep::message(bad), FauxStep::text("missing tool")] {
+        let script = FauxScript::new();
+        script.set_responses(vec![first, FauxStep::text("must not run")]);
+        let (harness, provider, _) = harness_with_options(
+            script,
+            RetryPolicy::default(),
+            Some(Arc::clone(&emitter) as Arc<dyn AgentEmitter>),
+        )
+        .await;
+        *emitter.harness.lock().unwrap() = Some(harness.clone());
+        harness
+            .prompt_user_content_with_requirement("inspect".into(), None, Some("read"))
+            .await
+            .unwrap();
+        assert_eq!(
+            provider
+                .state()
+                .call_count
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        *emitter.harness.lock().unwrap() = None;
+    }
 }
 
 /// A `StopRound` issued the instant `RunStart` is published must be honored.

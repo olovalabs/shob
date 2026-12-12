@@ -1229,6 +1229,8 @@ impl SessionOptions {
 pub struct PromptIntent<'a> {
     pub request: &'a str,
     pub planning: bool,
+    /// Separate from effort selection: implementing an approved plan does not require another.
+    pub required_final_tool: Option<&'static str>,
 }
 
 const INTENT_BYTES: usize = 4096;
@@ -1238,6 +1240,7 @@ enum Command {
         text: String,
         intent: Option<String>,
         planning: bool,
+        required_final_tool: Option<&'static str>,
         fallback: Option<(Option<String>, String)>,
         system_prompt_suffix: Option<Arc<str>>,
     },
@@ -1431,6 +1434,7 @@ impl EmbeddedSession {
             PromptIntent {
                 request: prompt,
                 planning: false,
+                required_final_tool: None,
             },
         )
     }
@@ -1462,6 +1466,7 @@ impl EmbeddedSession {
             text: prompt.to_owned(),
             intent: request.map(str::to_owned),
             planning: intent.planning,
+            required_final_tool: intent.required_final_tool,
             fallback: context.map(|context| (resume.map(str::to_owned), context)),
             system_prompt_suffix,
         })
@@ -1899,6 +1904,7 @@ async fn run_session(
                 mut text,
                 intent,
                 planning,
+                required_final_tool,
                 fallback,
                 system_prompt_suffix,
             } => {
@@ -1952,9 +1958,10 @@ async fn run_session(
                 let finished = finished.clone();
                 prompt_task = Some(tokio::spawn(async move {
                     let error = prompt_harness
-                        .prompt_user_content(
+                        .prompt_user_content_with_requirement(
                             ai::types::UserContent::Text(text),
                             system_prompt_suffix.as_deref(),
+                            required_final_tool,
                         )
                         .await
                         .err();
@@ -3144,12 +3151,13 @@ mod tests {
                 PromptIntent {
                     request: "Find the sidebar file",
                     planning: true,
+                    required_final_tool: Some("propose_plan"),
                 },
             )
             .unwrap();
         let QueuedCommand { _charge, command } = commands.try_recv().unwrap();
         assert!(
-            matches!(command, Command::Prompt { text, intent: Some(intent), planning: true, .. }
+            matches!(command, Command::Prompt { text, intent: Some(intent), planning: true, required_final_tool: Some("propose_plan"), .. }
             if text == "expanded skill text" && intent == "Find the sidebar file")
         );
         assert!(

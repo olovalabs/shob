@@ -24,8 +24,7 @@ use crate::providers::anthropic::sse::{AnthropicEvent, SseEventStream};
 use crate::providers::{DELTA_FLUSH_BYTES, DELTA_FLUSH_INTERVAL};
 use crate::types::{
     AssistantMessage, AssistantMessageEvent, Content, DoneReason, ErrorReason, StopReason,
-    TextContent, TextContentType, ThinkingContent, ThinkingContentType, ToolCall, ToolCallType,
-    Usage, UsageCost,
+    TextContent, TextContentType, ThinkingContent, ThinkingContentType, Usage, UsageCost,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -586,10 +585,18 @@ impl MapperState {
         };
         // Block boundary: emit the batched tail before the `*End` event that
         // closes the block, otherwise the tail would be visible in the final
-        // message but never in the delta stream. Must happen before `scratch`
-        // takes its mutable borrow of `self.blocks`.
+        // message but never in the delta stream. The pending snapshot still
+        // needs the block's raw buffer, so remove it only after flushing.
         self.flush_pending(prod).await;
-        let scratch = &mut self.blocks[scratch_index];
+        let scratch = self.blocks.remove(scratch_index);
+        self.finish_block(scratch, prod).await;
+    }
+
+    async fn finish_block(
+        &mut self,
+        scratch: BlockScratch,
+        prod: &mut AssistantMessageEventStreamProducer,
+    ) {
         let content_index = scratch.content_index;
         match scratch.kind {
             BlockKind::Text => {
@@ -621,26 +628,18 @@ impl MapperState {
                 .await;
             }
             BlockKind::ToolCall => {
-                let final_args =
-                    crate::json_parse::parse_terminal_tool_arguments(&scratch.partial_json);
-                let tool_call = match &self.output.content[content_index] {
-                    Content::ToolCall(tc) => ToolCall {
-                        kind: ToolCallType,
-                        id: tc.id.clone(),
-                        name: tc.name.clone(),
-                        arguments: final_args,
-                        thought_signature: tc.thought_signature.clone(),
-                        namespace: tc.namespace.clone(),
-                        recorded: tc.recorded.clone(),
-                    },
-                    _ => return,
+                let Content::ToolCall(call) = &mut self.output.content[content_index] else {
+                    return;
                 };
-                if let Some(Content::ToolCall(slot)) = self.output.content.get_mut(content_index) {
-                    slot.arguments = tool_call.arguments.clone();
+                // Some relays send the whole input on block start and no
+                // deltas. In that case the initial input is authoritative.
+                if !scratch.partial_json.is_empty() {
+                    call.arguments =
+                        crate::json_parse::parse_terminal_tool_arguments(&scratch.partial_json);
                 }
                 prod.push(AssistantMessageEvent::ToolCallEnd {
                     content_index,
-                    tool_call,
+                    tool_call: call.clone(),
                     partial: Arc::new(self.output.clone()),
                 })
                 .await;
@@ -954,6 +953,13 @@ pub async fn finalize_mapper<F>(
         return;
     }
 
+    // Relays may omit content_block_stop. Never promote a preview to a final
+    // call on message_stop; close each still-open block exactly once.
+    state.flush_pending(prod).await;
+    for scratch in std::mem::take(&mut state.blocks) {
+        state.finish_block(scratch, prod).await;
+    }
+
     // Success terminal. Apply the model-aware cost last.
     state.output.usage.cost = cost_fn(&state.output.usage);
     let reason = match state.output.stop_reason {
@@ -1164,6 +1170,45 @@ mod tests {
             run.tags
         );
         assert!(matches!(&run.result.content[0], Content::Text(t) if t.text == "x"));
+    }
+
+    #[tokio::test]
+    async fn missing_block_stop_never_promotes_an_autoclosed_preview() {
+        let raw = r#"{"path":"a"#;
+        let run = run_fixture(vec![
+            frame(
+                "content_block_start",
+                &j(&json!({
+                    "type":"content_block_start","index":1,
+                    "content_block":{"type":"tool_use","id":"bad","name":"read","input":{}}
+                })),
+            ),
+            frame(
+                "content_block_delta",
+                &j(&json!({
+                    "type":"content_block_delta","index":1,
+                    "delta":{"type":"input_json_delta","partial_json":raw}
+                })),
+            ),
+            frame(
+                "message_delta",
+                &j(&json!({
+                    "type":"message_delta","delta":{"stop_reason":"tool_use"}
+                })),
+            ),
+            frame("message_stop", &j(&json!({"type":"message_stop"}))),
+        ])
+        .await;
+        assert_eq!(run.result.stop_reason, StopReason::ToolUse);
+        assert!(matches!(&run.result.content[0],
+            Content::ToolCall(call) if call.id == "bad" && call.arguments == raw));
+        assert_eq!(
+            run.tags
+                .iter()
+                .filter(|tag| **tag == "toolcall_end")
+                .count(),
+            1
+        );
     }
 
     // Mirrors `anthropic-sse-parsing.test.ts::repairs malformed SSE JSON and

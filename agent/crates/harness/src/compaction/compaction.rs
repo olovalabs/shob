@@ -438,7 +438,11 @@ where
 /// for quota/billing errors (non-retryable) and true only for clearly-transient
 /// transport/server text. See module doc for the divergence note.
 pub fn is_retryable_assistant_error(message: &AssistantMessage) -> bool {
-    if message.stop_reason != StopReason::Error {
+    // Semantic correction has its own one-shot pre-execution gate. Never
+    // replay it as a transport failure based on words in the error text.
+    if message.stop_reason != StopReason::Error
+        || message.raw_stop_reason.as_deref() == Some("MALFORMED_FUNCTION_CALL")
+    {
         return false;
     }
     let Some(msg) = &message.error_message else {

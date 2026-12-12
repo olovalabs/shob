@@ -705,6 +705,7 @@ impl AgentBridge {
                     embedded::PromptIntent {
                         request,
                         planning: mode != TurnMode::Chat,
+                        required_final_tool: planning.then_some(agent_plan::TOOL),
                     },
                 );
                 if sent.is_err() {

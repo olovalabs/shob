@@ -34,6 +34,9 @@ impl AgentTool for ToolExecutionBarrier {
     fn validation_schema(&self) -> &Tool {
         self.tool.validation_schema()
     }
+    fn hook_execution_schema(&self) -> &Tool {
+        self.tool.hook_execution_schema()
+    }
     fn label(&self) -> &str {
         self.tool.label()
     }
@@ -52,6 +55,18 @@ impl AgentTool for ToolExecutionBarrier {
         params: serde_json::Value,
         signal: CancellationToken,
         on_update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
+    ) -> Result<AgentToolResult, AgentError> {
+        self.execute_with_dispatch(tool_call_id, params, signal, on_update, &|| {})
+            .await
+    }
+
+    async fn execute_with_dispatch(
+        &self,
+        tool_call_id: &str,
+        params: serde_json::Value,
+        signal: CancellationToken,
+        on_update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
+        on_dispatch: &(dyn Fn() + Send + Sync),
     ) -> Result<AgentToolResult, AgentError> {
         if signal.is_cancelled() || self.signal.is_cancelled() {
             return Err(AgentError::Abort);
@@ -114,6 +129,7 @@ impl AgentTool for ToolExecutionBarrier {
         if signal.is_cancelled() || self.signal.is_cancelled() {
             return Err(AgentError::Abort);
         }
+        on_dispatch();
         let result = self
             .tool
             .execute(tool_call_id, params, signal, on_update)

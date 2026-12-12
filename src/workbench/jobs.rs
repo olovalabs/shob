@@ -7,8 +7,14 @@ pub(crate) struct Jobs {
     next: AtomicU64,
     changed: Arc<std::sync::atomic::AtomicBool>,
     rows: Mutex<VecDeque<Job>>,
-    // One-shot feedback for the current conversation, not a persisted command.
-    repair_job: AtomicU64,
+    edit_revision: AtomicU64,
+    verification: Mutex<Option<Verification>>,
+}
+
+struct Verification {
+    revision: u64,
+    id: u64,
+    passed: bool,
 }
 
 #[derive(Clone)]
@@ -217,9 +223,20 @@ impl Jobs {
         Ok(receipt)
     }
 
-    pub(super) fn take_repair_job(&self) -> Option<u64> {
-        let pending = self.repair_job.swap(0, Ordering::AcqRel);
-        pending.checked_sub(1)
+    pub(super) fn note_edit(&self) {
+        self.edit_revision.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.edit_revision.load(Ordering::Acquire)
+    }
+
+    pub(super) fn take_pre_edit_verification(&self) -> Option<(u64, bool)> {
+        self.verification
+            .lock()
+            .unwrap()
+            .take_if(|job| job.revision != self.revision())
+            .map(|job| (job.id, job.passed))
     }
 
     pub(super) async fn verify(
@@ -227,6 +244,7 @@ impl Jobs {
         cwd: &Path,
         path: Option<&str>,
     ) -> Result<(Value, Arc<[String]>)> {
+        let revision = self.revision();
         let started = self.start(cwd, "test", path).await?;
         if let Some(id) = started["existing"].as_u64() {
             return Err(format!(
@@ -246,23 +264,41 @@ impl Jobs {
             (job.clone(), failures)
         };
         let mut result = job.result().await?;
-        let passed = result["passed"] == true;
+        self.finish_verification(&mut result, id, revision, failures);
+        Ok((result, job.argv))
+    }
+
+    fn finish_verification(&self, result: &mut Value, id: u64, revision: u64, failures: usize) {
+        let mut last = self.verification.lock().unwrap();
         let stopped = matches!(result["state"].as_str(), Some("cancelled" | "timed out"));
+        if !stopped && revision != self.revision() {
+            result["verification"] = "stale".into();
+            result["passed"] = false.into();
+            result["repair_attempts_left"] = 0.into();
+            result["next"] = "Files changed during verification. Re-run verify with the same path if authorized.".into();
+            return;
+        }
+        let passed = result["passed"] == true;
         let remaining = if passed || stopped {
             0
         } else {
             2usize.saturating_sub(failures)
         };
         result["repair_attempts_left"] = remaining.into();
-        if !embedded::is_child_execution() && embedded::nested_parent().is_none() {
-            self.repair_job.store(
-                if remaining > 0 {
-                    id.saturating_add(1)
-                } else {
-                    0
-                },
-                Ordering::Release,
-            );
+        result["verification"] = if passed {
+            "passed"
+        } else if stopped {
+            "incomplete"
+        } else {
+            "failed"
+        }
+        .into();
+        if !embedded::is_child_execution() {
+            *last = (passed || remaining > 0).then_some(Verification {
+                id,
+                revision,
+                passed,
+            });
         }
         let next = if passed {
             "verified"
@@ -272,7 +308,6 @@ impl Jobs {
             "inspect the failure, correct the implementation if authorized, then call verify again with the same path"
         };
         result["next"] = next.into();
-        Ok((result, job.argv))
     }
 
     pub(super) async fn start(
@@ -384,6 +419,28 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verification_cannot_cover_later_edits_or_pass_during_a_write() {
+        let jobs = Jobs::default();
+        let initial = jobs.revision();
+        let mut result = json!({"passed":true,"state":"exit status: 0"});
+        jobs.finish_verification(&mut result, 1, initial, 0);
+        assert_eq!(result["verification"], "passed");
+        assert!(jobs.take_pre_edit_verification().is_none());
+        jobs.note_edit();
+        assert_eq!(jobs.take_pre_edit_verification(), Some((1, true)));
+        assert!(jobs.take_pre_edit_verification().is_none());
+        jobs.finish_verification(&mut result, 2, initial, 0);
+        assert_eq!(result["verification"], "stale");
+        assert_eq!(result["passed"], false);
+        assert_eq!(result["repair_attempts_left"], 0);
+        let mut cancelled = json!({"passed":false, "state":"cancelled"});
+        jobs.finish_verification(&mut cancelled, 3, initial, 0);
+        assert_eq!(cancelled["verification"], "incomplete");
+        jobs.note_edit();
+        assert!(jobs.take_pre_edit_verification().is_none());
+    }
 
     #[test]
     fn completion_is_shared_by_all_waiters() {

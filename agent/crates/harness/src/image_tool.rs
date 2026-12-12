@@ -30,6 +30,9 @@ impl AgentTool for ImageTool {
     fn validation_schema(&self) -> &Tool {
         self.0.validation_schema()
     }
+    fn hook_execution_schema(&self) -> &Tool {
+        self.0.hook_execution_schema()
+    }
     fn label(&self) -> &str {
         self.0.label()
     }

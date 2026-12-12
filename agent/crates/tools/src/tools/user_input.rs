@@ -10,7 +10,10 @@ use tokio_util::sync::CancellationToken;
 pub const QUESTION: &str = "ask_user";
 pub const FORM: &str = "request_user_form";
 
-pub struct UserInput(Tool);
+pub struct UserInput {
+    request: Tool,
+    submission: Tool,
+}
 
 impl UserInput {
     pub fn create(name: &str) -> Arc<dyn AgentTool> {
@@ -51,19 +54,52 @@ impl UserInput {
                 "additionalProperties": false
             }
         });
-        Arc::new(Self(Tool {
+        let request = Tool {
             name: name.into(),
             description: description.into(),
             parameters: Schema::new(schema),
             constrained_sampling: None,
-        }))
+        };
+        // Only a host hook may turn a validated request into this payload.
+        // The desktop composer submits [{field, value}, ...], including null
+        // for unanswered optional fields and string arrays for multiselect.
+        let submission = Tool {
+            name: name.into(),
+            description: String::new(),
+            parameters: Schema::new(json!({
+                "type": "object", "required": ["answer"], "additionalProperties": false,
+                "properties": {"answer": {
+                    "type": "array", "minItems": 1, "maxItems": 6,
+                    "items": {
+                        "type": "object", "required": ["field", "value"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "field": label,
+                            "value": {
+                                "type": ["string", "number", "boolean", "null", "array"],
+                                "items": {"type": "string"}
+                            }
+                        }
+                    }
+                }}
+            })),
+            constrained_sampling: None,
+        };
+        Arc::new(Self {
+            request,
+            submission,
+        })
     }
 }
 
 #[async_trait]
 impl AgentTool for UserInput {
     fn schema(&self) -> &Tool {
-        &self.0
+        &self.request
+    }
+
+    fn hook_execution_schema(&self) -> &Tool {
+        &self.submission
     }
 
     fn label(&self) -> &str {
@@ -88,5 +124,49 @@ impl AgentTool for UserInput {
             content: vec![TextContentOrImage::text(answer.to_string())],
             ..Default::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ai::schema::validate_tool_arguments_exact;
+
+    #[tokio::test]
+    async fn only_the_host_can_supply_composer_answers() {
+        let submission = json!({"answer":[
+            {"field":"name","value":"sample"},
+            {"field":"count","value":0},
+            {"field":"choice","value":["one","two"]},
+            {"field":"allow","value":false},
+            {"field":"optional","value":null}
+        ]});
+        for name in [QUESTION, FORM] {
+            let tool = UserInput::create(name);
+            assert!(validate_tool_arguments_exact(tool.validation_schema(), &submission).is_err());
+            assert!(
+                validate_tool_arguments_exact(tool.hook_execution_schema(), &submission).is_ok()
+            );
+            for bad in [
+                json!({"answer":"bad"}),
+                json!({"answer":[]}),
+                json!({"answer":[{"field":"label"}]}),
+                json!({"answer":[{"field":"x", "value":{}}]}),
+            ] {
+                assert!(validate_tool_arguments_exact(tool.hook_execution_schema(), &bad).is_err());
+            }
+            let result = tool
+                .execute(
+                    "id",
+                    submission.clone(),
+                    CancellationToken::new(),
+                    Arc::new(|_| {}),
+                )
+                .await
+                .unwrap();
+            assert!(
+                matches!(&result.content[0], TextContentOrImage::Text(t) if t.text == submission["answer"].to_string())
+            );
+        }
     }
 }

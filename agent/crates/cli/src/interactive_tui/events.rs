@@ -450,6 +450,7 @@ pub(super) async fn handle_agent_event(
             tui.request_render(false);
         }
 
+        AgentEvent::ToolExecutionDispatch { .. } => {}
         AgentEvent::ToolExecutionStart {
             tool_call_id,
             tool_name,

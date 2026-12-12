@@ -549,6 +549,14 @@ async fn grep_all_modes_page_without_dropping_or_repeating_results() {
             .await
             .unwrap();
             let expected = result_body(&complete);
+            let broad = run_grep(
+                tool.clone(),
+                serde_json::json!({"pattern":"needle","mode":mode,"limit":10000}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result_body(&broad), expected, "{mode}");
+            assert_eq!(broad.details["search_complete"], true);
             assert!(expected[0].starts_with("A.txt"), "{mode}: {expected:?}");
             assert!(expected.last().unwrap().starts_with("child/first.txt"));
             let mut actual = Vec::new();
@@ -844,5 +852,156 @@ async fn grep_offset_does_not_emit_distant_skipped_match_context() {
             .unwrap();
             assert_eq!(text_output(&result), expected);
         }
+    }
+}
+
+#[tokio::test]
+async fn grep_long_previews_center_on_actual_hit_and_keep_original_unicode_column() {
+    let line = format!("{}দিন{}\r\n", "🙂".repeat(2000), "ছ".repeat(600));
+    let (_directory, contexts) = search_contexts(&[("unicode.txt", line.into_bytes())]).await;
+    for ctx in contexts {
+        for path in ["unicode.txt", "."] {
+            let result = run_grep(
+                tools::create_grep_tool(&ctx, None),
+                serde_json::json!({"pattern":"দিন", "path":path}),
+            )
+            .await
+            .unwrap();
+            let line = &result_body(&result)[0];
+            assert!(line.starts_with("unicode.txt:1:2001: "), "{line}");
+            assert!(line.contains("🙂দিনছ"), "{line}");
+            assert!(!line.contains('�'));
+            assert_eq!(result.details["lines_truncated"], true);
+            assert_eq!(result.details["totals_exact"], false);
+        }
+    }
+}
+
+#[tokio::test]
+async fn grep_preflights_missing_later_root_before_first_page() {
+    let (_directory, contexts) = search_contexts(&[("first", b"hit\nhit\n".to_vec())]).await;
+    for ctx in contexts {
+        let error = run_grep(
+            tools::create_grep_tool(&ctx, None),
+            serde_json::json!({"pattern":"hit","paths":["first","missing"],"limit":1}),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("missing"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn grep_directory_stops_after_lookahead_and_never_buffers_a_dense_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = format!("needle {}\n", "x".repeat(128 * 1024));
+    for i in 0..140 {
+        std::fs::write(dir.path().join(format!("{i:03}")), &line).unwrap();
+    }
+    let ctx = ExecutionToolContext::new(
+        Arc::new(tools::OsExecutionEnv::with_cwd(dir.path().into())),
+        None,
+    );
+    for offset in [0, 1] {
+        let result = run_grep(
+            tools::create_grep_tool(&ctx, None),
+            serde_json::json!({"pattern":"needle","limit":1,"offset":offset}),
+        )
+        .await
+        .unwrap();
+        assert!(result_body(&result)[0].starts_with(&format!("{offset:03}:1: needle ")));
+        assert_eq!(result.details["next_offset"], offset + 1);
+        assert_eq!(result.details["scanned_files"], offset + 2);
+        assert_eq!(result.details["search_complete"], false);
+    }
+    // A full sparse batch overflows here. No rows from it may leak into the fallback.
+    let broad = run_grep(
+        tools::create_grep_tool(&ctx, None),
+        serde_json::json!({"pattern":"needle","limit":10000,"offset":2}),
+    )
+    .await
+    .unwrap();
+    let rows = result_body(&broad);
+    assert!(rows.len() > 2);
+    assert_eq!(broad.details["next_offset"], rows.len() + 2);
+    for (i, row) in rows.iter().enumerate() {
+        assert!(
+            row.starts_with(&format!("{:03}:1: needle ", i + 2)),
+            "{row}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn grep_rejects_bad_regex_even_when_no_candidate_files_exist() {
+    let (_directory, contexts) = search_contexts(&[("unrelated", b"x".to_vec())]).await;
+    for ctx in contexts {
+        let error = run_grep(
+            tools::create_grep_tool(&ctx, None),
+            serde_json::json!({"patterns":["x","("],"glob":"*.rs"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, AgentError::Validation(_)), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn grep_native_literal_probe_and_ordered_walker_agree_on_nested_ignores() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("child")).unwrap();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    for (name, text) in [
+        (".gitignore", "*.tmp\n"),
+        (".ignore", "skip.txt\n"),
+        (".rgignore", "drop.txt\n"),
+        ("child/.gitignore", "!keep.tmp\n"),
+        ("child/keep.tmp", "needle\n"),
+        ("child/drop.txt", "other needle\n"),
+        ("child/skip.txt", "other needle\n"),
+        ("child/skip.tmp", "other needle\n"),
+        (".git/internal", "other needle\n"),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let context =
+        ExecutionToolContext::new(Arc::new(tools::OsExecutionEnv::with_cwd(root.into())), None);
+    let tool = tools::create_grep_tool(&context, None);
+    for (literal, limit) in [(true, 2), (false, 2), (false, 10000)] {
+        let hits = run_grep(
+            tool.clone(),
+            serde_json::json!({"pattern":"needle", "literal":literal, "limit":limit}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            text_output(&hits).replace('\\', "/"),
+            "child/keep.tmp:1: needle"
+        );
+        let miss = run_grep(
+            tool.clone(),
+            serde_json::json!({"pattern":"other", "literal":literal, "limit":limit}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(text_output(&miss), "No matches found");
+        assert_eq!(miss.details["search_complete"], true);
+    }
+}
+
+#[tokio::test]
+async fn grep_discards_unrelated_long_context_without_truncation_notices() {
+    let body = format!("{}\nnear\nhit\ngap\n{}\n", "x".repeat(850), "z".repeat(620));
+    let (_dir, contexts) = search_contexts(&[("sample", body.into_bytes())]).await;
+    for context in contexts {
+        let result = run_grep(
+            tools::create_grep_tool(&context, None),
+            serde_json::json!({"pattern":"hit","beforeContext":1}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(text_output(&result), "sample-2- near\nsample:3: hit");
+        assert_eq!(result.details["totals_exact"], true);
     }
 }

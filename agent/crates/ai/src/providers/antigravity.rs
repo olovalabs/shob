@@ -184,7 +184,7 @@ fn assistant_parts(message: &crate::AssistantMessage, model: &Model) -> Vec<Valu
                         .or(first_call.then_some("skip_thought_signature_validator"));
                     first_call = false;
                     (
-                        json!({"functionCall": {"name": call.name, "args": call.arguments}}),
+                        json!({"functionCall": {"name": call.name, "args": crate::json_parse::replay_tool_input(&call.arguments)}}),
                         signature,
                     )
                 }

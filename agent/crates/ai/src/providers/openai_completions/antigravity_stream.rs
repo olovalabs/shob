@@ -305,6 +305,28 @@ mod tests {
     use crate::event_stream::create_assistant_message_event_stream;
 
     #[tokio::test]
+    async fn malformed_function_stop_retains_the_native_reason_without_a_call() {
+        let model = antigravity::model();
+        let (mut producer, _stream) = create_assistant_message_event_stream();
+        let mut state = StreamState::new(&model);
+        state.start(&mut producer).await;
+        let chunk = json!({"response": {
+            "candidates": [{"finishReason":"MALFORMED_FUNCTION_CALL"}]
+        }});
+        let error = state
+            .apply_antigravity_chunk(&mut producer, &chunk)
+            .await
+            .unwrap_err();
+        state.error(&mut producer, error, false).await;
+        assert_eq!(state.output.stop_reason, StopReason::Error);
+        assert_eq!(
+            state.output.raw_stop_reason.as_deref(),
+            Some("MALFORMED_FUNCTION_CALL")
+        );
+        assert!(state.output.content.is_empty());
+    }
+
+    #[tokio::test]
     async fn retains_thought_signatures_and_distinct_parallel_calls() {
         let model = antigravity::model();
         let (mut producer, _stream) = create_assistant_message_event_stream();

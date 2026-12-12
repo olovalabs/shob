@@ -233,7 +233,7 @@ fn build_request(model: &Model, context: &Context, options: &SimpleStreamOptions
                         Content::ToolCall(call) => {
                             let signature = call.thought_signature.as_deref().filter(|_| same).or(first_call.then_some("skip_thought_signature_validator"));
                             first_call = false;
-                            (json!({"functionCall":{"id":call.id,"name":call.name,"args":call.arguments}}), signature)
+                            (json!({"functionCall":{"id":call.id,"name":call.name,"args":crate::json_parse::replay_tool_input(&call.arguments)}}), signature)
                         },
                         Content::Text(text) => (json!({"text":text.text}), text.text_signature.as_deref().filter(|_| same)),
                         other => (plain_part(other)?, None),

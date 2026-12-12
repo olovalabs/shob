@@ -158,15 +158,17 @@ impl Index {
     }
 
     pub(super) async fn warm_diagnostics(&self, cwd: &Path, path: &str) -> Result<Value> {
+        if self.0.lock().unwrap().is_empty() {
+            return Err("No active language server".into());
+        }
         self.query_server(cwd, &json!({"action":"diagnostics","path":path}), true)
             .await
     }
 
     async fn query_server(&self, cwd: &Path, args: &Value, warm_only: bool) -> Result<Value> {
         let root = smol::fs::canonicalize(cwd).await.map_err(err)?;
-        let path = smol::fs::canonicalize(root.join(args["path"].as_str().ok_or("path required")?))
-            .await
-            .map_err(err)?;
+        let target = root.join(args["path"].as_str().ok_or("path required")?);
+        let path = smol::fs::canonicalize(&target).await.map_err(err)?;
         if !path.starts_with(&root) {
             return Err("File outside project".into());
         }
@@ -210,10 +212,14 @@ impl Index {
         } else {
             self.slot(&root, name)?
         };
-        let mut guard = if warm_only {
-            slot.try_lock().ok_or("Language server busy")?
+        let mut guard = if let Some(guard) = slot.try_lock() {
+            guard
         } else {
-            slot.lock().await
+            let guard = slot.lock().await;
+            if smol::fs::canonicalize(&target).await.map_err(err)? != path {
+                return Err("Source path changed while waiting for the language server".into());
+            }
+            guard
         };
         let text = source(&path).await?;
         // A cancelled write may leave a partial frame; keep the session only once writes finish.
@@ -228,31 +234,52 @@ impl Index {
         } else {
             Server::start(&root, Worker::spawn(&root, name, flags)?).await?
         };
-        server.sync(path, &uri, text, language, !warm_only).await?;
+        server
+            .sync(path.clone(), &uri, text, language, !warm_only)
+            .await?;
         let diagnostics = method == "textDocument/diagnostic";
-        let response = if diagnostics && !server.pull {
-            wait_for_result(warm_only, server.published(&uri)).await
+        let id = if diagnostics && !server.pull {
+            None
         } else {
-            let id = server.send_request(method, params).await?;
-            let response = wait_for_result(warm_only, server.response(id)).await;
-            response.and_then(|mut response| {
-                if let Some(error) = response.get("error") {
-                    let reason = error["message"].as_str().unwrap_or("Language server error");
-                    Err(reason[..reason.floor_char_boundary(4096)].to_owned())
-                } else if diagnostics {
-                    let items = response["result"]
-                        .get_mut("items")
-                        .map(Value::take)
-                        .unwrap_or_default();
-                    bounded(items, true)
-                } else {
-                    bounded(response["result"].take(), false)
-                }
-            })
+            Some(server.send_request(method, params).await?)
         };
-        *guard = Some(server);
-        let (result, truncated) = response?;
+        // Once all writes finish a timed-out wait need not kill the warm session.
+        let server = guard.insert(server);
+        let ((result, truncated), versioned) = if let Some(id) = id {
+            let mut response = wait_for_result(warm_only, server.response(id)).await?;
+            if let Some(error) = response.get("error") {
+                let reason = error["message"].as_str().unwrap_or("Language server error");
+                return Err(reason[..reason.floor_char_boundary(4096)].to_owned());
+            }
+            let result = if diagnostics {
+                response["result"]
+                    .get_mut("items")
+                    .map(Value::take)
+                    .unwrap_or_default()
+            } else {
+                response["result"].take()
+            };
+            (bounded(result, diagnostics)?, true)
+        } else {
+            wait_for_result(warm_only, server.published(&uri, warm_only)).await?
+        };
         let mut reply = json!({"server":name,"reused":reused,"truncated":truncated});
+        if diagnostics {
+            let version = server.reports.lock().unwrap()[&uri].version;
+            let digest = server.open.back().ok_or("Missing document")?.digest;
+            drop(guard);
+            if smol::fs::canonicalize(target).await.map_err(err)? != path
+                || digest != Sha256::digest(source(&path).await?)[..]
+            {
+                return Err("Source changed during diagnostics; request a fresh report".into());
+            }
+            reply["document_version"] = version.into();
+            reply["diagnostic_version_verified"] = versioned.into();
+            if !versioned {
+                reply["warning"] =
+                    "Server omitted the diagnostic version; these results may be stale.".into();
+            }
+        }
         reply["result"] = result;
         if method == "textDocument/rename" {
             reply["applied"] = Value::Bool(false);
@@ -264,7 +291,7 @@ impl Index {
 async fn wait_for_result<T>(warm_only: bool, result: impl Future<Output = Result<T>>) -> Result<T> {
     if warm_only {
         smol::future::race(result, async {
-            smol::Timer::after(Duration::from_millis(300)).await;
+            smol::Timer::after(Duration::from_millis(1200)).await;
             Err("No diagnostics available yet".into())
         })
         .await
@@ -363,7 +390,33 @@ struct Document {
 
 struct Report {
     version: i64,
+    versioned: bool,
     latest: Option<Result<Output>>,
+}
+
+impl Report {
+    fn publish(&mut self, version: &Value, rows: Value) -> bool {
+        // Unversioned pushes are useful on explicit queries only. They cannot
+        // supersede a report known to match this particular document.
+        if version.is_null() {
+            if self.versioned {
+                return false;
+            }
+        } else if version.as_i64() == Some(self.version) {
+            self.versioned = true;
+        } else {
+            return false;
+        }
+        self.latest = Some(bounded(rows, true));
+        true
+    }
+
+    fn read(&self, require_version: bool) -> Option<Result<(Output, bool)>> {
+        if require_version && !self.versioned {
+            return None;
+        }
+        Some(self.latest.clone()?.map(|output| (output, self.versioned)))
+    }
 }
 
 type Reports = Arc<Mutex<HashMap<String, Report>>>;
@@ -469,9 +522,9 @@ impl Server {
         }
     }
 
-    async fn published(&mut self, uri: &str) -> Result<Output> {
+    async fn published(&self, uri: &str, require_version: bool) -> Result<(Output, bool)> {
         loop {
-            if let Some(report) = self.reports.lock().unwrap()[uri].latest.clone() {
+            if let Some(report) = self.reports.lock().unwrap()[uri].read(require_version) {
                 return report;
             }
             self.events.recv().await.map_err(err)??;
@@ -543,6 +596,7 @@ impl Server {
             uri.to_owned(),
             Report {
                 version: self.version,
+                versioned: false,
                 latest: None,
             },
         );
@@ -598,11 +652,8 @@ async fn receive(
                 .unwrap_or_default();
             if let Some(uri) = params["uri"].as_str()
                 && let Some(report) = reports.lock().unwrap().get_mut(uri)
-                && params["version"]
-                    .as_i64()
-                    .is_none_or(|v| v == report.version)
+                && report.publish(&params["version"], rows)
             {
-                report.latest = Some(bounded(rows, true));
                 let _ = tx.try_send(Ok(Event::Published));
             }
         }
@@ -722,11 +773,16 @@ assert edit["contentChanges"][0]["range"]["end"]=={"line":0,"character":2}
 assert edit["contentChanges"][0]["text"]=="updated"
 second=read()["params"]["textDocument"]
 assert first["uri"]!=second["uri"]
-for doc, message in [(edit["textDocument"],"new"), (first,"old")]:
+for doc, message in [(edit["textDocument"],"new"), (first,"old"), ({"uri": first["uri"]}, "uncertain")]:
     send({"method":"textDocument/publishDiagnostics","params":dict(doc, diagnostics=[{"message":message}])})
 request=read()
 send({"id":request["id"]-1,"result":[{"name":"stale"}]})
 send({"id":request["id"],"result":[{"name":"test"}]})
+request=read()
+assert request["method"]=="textDocument/diagnostic"
+with open("first.py", "w") as f:
+    f.write("changed during request")
+send({"id":request["id"],"result":{"kind":"full","items":[{"message":"out of date"}]}})
 "#,
             ],
         )
@@ -759,7 +815,37 @@ send({"id":request["id"],"result":[{"name":"test"}]})
         .await
         .unwrap();
         assert_eq!(result["result"][0]["name"], "test");
-        let (report, _) = deadline(5, server.published(&uri)).await.unwrap();
+        let ((report, _), versioned) = deadline(5, server.published(&uri, true)).await.unwrap();
+        assert!(versioned);
         assert_eq!(report[0]["message"], "new");
+        let index = Index::default();
+        let slot = index.slot(&root, "pyright-langserver").unwrap();
+        *slot.lock().await = Some(server);
+        let pushed = index.warm_diagnostics(&root, "first.py").await.unwrap();
+        assert_eq!(pushed["diagnostic_version_verified"], true);
+        assert_eq!(pushed["result"][0]["message"], "new");
+        slot.lock().await.as_mut().unwrap().pull = true;
+        let error = index.warm_diagnostics(&root, "first.py").await.unwrap_err();
+        assert!(error.contains("Source changed"), "{error}");
     });
+}
+
+#[test]
+fn post_edit_never_accepts_unversioned_or_out_of_order_pushes() {
+    let mut report = Report {
+        version: 4,
+        versioned: false,
+        latest: None,
+    };
+    assert!(report.publish(&Value::Null, json!([{"message":"uncertain"}])));
+    assert!(report.read(true).is_none());
+    assert!(!report.read(false).unwrap().unwrap().1);
+    for v in [json!(3), json!(5), json!("4")] {
+        assert!(!report.publish(&v, json!([])));
+    }
+    assert!(report.publish(&json!(4), json!([])));
+    assert!(!report.publish(&Value::Null, json!([{"message":"late"}])));
+    let ((rows, _), versioned) = report.read(true).unwrap().unwrap();
+    assert_eq!(rows, json!([]));
+    assert!(versioned);
 }

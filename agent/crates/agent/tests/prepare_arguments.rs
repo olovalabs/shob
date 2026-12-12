@@ -178,14 +178,24 @@ async fn malformed_arguments_do_not_execute_and_remain_actionable() {
         tools: vec![Arc::new(tool)],
         ..Default::default()
     };
-    let malformed = ai::json_parse::parse_terminal_tool_arguments(r#"{"edits":"#);
+    // A preview can close this payload into an executable edit, even though
+    // the provider never sent the rest of the string, array, or object.
+    let raw = r#"{"edits":[{"oldText":"before","newText":"private"#;
+    let malformed = ai::json_parse::parse_terminal_tool_arguments(raw);
+    let corrected = serde_json::json!([{"oldText":"before","newText":"after"}]);
     let stream = mock_stream_fn(vec![
         common::assistant_tool_calls(vec![("bad", "edit", malformed)], StopReason::ToolUse),
+        common::assistant_tool_calls(
+            vec![("retry", "edit", serde_json::json!({"edits":corrected}))],
+            StopReason::ToolUse,
+        ),
         assistant_text("done", StopReason::Stop),
     ]);
-    let (_, messages) =
+    let (events, messages) =
         run_and_collect(vec![user_message("run")], context, base_config(), stream).await;
-    assert!(executed.lock().unwrap().is_empty());
+    assert_eq!(*executed.lock().unwrap(), vec![corrected]);
+    assert_eq!(common::tool_execution_end_ids(&events), ["bad", "retry"]);
+    assert_eq!(common::tool_result_message_ids(&events), ["bad", "retry"]);
     let result = messages
         .iter()
         .find_map(|message| match message {
@@ -194,7 +204,9 @@ async fn malformed_arguments_do_not_execute_and_remain_actionable() {
         })
         .unwrap();
     assert!(result.is_error);
+    assert_eq!(result.tool_call_id, "bad");
     let diagnostic = common::tool_result_text(result);
     assert!(diagnostic.contains("Malformed tool arguments"));
     assert!(diagnostic.contains("edits"));
+    assert!(!diagnostic.contains("private"));
 }

@@ -1,6 +1,9 @@
 """Paired CLI benchmark. Only --live invokes providers and can incur charges."""
 import argparse
 import asyncio
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
 import json
 import math
 import os
@@ -32,44 +35,123 @@ def check(directory, files, expected, answer):
         and (directory / name).read_bytes() == content.encode() for name, content in wanted.items()
     ) and {p.name for p in directory.iterdir() if p.name not in {".git", ".omp", ".shob", "__pycache__"}} == set(wanted)
 
+@dataclass
+class Call:
+    name: str
+    recorded: bool
+    started: bool = False
+    dispatched: bool = False
+    error: bool | None = None
+    read_key: bytes | None = None
+
+
 class Turn:
-    """Keep timings and counts, never the transcript or tool arguments."""
+    """Count terminal requests and paired results, not streaming deltas or UI intent."""
     def __init__(self):
-        self.stats = dict(model_turns=0, tool_calls=0, tool_errors=0, repeated_reads=0)
+        self.counts = dict(model_turns=0, tool_requests=0, invalid_identities=0,
+                           recorded_requests=0, tool_starts=0, tool_calls=0, tool_errors=0,
+                           pre_dispatch_errors=0, paired_results=0, paired_dispatches=0,
+                           successful_dispatches=0, repeated_reads=0, unmatched_events=0)
+        self.pending = {}
+        self.dispatch_events = False
+        self.lost = 0
         self.reads = set()
         self.answer = ""
 
+    @property
+    def stats(self):
+        counts = self.counts.copy()
+        counts["unpaired_requests"] = counts["tool_requests"] - counts["paired_results"]
+        counts["lost_events"] = self.lost
+        # Older binaries and OMP may not report the actual dispatch boundary.
+        # In particular, no observed dispatch is NOT evidence of a 0% rate.
+        if not self.dispatch_events or not counts["model_turns"] or self.lost:
+            for key in ("tool_calls", "pre_dispatch_errors", "paired_dispatches",
+                        "successful_dispatches", "repeated_reads"):
+                counts[key] = None
+            counts.pop("first_edit_attempt_s", None)
+            counts.pop("first_tool_s", None)
+        return counts
+
+    def requests(self, content, elapsed):
+        # Call IDs may be reused in the next assistant message. Never let a late
+        # result satisfy a different turn or silently overwrite duplicate IDs.
+        self.pending.clear()
+        calls = [block for block in content if block.get("type") == "toolCall"]
+        ids = Counter(block["id"] for block in calls if isinstance(block.get("id"), str))
+        for block in calls:
+            self.counts["tool_requests"] += 1
+            self.counts.setdefault("first_request_s", round(elapsed, 4))
+            identity, name = block.get("id"), block.get("name")
+            if (not isinstance(identity, str) or not identity.strip() or ids[identity] != 1
+                    or not isinstance(name, str) or not name.strip()):
+                self.counts["invalid_identities"] += 1
+                continue
+            self.counts["recorded_requests"] += int("recorded" in block)
+            self.pending[identity] = Call(name, "recorded" in block)
+
+    def tool_event(self, event, record, elapsed):
+        identity = record.get("toolCallId")
+        call = self.pending.get(identity) if isinstance(identity, str) else None
+        if call is None or record.get("toolName") != call.name:
+            self.counts["unmatched_events"] += 1
+            return
+        counts = self.counts
+        if event == "tool_execution_start" and not call.started and call.error is None:
+            call.started = True
+            counts["tool_starts"] += 1
+            if call.name == "read" and "args" in record:
+                # Keep a bounded fingerprint, never the path or other argument contents.
+                call.read_key = hashlib.sha256(json.dumps(record["args"], sort_keys=True).encode()).digest()
+        elif (event == "tool_execution_dispatch" and call.started and not call.dispatched
+              and call.error is None and not call.recorded):
+            self.dispatch_events = True
+            call.dispatched = True
+            counts["tool_calls"] += 1
+            counts.setdefault("first_tool_s", round(elapsed, 4))
+            if call.name in {"edit", "edit_many", "ast_edit", "write", "apply_patch"}:
+                counts.setdefault("first_edit_attempt_s", round(elapsed, 4))
+            if call.read_key is not None:
+                if call.read_key in self.reads:
+                    counts["repeated_reads"] += 1
+                elif len(self.reads) < 1024:
+                    self.reads.add(call.read_key)
+        elif event == "tool_execution_end" and call.error is None and isinstance(record.get("isError"), bool):
+            call.error = record["isError"]
+            counts["tool_errors"] += int(call.error)
+            counts["pre_dispatch_errors"] += int(call.error and not call.dispatched and not call.recorded)
+        elif event == "toolResult" and call.error is not None and record.get("isError") is call.error:
+            counts["paired_results"] += 1
+            counts["paired_dispatches"] += int(call.dispatched)
+            counts["successful_dispatches"] += int(call.dispatched and not call.error)
+            del self.pending[identity]
+        else:
+            counts["unmatched_events"] += 1
+
     def event(self, record, elapsed):
         event = record.get("type")
-        if event == "tool_execution_start":
-            name = record.get("toolName")
-            self.stats["tool_calls"] += 1
-            self.stats.setdefault("first_tool_s", round(elapsed, 4))
-            if name in {"edit", "edit_many", "ast_edit", "write", "apply_patch"}:
-                self.stats.setdefault("first_edit_attempt_s", round(elapsed, 4))
-            if name == "read" and "args" in record:
-                key = json.dumps(record["args"], sort_keys=True)
-                if key in self.reads:
-                    self.stats["repeated_reads"] += 1
-                elif len(self.reads) < 1024:
-                    self.reads.add(key)
-        elif event == "tool_execution_end":
-            self.stats["tool_errors"] += int(bool(record.get("isError")))
+        if event == "run_start" and record.get("toolDispatchEvents") is True:
+            self.dispatch_events = True
+        elif event == "events_lagged":
+            self.lost += record["count"]
+        elif event in {"tool_execution_start", "tool_execution_dispatch", "tool_execution_end"}:
+            self.tool_event(event, record, elapsed)
         elif event == "message_end":
             message = record.get("message", {})
-            if message.get("role") != "assistant":
-                return
-            self.stats["model_turns"] += 1
-            if message.get("model"):
-                self.stats["resolved_model"] = message["model"]
-            if message.get("provider"):
-                self.stats["resolved_provider"] = message["provider"]
-            usage = message.get("usage") or {}
-            for field in ("input", "output", "cacheRead", "cacheWrite"):
-                if isinstance(usage.get(field), int):
-                    self.stats[field] = self.stats.get(field, 0) + usage[field]
-            self.answer = "".join(block["text"] for block in message.get("content", [])
-                                  if block.get("type") == "text")
+            if message.get("role") == "toolResult":
+                self.tool_event("toolResult", message, elapsed)
+            elif message.get("role") == "assistant":
+                content = message.get("content", [])
+                self.requests(content, elapsed)
+                self.counts["model_turns"] += 1
+                for field in ("model", "provider"):
+                    if message.get(field):
+                        self.counts["resolved_" + field] = message[field]
+                usage = message.get("usage") or {}
+                for field in ("input", "output", "cacheRead", "cacheWrite"):
+                    if isinstance(usage.get(field), int):
+                        self.counts[field] = self.counts.get(field, 0) + usage[field]
+                self.answer = "".join(block["text"] for block in content if block.get("type") == "text")
 
 async def measured(cmd, project, env, timeout):
     turn = Turn()
@@ -150,6 +232,21 @@ def summary(rows):
                              first_passes=sum(r['attempts'][0] == 'pass' for r in subset),
                              median_s=statistics.median(times) if times else None,
                              p95_s=times[math.ceil(.95*len(times))-1] if times else None)
+        turns = [turn for row in subset for turn in row.get("measurements", [])]
+        if turns:
+            fields = ("tool_requests", "invalid_identities", "recorded_requests", "tool_starts",
+                      "tool_errors", "paired_results", "unpaired_requests", "unmatched_events",
+                      "lost_events", "tool_calls", "pre_dispatch_errors", "paired_dispatches",
+                      "successful_dispatches")
+            totals = {field: (sum(t[field] for t in turns) if all(t[field] is not None for t in turns)
+                              else None) for field in fields}
+            # Intentional denials and upstream recordings are not dispatch failures.
+            # The rate measures paired local executions only, never model tool choice.
+            complete = (len(turns) == sum(len(r["attempts"]) for r in subset)
+                        and not totals["lost_events"] and not totals["unmatched_events"])
+            totals["dispatch_pair_rate"] = (totals["paired_dispatches"] / totals["tool_calls"]
+                                            if complete and totals["tool_calls"] else None)
+            report[agent]["tools"] = totals
     pairs = {(r["agent"], r["task"], r["repeat"]):r["seconds"] for r in rows if r["state"]=="pass"}
     ratios = [t/pairs["omp",task,i] for (a,task,i),t in pairs.items()
               if a == "shob" and pairs.get(("omp",task,i),0)>0]
@@ -167,7 +264,7 @@ def main():
     parser.add_argument("--omp", default="omp")
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--events", action="store_true",
-                        help="measure streamed JSON tool starts, model turns and token usage")
+                        help="measure JSON requests, local dispatches if supported, paired results, model turns and tokens")
     parser.add_argument("--suite", choices=("synthetic", "repository"), default="synthetic")
     parser.add_argument("--repairs", type=int, choices=range(3), default=0,
                         help="extra agent invocations after failed repository tests")

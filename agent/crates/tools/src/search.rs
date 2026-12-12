@@ -1,19 +1,25 @@
-//! bgrep result paging shared by native and virtual filesystems.
+//! Ordered result paging shared by native and virtual filesystems.
 //! Ordering is breadth-first, case-folded filename order with an exact-name tie
 //! break. Content offsets count matching lines; compact offsets count files.
 
 use std::collections::{HashSet, VecDeque};
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 mod bgrep;
-pub(crate) use bgrep::search_native;
+mod stream;
+pub(crate) use stream::search_native;
+use stream::Matcher;
+const MAX_EVENT: u64 = 4 * 1024 * 1024;
+const MAX_RETAINED: usize = 16 * 1024 * 1024;
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 const MAX_PENDING: usize = 100_000;
 use tokio_util::sync::CancellationToken;
 
 use crate::env::{check_cancel_file, FileKind, FileSystem};
 use crate::error::{io_to_file_error, FileError, FileErrorCode};
-use crate::truncate::{truncate_line_default, DEFAULT_MAX_BYTES};
+use crate::truncate::{DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH};
 
 // Leave room for bounded tool notices within the public display byte cap.
 const MAX_RESULT_BYTES: usize = DEFAULT_MAX_BYTES - 1024;
@@ -196,7 +202,8 @@ struct SearchSink<'a> {
     started: bool,
     file_matches: u64,
     round_start: u64,
-    pending_context: VecDeque<(u64, String)>,
+    pending_context: VecDeque<(u64, String, bool)>,
+    evicted_context: Option<u64>,
     pending_bytes: usize,
 }
 
@@ -218,17 +225,63 @@ impl<'a> SearchSink<'a> {
             file_matches: 0,
             round_start,
             pending_context: VecDeque::new(),
+            evicted_context: None,
             pending_bytes: 0,
         }
     }
 
-    fn render(&mut self, number: u64, bytes: &[u8], separator: char) -> String {
+    fn render(
+        &self,
+        number: u64,
+        bytes: &[u8],
+        separator: char,
+        hit: Option<Range<usize>>,
+    ) -> (String, bool) {
         let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
         let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
         let text = String::from_utf8_lossy(bytes);
-        let line = truncate_line_default(&text);
-        self.result.lines_truncated |= line.was_truncated;
-        format!("{}{separator}{number}{separator} {}", self.rel, line.text)
+        let Some((end, _)) = text.char_indices().nth(GREP_MAX_LINE_LENGTH) else {
+            return (
+                format!("{}{separator}{number}{separator} {text}", self.rel),
+                false,
+            );
+        };
+        // Engine offsets refer to the original bytes, not the lossy UTF-8 display.
+        if let Some(hit) = hit {
+            let start = hit.start.min(bytes.len());
+            let before = String::from_utf8_lossy(&bytes[..start]).chars().count();
+            let width = String::from_utf8_lossy(&bytes[start..hit.end.min(bytes.len())])
+                .chars()
+                .take(GREP_MAX_LINE_LENGTH)
+                .count();
+            if before >= GREP_MAX_LINE_LENGTH || before + width > GREP_MAX_LINE_LENGTH {
+                let length = text.chars().count();
+                let left = before
+                    .saturating_sub((GREP_MAX_LINE_LENGTH - width) / 2)
+                    .min(length - GREP_MAX_LINE_LENGTH);
+                let preview: String = text.chars().skip(left).take(GREP_MAX_LINE_LENGTH).collect();
+                let tail = if left + GREP_MAX_LINE_LENGTH < length {
+                    "..."
+                } else {
+                    ""
+                };
+                return (
+                    format!(
+                    "{}{separator}{number}{separator}{}{separator} ... [truncated] {preview}{tail}",
+                    self.rel, before + 1,
+                ),
+                    true,
+                );
+            }
+        }
+        (
+            format!(
+                "{}{separator}{number}{separator} {}... [truncated]",
+                self.rel,
+                &text[..end]
+            ),
+            true,
+        )
     }
 
     fn omit(&mut self) -> bool {
@@ -240,7 +293,7 @@ impl<'a> SearchSink<'a> {
         !self.started || number.saturating_sub(self.last_match) > self.search.after_context as u64
     }
 
-    fn content_match(&mut self, number: u64, bytes: &[u8]) -> io::Result<bool> {
+    fn content_match(&mut self, number: u64, bytes: &[u8], hit: Range<usize>) -> io::Result<bool> {
         self.file_matches += 1;
         if self.file_matches <= self.round_start {
             return Ok(true);
@@ -273,14 +326,17 @@ impl<'a> SearchSink<'a> {
         // Preserve trailing context, including matching lines. Such displayed
         // matching lines advance the cursor too, so continuation never repeats
         // them as new matches on the next page.
-        let output = self.render(number, bytes, if at_limit { '-' } else { ':' });
-        if !self.started {
-            // Only the first selected match's before-context belongs here,
-            // not a distant skipped match's after-context.
-            while self.pending_context.front().is_some_and(|(line, _)| {
+        let (output, truncated) =
+            self.render(number, bytes, if at_limit { '-' } else { ':' }, Some(hit));
+        self.result.byte_limit_reached |= self
+            .evicted_context
+            .take()
+            .is_some_and(|line| line.saturating_add(self.search.before_context as u64) >= number);
+        if !self.pending_context.is_empty() {
+            while self.pending_context.front().is_some_and(|(line, _, _)| {
                 line.saturating_add(self.search.before_context as u64) < number
             }) {
-                if let Some((_, line)) = self.pending_context.pop_front() {
+                if let Some((_, line, _)) = self.pending_context.pop_front() {
                     self.pending_bytes -= line.len() + 1;
                 }
             }
@@ -289,21 +345,24 @@ impl<'a> SearchSink<'a> {
                 .saturating_sub(self.result.bytes)
                 .saturating_sub(output.len() + 1);
             while self.pending_bytes > available {
-                if let Some((_, line)) = self.pending_context.pop_front() {
+                if let Some((_, line, _)) = self.pending_context.pop_front() {
                     self.pending_bytes -= line.len() + 1;
                     self.result.byte_limit_reached = true;
                 } else {
                     break;
                 }
             }
-            for (_, line) in self.pending_context.drain(..) {
-                self.result.push(line)?;
+            for (_, line, truncated) in self.pending_context.drain(..) {
+                if self.result.push(line)? {
+                    self.result.lines_truncated |= truncated;
+                }
             }
             self.pending_bytes = 0;
         }
         if !self.result.push(output)? {
             return Ok(self.omit());
         }
+        self.result.lines_truncated |= truncated;
         self.started = true;
         self.result.matches = self
             .result
@@ -318,7 +377,7 @@ impl<'a> SearchSink<'a> {
         Ok(true)
     }
 
-    fn matched(&mut self, number: u64, bytes: &[u8]) -> io::Result<bool> {
+    fn matched(&mut self, number: u64, bytes: &[u8], hit: Range<usize>) -> io::Result<bool> {
         check_cancel_io(self.cancel)?;
         self.result.scanned_matches = self
             .result
@@ -326,7 +385,7 @@ impl<'a> SearchSink<'a> {
             .checked_add(1)
             .ok_or_else(counter_overflow)?;
         if self.search.mode == ContentSearchMode::Content {
-            return self.content_match(number, bytes);
+            return self.content_match(number, bytes, hit);
         }
         if self.file_matches == 0 {
             if self.result.position < self.search.offset {
@@ -379,18 +438,29 @@ impl<'a> SearchSink<'a> {
         {
             return Ok(true);
         }
-        let line = self.render(number, bytes, '-');
-        if self.started {
+        let trailing = !self.past_trailing_context(number);
+        if !trailing && self.search.before_context == 0 {
+            return Ok(true);
+        }
+        let (line, truncated) = self.render(number, bytes, '-', None);
+        if trailing {
             // Omitted context is not a logical result; the next actual match
             // establishes continuation if it cannot fit.
-            self.result.push(line)?;
+            if self.result.push(line)? {
+                self.result.lines_truncated |= truncated;
+            }
         } else {
+            if self.pending_context.len() >= self.search.before_context {
+                if let Some((_, old, _)) = self.pending_context.pop_front() {
+                    self.pending_bytes -= old.len() + 1;
+                }
+            }
             self.pending_bytes += line.len() + 1;
-            self.pending_context.push_back((number, line));
+            self.pending_context.push_back((number, line, truncated));
             while self.pending_bytes > MAX_RESULT_BYTES {
-                if let Some((_, line)) = self.pending_context.pop_front() {
+                if let Some((evicted, line, _)) = self.pending_context.pop_front() {
                     self.pending_bytes -= line.len() + 1;
-                    self.result.byte_limit_reached = true;
+                    self.evicted_context = Some(evicted);
                 }
             }
         }
@@ -428,7 +498,10 @@ impl<'a> SearchSink<'a> {
 
 fn check_cancel_io(cancel: Option<&CancellationToken>) -> io::Result<()> {
     if cancel.is_some_and(CancellationToken::is_cancelled) {
-        Err(io::Error::other("operation aborted"))
+        Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "operation aborted",
+        ))
     } else {
         Ok(())
     }
@@ -437,7 +510,6 @@ fn check_cancel_io(cancel: Option<&CancellationToken>) -> io::Result<()> {
 struct Candidate {
     path: PathBuf,
     root: usize,
-    hits: bgrep::Hits,
 }
 
 /// The cursor enumerates K matches from each file, then the next K from
@@ -446,6 +518,7 @@ struct Candidate {
 struct Page {
     result: ContentSearchResult,
     deferred: Vec<(Candidate, u64)>,
+    retained: usize,
     round_start: u64,
 }
 
@@ -474,7 +547,8 @@ impl Page {
         if std::mem::take(&mut result.file_overflow) {
             result.per_file_limit_reached = true;
             if self.round_start == 0 && result.position <= search.offset {
-                if self.deferred.len() >= MAX_PENDING {
+                self.retained += file.path.capacity() + std::mem::size_of::<(Candidate, u64)>();
+                if self.deferred.len() >= MAX_PENDING || self.retained > MAX_RETAINED {
                     return Err(too_broad());
                 }
                 self.deferred.push((file, result.scanned_matches - start.2));
@@ -556,7 +630,8 @@ pub(crate) async fn search_env<E: FileSystem + ?Sized>(
     check_cancel_file(cancel, Some(path))?;
     search.validate()?;
     let mut page = Page::default();
-    let mut remaining = bgrep::MAX_RETAINED;
+    let matcher = Matcher::compile(search)?;
+    let search = &matcher.search;
     let first = Path::new(path);
     let mut seen = HashSet::new();
     let mut roots = Vec::new();
@@ -575,7 +650,7 @@ pub(crate) async fn search_env<E: FileSystem + ?Sized>(
         roots.push((base.to_path_buf(), kind));
     }
     for (root, entry) in roots.into_iter().enumerate() {
-        let base = root_at(first, &search, root);
+        let base = root_at(first, search, root);
         let mut queue = VecDeque::from([entry]);
         while let Some((path, kind)) = queue.pop_front() {
             check_cancel_file(cancel, None)?;
@@ -606,16 +681,9 @@ pub(crate) async fn search_env<E: FileSystem + ?Sized>(
                     queue.push_back((entry.path, entry.kind));
                 }
             } else if search.include_once(base, &path, &mut seen)? {
-                let bytes = match env.read_binary_file(&path.to_string_lossy(), cancel).await {
-                    Ok(bytes) => bytes,
-                    Err(error) if error.code == FileErrorCode::Aborted => return Err(error),
-                    Err(_) => {
-                        page.result.skipped_errors += 1;
-                        continue;
-                    }
-                };
-                let hits = bgrep::search_bytes(&search, &bytes, cancel, &mut remaining).await?;
-                page.apply(Candidate { path, root, hits }, first, &search, cancel)?;
+                page = matcher
+                    .scan_virtual(env, page, Candidate { path, root }, first, cancel)
+                    .await?;
                 if page.result.stopped() {
                     break;
                 }
@@ -625,8 +693,8 @@ pub(crate) async fn search_env<E: FileSystem + ?Sized>(
             break;
         }
     }
-    for file in page.continuation(&search) {
-        page.apply(file, first, &search, cancel)?;
+    for file in page.continuation(search) {
+        page = matcher.scan_virtual(env, page, file, first, cancel).await?;
         if page.result.stopped() {
             break;
         }

@@ -261,6 +261,16 @@ async fn run_loop(
     Ok(outcome)
 }
 
+fn may_recover(config: &AgentLoopConfig) -> bool {
+    !config.signal.is_cancelled()
+        && !config
+            .recovery
+            .stop_round
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        && pending_count(config) == 0
+}
+
 async fn run_turns(
     current_context: &mut AgentContext,
     new_messages: &mut Vec<AgentMessage>,
@@ -272,6 +282,13 @@ async fn run_turns(
     let mut reports: Vec<AgentMessage> = Vec::new();
     let mut provider_cache = ProviderMessageCache::new();
     let mut first_turn = true;
+    let mut required_tool = config
+        .recovery
+        .required_final_tool
+        .filter(|_| pending_assistant.is_none());
+    let mut reminder = None;
+    let mut allow_correction =
+        config.recovery.recover_malformed_calls && pending_assistant.is_none();
     // Check for steering messages at start (user may have typed while waiting).
     let mut pending_messages = drain_steering(config).await;
 
@@ -330,6 +347,8 @@ async fn run_turns(
                         &mut provider_cache,
                         emit,
                         stream_fn,
+                        reminder.take(),
+                        std::mem::take(&mut allow_correction),
                     )
                     .await?;
                     new_messages.push(AgentMessage::Assistant(Box::new(message.clone())));
@@ -381,6 +400,14 @@ async fn run_turns(
                 };
                 tool_results.extend(batch.messages);
                 has_more_tool_calls = !batch.terminate;
+                // Never press for another action after a denial, failure or termination.
+                if batch.terminate
+                    || tool_results.iter().any(|result| {
+                        result.is_error || Some(result.tool_name.as_str()) == required_tool
+                    })
+                {
+                    required_tool = None;
+                }
 
                 for result in &tool_results {
                     let am = AgentMessage::ToolResult(Box::new(result.clone()));
@@ -528,6 +555,32 @@ async fn run_turns(
         if !follow_ups.is_empty() {
             pending_messages = follow_ups;
             continue;
+        }
+        if let Some(name) = required_tool.take().filter(|name| {
+            may_recover(config)
+                && current_context
+                    .tools
+                    .iter()
+                    .any(|tool| tool.schema().name == *name)
+                && new_messages
+                    .last()
+                    .and_then(AgentMessage::as_assistant)
+                    .is_some_and(|message| message.stop_reason == StopReason::Stop)
+        }) {
+            emit_event(
+                emit,
+                AgentEvent::RetryScheduled {
+                    attempt: 1,
+                    max_retries: 1,
+                    delay_ms: 0,
+                    error: format!("Missing required tool: {name}"),
+                },
+            )
+            .await;
+            if may_recover(config) {
+                reminder = Some(name);
+                continue;
+            }
         }
         break;
     }
@@ -726,6 +779,8 @@ async fn stream_assistant_response(
     provider_cache: &mut ProviderMessageCache,
     emit: &Arc<dyn AgentEmitter>,
     stream_fn: &StreamFn,
+    reminder: Option<&str>,
+    mut allow_correction: bool,
 ) -> Result<(AssistantMessage, EarlyToolPreparation), AgentError> {
     let mut diagnostics =
         AssistantRequestDiagnostics::new(context.messages.len(), context.tools.len());
@@ -796,7 +851,17 @@ async fn stream_assistant_response(
 
     let opts = config.to_stream_options(resolved_api_key);
     let stream_open_started = diagnostics.enabled.then(Instant::now);
+    // A host reminder is not a new user prompt or a persisted queue entry.
+    if let Some(name) = reminder {
+        llm_context.messages.push(Message::User(ai::types::UserMessage::new(
+            format!("Host reminder: {name} is still pending. If ready, call {name} by itself using its declared schema. Do not implement, repeat previous actions, or bypass permissions. If blocked, explain why."),
+            crate::clock::now_ms(),
+        )));
+    }
     let mut response = stream_fn(&config.model, &llm_context, &opts);
+    if reminder.is_some() {
+        llm_context.messages.pop();
+    }
     if cache_enabled {
         provider_cache.source_len = context.messages.len();
         provider_cache.restore_messages(std::mem::take(&mut llm_context.messages));
@@ -845,6 +910,15 @@ async fn stream_assistant_response(
                 );
             }
         }
+        // Even an abandoned stream can have offered speculative work. Only
+        // an entirely empty first generation may be corrected in place.
+        if allow_correction {
+            allow_correction = match &event {
+                AssistantMessageEvent::Start { partial } => partial.content.is_empty(),
+                AssistantMessageEvent::Error { .. } => true,
+                _ => false,
+            };
+        }
         match &event {
             AssistantMessageEvent::ThinkingStart { content_index, .. }
             | AssistantMessageEvent::ThinkingDelta { content_index, .. } => {
@@ -877,6 +951,7 @@ async fn stream_assistant_response(
             _ => {}
         }
         match &event {
+            AssistantMessageEvent::Start { .. } if added_partial => continue,
             AssistantMessageEvent::Start { partial } => {
                 let am = AgentMessage::Assistant(Box::new((**partial).clone()));
                 context.messages.push(am.clone());
@@ -928,6 +1003,39 @@ async fn stream_assistant_response(
                         "assistant-message event stream ended without a terminal event".into(),
                     )
                 })?;
+                if allow_correction
+                    && final_message.stop_reason == StopReason::Error
+                    && final_message.raw_stop_reason.as_deref() == Some("MALFORMED_FUNCTION_CALL")
+                    && final_message.content.is_empty()
+                    && !llm_context.tools.is_empty()
+                    && may_recover(config)
+                {
+                    allow_correction = false;
+                    emit_event(
+                        emit,
+                        AgentEvent::RetryScheduled {
+                            attempt: 1,
+                            max_retries: 1,
+                            delay_ms: 0,
+                            error: "MALFORMED_FUNCTION_CALL".into(),
+                        },
+                    )
+                    .await;
+                    if may_recover(config) {
+                        llm_context.system_prompt.get_or_insert_default().push_str(
+                            "\n\nA malformed function call was rejected before execution. Use only an available tool with a complete JSON object matching its schema. Do not repeat prior actions or bypass permissions.",
+                        );
+                        if cache_enabled {
+                            llm_context.messages = std::mem::take(&mut provider_cache.messages);
+                        }
+                        response = stream_fn(&config.model, &llm_context, &opts);
+                        if cache_enabled {
+                            provider_cache
+                                .restore_messages(std::mem::take(&mut llm_context.messages));
+                        }
+                        continue;
+                    }
+                }
                 apply_thinking_durations(&mut final_message, thinking_durations);
                 let am = AgentMessage::Assistant(Box::new(final_message.clone()));
                 if added_partial {
@@ -1669,11 +1777,6 @@ async fn prepare_tool_call(
     };
 
     // before_tool_call hook (may block + set terminate, may replace args).
-    // TS hands the callback `args` by reference and lets JS mutate it in place;
-    // Rust hands an immutable borrow, so a rewrite is signalled by
-    // `BeforeToolCallResult::args`. The replacement is applied WITHOUT
-    // re-validation, mirroring TS where the mutation lands after
-    // `validateToolArguments` and is trusted.
     let mut validated_args = validated_args;
     if let Some(before) = &config.before_tool_call {
         let ctx = BeforeToolCallContext {
@@ -1693,9 +1796,6 @@ async fn prepare_tool_call(
             if br.block || br.args.as_ref().is_some_and(|args| args != &validated_args) {
                 background::dismiss(&tool_call.id);
             }
-            if let Some(replacement) = br.args {
-                validated_args = replacement;
-            }
             if br.block {
                 let mut result = create_error_tool_result(
                     &br.reason
@@ -1708,6 +1808,20 @@ async fn prepare_tool_call(
                     result,
                     is_error: true,
                 };
+            }
+            if let Some(replacement) = br.args {
+                // Approval applies to these exact bytes/values. Never coerce a
+                // replacement, rerun the tool shim, or re-enter the hook.
+                if let Err(error) = ai::schema::validate_tool_arguments_exact(
+                    tool.hook_execution_schema(),
+                    &replacement,
+                ) {
+                    return Prepared::Immediate {
+                        result: create_error_tool_result(&error.to_string()),
+                        is_error: true,
+                    };
+                }
+                validated_args = replacement;
             }
         }
     }
@@ -2304,7 +2418,22 @@ async fn execute_prepared_tool_call(
     let executed = std::panic::AssertUnwindSafe(async {
         crate::tool_program::scope(
             capability.clone(),
-            tool.execute(&tool_call.id, args.clone(), child_token, on_update),
+            tool.execute_with_dispatch(
+                &tool_call.id,
+                args.clone(),
+                child_token,
+                on_update,
+                &|| {
+                    // Observer failures must not interfere with dispatch or
+                    // skip draining a program's children.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        emit.try_emit(AgentEvent::ToolExecutionDispatch {
+                            tool_call_id: tool_call.id.clone(),
+                            tool_name: tool_call.name.clone(),
+                        });
+                    }));
+                },
+            ),
         )
         .await
     })
