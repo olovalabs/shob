@@ -88,6 +88,7 @@ impl AppState {
                     }
                     if let Some(mut bridge) = pane.chat.bridge.take() {
                         let mut content_changed = false;
+                        let mut worker_changed = false;
                         let previous = pane.chat.requests.len();
                         pane.chat.requests.retain(agent_interaction::Request::alive);
                         pane.chat.requests.extend(bridge.poll_requests());
@@ -140,6 +141,14 @@ impl AppState {
                                 continue;
                             }
                             let apply_start = std::time::Instant::now();
+                            worker_changed |= match &event {
+                                agent_bridge::AgentEvent::Subagents { .. }
+                                | agent_bridge::AgentEvent::WorkerProgress { .. }
+                                | agent_bridge::AgentEvent::Done | agent_bridge::AgentEvent::Closed => true,
+                                agent_bridge::AgentEvent::ToolUpdate { name, .. } => name == crate::agent_protocol::subagent_tool::NAME,
+                                agent_bridge::AgentEvent::ToolEnd { name, .. } => is_agent_tool(name) || name.eq_ignore_ascii_case("wait"),
+                                _ => false,
+                            };
                             changed |= PaneChat::event_updates_root(&event);
                             content_changed = true;
                             let provider_changed = pane.chat.record_first_response_provider(&event);
@@ -291,7 +300,10 @@ impl AppState {
                             pane.chat.context_counts();
                             changed |= (previous_messages == 0 || context_owner == Some(pane.id))
                                 && pane.chat.messages.len() != previous_messages;
-                            pane.chat.notify_worker_view(cx);
+                            if worker_changed {
+                                pane.chat.sync_worker_preview();
+                                pane.chat.notify_worker_view(cx);
+                            }
                         }
                         if !pane.chat.bridge_needs_context
                             && let Some(id) = bridge.session_id()

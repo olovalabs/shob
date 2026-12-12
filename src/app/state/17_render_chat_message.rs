@@ -477,6 +477,8 @@ impl AppState {
             .child(
                 div()
                     .min_w_0()
+                    .max_w(px(180.0))
+                    .flex_shrink_0()
                     .truncate()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(tokens.text_primary)
@@ -493,7 +495,7 @@ impl AppState {
                     .child(row.status),
             )
             .when_some(row.detail.clone(), |line, detail| {
-                line.child(div().min_w_0().truncate().text_size(px(12.0))
+                line.child(div().flex_1().min_w_0().truncate().text_size(px(12.0))
                     .text_color(tokens.text_muted).child(detail))
             })
             .on_key_down(host.listener({
@@ -550,7 +552,7 @@ impl AppState {
         let worker_id = id.clone();
         let load_id = id.clone();
         let load = cx.spawn(async move |this, cx| {
-            let path = match path {
+            let mut path = match path {
                 Some(path) => Some(path),
                 None if native => None,
                 None => {
@@ -561,41 +563,45 @@ impl AppState {
                         .await
                 }
             };
-            let Some(path) = path else { return };
-            let mut previous = None;
+            let mut reader = subagent_chat::TranscriptReader::default();
             loop {
                 let running = if native {
                     let Ok(Some(running)) = this.update(cx, |this, _| {
-                        let pane = this.pane_mut(pane_id)?;
+                        let pane = this.pane_ref(pane_id)?;
                         let view = pane.chat.worker_view.as_ref()?;
-                        (view.id == load_id && view.index == index).then(|| {
-                            pane.chat.running
-                                && pane.chat.visible_messages().get(index)
-                                    .and_then(|message| message.tool.as_ref())
-                                    .is_some_and(|tool| tool.state == ToolState::Running)
-                        })
+                        if view.id != load_id || view.index != index {
+                            return None;
+                        }
+                        let tool = pane.chat.visible_messages().get(index)?.tool.as_ref()?;
+                        let worker = tool.workers.iter().find(|worker| worker.id == load_id)?;
+                        // The launch receipt can precede creation of the child session.
+                        if path.is_none() {
+                            path = worker.transcript.as_ref()
+                                .filter(|file| file.starts_with(&shob_session_root))
+                                .cloned();
+                        }
+                        Some(pane.chat.running && matches!(worker.status_label(), "Starting" | "Running"))
                     }) else {
                         break;
                     };
                     running
                 } else {
-                    true
+                    path.is_some()
                 };
-                let file = path.clone();
-                let snapshot = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let meta = std::fs::metadata(&file).ok()?;
-                        let stamp = (meta.len(), meta.modified().ok());
-                        if previous == Some(stamp) {
-                            return None;
-                        }
-                        Some((stamp, subagent_chat::read_transcript(&file)?))
-                    })
-                    .await;
-                if let Some((stamp, messages)) = snapshot {
-                    previous = Some(stamp);
-                    if this
+                let Some(file) = path.clone() else {
+                    if !running {
+                        break;
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                    continue;
+                };
+                let (next, update) = cx.background_executor().spawn(async move {
+                    let update = reader.refresh(&file);
+                    (reader, update)
+                }).await;
+                reader = next;
+                if let Some((from, messages)) = update
+                    && this
                         .update(cx, |this, cx| {
                             if let Some(pane) = this.pane_mut(pane_id)
                                 && let Some(view) = pane
@@ -605,7 +611,8 @@ impl AppState {
                                     .filter(|view| view.id == load_id && view.index == index)
                             {
                                 let in_right_panel = view.in_right_panel;
-                                Self::sync_worker_messages(view, messages);
+                                Self::sync_worker_messages(view, from, messages);
+                                pane.chat.sync_worker_preview();
                                 pane.chat.notify_worker_view(cx);
                                 if !in_right_panel {
                                     cx.notify();
@@ -613,9 +620,8 @@ impl AppState {
                             }
                         })
                         .is_err()
-                    {
-                        break;
-                    }
+                {
+                    break;
                 }
                 if !running {
                     break;
@@ -626,6 +632,7 @@ impl AppState {
             }
         });
         pane.chat.worker_view = Some(WorkerView::new(index, id, in_right_panel, load));
+        pane.chat.sync_worker_preview();
         true
     }
 
@@ -756,13 +763,33 @@ impl AppState {
         }
     }
 
-    fn sync_worker_messages(view: &mut WorkerView, mut messages: Vec<Arc<ChatMessage>>) {
+    fn sync_worker_messages(view: &mut WorkerView, from: usize, mut messages: Vec<Arc<ChatMessage>>) {
+        {
+            let mut cache = view.row_cache.borrow_mut();
+            // An appended tool can join the preceding group.
+            cache.invalidate_from(from.saturating_sub(1));
+            cache.activity = None;
+        }
+        let live = view.messages.last().is_some_and(|message| message.streaming);
+        let saved_len = view.messages.len() - usize::from(live);
+        if live && let Some(saved) = messages.iter_mut().skip(saved_len.saturating_sub(from))
+            .find(|message| message.role == ChatRole::Assistant)
+            && let Some(rest) = saved.text.strip_prefix(&view.messages[saved_len].text)
+        {
+            append_chat_stream_delta(&mut view.messages, ChatRole::Assistant, rest, false);
+            finish_chat_streaming(&mut view.messages);
+            let row = &mut view.messages[saved_len];
+            Arc::make_mut(row).source_timestamp = saved.source_timestamp;
+            *saved = row.clone();
+        }
         view.expanded.retain(|&index| {
-            let tool_state = |rows: &[Arc<ChatMessage>]| rows.get(index)?.tool.as_ref().map(|tool| tool.state);
-            tool_state(&view.messages) != Some(ToolState::Running) || tool_state(&messages) == Some(ToolState::Running)
+            if index < from { return true; }
+            let tool_state = |message: &Arc<ChatMessage>| message.tool.as_ref().map(|tool| tool.state);
+            view.messages.get(index).and_then(tool_state) != Some(ToolState::Running)
+                || messages.get(index - from).and_then(tool_state) == Some(ToolState::Running)
         });
         for &index in &view.expanded {
-            if let Some(msg) = messages.get_mut(index)
+            if index >= from && let Some(msg) = messages.get_mut(index - from)
                 && (msg.tool.is_some() || msg.role == ChatRole::Thinking)
             {
                 let row = Arc::make_mut(msg);
@@ -774,7 +801,7 @@ impl AppState {
             }
         }
         for &index in &view.full_output {
-            if let Some(msg) = messages.get_mut(index)
+            if index >= from && let Some(msg) = messages.get_mut(index - from)
                 && msg.tool.is_some()
             {
                 let row = Arc::make_mut(msg);
@@ -783,12 +810,14 @@ impl AppState {
                 }
             }
         }
-        view.messages = messages;
-        {
-            let mut cache = view.row_cache.borrow_mut();
-            cache.invalidate_from(0);
-            cache.activity = None;
-        }
+        view.last_saved_reply = messages.iter().rposition(|message| message.role == ChatRole::Assistant)
+            .map(|index| from + index)
+            .or_else(|| view.last_saved_reply.filter(|&index| index < from));
+        let pending = (live && view.last_saved_reply.is_none_or(|index| index < saved_len))
+            .then(|| view.messages.pop().unwrap());
+        view.messages.truncate(from);
+        view.messages.extend(messages);
+        view.messages.extend(pending);
     }
 
     fn worker_preview_notice(
@@ -805,11 +834,7 @@ impl AppState {
             .filter(|tool| {
                 running && tool.name == crate::agent_protocol::subagent_tool::NAME && tool.state == ToolState::Running
             })
-            .and_then(|tool| tool.output.lines().rev().find(|line| !line.trim().is_empty()))
-            .map(|line| {
-                let start = line.ceil_char_boundary(line.len().saturating_sub(512));
-                SharedString::from(&line[start..])
-            });
+            .and_then(worker_progress);
         let terminal_notice = row
             .result
             .filter(|_| matches!(worker.status_label(), "Failed" | "Cancelled"))
@@ -834,16 +859,9 @@ impl AppState {
             base: Arc::from(self.agent_working_directory_ref(pane)),
         };
         let running = matches!(row.worker.status_label(), "Starting" | "Running");
-        let has_reply = view.messages.iter().any(|message| {
-            matches!(
-                message.role,
-                ChatRole::Assistant | ChatRole::Thinking | ChatRole::Tool
-            )
-        });
-        let report = (!has_reply)
-            .then(|| row.result.filter(|result| !result.is_empty()))
-            .flatten();
-
+        let report = row.result.filter(|result| !result.is_empty() && !view.messages.iter().any(|message| {
+            matches!(message.role, ChatRole::Assistant | ChatRole::Thinking | ChatRole::Tool)
+        }));
         if !view.messages.is_empty() && report.is_none() {
             self.render_chat_transcript(
                 pane_id,
@@ -1137,7 +1155,7 @@ impl AppState {
                 .into_any_element();
         }
 
-        let snapshots = Self::worker_row_snapshots(&rows, visible);
+        let snapshots = Self::worker_row_snapshots(&rows);
         let count = snapshots.len();
         div()
             .id(("subagent-panel-list", pane_id))
@@ -1168,12 +1186,12 @@ impl AppState {
                                 if count == 1 { "subagent" } else { "subagents" }
                             )),
                     )
-                    .children(snapshots.iter().map(|row| {
+                    .children(snapshots.into_iter().map(|row| {
                         Self::render_worker_row_card(
                             "subagent-panel",
                             "subagent-panel-row",
                             pane_id,
-                            row,
+                            &row.with_progress(visible),
                             tokens,
                             &host,
                         )

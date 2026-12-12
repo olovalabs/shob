@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -182,6 +182,40 @@ pub fn structured(name: &str, details: &Value, session: Option<&Path>) -> Vec<Wo
         .collect()
 }
 
+pub(crate) fn rpc_workers(tool_id: &str, details: &Value) -> Vec<Worker> {
+    let workers = structured(crate::agent_protocol::subagent_tool::NAME, details, None);
+    if !workers.is_empty() {
+        return workers;
+    }
+    // Pi's example extension reports ordered results without IDs, including
+    // pending slots. Two parallel calls can use the same agent name.
+    details["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(slot, entry)| {
+            let title = entry["agent"].as_str()?;
+            let status = entry["status"].as_str()?;
+            let result = entry["messages"]
+                .as_array()?
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "assistant")
+                .map(|message| message_text(message, ChatRole::Assistant))
+                .filter(|text| !text.is_empty())
+                .or_else(|| entry["errorMessage"].as_str().map(str::to_owned));
+            Some(Worker {
+                id: format!("{tool_id}:{slot}"),
+                title: title.to_owned(),
+                status: status.to_owned(),
+                transcript: None,
+                result,
+            })
+        })
+        .collect()
+}
+
 // Older Shob logs only stored the rendered OMP tool output.
 pub fn legacy(name: &str, text: &str) -> Vec<Worker> {
     let spawn = is_agent_tool(name) && text.starts_with("Spawned ");
@@ -307,75 +341,137 @@ fn message_text(message: &Value, role: ChatRole) -> String {
         .join("\n\n")
 }
 
-pub fn read_transcript(path: &Path) -> Option<Vec<Arc<ChatMessage>>> {
-    let directory = path.parent()?.canonicalize().ok()?;
-    let path = path.canonicalize().ok()?;
-    if path.parent()? != directory || !path.is_file() {
+// Pi sends the current turn, then a sliding 2 KiB UTF-8 tail prefixed with an ellipsis.
+// Keep the explicit ellipsis if a skipped snapshot left a gap in the live text.
+pub(crate) fn preview_delta<'a>(
+    current: &str,
+    snapshot: &'a str,
+    previous: Option<(u32, usize)>,
+    position: Option<(u32, usize)>,
+) -> Option<&'a str> {
+    let Some(((old_turn, old_end), (turn, end))) = previous.zip(position) else {
+        return snapshot.strip_prefix(current);
+    };
+    if turn != old_turn {
         return None;
     }
-    let file = File::open(&path).ok()?;
-    let reader = BufReader::new(file.take(16 * 1024 * 1024));
-    let mut messages = Vec::new();
-    for line in reader.lines().map_while(Result::ok) {
-        let Ok(record) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        let message = &record["message"];
-        if message["role"] == "toolResult" {
-            if let (Some(id), Some(name)) =
-                (message["toolCallId"].as_str(), message["toolName"].as_str())
-            {
-                crate::push_chat_event(
-                    &mut messages,
-                    crate::agent_bridge::AgentEvent::ToolEnd {
-                        id: Some(id.to_owned()),
-                        name: name.to_owned(),
-                        output: message_text(message, ChatRole::Tool),
-                        failed: message["isError"] == true,
-                    },
-                );
-                let workers = structured(name, &message["details"], Some(&path));
-                if !workers.is_empty() {
-                    crate::push_chat_event(
-                        &mut messages,
-                        crate::agent_bridge::AgentEvent::Subagents {
-                            tool_id: id.to_owned(),
-                            workers,
-                        },
-                    );
+    let added = end.saturating_sub(old_end);
+    let start = snapshot.len().saturating_sub(added);
+    Some(snapshot.get(start..).unwrap_or(snapshot))
+}
+
+#[derive(Default)]
+pub struct TranscriptReader {
+    offset: u64,
+    messages: Vec<Arc<ChatMessage>>,
+}
+
+impl TranscriptReader {
+    /// Child JSONL is append-only. Tool results can also amend a previously emitted row.
+    pub fn refresh(&mut self, path: &Path) -> Option<(usize, Vec<Arc<ChatMessage>>)> {
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        let len = path.metadata().ok()?.len().min(LIMIT);
+        if len == self.offset {
+            return None;
+        }
+        let directory = path.parent()?.canonicalize().ok()?;
+        let path = path.canonicalize().ok()?;
+        if path.parent()? != directory || !path.is_file() {
+            return None;
+        }
+        let mut file = File::open(&path).ok()?;
+        let reset = len < self.offset;
+        if reset {
+            self.offset = 0;
+            self.messages.clear();
+        }
+        file.seek(SeekFrom::Start(self.offset)).ok()?;
+        let mut reader = BufReader::new(file.take(len - self.offset));
+        let mut from = self.messages.len();
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let Ok(bytes) = reader.read_until(b'\n', &mut line) else {
+                break;
+            };
+            if bytes == 0 {
+                break;
+            }
+            match serde_json::from_slice::<Value>(&line) {
+                Ok(record) => {
+                    apply_record(&mut self.messages, &record["message"], &path, &mut from);
                 }
+                Err(_) if !line.ends_with(b"\n") => break,
+                Err(_) => {}
             }
-            continue;
+            self.offset += bytes as u64;
         }
-        let roles: &[ChatRole] = match message["role"].as_str() {
-            Some("user") => &[ChatRole::User],
-            Some("assistant") => &[ChatRole::Thinking, ChatRole::Assistant],
-            _ => continue,
-        };
-        for &role in roles {
-            let text = message_text(message, role);
-            if !text.trim().is_empty() {
-                let mut row = ChatMessage::new(role, text);
-                row.source_timestamp = message["timestamp"].as_u64();
-                messages.push(Arc::new(row));
+        (reset || from < self.messages.len()).then(|| (from, self.messages[from..].to_vec()))
+    }
+}
+
+fn apply_record(
+    messages: &mut Vec<Arc<ChatMessage>>,
+    message: &Value,
+    path: &Path,
+    from: &mut usize,
+) {
+    if message["role"] == "toolResult" {
+        if let (Some(id), Some(name)) =
+            (message["toolCallId"].as_str(), message["toolName"].as_str())
+        {
+            if let Some(index) = crate::running_chat_tool_index(messages, Some(id), name) {
+                *from = (*from).min(index);
             }
-        }
-        for block in message["content"].as_array().into_iter().flatten() {
-            if block["type"] == "toolCall"
-                && let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
-            {
+            crate::push_chat_event(
+                messages,
+                crate::agent_bridge::AgentEvent::ToolEnd {
+                    id: Some(id.to_owned()),
+                    name: name.to_owned(),
+                    output: message_text(message, ChatRole::Tool),
+                    failed: message["isError"] == true,
+                },
+            );
+            let workers = structured(name, &message["details"], Some(path));
+            if !workers.is_empty() {
                 crate::push_chat_event(
-                    &mut messages,
-                    crate::agent_bridge::AgentEvent::ToolStart {
-                        id: Some(id.to_owned()),
-                        name: name.to_owned(),
-                        input: block["arguments"].to_string(),
+                    messages,
+                    crate::agent_bridge::AgentEvent::Subagents {
+                        tool_id: id.to_owned(),
+                        workers,
                     },
                 );
             }
+        }
+        return;
+    }
+    let roles: &[ChatRole] = match message["role"].as_str() {
+        Some("user") => &[ChatRole::User],
+        Some("assistant") => &[ChatRole::Thinking, ChatRole::Assistant],
+        _ => return,
+    };
+    for &role in roles {
+        let text = message_text(message, role);
+        if !text.trim().is_empty() {
+            let mut row = ChatMessage::new(role, text);
+            row.source_timestamp = message["timestamp"].as_u64();
+            messages.push(Arc::new(row));
         }
     }
-    (!messages.is_empty()).then_some(messages)
+    for block in message["content"].as_array().into_iter().flatten() {
+        if block["type"] == "toolCall"
+            && let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
+        {
+            crate::push_chat_event(
+                messages,
+                crate::agent_bridge::AgentEvent::ToolStart {
+                    id: Some(id.to_owned()),
+                    name: name.to_owned(),
+                    input: block["arguments"].to_string(),
+                },
+            );
+        }
+    }
 }
 
 // The first four silhouettes follow the Codex reference. Each bit is one
@@ -492,6 +588,35 @@ mod tests {
     }
 
     #[test]
+    fn rolling_worker_preview_keeps_markdown_above_the_window() {
+        let text = format!("Intro\n\n{}\n\n## Findings\n\n", "abc世界".repeat(400));
+        let mut visible = String::new();
+        let mut previous = None;
+        for end in (100..text.len()).step_by(100).chain([text.len()]) {
+            let end = text.floor_char_boundary(end);
+            let start = text.ceil_char_boundary(end.saturating_sub(2048));
+            let snapshot = if start == 0 {
+                text[..end].to_owned()
+            } else {
+                format!("…{}", &text[start..end])
+            };
+            let position = Some((1, end));
+            let delta = preview_delta(&visible, &snapshot, previous, position).unwrap();
+            previous = position;
+            visible.push_str(delta);
+            assert_eq!(visible, text[..end]);
+        }
+        assert_eq!(
+            preview_delta(&visible, "…after a gap", previous, Some((1, 9000))),
+            Some("…after a gap")
+        );
+        assert_eq!(
+            preview_delta(&visible, "Different response", previous, Some((2, 9000))),
+            None
+        );
+    }
+
+    #[test]
     fn child_transcript_reads_only_visible_conversation_messages() {
         let dir = std::env::temp_dir().join(crate::paths::uid("worker-transcript"));
         fs::create_dir_all(&dir).unwrap();
@@ -503,14 +628,39 @@ mod tests {
             "{\"message\":{\"role\":\"toolResult\",\"content\":[{\"type\":\"text\",\"text\":\"tool log\"}]}}\n",
             "{\"incomplete\""
         )).unwrap();
-        let messages = read_transcript(&path).unwrap();
-        fs::remove_dir_all(dir).unwrap();
+        let mut reader = TranscriptReader::default();
+        let (from, messages) = reader.refresh(&path).unwrap();
+        assert_eq!(from, 0);
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0].text, "Inspect files");
         assert_eq!(messages[1].role, ChatRole::Thinking);
         assert_eq!(messages[1].text, "private");
         assert!(!messages[1].expanded);
         assert_eq!(messages[2].text, "### Report");
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(file, ":true}}").unwrap();
+        file.write_all(
+            b"{\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"t\",\"name\":\"read\",\"arguments\":{}}]}}\n",
+        )
+        .unwrap();
+        let (from, calls) = reader.refresh(&path).unwrap();
+        assert_eq!(from, 3);
+        assert_eq!(
+            calls[0].tool.as_ref().unwrap().state,
+            crate::ToolState::Running
+        );
+        file.write_all(
+            br#"{"message":{"role":"toolResult","toolCallId":"t","toolName":"read","content":"hel"#,
+        )
+        .unwrap();
+        assert!(reader.refresh(&path).is_none());
+        writeln!(file, "lo\"}}}}").unwrap();
+        let (from, calls) = reader.refresh(&path).unwrap();
+        assert_eq!(from, 3);
+        assert_eq!(calls[0].tool.as_ref().unwrap().output, "hello");
+        drop(file);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

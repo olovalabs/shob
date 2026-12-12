@@ -98,6 +98,50 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn subagent_rpc_keeps_parallel_workers_distinct_and_routes_positioned_updates() {
+    let mut messages = Vec::new();
+    let mut send = |record| {
+        for event in decode_event(&record) {
+            crate::push_chat_event(&mut messages, event);
+        }
+    };
+    send(json!({"type":"tool_execution_start","toolName":"subagent","toolCallId":"a"}));
+    send(
+        json!({"type":"tool_execution_update","toolName":"subagent","toolCallId":"a",
+        "partialResult":{"details":{"results":[
+            {"agent":"scout","status":"running","messages":[]},
+            {"agent":"scout","status":"pending","messages":[]}
+        ]}}}),
+    );
+    send(
+        json!({"type":"tool_execution_end","toolName":"subagent","toolCallId":"a",
+        "result":{"details":{"results":[
+            {"agent":"scout","status":"completed","messages":[{"role":"assistant","content":"first"}]},
+            {"agent":"scout","status":"completed","messages":[{"role":"assistant","content":"second"}]}
+        ]}}}),
+    );
+    let rows = crate::subagent_chat::rows(&messages);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].result, Some("first"));
+    assert_eq!(rows[1].result, Some("second"));
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0].tool.as_ref().unwrap().state,
+        crate::ToolState::Completed
+    );
+
+    let events = decode_event(&json!({
+        "type":"tool_execution_update","toolName":"subagent","toolCallId":"b",
+        "partialResult":{"content":[{"text":"Explorer (turn 2)\n…text"}],
+            "details":{"previewTurn":2,"previewBytes":2052}}
+    }));
+    assert!(
+        matches!(&events[..], [AgentEvent::WorkerProgress { tool_id, output, position: (2, 2052) }]
+        if tool_id == "b" && output.ends_with("…text"))
+    );
+}
+
+#[test]
 fn only_settled_or_handled_prompts_complete() {
     assert!(decode_event(&json!({"type":"agent_end"})).is_empty());
     assert!(matches!(

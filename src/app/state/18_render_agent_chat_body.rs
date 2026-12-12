@@ -28,6 +28,10 @@ fn worker_detail(text: &str) -> Option<SharedString> {
     (!line.is_empty()).then(|| clip_tool_text(line, 112).0.into())
 }
 
+fn worker_progress(tool: &ChatTool) -> Option<SharedString> {
+    worker_detail(&tool.preview).or_else(|| worker_detail(&tool.display.view.subtitle))
+}
+
 impl AppState {
     fn render_agent_chat_body(
         &self,
@@ -380,30 +384,15 @@ impl AppState {
             .into_any_element()
     }
 
-    fn worker_row_snapshots(
-        rows: &[subagent_chat::Row<'_>],
-        visible: &[Arc<ChatMessage>],
-    ) -> Vec<WorkerRowSnapshot> {
+    fn worker_row_snapshots(rows: &[subagent_chat::Row<'_>]) -> Vec<WorkerRowSnapshot> {
         rows.iter()
-            .map(|row| {
-                let status = worker_status_label(row.worker.status_label());
-                let mut detail = row.worker.result.as_deref().and_then(worker_detail);
-                if detail.is_none()
-                    && let Some(tool) = visible.get(row.index).and_then(|msg| msg.tool.as_ref())
-                    && tool.name == crate::agent_protocol::subagent_tool::NAME
-                    && (matches!(status, "starting" | "working")
-                        || (status == "was interrupted" && tool.state == ToolState::Failed))
-                {
-                    detail = worker_detail(&tool.preview);
-                }
-                WorkerRowSnapshot {
-                    index: row.index,
-                    id: row.worker.id.clone(),
-                    avatar: row.avatar,
-                    title: row.worker.display_title(),
-                    status,
-                    detail,
-                }
+            .map(|row| WorkerRowSnapshot {
+                index: row.index,
+                id: row.worker.id.clone(),
+                avatar: row.avatar,
+                title: row.worker.display_title(),
+                status: worker_status_label(row.worker.status_label()),
+                detail: row.result.and_then(worker_detail),
             })
             .collect()
     }
@@ -467,7 +456,7 @@ impl AppState {
             return std::rc::Rc::clone(source.row_cache);
         }
         if cache.workers_dirty {
-            cache.workers = Self::worker_row_snapshots(&subagent_chat::rows(visible), visible);
+            cache.workers = Self::worker_row_snapshots(&subagent_chat::rows(visible));
             cache.workers_dirty = false;
         }
         cache.message_count = visible.len();
@@ -576,16 +565,7 @@ impl AppState {
                 if worker_index < workers.len() && workers[worker_index].index < cursor {
                     let mut block = Vec::new();
                     while worker_index < workers.len() && workers[worker_index].index < cursor {
-                        let mut worker = workers[worker_index].clone();
-                        if worker.detail.is_none()
-                            && let Some(tool) = visible[worker.index].tool.as_ref()
-                            && tool.name == crate::agent_protocol::subagent_tool::NAME
-                            && (worker.is_active()
-                                || (worker.status == "was interrupted" && tool.state == ToolState::Failed))
-                        {
-                            worker.detail = worker_detail(&tool.preview);
-                        }
-                        block.push(worker);
+                        block.push(workers[worker_index].clone().with_progress(visible));
                         worker_index += 1;
                     }
                     checkpoints.push(checkpoint);
@@ -830,7 +810,7 @@ impl AppState {
                         div()
                             .text_size(px(13.0))
                             .text_color(tokens.text_muted)
-                            .child("Subagents · transcript only"),
+                            .child("Subagents"),
                     )
                     .children(rendered)
                     .into_any_element()

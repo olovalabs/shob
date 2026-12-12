@@ -319,6 +319,74 @@ mod chat_row_cache_tests {
     }
 
     #[test]
+    fn parallel_subagents_update_in_place_while_parent_streams() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        let name = crate::agent_protocol::subagent_tool::NAME;
+        let details = |call: &str, status: &str, path: bool| AgentEvent::Subagents {
+            tool_id: call.into(),
+            workers: vec![subagent_chat::Worker {
+                id: format!("child-{call}"),
+                title: "Explorer".into(),
+                status: status.into(),
+                transcript: path.then(|| PathBuf::from(format!("{call}.jsonl"))),
+                result: (status != "running").then(|| format!("report {call}")),
+            }],
+        };
+        let preview = |call: &str, text: &str| AgentEvent::ToolUpdate {
+            id: Some(call.into()), name: name.into(), output: text.into(),
+        };
+        for call in ["a", "b"] {
+            let start = AgentEvent::ToolStart {
+                id: Some(call.into()), name: name.into(), input: format!(r#"{{"task":"Inspect {call}"}}"#),
+            };
+            apply(&mut chat, start.clone());
+            apply(&mut chat, start);
+            if call == "b" {
+                apply(&mut chat, preview(call, "Already working"));
+                apply(&mut chat, details(call, "running", true));
+            }
+            apply(&mut chat, AgentEvent::ToolEnd {
+                id: Some(call.into()), name: name.into(), output: format!("Started Explorer (task ID: child-{call})."),
+                failed: false,
+            });
+            apply(&mut chat, details(call, "running", false));
+        }
+        let cache = build(&chat);
+        assert!(matches!(&cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
+            if rows.len() == 2 && rows.iter().all(WorkerRowSnapshot::is_active)
+            && rows[0].detail.as_deref() == Some("Inspect a")
+            && rows[1].detail.as_deref() == Some("Already working")));
+        apply(&mut chat, AgentEvent::Thinking("Plan".into()));
+        apply(&mut chat, preview("a", "Searching"));
+        assert!(chat.messages.last().unwrap().streaming);
+        apply(&mut chat, details("a", "running", true));
+        apply(&mut chat, AgentEvent::Text("Parent ".into()));
+        build(&chat);
+        for text in ["Reading", "Checking"] {
+            apply(&mut chat, preview("a", text));
+            build(&chat);
+            assert!(matches!(&cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
+                if rows[0].detail.as_deref() == Some(text)));
+        }
+        apply(&mut chat, details("b", "completed", true));
+        apply(&mut chat, preview("b", "Stale"));
+        apply(&mut chat, details("b", "running", false));
+        assert_eq!(chat_activity(&chat.messages), "Writing a response…");
+        assert!(append_chat_stream_delta(&mut chat.messages, ChatRole::Assistant, "answer", true));
+        apply(&mut chat, details("a", "failed", true));
+        assert_eq!(chat.messages.len(), 4);
+        assert_eq!(chat.messages[3].text, "Parent answer");
+        assert!(chat.messages[3].streaming);
+        assert_eq!(chat.messages[0].tool.as_ref().unwrap().state, ToolState::Failed);
+        assert_eq!(chat.messages[1].tool.as_ref().unwrap().state, ToolState::Completed);
+        apply(&mut chat, AgentEvent::Done);
+        build(&chat);
+        assert!(matches!(&cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
+            if rows.len() == 2 && rows[0].status == "failed" && rows[1].status == "finished"
+            && rows[1].detail.as_deref() == Some("report b")));
+    }
+
+    #[test]
     fn joined_worker_shows_progress_and_does_not_stay_running_without_a_final_report() {
         let mut chat = PaneChat { running: true, ..Default::default() };
         let name = crate::agent_protocol::subagent_tool::NAME.to_owned();
@@ -473,6 +541,13 @@ fn script_activity(tool: &ChatTool) -> &'static str {
 
 /// Describe only activity supported by events from the current turn.
 fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
+    if let Some(message) = messages.last().filter(|message| message.streaming) {
+        match message.role {
+            ChatRole::Thinking => return ("Thinking…".into(), false),
+            ChatRole::Assistant => return ("Writing a response…".into(), false),
+            _ => {}
+        }
+    }
     let mut tools = messages
         .iter()
         .rev()
@@ -504,12 +579,7 @@ fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
             true,
         );
     }
-    let label = match messages.last().filter(|message| message.streaming) {
-        Some(message) if message.role == ChatRole::Thinking => "Thinking…",
-        Some(message) if message.role == ChatRole::Assistant => "Writing a response…",
-        _ => "Waiting for the agent…",
-    };
-    (label.to_owned(), false)
+    ("Waiting for the agent…".into(), false)
 }
 
 #[cfg(test)]

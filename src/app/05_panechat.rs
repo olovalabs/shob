@@ -68,6 +68,34 @@ impl PaneChat {
         }
     }
 
+    fn sync_worker_preview(&mut self) {
+        let Some(view) = self.worker_view.as_mut() else { return };
+        let Some(tool) = self.messages.get(view.index)
+            .and_then(|message| message.tool.as_ref())
+            .filter(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME)
+        else { return };
+        let Some(worker) = tool.workers.iter().find(|worker| worker.id == view.id) else { return };
+        if matches!(worker.status_label(), "Starting" | "Running") {
+            // A turn/activity header can arrive before the previous turn reaches disk.
+            if let Some(text) = worker.result.as_deref().filter(|text| !text.trim().is_empty()) {
+                view.sync_preview(Some(text), None);
+            } else if tool.workers.len() == 1
+                && let Some((_, text)) = tool.output.split_once('\n')
+                && !text.trim().is_empty()
+            {
+                view.sync_preview(Some(text), tool.worker_position);
+            }
+        } else if worker.status_label() == "Completed" && worker.transcript.is_some() {
+            // Keep the visible answer until the final transcript read replaces it.
+            if view.messages.last().is_some_and(|message| message.streaming) {
+                view.invalidate_message_row(view.messages.len() - 1);
+                finish_chat_streaming(&mut view.messages);
+            }
+        } else {
+            view.sync_preview(None, None);
+        }
+    }
+
     fn notify_worker_view(&self, cx: &mut App) {
         if let Some(view) = &self.worker_view {
             if view.in_right_panel {
@@ -86,7 +114,7 @@ impl PaneChat {
 
     fn event_updates_root(event: &agent_bridge::AgentEvent) -> bool {
         use agent_bridge::AgentEvent;
-        !matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_))
+        !matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::WorkerProgress { .. })
             && !matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
     }
 
@@ -409,7 +437,7 @@ impl PaneChat {
         }
         let mut from = tail;
         match event {
-            AgentEvent::Codemode { tool_id, .. } => {
+            AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. } => {
                 if let Some(index) = self.messages.iter().rposition(|message| {
                     message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {
@@ -427,47 +455,23 @@ impl PaneChat {
             AgentEvent::Subagents { tool_id, .. } => {
                 cache.invalidate_workers();
                 if let Some(index) = self.messages.iter().rposition(|message| {
-                    message
-                        .tool
-                        .as_ref()
-                        .is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
+                    message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {
                     from = from.min(index);
                 }
             }
-            AgentEvent::ToolStart { id: Some(id), .. }
-            | AgentEvent::AcpToolStart { id: Some(id), .. } => {
-                if let Some(index) = self.messages.iter().rposition(|message| {
-                    message.tool.as_ref().is_some_and(|tool| {
-                        tool.id.as_ref() == Some(id) && !tool.workers.is_empty()
+            AgentEvent::ToolStart { id: Some(id), name, .. }
+            | AgentEvent::AcpToolStart { id: Some(id), name, .. } => {
+                if let Some(index) = turn_tool_index(&self.messages, id)
+                    && self.messages[index].tool.as_ref().is_some_and(|tool| {
+                        !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
                     })
-                }) {
+                {
                     from = from.min(index);
                 }
             }
             AgentEvent::ToolUpdate { id, name, .. } | AgentEvent::ToolEnd { id, name, .. } => {
-                if let Some(offset) = self
-                    .messages
-                    .iter()
-                    .rev()
-                    .take_while(|message| message.role != ChatRole::User)
-                    .enumerate()
-                    .filter_map(|(offset, message)| {
-                        message
-                            .tool
-                            .as_ref()
-                            .filter(|tool| {
-                                tool.state == ToolState::Running
-                                    && match id {
-                                        Some(id) => tool.id.as_ref() == Some(id),
-                                        None => tool.id.is_none() && tool.name == *name,
-                                    }
-                            })
-                            .map(|_| offset)
-                    })
-                    .last()
-                {
-                    let index = self.messages.len() - 1 - offset;
+                if let Some(index) = running_chat_tool_index(&self.messages, id.as_deref(), name) {
                     from = from.min(index);
                 }
                 if matches!(event, AgentEvent::ToolEnd { .. })
@@ -560,6 +564,8 @@ impl WorkerView {
             conversation_key,
             in_right_panel,
             messages: Vec::new(),
+            last_saved_reply: None,
+            preview_position: None,
             expanded: HashSet::new(),
             full_output: HashSet::new(),
             toggled_rows: HashSet::new(),
@@ -567,6 +573,44 @@ impl WorkerView {
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
             _load: Some(load),
+        }
+    }
+
+    fn sync_preview(&mut self, text: Option<&str>, position: Option<(u32, usize)>) {
+        let previous = std::mem::replace(&mut self.preview_position, position);
+        let live = self.messages.last().filter(|message| message.streaming);
+        let index = self.messages.len() - usize::from(live.is_some());
+        if let (Some(message), Some(text)) = (live, text)
+            && let Some(delta) = subagent_chat::preview_delta(&message.text, text, previous, position)
+        {
+            if !delta.is_empty() {
+                self.invalidate_message_row(index);
+                append_chat_stream_delta(&mut self.messages, ChatRole::Assistant, delta, false);
+            }
+            return;
+        }
+        if live.is_none() {
+            let Some(text) = text else { return };
+            if previous.zip(position).is_none_or(|(old, new)| old.0 == new.0)
+                && let Some(saved) = self.last_saved_reply.map(|index| self.messages[index].text.as_str())
+            {
+                let preview = text.trim_end();
+                if saved.starts_with(preview) || preview.strip_prefix('…').is_some_and(|tail| saved.contains(tail)) {
+                    return;
+                }
+            }
+        }
+        {
+            let mut cache = self.row_cache.borrow_mut();
+            cache.invalidate_from(index);
+            cache.activity = None;
+        }
+        self.messages.truncate(index);
+        if let Some(text) = text {
+            let mut message = ChatMessage::new(ChatRole::Assistant, text.to_owned());
+            message.streaming = true;
+            refresh_stream_view(&mut message, true);
+            self.messages.push(Arc::new(message));
         }
     }
 

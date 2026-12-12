@@ -245,7 +245,12 @@ fn raw_message(index: usize, message: &ChatMessage) -> RawMessage<'_> {
             id: tool.id.as_deref(),
             name: &tool.name,
             input: tool.display.input.as_ref(),
-            output: tool.output.as_ref(),
+            output: match tool.workers.as_slice() {
+                [worker] if tool.name == crate::agent_protocol::subagent_tool::NAME => {
+                    worker.result.as_deref().unwrap_or(&tool.output)
+                }
+                _ => &tool.output,
+            },
             state: tool.state,
             web_sources: &tool.web_sources,
         }),

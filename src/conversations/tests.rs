@@ -418,6 +418,12 @@ fn running_tools_are_not_left_spinning() {
         name: name.clone(),
         input: "".into(),
     });
+    log.append_event(&AgentEvent::ToolEnd {
+        id: Some("t2".into()),
+        name: name.clone(),
+        output: "Started Explorer (task ID: child).".into(),
+        failed: false,
+    });
     log.append_event(&AgentEvent::ToolUpdate {
         id: Some("t2".into()),
         name,

@@ -278,7 +278,8 @@ impl Log {
     pub fn append_event_at(&mut self, event: &AgentEvent, at_ms: Option<u64>) {
         // Native worker previews are replaceable snapshots. The child transcript
         // and final tool result are durable, not repeated copies of the live tail.
-        if matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
+        if matches!(event, AgentEvent::WorkerProgress { .. })
+            || matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
             || matches!(event, AgentEvent::Codemode { report, .. } if report.elapsed_ms.is_none())
         {
             return;
@@ -405,7 +406,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
             output: capped(output, MAX_ENTRY_BYTES),
             failed: *failed,
         },
-        AgentEvent::Codemode { .. } => event.clone(),
+        AgentEvent::Codemode { .. } | AgentEvent::WorkerProgress { .. } => event.clone(),
         AgentEvent::Subagents { tool_id, workers } => AgentEvent::Subagents {
             tool_id: tool_id.clone(),
             workers: workers

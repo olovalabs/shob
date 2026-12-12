@@ -445,6 +445,12 @@ fn chat_thinking_row(
     row
 }
 
+fn turn_tool_index(messages: &[Arc<ChatMessage>], id: &str) -> Option<usize> {
+    messages.iter().enumerate().rev()
+        .take_while(|(_, message)| message.role != ChatRole::User)
+        .find_map(|(index, message)| (message.tool.as_ref()?.id.as_deref() == Some(id)).then_some(index))
+}
+
 fn running_chat_tool_index(messages: &[Arc<ChatMessage>], id: Option<&str>, name: &str) -> Option<usize> {
     // An absent ID cannot distinguish concurrent calls with the same name.
     // Associate those events with the oldest matching running call.
@@ -503,8 +509,25 @@ fn update_chat_tool(
     output: String,
     state: ToolState,
     live: bool,
+    worker_position: Option<(u32, usize)>,
 ) {
-    let existing = running_chat_tool_index(messages, id.as_deref(), &name);
+    let existing = if name == crate::agent_protocol::subagent_tool::NAME && let Some(id) = id.as_deref() {
+        let index = turn_tool_index(messages, id);
+        if let Some(tool) = index.and_then(|i| messages[i].tool.as_ref()) {
+            // Pi ends the launch call before the worker. Its structured report settles the row.
+            if tool.state != ToolState::Running
+                || (state == ToolState::Completed && !tool.workers.is_empty())
+            {
+                return;
+            }
+        }
+        index
+    } else {
+        running_chat_tool_index(messages, id.as_deref(), &name)
+    };
+    if existing.is_none() {
+        finish_chat_streaming(messages);
+    }
     let shell = existing
         .and_then(|index| messages[index].tool.as_ref())
         .map_or_else(|| is_shell_tool(&name), |tool| tool.display.view.title == "Shell");
@@ -533,11 +556,12 @@ fn update_chat_tool(
     if let Some(index) = existing {
         let message = Arc::make_mut(&mut messages[index]);
         let tool = message.tool.as_mut().expect("matched a tool message");
+        tool.worker_position = worker_position;
         subagent_chat::update_workers(&mut tool.workers, workers);
         if state != ToolState::Running {
             tool.expanded = false;
             tool.feedback_at = live.then(std::time::Instant::now);
-            if tool.name == crate::agent_protocol::subagent_tool::NAME {
+            if state == ToolState::Failed && tool.name == crate::agent_protocol::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
             }
         } else if tool.output.is_empty() && !full.is_empty() {
@@ -567,6 +591,7 @@ fn update_chat_tool(
             plan_id: None,
             tool: Some(ChatTool {
                 workers,
+                worker_position,
                 web_sources: if state == ToolState::Completed {
                     web_sources(&name, &full)
                 } else {
@@ -1006,24 +1031,19 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             if let Some(id) = id.as_deref() {
                 crate::stream_timing::tool_applied(id);
             }
-            // Finalize the streaming block before the tool card becomes the
-            // newest message; finalization only looks at the tail.
-            finish_chat_streaming(messages);
             let mut display = ToolDisplay::new(&name, &input);
             display.acp_kind = acp_kind;
-            if let Some(id) = id.as_deref()
-                && let Some(tool) = messages.iter_mut().rev().find_map(|message| {
-                    let tool = message.tool.as_ref()?;
-                    if tool.id.as_deref() != Some(id) || tool.workers.is_empty() {
-                        return None;
-                    }
-                    Arc::make_mut(message).tool.as_mut()
+            if let Some(index) = id.as_deref().and_then(|id| turn_tool_index(messages, id))
+                && messages[index].tool.as_ref().is_some_and(|tool| {
+                    !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
                 })
             {
+                let tool = Arc::make_mut(&mut messages[index]).tool.as_mut().unwrap();
                 tool.display = display;
                 tool.name = name;
                 return;
             }
+            finish_chat_streaming(messages);
             let expanded = chat_batch::is_batch(&name);
             messages.push(Arc::new(ChatMessage {
                 role: ChatRole::Tool,
@@ -1031,6 +1051,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 plan_id: None,
                 tool: Some(ChatTool {
                     workers: Vec::new(),
+                    worker_position: None,
                     web_sources: Vec::new(),
                     id,
                     name,
@@ -1061,9 +1082,13 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             }));
             return;
         }
+        agent_bridge::AgentEvent::WorkerProgress { tool_id, output, position } => {
+            update_chat_tool(messages, Some(tool_id), crate::agent_protocol::subagent_tool::NAME.into(), output,
+                ToolState::Running, live, Some(position));
+            return;
+        }
         agent_bridge::AgentEvent::ToolUpdate { id, name, output } => {
-            finish_chat_streaming(messages);
-            update_chat_tool(messages, id, name, output, ToolState::Running, live);
+            update_chat_tool(messages, id, name, output, ToolState::Running, live, None);
             return;
         }
         agent_bridge::AgentEvent::ToolEnd {
@@ -1072,7 +1097,6 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             output,
             failed,
         } => {
-            finish_chat_streaming(messages);
             update_chat_tool(
                 messages,
                 id,
@@ -1084,6 +1108,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     ToolState::Completed
                 },
                 live,
+                None,
             );
             return;
         }
@@ -1105,16 +1130,9 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             return;
         }
         agent_bridge::AgentEvent::Subagents { tool_id, workers } => {
-            if let Some(message) = messages.iter_mut().rev().find(|message| {
-                message
-                    .tool
-                    .as_ref()
-                    .is_some_and(|tool| tool.id.as_deref() == Some(tool_id.as_str()))
-            }) {
-                if let Some(tool) = Arc::make_mut(message).tool.as_mut() {
-                    subagent_chat::update_workers(&mut tool.workers, workers);
-                }
-            } else {
+            let index = messages.iter().rposition(|message| {
+                message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(&tool_id))
+            }).unwrap_or_else(|| {
                 push_chat_event_inner(
                     messages,
                     agent_bridge::AgentEvent::ToolStart {
@@ -1124,11 +1142,34 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     },
                     live,
                 );
-                if let Some(tool) = messages
-                    .last_mut()
-                    .and_then(|message| Arc::make_mut(message).tool.as_mut())
-                {
-                    subagent_chat::update_workers(&mut tool.workers, workers);
+                messages.len() - 1
+            });
+            let tool = Arc::make_mut(&mut messages[index]).tool.as_mut().unwrap();
+            subagent_chat::update_workers(&mut tool.workers, workers);
+            if tool.name == crate::agent_protocol::subagent_tool::NAME && tool.workers.len() > 1 {
+                tool.state = if tool.workers.iter().any(|w| matches!(w.status_label(), "Starting" | "Running")) {
+                    ToolState::Running
+                } else if tool.workers.iter().all(|w| w.status_label() == "Completed") {
+                    ToolState::Completed
+                } else {
+                    ToolState::Failed
+                };
+            }
+            if tool.name == crate::agent_protocol::subagent_tool::NAME
+                && let [worker] = tool.workers.as_mut_slice()
+            {
+                match worker.status_label() {
+                    "Starting" | "Running" if tool.state == ToolState::Completed => {
+                        // The launch receipt is not a progress preview.
+                        tool.output = SharedString::default();
+                        tool.preview = SharedString::default();
+                        tool.preview_truncated = false;
+                        tool.state = ToolState::Running;
+                    }
+                    "Starting" | "Running" if tool.state == ToolState::Failed => worker.mark_interrupted(),
+                    "Completed" => tool.state = ToolState::Completed,
+                    "Failed" | "Cancelled" => tool.state = ToolState::Failed,
+                    _ => {}
                 }
             }
             return;
@@ -1516,6 +1557,8 @@ struct WorkerView {
     conversation_key: String,
     in_right_panel: bool,
     messages: Vec<Arc<ChatMessage>>,
+    last_saved_reply: Option<usize>,
+    preview_position: Option<(u32, usize)>,
     expanded: HashSet<usize>,
     full_output: HashSet<usize>,
     toggled_rows: HashSet<ChatRowKey>,
@@ -1549,6 +1592,19 @@ struct WorkerRowSnapshot {
 impl WorkerRowSnapshot {
     fn is_active(&self) -> bool {
         matches!(self.status, "is starting" | "is working")
+    }
+
+    fn with_progress(mut self, visible: &[Arc<ChatMessage>]) -> Self {
+        if let Some(tool) = visible[self.index].tool.as_ref()
+            && tool.name == crate::agent_protocol::subagent_tool::NAME
+        {
+            if self.is_active() {
+                self.detail = worker_progress(tool);
+            } else if self.status == "was interrupted" && tool.state == ToolState::Failed {
+                self.detail = worker_detail(&tool.preview);
+            }
+        }
+        self
     }
 }
 

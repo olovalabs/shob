@@ -1196,7 +1196,16 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
             AgentEvent::ToolStart {
                 id: Some("sub-1".into()),
                 name: crate::agent_protocol::subagent_tool::NAME.into(),
-                input: String::new(),
+                input: r#"{"task":"Inspect terminal hot path"}"#.into(),
+            },
+        );
+        push_chat_event(
+            &mut pane.chat.messages,
+            AgentEvent::ToolEnd {
+                id: Some("sub-1".into()),
+                name: crate::agent_protocol::subagent_tool::NAME.into(),
+                output: "Started Explorer (task ID: Explorer).".into(),
+                failed: false,
             },
         );
         push_chat_event(
@@ -1221,14 +1230,19 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.update_window_entity(&state, |state, _, cx| {
         let pane = state.pane_mut(pane_id).unwrap();
-        push_chat_event(
-            &mut pane.chat.messages,
-            AgentEvent::ToolUpdate {
-                id: Some("sub-1".into()),
-                name: crate::agent_protocol::subagent_tool::NAME.into(),
-                output: "Native worker preview".into(),
-            },
-        );
+        push_chat_event(&mut pane.chat.messages, AgentEvent::Text("I’m reviewing the renderer ".into()));
+        let preview = "Checking how the parser handles bursts of output.";
+        let update = AgentEvent::WorkerProgress {
+            tool_id: "sub-1".into(),
+            position: (2, preview.len()),
+            output: format!("Explorer (turn 2)\n{preview}"),
+        };
+        pane.chat.observe_status(&update);
+        push_chat_event(&mut pane.chat.messages, update);
+        assert!(append_chat_stream_delta(&mut pane.chat.messages, ChatRole::Assistant,
+            "while Explorer checks the parser.", true));
+        publish_chat_stream(pane.chat.messages.last_mut().unwrap());
+        pane.chat.notify_content(cx);
         let view = pane.chat.worker_view.as_mut().expect("worker view open");
         let mut messages = vec![Arc::new(ChatMessage::new(
             ChatRole::User,
@@ -1263,7 +1277,8 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
                 input: "{\"path\":\"src/main.rs\"}".into(),
             },
         );
-        AppState::sync_worker_messages(view, messages);
+        AppState::sync_worker_messages(view, 0, messages);
+        pane.chat.sync_worker_preview();
         pane.chat.notify_worker_view(cx);
         cx.notify();
     });
@@ -1271,6 +1286,22 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
     assert!(cx.debug_bounds("tool-panel-subagents").is_some());
     assert!(cx.debug_bounds("subagent-progress").is_some());
+    assert!(cx.debug_bounds("agent-follow-up-panel").is_none());
+    state.read_with(&cx, |state, _| {
+        let chat = &state.pane_ref(pane_id).unwrap().chat;
+        let view = chat.worker_view.as_ref().unwrap();
+        let cache = view.row_cache.borrow();
+        assert!(matches!(&cache.rows[cache.list_item_count() - 1],
+            ChatRow::Message { message, live: true, .. }
+            if message.streaming && message.role == ChatRole::Assistant
+                && message.text == "Checking how the parser handles bursts of output."));
+        assert_eq!(chat.messages.last().unwrap().text, "I’m reviewing the renderer while Explorer checks the parser.");
+    });
+    if let Some(dir) = std::env::var_os("SHOB_CHAT_SPLIT_SCREENSHOT_DIR") {
+        cx.update(|window, _| {
+            window.render_to_image().unwrap().save(PathBuf::from(dir).join("subagent-stream.png")).unwrap();
+        });
+    }
     let parent_row = cx
         .debug_bounds("subagent-row-Explorer")
         .expect("parent subagent row stays visible on the left");
@@ -1328,6 +1359,28 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     cx.update_window_entity(&state, |state, _, cx| {
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;
         let worker = chat.worker_view.as_mut().unwrap();
+        let first = "Checking how the parser handles bursts of output.\n\n";
+        let initial = format!("{first}A longer");
+        worker.sync_preview(Some(&initial), Some((2, initial.len())));
+        let chunk = worker.messages[4].stream.as_ref().unwrap().settled.chunk(0).unwrap();
+        let next = format!("{first}A longer **reply**");
+        worker.sync_preview(Some(&next), Some((2, next.len())));
+        let full = format!("{first}A longer **reply** with UTF-8: 世界");
+        worker.sync_preview(Some("…longer **reply** with UTF-8: 世界"), Some((2, full.len())));
+        assert_eq!(worker.messages.len(), 5);
+        assert_eq!(worker.messages[4].text, full);
+        assert_eq!(worker.messages[4].stream.as_ref().unwrap().settled.chunk(0).unwrap().as_ptr(),
+            chunk.as_ptr(), "the previously laid-out paragraph must survive later snapshots");
+        let saved = vec![Arc::new(ChatMessage::new(ChatRole::Assistant, full.clone()))];
+        AppState::sync_worker_messages(worker, 4, saved);
+        worker.sync_preview(Some("…longer **reply** with UTF-8: 世界"), Some((2, full.len())));
+        assert_eq!(worker.messages.len(), 5);
+        assert!(!worker.messages[4].streaming);
+        assert!(worker.messages[1].tool.as_ref().unwrap().expanded);
+        worker.sync_preview(Some("New turn"), Some((3, full.len() + 8)));
+        assert_eq!(worker.messages[5].text, "New turn");
+        worker.sync_preview(None, None);
+        assert_eq!(worker.messages.last().unwrap().text, full);
         worker.list_state.follow_tail();
         for index in 0..40 {
             worker.messages.push(Arc::new(ChatMessage::new(
@@ -1364,6 +1417,26 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         cx.draw_frame().unwrap();
         assert_eq!(follows(&cx), following);
         assert_eq!(cx.debug_bounds("scroll-to-bottom-btn").is_none(), following);
+        let anchor = |cx: &gpui::VisualTestContext| state.read_with(cx, |state, _| {
+            state.pane_ref(pane_id).unwrap().chat.worker_view.as_ref().unwrap()
+                .list_state.logical_scroll_top()
+        });
+        let before = anchor(&cx);
+        let snapshots = if following {
+            // Growing the last line without wrapping must not move the viewport.
+            ["Another paragraph.\n\nNext line.", "Another paragraph.\n\nNext line. A", "Another paragraph.\n\nNext line. And"]
+        } else {
+            ["Another paragraph", "Another paragraph.\n\nNext", "Another paragraph.\n\nNext line"]
+        };
+        for text in snapshots {
+            cx.update_window_entity(&state, |state, _, cx| {
+                let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+                chat.worker_view.as_mut().unwrap().sync_preview(Some(text), Some((4, text.len())));
+                chat.notify_worker_view(cx);
+            });
+            cx.draw_frame().unwrap();
+            assert_eq!(anchor(&cx), before, "worker streaming moved the reader (following={following})");
+        }
     }
 
     // Back inside the Subagents tab returns to the subagents list inside the right panel.

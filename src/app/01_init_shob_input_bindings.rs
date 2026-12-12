@@ -290,6 +290,7 @@ const MAX_CHAT_TOOL_DETAILS: usize = if crate::agent_protocol::MAX_BATCH_CALLS >
 #[derive(Clone)]
 struct ChatTool {
     workers: Vec<subagent_chat::Worker>,
+    worker_position: Option<(u32, usize)>,
     web_sources: Vec<String>,
     id: Option<String>,
     name: String,

@@ -713,7 +713,7 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
                 } else {
                     "partialResult"
                 };
-                let workers = crate::subagent_chat::structured(name, &record[key]["details"], None);
+                let workers = crate::subagent_chat::rpc_workers(id, &record[key]["details"]);
                 if !workers.is_empty() {
                     events.push(AgentEvent::Subagents {
                         tool_id: id.into(),
