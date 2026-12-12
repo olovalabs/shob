@@ -111,3 +111,27 @@ pub(super) async fn query(cwd: &Path, args: &Value) -> Result<Value> {
     if result.to_string().len() > 65536 { return Err("Result exceeds 64 KiB. Narrow the query.".into()); }
     Ok(json!({"server":server,"result":result,"truncated":truncated}))
 }
+
+#[test]
+#[ignore = "requires Python 3"]
+fn rpc_handles_interleaved_notifications_and_replies() {
+    smol::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut server = Worker::spawn(dir.path(), python(), &["-I", "-u", "-c", r#"
+import json, sys
+def send(obj):
+    body=json.dumps(obj).encode()
+    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n'%len(body)+body)
+    sys.stdout.buffer.flush()
+send({"method":"window/logMessage","params":{}})
+send({"id":7,"method":"unsupported"})
+size=int(sys.stdin.buffer.readline().split(b':')[1])
+sys.stdin.buffer.readline()
+reply=json.loads(sys.stdin.buffer.read(size))
+assert reply["id"]==7 and reply["error"]["code"]==-32601
+send({"id":2,"result":[{"name":"test"}]})
+"#]).unwrap();
+        let result = deadline(5, server.response(2)).await.unwrap();
+        assert_eq!(result[0]["name"], "test");
+    });
+}

@@ -14,6 +14,7 @@ class Output:
     def flush(self):
         pass
 
+sys.path.insert(0, ".")
 scope = {"__name__": "__main__"}
 for line in sys.stdin:
     out = Output()

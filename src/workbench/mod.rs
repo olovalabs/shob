@@ -136,3 +136,43 @@ impl Workbench {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workbench_rejects_unrecognized_requests() {
+        smol::block_on(async {
+            let state = Workbench::default();
+            let root = tempfile::tempdir().unwrap();
+            for request in [json!({}), json!({"action":"shell"}), json!({"action":"cancel","id":1}),
+                            json!({"action":"debug","path":"test.py","line":0})] {
+                assert!(state.run(root.path(), request).await.is_err());
+            }
+            assert_eq!(state.run(root.path(), json!({"action":"status"})).await.unwrap(), json!([]));
+        });
+    }
+
+    #[test]
+    #[ignore = "requires Python 3 and Node on PATH"]
+    fn persistent_cells_reset_and_debug() {
+        smol::block_on(async {
+            let state = Workbench::default();
+            let root = tempfile::tempdir().unwrap();
+            for action in ["python", "javascript"] {
+                for code in ["x = 39", "x + 3"] {
+                    let response = state.run(root.path(), json!({"action":action,"code":code})).await.unwrap();
+                    assert_eq!(response["ok"], true);
+                    if code == "x + 3" { assert_eq!(response["output"], "42\n"); }
+                }
+                let response = state.run(root.path(), json!({"action":action,"code":"x","reset":true})).await.unwrap();
+                assert_eq!(response["ok"], false);
+            }
+            std::fs::write(root.path().join("sample.py"), "x = 5\ny = x + 2\n").unwrap();
+            let result = state.run(root.path(), json!({"action":"debug","path":"sample.py",
+                "line":2,"variables":["x"]})).await.unwrap();
+            assert_eq!(result["variables"]["x"], "5");
+        });
+    }
+}

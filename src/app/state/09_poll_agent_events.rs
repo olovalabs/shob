@@ -119,6 +119,9 @@ impl AppState {
                             .map(|started| (trace, started));
                         let drain_start = std::time::Instant::now();
                         let drained = bridge.poll();
+                        if bridge.jobs().is_some_and(|jobs| jobs.take_changed()) {
+                            changed = true;
+                        }
                         crate::stream_timing::record_since("ui.drain", drain_start);
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {

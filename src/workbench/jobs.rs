@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Default)]
 pub(crate) struct Jobs {
     next: AtomicU64,
+    changed: Arc<std::sync::atomic::AtomicBool>,
     rows: Mutex<VecDeque<Job>>,
 }
 
@@ -71,6 +72,10 @@ async fn command(cwd: &Path, action: &str, path: Option<&str>) -> Result<Vec<Str
 }
 
 impl Jobs {
+    pub(crate) fn take_changed(&self) -> bool {
+        self.changed.swap(false, Ordering::AcqRel)
+    }
+
     pub(crate) fn labels(&self) -> Vec<(u64, String, bool)> {
         let Ok(rows) = self.rows.try_lock() else { return Vec::new() };
         rows.iter().rev().take(4).map(|row| {
@@ -114,7 +119,13 @@ impl Jobs {
         if rows.len() >= 4 && let Some(pos) = rows.iter().position(|j| j.done.lock().unwrap().is_some()) {
             rows.remove(pos);
         }
-        let mut child = Command::new(&argv[0]).args(&argv[1..]).current_dir(cwd)
+        let mut launch = std::process::Command::new(&argv[0]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            launch.process_group(0);
+        }
+        let mut child = Command::from(launch).args(&argv[1..]).current_dir(cwd)
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .kill_on_drop(true).spawn().map_err(err)?;
         let stdout = child.stdout.take().ok_or("missing stdout")?;
@@ -125,6 +136,8 @@ impl Jobs {
         let log = Arc::new(Mutex::new(VecDeque::new()));
         rows.push_back(Job { id, command: label.clone(), done: done.clone(), log: log.clone(), stop });
         drop(rows);
+        self.changed.store(true, Ordering::Release);
+        let changed = self.changed.clone();
         smol::spawn(async move {
             let drain_both = smol::future::zip(drain(stdout, log.clone()), drain(stderr, log));
             let result = smol::future::race(async {
@@ -134,11 +147,47 @@ impl Jobs {
                 smol::future::race(async { let _ = cancel.recv().await; "cancelled" },
                     async { smol::Timer::after(Duration::from_secs(900)).await; "timed out" }).await.to_owned()
             }).await;
+            #[cfg(unix)]
+            if matches!(result.as_str(), "cancelled" | "timed out")
+                && matches!(child.try_status(), Ok(None))
+                && let Ok(pid) = i32::try_from(child.id())
+                && pid > 1
+            {
+                // SAFETY: this live child was spawned as its own process-group
+                // leader. Signal only that group, never the desktop's group.
+                unsafe { libc::kill(-pid, libc::SIGKILL); }
+            }
             drop(child);
             *done.lock().unwrap() = Some(result);
+            changed.store(true, Ordering::Release);
             crate::agent_bridge::signal_wake();
         }).detach();
         crate::agent_bridge::signal_wake();
         Ok(json!({"started":id,"command":label}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_integration_target_and_related_python_test() {
+        smol::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::write(root.join("Cargo.toml"), "").unwrap();
+            assert_eq!(command(root, "test", Some("tests/parse.rs")).await.unwrap(),
+                ["cargo", "test", "--test", "parse"]);
+            assert_eq!(command(root, "test", Some("tests/--help.rs")).await.unwrap(),
+                ["cargo", "test"]);
+            let py = tempfile::tempdir().unwrap();
+            let root = py.path();
+            std::fs::write(root.join("pyproject.toml"), "").unwrap();
+            std::fs::create_dir(root.join("tests")).unwrap();
+            std::fs::write(root.join("tests/test_api.py"), "").unwrap();
+            assert_eq!(command(root, "test", Some("src/api.py")).await.unwrap().len(), 5);
+            assert_eq!(command(root, "test", Some("../api.py")).await.unwrap().len(), 4);
+        });
     }
 }
