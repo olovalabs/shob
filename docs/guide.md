@@ -86,6 +86,8 @@ Choose desktop and terminal palettes in **Settings → Themes** and light, dark,
 
 Open **Settings → Keyboard shortcuts** to search and rebind desktop commands for threads, panes, agent chat, the prompt, files, and the terminal. Click a binding and press a key to record it. Use **+** to add another stroke (up to four), **Unbind** to disable a command, or **Reset** to restore its default. The command palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on macOS) runs available commands even when they have no shortcut.
 
+**New Terminal** (`Ctrl+Shift+T`, or `Cmd+Shift+T` on macOS) opens a separate terminal tab at the active project's root. If no project is active, choose a project or a scratch terminal. The folder badge in the terminal input bar switches to an existing terminal in another project, or opens one there if needed. Your original shell stays open. Use **New Tool Panel Terminal** to add a terminal beside the current chat instead.
+
 You can also set `keybinds` in Shob’s `settings.json` and choose **Reload from file** in Keyboard shortcuts:
 
 ```jsonc

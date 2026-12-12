@@ -701,8 +701,8 @@ impl AppState {
                 if let Some(mode) = this.sidebar_project_picker.as_ref().map(|picker| picker.mode) {
                     let query = this.sidebar_project_picker_query(cx);
                     let count = match mode {
-                        SidebarProjectPickerMode::NewSession => {
-                            this.new_session_project_matches(&query).count()
+                        SidebarProjectPickerMode::NewSession | SidebarProjectPickerMode::TerminalProject { .. } => {
+                            this.project_picker_session_matches(mode, &query).count()
                         }
                         SidebarProjectPickerMode::Scope => {
                             this.scope_project_matches(&query).count()
@@ -730,11 +730,11 @@ impl AppState {
                                 .map(|picker| picker.selected)
                                 .unwrap_or(0);
                             match mode {
-                                SidebarProjectPickerMode::NewSession => {
+                                SidebarProjectPickerMode::NewSession | SidebarProjectPickerMode::TerminalProject { .. } => {
                                     let target =
-                                        this.new_session_project_matches(&query).nth(selected);
+                                        this.project_picker_session_matches(mode, &query).nth(selected);
                                     if let Some(target) = target {
-                                        this.choose_new_session_target(target, window, cx);
+                                        this.choose_project_picker_session(mode, target, window, cx);
                                     }
                                 }
                                 SidebarProjectPickerMode::Scope => {

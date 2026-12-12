@@ -77,7 +77,9 @@ commands! {
     NextPane, "pane.next", "Focus next pane", "Navigation", Workspace, "mod+; ]";
     FocusPrompt, "pane.focusPrompt", "Focus prompt", "Navigation", Workspace, "none";
     ToolPanel, "pane.tools", "Toggle tool panel", "Navigation", Workspace, "none";
-    NewTerminal, "terminal.new", "Open a terminal in the tool panel", "Terminal", Workspace, "none";
+    NewTerminal, "terminal.new", "New Terminal", "Terminal", Workspace, "mod+shift+t";
+    NewToolTerminal, "terminal.newInToolPanel", "New Tool Panel Terminal", "Terminal", Workspace, "none";
+    NewScratchTerminal, "terminal.newScratch", "New Scratch Terminal", "Terminal", Workspace, "none";
     ToggleAgent, "agent.toggle", "Switch pane between agent and terminal", "Model and agent", Workspace, "none";
     Model, "model.choose", "Choose model", "Model and agent", Agent, "mod+; m";
     Reasoning, "model.reasoning", "Cycle reasoning effort", "Model and agent", Agent, "none";

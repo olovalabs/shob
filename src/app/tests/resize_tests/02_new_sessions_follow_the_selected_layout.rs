@@ -1,4 +1,55 @@
 #[test]
+fn terminal_action_and_folder_picker_use_project_paths_without_moving_old_shells() {
+    let dirs = tempfile::tempdir().unwrap();
+    let one = dirs.path().join("alpha-terminal-project");
+    let two = dirs.path().join("beta-terminal-project");
+    std::fs::create_dir(&one).unwrap();
+    std::fs::create_dir(&two).unwrap();
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.open_project_path(one.clone(), window, cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-shift-t" } else { "ctrl-shift-t" });
+    let first_terminal = cx.update_window_entity(&state, |s, window, cx| {
+        assert_eq!(s.active_project().unwrap().path, one);
+        let session = s.active_session().unwrap();
+        assert_eq!(session.kind, SessionKind::Terminal);
+        assert_eq!(s.pane_cwd_ref(&session.panes[0]), Some(one.as_path()));
+        let id = session.id;
+        s.open_project_path(two.clone(), window, cx);
+        id
+    });
+    cx.update_window_entity(&state, |s, window, cx| {
+        assert!(s.run_shortcut(Shortcut::NewTerminal, window, cx));
+        let session = s.active_session().unwrap();
+        assert_eq!(session.kind, SessionKind::Terminal);
+        assert_eq!(s.pane_cwd_ref(&session.panes[0]), Some(two.as_path()));
+    });
+    cx.draw_frame().unwrap();
+    let badge = cx.debug_bounds("terminal-project-switcher").unwrap();
+    cx.simulate_click(badge.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("terminal-project-modal").is_some());
+    cx.simulate_input("alpha-terminal");
+    cx.draw_frame().unwrap();
+    let choice = cx.debug_bounds("terminal-project-choice-0").unwrap();
+    cx.simulate_click(choice.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.active_project().unwrap().path, one);
+        assert_eq!(s.active_session().unwrap().id, first_terminal);
+        assert_eq!(s.pane_cwd_ref(&s.active_session().unwrap().panes[0]), Some(one.as_path()));
+        let other = s.projects.iter().find(|project| project.path == two).unwrap();
+        assert_eq!(other.sessions.iter().filter(|session| session.kind == SessionKind::Terminal).count(), 1);
+        let terminal = other.sessions.iter().find(|session| session.kind == SessionKind::Terminal).unwrap();
+        assert_eq!(s.pane_cwd_ref(&terminal.panes[0]), Some(two.as_path()));
+        assert!(s.sidebar_project_picker.is_none());
+    });
+}
+
+#[test]
 fn sidebar_picker_creates_and_reselects_agent_and_terminal_sessions() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);

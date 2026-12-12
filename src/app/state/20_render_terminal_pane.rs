@@ -677,6 +677,7 @@ impl AppState {
         let placeholder = match mode {
             SidebarProjectPickerMode::Scope => "Search projects",
             SidebarProjectPickerMode::NewSession => "Search projects and actions",
+            SidebarProjectPickerMode::TerminalProject { .. } => "Search terminal projects",
         };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
@@ -791,17 +792,109 @@ impl AppState {
                     || sidebar_matches(query, &project.path.to_string_lossy())))
             .then_some(index)
         });
-        projects
-            .next()
+        let exact_terminal = query.eq_ignore_ascii_case(NEW_SESSION_TERMINAL_LABEL);
+        let first_project = projects.next();
+        exact_terminal
+            .then_some(NewSessionTarget::Terminal)
             .into_iter()
-            .map(NewSessionTarget::Project)
+            .chain(first_project.map(NewSessionTarget::Project))
             .chain(sidebar_matches(query, NO_PROJECT_LABEL).then_some(NewSessionTarget::NoProject))
             .chain(sidebar_matches(query, CREATE_BOT_LABEL).then_some(NewSessionTarget::CreateBot))
             .chain(
-                sidebar_matches(query, NEW_SESSION_TERMINAL_LABEL)
+                (!exact_terminal && sidebar_matches(query, NEW_SESSION_TERMINAL_LABEL))
                     .then_some(NewSessionTarget::Terminal),
             )
             .chain(projects.map(NewSessionTarget::Project))
+    }
+
+    fn project_picker_session_matches<'a>(
+        &'a self,
+        mode: SidebarProjectPickerMode,
+        query: &'a str,
+    ) -> impl Iterator<Item = NewSessionTarget> + 'a {
+        self.new_session_project_matches(query)
+            .filter(move |target| {
+                !matches!(mode, SidebarProjectPickerMode::TerminalProject { .. })
+                    || matches!(target, NewSessionTarget::Project(_))
+            })
+            .chain((mode == (SidebarProjectPickerMode::TerminalProject { reuse_existing: false })
+                && (sidebar_matches(query, "Scratch terminal") || sidebar_matches(query, NO_PROJECT_LABEL)))
+                .then_some(NewSessionTarget::NoProject))
+    }
+
+    fn open_terminal_project_switcher(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pane_mut(pane_id).filter(|pane| !pane.chat.active) {
+            pane.plus_menu_open = false;
+            self.open_sidebar_project_picker(
+                SidebarProjectPickerMode::TerminalProject { reuse_existing: true }, window, cx,
+            );
+        }
+    }
+
+    fn choose_project_picker_session(
+        &mut self, mode: SidebarProjectPickerMode, target: NewSessionTarget,
+        window: &mut Window, cx: &mut Context<Self>,
+    ) {
+        if let SidebarProjectPickerMode::TerminalProject { reuse_existing } = mode {
+            match target {
+                NewSessionTarget::Project(index) => {
+                    let Some(project) = self.projects.get(index).filter(|project| !project.projectless) else {
+                        return;
+                    };
+                    if reuse_existing {
+                        let is_terminal = |session: &Session| session.kind == SessionKind::Terminal
+                            && session.panes.first().is_some_and(|pane| !pane.chat.active && !pane.tool_panel);
+                        let existing = project.sessions.get(project.active_session_idx)
+                            .filter(|session| is_terminal(session))
+                            .map(|_| project.active_session_idx)
+                            .or_else(|| project.sessions.iter().rposition(is_terminal));
+                        if let Some(existing) = existing {
+                            self.close_sidebar_project_picker(window, cx);
+                            self.reveal_session_project(Some(index));
+                            self.select_session(index, existing, window, cx);
+                            return;
+                        }
+                    }
+                    self.choose_new_session_project_with_kind(Some(index), SessionKind::Terminal, window, cx);
+                }
+                NewSessionTarget::NoProject if !reuse_existing => {
+                    self.choose_new_session_project_with_kind(None, SessionKind::Terminal, window, cx);
+                }
+                _ => {}
+            }
+        } else {
+            self.choose_new_session_target(target, window, cx);
+        }
+    }
+
+    fn reveal_session_project(&mut self, project_idx: Option<usize>) {
+        let scope = self.sidebar_scope_indices();
+        if !scope.is_empty() && project_idx.is_none_or(|index| !scope.contains(&index)) {
+            self.settings.sidebar.project_scope = None;
+            self.settings.sidebar.extra_project_scopes.clear();
+        }
+    }
+
+    fn new_terminal_in_active_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_project().is_some_and(|project| !project.projectless) {
+            self.choose_new_session_project_with_kind(
+                Some(self.active_project_idx), SessionKind::Terminal, window, cx,
+            );
+        } else {
+            let mode = SidebarProjectPickerMode::TerminalProject { reuse_existing: false };
+            if let Some(picker) = self.sidebar_project_picker.as_mut() {
+                picker.mode = mode;
+                picker.selected = 0;
+                picker.scroll.scroll_to_item(0);
+                picker.input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.focus(window, cx);
+                });
+                cx.notify();
+            } else {
+                self.open_sidebar_project_picker(mode, window, cx);
+            }
+        }
     }
 
     fn sidebar_project_picker_focused(&self, window: &Window, cx: &App) -> bool {
@@ -889,18 +982,7 @@ impl AppState {
                 self.close_sidebar_project_picker(window, cx);
                 self.open_bot_form(None, window, cx);
             }
-            NewSessionTarget::Terminal => {
-                let project_idx = self
-                    .active_project()
-                    .filter(|project| !project.projectless)
-                    .map(|_| self.active_project_idx);
-                self.choose_new_session_project_with_kind(
-                    project_idx,
-                    SessionKind::Terminal,
-                    window,
-                    cx,
-                );
-            }
+            NewSessionTarget::Terminal => self.new_terminal_in_active_project(window, cx),
         }
     }
 
@@ -922,11 +1004,7 @@ impl AppState {
     ) {
         let project_idx = project_idx
             .or_else(|| self.projects.iter().position(|project| project.projectless));
-        let scope = self.sidebar_scope_indices();
-        if !scope.is_empty() && project_idx.is_none_or(|index| !scope.contains(&index)) {
-            self.settings.sidebar.project_scope = None;
-            self.settings.sidebar.extra_project_scopes.clear();
-        }
+        self.reveal_session_project(project_idx);
         self.create_new_sidebar_session(project_idx, kind, window, cx);
     }
 

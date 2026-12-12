@@ -232,7 +232,7 @@ impl AppState {
                     SplitRight | SplitDown | Maximize | PreviousPane | NextPane => {
                         has_pane && regular_layout
                     }
-                    ToolPanel | NewTerminal => tool_panel,
+                    ToolPanel | NewToolTerminal => tool_panel,
                     Files | Git | ClosePane | FocusPrompt | ToggleAgent => has_pane,
                     Complete => !agent || completion,
                     AcceptInline => completion || !agent && inline,
@@ -310,6 +310,8 @@ impl AppState {
                 self.handle_sidebar_new_session(command == NewLocal, window, cx)
             }
             NewScratch => self.choose_new_session_target(NewSessionTarget::NoProject, window, cx),
+            NewTerminal => self.new_terminal_in_active_project(window, cx),
+            NewScratchTerminal => self.choose_new_session_project_with_kind(None, SessionKind::Terminal, window, cx),
             Settle | Back | Forward | PreviousThread | NextThread => {
                 self.navigate_thread_shortcut(command, window, cx)
             }
@@ -403,7 +405,7 @@ impl AppState {
                             }
                         }
                     }
-                    NewTerminal => {
+                    NewToolTerminal => {
                         if let Some(owner) = self.tool_panel_owner(id) {
                             self.new_tool_panel_terminal(owner, window, cx);
                         }

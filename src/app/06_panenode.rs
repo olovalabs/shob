@@ -214,6 +214,7 @@ fn sidebar_visible_sessions(count: usize, visible: usize, active: Option<usize>)
 enum SidebarProjectPickerMode {
     Scope,
     NewSession,
+    TerminalProject { reuse_existing: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

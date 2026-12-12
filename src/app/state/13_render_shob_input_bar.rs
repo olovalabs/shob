@@ -192,7 +192,24 @@ impl AppState {
                             .border_color(tokens.card_border)
                             .text_size(px(11.0))
                             .text_color(tokens.text_secondary)
-                            .child(format!("📁 {}", cwd_display)),
+                            .child(format!("📁 {}", cwd_display))
+                            .id(("terminal-quick-action-project", pane_id))
+                            .when(!pane.chat.active, |row| row
+                                .role(gpui::Role::Button)
+                                .aria_label("Switch terminal project")
+                                .tab_index(0)
+                                .cursor_pointer()
+                                .hover(|row| row.bg(tokens.sidebar_item_hover))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_terminal_project_switcher(pane_id, window, cx);
+                                }))
+                                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                        cx.stop_propagation();
+                                        this.open_terminal_project_switcher(pane_id, window, cx);
+                                    }
+                                }))),
                     )
                     .child(Self::render_quick_action_item(
                         "Clear Terminal",
@@ -468,6 +485,24 @@ impl AppState {
                     .when(!pane.chat.active, |row| row.child(
                         div()
                             .id(("shob-badge-cwd", pane_id))
+                            .debug_selector(|| "terminal-project-switcher".into())
+                            .role(gpui::Role::Button)
+                            .aria_label("Switch terminal project")
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .hover(|badge| badge.bg(tokens.sidebar_item_hover))
+                            .focus_visible(|badge| badge.bg(tokens.sidebar_item_hover))
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Switch terminal project").build(window, cx))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_terminal_project_switcher(pane_id, window, cx);
+                            }))
+                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    cx.stop_propagation();
+                                    this.open_terminal_project_switcher(pane_id, window, cx);
+                                }
+                            }))
                             .flex()
                             .items_center()
                             .gap(px(5.0))
@@ -486,10 +521,14 @@ impl AppState {
                             .child(
                                 div()
                                     .font_family(MONO_FONT)
+                                    .min_w_0()
+                                    .max_w(px(210.0))
+                                    .truncate()
                                     .text_size(px(12.0))
                                     .text_color(tokens.text_primary)
                                     .child(cwd_display),
-                            ),
+                            )
+                            .child(svg().path("icons/chevron-down.svg").size(px(10.0)).text_color(tokens.text_secondary)),
                     ))
                     // Badge 2: Git branch
                     .when_some(git_branch, |this, branch| {

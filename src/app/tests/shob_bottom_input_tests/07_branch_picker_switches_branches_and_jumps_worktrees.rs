@@ -385,6 +385,19 @@ fn sidebar_new_projectless_sessions_use_separate_workspaces_and_restore() {
     assert!(cx.debug_bounds("new-session-no-project").is_none());
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
+    state.read_with(&cx, |state, _| {
+        assert_eq!(
+            state.sidebar_project_picker.as_ref().map(|picker| picker.mode),
+            Some(SidebarProjectPickerMode::TerminalProject { reuse_existing: false }),
+        );
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("terminal-project-modal").is_some());
+    cx.simulate_input("scratch");
+    cx.draw_frame().unwrap();
+    let scratch_option = cx.debug_bounds("new-scratch-terminal").unwrap();
+    cx.simulate_click(scratch_option.center(), Modifiers::none());
+    cx.run_until_parked();
     let (terminal_uid, terminal_dir, saved) = cx.update_window_entity(&state, |state, window, cx| {
         let terminal = state.active_session().unwrap();
         assert_eq!(terminal.kind, SessionKind::Terminal);

@@ -357,6 +357,19 @@ impl AppState {
                         (&["Esc"][..], "Close"),
                     ],
                 ),
+                SidebarProjectPickerMode::TerminalProject { reuse_existing } => (
+                    "terminal-project-modal",
+                    "terminal-project-search",
+                    "terminal-project-close",
+                    "terminal-project-hints",
+                    if reuse_existing { "Switch terminal project" } else { "Open terminal in" },
+                    self.render_new_session_project_list(picker, &query, tokens, cx),
+                    vec![
+                        (&["↑", "↓"][..], "Navigate"),
+                        (&["Enter"][..], "Select"),
+                        (&["Esc"][..], "Close"),
+                    ],
+                ),
                 SidebarProjectPickerMode::Scope => (
                     "sidebar-project-picker",
                     "sidebar-project-picker-search",
@@ -514,7 +527,9 @@ impl AppState {
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let matching: Vec<_> = self.new_session_project_matches(query).collect();
+        let mode = picker.mode;
+        let terminal_picker = matches!(mode, SidebarProjectPickerMode::TerminalProject { .. });
+        let matching: Vec<_> = self.project_picker_session_matches(mode, query).collect();
         let selected = picker.selected.min(matching.len().saturating_sub(1));
         let mut list = div()
             .id("new-session-project-list")
@@ -538,7 +553,7 @@ impl AppState {
                 }
                 NewSessionTarget::NoProject => (
                     None,
-                    NO_PROJECT_LABEL.into(),
+                    if terminal_picker { "Scratch terminal".into() } else { NO_PROJECT_LABEL.into() },
                     no_project_icon(px(18.0), tokens.text_secondary).into_any_element(),
                 ),
                 NewSessionTarget::CreateBot => (
@@ -575,7 +590,12 @@ impl AppState {
                     .aria_label(label.clone())
                     .aria_selected(highlighted)
                     .when(target == NewSessionTarget::NoProject, |row| {
-                        row.debug_selector(|| "new-session-no-project".into())
+                        row.debug_selector(move || {
+                            if terminal_picker { "new-scratch-terminal" } else { "new-session-no-project" }.into()
+                        })
+                    })
+                    .when(terminal_picker && matches!(target, NewSessionTarget::Project(_)), |row| {
+                        row.debug_selector(move || format!("terminal-project-choice-{index}"))
                     })
                     .when(target == NewSessionTarget::CreateBot, |row| {
                         row.debug_selector(|| "new-session-create-bot".into())
@@ -629,7 +649,7 @@ impl AppState {
                                 .child("Current"),
                         )
                     })
-                    .when(target == NewSessionTarget::NoProject, |row| {
+                    .when(!terminal_picker && target == NewSessionTarget::NoProject, |row| {
                         row.child(
                             div()
                                 .flex_none()
@@ -639,7 +659,7 @@ impl AppState {
                         )
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose_new_session_target(target, window, cx);
+                        this.choose_project_picker_session(mode, target, window, cx);
                     })),
             );
         }
@@ -650,7 +670,7 @@ impl AppState {
                     .p(px(12.0))
                     .text_sm()
                     .text_color(tokens.text_secondary)
-                    .child("No matching projects or actions"),
+                    .child(if terminal_picker { "No matching projects" } else { "No matching projects or actions" }),
             );
         }
         list

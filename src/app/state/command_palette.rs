@@ -114,7 +114,7 @@ impl AppState {
                     }
                     Files | Git | ClosePane | FocusPrompt | ToggleAgent | ZoomIn | ZoomOut
                     | ZoomReset | RenameThread => workspace && pane.is_some(),
-                    ToolPanel | NewTerminal => workspace && tool_panel,
+                    ToolPanel | NewToolTerminal => workspace && tool_panel,
                     _ => match command.scope() {
                         ShortcutScope::Global => true,
                         ShortcutScope::Workspace => workspace,
