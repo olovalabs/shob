@@ -107,6 +107,12 @@ pub enum RemoteEvent {
         #[serde(default)]
         args: Value,
     },
+    ToolExecutionDispatch {
+        #[serde(rename = "toolCallId")]
+        tool_call_id: String,
+        #[serde(rename = "toolName")]
+        tool_name: String,
+    },
     ToolExecutionUpdate {
         #[serde(rename = "toolCallId")]
         tool_call_id: String,
@@ -143,6 +149,7 @@ impl RemoteEvent {
             RemoteEvent::MessageUpdate { .. } => "message_update",
             RemoteEvent::MessageEnd { .. } => "message_end",
             RemoteEvent::ToolExecutionStart { .. } => "tool_execution_start",
+            RemoteEvent::ToolExecutionDispatch { .. } => "tool_execution_dispatch",
             RemoteEvent::ToolExecutionUpdate { .. } => "tool_execution_update",
             RemoteEvent::ToolExecutionEnd { .. } => "tool_execution_end",
         }
@@ -242,6 +249,13 @@ impl RemoteEvent {
                 tool_call_id: tool_call_id.clone(),
                 tool_name: tool_name.clone(),
                 args: args.clone(),
+            },
+            AgentEvent::ToolExecutionDispatch {
+                tool_call_id,
+                tool_name,
+            } => RemoteEvent::ToolExecutionDispatch {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
             },
             AgentEvent::ToolExecutionUpdate {
                 tool_call_id,
@@ -449,6 +463,27 @@ mod tests {
             "{ \"version\": 1, \"id\": \"sig-😀\" }"
         );
         assert!(wire["partialResult"].get("isError").is_none());
+    }
+
+    #[test]
+    fn dispatch_round_trips_without_exposing_hook_arguments() {
+        let event = AgentEvent::ToolExecutionDispatch {
+            tool_call_id: "id".into(),
+            tool_name: "ask_user".into(),
+        };
+        let projected = RemoteEvent::from_agent_event(&event);
+        let wire = serde_json::to_value(&projected).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "type": "tool_execution_dispatch", "toolCallId": "id", "toolName": "ask_user"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<RemoteEvent>(wire).unwrap(),
+            projected
+        );
+        assert_eq!(event.type_tag(), projected.type_tag());
     }
 
     #[test]

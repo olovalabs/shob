@@ -4,10 +4,7 @@
 //! - "should handle tool calls and results" — `after_tool_call` observes the
 //!   executed `usage` and overrides it; the final `ToolExecutionEnd.result.usage`
 //!   and the persisted `ToolResultMessage.usage` carry the patched value.
-//! - "should execute mutated beforeToolCall args without revalidation" —
-//!   `before_tool_call` returns replacement `args` (a number where the schema
-//!   requires a string); the replacement is applied WITHOUT re-validation, so
-//!   `execute` sees the mutated value.
+//! - Replacement arguments must pass the exact execution schema before dispatch.
 //! - "should stop after a blocked tool call when beforeToolCall sets
 //!   terminate=true" — `before_tool_call` blocks + terminates; the tool never
 //!   executes, exactly one LLM call runs, and the tool result is an error whose
@@ -352,56 +349,119 @@ async fn after_tool_call_overrides_usage() {
 }
 
 // ----------------------------------------------------------------------------
-// before_tool_call mutates args without revalidation
+// before_tool_call must not change the effective schema after approval
 // ----------------------------------------------------------------------------
 
 #[tokio::test]
-async fn before_tool_call_mutates_args_without_revalidation() {
-    // Mirrors TS "should execute mutated beforeToolCall args without
-    // revalidation". The schema requires `value: string`; validation passes on
-    // `"hello"`; beforeToolCall returns a replacement `{"value": 123}` (a
-    // number). The replacement is applied WITHOUT re-validation, so execute
-    // sees `123`. In TS the callback mutates `args` in place and returns
-    // undefined; Rust hands an immutable borrow, so the rewrite is signalled by
-    // `BeforeToolCallResult::args` — the behavior under test is identical.
-    let (tool, executed) = EchoTool::new_recording();
-    let context = context_with_tools(vec![Arc::new(tool)]);
+async fn hook_rewrites_are_validated_exactly_before_dispatch() {
+    use std::collections::{BTreeMap, BTreeSet};
 
-    let before: BeforeToolCall = Arc::new(
-        |_ctx: agent::BeforeToolCallContext<'_>, _signal: CancellationToken| {
+    // Multiple independent ids per case exercise ordered pairing across a
+    // mixed batch. No provider or external tools participate in this fixture.
+    let cases = [
+        "pass",
+        "rewrite",
+        "same",
+        "wrong-type",
+        "missing",
+        "extra",
+        "deny",
+        "malformed",
+    ];
+    let ids: Vec<_> = (0..16)
+        .flat_map(|i| cases.map(|case| format!("{case}:{i}")))
+        .collect();
+    for mode in [ToolExecutionMode::Sequential, ToolExecutionMode::Parallel] {
+        let (tool, executed) = EchoTool::new_recording();
+        let context = context_with_tools(vec![Arc::new(tool)]);
+        let mut config = base_config();
+        config.tool_execution = mode;
+        config.before_tool_call = Some(Arc::new(|ctx, _| {
+            let case = ctx.tool_call.id.split_once(':').unwrap().0;
+            let replacement = match case {
+                "pass" => None,
+                "same" => Some(ctx.args.clone()),
+                "rewrite" => Some(serde_json::json!({"value": "approved"})),
+                "wrong-type" => Some(serde_json::json!({"value": 123})),
+                "missing" => Some(serde_json::json!({})),
+                "extra" => Some(serde_json::json!({"value": "ok", "extra": "private"})),
+                "deny" => None,
+                _ => panic!("invalid provider arguments must not reach approval"),
+            };
+            let block = case == "deny";
             Box::pin(async move {
                 Some(BeforeToolCallResult {
-                    args: Some(serde_json::json!({ "value": 123 })),
-                    ..BeforeToolCallResult::default()
+                    args: replacement,
+                    block,
+                    ..Default::default()
                 })
             })
-        },
-    );
-
-    let mut config = base_config();
-    config.before_tool_call = Some(before);
-
-    let stream_fn = common::mock_stream_fn(vec![
-        assistant_tool_calls(
-            vec![("tool-1", "echo", serde_json::json!({ "value": "hello" }))],
-            StopReason::ToolUse,
-        ),
-        assistant_text("done", StopReason::Stop),
-    ]);
-    let (_events, _new_messages) = run_and_collect(
-        vec![user_message("echo something")],
-        context,
-        config,
-        stream_fn,
-    )
-    .await;
-
-    // execute received the mutated number, not the validated string.
-    assert_eq!(
-        executed.lock().expect("executed lock").clone(),
-        vec![serde_json::json!(123)],
-        "before_tool_call args replacement must be applied without re-validation"
-    );
+        }));
+        let calls = ids
+            .iter()
+            .map(|id| {
+                let args = if id.starts_with("malformed:") {
+                    serde_json::json!({})
+                } else {
+                    serde_json::json!({"value":id})
+                };
+                (id.as_str(), "echo", args)
+            })
+            .collect();
+        let stream = common::mock_stream_fn(vec![
+            assistant_tool_calls(calls, StopReason::ToolUse),
+            assistant_text("done", StopReason::Stop),
+        ]);
+        let (events, messages) =
+            run_and_collect(vec![user_message("echo")], context, config, stream).await;
+        let mut dispatched = BTreeSet::new();
+        let mut ended = BTreeMap::new();
+        for event in &events {
+            match event {
+                AgentEvent::ToolExecutionDispatch { tool_call_id, .. } => {
+                    assert!(!ended.contains_key(tool_call_id));
+                    assert!(dispatched.insert(tool_call_id));
+                }
+                AgentEvent::ToolExecutionEnd {
+                    tool_call_id,
+                    is_error,
+                    ..
+                } => {
+                    assert!(ended.insert(tool_call_id, *is_error).is_none());
+                }
+                _ => {}
+            }
+        }
+        let results: Vec<_> = messages
+            .iter()
+            .filter_map(|m| match m {
+                agent::AgentMessage::ToolResult(r) => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ended.len(), ids.len());
+        assert_eq!(results.len(), ids.len());
+        let mut rejected_dispatched = 0;
+        for (id, result) in ids.iter().zip(&results) {
+            let allowed = matches!(id.split_once(':').unwrap().0, "pass" | "rewrite" | "same");
+            rejected_dispatched += usize::from(!allowed && dispatched.contains(id));
+            assert_eq!(dispatched.contains(id), allowed);
+            assert_eq!(ended[id], !allowed);
+            assert_eq!(&result.tool_call_id, id);
+            assert_eq!(result.is_error, !allowed);
+        }
+        let values = executed.lock().unwrap();
+        assert_eq!(values.len(), dispatched.len());
+        assert_eq!(values.iter().filter(|v| *v == "approved").count(), 16);
+        assert!(!format!("{messages:?}").contains("private"));
+        eprintln!(
+            "mode={mode:?} requests={} dispatched={} paired={} rejected={} rejected_dispatched={rejected_dispatched}",
+            ids.len(),
+            values.len(),
+            results.len(),
+            ids.len() - values.len()
+        );
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -422,8 +482,9 @@ async fn before_tool_call_block_terminate_stops_loop() {
                 Some(BeforeToolCallResult {
                     block: true,
                     reason: Some("Blocked by policy".to_string()),
+                    // Block takes priority even if a hook also supplied bad arguments.
+                    args: Some(serde_json::json!({})),
                     terminate: true,
-                    ..BeforeToolCallResult::default()
                 })
             })
         },
@@ -448,6 +509,9 @@ async fn before_tool_call_block_terminate_stops_loop() {
     )
     .await;
 
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::ToolExecutionDispatch { .. })));
     // The tool did not execute.
     assert!(
         executed.lock().expect("executed lock").is_empty(),

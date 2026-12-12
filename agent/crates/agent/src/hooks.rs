@@ -103,6 +103,17 @@ pub type AfterToolCall = Arc<
 /// same projection as `convert_to_llm` for the supplied suffix.
 pub type IncrementalConvertToLlm = Arc<dyn Fn(&[AgentMessage]) -> Vec<Message> + Send + Sync>;
 
+/// Optional host recovery policy for this invocation, never session state.
+#[derive(Clone, Default)]
+pub struct TurnRecovery {
+    /// Run-scoped host requirement, never inferred from the user or tool output.
+    pub required_final_tool: Option<&'static str>,
+    /// Allow a single correction on the first empty, malformed generation.
+    pub recover_malformed_calls: bool,
+    /// A host stop request during a retry notification must win over recovery.
+    pub stop_round: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
 /// Mirrors TS `AgentLoopConfig`. Hook fields are `Option` except `convert_to_llm`
 /// (required). The provider-options subset (`api_key`, `timeout`, `cache_retention`,
 /// `session_id`, `max_retries`, `max_retry_delay`, `signal`) is kept as plain
@@ -110,6 +121,7 @@ pub type IncrementalConvertToLlm = Arc<dyn Fn(&[AgentMessage]) -> Vec<Message> +
 #[derive(Clone)]
 pub struct AgentLoopConfig {
     pub model: Model,
+    pub recovery: TurnRecovery,
 
     /// Required: `AgentMessage[]` → `Message[]`. Never `None` at call time; the
     /// `AgentBuilder` installs `default_convert_to_llm` (drop custom roles) when

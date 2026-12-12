@@ -1611,7 +1611,7 @@ async fn differential_business_run(nested: bool, hooks: bool) -> (Value, Vec<Val
             let result = if ctx.tool_call.name == "business" {
                 seen.lock().unwrap().push(json!({"before":ctx.args}));
                 Some(BeforeToolCallResult {
-                    args: Some(json!({"hookReplacement":business_json()})),
+                    args: Some(json!({"record":{"hookReplacement":business_json()}})),
                     ..Default::default()
                 })
             } else {
@@ -1744,7 +1744,7 @@ async fn differential_business_json_and_signed_result_survive_nested_execution()
 #[tokio::test]
 async fn differential_hooks_preserve_business_json_rewrites_and_finalized_results() {
     let direct = differential_business_run(false, true).await;
-    let replacement = json!({"hookReplacement":business_json()});
+    let replacement = json!({"record":{"hookReplacement":business_json()}});
     assert_eq!(
         direct.1,
         vec![

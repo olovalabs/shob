@@ -625,6 +625,7 @@ impl Drop for SettleState {
 /// Sits *around* the frame recorder, so frames are still appended for every
 /// delta before the message is committed — a crash between "settled" and
 /// "committed" is then still recoverable from the frames.
+#[derive(Clone)]
 pub struct SettlingEmitter {
     inner: Arc<dyn AgentEmitter>,
     /// The frame recorder, kept as a concrete handle so a committed message can
@@ -1051,6 +1052,18 @@ impl SettlingEmitter {
                     self.fail_identity("tool assistant was not committed");
                 }
                 None
+            }
+            AgentEvent::RetryScheduled { .. } => {
+                // A missing-tool reminder follows a real text reply, unlike a
+                // failed generation. Bind that reply before another stream starts.
+                let (index, stream_index, assistant) =
+                    self.state.uncommitted_assistant.lock().unwrap().take()?;
+                let emitter = self.clone();
+                Some(Box::pin(async move {
+                    emitter
+                        .settle_assistant(index, stream_index, &assistant)
+                        .await;
+                }))
             }
             AgentEvent::AgentEnd { .. } => {
                 // The final assistant message of a completed or aborted run is

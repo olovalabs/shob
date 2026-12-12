@@ -30,7 +30,7 @@ fn blocks(content: &[Content], assistant: bool, native: bool) -> Result<Vec<Valu
             Content::Text(t) if !t.text.trim().is_empty() => result.push(json!({"text":t.text})),
             Content::Image(i) if !assistant => result.push(image(i)?),
             Content::ToolCall(t) if assistant => result
-                .push(json!({"toolUse":{"toolUseId":id(&t.id),"name":t.name,"input":t.arguments}})),
+                .push(json!({"toolUse":{"toolUseId":id(&t.id),"name":t.name,"input":crate::json_parse::replay_tool_input(&t.arguments)}})),
             Content::Thinking(t) if assistant && native && t.thinking_signature.is_some() => {
                 if t.redacted {
                     result

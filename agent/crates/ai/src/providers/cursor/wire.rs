@@ -534,12 +534,7 @@ impl Output {
                 .get(&call.id)
                 .expect("streamed tool has an argument buffer")
                 .1;
-            call.arguments = if args.is_empty() {
-                json!({})
-            } else {
-                serde_json::from_str(args)
-                    .map_err(|e| format!("Invalid arguments for tool {}: {e}", call.name))?
-            };
+            call.arguments = crate::json_parse::parse_terminal_tool_arguments(args);
             let tool_call = call.clone();
             tx.push(Event::ToolCallEnd {
                 content_index: i,
@@ -548,10 +543,10 @@ impl Output {
             })
             .await;
         }
-        let reason = if self.has_tools() {
-            DoneReason::ToolUse
-        } else if length {
+        let reason = if length {
             DoneReason::Length
+        } else if self.has_tools() {
+            DoneReason::ToolUse
         } else {
             DoneReason::Stop
         };
@@ -637,6 +632,38 @@ mod tests {
         );
         decoder.finish().unwrap();
     }
+    #[tokio::test]
+    async fn incomplete_tool_payload_stays_paired_and_length_takes_precedence() {
+        let model = Model::new(
+            "test",
+            "Test",
+            crate::Api::Other("cursor-agent".into()),
+            "cursor",
+            "",
+        );
+        for length in [false, true] {
+            let (mut tx, stream) = crate::event_stream::create_assistant_message_event_stream();
+            let mut output = Output::new(&model);
+            let raw = r#"{"query":"a"#;
+            output
+                .tool(&mut tx, "bad".into(), "lookup".into(), raw.into())
+                .await
+                .unwrap();
+            output.finish(&mut tx, length).await.unwrap();
+            let result = stream.result().await.unwrap();
+            assert_eq!(
+                result.stop_reason,
+                if length {
+                    crate::StopReason::Length
+                } else {
+                    crate::StopReason::ToolUse
+                }
+            );
+            assert!(matches!(&result.content[0], Content::ToolCall(call)
+                if call.id == "bad" && call.arguments == raw));
+        }
+    }
+
     #[tokio::test]
     async fn authoritative_tool_snapshot_replaces_partial_arguments() {
         let model = Model::new(

@@ -23,6 +23,9 @@ impl agent::AgentTool for ChildTool {
     fn validation_schema(&self) -> &ai::types::Tool {
         self.tool.validation_schema()
     }
+    fn hook_execution_schema(&self) -> &ai::types::Tool {
+        self.tool.hook_execution_schema()
+    }
     fn label(&self) -> &str {
         self.tool.label()
     }

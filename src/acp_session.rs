@@ -1003,6 +1003,28 @@ struct Session {
     plan_modes: Option<PlanModes>,
 }
 
+enum TurnStop {
+    CancelRequested,
+    EndTurn,
+    Incomplete(String),
+}
+
+impl TurnStop {
+    fn from_response(response: &Value) -> Self {
+        match response["stopReason"].as_str() {
+            Some("end_turn") => Self::EndTurn,
+            Some(reason)
+                if !reason.is_empty()
+                    && reason.len() <= 128
+                    && !reason.chars().any(char::is_control) =>
+            {
+                Self::Incomplete(reason.into())
+            }
+            _ => Self::Incomplete("missing or invalid stopReason".into()),
+        }
+    }
+}
+
 struct PlanModes {
     config: Option<String>,
     initial: String,
@@ -1401,10 +1423,10 @@ impl Session {
             ),
         )
         .await?;
-        let (cancelled, finished) = self
+        let outcome = self
             .receive_turn(id, events, approvals, stop, &mut plan)
             .await?;
-        if cancelled {
+        if matches!(outcome, TurnStop::CancelRequested) {
             with_timeout(CANCEL_TIMEOUT, async {
                 self.wire.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.id}})).await?;
                 loop {
@@ -1418,7 +1440,7 @@ impl Session {
         }
         if let Some(plan) = plan {
             with_timeout(SETUP_TIMEOUT, self.set_plan_mode(false)).await?;
-            if finished && stop.try_recv().is_err() {
+            if matches!(outcome, TurnStop::EndTurn) && stop.try_recv().is_err() {
                 if let Ok(proposal) = crate::agent_plan::Proposal::new(&plan) {
                     emit(events, AgentEvent::Plan(proposal)).await;
                 } else if !plan.trim().is_empty() {
@@ -1434,6 +1456,9 @@ impl Session {
                     .await;
                 }
             }
+        }
+        if let TurnStop::Incomplete(reason) = outcome {
+            return Err(format!("ACP turn stopped before completion: {reason}."));
         }
         Ok(())
     }
@@ -1467,7 +1492,7 @@ impl Session {
         approvals: &Approvals,
         stop: &Receiver<()>,
         plan: &mut Option<String>,
-    ) -> Result<(bool, bool), String> {
+    ) -> Result<TurnStop, String> {
         let mut overflowed = false;
         loop {
             let message = race(async { Some(self.wire.read().await) }, async {
@@ -1476,7 +1501,7 @@ impl Session {
             })
             .await;
             let Some(message) = message else {
-                return Ok((true, false));
+                return Ok(TurnStop::CancelRequested);
             };
             let message = message?;
             match message["method"].as_str() {
@@ -1515,13 +1540,13 @@ impl Session {
                     let result = result.unwrap_or_else(|| json!({"outcome": "cancelled"}));
                     with_timeout(CANCEL_TIMEOUT, self.wire.write(json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": result}}))).await?;
                     if cancelled {
-                        return Ok((true, false));
+                        return Ok(TurnStop::CancelRequested);
                     }
                 }
                 Some(_) => self.wire.reject(&message).await?,
                 None if message["id"] == id => {
                     let response = rpc_result(message)?;
-                    return Ok((false, response["stopReason"] == "end_turn"));
+                    return Ok(TurnStop::from_response(&response));
                 }
                 _ => {}
             }
@@ -2171,6 +2196,16 @@ printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":
 printf '%s\n' '{"jsonrpc":"2.0","id":9,"result":{"stopReason":"end_turn"}}'
 expect '"method":"session/set_config_option"' '"configId":"mode"' '"value":"default"'
 printf '%s\n' '{"jsonrpc":"2.0","id":10,"result":{"configOptions":[{"id":"mode","currentValue":"default"}]}}'
+expect '"method":"session/prompt"' '"text":"Partial"'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"unfinished"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":11,"result":{"stopReason":"max_tokens"}}'
+expect '"method":"session/set_config_option"' '"configId":"mode"' '"value":"plan"'
+printf '%s\n' '{"jsonrpc":"2.0","id":12,"result":{"configOptions":[{"id":"mode","currentValue":"plan"}]}}'
+expect '"method":"session/prompt"' '"text":"Partial plan"'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\u0023 Plan\n1. First step"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":13,"result":{"stopReason":"max_turn_requests"}}'
+expect '"method":"session/set_config_option"' '"configId":"mode"' '"value":"default"'
+printf '%s\n' '{"jsonrpc":"2.0","id":14,"result":{"configOptions":[{"id":"mode","currentValue":"default"}]}}'
 "#).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -2227,6 +2262,12 @@ printf '%s\n' '{"jsonrpc":"2.0","id":10,"result":{"configOptions":[{"id":"mode",
             session.run(prompt("Plan this", true), &events, &approvals, &stop).await?;
             assert!(matches!(&events.drain().0[..], [AgentEvent::Plan(proposal)]
                 if proposal.markdown == "# Plan\n\n1. Review and test."));
+            let error = session.run(prompt("Partial", false), &events, &approvals, &stop).await.unwrap_err();
+            assert!(error.contains("max_tokens"));
+            assert!(matches!(&events.drain().0[..], [AgentEvent::Text(text)] if text == "unfinished"));
+            let error = session.run(prompt("Partial plan", true), &events, &approvals, &stop).await.unwrap_err();
+            assert!(error.contains("max_turn_requests"));
+            assert!(events.drain().0.is_empty());
             assert!(requests.is_empty());
             Ok(())
         }))

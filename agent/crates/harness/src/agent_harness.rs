@@ -1474,7 +1474,7 @@ impl AgentHarness {
         .await;
         // An empty prompt is exactly a continuation: the loop's next action is the
         // provider call the interrupted run never reached.
-        self.run_core_with_admission(Vec::new(), false, admission, Some(pending), None)
+        self.run_core_with_admission(Vec::new(), false, admission, Some(pending), None, None)
             .await
             .map(Some)
     }
@@ -1868,7 +1868,7 @@ impl AgentHarness {
             let admission = self.acquire_run_locked(OperationKind::Run)?;
             drop(gate);
             return self
-                .run_core_with_admission(vec![message], false, admission, None, None)
+                .run_core_with_admission(vec![message], false, admission, None, None, None)
                 .await
                 .map(SendMessageResult::Run);
         }
@@ -4401,8 +4401,21 @@ impl AgentHarness {
         content: UserContent,
         system_prompt_suffix: Option<&str>,
     ) -> HarnessResult<RunResult> {
+        self.prompt_user_content_with_requirement(content, system_prompt_suffix, None)
+            .await
+    }
+
+    /// Only an explicit host mode may request a final tool. The requirement
+    /// expires with this run and is not copied to child or resumed runs.
+    pub async fn prompt_user_content_with_requirement(
+        &self,
+        content: UserContent,
+        system_prompt_suffix: Option<&str>,
+        required_final_tool: Option<&'static str>,
+    ) -> HarnessResult<RunResult> {
         let message = AgentMessage::User(UserMessage::new(content, now_ms()));
-        self.run_core(vec![message], system_prompt_suffix).await
+        self.run_core(vec![message], system_prompt_suffix, required_final_tool)
+            .await
     }
 
     /// The core run loop shared by all prompt overloads + skill + template.
@@ -4410,6 +4423,7 @@ impl AgentHarness {
         &self,
         prompts: Vec<AgentMessage>,
         system_prompt_suffix: Option<&str>,
+        required_final_tool: Option<&'static str>,
     ) -> HarnessResult<RunResult> {
         let system_prompt_suffix = system_prompt_suffix.filter(|suffix| !suffix.trim().is_empty());
         if system_prompt_suffix.is_some() && self.has_exact_resources() {
@@ -4443,8 +4457,15 @@ impl AgentHarness {
                 "Operation aborted during image preparation",
             ));
         }
-        self.run_core_with_admission(normalized, false, admission, None, system_prompt_suffix)
-            .await
+        self.run_core_with_admission(
+            normalized,
+            false,
+            admission,
+            None,
+            system_prompt_suffix,
+            required_final_tool,
+        )
+        .await
     }
 
     /// Continue a run from the assistant message at the branch tip.
@@ -4460,7 +4481,7 @@ impl AgentHarness {
             self.release_run(parked_run_id);
             self.acquire_run_locked(OperationKind::Run)?
         };
-        self.run_core_with_admission(Vec::new(), true, admission, None, None)
+        self.run_core_with_admission(Vec::new(), true, admission, None, None, None)
             .await
     }
 
@@ -4471,6 +4492,7 @@ impl AgentHarness {
         admission: (String, CancellationToken, Arc<tokio::sync::Notify>),
         resume: Option<PendingResume>,
         system_prompt_suffix: Option<&str>,
+        required_final_tool: Option<&'static str>,
     ) -> HarnessResult<RunResult> {
         let scope = self.inner.lock().unwrap().execution_scope.clone();
         let run = self.run_admitted_inner(
@@ -4479,6 +4501,7 @@ impl AgentHarness {
             admission,
             resume,
             system_prompt_suffix,
+            required_final_tool,
         );
         match scope {
             Some(scope) => scope.run(run).await,
@@ -4493,6 +4516,7 @@ impl AgentHarness {
         admission: (String, CancellationToken, Arc<tokio::sync::Notify>),
         resume: Option<PendingResume>,
         system_prompt_suffix: Option<&str>,
+        required_final_tool: Option<&'static str>,
     ) -> HarnessResult<RunResult> {
         let (run_id, signal, _idle) = admission;
         let _run_lease = ActiveRunLease {
@@ -4567,6 +4591,9 @@ impl AgentHarness {
         // unused placeholder until now; the attempt budget has to be durable,
         // because the crash that makes it matter also destroys every in-memory
         // counter that could have held it.
+        let fresh_prompt = !from_assistant
+            && resume.is_none()
+            && matches!(prompts.as_slice(), [AgentMessage::User(_)]);
         let resume_data = resume.map(|pending| {
             let mut data = std::collections::BTreeMap::new();
             data.insert(
@@ -4944,6 +4971,15 @@ impl AgentHarness {
             })
             .collect();
         let mut config = AgentLoopConfig {
+            recovery: if fresh_prompt && retry_policy.enabled && retry_policy.max_retries > 0 {
+                agent::hooks::TurnRecovery {
+                    required_final_tool,
+                    recover_malformed_calls: true,
+                    stop_round: Some(Arc::clone(&self.stop_round)),
+                }
+            } else {
+                Default::default()
+            },
             model: snap.model.clone(),
             convert_to_llm: convert,
             convert_to_llm_incremental,
@@ -5172,6 +5208,7 @@ impl AgentHarness {
                 && !signal.is_cancelled()
                 && matches!(attempt_result.as_deref(), Ok([AgentMessage::Assistant(a)])
                     if a.stop_reason == StopReason::Error
+                    && a.raw_stop_reason.as_deref() != Some("MALFORMED_FUNCTION_CALL")
                     && a.content.iter().all(|c| matches!(c, ai::types::Content::Text(t) if t.text.is_empty()))
                     && a.error_message.as_deref().is_some_and(is_context_rejection));
             if overflow {
@@ -5291,6 +5328,8 @@ impl AgentHarness {
             // Only discard the old attempt's indices once another invocation
             // will actually run. Compaction cuts use the same per-attempt
             // new_messages indices and must restart with them.
+            // A transport retry must never replenish a turn's correction budget.
+            config.recovery = Default::default();
             settle_state.set_attempt(retry_attempt);
             settle_state.reserve_retry_result(retry_result_id);
             post_compaction_cut.store(0, Ordering::Release);
@@ -5690,11 +5729,11 @@ impl AgentLane for AgentHarness {
     }
 
     async fn prompt_message(&self, message: AgentMessage) -> HarnessResult<RunResult> {
-        self.run_core(vec![message], None).await
+        self.run_core(vec![message], None, None).await
     }
 
     async fn prompt_messages(&self, messages: Vec<AgentMessage>) -> HarnessResult<RunResult> {
-        self.run_core(messages, None).await
+        self.run_core(messages, None, None).await
     }
 
     async fn skill(
@@ -5714,7 +5753,7 @@ impl AgentLane for AgentHarness {
             let invocation = format_skill_invocation(skill, additional_instructions);
             AgentMessage::User(UserMessage::new(invocation, now_ms()))
         };
-        self.run_core(vec![message], None).await
+        self.run_core(vec![message], None, None).await
     }
 
     async fn prompt_from_template(&self, name: &str, args: &[String]) -> HarnessResult<RunResult> {
@@ -5728,7 +5767,7 @@ impl AgentLane for AgentHarness {
             let invocation = format_prompt_template_invocation(template, args);
             AgentMessage::User(UserMessage::new(invocation, now_ms()))
         };
-        self.run_core(vec![message], None).await
+        self.run_core(vec![message], None, None).await
     }
 
     async fn compact(&self, custom_instructions: Option<&str>) -> HarnessResult<CompactionResult> {
@@ -6558,7 +6597,7 @@ mod admission_window_tests {
         let admission = harness.acquire_run(OperationKind::Run).await.unwrap();
         harness.request_stop_round();
         let _ = harness
-            .run_core_with_admission(Vec::new(), false, admission, None, None)
+            .run_core_with_admission(Vec::new(), false, admission, None, None, None)
             .await;
 
         assert_eq!(

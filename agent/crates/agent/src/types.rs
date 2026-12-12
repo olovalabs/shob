@@ -111,10 +111,9 @@ pub type ToolResultPartial = AgentToolResult;
 /// `args` is the Rust equivalent of TS `beforeToolCall` mutating the validated
 /// args object in place: JS callbacks receive `args` by reference and write to
 /// it; Rust hands the hook an immutable `&serde_json::Value`, so to rewrite the
-/// args the hook returns them here. Replacement args are applied **without
-/// re-validation** — mirroring TS, where the mutation happens after
-/// `validateToolArguments` and is never re-checked. `None` keeps the validated
-/// args.
+/// args the hook returns them here. The exact replacement must satisfy the
+/// tool's hook execution schema; it is never coerced or prepared a second
+/// time after approval. `None` keeps the validated args.
 #[derive(Debug, Clone, Default)]
 pub struct BeforeToolCallResult {
     pub block: bool,

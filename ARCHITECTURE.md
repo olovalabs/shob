@@ -191,10 +191,13 @@ from the upstream library crates.
 - **Isolation.** Embedded sessions build with `no_extensions` because upstream
   extension identity is process-global. Built-in tools/providers, `models.json`,
   `auth.json`, environment credentials and session storage are reused.
-- **Content search.** The built-in `grep` runs bgrep directly with configuration disabled.
-  Virtual filesystems supply bytes on stdin, never host paths. Parallel matches
-  are reordered before paging so offsets stay deterministic. A search rejects
-  oversized JSON events and working sets rather than reporting partial coverage as complete.
+- **Content search.** The built-in `grep` validates all roots before paging.
+  A breadth-first native walk streams matching lines to the same bounded page
+  as virtual filesystems, which supply only backend bytes. Deferred rounds retain
+  paths and counts, not match text. Single native files may stream bgrep JSON.
+  A bgrep probe can confirm a literal miss or serve broad, sparse pages within
+  1 MiB of JSON. On overflow the ordered walker starts fresh. No search loads
+  bgrep configuration or requires bgrep to be installed.
 - **Shell execution.** `tokio::process::Command` runs Bash/PowerShell with
   concurrently driven stdin, stdout, stderr, status, cancellation and deadlines.
   An eight-record output channel feeds a bounded tail and complete asynchronous

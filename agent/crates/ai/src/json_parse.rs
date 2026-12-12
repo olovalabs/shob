@@ -6,8 +6,8 @@
 //! implements a small incremental parser that accepts truncated-but-otherwise-
 //! valid JSON by closing any open objects/arrays/strings at the cursor. This
 //! matches the contract: `parse_streaming_json(s)` ALWAYS returns a value
-//! (an empty object on total failure), so a `ToolCallEnd` event never carries
-//! unparseable args.
+//! (an empty object on total failure). This is a display-only preview. A
+//! `ToolCallEnd` event must use `parse_terminal_tool_arguments` instead.
 //!
 //! `repair_json` is a faithful port of the TS control-character / invalid-
 //! escape repair pass.
@@ -159,8 +159,9 @@ pub fn parse_streaming_json(json: Option<&str>) -> serde_json::Value {
     serde_json::Value::Object(serde_json::Map::new())
 }
 
-/// Parse complete arguments, retaining the existing invalid-escape repair.
-/// Preserve unrecoverable input as text for tool-owned validation diagnostics.
+/// Parse complete arguments. Repair escapes, single quotes and trailing commas,
+/// but never guess missing bytes. Preserve undecodable input as text for
+/// schema-aware rejection before any object-shaped tool can run.
 pub fn parse_terminal_tool_arguments(raw: &str) -> serde_json::Value {
     let mut candidate = raw.trim();
     if candidate.is_empty() || candidate.eq_ignore_ascii_case("null") || candidate == "None" {
@@ -169,16 +170,14 @@ pub fn parse_terminal_tool_arguments(raw: &str) -> serde_json::Value {
 
     // Models sometimes include a markdown code fence despite being asked for
     // raw JSON. Strip only a whole-value fence; don't rewrite embedded text.
-    if let Some(fenced) = candidate.strip_prefix("```") {
-        let fenced = fenced.trim_start();
-        let body = fenced
-            .find('\n')
-            .map(|newline| &fenced[newline + 1..])
-            .unwrap_or(fenced);
-        candidate = body.trim_end();
-        if let Some(body) = candidate.strip_suffix("```") {
-            candidate = body.trim_end();
-        }
+    if let Some(fenced) = candidate
+        .strip_prefix("```")
+        .and_then(|s| s.strip_suffix("```"))
+    {
+        candidate = match fenced.split_once('\n') {
+            Some((lang, body)) if lang.trim().eq_ignore_ascii_case("json") => body.trim(),
+            _ => fenced.trim(),
+        };
     }
 
     // A few providers/models double-encode the tool arguments. Decode a
@@ -197,17 +196,39 @@ pub fn parse_terminal_tool_arguments(raw: &str) -> serde_json::Value {
     value
 }
 
+/// Distinguish an undecoded structured payload from a bare scalar shorthand.
+pub(crate) fn looks_like_tool_json(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with(['{', '[', '"', '\'']) || text.starts_with("```")
+}
+
+/// Object-only history fields cannot carry a broken JSON string. Keep the
+/// call ID and paired error in the request, not a guessed input or the raw
+/// payload. This wire projection must never feed back into execution.
+#[cfg(feature = "providers")]
+pub(crate) fn replay_tool_input(
+    args: &serde_json::Value,
+) -> std::borrow::Cow<'_, serde_json::Value> {
+    let Some(raw) = args.as_str().filter(|text| looks_like_tool_json(text)) else {
+        return std::borrow::Cow::Borrowed(args);
+    };
+    let decoded = parse_terminal_tool_arguments(raw);
+    std::borrow::Cow::Owned(if decoded.is_object() {
+        decoded
+    } else {
+        serde_json::json!({})
+    })
+}
+
 fn parse_tool_json_candidate(candidate: &str) -> Option<serde_json::Value> {
     if let Ok(value) = parse_json_with_repair(candidate) {
         return Some(value);
     }
-    let single_quoted = repair_single_quoted_json(candidate);
-    if let Ok(value) = parse_json_with_repair(&single_quoted) {
-        return Some(value);
+    let repaired = remove_trailing_commas(&repair_single_quoted_json(candidate));
+    if repaired == candidate {
+        return None;
     }
-    parse_incremental(candidate)
-        .ok()
-        .or_else(|| parse_incremental(&single_quoted).ok())
+    parse_json_with_repair(&repaired).ok()
 }
 
 /// Convert single-quoted JSON-like strings to JSON strings without touching
@@ -265,9 +286,7 @@ fn repair_single_quoted_json(input: &str) -> String {
     if escaped && in_single {
         output.push('\\');
     }
-    if in_single {
-        output.push('"');
-    }
+    // An unterminated quote must stay unterminated at the final boundary.
     output
 }
 
@@ -432,9 +451,40 @@ mod tests {
     }
 
     #[test]
-    fn terminal_parse_repairs_truncation_and_preserves_plain_text() {
-        let truncated = parse_terminal_tool_arguments(r#"{"path":"A"#);
-        assert_eq!(truncated, json!({"path":"A"}));
+    fn only_previews_can_close_incomplete_arguments() {
+        for raw in [
+            r#"{"path":"A"#,
+            r#"{"path":"A""#,
+            r#"{"path":"A","#,
+            r#"{"items":[{"path":"A"}"#,
+            r#"{"n":12"#,
+            r#"{'path':'A'"#,
+            r#"'A"#,
+        ] {
+            assert_eq!(parse_terminal_tool_arguments(raw), json!(raw), "{raw:?}");
+        }
+        assert_eq!(
+            parse_streaming_json(Some(r#"{"path":"A"#)),
+            json!({"path":"A"})
+        );
+    }
+
+    #[test]
+    fn terminal_parse_repairs_complete_arguments_and_preserves_plain_text() {
+        for raw in [
+            r#"{'path':'A',}"#,
+            r#"{"path":"A",}"#,
+            "```json\n{\"path\":\"A\"}\n```",
+            "```\n{\"path\":\"A\"}\n```",
+        ] {
+            assert_eq!(
+                parse_terminal_tool_arguments(raw),
+                json!({"path":"A"}),
+                "{raw:?}"
+            );
+        }
+        let unclosed = "```json\n{\"path\":\"A\"}";
+        assert_eq!(parse_terminal_tool_arguments(unclosed), json!(unclosed));
         assert_eq!(
             parse_terminal_tool_arguments("not json at all"),
             json!("not json at all")

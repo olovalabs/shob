@@ -469,14 +469,18 @@ pub fn decode_tool_argument_object(tool: &Tool, raw: &str) -> Option<Value> {
 /// the tool schema expects an object; tools whose schema accepts strings retain
 /// their original string semantics.
 fn normalize_tool_arguments(mut args: Value, schema: &Value) -> (Value, bool) {
-    let mut malformed_json = false;
     let object_schema = expects_object(schema);
     if object_schema {
         if let Value::String(raw) = &args {
             let parsed = crate::json_parse::parse_terminal_tool_arguments(raw);
-            let trimmed = raw.trim_start();
-            malformed_json = parsed.as_str() == Some(raw)
-                && (trimmed.starts_with(['{', '[', '"']) || trimmed.starts_with("```"));
+            // A failed decode (possibly inside a quoted wire string) is
+            // not shorthand for a path, command, or an empty argument set.
+            if parsed
+                .as_str()
+                .is_some_and(crate::json_parse::looks_like_tool_json)
+            {
+                return (parsed, true);
+            }
             args = parsed;
         }
     }
@@ -523,7 +527,7 @@ fn normalize_tool_arguments(mut args: Value, schema: &Value) -> (Value, bool) {
             }
         }
     }
-    (args, malformed_json)
+    (args, false)
 }
 
 /// Validate (and coerce) tool-call arguments against the tool's parameter
@@ -545,6 +549,20 @@ pub fn validate_tool_arguments(tool: &Tool, tool_call: &ToolCall) -> Result<Valu
     let raw_arguments = &tool_call.arguments;
     let (mut args, malformed_json) =
         normalize_tool_arguments(raw_arguments.clone(), tool.parameters.as_value());
+    if malformed_json {
+        let name = utf8_prefix(&tool.name, 96);
+        let mut message = format!("Malformed tool arguments for {name:?}.");
+        if let Some(required) = tool.parameters.as_value()["required"].as_array() {
+            for field in required.iter().filter_map(Value::as_str).take(3) {
+                let _ = write!(message, "\n- Required field: {:?}", utf8_prefix(field, 96));
+            }
+        }
+        message.truncate(utf8_prefix(&message, 900).len());
+        message.push_str(
+            "\nSend complete JSON using the advertised tool parameters, then call the tool again.",
+        );
+        return Err(AiError::Schema { message });
+    }
 
     // Step 1: normalize optional nulls.
     normalize_optional_nulls(&mut args, tool.parameters.as_value());
@@ -553,8 +571,13 @@ pub fn validate_tool_arguments(tool: &Tool, tool_call: &ToolCall) -> Result<Valu
     // carries the TypeBox Kind symbol; schemars produces plain JSON Schemas, so
     // the Rust port always runs it.
     let coerced = coerce_with_json_schema(args, tool.parameters.as_value());
+    validate_tool_arguments_exact(tool, &coerced)?;
+    Ok(coerced)
+}
 
-    // Step 3: authoritative validate, with a fast path for valid calls.
+/// Validate already-prepared arguments, including hook replacements, without
+/// rewriting values after approval or including their contents in diagnostics.
+pub fn validate_tool_arguments_exact(tool: &Tool, args: &Value) -> Result<(), AiError> {
     let Some(validator) = get_sub_schema_validator(tool.parameters.as_value()) else {
         let tool_name = utf8_prefix(&tool.name, 96);
         return Err(AiError::Schema {
@@ -563,13 +586,13 @@ pub fn validate_tool_arguments(tool: &Tool, tool_call: &ToolCall) -> Result<Valu
             ),
         });
     };
-    if validator.is_valid(&coerced) {
-        return Ok(coerced);
+    if validator.is_valid(args) {
+        return Ok(());
     }
 
     let tool_name = utf8_prefix(&tool.name, 96);
     let mut message = format!("Invalid arguments for {tool_name:?}.");
-    let errors = validator.validate(&coerced).err().into_iter().flatten();
+    let errors = validator.validate(args).err().into_iter().flatten();
     for error in errors.take(3) {
         let mut field = String::new();
         for chunk in error.instance_path.iter() {
@@ -628,11 +651,8 @@ pub fn validate_tool_arguments(tool: &Tool, tool_call: &ToolCall) -> Result<Valu
         };
         let _ = write!(message, "\n- {field:?}: {problem}");
     }
-    let hint = if malformed_json {
-        "\nMalformed tool arguments. Send complete JSON using the advertised tool parameters."
-    } else {
-        "\nCorrect these fields using the advertised tool parameters, then call the tool again."
-    };
+    let hint =
+        "\nCorrect these fields using the advertised tool parameters, then call the tool again.";
     // Leave room for the AiError display prefix and keep the correction hint.
     message.truncate(utf8_prefix(&message, 1000 - hint.len()).len());
     message.push_str(hint);
@@ -782,7 +802,6 @@ mod tests {
 ```"#,
                 json!({"path":"."}),
             ),
-            (r#"{"path":".""#, json!({"path":"."})),
             (r#"{"path":".",}"#, json!({"path":"."})),
             (r#"{'path':'.'}"#, json!({"path":"."})),
             (r#""{\"path\":\".\"}""#, json!({"path":"."})),
@@ -806,6 +825,42 @@ mod tests {
             );
         }
         assert!(validate_tool_arguments(&t, &call(json!({"dir":"."}))).is_ok());
+    }
+
+    #[test]
+    fn malformed_object_never_becomes_a_path_or_default_call() {
+        let partial = r#"{"path":"private""#;
+        for schema in [
+            json!({"type":"object", "properties":{"path":{"type":"string"}}}),
+            json!({"type":"object"}),
+        ] {
+            let t = tool("ls", schema);
+            for raw in [
+                partial.to_owned(),
+                json!(partial).to_string(),
+                "{".into(),
+                "[1,".into(),
+            ] {
+                assert!(decode_tool_argument_object(&t, &raw).is_none());
+                let message = validate_tool_arguments(&t, &call(json!(raw)))
+                    .unwrap_err()
+                    .to_string();
+                assert!(message.contains("Malformed tool arguments"));
+                assert!(!message.contains("private"));
+            }
+        }
+    }
+
+    #[test]
+    fn exact_validation_does_not_coerce_or_disclose_replacements() {
+        let t = tool(
+            "ls",
+            json!({"type":"object", "properties":{"limit":{"type":"integer"}}}),
+        );
+        assert!(validate_tool_arguments_exact(&t, &json!({"limit": 4})).is_ok());
+        assert!(validate_tool_arguments_exact(&t, &json!({"limit": "4"})).is_err());
+        let error = validate_tool_arguments_exact(&t, &json!({"limit": "private"})).unwrap_err();
+        assert!(!error.to_string().contains("private"));
     }
 
     #[test]

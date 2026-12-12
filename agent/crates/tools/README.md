@@ -187,11 +187,12 @@ cleanup.
 
 ### Content search
 
-`grep` requires [bgrep](https://blood-lang.org/bgrep) (tested with 0.1.7).
-Set `SHOB_BGREP_BIN` to an absolute executable path, or install bgrep in
-`~/.local/bin` or on PATH. Host searches pass roots directly to bgrep;
-virtual filesystems supply file bytes on stdin without exposing host paths.
-There is no alternate search engine.
+`grep` searches directories, multiple roots and virtual files in process.
+For a single native file, a broad sparse search, or a directory literal miss,
+it can use [bgrep](https://blood-lang.org/bgrep) (tested with 0.1.7). Set `SHOB_BGREP_BIN` to an absolute executable path, or
+install bgrep in `~/.local/bin` or on PATH. If it is missing, the in-process
+matcher handles the file. Invalid regular expressions fail validation;
+only `literal: true` treats the pattern as literal text.
 
 The existing pattern, literal, case, glob, context and limit arguments remain.
 Searches retain deterministic breadth-first file order and include hidden
@@ -199,7 +200,9 @@ files while honoring ignore rules and excluding `.git` contents.
 NUL detection stops binary-file searches, CRLF line endings are
 supported, and overlapping context windows are merged. Match counts are
 global across files; trailing context is retained at the match limit. Output
-remains capped at 50 KiB with individual lines capped at 500 characters.
+remains capped at 50 KiB with individual line previews capped at 500 characters.
+If a match would fall outside the preview, its window shifts to show the hit
+and the prefix becomes `path:line:column:` (one-based Unicode scalar column).
 
 `grep` accepts `mode: "content"` (default), `"files"` (one matching filename), or
 `"count"` (matching-line counts per file). `offset` is a zero-based logical

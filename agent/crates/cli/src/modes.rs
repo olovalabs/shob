@@ -189,9 +189,10 @@ pub async fn json(
     // A watch captures every event (RunStart fires inline during prompt_text,
     // before a post-call listener could attach — same reason as the M5g test).
     let mut watch = harness.events().watch(|| ());
+    let dispatch_events = agent_events.is_some();
     watch.start(Arc::new(move |event: &HarnessEvent| {
         // Emit each event live as JSON, and also buffer for the final summary.
-        emit_json_event(event);
+        emit_json_event(event, dispatch_events);
         collected_for_watch.lock().unwrap().push(event.clone());
     }));
     // Keep the watch alive for the whole run. Leaking is acceptable for a
@@ -213,7 +214,13 @@ pub async fn json(
                             let _ = done_tx.send(());
                         }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => {
+                        // Never let a benchmark mistake a lost event for a denial.
+                        println!(
+                            "{}",
+                            serde_json::json!({"type":"events_lagged","count":count})
+                        );
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
@@ -2824,13 +2831,14 @@ fn agent_event_json(event: &AgentEvent) -> serde_json::Value {
 /// Emit a single harness event as a JSON line on stdout. Mirrors the TS
 /// `toJsonEvent` projection (here a lossy but stable shape: `type` + the event
 /// payload's key fields).
-fn emit_json_event(event: &HarnessEvent) {
+fn emit_json_event(event: &HarnessEvent, dispatch_events: bool) {
     let line = match event {
         HarnessEvent::CompactionProgress(e) => {
             serde_json::json!({ "type": "compaction_progress", "lane": e.lane, "manual": e.manual, "active": e.active })
         }
         HarnessEvent::RunStart(e) => serde_json::json!({
             "type": "run_start",
+            "toolDispatchEvents": dispatch_events,
             "lane": e.lane,
             "runId": e.run_id,
         }),

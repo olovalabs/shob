@@ -306,7 +306,7 @@ async fn prepared_parameters_are_persisted_and_replayed_without_preparing_again(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn authorized_replacement_is_journaled_without_revalidation() {
+async fn authorized_replacement_is_journaled_without_second_preparation() {
     for mode in [
         HarnessToolExecution::Sequential,
         HarnessToolExecution::Parallel,
@@ -315,16 +315,28 @@ async fn authorized_replacement_is_journaled_without_revalidation() {
             assert_eq!(*ctx.args, serde_json::json!({"target":"prepared"}));
             Box::pin(async {
                 Some(agent::BeforeToolCallResult {
-                    args: Some(serde_json::json!({"target":42})),
+                    args: Some(serde_json::json!({"target":"approved"})),
                     ..Default::default()
                 })
             })
         });
-        let (harness, storage, tool) = setup(script(), mode, Some(before), None).await;
+        let (emitter, events) = agent::CollectorEmitter::new();
+        let (harness, storage, tool) =
+            setup(script(), mode, Some(before), Some(Arc::new(emitter))).await;
         harness.prompt_text("execute", vec![]).await.unwrap();
+        assert_eq!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, AgentEvent::ToolExecutionDispatch { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(tool.preparations.load(Ordering::SeqCst), 1);
         let seen = tool.seen.lock().unwrap().clone();
         assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].1, serde_json::json!({"target":42}));
+        assert_eq!(seen[0].1, serde_json::json!({"target":"approved"}));
         assert_eq!(journal(&storage).await[0].effective_args, seen[0].1);
     }
 }
@@ -335,7 +347,7 @@ async fn calls_that_never_execute_have_no_durable_start() {
         HarnessToolExecution::Sequential,
         HarnessToolExecution::Parallel,
     ] {
-        for kind in ["blocked", "invalid", "recorded"] {
+        for kind in ["blocked", "invalid", "recorded", "bad-rewrite"] {
             let mut call = faux_tool_call("argument", serde_json::json!({"bad":true}));
             if let ai::types::Content::ToolCall(call) = &mut call {
                 if kind != "invalid" {
@@ -351,7 +363,18 @@ async fn calls_that_never_execute_have_no_durable_start() {
             assistant.content = vec![call];
             let script = FauxScript::new();
             script.set_responses(vec![FauxStep::message(assistant), FauxStep::text("done")]);
-            let before = if kind == "blocked" {
+            let before = if kind == "bad-rewrite" {
+                Some(Arc::new(
+                    |_: agent::BeforeToolCallContext<'_>, _: CancellationToken| -> BoxFuture<'static, Option<agent::BeforeToolCallResult>> {
+                        Box::pin(async {
+                            Some(agent::BeforeToolCallResult {
+                                args: Some(serde_json::json!({"target":42})),
+                                ..Default::default()
+                            })
+                        })
+                    },
+                ) as agent::BeforeToolCall)
+            } else if kind == "blocked" {
                 Some(Arc::new(
                     |_: agent::BeforeToolCallContext<'_>, _: CancellationToken| -> BoxFuture<'static, Option<agent::BeforeToolCallResult>> {
                         Box::pin(async {
@@ -365,8 +388,15 @@ async fn calls_that_never_execute_have_no_durable_start() {
             } else {
                 None
             };
-            let (harness, storage, tool) = setup(script, mode, before, None).await;
+            let (emitter, events) = agent::CollectorEmitter::new();
+            let (harness, storage, tool) =
+                setup(script, mode, before, Some(Arc::new(emitter))).await;
             harness.prompt_text("execute", vec![]).await.unwrap();
+            assert!(!events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event, AgentEvent::ToolExecutionDispatch { .. })));
             assert!(tool.seen.lock().unwrap().is_empty());
             assert!(
                 journal(&storage).await.is_empty(),
@@ -378,8 +408,14 @@ async fn calls_that_never_execute_have_no_durable_start() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancellation_while_start_is_pending_prevents_real_execute() {
-    let (harness, storage, tool) =
-        setup(script(), HarnessToolExecution::Parallel, None, None).await;
+    let (emitter, events) = agent::CollectorEmitter::new();
+    let (harness, storage, tool) = setup(
+        script(),
+        HarnessToolExecution::Parallel,
+        None,
+        Some(Arc::new(emitter)),
+    )
+    .await;
     storage.pause_start.store(true, Ordering::SeqCst);
     let active = harness.clone();
     let run = tokio::spawn(async move { active.prompt_text("execute", vec![]).await });
@@ -396,6 +432,11 @@ async fn cancellation_while_start_is_pending_prevents_real_execute() {
         .unwrap()
         .unwrap()
         .unwrap();
+    assert!(!events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| matches!(event, AgentEvent::ToolExecutionDispatch { .. })));
     assert!(tool.seen.lock().unwrap().is_empty());
     assert!(matches!(result.outcome, HarnessRunOutcome::Aborted { .. }));
 }

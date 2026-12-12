@@ -4,7 +4,7 @@
 //! Read-only — goes through the `FileSystem` trait so it runs against both
 //! `OsExecutionEnv` and `InMemoryExecutionEnv`.
 //!
-//! Uses bgrep through the filesystem backend.
+//! The native backend optionally accelerates single files and sparse searches with bgrep.
 //! Native searches honor ignore rules without first snapshotting the whole tree.
 
 use std::path::PathBuf;
@@ -133,14 +133,14 @@ impl GrepTool {
         Tool {
             name: "grep".to_string(),
             description: format!(
-                "Search file contents with bgrep. mode=content returns matching lines with paths \
+                "Search file contents. mode=content returns matching lines with paths \
                  and line numbers (default), files returns each matching path once, and count returns \
                  matching-line counts per file. Native directory searches respect ignore rules. \
                  Use patterns for OR, paths for multiple roots. Grouped in breadth-first filename order: \
                  by default {DEFAULT_FILES} files per page and {DEFAULT_PER_FILE} lines per file before \
                  revisiting dense files ({SINGLE_FILE_LIMIT} for a single file). Explicit limit overrides defaults. \
                  Continue with offset=next_offset and unchanged inputs. Context may overlap; matches \
-                 displayed as trailing context are consumed. Output capped at {kb}KB, {GREP_MAX_LINE_LENGTH} chars per line.",
+                 displayed as trailing context are consumed. Shifted previews use path:line:column (1-based). Output capped at {kb}KB, {GREP_MAX_LINE_LENGTH} chars per line.",
                 kb = DEFAULT_MAX_BYTES / 1024,
             ),
             parameters: ai::types::Schema::new(serde_json::to_value(params).unwrap_or_default()),

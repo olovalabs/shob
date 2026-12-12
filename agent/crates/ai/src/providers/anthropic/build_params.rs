@@ -1314,7 +1314,8 @@ fn convert_messages_impl<'message>(
                             wire_blocks.push(AnthropicContentBlock::ToolUse {
                                 id: tc.id.clone(),
                                 name: tc.name.clone(),
-                                input: tc.arguments.clone(),
+                                input: crate::json_parse::replay_tool_input(&tc.arguments)
+                                    .into_owned(),
                                 cache_control: None,
                             });
                         }
@@ -2110,6 +2111,44 @@ mod tests {
         m.cost = ModelCost::default();
         m.compat = Some(StreamingProtocolCompat::AnthropicMessages(compat));
         m
+    }
+
+    #[test]
+    fn malformed_tool_retry_keeps_the_pair_and_uses_object_input_on_the_wire() {
+        let model = model_with_compat(Default::default());
+        let mut assistant =
+            AssistantMessage::empty(model.api.clone(), &model.provider, &model.id, 0);
+        let raw = r#"{"path":"private"#;
+        assistant.content = vec![Content::tool_call("bad", "read", json!(raw))];
+        let result = ToolResultMessage {
+            role: crate::types::ToolResultRole,
+            tool_call_id: "bad".into(),
+            tool_name: "read".into(),
+            content: vec![Content::text(
+                "Malformed tool arguments. Send complete JSON.",
+            )],
+            details: None,
+            usage: None,
+            added_tool_names: vec![],
+            is_error: true,
+            timestamp: 0,
+        };
+        let history = [
+            Message::Assistant(Box::new(assistant)),
+            Message::ToolResult(Box::new(result)),
+        ];
+        let wire = json!(convert_messages(
+            &history,
+            None,
+            false,
+            &BTreeSet::new(),
+            &str::to_owned
+        ));
+        assert_eq!(wire[0]["content"][0]["id"], "bad");
+        assert_eq!(wire[0]["content"][0]["input"], json!({}));
+        assert_eq!(wire[1]["content"][0]["tool_use_id"], "bad");
+        assert_eq!(wire[1]["content"][0]["is_error"], true);
+        assert!(!wire.to_string().contains("private"));
     }
 
     #[test]

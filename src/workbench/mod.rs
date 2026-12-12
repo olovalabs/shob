@@ -392,11 +392,16 @@ mod tests {
     fn verification_reports_failure_then_success() {
         smol::block_on(async {
             let state = Workbench::default();
-            let dir = tempfile::tempdir().unwrap();
+            // Parallel test processes may share CARGO_TARGET_DIR.
+            let dir = tempfile::Builder::new()
+                .prefix("shob_verify_")
+                .tempdir()
+                .unwrap();
             let cwd = dir.path();
+            let name = cwd.file_name().unwrap().to_str().unwrap();
             std::fs::write(
                 cwd.join("Cargo.toml"),
-                "[package]\nname='demo'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='lib.rs'\n",
+                format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='lib.rs'\n"),
             )
             .unwrap();
             for (passed, remaining) in [
@@ -415,11 +420,13 @@ mod tests {
                 let result = state.run(cwd, json!({"action":"verify"})).await.unwrap();
                 assert_eq!(result["passed"], passed, "{result}");
                 assert_eq!(result["repair_attempts_left"], remaining);
+                assert_eq!(state.jobs.take_pre_edit_verification(), None);
+                state.jobs.note_edit();
                 assert_eq!(
-                    state.jobs.take_repair_job(),
-                    result["id"].as_u64().filter(|_| remaining > 0)
+                    state.jobs.take_pre_edit_verification(),
+                    (passed || remaining > 0).then(|| (result["id"].as_u64().unwrap(), passed))
                 );
-                assert_eq!(state.jobs.take_repair_job(), None);
+                assert_eq!(state.jobs.take_pre_edit_verification(), None);
             }
         });
     }

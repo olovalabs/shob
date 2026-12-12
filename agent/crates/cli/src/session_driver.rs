@@ -116,6 +116,7 @@ pub fn map_agent_event(event: &AgentEvent) -> Option<UiEvent> {
             error: error.clone(),
         }),
         AgentEvent::TurnStart | AgentEvent::TurnEnd { .. } => None,
+        AgentEvent::ToolExecutionDispatch { .. } => None,
         AgentEvent::MessageStart { message, .. } => match message {
             AgentMessage::Assistant(a) => Some(UiEvent::AssistantStart {
                 blocks: assistant_blocks(a),
@@ -445,6 +446,7 @@ pub fn map_remote_event(event: &RemoteEvent) -> Option<UiEvent> {
             is_error: *is_error,
         }),
         RemoteEvent::TurnStart | RemoteEvent::TurnEnd { .. } => None,
+        RemoteEvent::ToolExecutionDispatch { .. } => None,
     }
 }
 

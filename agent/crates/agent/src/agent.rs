@@ -528,6 +528,7 @@ impl Agent {
         let follow_count = Arc::clone(&self.inner.follow_up_queue);
         AgentLoopConfig {
             model: state.model.clone(),
+            recovery: Default::default(),
             convert_to_llm: Arc::clone(&self.inner.convert_to_llm),
             convert_to_llm_incremental: self.inner.convert_to_llm_incremental.clone(),
             transform_context: None,

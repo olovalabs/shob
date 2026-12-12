@@ -169,7 +169,7 @@ async fn emits_exact_sequence_when_should_stop_after_turn() {
     //   agent_start, turn_start,
     //   message_start, message_end,        (user prompt)
     //   message_start, message_end,        (assistant tool-call message)
-    //   tool_execution_start, tool_execution_end,
+    //   tool_execution_start, tool_execution_dispatch, tool_execution_end,
     //   message_start, message_end,        (tool result)
     //   turn_end, agent_end.
     let (echo, executed) = EchoTool::new();
@@ -232,6 +232,7 @@ async fn emits_exact_sequence_when_should_stop_after_turn() {
             "message_start",
             "message_end",
             "tool_execution_start",
+            "tool_execution_dispatch",
             "tool_execution_end",
             "message_start",
             "message_end",

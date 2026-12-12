@@ -202,6 +202,7 @@ pub fn base_config() -> agent::AgentLoopConfig {
 pub fn loop_config_with_converter(convert_to_llm: agent::ConvertToLlm) -> agent::AgentLoopConfig {
     agent::AgentLoopConfig {
         model: mock_model(),
+        recovery: Default::default(),
         convert_to_llm,
         convert_to_llm_incremental: None,
         transform_context: None,

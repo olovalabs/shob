@@ -230,6 +230,8 @@ The model picker lists the models each agent exposes for the current pane’s wo
 
 ACP tool approvals follow Shob’s current mode. **Full access** grants one-time approvals; **Approve for me** grants requests marked as reads or searches and asks for other actions; **Ask for approval** shows each request. For ACP adapters, these modes only cover approval requests the adapter sends to Shob. They are not a sandbox and do not override CLI restrictions. Antigravity CLI and other ACP agents that advertise a reversible Plan Mode support Shob’s `/plan` and plan approval. ACP agents that advertise HTTP MCP can use the Browser pane when a chat request starts with `@browser`. Browser access expires at the end of the turn and is not available during Plan Mode.
 
+An ACP reply is complete only when the adapter reports `end_turn`. If it reports `max_tokens` or another incomplete stop, Shob shows the reason, pauses queued follow-ups and leaves dependent work on hold. Partial text is not an approvable plan.
+
 When an agent exposes adjustable reasoning effort for the selected model, choose a level in the model picker. Shob remembers the choice per pane and model and applies it before the next prompt. Adapters that do not expose a reasoning setting keep their CLI default.
 
 The Context panel shows usage reported by the CLI; fields the CLI doesn’t report stay blank. ACP cost, when reported, covers the CLI session, not earlier sessions in the saved transcript. Shob saves the transcript and selected model; after a restart it gives a new ACP session recent context from the saved transcript rather than reopening the CLI’s session.
@@ -250,9 +252,9 @@ The editor shortcut opens the last editor you chose. If you haven’t chosen one
 
 Project scripts are saved per project in `settings.json` and run in a new terminal tab using the project directory.
 
-Native agent tools support opt-in compact shell results (`output_mode: "compact"`), saved-log inspection with `output`, compact and paged bgrep search through `grep`, and up to eight independent read-only operations in `batch`, with up to four running at a time. Compact shell results retain diagnostics and link to the complete sanitized log. Raw shell output is the default. The TUI and native agent chat share these tools through the embedded and legacy RPC backends. In the TUI, press `Ctrl+O` to expand the individual results of a batch.
+Native agent tools support opt-in compact shell results (`output_mode: "compact"`), saved-log inspection with `output`, compact and paged search through `grep`, and up to eight independent read-only operations in `batch`, with up to four running at a time. Compact shell results retain diagnostics and link to the complete sanitized log. Raw shell output is the default. The TUI and native agent chat share these tools through the embedded and legacy RPC backends. In the TUI, press `Ctrl+O` to expand the individual results of a batch.
 
-The agent’s `grep` tool requires [bgrep](https://blood-lang.org/bgrep). Install it on `PATH` or set `SHOB_BGREP_BIN` to its absolute path. From a source checkout, `python3 scripts/install-bgrep.py` uses curl to verify and install the pinned version in `~/.local/bin`, which the desktop app also checks. Use `--baseline` on older x86-64 Linux CPUs. The installer does not overwrite an existing binary.
+The agent’s `grep` tool works without external dependencies. When available, [bgrep](https://blood-lang.org/bgrep) handles single local files and can accelerate broad searches and literal misses. Install it on `PATH` or set `SHOB_BGREP_BIN` to its absolute path. From a source checkout, `python3 scripts/install-bgrep.py` uses curl to verify and install the pinned version in `~/.local/bin`, which the desktop app also checks. Use `--baseline` on older x86-64 Linux CPUs. The installer does not overwrite an existing binary.
 
 On Linux and macOS, the agent runs simple literal `echo` and `printf` commands without spawning Bash when it can preserve their behavior. Set `SHOB_NATIVE_SHELL=0` to disable this fast path. It does not affect terminal panes.
 
@@ -288,6 +290,8 @@ Installed skills live at `<Shob data directory>/skills/<name>/SKILL.md` (`~/.loc
 ### Plan Mode
 
 In native Agent chat, choose **Plan Mode** from the `/` menu before describing the task. The agent can read and search files and ask questions, but it cannot edit files or run shell commands while planning. Open the resulting **Plan** card to read the full proposal in the right panel. **Yes, implement this plan** starts a new turn with your normal permissions; submitting feedback stays in Plan Mode, and **Skip** dismisses the approval without running anything. Plans are restored with agent history. Terminal-based agents and the legacy RPC backend do not use Shob’s Plan Mode.
+
+If an embedded Plan Mode reply ends normally without a proposal, Shob can remind the model once to call `propose_plan`. This does not force a tool call or approve a plan. Ordinary chat and implementation turns do not get this reminder.
 
 ### Agent Permissions
 

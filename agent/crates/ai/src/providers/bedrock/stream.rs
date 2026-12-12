@@ -180,12 +180,7 @@ impl State {
                 if let Some(content_index) = self.indices.remove(&wire) {
                     if let Some(raw) = self.arguments.remove(&wire) {
                         if let Content::ToolCall(tool) = &mut out.content[content_index] {
-                            tool.arguments = if raw.trim().is_empty() {
-                                serde_json::json!({})
-                            } else {
-                                serde_json::from_str(&raw)
-                                    .map_err(|e| format!("Invalid Bedrock tool JSON: {e}"))?
-                            };
+                            tool.arguments = crate::json_parse::parse_terminal_tool_arguments(&raw);
                         }
                     }
                     let partial = Arc::new(out.clone());
@@ -351,6 +346,52 @@ mod tests {
             matches!(&out.content[2], Content::Thinking(t) if t.thinking_signature.as_deref() == Some("sig"))
         );
     }
+    #[test]
+    fn incomplete_tool_payload_is_a_recoverable_call_not_a_stream_error() {
+        let model = Model::new(
+            "a",
+            "a",
+            crate::Api::BedrockConverseStream,
+            "amazon-bedrock",
+            "",
+        );
+        let mut out = AssistantMessage::empty(model.api.clone(), &model.provider, &model.id, 0);
+        let mut state = State::default();
+        let raw = r#"{"path":"a"#;
+        state
+            .apply(
+                "contentBlockStart",
+                &json!({
+                    "contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"bad","name":"read"}}
+                }),
+                &mut out,
+                &model,
+            )
+            .unwrap();
+        state
+            .apply(
+                "contentBlockDelta",
+                &json!({
+                    "contentBlockIndex":0,"delta":{"toolUse":{"input":raw}}
+                }),
+                &mut out,
+                &model,
+            )
+            .unwrap();
+        let events = state
+            .apply(
+                "contentBlockStop",
+                &json!({"contentBlockIndex":0}),
+                &mut out,
+                &model,
+            )
+            .unwrap();
+        assert!(
+            matches!(events.as_slice(), [Event::ToolCallEnd { tool_call, .. }]
+            if tool_call.id == "bad" && tool_call.arguments == raw)
+        );
+    }
+
     #[test]
     fn rejects_truncation_and_guardrail_stops() {
         assert!(State::default().finish().is_err());
