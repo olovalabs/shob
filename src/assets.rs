@@ -1,4 +1,4 @@
-use gpui::{App, px, rgba};
+use gpui::{App, px};
 use rust_embed::RustEmbed;
 
 pub const SANS_FONT: &str = "IBM Plex Sans";
@@ -86,7 +86,6 @@ pub fn sync_component_fonts(cx: &mut App) {
     theme.font_family = SANS_FONT.into();
     theme.mono_font_family = MONO_FONT.into();
     theme.mono_font_size = px(13.5);
-    theme.colors.muted_foreground = rgba(0x696969ff).into();
 }
 
 #[cfg(test)]

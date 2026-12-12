@@ -285,6 +285,7 @@ impl AppState {
                     .border_color(tokens.card_border)
                     .bg(tokens.card_hover)
                     .shadow_md()
+                    .themed_shadow(cx)
                     .flex()
                     .flex_col()
                     .p(px(8.0))

@@ -3,7 +3,7 @@ use gpui::{
     ParentElement as _, Pixels, Render, SharedString, Styled as _, TextAlign, Window,
 };
 
-use crate::ActiveTheme as _;
+use crate::{ActiveTheme as _, StyledExt as _};
 
 #[derive(Debug, Clone)]
 pub struct Column {
@@ -174,6 +174,7 @@ impl Render for DragColumn {
             .border_1()
             .border_color(cx.theme().border)
             .shadow_md()
+            .themed_shadow(cx)
             .w(self.width)
             .min_w(px(100.))
             .max_w(px(450.))

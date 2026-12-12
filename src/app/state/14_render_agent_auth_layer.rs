@@ -93,6 +93,7 @@ impl AppState {
                                 .left(picker_left)
                                 .top(picker_top)
                                 .shadow_lg()
+                                .themed_shadow(cx)
                         })
                         .when(page == AgentDialogPage::Models, |panel| {
                             panel.w(picker_width).h(picker_height)
@@ -104,6 +105,7 @@ impl AppState {
                                 .border_1()
                                 .border_color(tokens.card_border)
                                 .shadow_lg()
+                                .themed_shadow(cx)
                         })
                         .max_w(relative(0.97))
                         .max_h(relative(0.98))
@@ -284,9 +286,9 @@ impl AppState {
         let query = auth.filter.read(cx).value().trim().to_lowercase();
         let accent = tokens.model_picker_accent;
         let surface = tokens.model_picker_bg;
-        let row_hover = tokens.text_primary.opacity(0.055);
-        let active_row = tokens.text_primary.opacity(0.035);
-        let border = tokens.text_primary.opacity(0.08);
+        let row_hover = tokens.card_hover;
+        let active_row = accent.opacity(0.14);
+        let border = tokens.card_border;
         let row_height = px(27.0);
         let pane = self.pane_ref(pane_id).unwrap();
         let chat = &pane.chat;
@@ -404,7 +406,7 @@ impl AppState {
                         let star_color = if favorite {
                             accent
                         } else {
-                            tokens.text_secondary.opacity(0.65)
+                            tokens.text_muted
                         };
                         let favorite_model = choice.clone();
                         let keyboard_favorite_model = choice.clone();
@@ -566,7 +568,7 @@ impl AppState {
                     .text_color(if favorites_active {
                         tokens.text_primary
                     } else {
-                        tokens.text_secondary.opacity(0.7)
+                        tokens.text_muted
                     }),
             )
             .on_mouse_down(
@@ -647,7 +649,7 @@ impl AppState {
                         svg()
                             .path("icons/plus.svg")
                             .size(px(14.0))
-                            .text_color(tokens.text_secondary.opacity(0.7)),
+                            .text_color(tokens.text_muted),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1003,7 +1005,7 @@ impl AppState {
                             .items_center()
                             .justify_center()
                             .child(div().size(px(4.0)).rounded_full().bg(if index < active {
-                                gpui::white().opacity(0.60)
+                                tokens.control_thumb.opacity(0.60)
                             } else {
                                 tokens.text_primary.opacity(0.32)
                             }))
@@ -1017,7 +1019,7 @@ impl AppState {
                                 .top_0()
                                 .size(px(28.0))
                                 .rounded_full()
-                                .bg(gpui::white()),
+                                .bg(tokens.control_thumb),
                         )
                     }),
             )

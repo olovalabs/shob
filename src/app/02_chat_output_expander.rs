@@ -1253,7 +1253,7 @@ fn tool_activity_chevron(open: bool, tokens: ThemeTokens) -> impl IntoElement {
         .path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" })
         .size(px(12.0))
         .flex_shrink_0()
-        .text_color(tokens.chat().muted.opacity(0.7))
+        .text_color(tokens.chat().muted)
 }
 
 fn shell_exit_code(output: &str) -> Option<i32> {

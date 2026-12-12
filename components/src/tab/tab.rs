@@ -644,7 +644,7 @@ impl RenderOnce for Tab {
                     })
                     .bg(tab_style.inner_bg)
                     .rounded(tab_style.inner_radius)
-                    .when(tab_style.shadow, |this| this.shadow_xs())
+                    .when(tab_style.shadow, |this| this.shadow_xs().themed_shadow(cx))
                     .hover(|this| {
                         this.bg(hover_style.inner_bg)
                             .rounded(hover_style.inner_radius)

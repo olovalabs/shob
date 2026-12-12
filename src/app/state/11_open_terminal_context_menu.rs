@@ -401,6 +401,7 @@ impl AppState {
                         .border_color(modal_border)
                         .bg(modal_bg)
                         .shadow_lg()
+                        .themed_shadow(cx)
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
@@ -681,7 +682,7 @@ impl AppState {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .bg(rgba(0x00000055))
+                        .bg(tokens.scrim.opacity(1.0 / 3.0))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
@@ -709,6 +710,7 @@ impl AppState {
                                 .border_color(panel_border)
                                 .bg(panel_bg)
                                 .shadow_lg()
+                                .themed_shadow(cx)
                                 .flex()
                                 .flex_col()
                                 .gap(px(8.0))

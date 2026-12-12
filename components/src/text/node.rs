@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, App, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
     HighlightStyle, Hsla, InteractiveElement as _, IntoElement, ListState, ObjectFit,
     ParentElement, ScrollHandle, SharedString, SharedUri, StatefulInteractiveElement, Styled, StyledImage as _,
-    Window, div, img, prelude::FluentBuilder as _, px, relative, rgb, rgba,
+    Window, div, img, prelude::FluentBuilder as _, px, relative,
 };
 use markdown::mdast;
 use ropey::Rope;
@@ -58,47 +58,6 @@ pub struct MarkdownColors {
     pub table_frame_bg: Hsla,
     pub table_body_bg: Hsla,
     pub table_body_border: Hsla,
-}
-
-impl MarkdownColors {
-    fn for_context(context: &NodeContext, cx: &App) -> Self {
-        context
-            .style
-            .colors
-            .unwrap_or_else(|| Self::for_theme(cx.theme().is_dark()))
-    }
-
-    fn for_theme(is_dark: bool) -> Self {
-        if is_dark {
-            Self {
-                text_base: rgb(0xf2f2f2).into(),
-                text_muted: rgb(0xaeaeae).into(),
-                link: rgb(0xa2bcff).into(),
-                border_base: rgba(0xffffff1a).into(),
-                border_muted: rgba(0xffffff14).into(),
-                code_bg: rgb(0x151515).into(),
-                inline_code_bg: rgba(0xf2f2f214).into(),
-                shell_code_bg: rgb(0x3a3a3a).into(),
-                table_frame_bg: rgb(0x2e2e2e).into(),
-                table_body_bg: rgb(0x242424).into(),
-                table_body_border: rgba(0xffffff29).into(),
-            }
-        } else {
-            Self {
-                text_base: rgb(0x161616).into(),
-                text_muted: rgb(0x5c5c5c).into(),
-                link: rgb(0x3b5cf6).into(),
-                border_base: rgba(0x0000001a).into(),
-                border_muted: rgba(0x00000014).into(),
-                code_bg: rgb(0xfcfcfc).into(),
-                inline_code_bg: rgba(0x16161614).into(),
-                shell_code_bg: rgb(0xf2f2f2).into(),
-                table_frame_bg: rgb(0xfafafa).into(),
-                table_body_bg: rgb(0xffffff).into(),
-                table_body_border: rgba(0x0000001f).into(),
-            }
-        }
-    }
 }
 
 fn table_column_fractions(lengths: &[usize]) -> Vec<f32> {
@@ -594,7 +553,7 @@ impl CodeBlock {
                 .child(block.render(style, window, cx))
                 .into_any_element();
         }
-        let colors = MarkdownColors::for_context(node_cx, cx);
+        let colors = node_cx.style.resolved_colors(cx);
         let is_shell = style.agent_markdown == super::AgentMarkdown::Off
             && is_shell_language(self.lang.as_deref());
         let (code_bg, border_color, text_color, code_styles) = if is_shell {
@@ -1017,6 +976,7 @@ impl Paragraph {
         let children = &self.children;
         let agent_context = node_cx.style.agent_context.as_ref();
         let agent_pane = agent_context.map(|context| context.pane_id);
+        let colors = node_cx.style.resolved_colors(cx);
 
         let mut child_nodes: Vec<AnyElement> = vec![];
 
@@ -1048,7 +1008,7 @@ impl Paragraph {
                         .agent_pane(agent_pane)
                         .code_ranges(
                             std::mem::take(&mut code_ranges),
-                            MarkdownColors::for_context(node_cx, cx).inline_code_bg,
+                            colors.inline_code_bg,
                         )
                         .into_any_element(),
                     );
@@ -1107,7 +1067,6 @@ impl Paragraph {
                 for (range, style) in &inline_node.marks {
                     let inner_range = (offset + range.start)..(offset + range.end);
 
-                    let colors = MarkdownColors::for_context(node_cx, cx);
                     let mut highlight = HighlightStyle::default();
                     if style.bold {
                         highlight.font_weight = Some(FontWeight::BOLD);
@@ -1170,10 +1129,7 @@ impl Paragraph {
                     gpui::combine_highlights(highlights, []).collect(),
                 )
                 .agent_pane(agent_pane)
-                .code_ranges(
-                    code_ranges,
-                    MarkdownColors::for_context(node_cx, cx).inline_code_bg,
-                )
+                .code_ranges(code_ranges, colors.inline_code_bg)
                 .into_any_element(),
             );
         }
@@ -1405,7 +1361,7 @@ impl Node {
         node_cx: &NodeContext,
         cx: &mut App,
     ) -> Div {
-        let colors = MarkdownColors::for_context(node_cx, cx);
+        let colors = node_cx.style.resolved_colors(cx);
         let prefix = list_item_prefix(ix, options.ordered, options.depth);
         let agent = node_cx.style.agent_markdown != super::AgentMarkdown::Off;
         let width = Self::list_marker_width(ix, options.ordered, checked, agent);
@@ -1505,7 +1461,7 @@ impl Node {
                     }
                 };
                 let min_table_width = (0..column_fractions.len()).map(column_min).sum::<gpui::Pixels>() + px(1.);
-                let colors = MarkdownColors::for_context(node_cx, cx);
+                let colors = node_cx.style.resolved_colors(cx);
                 let is_first_fragment = table.flow_edges.is_none_or(|(first, _)| first);
                 let is_last_fragment = table.flow_edges.is_none_or(|(_, last)| last);
                 let render_row_cells = |row_ix: usize,
@@ -1720,7 +1676,7 @@ impl Node {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let colors = MarkdownColors::for_context(node_cx, cx);
+        let colors = node_cx.style.resolved_colors(cx);
         let mb = if options.in_list || options.is_last {
             px(0.)
         } else if node_cx.style.agent_markdown != super::AgentMarkdown::Off {

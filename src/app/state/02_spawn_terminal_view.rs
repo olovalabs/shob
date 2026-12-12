@@ -12,6 +12,15 @@ impl AppState {
         }
     }
 
+    fn apply_terminal_theme(config: &mut TerminalConfig, tokens: &ThemeTokens) {
+        config.selection_color = tokens.ring.opacity(0.35);
+        config.search_match_color = tokens.block_warning.opacity(0.30);
+        config.active_search_match_color = tokens.primary_btn_bg.opacity(0.55);
+        config.scrollbar_color = tokens.text_secondary;
+        config.error_bg = tokens.pane_bg.blend(tokens.block_failure.opacity(0.24));
+        config.error_fg = tokens.text_primary;
+    }
+
     fn spawn_terminal_view(
         dir: Option<&PathBuf>,
         palette: ColorPalette,
@@ -105,7 +114,7 @@ impl AppState {
             events,
         } = pending;
 
-        let config = TerminalConfig {
+        let mut config = TerminalConfig {
             font_family: MONO_FONT.into(),
             font_size: DEFAULT_TERMINAL_FONT_SIZE,
             cols: 80,
@@ -113,7 +122,6 @@ impl AppState {
             scrollback: scrollback_lines.max(1),
             line_height_multiplier: 1.2,
             padding: Edges::all(px(8.0)),
-            colors: palette,
             shell_token: shell_integration::shell_token().to_string(),
             cursor_blink: true,
             copy_on_select: true,
@@ -122,8 +130,9 @@ impl AppState {
             detect_path_links: true,
             show_scrollbar: true,
             read_only: true,
-            ..TerminalConfig::default()
+            ..TerminalConfig::with_palette(palette)
         };
+        Self::apply_terminal_theme(&mut config, cx.global::<ThemeTokens>());
         let start_control = control.clone();
 
         let resize_callback = move |cols: usize, rows: usize| {

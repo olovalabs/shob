@@ -460,6 +460,7 @@ impl AppState {
                     .border_color(tokens.border)
                     .bg(tokens.card_bg)
                     .shadow_lg()
+                    .themed_shadow(cx)
                     .p(px(18.))
                     .flex()
                     .flex_col()

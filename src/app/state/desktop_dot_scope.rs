@@ -183,14 +183,19 @@ impl Render for DesktopDotScope {
         {
             window.request_animation_frame();
         }
-        let dark = cx.global::<ThemeTokens>().is_dark;
         let wave_mix = if recording { self.speech.mix } else { 1.0 };
         let entity = cx.entity().downgrade();
         gpui::canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 if let Some(entity) = entity.upgrade() {
-                    paint_desktop_scope(bounds, &entity.read(cx).scope, wave_mix, dark, window);
+                    paint_desktop_scope(
+                        bounds,
+                        &entity.read(cx).scope,
+                        wave_mix,
+                        cx.global::<ThemeTokens>(),
+                        window,
+                    );
                 }
             },
         )
@@ -202,12 +207,24 @@ fn paint_desktop_scope(
     bounds: Bounds<Pixels>,
     scope: &desktop_scope::Scope,
     wave_mix: f32,
-    dark: bool,
+    tokens: &ThemeTokens,
     window: &mut Window,
 ) {
     let pose = scope.pose();
     let tuning = scope.tuning();
-    let palette = desktop_scope::palette(dark, &pose, tuning.saturation);
+    let dark = tokens.is_dark;
+    let channels = |ink: Hsla| {
+        let gpui::Rgba { r, g, b, a } = ink.into();
+        [r, g, b, a]
+    };
+    let palette = desktop_scope::palette(
+        &pose,
+        tuning.saturation,
+        channels(tokens.text_secondary),
+        channels(tokens.primary_btn_bg),
+        channels(tokens.block_failure),
+        channels(tokens.text_primary),
+    );
     let center = bounds.center();
     let scale = pose.scale;
     let half = [pose.width * 0.5, pose.height * 0.5];
@@ -218,39 +235,44 @@ fn paint_desktop_scope(
         ),
         size(px(pose.width * scale), px(pose.height * scale)),
     );
-    let color = |rgb: [f32; 3], alpha| -> Hsla {
+    let color = |[r, g, b, a]: [f32; 4]| -> Hsla {
         gpui::Rgba {
-            r: rgb[0],
-            g: rgb[1],
-            b: rgb[2],
-            a: alpha * pose.opacity,
+            r,
+            g,
+            b,
+            a: a * pose.opacity,
         }
         .into()
     };
-    let rgba = |[r, g, b, a]: [f32; 4]| color([r, g, b], a);
+    let base = color(palette.base);
     let radius = px(half[1] * scale);
     window.paint_drop_shadows(
         plate,
         radius.into(),
         &[gpui::BoxShadow {
-            color: rgba(palette.shadow),
+            color: tokens
+                .shadow
+                .opacity(pose.opacity * if dark { 0.5 } else { 0.2 }),
             offset: gpui::point(px(0.), px(3.0 * scale)),
             blur_radius: px(6.5 * scale),
             spread_radius: px(0.0),
             inset: false,
         }],
     );
-    window.paint_quad(gpui::fill(plate, rgba(palette.plate)).corner_radii(radius));
+    let background = tokens
+        .window_bg
+        .opacity(pose.opacity * if dark { 0.94 } else { 0.96 });
+    window.paint_quad(gpui::fill(plate, background).corner_radii(radius));
     let glow = wave_mix * pose.glow.min(1.0) * if dark { 0.165 } else { 0.1045 };
     if glow > 0.01 {
-        window.paint_quad(gpui::fill(plate, color(palette.base, glow)).corner_radii(radius));
+        window.paint_quad(gpui::fill(plate, base.opacity(glow)).corner_radii(radius));
     }
     window.paint_quad(gpui::quad(
         plate,
         radius,
         gpui::transparent_black(),
         gpui::Edges::all(px(0.6 * scale)),
-        rgba(palette.rim),
+        tokens.card_border.opacity(pose.opacity),
         gpui::BorderStyle::Solid,
     ));
     if wave_mix < 1.0 {
@@ -262,7 +284,7 @@ fn paint_desktop_scope(
                 center.y,
                 1.6 * scale,
                 1.6 * scale,
-                color(palette.base, alpha),
+                base.opacity(alpha),
             );
         }
         if wave_mix == 0.0 {
@@ -300,7 +322,7 @@ fn paint_desktop_scope(
             * mix(1.0, mix(0.82, 1.0, fresh), smooth(0.03, 0.2, power))
             * pitch;
         let core = (power * power * 1.1).min(0.9) * mix(0.3, 1.0, fresh);
-        let rgb = [0, 1, 2].map(|i| mix(palette.base[i], palette.core[i], core));
+        let ink = color([0, 1, 2, 3].map(|i| mix(palette.base[i], palette.core[i], core)));
         let at = center + gpui::point(px(x * scale), px(y * scale));
         if power > 0.05 {
             let halo = (radius * 2.0 + pose.softness * 0.25) * scale;
@@ -310,7 +332,7 @@ fn paint_desktop_scope(
                 at.y,
                 halo * 2.0,
                 halo * 2.0,
-                color(rgb, 0.132 * power * power * mask * wave_mix),
+                ink.opacity(0.132 * power * power * mask * wave_mix),
             );
         }
         let diameter = radius * scale * 2.0;
@@ -320,7 +342,7 @@ fn paint_desktop_scope(
             at.y,
             diameter,
             diameter,
-            color(rgb, alpha * mask * wave_mix),
+            ink.opacity(alpha * mask * wave_mix),
         );
     }
 }

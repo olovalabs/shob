@@ -433,6 +433,7 @@ impl AppState {
                     .border_color(tokens.border)
                     .bg(tokens.card_bg)
                     .shadow_lg()
+                    .themed_shadow(cx)
                     .flex()
                     .flex_col()
                     .tab_group()
@@ -1151,7 +1152,7 @@ impl AppState {
             .px(px(8.0))
             .text_xs()
             .text_center()
-            .text_color(tokens.sidebar_muted.opacity(0.8))
+            .text_color(tokens.sidebar_muted)
             .child(label)
             .when(!has_projects || !scoped.is_empty(), |empty| {
                 empty.child(

@@ -2,7 +2,8 @@ use std::{path::Path, sync::Arc};
 
 use gpui::{AnyElement, App, Pixels, Rems, StyleRefinement, Window, px, rems};
 
-use crate::highlighter::HighlightTheme;
+use super::MarkdownColors;
+use crate::{ActiveTheme as _, highlighter::HighlightTheme};
 
 pub trait FencedBlock: std::fmt::Debug + Send + Sync {
     fn estimated_height(&self) -> f32;
@@ -17,7 +18,7 @@ pub struct TextViewStyle {
     pub agent_markdown: AgentMarkdown,
     pub agent_context: Option<AgentMarkdownContext>,
     pub file_icon: Option<FileIconResolver>,
-    pub colors: Option<super::node::MarkdownColors>,
+    pub colors: Option<MarkdownColors>,
 
     pub paragraph_gap: Rems,
 
@@ -86,6 +87,25 @@ impl Default for TextViewStyle {
 }
 
 impl TextViewStyle {
+    pub fn resolved_colors(&self, cx: &App) -> MarkdownColors {
+        self.colors.unwrap_or_else(|| {
+            let theme = cx.theme();
+            MarkdownColors {
+                text_base: theme.foreground,
+                text_muted: theme.muted_foreground,
+                link: theme.link,
+                border_base: theme.border,
+                border_muted: theme.border.opacity(0.8),
+                code_bg: theme.editor_background(),
+                inline_code_bg: theme.foreground.opacity(0.08),
+                shell_code_bg: theme.muted,
+                table_frame_bg: theme.table_head,
+                table_body_bg: theme.table,
+                table_body_border: theme.table_row_border,
+            }
+        })
+    }
+
     pub fn agent_context(mut self, context: Option<&AgentMarkdownContext>) -> Self {
         self.agent_context = context.cloned();
         self

@@ -459,7 +459,7 @@ impl Slider {
             .flex_shrink_0()
             .corner_radii(radius)
             .bg(bar_color.opacity(if self.track_inset > px(0.0) { 0.0 } else { 0.5 }))
-            .when(cx.theme().shadow, |this| this.shadow_md())
+            .when(cx.theme().shadow, |this| this.shadow_md().themed_shadow(cx))
             .size(self.thumb_size)
             .p(if self.track_inset > px(0.0) { px(0.0) } else { px(1.0) })
             .child(
@@ -639,7 +639,7 @@ impl RenderOnce for Slider {
                                 let position = if self.tick_count > 1 { index as f32 / (self.tick_count - 1) as f32 } else { 0.5 };
                                 div().absolute().left(gpui::relative(position)).top((self.track_size - px(4.0)) / 2.0)
                                     .ml(-px(2.0)).size(px(4.0)).rounded_full()
-                                    .bg(gpui::rgba(0xffffff66))
+                                    .bg(thumb_color.opacity(0.4))
                             }))
                             .when(is_range, |this| {
                                 this.child(self.render_thumb(

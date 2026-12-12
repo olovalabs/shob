@@ -955,68 +955,37 @@ impl Scope {
     }
 }
 
-/// Dot scope's colours for one frame, sRGB.
+/// Dot colours for one frame, sRGB with straight alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
-    pub base: [f32; 3],
-    pub core: [f32; 3],
-    pub plate: [f32; 4],
-    pub rim: [f32; 4],
-    pub shadow: [f32; 4],
+    pub base: [f32; 4],
+    pub core: [f32; 4],
 }
 
-fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
-}
-
-fn saturate(color: [f32; 3], amount: f32) -> [f32; 3] {
-    let luma = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
-    color.map(|c| (luma + (c - luma) * amount).clamp(0.0, 1.0))
-}
-
-/// Warm pearl while recording, cooling to agent blue while processing, and
-/// coral on failure.
-pub fn palette(dark: bool, pose: &Pose, saturation: f32) -> Palette {
-    let (you, you_core, agent, agent_core, coral, coral_core) = if dark {
-        (
-            [0.86, 0.83, 0.77],
-            [0.98, 0.96, 0.92],
-            [0.70, 0.78, 0.90],
-            [0.92, 0.95, 1.0],
-            [1.0, 0.38, 0.31],
-            [1.0, 0.66, 0.6],
-        )
-    } else {
-        (
-            [0.62, 0.53, 0.40],
-            [0.47, 0.38, 0.26],
-            [0.40, 0.47, 0.58],
-            [0.24, 0.31, 0.43],
-            [0.9, 0.27, 0.21],
-            [0.7, 0.18, 0.13],
-        )
+pub fn palette(
+    pose: &Pose,
+    saturation: f32,
+    recording: [f32; 4],
+    processing: [f32; 4],
+    failure: [f32; 4],
+    highlight: [f32; 4],
+) -> Palette {
+    let mix = |a: [f32; 4], b: [f32; 4], t: f32| [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * t);
+    let saturate = |mut color: [f32; 4]| {
+        if saturation == 1.0 {
+            return color;
+        }
+        let luma = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+        for c in &mut color[..3] {
+            *c = (luma + (*c - luma) * saturation).clamp(0.0, 1.0);
+        }
+        color
     };
-    let base = mix3(mix3(you, agent, pose.cool), coral, pose.fail);
-    let core = mix3(mix3(you_core, agent_core, pose.cool), coral_core, pose.fail);
-    let (plate, rim, shadow) = if dark {
-        (
-            [17.0 / 255.0, 17.0 / 255.0, 20.0 / 255.0, 0.94],
-            [1.0, 1.0, 1.0, 0.11],
-            [0.0, 0.0, 0.0, 0.5],
-        )
-    } else {
-        (
-            [252.0 / 255.0, 251.0 / 255.0, 249.0 / 255.0, 0.96],
-            [0.0, 0.0, 0.0, 0.09],
-            [20.0 / 255.0, 24.0 / 255.0, 40.0 / 255.0, 0.2],
-        )
-    };
+    let base = mix(mix(recording, processing, pose.cool), failure, pose.fail);
+    let core = mix(base, highlight, 1.0 - 0.55 * pose.cool.max(pose.fail));
     Palette {
-        base: saturate(base, saturation),
-        core: saturate(core, saturation),
-        plate,
-        rim,
-        shadow,
+        base: saturate(base),
+        core: saturate(core),
     }
 }
 
@@ -1361,13 +1330,27 @@ mod tests {
     }
 
     #[test]
-    fn palette_cools_and_saturates() {
+    fn palette_interpolates_stage_colors_and_preserves_alpha_when_desaturated() {
         let pose = Scope::new(fixed()).pose();
-        let warm = palette(true, &pose, 1.0);
-        assert_eq!(warm.base, [0.86, 0.83, 0.77]);
-        let grey = palette(true, &pose, 0.0);
-        assert!((grey.base[0] - grey.base[2]).abs() < 1e-6);
-        let cool = palette(false, &Pose { cool: 1.0, ..pose }, 1.0);
-        assert_eq!(cool.base, [0.40, 0.47, 0.58]);
+        let recording = [0.5, 0.25, 0.0, 0.5];
+        let processing = [1.0, 0.0, 1.0, 1.0];
+        let failure = [1.0, 0.0, 0.0, 0.25];
+        let colors = |pose: &Pose, saturation| {
+            palette(pose, saturation, recording, processing, failure, [1.0; 4])
+        };
+        let grey = colors(&pose, 0.0);
+        assert_eq!(grey.base[0], grey.base[2]);
+        assert_eq!(grey.base[3], recording[3]);
+        let transition = colors(&Pose { cool: 0.5, ..pose }, 1.0);
+        assert_eq!(transition.base, [0.75, 0.125, 0.5, 0.75]);
+        let failed = colors(
+            &Pose {
+                cool: 1.0,
+                fail: 1.0,
+                ..pose
+            },
+            1.0,
+        );
+        assert_eq!(failed.base, failure);
     }
 }

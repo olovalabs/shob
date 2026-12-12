@@ -3,7 +3,7 @@ use gpui::{
     RenderOnce, StyleRefinement, Styled, Window,
 };
 
-use crate::{h_flex, white, ActiveTheme, Icon, Sizable, Size, StyledExt};
+use crate::{h_flex, ActiveTheme, Icon, Sizable, Size, StyledExt};
 
 #[derive(Default, Clone)]
 enum BadgeVariant {
@@ -114,8 +114,8 @@ impl RenderOnce for Badge {
                         .justify_center()
                         .items_center()
                         .rounded_full()
-                        .bg(self.color.unwrap_or(cx.theme().red))
-                        .text_color(white())
+                        .bg(self.color.unwrap_or(cx.theme().danger))
+                        .text_color(cx.theme().danger_foreground)
                         .text_size(text_size)
                         .map(|this| match self.variant {
                             BadgeVariant::Dot => this.top_0().right_0().size(px(6.)),

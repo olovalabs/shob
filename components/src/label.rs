@@ -175,7 +175,7 @@ impl Label {
             highlights.push((
                 range.clone(),
                 HighlightStyle {
-                    color: Some(cx.theme().blue),
+                    color: Some(cx.theme().primary),
                     ..Default::default()
                 },
             ));

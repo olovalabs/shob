@@ -92,6 +92,7 @@ pub struct TerminalConfig {
     pub semantic_escape_chars: String,
     /// Paint the overlay scrollbar.
     pub show_scrollbar: bool,
+    pub scrollbar_color: Hsla,
     /// Maximum number of lines a single wheel event may scroll.
     pub max_scroll_lines: i32,
     /// Allow applications to *read* the clipboard through `OSC 52`.
@@ -104,12 +105,22 @@ pub struct TerminalConfig {
     pub search_match_color: Hsla,
     /// Overlay colour painted over the focused search match.
     pub active_search_match_color: Hsla,
+    /// Colours of the I/O error banner over the terminal grid.
+    pub error_bg: Hsla,
+    pub error_fg: Hsla,
     /// Disallow direct user typing on the terminal grid (read-only mode).
     pub read_only: bool,
 }
 
 impl Default for TerminalConfig {
     fn default() -> Self {
+        Self::with_palette(ColorPalette::default())
+    }
+}
+
+impl TerminalConfig {
+    pub fn with_palette(colors: ColorPalette) -> Self {
+        let paint = PaintContext::default();
         Self {
             cols: 80,
             rows: 24,
@@ -118,7 +129,10 @@ impl Default for TerminalConfig {
             scrollback: 10_000,
             line_height_multiplier: 1.2,
             padding: Edges::all(px(0.0)),
-            colors: ColorPalette::default(),
+            scrollbar_color: colors.foreground(),
+            error_bg: colors.background().blend(colors.ansi_colors()[1].opacity(0.3)),
+            error_fg: colors.foreground(),
+            colors,
             shell_token: String::new(),
             cursor_blink: true,
             blink_interval: Duration::from_millis(500),
@@ -131,9 +145,9 @@ impl Default for TerminalConfig {
             max_scroll_lines: 10,
             allow_osc52_paste: false,
             detect_path_links: true,
-            selection_color: hsla(215.0 / 360.0, 0.85, 0.45, 0.35),
-            search_match_color: hsla(45.0 / 360.0, 0.9, 0.5, 0.30),
-            active_search_match_color: hsla(25.0 / 360.0, 0.95, 0.55, 0.55),
+            selection_color: paint.selection_color,
+            search_match_color: paint.match_color,
+            active_search_match_color: paint.active_match_color,
             read_only: false,
         }
     }
@@ -500,12 +514,14 @@ impl TerminalView {
         state.set_palette(config.colors.clone());
         state.set_shell_token(config.shell_token.clone());
 
-        let renderer = std::rc::Rc::new(TerminalRenderer::new(
+        let mut renderer = TerminalRenderer::new(
             config.font_family.clone(),
             config.font_size,
             config.line_height_multiplier,
             config.colors.clone(),
-        ));
+        );
+        renderer.scrollbar_color = config.scrollbar_color;
+        let renderer = std::rc::Rc::new(renderer);
 
         let focus_handle = cx.focus_handle();
 
@@ -2414,6 +2430,7 @@ impl TerminalView {
         renderer.font_size = config.font_size;
         renderer.line_height_multiplier = config.line_height_multiplier;
         renderer.palette = config.colors.clone();
+        renderer.scrollbar_color = config.scrollbar_color;
         renderer.invalidate_paint_cache();
         self.screen_revision.fetch_add(1, Ordering::Relaxed);
         // Applications may query OSC 11 immediately after the palette report.
@@ -2637,8 +2654,8 @@ impl Render for TerminalView {
                         .right_0()
                         .px(px(8.0))
                         .py(px(4.0))
-                        .bg(rgb(0x602020))
-                        .text_color(rgb(0xffffff))
+                        .bg(self.config.error_bg)
+                        .text_color(self.config.error_fg)
                         .text_size(px(12.0))
                         .child(error),
                 )

@@ -630,6 +630,7 @@ pub struct TerminalRenderer {
     pub line_height_multiplier: f32,
 
     pub palette: ColorPalette,
+    pub scrollbar_color: Hsla,
 
     /// Reuses per-frame vectors across paints instead of allocating a fresh set
     /// on every terminal redraw. `TerminalRenderer` is cloned into GPUI's paint
@@ -653,6 +654,7 @@ impl TerminalRenderer {
             cell_width,
             cell_height,
             line_height_multiplier,
+            scrollbar_color: palette.foreground(),
             palette,
             paint_scratch: Arc::new(Mutex::new(PaintScratch::default())),
         }
@@ -695,7 +697,7 @@ impl TerminalRenderer {
         let text_run = TextRun {
             len: 1,
             font,
-            color: gpui::black(),
+            color: self.palette.foreground(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -1817,12 +1819,12 @@ impl TerminalRenderer {
             };
             let thumb_x = bounds.origin.x + bounds.size.width - thumb_w - px(2.0);
 
-            let thumb_color = if ctx.scrollbar_active {
-                gpui::rgba(0xffffff99)
+            let thumb_opacity = if ctx.scrollbar_active {
+                0.6
             } else if display_offset > 0 {
-                gpui::rgba(0xffffff66)
+                0.4
             } else {
-                gpui::rgba(0xffffff1a)
+                0.1
             };
 
             window.paint_quad(quad(
@@ -1837,7 +1839,7 @@ impl TerminalRenderer {
                     },
                 },
                 px(2.0),
-                thumb_color,
+                self.scrollbar_color.opacity(thumb_opacity),
                 Edges::<Pixels>::default(),
                 transparent_black(),
                 Default::default(),

@@ -284,7 +284,7 @@ pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Ap
                         state.ensure_sidebar_search(window, cx);
                         state.observe_appearance(window, cx);
                     });
-                    confirmation_prompt::install(state.downgrade(), cx);
+                    confirmation_prompt::install(cx);
                     cx.new(|cx| Root::new(state.clone(), window, cx))
                 },
             )
@@ -394,6 +394,78 @@ fn gradient_ascii_colors_provider_and_model_dialog_inputs() {
     });
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-filter").is_some());
+}
+
+#[test]
+fn primary_theme_reload_repaints_each_settings_section_and_existing_panes() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let magenta = Hsla::from(rgba(0xff00ffff));
+    let screenshots = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR").map(PathBuf::from);
+    for preference in [ThemePreference::Dark, ThemePreference::Light] {
+        let dark = preference == ThemePreference::Dark;
+        let reload = |s: &mut AppState, window: &mut Window, cx: &mut Context<AppState>, custom: bool| {
+            s.theme_preference = preference;
+            let mut colors = theme::ThemeColors::complete_defaults(s.palette_scheme);
+            if custom {
+                let appearance = if dark { &mut colors.dark } else { &mut colors.light };
+                appearance.style.insert("primary.btn.bg".into(), "#ff00ff".into());
+                appearance.style.insert("muted".into(), "#808182".into());
+            }
+            s.settings.theme_colors = colors;
+            s.apply_theme_preference(Some(window), cx);
+            let config = s.pane_ref(1).unwrap().terminal.read(cx).config();
+            assert_eq!(config.selection_color, s.tokens(cx).ring.opacity(0.35));
+            assert_eq!(cx.theme().primary == magenta, custom);
+            assert_eq!(cx.theme().link == magenta, custom);
+            assert_eq!(gpui_kit::component::Theme::global(cx).tokens.button_primary.color == magenta, custom);
+            if custom {
+                assert_eq!(cx.theme().muted_foreground, rgba(0x808182ff).into());
+                assert_eq!(config.active_search_match_color, magenta.opacity(0.55));
+            }
+        };
+        let check_selection = |cx: &mut VisualTestContext, id: &'static str, name: &str| {
+            cx.draw_commands();
+            let row = cx.debug_bounds(id).unwrap();
+            let pixel = cx.update(|window, _| {
+                let image = window.render_to_image().unwrap();
+                if let Some(dir) = &screenshots {
+                    image.save(dir.join(format!("magenta-{preference:?}-{name}.png"))).unwrap();
+                }
+                let scale = window.scale_factor();
+                let x = (f32::from(row.left() + px(5.)) * scale) as u32;
+                let y = (f32::from(row.center().y) * scale) as u32;
+                *image.get_pixel(x, y)
+            });
+            assert!(pixel[0].min(pixel[2]) > pixel[1].saturating_add(12), "{name} {preference:?}: {pixel:?}");
+        };
+        cx.update_window_entity(&state, |s, window, cx| reload(s, window, cx, true));
+        for (agent, name) in [(false, "terminal"), (true, "agent")] {
+            cx.update_window_entity(&state, |s, _, cx| {
+                s.pane_mut(1).unwrap().chat.active = agent;
+                cx.notify();
+            });
+            check_selection(&mut cx, "session-row-1", name);
+        }
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.settings_section = SettingsSection::Appearance;
+            s.open_settings(window, cx);
+        });
+        for (_, sections) in SettingsSection::GROUPS {
+            for &section in sections {
+                cx.update_window_entity(&state, |s, _, cx| {
+                    s.settings_section = section;
+                    cx.notify();
+                });
+                let id = section.page().id;
+                check_selection(&mut cx, id, id);
+            }
+        }
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.close_settings(window, cx);
+            reload(s, window, cx, false);
+        });
+    }
 }
 
 #[test]
@@ -1180,18 +1252,20 @@ fn theme_picker_keeps_all_palettes_reachable_at_narrow_width() {
             cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
         }
         if columns == 3 {
-            let matrix = cx.debug_bounds("Matrix").unwrap();
-            cx.simulate_click(matrix.center(), Modifiers::default());
-            cx.draw_frame().unwrap();
-            state.read_with(&cx, |s, cx| {
-                let tokens = s.tokens(cx);
-                assert_eq!(s.saved_settings().palette_scheme, PaletteScheme::Matrix);
-                assert_eq!(
-                    terminal::hsla_to_rgb(s.palette.background()),
-                    terminal::hsla_to_rgb(tokens.pane_bg),
-                );
-                assert_eq!(gpui_component::Theme::global(cx).colors.foreground, tokens.text_primary);
-            });
+            for scheme in [PaletteScheme::Matrix, PaletteScheme::Codex] {
+                let card = cx.debug_bounds(scheme.label()).unwrap();
+                cx.simulate_click(card.center(), Modifiers::default());
+                cx.draw_frame().unwrap();
+                state.read_with(&cx, |s, cx| {
+                    let tokens = s.tokens(cx);
+                    assert_eq!(s.saved_settings().palette_scheme, scheme);
+                    assert_eq!(
+                        terminal::hsla_to_rgb(s.palette.background()),
+                        terminal::hsla_to_rgb(tokens.pane_bg),
+                    );
+                    assert_eq!(gpui_component::Theme::global(cx).colors.foreground, tokens.text_primary);
+                });
+            }
         }
     }
 }

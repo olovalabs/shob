@@ -1,6 +1,6 @@
 use gpui::{
     canvas, div, point, prelude::FluentBuilder as _, px, AnyElement, App, CursorStyle, Decorations,
-    Edges, HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    Edges, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
     Pixels, Point, RenderOnce, ResizeEdge, Size, Styled as _, Tiling, Window,
 };
 
@@ -162,12 +162,7 @@ impl RenderOnce for WindowBorder {
                             })
                             .when(is_floating && !tiling.is_tiled(), |div| {
                                 div.shadow(vec![gpui::BoxShadow {
-                                    color: Hsla {
-                                        h: 0.,
-                                        s: 0.,
-                                        l: 0.,
-                                        a: 0.3,
-                                    },
+                                    color: cx.theme().shadow_color.opacity(0.3),
                                     blur_radius: SHADOW_SIZE / 2.,
                                     spread_radius: px(0.),
                                     offset: point(px(0.0), px(0.0)),

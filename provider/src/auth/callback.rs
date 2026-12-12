@@ -119,14 +119,12 @@ impl CallbackServer {
 
         // Send a friendly styled HTML response
         let success = payload.code.is_some() && payload.error.is_none();
-        let html = if success { SUCCESS_HTML } else { ERROR_HTML };
-
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            html.len(),
-            html
+        let html = callback_html(success);
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+            html.len()
         );
-        let _ = stream.write_all(response.as_bytes());
         let _ = stream.flush();
 
         Ok(payload)
@@ -156,12 +154,30 @@ fn urlencoding_decode(s: &str) -> String {
     result
 }
 
-const SUCCESS_HTML: &str = r#"<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <title>Authentication Successful</title>
-    <style>
+const CALLBACK_STYLE: &str = r#"
+        :root {
+            color-scheme: dark light;
+            --background: #111418;
+            --surface: #1a1f26;
+            --border: #2d3440;
+            --text: #f0f3f6;
+            --muted: #8b949e;
+            --success: #38d39f;
+            --danger: #f85149;
+            --shadow: rgba(0, 0, 0, 0.4);
+        }
+        @media (prefers-color-scheme: light) {
+            :root {
+                --background: #f6f8fa;
+                --surface: #ffffff;
+                --border: #d0d7de;
+                --text: #1f2328;
+                --muted: #57606a;
+                --success: #1a7f37;
+                --danger: #cf222e;
+                --shadow: rgba(31, 35, 40, 0.12);
+            }
+        }
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             display: flex;
@@ -169,70 +185,58 @@ const SUCCESS_HTML: &str = r#"<!DOCTYPE html>
             justify-content: center;
             height: 100vh;
             margin: 0;
-            background: #111418;
-            color: #f0f3f6;
+            background: var(--background);
+            color: var(--text);
         }
         .card {
-            background: #1a1f26;
-            border: 1px solid #2d3440;
+            background: var(--surface);
+            border: 1px solid var(--border);
             border-radius: 12px;
             padding: 36px 48px;
             text-align: center;
             max-width: 440px;
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
         }
-        .icon {
-            font-size: 48px;
-            margin-bottom: 16px;
-            color: #38d39f;
-        }
+        .success { box-shadow: 0 12px 32px var(--shadow); }
+        .icon { font-size: 48px; margin-bottom: 16px; }
+        .success .icon { color: var(--success); }
+        .error .icon { color: var(--danger); }
         h1 { font-size: 20px; font-weight: 600; margin: 0 0 10px 0; }
-        p { color: #8b949e; font-size: 14px; margin: 0; }
-    </style>
-</head>
-<body>
-    <div class="card">
-        <div class="icon">&#10003;</div>
-        <h1>Authentication Successful</h1>
-        <p>You can close this tab and return to Shob.</p>
-    </div>
-</body>
-</html>"#;
+        p { color: var(--muted); font-size: 14px; margin: 0; }
+"#;
 
-const ERROR_HTML: &str = r#"<!DOCTYPE html>
+fn callback_html(success: bool) -> String {
+    let (title, status, icon, heading, message) = if success {
+        (
+            "Authentication Successful",
+            "success",
+            "&#10003;",
+            "Authentication Successful",
+            "You can close this tab and return to Shob.",
+        )
+    } else {
+        (
+            "Authentication Failed",
+            "error",
+            "&#10007;",
+            "Authentication Error",
+            "Login was not completed. Please check Shob for details.",
+        )
+    };
+    format!(
+        r#"<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Authentication Failed</title>
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            height: 100vh;
-            margin: 0;
-            background: #111418;
-            color: #f0f3f6;
-        }
-        .card {
-            background: #1a1f26;
-            border: 1px solid #2d3440;
-            border-radius: 12px;
-            padding: 36px 48px;
-            text-align: center;
-            max-width: 440px;
-        }
-        .icon { font-size: 48px; margin-bottom: 16px; color: #f85149; }
-        h1 { font-size: 20px; font-weight: 600; margin: 0 0 10px 0; }
-        p { color: #8b949e; font-size: 14px; margin: 0; }
-    </style>
+    <title>{title}</title>
+    <style>{CALLBACK_STYLE}</style>
 </head>
 <body>
-    <div class="card">
-        <div class="icon">&#10007;</div>
-        <h1>Authentication Error</h1>
-        <p>Login was not completed. Please check Shob for details.</p>
+    <div class="card {status}">
+        <div class="icon">{icon}</div>
+        <h1>{heading}</h1>
+        <p>{message}</p>
     </div>
 </body>
-</html>"#;
+</html>"#
+    )
+}

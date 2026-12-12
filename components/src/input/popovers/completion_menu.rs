@@ -98,7 +98,7 @@ impl RenderOnce for CompletionMenuItem {
         let highlights = vec![(
             0..matched_end,
             HighlightStyle {
-                color: Some(cx.theme().blue),
+                color: Some(cx.theme().primary),
                 ..Default::default()
             },
         )];

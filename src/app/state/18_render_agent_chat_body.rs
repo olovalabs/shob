@@ -261,6 +261,7 @@ impl AppState {
                     .border_1()
                     .border_color(chat.border)
                     .shadow_md()
+                    .themed_shadow(cx)
                     .text_size(px(12.0))
                     .text_color(chat.foreground)
                     .hover(|s| s.bg(tokens.sidebar_item_hover))

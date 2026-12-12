@@ -30,15 +30,78 @@ struct Diagram {
     svg: Arc<str>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct DiagramColors {
+    fill: Hsla,
+    border: Hsla,
+    line: Hsla,
+    ink: Hsla,
+}
+
+impl DiagramColors {
+    fn style_sheet(self) -> String {
+        fn rgb(color: Hsla) -> u32 {
+            let rgb = color.to_rgb();
+            let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+            (byte(rgb.r) << 16) | (byte(rgb.g) << 8) | byte(rgb.b)
+        }
+
+        format!(
+            ".node, .label {{ fill: #{:06x}; fill-opacity: {}; }}
+             .node {{ stroke: #{:06x}; stroke-opacity: {}; }}
+             .line {{ stroke: #{line:06x}; stroke-opacity: {opacity}; }}
+             .arrow {{ fill: #{line:06x}; fill-opacity: {opacity}; }}
+             text {{ fill: #{:06x}; fill-opacity: {}; }}",
+            rgb(self.fill),
+            self.fill.a,
+            rgb(self.border),
+            self.border.a,
+            rgb(self.ink),
+            self.ink.a,
+            line = rgb(self.line),
+            opacity = self.line.a,
+        )
+    }
+}
+
 struct Preview {
+    colors: DiagramColors,
     image: Option<Arc<RenderImage>>,
     finished: bool,
     show_source: bool,
     _load: Task<()>,
 }
 
-pub(super) fn parse(source: &str, style: &TextViewStyle) -> Option<Arc<dyn FencedBlock>> {
-    let svg = render_svg(source, style)?;
+impl Preview {
+    fn load(
+        svg: Arc<str>,
+        colors: DiagramColors,
+        show_source: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        let load = cx
+            .background_executor()
+            .spawn(async move { rasterize(&svg, colors) });
+        let task = cx.spawn(async move |state, cx| {
+            let result = load.await;
+            let _ = state.update(cx, |preview, cx| {
+                preview.image = result;
+                preview.finished = true;
+                cx.notify();
+            });
+        });
+        Self {
+            colors,
+            image: None,
+            finished: false,
+            show_source,
+            _load: task,
+        }
+    }
+}
+
+pub(super) fn parse(source: &str) -> Option<Arc<dyn FencedBlock>> {
+    let svg = render_svg(source)?;
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
     Some(Arc::new(Diagram {
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -47,13 +110,7 @@ pub(super) fn parse(source: &str, style: &TextViewStyle) -> Option<Arc<dyn Fence
     }))
 }
 
-fn hex(color: Hsla) -> String {
-    let rgb = color.to_rgb();
-    let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", byte(rgb.r), byte(rgb.g), byte(rgb.b))
-}
-
-fn render_svg(source: &str, style: &TextViewStyle) -> Option<String> {
+fn render_svg(source: &str) -> Option<String> {
     if source.len() > MAX_SOURCE_BYTES
         || source.lines().count() > 96
         || source.trim_start().starts_with("---")
@@ -61,10 +118,10 @@ fn render_svg(source: &str, style: &TextViewStyle) -> Option<String> {
     {
         return None;
     }
-    simple::render(source, style)
+    simple::render(source)
 }
 
-fn rasterize(svg: &str) -> Option<Arc<RenderImage>> {
+fn rasterize(svg: &str, colors: DiagramColors) -> Option<Arc<RenderImage>> {
     static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_font_data(include_bytes!("../../assets/fonts/IBMPlexSans-Regular.ttf").to_vec());
@@ -72,6 +129,7 @@ fn rasterize(svg: &str) -> Option<Arc<RenderImage>> {
         Arc::new(db)
     });
     let options = usvg::Options {
+        style_sheet: Some(colors.style_sheet()),
         font_family: "IBM Plex Sans".into(),
         fontdb: FONTS.clone(),
         image_href_resolver: usvg::ImageHrefResolver {
@@ -105,53 +163,37 @@ impl FencedBlock for Diagram {
     }
 
     fn render(&self, style: &TextViewStyle, window: &mut Window, cx: &mut App) -> AnyElement {
+        let markdown = style.resolved_colors(cx);
+        let colors = DiagramColors {
+            fill: markdown.table_body_bg,
+            border: markdown.link,
+            line: markdown.text_muted,
+            ink: markdown.text_base,
+        };
         let state = window.use_keyed_state(("mermaid-preview", self.id), cx, |_, cx| {
-            let svg = self.svg.clone();
-            let load = cx
-                .background_executor()
-                .spawn(async move { rasterize(&svg) });
-            let task = cx.spawn(async move |state, cx| {
-                let result = load.await;
-                let _ = state.update(cx, |preview: &mut Preview, cx| {
-                    preview.image = result;
-                    preview.finished = true;
-                    cx.notify();
-                });
-            });
-            Preview {
-                image: None,
-                finished: false,
-                show_source: false,
-                _load: task,
-            }
+            Preview::load(self.svg.clone(), colors, false, cx)
         });
-        let theme = cx.theme();
-        let surface = style
-            .colors
-            .as_ref()
-            .map_or(theme.background, |c| c.code_bg);
-        let muted = style
-            .colors
-            .as_ref()
-            .map_or(theme.muted_foreground, |c| c.text_muted);
-        let border = style
-            .colors
-            .as_ref()
-            .map_or(theme.border, |c| c.border_base);
+        if state.read(cx).colors != colors {
+            state.update(cx, |preview, cx| {
+                *preview = Preview::load(self.svg.clone(), colors, preview.show_source, cx);
+            });
+        }
         let preview = state.read(cx);
         let show_source = preview.show_source;
         let finished = preview.finished;
-        let image = preview.image.clone().filter(|_| !show_source);
+        let image = preview.image.as_ref().filter(|_| !show_source).cloned();
+        let expand = image.is_some().then(|| state.clone());
         let source = self.source.clone();
-        let mono = theme.mono_font_family.clone();
+        let mono = cx.theme().mono_font_family.clone();
         div()
             .debug_selector(|| "mermaid-artifact".into())
             .w_full()
             .min_w_0()
             .rounded(px(8.0))
             .border_1()
-            .border_color(border)
-            .bg(surface)
+            .border_color(markdown.border_base)
+            .bg(markdown.code_bg)
+            .text_color(markdown.text_base)
             .child(
                 div()
                     .flex()
@@ -161,12 +203,12 @@ impl FencedBlock for Diagram {
                     .px(px(8.0))
                     .py(px(4.0))
                     .border_b_1()
-                    .border_color(border)
+                    .border_color(markdown.border_base)
                     .child(
                         div()
                             .flex_1()
                             .text_size(px(12.0))
-                            .text_color(muted)
+                            .text_color(markdown.text_muted)
                             .child("Mermaid"),
                     )
                     .child(
@@ -189,7 +231,7 @@ impl FencedBlock for Diagram {
                                     }),
                             ),
                     )
-                    .when_some(image.clone(), |header, image| {
+                    .when_some(expand, |header, preview| {
                         header.child(
                             div().debug_selector(|| "mermaid-expand".into()).child(
                                 Button::new("mermaid-expand")
@@ -197,9 +239,10 @@ impl FencedBlock for Diagram {
                                     .ghost()
                                     .label("Expand diagram")
                                     .on_click(move |_, window, cx| {
-                                        let image = image.clone();
-                                        window.open_dialog(cx, move |dialog, window, _| {
+                                        let preview = preview.clone();
+                                        window.open_dialog(cx, move |dialog, window, cx| {
                                             let viewport = window.viewport_size();
+                                            let image = preview.read(cx).image.clone();
                                             dialog
                                                 .title("Mermaid diagram")
                                                 .width(
@@ -211,12 +254,15 @@ impl FencedBlock for Diagram {
                                                         .debug_selector(|| {
                                                             "mermaid-expanded".into()
                                                         })
-                                                        .child(
-                                                            img(image.clone())
-                                                                .w_full()
-                                                                .h((viewport.height - px(160.0))
+                                                        .when_some(image, |body, image| {
+                                                            body.child(
+                                                                img(image)
+                                                                    .w_full()
+                                                                    .h((viewport.height
+                                                                        - px(160.0))
                                                                     .max(px(100.0))),
-                                                        ),
+                                                            )
+                                                        }),
                                                 )
                                         });
                                     }),
@@ -255,7 +301,7 @@ impl FencedBlock for Diagram {
                 match image {
                     Some(image) => body.child(img(image).size_full()),
                     None => body
-                        .text_color(muted)
+                        .text_color(markdown.text_muted)
                         .text_size(px(12.0))
                         .child(if finished {
                             "Diagram preview unavailable. Show code to see the source."
@@ -273,39 +319,54 @@ impl FencedBlock for Diagram {
 mod tests {
     use super::*;
 
+    fn colors() -> DiagramColors {
+        DiagramColors {
+            fill: gpui::rgb(0x00ff00).into(),
+            border: gpui::rgb(0xff00ff).into(),
+            line: gpui::rgb(0x0000ff).into(),
+            ink: gpui::rgb(0x000000).into(),
+        }
+    }
+
     #[test]
     fn mermaid_layout_produces_a_native_preview_with_svg_text() {
         for source in [
             "flowchart LR\n  A[Build] --> B[Check]",
             "sequenceDiagram\n  A->>B: Run checks",
         ] {
-            let svg = render_svg(source, &TextViewStyle::default()).expect("supported diagram");
+            let svg = render_svg(source).expect("supported diagram");
             assert!(svg.contains("<text"), "SVG needs native text labels");
-            assert!(rasterize(&svg).is_some());
+            let mut palette = colors();
+            let borders = [(0xff00ff, [255, 0, 255, 255]), (0xff0000, [0, 0, 255, 255])];
+            for (border, bgra) in borders {
+                palette.border = gpui::rgb(border).into();
+                let image = rasterize(&svg, palette).unwrap();
+                let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+                assert!(pixels.contains(&bgra));
+                assert!(pixels.contains(&[0, 255, 0, 255]));
+                assert!(pixels.contains(&[255, 0, 0, 255]));
+            }
         }
     }
 
     #[test]
     fn mermaid_preserves_branch_labels_aliases_and_literal_text() {
-        let style = TextViewStyle::default();
         let flow = render_svg(
             "graph TD; A[Build & check]-->B{Ready?}; B -->|yes| C([Ship]); B -.->|no| D[<Retry>]",
-            &style,
         )
         .unwrap();
         for expected in ["Build &amp; check", "Ready?", "yes", "no", "&lt;Retry&gt;"] {
             assert!(flow.contains(expected), "{expected}");
         }
         assert_eq!(flow.matches("Ready?").count(), 1);
-        assert!(rasterize(&flow).is_some());
+        assert!(rasterize(&flow, colors()).is_some());
         let sequence = render_svg(
             "sequenceDiagram\nparticipant A as Client\nA->>B: Send <request>\nB-->>A: OK",
-            &style,
         )
         .unwrap();
         assert!(sequence.contains("Client") && sequence.contains("Send &lt;request&gt;"));
         assert!(sequence.contains("OK"));
-        assert!(rasterize(&sequence).is_some());
+        assert!(rasterize(&sequence, colors()).is_some());
     }
 
     #[test]
@@ -322,7 +383,7 @@ mod tests {
             "---\nconfig:\n  htmlLabels: true\n---\ngraph LR\n A --> B".to_owned(),
             "%%{init: {}}%%\ngraph LR\n A --> B".to_owned(),
         ] {
-            assert!(render_svg(&source, &TextViewStyle::default()).is_none());
+            assert!(render_svg(&source).is_none());
         }
     }
 }

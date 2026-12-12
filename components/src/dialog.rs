@@ -3,7 +3,7 @@ use std::{rc::Rc, time::Duration};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, Edges,
     FocusHandle, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement,
-    Pixels, Point, RenderOnce, SharedString, StyleRefinement, Styled, Window, anchored, div, hsla,
+    Pixels, Point, RenderOnce, SharedString, StyleRefinement, Styled, Window, anchored, div,
     point, prelude::FluentBuilder, px, relative,
 };
 use rust_i18n::t;
@@ -98,7 +98,7 @@ pub struct Dialog {
 
 pub(crate) fn overlay_color(overlay: bool, cx: &App) -> Hsla {
     if !overlay {
-        return hsla(0., 0., 0., 0.);
+        return cx.theme().transparent;
     }
 
     cx.theme().overlay
@@ -366,6 +366,7 @@ impl RenderOnce for Dialog {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
 
+        let shadow_color = cx.theme().shadow_color;
         let animation = Animation::new(Duration::from_secs_f64(0.25))
             .with_easing(cubic_bezier(0.32, 0.72, 0., 1.));
 
@@ -510,16 +511,17 @@ impl RenderOnce for Dialog {
                             .with_animation("slide-down", animation.clone(), move |this, delta| {
                                 let y_offset = px(0.) + delta * px(30.);
 
+                                let color = shadow_color.opacity(0.1 * delta);
                                 let shadow = vec![
                                     BoxShadow {
-                                        color: hsla(0., 0., 0., 0.1 * delta),
+                                        color,
                                         offset: point(px(0.), px(20.)),
                                         blur_radius: px(25.),
                                         spread_radius: px(-5.),
                                         inset: false,
                                     },
                                     BoxShadow {
-                                        color: hsla(0., 0., 0., 0.1 * delta),
+                                        color,
                                         offset: point(px(0.), px(8.)),
                                         blur_radius: px(10.),
                                         spread_radius: px(-6.),

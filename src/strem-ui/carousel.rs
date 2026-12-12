@@ -8,7 +8,7 @@ use gpui::{
     div, px,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, IconName, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     text::{FencedBlock, TextView, TextViewStyle},
 };
@@ -77,19 +77,7 @@ impl FencedBlock for Carousel {
         let index = (*state.read(cx)).min(self.slides.len() - 1);
         let last = self.slides.len() - 1;
         let previous = state.clone();
-        let theme = cx.theme();
-        let border = style
-            .colors
-            .as_ref()
-            .map_or(theme.border, |c| c.border_base);
-        let background = style
-            .colors
-            .as_ref()
-            .map_or(theme.background, |c| c.code_bg);
-        let muted = style
-            .colors
-            .as_ref()
-            .map_or(theme.muted_foreground, |c| c.text_muted);
+        let colors = style.resolved_colors(cx);
         let mut slide_style = style.clone();
         slide_style.fenced_block = None;
         div()
@@ -98,8 +86,9 @@ impl FencedBlock for Carousel {
             .min_w_0()
             .rounded(px(8.))
             .border_1()
-            .border_color(border)
-            .bg(background)
+            .border_color(colors.border_base)
+            .bg(colors.code_bg)
+            .text_color(colors.text_base)
             .child(
                 div()
                     .debug_selector(move || format!("chat-carousel-slide-{index}"))
@@ -124,7 +113,7 @@ impl FencedBlock for Carousel {
                     .items_center()
                     .justify_between()
                     .border_t_1()
-                    .border_color(border)
+                    .border_color(colors.border_base)
                     .px(px(6.))
                     .py(px(3.))
                     .child(
@@ -143,11 +132,12 @@ impl FencedBlock for Carousel {
                                 }),
                         ),
                     )
-                    .child(div().text_size(px(12.)).text_color(muted).child(format!(
-                        "{} / {}",
-                        index + 1,
-                        last + 1
-                    )))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(colors.text_muted)
+                            .child(format!("{} / {}", index + 1, last + 1)),
+                    )
                     .child(
                         div().debug_selector(|| "chat-carousel-next".into()).child(
                             Button::new("carousel-next")

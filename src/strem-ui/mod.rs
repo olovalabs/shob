@@ -48,12 +48,12 @@ pub(crate) fn fence_end(text: &str, marker: u8, length: usize, body: usize) -> O
 pub(crate) fn parse(
     language: &str,
     source: &str,
-    style: &TextViewStyle,
+    _style: &TextViewStyle,
 ) -> Option<Arc<dyn FencedBlock>> {
     match language {
         artifact::LANGUAGE => artifact::parse(language, source),
         carousel::LANGUAGE => carousel::parse(source),
-        mermaid::LANGUAGE => mermaid::parse(source, style),
+        mermaid::LANGUAGE => mermaid::parse(source),
         _ => None,
     }
 }

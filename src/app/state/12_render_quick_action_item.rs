@@ -206,6 +206,7 @@ impl AppState {
         let pane_id = pane.id;
         let border = tokens.card_border;
         let hover_border: Hsla = tokens.ring;
+        let remove_hover = tokens.scrim.opacity(224.0 / 255.0);
 
         let thumbnails = pane
             .attachments
@@ -228,7 +229,7 @@ impl AppState {
                     .overflow_hidden()
                     .border_1()
                     .border_color(border)
-                    .bg(rgba(0x00000022))
+                    .bg(tokens.scrim.opacity(34.0 / 255.0))
                     .cursor(CursorStyle::PointingHand)
                     .hover(move |style| style.border_color(hover_border))
                     .on_mouse_down(
@@ -272,14 +273,14 @@ impl AppState {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(rgba(0x000000b8))
+                            .bg(tokens.scrim.opacity(184.0 / 255.0))
                             .cursor(CursorStyle::PointingHand)
-                            .hover(|style| style.bg(rgba(0x000000e0)))
+                            .hover(move |style| style.bg(remove_hover))
                             .child(
                                 svg()
                                     .path("icons/x.svg")
                                     .size(px(9.0))
-                                    .text_color(gpui::white()),
+                                    .text_color(tokens.on_scrim),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -342,7 +343,7 @@ impl AppState {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .bg(rgba(0x000000b8))
+                        .bg(tokens.scrim.opacity(184.0 / 255.0))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
@@ -372,6 +373,7 @@ impl AppState {
                                 .border_color(panel_border)
                                 .bg(panel_bg)
                                 .shadow_lg()
+                                .themed_shadow(cx)
                                 .overflow_hidden()
                                 .flex()
                                 .flex_col()

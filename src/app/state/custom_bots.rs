@@ -386,6 +386,7 @@ impl AppState {
                     .border_color(tokens.card_border)
                     .rounded(px(14.0))
                     .shadow_lg()
+                    .themed_shadow(cx)
                     .overflow_hidden()
                     .child(
                         div()

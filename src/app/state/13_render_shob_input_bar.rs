@@ -172,6 +172,7 @@ impl AppState {
                     .border_color(tokens.card_border)
                     .bg(tokens.card_bg)
                     .shadow_lg()
+                    .themed_shadow(cx)
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -462,10 +463,10 @@ impl AppState {
                             .size(px(28.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
                             .role(gpui::Role::Button).aria_label("Send message")
-                            .bg(if has_prompt { tokens.text_primary } else { tokens.card_hover })
+                            .bg(if has_prompt { tokens.primary_btn_bg } else { tokens.card_hover })
                             .when(has_prompt, |button| button.tab_index(0).cursor_pointer()
-                                .hover(|button| button.bg(tokens.text_secondary))
-                                .focus_visible(|button| button.bg(tokens.text_secondary)))
+                                .hover(|button| button.bg(tokens.primary_btn_hover))
+                                .focus_visible(|button| button.bg(tokens.primary_btn_hover)))
                             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                                     cx.stop_propagation();
@@ -474,7 +475,7 @@ impl AppState {
                             }))
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send message").build(window, cx))
                             .child(svg().path("icons/arrow-up.svg").size(px(17.0))
-                                .text_color(if has_prompt { focused_bar_bg } else { tokens.text_muted }))
+                                .text_color(if has_prompt { tokens.primary_btn_fg } else { tokens.text_muted }))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.submit_agent_prompt(pane_id, window, cx);
@@ -726,6 +727,7 @@ impl AppState {
                 .border_color(border)
                 .bg(bg)
                 .shadow_lg()
+                .themed_shadow(cx)
                 .flex()
                 .flex_col()
                 .gap(px(1.0))

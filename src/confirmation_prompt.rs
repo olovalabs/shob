@@ -1,16 +1,15 @@
 use gpui::{
     App, AppContext as _, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, PromptButton, PromptLevel, PromptResponse,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
-    div, px,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use gpui_component::StyledExt as _;
 
-use crate::{AppState, theme::ThemeTokens};
+use crate::theme::ThemeTokens;
 
-pub(crate) fn install(state: WeakEntity<AppState>, cx: &mut App) {
-    cx.set_prompt_builder(move |level, title, detail, actions, handle, window, cx| {
+pub(crate) fn install(cx: &mut App) {
+    cx.set_prompt_builder(|level, title, detail, actions, handle, window, cx| {
         let prompt = cx.new(|cx| ConfirmationPrompt {
-            state: state.clone(),
             level,
             title: title.to_owned().into(),
             detail: detail.map(|text| text.to_owned().into()),
@@ -27,7 +26,6 @@ pub(crate) fn install(state: WeakEntity<AppState>, cx: &mut App) {
 }
 
 struct ConfirmationPrompt {
-    state: WeakEntity<AppState>,
     level: PromptLevel,
     title: SharedString,
     detail: Option<SharedString>,
@@ -75,15 +73,7 @@ impl ConfirmationPrompt {
 
 impl Render for ConfirmationPrompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.state.upgrade().map_or_else(
-            || {
-                ThemeTokens::from_mode_with_scheme(
-                    gpui_component::Theme::global(cx).mode,
-                    Default::default(),
-                )
-            },
-            |state| state.read(cx).tokens(cx),
-        );
+        let tokens = *cx.global::<ThemeTokens>();
         let buttons = self
             .buttons
             .iter()
@@ -154,6 +144,7 @@ impl Render for ConfirmationPrompt {
                     .text_color(tokens.text_primary)
                     .whitespace_normal()
                     .shadow_lg()
+                    .themed_shadow(cx)
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)

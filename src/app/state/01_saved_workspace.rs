@@ -494,7 +494,7 @@ impl AppState {
                     if let Some(owner) = saved_pane.tool_panel_owner
                         && let Some(browser) = saved_pane.browser
                     {
-                        let mut pane = Self::new_browser_pane(saved_pane.id, owner, dir, browser, cx);
+                        let mut pane = self.new_browser_pane(saved_pane.id, owner, dir, browser, cx);
                         if !saved_pane.uid.is_empty() {
                             pane.uid = saved_pane.uid;
                         }
@@ -1004,8 +1004,9 @@ impl AppState {
             .unwrap_or_else(|| cx.window_appearance());
         let mode = self.theme_preference.resolve_mode(appearance);
         let colors = &self.settings.theme_colors;
-        self.palette = colors.palette(self.palette_scheme, mode.is_dark());
-        theme::apply_component_theme(mode, colors.tokens(mode, self.palette_scheme), window, cx);
+        let (tokens, palette) = colors.resolve(mode, self.palette_scheme);
+        self.palette = palette;
+        theme::apply_component_theme(mode, tokens, window, cx);
         sync_component_fonts(cx);
 
         for project in &mut self.projects {
@@ -1013,6 +1014,7 @@ impl AppState {
                 for pane in &mut session.panes {
                     let mut config = pane.terminal.read(cx).config().clone();
                     config.colors = self.palette.clone();
+                    Self::apply_terminal_theme(&mut config, &tokens);
                     pane.terminal.update(cx, |term, cx| {
                         term.update_config(config, cx);
                     });

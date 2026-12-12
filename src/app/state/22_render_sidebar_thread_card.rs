@@ -813,7 +813,7 @@ impl AppState {
         div().id(id).debug_selector(move || id.into())
             .role(gpui::Role::Menu).aria_label(label).tab_group()
             .w(px(218.)).p(px(6.)).rounded(px(8.)).bg(tokens.card_bg)
-            .border_1().border_color(tokens.border).shadow_md()
+            .border_1().border_color(tokens.border).shadow_md().themed_shadow(cx)
             .max_h(px(340.)).overflow_y_scroll()
             .flex().flex_col().gap(px(2.)).occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -895,6 +895,7 @@ impl AppState {
             .border_color(tokens.border)
             .bg(tokens.card_bg)
             .shadow_md()
+            .themed_shadow(cx)
             .flex()
             .flex_col()
             .gap(px(12.0))

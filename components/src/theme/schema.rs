@@ -627,14 +627,17 @@ impl Theme {
         } else {
             self.light_theme = config.clone();
         }
-        if let Some(style) = &config.highlight {
-            let highlight_theme = Arc::new(HighlightTheme {
+        self.highlight_theme = if let Some(style) = &config.highlight {
+            Arc::new(HighlightTheme {
                 name: config.name.to_string(),
                 appearance: config.mode,
                 style: style.clone(),
-            });
-            self.highlight_theme = highlight_theme.clone();
-        }
+            })
+        } else if config.mode.is_dark() {
+            HighlightTheme::default_dark()
+        } else {
+            HighlightTheme::default_light()
+        };
 
         let default_theme = if config.mode.is_dark() {
             Self::from(ThemeColor::dark().as_ref())
@@ -678,6 +681,7 @@ impl Theme {
             self.shadow = default_theme.shadow;
         }
 
+        self.shadow_color = default_theme.shadow_color;
         self.colors.apply_config(&config, &default_theme.colors);
         self.mode = config.mode;
     }
@@ -685,8 +689,20 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use super::try_parse_color;
+    use super::{Rc, Theme, ThemeConfig, ThemeMode, try_parse_color};
     use gpui::hsla;
+
+    #[test]
+    fn switching_to_a_theme_without_highlights_drops_the_previous_palette() {
+        let mut theme = Theme::default();
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            theme.apply_config(&Rc::new(ThemeConfig {
+                mode,
+                ..Default::default()
+            }));
+            assert_eq!(theme.highlight_theme.appearance, mode);
+        }
+    }
 
     #[test]
     fn test_try_parse_color() {

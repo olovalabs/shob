@@ -182,7 +182,9 @@ impl RenderOnce for Radio {
                         .rounded_full()
                         .border_1()
                         .border_color(border_color)
-                        .when(cx.theme().shadow && !disabled, |this| this.shadow_xs())
+                        .when(cx.theme().shadow && !disabled, |this| {
+                            this.shadow_xs().themed_shadow(cx)
+                        })
                         .map(|this| match self.checked {
                             false => this.bg(cx.theme().background),
                             _ => this.bg(bg),

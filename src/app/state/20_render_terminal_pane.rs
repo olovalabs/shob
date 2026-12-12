@@ -41,12 +41,7 @@ impl AppState {
             .when(!pane.tool_panel, |view| {
                 view.rounded(px(10.0))
                     .shadow(vec![gpui::BoxShadow {
-                        color: gpui::Hsla {
-                            h: 0.0,
-                            s: 0.0,
-                            l: 0.0,
-                            a: 0.22,
-                        },
+                        color: tokens.shadow.opacity(0.22),
                         blur_radius: px(8.0),
                         spread_radius: px(0.0),
                         offset: gpui::point(px(0.0), px(2.0)),

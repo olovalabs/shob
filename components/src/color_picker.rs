@@ -248,7 +248,7 @@ impl ColorPicker {
         color: Hsla,
         clickable: bool,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> Stateful<Div> {
         let state = self.state.clone();
         div()
@@ -263,6 +263,7 @@ impl ColorPicker {
                     this.border_color(color.darken(0.3))
                         .bg(color.lighten(0.1))
                         .shadow_xs()
+                        .themed_shadow(cx)
                 })
                 .active(|this| this.border_color(color.darken(0.5)).bg(color.darken(0.2)))
                 .on_mouse_move(window.listener_for(&state, move |state, _, window, cx| {
@@ -425,6 +426,7 @@ impl RenderOnce for ColorPicker {
                                 .m_1()
                                 .border_color(cx.theme().input)
                                 .shadow_xs()
+                                .themed_shadow(cx)
                                 .rounded(cx.theme().radius)
                                 .overflow_hidden()
                                 .size_with(self.size)
@@ -477,6 +479,7 @@ impl RenderOnce for ColorPicker {
                                     .border_1()
                                     .border_color(cx.theme().border)
                                     .shadow_lg()
+                                    .themed_shadow(cx)
                                     .bg(cx.theme().popover)
                                     .text_color(cx.theme().popover_foreground)
                                     .child(self.render_colors(window, cx))

@@ -147,6 +147,7 @@ impl RenderOnce for Switch {
                                 .rounded(radius)
                                 .bg(toggle_bg)
                                 .shadow_md()
+                                .themed_shadow(cx)
                                 .size(bar_width)
                                 .map(|this| {
                                     let prev_checked = toggle_state.read(cx);

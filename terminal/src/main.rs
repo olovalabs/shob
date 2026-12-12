@@ -102,9 +102,8 @@ fn main() -> Result<()> {
                 scrollback: 10000,
                 line_height_multiplier: 1.05,
                 padding: Edges::all(px(8.0)),
-                colors,
                 copy_on_select: true,
-                ..TerminalConfig::default()
+                ..TerminalConfig::with_palette(colors)
             };
 
             let resize_callback = move |cols: usize, rows: usize| {

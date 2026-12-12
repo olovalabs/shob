@@ -602,6 +602,7 @@ impl AppState {
 
     #[cfg(embedded_browser)]
     fn new_browser_pane(
+        &self,
         id: usize,
         owner: usize,
         dir: PathBuf,
@@ -609,20 +610,15 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> TerminalPane {
         // Keep the pane tree's shape without creating a PTY or a shell input.
-        let terminal = cx.new(|cx| {
-            TerminalView::new(
-                std::io::sink(),
-                std::io::empty(),
-                TerminalConfig {
-                    cols: 2,
-                    rows: 2,
-                    scrollback: 0,
-                    read_only: true,
-                    ..TerminalConfig::default()
-                },
-                cx,
-            )
-        });
+        let mut config = TerminalConfig {
+            cols: 2,
+            rows: 2,
+            scrollback: 0,
+            read_only: true,
+            ..TerminalConfig::with_palette(self.palette.clone())
+        };
+        Self::apply_terminal_theme(&mut config, cx.global::<ThemeTokens>());
+        let terminal = cx.new(|cx| TerminalView::new(std::io::sink(), std::io::empty(), config, cx));
         let mut pane = TerminalPane::new(
             id,
             Self::new_pane_generation(id),
@@ -661,7 +657,7 @@ impl AppState {
         let split_id = self.next_id;
         let id = split_id + 1;
         self.next_id += 2;
-        let pane = Self::new_browser_pane(
+        let pane = self.new_browser_pane(
             id,
             owner,
             self.projects[project].session_dir(&self.projects[project].sessions[session]).clone(),
@@ -1014,7 +1010,7 @@ impl AppState {
                     .left(if collapsed { px(0.0) } else { half_handle })
                     .h_full()
                     .w(px(1.0))
-                    .bg(if active { tokens.ring } else { tokens.chat().border })
+                    .bg(if active { tokens.ring } else { tokens.border_subtle.opacity(0.65) })
                     .group_hover("tool-panel-chat-divider", |line| line.bg(tokens.ring)),
             )
             .tooltip(move |window, cx| {

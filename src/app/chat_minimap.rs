@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point, px,
     size, svg,
 };
+use gpui_component::StyledExt as _;
 use gpui_component::scroll::TranscriptListState;
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use std::{
@@ -538,6 +539,7 @@ impl ChatMinimap {
         rail: Rail,
         viewport: ChatMinimapViewport,
         opacity: f32,
+        cx: &App,
     ) -> Option<Div> {
         let preview = self.preview.as_ref()?;
         if opacity == 0. {
@@ -571,6 +573,7 @@ impl ChatMinimap {
                 .border_color(self.colors.border)
                 .bg(self.colors.background)
                 .shadow_lg()
+                .themed_shadow(cx)
                 .opacity(opacity)
                 .flex()
                 .flex_col()
@@ -787,7 +790,7 @@ impl Render for ChatMinimap {
         )
         .child(self.arrow(-1, rail, controls_opacity, cx))
         .child(self.arrow(1, rail, controls_opacity, cx))
-        .children(self.render_preview(rail, viewport, preview_opacity))
+        .children(self.render_preview(rail, viewport, preview_opacity, cx))
     }
 }
 

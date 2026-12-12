@@ -110,6 +110,7 @@ impl AppState {
                     .border_color(menu_border)
                     .bg(menu_bg)
                     .shadow_lg()
+                    .themed_shadow(cx)
                     .occlude()
                     .text_size(px(12.0))
                     .text_color(tokens.text_primary)

@@ -799,7 +799,7 @@ where
                         this.bg(cx.theme().background)
                             .border_color(cx.theme().input)
                             .rounded(cx.theme().radius)
-                            .when(cx.theme().shadow, |this| this.shadow_xs())
+                            .when(cx.theme().shadow, |this| this.shadow_xs().themed_shadow(cx))
                     })
                     .map(|this| {
                         if self.options.disabled {
@@ -884,6 +884,7 @@ where
                                         .border_color(cx.theme().border)
                                         .rounded(popup_radius)
                                         .shadow_md()
+                                        .themed_shadow(cx)
                                         .child(
                                             List::new(&self.list)
                                                 .when_some(

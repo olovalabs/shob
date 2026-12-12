@@ -179,6 +179,7 @@ impl RenderOnce for Sheet {
                             .bg(cx.theme().background)
                             .border_color(cx.theme().border)
                             .shadow_xl()
+                            .themed_shadow(cx)
                             .map(|this| {
 
                                 if placement.is_horizontal() {

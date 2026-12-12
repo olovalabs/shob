@@ -57,6 +57,8 @@ pub struct Theme {
 
     pub radius_lg: Pixels,
     pub shadow: bool,
+    #[serde(default = "gpui::black")]
+    pub shadow_color: Hsla,
     pub transparent: Hsla,
 
     pub scrollbar_show: ScrollbarShow,
@@ -183,6 +185,7 @@ impl From<&ThemeColor> for Theme {
             radius: px(6.),
             radius_lg: px(8.),
             shadow: true,
+            shadow_color: gpui::black(),
             scrollbar_show: ScrollbarShow::default(),
             tile_grid_size: px(8.),
             tile_shadow: true,

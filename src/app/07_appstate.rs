@@ -872,7 +872,7 @@ impl AppState {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(rgba(0x00000080))
+                        .bg(tokens.scrim.opacity(128.0 / 255.0))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {

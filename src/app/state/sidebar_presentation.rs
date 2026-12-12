@@ -72,7 +72,7 @@ impl SidebarTooltipAnchor {
             .bg(self.background)
             .text_color(self.foreground)
             .text_xs()
-            .when(thread, |popup| popup.p(px(10.0)).shadow_md())
+            .when(thread, |popup| popup.p(px(10.0)).shadow_md().themed_shadow(cx))
             .child(self.content);
         let mut overlay = gpui::anchored()
             .anchor(tooltip)

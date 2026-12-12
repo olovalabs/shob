@@ -191,6 +191,7 @@ impl Element for Popover {
                 .text_xs()
                 .popover_style(cx)
                 .shadow_md()
+                .themed_shadow(cx)
                 .max_w(max_width)
                 .max_h(max_height)
                 .overflow_y_scroll()

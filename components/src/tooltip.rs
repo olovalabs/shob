@@ -94,6 +94,7 @@ impl Render for Tooltip {
                 .border_1()
                 .border_color(cx.theme().border)
                 .shadow_md()
+                .themed_shadow(cx)
                 .rounded(px(6.))
                 .justify_between()
                 .py_0p5()

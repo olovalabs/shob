@@ -1,5 +1,6 @@
 use gpui::{App, Bounds, Hsla, PaintQuad, Pixels, Point, Window, fill, point, px};
 
+use crate::ActiveTheme as _;
 use crate::plot::{
     label::{PlotLabel, TEXT_GAP, TEXT_HEIGHT, Text},
     origin_point,
@@ -12,7 +13,7 @@ pub struct Bar<T> {
     band_width: f32,
     y0: Box<dyn Fn(&T) -> f32>,
     y1: Box<dyn Fn(&T) -> Option<f32>>,
-    fill: Box<dyn Fn(&T) -> Hsla>,
+    fill: Option<Box<dyn Fn(&T) -> Hsla>>,
     label: Option<Box<dyn Fn(&T, Point<Pixels>) -> Vec<Text>>>,
 }
 
@@ -24,7 +25,7 @@ impl<T> Default for Bar<T> {
             band_width: 0.,
             y0: Box::new(|_| 0.),
             y1: Box::new(|_| None),
-            fill: Box::new(|_| gpui::black()),
+            fill: None,
             label: None,
         }
     }
@@ -80,7 +81,7 @@ impl<T> Bar<T> {
         F: Fn(&T) -> C + 'static,
         C: Into<Hsla>,
     {
-        self.fill = Box::new(move |v| fill(v).into());
+        self.fill = Some(Box::new(move |v| fill(v).into()));
         self
     }
 
@@ -92,7 +93,7 @@ impl<T> Bar<T> {
         self
     }
 
-    fn path(&self, bounds: &Bounds<Pixels>) -> (Vec<PaintQuad>, PlotLabel) {
+    fn path(&self, bounds: &Bounds<Pixels>, default_fill: Hsla) -> (Vec<PaintQuad>, PlotLabel) {
         let origin = bounds.origin;
         let mut graph = vec![];
         let mut labels = vec![];
@@ -116,7 +117,7 @@ impl<T> Bar<T> {
                     )
                 };
 
-                let color = (self.fill)(v);
+                let color = self.fill.as_ref().map_or(default_fill, |fill| fill(v));
 
                 graph.push(fill(Bounds::from_corners(p1, p2), color));
 
@@ -141,7 +142,7 @@ impl<T> Bar<T> {
 
     /// Paint the Bar.
     pub fn paint(&self, bounds: &Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let (graph, labels) = self.path(bounds);
+        let (graph, labels) = self.path(bounds, cx.theme().chart_2);
         for quad in graph {
             window.paint_quad(quad);
         }

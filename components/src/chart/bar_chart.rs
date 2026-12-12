@@ -141,16 +141,17 @@ where
         // Draw bars
         let x_fn = x_fn.clone();
         let y_fn = y_fn.clone();
-        let default_fill = cx.theme().chart_2;
-        let fill = self.fill.clone();
         let label_color = cx.theme().foreground;
         let mut bar = Bar::new()
             .data(&self.data)
             .band_width(band_width)
             .x(move |d| x.tick(&x_fn(d)))
             .y0(move |_| height)
-            .y1(move |d| y.tick(&y_fn(d)))
-            .fill(move |d| fill.as_ref().map(|f| f(d)).unwrap_or(default_fill));
+            .y1(move |d| y.tick(&y_fn(d)));
+
+        if let Some(fill) = self.fill.clone() {
+            bar = bar.fill(move |d| fill(d));
+        }
 
         if let Some(label) = self.label.as_ref() {
             let label = label.clone();

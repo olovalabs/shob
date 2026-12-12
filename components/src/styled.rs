@@ -152,6 +152,17 @@ pub trait StyledExt: Styled + Sized {
     font_weight!(font_extrabold, EXTRA_BOLD);
     font_weight!(font_black, BLACK);
 
+    /// Apply after a GPUI shadow preset to preserve its geometry and layer opacity.
+    fn themed_shadow(mut self, cx: &App) -> Self {
+        if let Some(shadows) = &mut self.style().box_shadow {
+            let color = cx.theme().shadow_color;
+            for shadow in shadows {
+                shadow.color = color.opacity(shadow.color.a);
+            }
+        }
+        self
+    }
+
     #[inline]
     fn popover_style(self, cx: &App) -> Self {
         self.bg(cx.theme().popover)
@@ -159,6 +170,7 @@ pub trait StyledExt: Styled + Sized {
             .border_1()
             .border_color(cx.theme().border)
             .shadow_lg()
+            .themed_shadow(cx)
             .rounded(cx.theme().radius)
     }
 

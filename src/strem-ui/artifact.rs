@@ -247,32 +247,21 @@ impl FencedBlock for Chart {
 
     fn render(&self, style: &TextViewStyle, window: &mut Window, cx: &mut App) -> AnyElement {
         let theme = cx.theme();
+        let markdown = style.resolved_colors(cx);
         let colors = ChartColors {
-            surface: style
-                .colors
-                .as_ref()
-                .map_or(theme.background, |c| c.code_bg),
-            foreground: style
-                .colors
-                .as_ref()
-                .map_or(theme.foreground, |c| c.text_base),
-            muted: style
-                .colors
-                .as_ref()
-                .map_or(theme.muted_foreground, |c| c.text_muted),
-            border: style
-                .colors
-                .as_ref()
-                .map_or(theme.border, |c| c.border_base),
+            surface: markdown.code_bg,
+            foreground: markdown.text_base,
+            muted: markdown.text_muted,
+            border: markdown.border_base,
             selection: theme.list_active,
-            accent: style.colors.as_ref().map_or(theme.primary, |c| c.link),
+            accent: markdown.link,
             series: [
-                theme.blue,
-                theme.green,
-                theme.yellow,
-                theme.magenta,
-                theme.red,
-                theme.muted_foreground,
+                theme.chart_1,
+                theme.chart_2,
+                theme.chart_3,
+                theme.chart_4,
+                theme.chart_5,
+                markdown.text_muted,
             ],
         };
         let selection = self.selection.load(Ordering::Relaxed);

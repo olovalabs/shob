@@ -360,10 +360,9 @@ fn run_gui() -> Result<()> {
                 |window, cx| {
                     startup_mark("window created");
                     let mode = app_settings.theme.resolve_mode(window.appearance());
-                    let tokens = app_settings.theme_colors.tokens(mode, app_settings.palette_scheme);
+                    let (tokens, palette) = app_settings.theme_colors.resolve(mode, app_settings.palette_scheme);
                     theme::apply_component_theme(mode, tokens, Some(window), cx);
                     sync_component_fonts(cx);
-                    let palette = app_settings.theme_colors.palette(app_settings.palette_scheme, mode.is_dark());
                     let app_state = cx.new(|cx| AppState {
                         projects: Vec::new(),
                         scratch_dir: paths::scratch_dir(),
@@ -908,7 +907,7 @@ fn run_gui() -> Result<()> {
                             }).unwrap_or(false)
                         },
                     )));
-                    confirmation_prompt::install(app_state.downgrade(), cx);
+                    confirmation_prompt::install(cx);
                     cx.new(|cx| Root::new(app_state, window, cx))
                 },
             ) {

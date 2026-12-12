@@ -493,7 +493,7 @@ impl TextElement {
                 &[TextRun {
                     len: line_number_len,
                     font: style.font(),
-                    color: gpui::black(),
+                    color: style.color,
                     background_color: None,
                     underline: None,
                     strikethrough: None,
@@ -1007,7 +1007,7 @@ impl Element for TextElement {
                     &[TextRun {
                         len: longest_line.len(),
                         font: style.font(),
-                        color: gpui::black(),
+                        color: text_color,
                         background_color: None,
                         underline: None,
                         strikethrough: None,
@@ -1322,19 +1322,18 @@ impl Element for TextElement {
                 }
 
                 if let Some(change) = line_changes.get(row) {
-                    // One Dark and One Light use the same Git gutter colors.
                     let marker = p + point(px(1.), px(0.));
                     if change.added || change.modified {
                         let color = if change.modified {
-                            gpui::rgb(0xd3b020)
+                            cx.theme().warning
                         } else {
-                            gpui::rgb(0x27a657)
+                            cx.theme().success
                         };
                         window.paint_quad(fill(Bounds::new(marker, size(px(3.), height)), color));
                     }
                     if change.deleted {
                         window.paint_quad(
-                            fill(Bounds::new(marker, size(px(6.), px(4.))), gpui::rgb(0xe06c76))
+                            fill(Bounds::new(marker, size(px(6.), px(4.))), cx.theme().danger)
                                 .corner_radii(Corners::all(px(2.))),
                         );
                     }

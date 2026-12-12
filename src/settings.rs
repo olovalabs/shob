@@ -331,7 +331,6 @@ pub fn load() -> AppSettings {
             .filter(|width| width.is_finite() && *width > 0.0)
             .unwrap_or_else(default_sidebar_width);
     }
-    settings.theme_colors = ThemeColors::complete_defaults(settings.palette_scheme);
     if let Err(error) = save_atomic(&settings) {
         eprintln!("failed to write initial settings: {error}");
     }
@@ -744,7 +743,7 @@ mod tests {
         let style = &settings.theme_colors.light.style;
         assert_eq!(style["primary.btn.fg"], "#111111ff");
         assert_eq!(style["pill.active.fg"], "#123456");
-        assert_eq!(style["ring"], "#006e93ff");
+        assert!(!style.contains_key("ring"));
         assert!(!style.contains_key("model_picker.bg"));
         assert!(!settings.sidebar.visible);
         assert_eq!(settings.sidebar.width, 320.0);

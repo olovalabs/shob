@@ -1,9 +1,8 @@
 use std::fmt::Write;
 
-use gpui_component::text::TextViewStyle;
 use unicode_width::UnicodeWidthStr;
 
-use super::{MAX_SVG_BYTES, hex};
+use super::MAX_SVG_BYTES;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
@@ -261,7 +260,7 @@ fn text(svg: &mut String, x: i32, y: i32, label: &str) {
     svg.push_str("</text>");
 }
 
-pub(super) fn render(source: &str, style: &TextViewStyle) -> Option<String> {
+pub(super) fn render(source: &str) -> Option<String> {
     let mut lines = source
         .lines()
         .map(str::trim)
@@ -309,20 +308,8 @@ pub(super) fn render(source: &str, style: &TextViewStyle) -> Option<String> {
     if w.max(h) > 2560 {
         return None;
     }
-    let (fill, border, line, ink) = if let Some(c) = &style.colors {
-        (c.table_body_bg, c.link, c.text_muted, c.text_base)
-    } else {
-        use crate::theme::ThemeTokens;
-        let t = if style.is_dark {
-            ThemeTokens::dark()
-        } else {
-            ThemeTokens::light()
-        };
-        (t.card_bg, t.ring, t.text_secondary, t.text_primary)
-    };
-    let (fill, border, line, ink) = (hex(fill), hex(border), hex(line), hex(ink));
     let mut svg = format!(
-        "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' font-family='IBM Plex Sans' font-size='15' text-anchor='middle' fill='{ink}'><defs><marker id='arrow' markerWidth='8' markerHeight='8' refX='7' refY='4' orient='auto'><path d='M0 0L7 4L0 8Z' fill='{line}'/></marker></defs>"
+        "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' font-family='IBM Plex Sans' font-size='15' text-anchor='middle'><defs><marker id='arrow' markerWidth='8' markerHeight='8' refX='7' refY='4' orient='auto'><path d='M0 0L7 4L0 8Z' class='arrow'/></marker></defs>"
     );
     for node in &graph.nodes {
         let (x, y) = (node.x, node.y);
@@ -331,13 +318,10 @@ pub(super) fn render(source: &str, style: &TextViewStyle) -> Option<String> {
         if sequence {
             let _ = write!(
                 svg,
-                "<path d='M{x} 52V{h}' stroke='{line}' stroke-dasharray='4 4'/>"
+                "<path d='M{x} 52V{h}' class='line' stroke-dasharray='4 4'/>"
             );
         }
-        let _ = write!(
-            svg,
-            "<g fill='{fill}' stroke='{border}' stroke-width='1.6'>"
-        );
+        svg.push_str("<g class='node' stroke-width='1.6'>");
         if node.shape == Shape::Decision {
             let _ = write!(
                 svg,
@@ -383,7 +367,7 @@ pub(super) fn render(source: &str, style: &TextViewStyle) -> Option<String> {
         let stroke = if edge.arrow == "==>" { 3 } else { 2 };
         let _ = write!(
             svg,
-            "<path d='M{x} {y}C{p} {q} {r} {s} {u} {v}' fill='none' stroke='{line}' stroke-width='{stroke}'"
+            "<path d='M{x} {y}C{p} {q} {r} {s} {u} {v}' fill='none' class='line' stroke-width='{stroke}'"
         );
         if edge.arrow != "---" {
             svg.push_str(" marker-end='url(#arrow)'");
@@ -397,7 +381,7 @@ pub(super) fn render(source: &str, style: &TextViewStyle) -> Option<String> {
             let center = if sequence { my - 15 } else { my };
             let _ = write!(
                 svg,
-                "<rect x='{}' y='{}' width='{width}' height='21' rx='4' fill='{fill}'/>",
+                "<rect x='{}' y='{}' width='{width}' height='21' rx='4' class='label'/>",
                 mx - width / 2,
                 center - 11
             );

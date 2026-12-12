@@ -149,7 +149,7 @@ impl FlowFragment {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let colors = MarkdownColors::for_context(context, cx);
+        let colors = context.style.resolved_colors(cx);
         let mut element = self.node.render_block(
             NodeRenderOptions {
                 ix,

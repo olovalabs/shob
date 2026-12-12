@@ -1299,8 +1299,24 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     });
     if let Some(dir) = std::env::var_os("SHOB_CHAT_SPLIT_SCREENSHOT_DIR") {
         cx.update(|window, _| {
-            window.render_to_image().unwrap().save(PathBuf::from(dir).join("subagent-stream.png")).unwrap();
+            window.render_to_image().unwrap().save(PathBuf::from(&dir).join("subagent-stream.png")).unwrap();
         });
+        for scheme in PaletteScheme::ALL {
+            for preference in [ThemePreference::Dark, ThemePreference::Light] {
+                cx.update_window_entity(&state, |s, window, cx| {
+                    s.theme_preference = preference;
+                    s.palette_scheme = scheme;
+                    s.settings.theme_colors = theme::ThemeColors::complete_defaults(scheme);
+                    s.apply_theme_preference(Some(window), cx);
+                });
+                cx.run_until_parked();
+                cx.draw_commands();
+                cx.update(|window, _| {
+                    let path = PathBuf::from(&dir).join(format!("{scheme:?}-{preference:?}.png"));
+                    window.render_to_image().unwrap().save(path).unwrap();
+                });
+            }
+        }
     }
     let parent_row = cx
         .debug_bounds("subagent-row-Explorer")

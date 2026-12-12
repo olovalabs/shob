@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::{
-    ActiveTheme, Colorize as _, Disableable, FocusableExt as _, Icon, IconName, Selectable,
+    ActiveTheme, Disableable, FocusableExt as _, Icon, IconName, Selectable,
     Sizable, Size, StyleSized, StyledExt, h_flex, spinner::Spinner, tooltip::Tooltip,
 };
 use gpui::{
@@ -431,7 +431,7 @@ impl RenderOnce for Button {
             .cursor_default()
             .when(self.variant.is_link(), |this| this.cursor_pointer())
             .when(cx.theme().shadow && normal_style.shadow, |this| {
-                this.shadow_xs()
+                this.shadow_xs().themed_shadow(cx)
             })
             .when(!style.no_padding(), |this| {
                 if self.label.is_none() && self.children.is_empty() {
@@ -483,7 +483,7 @@ impl RenderOnce for Button {
                         let hover_style = style.hovered(self.outline, cx);
                         this.bg(hover_style.bg)
                             .border_color(hover_style.border)
-                            .text_color(crate::red_400())
+                            .text_color(hover_style.fg)
                     })
                     .active(|this| {
                         let active_style = style.active(self.outline, cx);
@@ -775,13 +775,7 @@ impl ButtonVariant {
                     cx.theme().info_hover
                 }
             }
-            ButtonVariant::Ghost => {
-                if cx.theme().mode.is_dark() {
-                    cx.theme().secondary.lighten(0.1).opacity(0.8)
-                } else {
-                    cx.theme().secondary.darken(0.1).opacity(0.8)
-                }
-            }
+            ButtonVariant::Ghost => cx.theme().secondary_hover.opacity(0.8),
             ButtonVariant::Link => cx.theme().transparent,
             ButtonVariant::Text => cx.theme().transparent,
             ButtonVariant::Custom(colors) => {
@@ -821,13 +815,7 @@ impl ButtonVariant {
                 }
             }
             ButtonVariant::Secondary => cx.theme().secondary_active,
-            ButtonVariant::Ghost => {
-                if cx.theme().mode.is_dark() {
-                    cx.theme().secondary.lighten(0.2).opacity(0.8)
-                } else {
-                    cx.theme().secondary.darken(0.2).opacity(0.8)
-                }
-            }
+            ButtonVariant::Ghost => cx.theme().secondary_active.opacity(0.8),
             ButtonVariant::Danger => {
                 if outline {
                     cx.theme().danger_active.opacity(0.1)
