@@ -125,14 +125,7 @@ impl AppState {
                         if bridge.jobs().is_some_and(|jobs| jobs.take_changed()) {
                             changed = true;
                         }
-                        let (drained, deferred_prompt_sent) = bridge.poll_with_dispatch();
-                        if deferred_prompt_sent
-                            && let Some(thread) = self.sidebar_threads.get_mut(&session.uid)
-                            && thread.snoozed_until_ms.take().is_some()
-                        {
-                            session_changed = true;
-                            changed = true;
-                        }
+                        let drained = bridge.poll();
                         crate::stream_timing::record_since("ui.drain", drain_start);
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {

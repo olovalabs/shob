@@ -307,11 +307,6 @@ pub(crate) enum TurnMode {
     ImplementPlan,
 }
 
-pub(crate) enum PromptDispatch {
-    Sent,
-    Deferred,
-}
-
 pub(crate) struct TurnPrompt<'a> {
     pub(crate) text: &'a str,
     pub(crate) skill_input: Option<&'a str>,
@@ -528,9 +523,9 @@ impl AgentBridge {
         turn: TurnPrompt<'_>,
         cwd: &Path,
         selector: &str,
-    ) -> Result<PromptDispatch, String> {
+    ) -> Result<(), String> {
         if turn.mode != TurnMode::Chat || matches!(self.backend, Backend::Acp(_)) {
-            return self.send_turn(turn).map(|()| PromptDispatch::Sent);
+            return self.send_turn(turn);
         }
         // Dispatch real work first. A title is optional and must never gate
         // the first token, cancellation, or completion of a short response.
@@ -557,7 +552,7 @@ impl AgentBridge {
             signal_wake,
         )
         .ok();
-        Ok(PromptDispatch::Sent)
+        Ok(())
     }
 
     #[cfg(test)]
@@ -740,13 +735,8 @@ impl AgentBridge {
         assert!(self.replay.replace(events).is_none());
     }
 
-    #[cfg(test)]
+    /// Polling a sidebar title never dispatches work.
     pub fn poll(&mut self) -> Vec<AgentEvent> {
-        self.poll_with_dispatch().0
-    }
-
-    /// First prompts are sent immediately. Polling a title never dispatches work.
-    pub(crate) fn poll_with_dispatch(&mut self) -> (Vec<AgentEvent>, bool) {
         #[cfg(test)]
         if let Some(events) = self.replay.take() {
             return self.apply_polled_events(events);
@@ -759,14 +749,14 @@ impl AgentBridge {
         self.apply_polled_events(events)
     }
 
-    fn apply_polled_events(&mut self, mut events: Vec<AgentEvent>) -> (Vec<AgentEvent>, bool) {
+    fn apply_polled_events(&mut self, mut events: Vec<AgentEvent>) -> Vec<AgentEvent> {
         if events
             .iter()
             .any(|event| matches!(event, AgentEvent::Done | AgentEvent::Closed))
         {
             self.set_browser_sender(None);
             self.first_prompt = None;
-            return (events, false);
+            return events;
         }
         if let Some(mut title) = self.first_prompt.take() {
             match title.poll() {
@@ -775,7 +765,7 @@ impl AgentBridge {
                 std::task::Poll::Ready(None) => {}
             }
         }
-        (events, false)
+        events
     }
 }
 

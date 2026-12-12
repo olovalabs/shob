@@ -271,11 +271,9 @@ impl AppState {
                 &agent_model_selector(pane.chat.selected_model.as_ref().unwrap()),
             )
         } else {
-            bridge
-                .send_turn(turn)
-                .map(|()| agent_bridge::PromptDispatch::Sent)
+            bridge.send_turn(turn)
         };
-        let sent_now = matches!(dispatch, Ok(agent_bridge::PromptDispatch::Sent));
+        let sent_now = dispatch.is_ok();
         let sent = match dispatch {
             Ok(_) => {
                 pane.canvas.turn_enabled = uses_canvas;
