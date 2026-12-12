@@ -115,6 +115,7 @@ mod voice_cpp;
 mod voice_dictation;
 mod voice_input;
 mod window_chrome;
+mod workbench;
 mod workspace_state;
 use workspace_state::SessionKind;
 mod workspace_switcher;

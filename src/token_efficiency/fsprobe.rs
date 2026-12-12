@@ -251,3 +251,36 @@ mod tests {
         assert_eq!(fs.read(Path::new("/a")).as_deref(), Some(&b"bbbb"[..]));
     }
 }
+
+/// Resolve tool arguments against the pane's project, never the GUI process cwd.
+pub struct WorkspaceProbe(pub PathBuf);
+
+impl FileProbe for WorkspaceProbe {
+    fn metadata(&self, path: &Path) -> Option<FileMeta> {
+        OsFileProbe.metadata(&self.0.join(path))
+    }
+
+    fn read(&self, path: &Path) -> Option<Vec<u8>> {
+        OsFileProbe.read(&self.0.join(path))
+    }
+
+    fn canonicalize(&self, path: &Path) -> PathBuf {
+        OsFileProbe.canonicalize(&self.0.join(path))
+    }
+}
+
+#[test]
+fn workspace_probe_isolates_relative_paths_across_panes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = Path::new("same.rs");
+    for name in ["left", "right"] {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(path), name).unwrap();
+        let probe = WorkspaceProbe(dir);
+        let absolute = probe.canonicalize(path);
+        assert!(absolute.is_absolute());
+        assert_eq!(probe.read(path).unwrap(), name.as_bytes());
+        assert_eq!(probe.snapshot(&absolute).unwrap().bytes, name.as_bytes());
+    }
+}

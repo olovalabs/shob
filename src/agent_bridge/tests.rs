@@ -279,3 +279,20 @@ fn composer_tool_hook_auto_allows_subagent_calls() {
     assert!(auto_allowed_tool(embedded::task_list::NAME));
     assert!(!auto_allowed_tool("bash"));
 }
+
+#[test]
+fn interleaved_snapshots_keep_last_occurrence_order_at_scale() {
+    let events = (0..4096)
+        .map(|i| AgentEvent::ToolUpdate {
+            id: Some((i % 256).to_string()),
+            name: "grep".into(),
+            output: i.to_string(),
+        })
+        .collect();
+    let output = coalesce_events(events);
+    assert_eq!(output.len(), 256);
+    for (i, event) in output.iter().enumerate() {
+        assert!(matches!(event, AgentEvent::ToolUpdate { output, .. }
+            if output == &(3840 + i).to_string()));
+    }
+}

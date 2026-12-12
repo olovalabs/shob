@@ -260,41 +260,33 @@ impl AgentTool for ReadTool {
 
         // Text path.
         let text_content = String::from_utf8_lossy(&bytes);
-        let all_lines: Vec<&str> = text_content.split('\n').collect();
-        // Mirror TS: `textContent.split("\n")` keeps a trailing "" when the
-        // content ends with '\n'; the line-count + slice math below uses the raw
-        // split (NOT `split_lines_for_counting`), so we keep it as-is.
-        let total_file_lines = all_lines.len();
+        let total_file_lines = memchr::memchr_iter(b'\n', text_content.as_bytes()).count() + 1;
         let start_line = input
             .offset
             .map(|o| (o.saturating_sub(1)) as usize)
             .unwrap_or(0);
         let start_line_display = start_line + 1;
-        if start_line >= all_lines.len() {
+        if start_line >= total_file_lines {
             return Err(AgentError::Tool(format!(
                 "Offset {} is beyond end of file ({} lines total)",
                 input.offset.unwrap_or(1),
-                all_lines.len()
+                total_file_lines
             )));
         }
 
-        let (selected_content, user_limited_lines): (String, Option<usize>) =
-            if let Some(limit) = input.limit {
-                let end_line =
-                    std::cmp::min(start_line.saturating_add(limit as usize), all_lines.len());
-                (
-                    all_lines[start_line..end_line].join("\n"),
-                    Some(end_line - start_line),
-                )
-            } else {
-                (all_lines[start_line..].join("\n"), None)
-            };
-
-        let truncation = truncate_head(&selected_content, TruncationOptions::default());
+        let (selected_content, user_limited_lines) =
+            line_window(&text_content, start_line, input.limit, total_file_lines);
+        let truncation = truncate_head(selected_content, TruncationOptions::default());
         let (output_text, details): (String, Option<TruncationResult>) = if truncation
             .first_line_exceeds_limit
         {
-            let first_line_size = format_size(all_lines[start_line].as_bytes().len());
+            let first_line_size = format_size(
+                selected_content
+                    .split('\n')
+                    .next()
+                    .unwrap_or_default()
+                    .len(),
+            );
             (
                 format!(
                     "[Line {start_line_display} is {first_line_size}, exceeds {} limit. \
@@ -325,8 +317,8 @@ impl AgentTool for ReadTool {
             }
             (text, Some(truncation))
         } else if let Some(ull) = user_limited_lines {
-            if start_line + ull < all_lines.len() {
-                let remaining = all_lines.len() - (start_line + ull);
+            if start_line + ull < total_file_lines {
+                let remaining = total_file_lines - (start_line + ull);
                 let next_offset = start_line + ull + 1;
                 (
                     format!(
@@ -494,4 +486,51 @@ fn image_result(
 /// surface (the message carries the path + code).
 fn file_err_to_agent(e: crate::error::FileError) -> AgentError {
     AgentError::Tool(e.to_string())
+}
+
+/// Borrow the selected UTF-8 range. Newline byte boundaries are always valid
+/// character boundaries. Keep split('\n') semantics for the trailing empty line.
+fn line_window(
+    text: &str,
+    start: usize,
+    limit: Option<u32>,
+    total: usize,
+) -> (&str, Option<usize>) {
+    let offset = if start == 0 {
+        0
+    } else {
+        memchr::memchr_iter(b'\n', text.as_bytes())
+            .nth(start - 1)
+            .map_or(text.len(), |i| i + 1)
+    };
+    let tail = &text[offset..];
+    let Some(limit) = limit else {
+        return (tail, None);
+    };
+    let count = (limit as usize).min(total - start);
+    let end = if count == 0 {
+        0
+    } else if count == total - start {
+        tail.len()
+    } else {
+        memchr::memchr_iter(b'\n', tail.as_bytes())
+            .nth(count - 1)
+            .unwrap_or(tail.len())
+    };
+    (&tail[..end], Some(count))
+}
+
+#[test]
+fn borrowed_windows_match_split_and_join() {
+    for text in ["", "\n", "α\r\nβ\n", "a\n\nb", "🦀"] {
+        let lines: Vec<_> = text.split('\n').collect();
+        for start in 0..lines.len() {
+            for limit in [None, Some(0u32), Some(1), Some(2), Some(u32::MAX)] {
+                let (view, count) = line_window(text, start, limit, lines.len());
+                let n = (limit.unwrap_or(u32::MAX) as usize).min(lines.len() - start);
+                assert_eq!(view, lines[start..start + n].join("\n"));
+                assert_eq!(count, limit.map(|_| n));
+            }
+        }
+    }
 }
