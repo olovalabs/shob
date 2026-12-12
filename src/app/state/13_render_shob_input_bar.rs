@@ -413,7 +413,7 @@ impl AppState {
                     .when(pane.chat.active, |row| row.child(div().flex_1().min_w_0()))
                     .children(model_selector)
                     .when(pane.chat.active, |row| row.child(div().ml_auto().flex().flex_shrink_0().items_center().gap(px(6.0))
-                    .when(!pane.chat.has_inline_worker() && pane.chat.auth.is_none(), |actions| {
+                    .when(!pane.chat.has_inline_worker() && pane.chat.auth.as_ref().is_none_or(|auth| auth.page == AgentDialogPage::Models), |actions| {
                         actions.children(self.render_dictation_button(pane_id, tokens, cx))
                     })
                     .when(pane.chat.visible_running(), |row| row.child(

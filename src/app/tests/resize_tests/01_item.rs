@@ -1203,6 +1203,7 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
     for agent_layout in [true, false] {
         cx.update_window_entity(&state, |s, _, cx| {
             s.theme_preference = ThemePreference::Dark;
+            s.settings.default_voice_model = Some(crate::speech_models::CATALOG[0].id.clone());
             s.projects[0].sessions[0].kind = if agent_layout {
                 SessionKind::Agent
             } else {
@@ -1222,6 +1223,8 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
         });
         cx.draw_frame().unwrap();
         let trigger = cx.debug_bounds("select-agent-model-pill").unwrap();
+        let mic = cx.debug_bounds("agent-dictation");
+        assert_eq!(mic.is_some(), crate::voice_dictation::supported_platform());
         cx.simulate_click(trigger.center(), Modifiers::default());
         cx.update_window_entity(&state, |s, _, cx| {
             s.agent_catalog.data.providers = vec![agent_auth::Provider {
@@ -1246,6 +1249,8 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
         let picker = cx.debug_bounds("agent-model-panel").unwrap();
         assert!((trigger.top() - picker.bottom() - px(4.0)).abs() < px(1.0));
         let open_trigger = cx.debug_bounds("select-agent-model-pill").unwrap();
+        assert_eq!(cx.debug_bounds("agent-dictation"), mic);
+        assert_eq!(open_trigger, trigger);
         assert!((picker.left() - open_trigger.left().min(px(896.0))).abs() < px(1.0));
         let medium = cx.debug_bounds("model-reasoning-medium").unwrap();
         let slider = cx.debug_bounds("model-effort-slider").unwrap();
