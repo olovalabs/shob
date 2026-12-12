@@ -336,6 +336,8 @@ struct EmbeddedBridge {
     planning: Arc<AtomicBool>,
     /// `None` when the layer is disabled, so the usage path stays a single
     /// `Option` check.
+    workbench: Arc<crate::workbench::Workbench>,
+    worker_labels: std::collections::BTreeMap<String, String>,
     efficiency: Option<Arc<crate::token_efficiency::TokenEfficiency>>,
     /// Provider turns seen, used as the cache's conversation clock.
     turn: u64,
@@ -474,6 +476,7 @@ impl AgentBridge {
                 Backend::Embedded(bridge) => {
                     !bridge.closed
                         && bridge.requests.is_empty()
+                        && !bridge.workbench.jobs.busy()
                         && bridge.session.can_release_idle()
                 }
                 Backend::Rpc(bridge) => bridge.can_release_idle(),
@@ -493,6 +496,20 @@ impl AgentBridge {
     #[cfg(test)]
     pub fn send_prompt(&mut self, prompt: &str) -> Result<(), String> {
         self.send_prompt_with_context(prompt, None, None, None)
+    }
+
+    pub(crate) fn worker_labels(&self) -> Vec<String> {
+        match &self.backend {
+            Backend::Embedded(bridge) => bridge.worker_labels.values().cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn jobs(&self) -> Option<&crate::workbench::jobs::Jobs> {
+        match &self.backend {
+            Backend::Embedded(bridge) => Some(&bridge.workbench.jobs),
+            _ => None,
+        }
     }
 
     pub(crate) fn send_first_prompt(
@@ -780,12 +797,17 @@ impl EmbeddedBridge {
             "\n\nGroup independent reads and searches in one parallel batch when available. \
              Prefer focused ranges and reuse current results. After a failure, change the \
              approach before retrying. Keep dependent edits ordered. Verify affected behavior \
-             with focused checks before broader checks required by the project.",
+             with focused checks before broader checks required by the project. \
+             For independent exploration, use parallel subagent calls with the Explorer role. \
+             Use workbench for symbol navigation and background tests. Inspect status before \
+             reporting completion. Never start project code without the required authorization.",
         );
         options.user_input = true;
         options.subagents = true;
         let permission = Arc::new(AtomicU8::new(PermissionMode::Ask.value()));
         let planning = Arc::new(AtomicBool::new(false));
+        let workbench = Arc::new(crate::workbench::Workbench::default());
+        options.host_tools.push(workbench.tool(cwd));
         options.host_tools.push(agent_plan::tool());
         options.before_tool_call = Some(composer_tool_hook(
             request_tx,
@@ -886,6 +908,8 @@ impl EmbeddedBridge {
             permission,
             planning,
             efficiency,
+            workbench,
+            worker_labels: Default::default(),
             turn: 0,
         })
     }
@@ -995,6 +1019,16 @@ impl EmbeddedBridge {
                 }),
                 SessionEvent::ToolDetails { id, name, details } => {
                     let workers = crate::subagent_chat::structured(&name, &details, None);
+                    for worker in &workers {
+                        if matches!(worker.status.as_str(), "running" | "pending" | "queued") {
+                            if self.worker_labels.len() < 16 || self.worker_labels.contains_key(&worker.id) {
+                                self.worker_labels.insert(worker.id.clone(),
+                                    format!("{} · {}", worker.display_title(), worker.status_label()));
+                            }
+                        } else {
+                            self.worker_labels.remove(&worker.id);
+                        }
+                    }
                     if !workers.is_empty() {
                         events.push(AgentEvent::Subagents {
                             tool_id: id,
@@ -1003,7 +1037,10 @@ impl EmbeddedBridge {
                     }
                 }
                 SessionEvent::Error(text) => events.push(AgentEvent::Error(text)),
-                SessionEvent::Done => events.push(AgentEvent::Done),
+                SessionEvent::Done => {
+                    self.worker_labels.clear();
+                    events.push(AgentEvent::Done);
+                }
                 SessionEvent::Closed => {
                     self.closed = true;
                     events.push(AgentEvent::Closed);

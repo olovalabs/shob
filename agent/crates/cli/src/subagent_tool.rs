@@ -68,6 +68,13 @@ pub(crate) struct SubagentTool {
     cwd: PathBuf,
     session_dir: Option<PathBuf>,
     active: Arc<AtomicUsize>,
+    slots: tokio::sync::Semaphore,
+}
+
+fn worker_limit() -> usize {
+    std::env::var("SHOB_WORKERS").ok().and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8)))
+        .clamp(1, MAX_ACTIVE_SUBAGENTS)
 }
 
 struct ActivePermit(Arc<AtomicUsize>);
@@ -87,7 +94,7 @@ impl SubagentTool {
         Arc::new(Self {
             schema: Tool {
                 name: NAME.into(),
-                description: "Run a focused subagent in an isolated context window for research, code exploration, review, or a self-contained subtask. Multiple subagent calls in the same turn execute in parallel. Subagents inherit the active model, working directory, and approval rules, and cannot spawn nested subagents.".into(),
+                description: "Run a focused subagent in an isolated context window for research, code exploration, review, or a self-contained subtask. Multiple subagent calls in the same turn execute in parallel. Use role Explorer for simple lookups or Reviewer for complex review. These roles can adapt reasoning and use a configured same-provider model. All inherit working directory and approval rules and cannot spawn nested subagents.".into(),
                 parameters: Schema::new(json!({
                     "type": "object",
                     "properties": {
@@ -124,6 +131,7 @@ impl SubagentTool {
             cwd,
             session_dir,
             active: Arc::new(AtomicUsize::new(0)),
+            slots: tokio::sync::Semaphore::new(worker_limit()),
         })
     }
 
@@ -340,7 +348,16 @@ impl AgentTool for SubagentTool {
             })
             .transpose()?;
 
+        // Bound admitted work separately from running work. Tokio's FIFO
+        // semaphore releases on completion, cancellation and early returns.
         let _permit = self.acquire_permit()?;
+        let invocation = invocation_signal.clone().unwrap_or_default();
+        let _slot = tokio::select! {
+            biased;
+            _ = signal.cancelled() => return Err(AgentError::Abort),
+            _ = invocation.cancelled() => return Err(AgentError::Abort),
+            slot = self.slots.acquire() => slot.map_err(|_| AgentError::Abort)?,
+        };
 
         let parent = self
             .harness_cell
@@ -358,11 +375,12 @@ impl AgentTool for SubagentTool {
             on_update.clone(),
         ));
         let child = parent
-            .create_child(
+            .create_routed_child(
                 session,
                 Arc::new(ChildEmitter(Arc::clone(&observer))),
                 max_turns,
                 requested_tools,
+                &role,
             )
             .await;
         let child = match child {

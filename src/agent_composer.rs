@@ -575,7 +575,12 @@ impl AppState {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if pane.chat.follow_ups.is_empty() {
+        let jobs = pane.chat.bridge.as_ref()
+            .and_then(|bridge| bridge.jobs())
+            .map(|jobs| jobs.labels())
+            .unwrap_or_default();
+        let workers = pane.chat.bridge.as_ref().map(|b| b.worker_labels()).unwrap_or_default();
+        if pane.chat.follow_ups.is_empty() && jobs.is_empty() && workers.is_empty() {
             return None;
         }
         let id = pane.id;
@@ -760,13 +765,46 @@ impl AppState {
                         })),
                     ),
                 )
+                .when(!workers.is_empty() && !pane.chat.follow_ups_collapsed, |card| {
+                    card.child(
+                        div().px(px(12.0)).text_size(px(11.0)).text_color(tokens.text_secondary)
+                            .child(format!("Active agents · {}", workers.len()))
+                    ).child(
+                        div().px(px(12.0)).truncate().text_size(px(12.0))
+                            .text_color(tokens.text_primary).child(workers.join("   •   "))
+                    )
+                })
+                .when(!jobs.is_empty() && !pane.chat.follow_ups_collapsed, |card| {
+                    card.child(
+                        div().px(px(12.0)).text_size(px(11.0)).text_color(tokens.text_secondary)
+                            .child("Background jobs")
+                    ).children(jobs.iter().map(|(job_id, label, running)| {
+                        let job_id = *job_id;
+                        div().flex().items_center().px(px(12.0)).h(px(28.0))
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(12.0))
+                                .text_color(tokens.text_primary).child(label.clone()))
+                            .when(*running, |row| row.child(
+                                queue_icon_button(("job-stop", job_id as usize),
+                                    "icons/queue-trash.svg", "Stop background job", *tokens)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(pane) = this.pane_mut(id)
+                                        && let Some(jobs) = pane.chat.bridge.as_ref().and_then(|b| b.jobs())
+                                    {
+                                        let _ = jobs.cancel(job_id);
+                                        cx.notify();
+                                    }
+                                }))
+                            ))
+                    }))
+                })
                 .when(pane.chat.follow_ups_collapsed, |card| {
                     card.h(px(36.0)).child(
                         div()
                             .px(px(12.0))
                             .text_size(px(11.0))
                             .text_color(tokens.text_muted)
-                            .child(format!("{} queued", pane.chat.follow_ups.len())),
+                            .child(format!("{} queued · {} agents · {} running jobs", pane.chat.follow_ups.len(), workers.len(),
+                                jobs.iter().filter(|row| row.2).count())),
                     )
                 })
                 .when(!pane.chat.follow_ups_collapsed, |card| {

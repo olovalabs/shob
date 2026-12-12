@@ -86,6 +86,17 @@ impl AgentHarness {
         max_turns: u32,
         requested_tools: Option<Vec<String>>,
     ) -> HarnessResult<ChildHarness> {
+        self.create_routed_child(session, emitter, max_turns, requested_tools, "").await
+    }
+
+    pub async fn create_routed_child(
+        &self,
+        session: Session,
+        emitter: Arc<dyn AgentEmitter>,
+        max_turns: u32,
+        requested_tools: Option<Vec<String>>,
+        role: &str,
+    ) -> HarnessResult<ChildHarness> {
         if self.is_child || agent::tool_execution_scope::is_child_execution() {
             return Err(HarnessError::io("recursive child agents are not allowed"));
         }
@@ -97,7 +108,25 @@ impl AgentHarness {
                 "child session must be independent of the parent",
             ));
         }
-        let snap = self.snapshot_config()?;
+        let mut snap = self.snapshot_config()?;
+        // Scope policy to the new child. Never change the parent's credentials,
+        // history, provider or selected thinking level.
+        let route = match role.to_ascii_lowercase().as_str() {
+            "explorer" => Some(("SHOB_EXPLORER_MODEL", ai::ThinkingLevel::Low)),
+            "reviewer" => Some(("SHOB_REVIEWER_MODEL", ai::ThinkingLevel::High)),
+            _ => None,
+        };
+        if let Some((key, effort)) = route {
+            if let Ok(id) = std::env::var(key)
+                && let Some(model) = snap.models.iter()
+                    .flat_map(|provider| provider.models().iter())
+                    .find(|m| m.provider == snap.model.provider && m.id == id)
+                    .cloned()
+            {
+                snap.model = model;
+            }
+            snap.thinking_level = snap.model.clamp_thinking_level(effort);
+        }
         let mut tools: Vec<_> = snap
             .tools
             .iter()

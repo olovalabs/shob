@@ -1,0 +1,138 @@
+//! Live resources belong to one embedded conversation. Never restore processes.
+use async_process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use serde_json::{Value, json};
+use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+mod intelligence;
+pub(crate) mod jobs;
+
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String { e.to_string() }
+
+async fn deadline<T>(seconds: u64, task: impl Future<Output = Result<T>>) -> Result<T> {
+    smol::future::race(task, async move {
+        smol::Timer::after(Duration::from_secs(seconds)).await;
+        Err("Time limit reached. The worker was stopped.".into())
+    }).await
+}
+
+struct Worker {
+    _child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl Worker {
+    fn spawn(cwd: &Path, program: &str, args: &[&str]) -> Result<Self> {
+        let mut child = Command::new(program).args(args).current_dir(cwd)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .kill_on_drop(true).spawn().map_err(|e| format!("{program}: {e}"))?;
+        Ok(Self {
+            input: child.stdin.take().ok_or("missing stdin")?,
+            output: BufReader::new(child.stdout.take().ok_or("missing stdout")?),
+            _child: child,
+        })
+    }
+
+    async fn line(&mut self, cap: u64) -> Result<String> {
+        let mut bytes = Vec::new();
+        (&mut self.output).take(cap).read_until(b'\n', &mut bytes).await.map_err(err)?;
+        if bytes.last() != Some(&b'\n') {
+            return Err("Worker exited or exceeded the response limit".into());
+        }
+        String::from_utf8(bytes).map_err(err)
+    }
+
+    async fn cell(&mut self, args: &Value) -> Result<Value> {
+        self.input.write_all(format!("{args}\n").as_bytes()).await.map_err(err)?;
+        self.input.flush().await.map_err(err)?;
+        serde_json::from_str(&self.line(262144).await?).map_err(err)
+    }
+}
+
+#[derive(Default)]
+struct Kernel {
+    worker: smol::lock::Mutex<Option<Worker>>,
+}
+
+fn python() -> &'static str { if cfg!(windows) { "python" } else { "python3" } }
+
+impl Kernel {
+    async fn run(&self, cwd: &Path, js: bool, args: &Value) -> Result<Value> {
+        let mut slot = self.worker.lock().await;
+        if args["reset"] == true { *slot = None; }
+        let code = args["code"].as_str().ok_or("code required")?;
+        if code.len() > 65536 { return Err("cell too large".into()); }
+        if code.is_empty() && args["reset"] == true { return Ok(json!({"reset": true})); }
+        // Move the worker out while pending. Dropping a cancelled call must
+        // discard its process and protocol buffer together.
+        let mut worker = match slot.take() {
+            Some(w) => w,
+            None if js => Worker::spawn(cwd, "node", &["-e", include_str!("kernel.js")])?,
+            None => Worker::spawn(cwd, python(), &["-I", "-u", "-c", include_str!("kernel.py")])?,
+        };
+        let reply = deadline(30, worker.cell(args)).await?;
+        *slot = Some(worker);
+        Ok(reply)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Workbench {
+    py: Kernel,
+    js: Kernel,
+    pub(crate) jobs: jobs::Jobs,
+}
+
+impl Workbench {
+    pub(crate) fn tool(self: &Arc<Self>, cwd: &Path) -> embedded::HostTool {
+        let state = self.clone();
+        let root = cwd.to_owned();
+        embedded::HostTool::new(embedded::ExternalToolDefinition {
+            name: "workbench".into(),
+            description: "Project tools. map lists tracked source files. symbols, definition and references use an installed language server (path, 1-based line and UTF-16 column). python and javascript execute trusted code in persistent local processes without sandboxing; reset clears state. debug runs a Python path to a line breakpoint and returns stack and named variables. build and test launch background project tasks; path selects related tests. status lists jobs and logs; cancel requires job id. Check exit status before claiming success.".into(),
+            input_schema: json!({
+                "type":"object", "additionalProperties":false, "required":["action"],
+                "properties":{
+                    "action":{"type":"string","enum":["map","symbols","definition","references","python","javascript","debug","build","test","status","cancel"]},
+                    "path":{"type":"string"}, "code":{"type":"string","maxLength":65536},
+                    "reset":{"type":"boolean"}, "line":{"type":"integer","minimum":1},
+                    "column":{"type":"integer","minimum":1}, "id":{"type":"integer","minimum":1},
+                    "variables":{"type":"array","items":{"type":"string"},"maxItems":20}
+                }
+            }),
+        }, move |args| {
+            let state = state.clone();
+            let root = root.clone();
+            Box::pin(async move {
+                let result = state.run(&root, args).await?;
+                Ok(vec![embedded::TextContentOrImage::text(result.to_string())])
+            })
+        })
+    }
+
+    async fn run(&self, cwd: &Path, args: Value) -> Result<Value> {
+        let action = args["action"].as_str().ok_or("missing action")?;
+        match action {
+            "python" | "javascript" => {
+                let js = action == "javascript";
+                let kernel = if js { &self.js } else { &self.py };
+                kernel.run(cwd, js, &args).await
+            }
+            "debug" => {
+                if args["line"].as_u64().unwrap_or(0) == 0 { return Err("line required".into()); }
+                let mut worker = Worker::spawn(cwd, python(), &["-I","-u","-c",include_str!("debug.py")])?;
+                deadline(30, worker.cell(&args)).await
+            }
+            "status" => Ok(self.jobs.status()),
+            "cancel" => self.jobs.cancel(args["id"].as_u64().ok_or("missing id")?),
+            "build" | "test" => self.jobs.start(cwd, action, args["path"].as_str()).await,
+            "map" => deadline(10, intelligence::map(cwd)).await,
+            "symbols" | "definition" | "references" => deadline(35, intelligence::query(cwd, &args)).await,
+            _ => Err("unknown workbench operation".into()),
+        }
+    }
+}
