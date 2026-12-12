@@ -828,15 +828,21 @@ impl EmbeddedBridge {
                 },
             ));
         let (request_tx, requests) = smol::channel::bounded(16);
-        options.append_system_prompt.get_or_insert_with(String::new).push_str(
-            "\n\nGroup independent reads and searches in one parallel batch when available. \
-             Prefer focused ranges and reuse current results. After a failure, change the \
-             approach before retrying. Keep dependent edits ordered. Verify affected behavior \
-             with focused checks before broader checks required by the project. \
-             For independent exploration, use parallel subagent calls with the Explorer role. \
-             Use workbench for symbol navigation and background tests. Inspect status before \
-             reporting completion. Never start project code without the required authorization.",
-        );
+        options
+            .append_system_prompt
+            .get_or_insert_with(String::new)
+            .push_str(
+                "\n\nDesktop tools\n\
+                 - Respect the active mode and permission settings. Use only tools available in this turn. \
+                 In Plan Mode, stay within permitted exploration and proposal tools.\n\
+                 - When delegation is permitted and useful, give independent lookups to Explorer workers \
+                 and focused reviews to Reviewer workers. Keep overlapping edits under one owner.\n\
+                 - With workbench, use symbols or references for navigation. Cross-check an empty or \
+                 incomplete index against source. A repository map is a sample.\n\
+                 - Starting a build or test only schedules it. Check status for the matching job ID, \
+                 command and exit result. Report timeouts and cancellations. A focused test does not \
+                 establish that the entire suite passes.",
+            );
         options.user_input = true;
         options.subagents = true;
         let permission = Arc::new(AtomicU8::new(PermissionMode::Ask.value()));
