@@ -264,6 +264,8 @@ While reasoning streams, chat shows a fixed-height preview of the newest text. E
 
 For an OpenAI-compatible Chat Completions service, choose **OpenAI-compatible API** in `/auth`. Enter a unique provider ID, display name, base URL (including `/v1` if required), API key, and comma-separated model IDs. The provider and models are saved for future sessions; keys use the same credential store as other providers.
 
+Enable **Reasoning levels** for models that accept effort controls. Select only the supported levels and enter the API value for each, such as mapping Max to a gateway-specific value. OpenAI is the default request format; use the gateway's Pi format if its request uses a different structure. Enable **Image** for vision models, and turn on **Send images in native chat** in **Settings → Appearance** to send PNG/JPEG data. For an existing provider, use **Edit model capabilities** in its authentication page. These settings update the named models without changing the API key or endpoint.
+
 The editor shortcut opens the last editor you chose. If you haven’t chosen one, Shob uses the first supported editor it finds on your PATH.
 
 Project scripts are saved per project in `settings.json` and run in a new terminal tab using the project directory.

@@ -261,11 +261,11 @@ impl PaneChat {
     }
 
     fn native_thinking_levels(&self, model: &agent_auth::AgentModel) -> Arc<[String]> {
-        self.bridge
+        let levels = self.bridge
             .as_ref()
             .and_then(|bridge| bridge.native_thinking_levels(&agent_model_selector(model)))
-            .map(|levels| if levels.len() <= 1 { Arc::default() } else { levels })
-            .unwrap_or_else(|| model.thinking_levels())
+            .unwrap_or_else(|| model.thinking_levels());
+        if levels.iter().all(|level| level == "off") { Arc::default() } else { levels }
     }
 
     fn supports_native_thinking(&self) -> bool {

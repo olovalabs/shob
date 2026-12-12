@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize};
 
 pub use client::{Login, LoginEvent};
 pub(crate) use config::prepare_pi_config;
-pub use config::{add_openai_compatible_provider, remove_custom_provider};
+pub use config::remove_custom_provider;
+pub(crate) use config::{
+    CompatibleCapabilities, EFFORT_LEVELS, add_openai_compatible_provider,
+    update_compatible_capabilities,
+};
 
 const ID_TAKEN: &str = "Provider ID already exists. Choose a unique ID.";
 
@@ -112,7 +116,7 @@ impl AgentModel {
     }
 
     pub fn supports_reasoning_effort(&self) -> bool {
-        self.with_levels(|levels| !levels.is_empty())
+        self.with_levels(|levels| levels.iter().any(|level| level != "off"))
     }
 
     pub fn thinking_levels(&self) -> Arc<[String]> {

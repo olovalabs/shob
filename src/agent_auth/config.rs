@@ -90,12 +90,93 @@ fn models(path: &Path) -> Result<(CstRootNode, CstObject), String> {
     Ok((root, providers))
 }
 
-pub fn add_openai_compatible_provider(
+pub(crate) const EFFORT_LEVELS: [&str; 7] =
+    ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub(crate) const THINKING_FORMATS: [&str; 11] = [
+    "openai",
+    "openrouter",
+    "deepseek",
+    "together",
+    "baseten",
+    "zai",
+    "qwen",
+    "chat-template",
+    "qwen-chat-template",
+    "string-thinking",
+    "ant-ling",
+];
+
+#[derive(Default)]
+pub(crate) struct CompatibleCapabilities {
+    pub reasoning: Option<bool>,
+    pub images: Option<bool>,
+    pub enabled: [bool; 7],
+    pub values: [String; 7],
+    pub format: String,
+}
+
+impl CompatibleCapabilities {
+    fn fields(&self) -> Result<Vec<(String, CstInputValue)>, String> {
+        let mut fields = Vec::new();
+        if let Some(images) = self.images {
+            fields.push((
+                "input".into(),
+                CstInputValue::Array(if images {
+                    vec!["text".into(), "image".into()]
+                } else {
+                    vec!["text".into()]
+                }),
+            ));
+        }
+        if let Some(reasoning) = self.reasoning {
+            fields.push(("reasoning".into(), reasoning.into()));
+        }
+        if self.reasoning != Some(true) {
+            return Ok(fields);
+        }
+        if !self.enabled[1..].iter().any(|enabled| *enabled) {
+            return Err("Enable at least one reasoning level above Off.".into());
+        }
+        let mut mapping = Vec::new();
+        for (i, level) in EFFORT_LEVELS.iter().enumerate() {
+            let value = self.values[i].trim();
+            if !self.enabled[i] {
+                mapping.push(((*level).into(), CstInputValue::Null));
+            } else if value.is_empty() && i == 0 {
+                continue;
+            } else if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
+                return Err(format!(
+                    "Enter a provider API value for {level} (up to 128 characters)."
+                ));
+            } else {
+                mapping.push(((*level).into(), value.into()));
+            }
+        }
+        fields.push(("thinkingLevelMap".into(), CstInputValue::Object(mapping)));
+        if !self.format.is_empty() && self.format != "auto" {
+            if !THINKING_FORMATS.contains(&self.format.as_str()) {
+                return Err("Choose a supported Pi thinking format, or use auto.".into());
+            }
+            let mut compat = vec![("thinkingFormat".into(), self.format.as_str().into())];
+            if matches!(
+                self.format.as_str(),
+                "openai" | "deepseek" | "openrouter" | "together" | "baseten" | "ant-ling"
+            ) {
+                compat.push(("supportsReasoningEffort".into(), true.into()));
+            }
+            fields.push(("compat".into(), CstInputValue::Object(compat)));
+        }
+        Ok(fields)
+    }
+}
+
+pub(crate) fn add_openai_compatible_provider(
     id: &str,
     name: &str,
     endpoint: &str,
     key: &str,
     model_ids: &[String],
+    capabilities: &CompatibleCapabilities,
 ) -> Result<(), String> {
     if id.is_empty()
         || id.len() > 128
@@ -141,11 +222,16 @@ pub fn add_openai_compatible_provider(
                 .into(),
         );
     }
+    let model_fields = capabilities.fields()?;
     let mut seen = HashSet::new();
     let entries = model_ids
         .iter()
         .filter(|id| seen.insert(id.as_str()))
-        .map(|id| CstInputValue::Object(vec![("id".into(), id.as_str().into())]))
+        .map(|id| {
+            let mut fields = model_fields.clone();
+            fields.insert(0, ("id".into(), id.as_str().into()));
+            CstInputValue::Object(fields)
+        })
         .collect();
     let definition = CstInputValue::Object(vec![
         ("name".into(), name.trim().into()),
@@ -175,6 +261,92 @@ pub fn add_openai_compatible_provider(
         super::disconnect_provider(id)?;
         return Err(io_error(error.error));
     }
+    Ok(())
+}
+
+pub(crate) fn update_compatible_capabilities(
+    provider_id: &str,
+    model_ids: &[String],
+    capabilities: &CompatibleCapabilities,
+) -> Result<(), String> {
+    if model_ids.is_empty() || model_ids.len() > 128 {
+        return Err("Enter the exact IDs of the models you want to edit.".into());
+    }
+    let fields = capabilities.fields()?;
+    if fields.is_empty() {
+        return Err("Select at least one capability to change.".into());
+    }
+    let dir = agent_dir()?;
+    let _lock = lock_config(&dir)?;
+    let path = config_path(&dir, "models.json")?;
+    patch_compatible_models(&path, provider_id, model_ids, fields)
+}
+
+fn patch_compatible_models(
+    path: &Path,
+    provider_id: &str,
+    model_ids: &[String],
+    fields: Vec<(String, CstInputValue)>,
+) -> Result<(), String> {
+    let (root, providers) = models(path)?;
+    let provider = providers
+        .object_value(provider_id)
+        .ok_or("Provider not found in Pi models.json.")?;
+    let provider_api = provider
+        .get("api")
+        .and_then(|prop| prop.value())
+        .and_then(|value| value.as_string_lit())
+        .and_then(|value| value.decoded_value().ok());
+    let models = provider
+        .array_value("models")
+        .ok_or("This provider has no configured models.")?;
+    let mut updated = HashSet::new();
+    for model in models
+        .elements()
+        .into_iter()
+        .filter_map(|node| node.as_object())
+    {
+        let string = |name| {
+            model
+                .get(name)
+                .and_then(|prop| prop.value())
+                .and_then(|value| value.as_string_lit())
+                .and_then(|value| value.decoded_value().ok())
+        };
+        let Some(id) = string("id").filter(|id| model_ids.contains(id)) else {
+            continue;
+        };
+        if string("api").as_deref().or(provider_api.as_deref()) != Some("openai-completions") {
+            return Err("This editor only changes OpenAI Chat Completions models.".into());
+        }
+        for (name, value) in fields.clone() {
+            if name == "compat" {
+                let compat = model.object_value_or_set("compat");
+                if let CstInputValue::Object(entries) = value {
+                    for (name, value) in entries {
+                        if let Some(property) = compat.get(&name) {
+                            property.set_value(value);
+                        } else {
+                            compat.append(&name, value);
+                        }
+                    }
+                }
+            } else if let Some(property) = model.get(&name) {
+                property.set_value(value);
+            } else {
+                model.append(&name, value);
+            }
+        }
+        updated.insert(id);
+    }
+    if model_ids.iter().any(|id| !updated.contains(id)) {
+        return Err(
+            "One or more model IDs do not exist for this provider. Nothing was changed.".into(),
+        );
+    }
+    stage(path, root.to_string().as_bytes())?
+        .persist(path)
+        .map_err(|error| io_error(error.error))?;
     Ok(())
 }
 
@@ -346,6 +518,70 @@ fn credential(provider: &str, old: &Value) -> Option<Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reasoning_and_vision_save_per_model_without_replacing_provider_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let initial = r#"{"providers":{"proxy":{"api":"openai-completions","baseUrl":"https://example.test/v1","models":[{"id":"logic","compat":{"supportsStore":false}},{"id":"plain"}]}}}"#;
+        fs::write(&path, initial).unwrap();
+        let mut values = std::array::from_fn(|_| String::new());
+        values[4] = "vendor-high".into();
+        values[6] = "vendor-max".into();
+        let form = CompatibleCapabilities {
+            reasoning: Some(true),
+            images: Some(true),
+            enabled: [true, false, false, false, true, false, true],
+            values,
+            format: "openai".into(),
+        };
+        assert!(
+            patch_compatible_models(
+                &path,
+                "proxy",
+                &["logic".into(), "missing".into()],
+                form.fields().unwrap()
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), initial);
+        patch_compatible_models(&path, "proxy", &["logic".into()], form.fields().unwrap()).unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let provider = &saved["providers"]["proxy"];
+        assert_eq!(provider["baseUrl"], "https://example.test/v1");
+        assert_eq!(provider["models"][1], json!({"id":"plain"}));
+        let model = &provider["models"][0];
+        assert_eq!(model["input"], json!(["text", "image"]));
+        assert_eq!(model["reasoning"], true);
+        let levels = model["thinkingLevelMap"].as_object().unwrap();
+        assert!(!levels.contains_key("off"));
+        assert_eq!(levels["minimal"], Value::Null);
+        assert_eq!(levels["high"], "vendor-high");
+        assert_eq!(levels["max"], "vendor-max");
+        assert_eq!(
+            model["compat"],
+            json!({
+                "supportsStore":false,"supportsReasoningEffort":true,"thinkingFormat":"openai"
+            })
+        );
+        let path = dir.path().join("models.json");
+        let vision_only = CompatibleCapabilities {
+            images: Some(false),
+            ..Default::default()
+        };
+        patch_compatible_models(
+            &path,
+            "proxy",
+            &["logic".into()],
+            vision_only.fields().unwrap(),
+        )
+        .unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let model = &saved["providers"]["proxy"]["models"][0];
+        assert_eq!(model["input"], json!(["text"]));
+        assert_eq!(model["reasoning"], true);
+        assert_eq!(model["thinkingLevelMap"]["max"], "vendor-max");
+    }
 
     #[test]
     fn migration_keeps_endpoints_paired_and_does_not_undo_logout() {

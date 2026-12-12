@@ -63,11 +63,12 @@ impl AppState {
                                 match result {
                                     Ok(change) => {
                                         auth.custom_provider = None;
+                                        auth.custom_capabilities = None;
                                         auth.selected = None;
                                         match change {
                                             ProviderChange::Added => {}
                                             ProviderChange::Removed(id) => removed_providers.push(id),
-                                            ProviderChange::Disconnected(id) => changed_providers.push(id),
+                                            ProviderChange::Updated(id) | ProviderChange::Disconnected(id) => changed_providers.push(id),
                                         }
                                     }
                                     Err(error) => auth.error = Some(error),

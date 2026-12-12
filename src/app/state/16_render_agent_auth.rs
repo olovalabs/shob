@@ -75,6 +75,9 @@ impl AppState {
                     .overflow_y_scrollbar()
                     .child(div().p(px(14.0)).child(form)),
             )
+            .when(auth.custom_provider.is_some(), |panel| {
+                panel.child(self.render_compatible_provider_footer(pane_id, auth, cx))
+            })
             .into_any_element()
     }
 
@@ -412,26 +415,92 @@ impl AppState {
     ) -> gpui::Div {
         let tokens = self.tokens(cx);
         let saving = auth.provider_operation.is_some();
+        let capabilities = auth.custom_capabilities.as_ref();
+        let editing = capabilities.is_some_and(|form| form.edit_provider.is_some());
         div().flex().flex_col().gap(px(10.0))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("OpenAI-compatible API"))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
+                if editing { "Edit model capabilities" } else { "OpenAI-compatible API" }
+            ))
             .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                .child("Use a Chat Completions base URL, including /v1 when required. Enter exact model IDs separated by commas."))
-            .children(["ID", "Name", "Endpoint URL", "API key", "Models"].into_iter().zip(fields).map(|(label, field)| {
+                .child(if editing {
+                    "Enter one or more exact model IDs. Saving applies these input and reasoning settings to those models without changing credentials."
+                } else {
+                    "Enter exact model IDs separated by commas. The selected capabilities apply to all models entered below."
+                }))
+            .children(["ID", "Name", "Endpoint URL", "API key", "Models"].into_iter().zip(fields)
+                .skip(if editing { 4 } else { 0 }).map(|(label, field)| {
                 let focused = field.read(cx).focus_handle().is_focused(window);
                 div().flex().flex_col().gap(px(4.0))
                     .child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child(label))
                     .child(style_auth_input(Input::new(field), tokens, focused))
             }).collect::<Vec<_>>())
+            .when_some(capabilities, |element, form| {
+                let toggle = |id, label, checked| {
+                    provider_form_action(pane_id, id, label, checked, !saving, tokens)
+                };
+                let images = cx.listener(move |this, _, _, cx| {
+                    if let Some(form) = this.pane_mut(pane_id).and_then(|p| p.chat.auth.as_mut())
+                        .filter(|auth| auth.provider_operation.is_none()).and_then(|auth| auth.custom_capabilities.as_mut())
+                    { form.images = CompatibleCapabilitiesForm::cycle(form.images, editing); cx.notify(); }
+                });
+                let reasoning = cx.listener(move |this, _, _, cx| {
+                    if let Some(form) = this.pane_mut(pane_id).and_then(|p| p.chat.auth.as_mut())
+                        .filter(|auth| auth.provider_operation.is_none()).and_then(|auth| auth.custom_capabilities.as_mut())
+                    { form.reasoning = CompatibleCapabilitiesForm::cycle(form.reasoning, editing); cx.notify(); }
+                });
+                element.child(div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Input types"))
+                    .child(div().flex().gap(px(8.0))
+                        .child(provider_form_action(pane_id, "compatible-text", "✓ Text", false, false, tokens))
+                        .child(toggle("compatible-images", match form.images {
+                            Some(true) => "✓ Image", Some(false) if editing => "Image: Off",
+                            Some(false) => "Image", None => "Image: Keep current",
+                        }, form.images == Some(true)).on_click(images)))
+                    .when(form.images == Some(true), |element| element.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                        .child("To send image data, also enable Send images in native chat under Settings → Appearance.")))
+                    .child(toggle("compatible-reasoning", match form.reasoning {
+                        Some(true) => "✓ Reasoning levels", Some(false) if editing => "Reasoning: Off",
+                        Some(false) => "Reasoning levels", None => "Reasoning: Keep current",
+                    }, form.reasoning == Some(true)).on_click(reasoning))
+                    .when(form.reasoning == Some(true), |element| {
+                        element.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                                .child("Select only the levels your API accepts. The API value can differ from Shob’s label."))
+                            .children(agent_auth::EFFORT_LEVELS.iter().enumerate().map(|(index, level)| {
+                                let enabled = form.enabled[index];
+                                let field = &form.values[index];
+                                div().flex().items_center().gap(px(8.0))
+                                    .child(toggle(level, level, enabled).on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(form) = this.pane_mut(pane_id).and_then(|p| p.chat.auth.as_mut())
+                                            .filter(|auth| auth.provider_operation.is_none()).and_then(|auth| auth.custom_capabilities.as_mut())
+                                        { form.enabled[index] = !form.enabled[index]; cx.notify(); }
+                                    })))
+                                    .when(enabled, |row| row.child(div().flex_1().child(style_auth_input(
+                                        Input::new(field), tokens, field.read(cx).focus_handle().is_focused(window)
+                                    ))))
+                            }).collect::<Vec<_>>())
+                            .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                                .child("Thinking format: auto, openai, openrouter, deepseek, qwen, or another Pi format"))
+                            .child(style_auth_input(Input::new(&form.format), tokens, form.format.read(cx).focus_handle().is_focused(window)))
+                    })
+            })
             .when_some(auth.error.clone(), |form, error| form.child(div().text_color(tokens.block_failure).child(error)))
-            .child(div().flex().justify_end().gap(px(8.0))
-                .child(provider_form_action(pane_id, "cancel-compatible-provider", "Cancel", false, !saving, tokens)
-                    .when(!saving, |button| button.on_click(cx.listener(move |this, _, window, cx| {
-                        this.back_to_provider_list(pane_id, window, cx);
-                    }))))
-                .child(provider_form_action(pane_id, "save-compatible-provider", if saving { "Saving…" } else { "Save & Connect" }, true, !saving, tokens)
-                    .when(!saving, |button| button.on_click(cx.listener(move |this, _, _, cx| {
-                        this.save_custom_provider(pane_id, cx);
-                    })))))
+    }
+
+    fn render_compatible_provider_footer(
+        &self, pane_id: usize, auth: &AuthModal, cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let tokens = self.tokens(cx);
+        let saving = auth.provider_operation.is_some();
+        let editing = auth.custom_capabilities.as_ref().is_some_and(|form| form.edit_provider.is_some());
+        div().flex().flex_shrink_0().justify_end().gap(px(8.0)).p(px(14.0))
+            .border_t_1().border_color(tokens.border_subtle)
+            .child(provider_form_action(pane_id, "cancel-compatible-provider", "Cancel", false, !saving, tokens)
+                .when(!saving, |button| button.on_click(cx.listener(move |this, _, window, cx| {
+                    this.back_to_provider_list(pane_id, window, cx);
+                }))))
+            .child(provider_form_action(pane_id, "save-compatible-provider", if saving { "Saving…" } else if editing { "Save capabilities" } else { "Save & Connect" }, true, !saving, tokens)
+                .when(!saving, |button| button.on_click(cx.listener(move |this, _, _, cx| {
+                    this.save_custom_provider(pane_id, cx);
+                }))))
     }
 
     fn render_provider_credentials(
@@ -504,7 +573,12 @@ impl AppState {
             })
             .when(provider.is_some_and(|p| p.custom), |form| {
                 let id = selected.to_owned();
-                form.child(
+                let edit = id.clone();
+                form.child(provider_form_action(pane_id, "edit-model-capabilities", "Edit model capabilities", false, auth.provider_operation.is_none(), tokens)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_compatible_form(pane_id, Some(edit.clone()), window, cx);
+                    })))
+                .child(
                     provider_form_action(
                         pane_id,
                         "remove-custom-provider",

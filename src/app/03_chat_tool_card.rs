@@ -1507,8 +1507,29 @@ impl AgentCatalog {
 
 enum ProviderChange {
     Added,
+    Updated(String),
     Removed(String),
     Disconnected(String),
+}
+
+struct CompatibleCapabilitiesForm {
+    edit_provider: Option<String>,
+    reasoning: Option<bool>,
+    images: Option<bool>,
+    enabled: [bool; 7],
+    values: [Entity<InputState>; 7],
+    format: Entity<InputState>,
+}
+
+impl CompatibleCapabilitiesForm {
+    fn cycle(current: Option<bool>, editing: bool) -> Option<bool> {
+        match (editing, current) {
+            (true, None) => Some(true),
+            (true, Some(false)) => None,
+            (_, Some(true)) => Some(false),
+            (_, _) => Some(true),
+        }
+    }
 }
 
 struct AuthModal {
@@ -1524,6 +1545,7 @@ struct AuthModal {
     _filter_subscription: gpui::Subscription,
     focus: gpui::FocusHandle,
     custom_provider: Option<[Entity<InputState>; 5]>,
+    custom_capabilities: Option<CompatibleCapabilitiesForm>,
     provider_operation: Option<std::sync::mpsc::Receiver<Result<ProviderChange, String>>>,
     filter: Entity<InputState>,
     input: Entity<InputState>,

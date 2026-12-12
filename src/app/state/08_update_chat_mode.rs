@@ -103,6 +103,7 @@ impl AppState {
             _filter_subscription: filter_subscription,
             focus,
             custom_provider: None,
+            custom_capabilities: None,
             provider_operation: None,
             filter,
             input,
@@ -497,6 +498,13 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_compatible_form(pane_id, None, window, cx);
+    }
+
+    fn open_compatible_form(
+        &mut self, pane_id: usize, edit_provider: Option<String>, window: &mut Window, cx: &mut Context<Self>,
+    ) {
+        let editing = edit_provider.is_some();
         let fields = [
             "Provider ID (e.g. my-provider)",
             "Provider name",
@@ -506,7 +514,21 @@ impl AppState {
         ]
         .map(|placeholder| cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)));
         fields[3].update(cx, |state, cx| state.set_masked(true, window, cx));
-        fields[0].update(cx, |state, cx| state.focus(window, cx));
+        fields[if editing { 4 } else { 0 }].update(cx, |state, cx| state.focus(window, cx));
+        let values = agent_auth::EFFORT_LEVELS.map(|level| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(
+                if level == "off" { "Pi default off behavior" } else { "Provider API value" }
+            ))
+        });
+        for (index, field) in values.iter().enumerate().skip(1) {
+            field.update(cx, |state, cx| state.set_value(agent_auth::EFFORT_LEVELS[index], window, cx));
+        }
+        let format = cx.new(|cx| InputState::new(window, cx).placeholder("openai"));
+        format.update(cx, |input, cx| input.set_value("openai", window, cx));
+        let capabilities = CompatibleCapabilitiesForm {
+            edit_provider, reasoning: (!editing).then_some(false), images: (!editing).then_some(false),
+            enabled: [true, false, true, true, true, false, false], values, format,
+        };
         if let Some(auth) = self.pane_mut(pane_id).and_then(|p| p.chat.auth.as_mut()) {
             if auth.provider_operation.is_some() {
                 return;
@@ -517,6 +539,7 @@ impl AppState {
             auth.filter
                 .update(cx, |state, cx| state.set_value("", window, cx));
             auth.custom_provider = Some(fields);
+            auth.custom_capabilities = Some(capabilities);
         }
         cx.notify();
     }
@@ -541,9 +564,23 @@ impl AppState {
             .take(129)
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        let Some(form) = &auth.custom_capabilities else { return; };
+        let edit_provider = form.edit_provider.clone();
+        let capabilities = agent_auth::CompatibleCapabilities {
+            reasoning: form.reasoning,
+            images: form.images,
+            enabled: form.enabled,
+            values: form.values.each_ref().map(|value| value.read(cx).value().trim().to_owned()),
+            format: form.format.read(cx).value().trim().to_ascii_lowercase(),
+        };
         auth.change_provider(move || {
-            agent_auth::add_openai_compatible_provider(&id, &name, &endpoint, &key, &models)
-                .map(|()| ProviderChange::Added)
+            if let Some(provider) = edit_provider {
+                agent_auth::update_compatible_capabilities(&provider, &models, &capabilities)
+                    .map(|()| ProviderChange::Updated(provider))
+            } else {
+                agent_auth::add_openai_compatible_provider(&id, &name, &endpoint, &key, &models, &capabilities)
+                    .map(|()| ProviderChange::Added)
+            }
         });
         cx.notify();
     }
