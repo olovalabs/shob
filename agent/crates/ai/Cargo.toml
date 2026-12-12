@@ -17,6 +17,7 @@ categories = ["api-bindings", "asynchronous", "artificial-intelligence"]
 telemetry = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"], optional = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
@@ -48,6 +49,6 @@ tokio = { workspace = true, features = ["test-util"] }
 [features]
 default = []
 # Real HTTP providers (anthropic). Off by default so core builds remain network-free.
-providers = ["dep:reqwest", "dep:bytes", "dep:memchr", "dep:eventsource-stream", "dep:hmac", "dep:sha2", "dep:time", "dep:crc32fast", "dep:flate2"]
+providers = ["dep:reqwest", "dep:bytes", "dep:memchr", "dep:eventsource-stream", "dep:hmac", "dep:sha2", "dep:time", "dep:crc32fast", "dep:flate2", "dep:tokio-tungstenite"]
 # Live network smoke test, gated further by the ANTHROPIC_API_KEY env var at runtime.
 smoke = ["providers"]

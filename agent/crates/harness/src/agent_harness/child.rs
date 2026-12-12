@@ -20,10 +20,6 @@ impl agent::AgentTool for ChildTool {
         self.tool.schema()
     }
 
-    fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
-        self.tool.model_tool_filter()
-    }
-
     fn validation_schema(&self) -> &ai::types::Tool {
         self.tool.validation_schema()
     }
@@ -60,6 +56,26 @@ impl agent::AgentTool for ChildTool {
 }
 
 impl AgentHarness {
+    /// An explicit host grant for non-interactive, read-only exploration.
+    /// It is never inherited by a child or inferred from arbitrary approval hooks.
+    pub fn set_speculative_exploration(
+        &self,
+        allowed: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) {
+        self.inner.lock().unwrap().speculative_exploration = allowed;
+    }
+
+    pub fn speculative_exploration_allowed(&self) -> bool {
+        let grant = {
+            let inner = self.inner.lock().unwrap();
+            if self.is_child || inner.closed {
+                return false;
+            }
+            inner.speculative_exploration.clone()
+        };
+        grant.is_some_and(|allowed| allowed())
+    }
+
     /// Public metadata deliberately excludes endpoints, headers and provider bindings.
     pub fn execution_context(&self) -> HarnessResult<serde_json::Value> {
         let snap = self.snapshot_config()?;
@@ -97,6 +113,33 @@ impl AgentHarness {
         max_turns: u32,
         requested_tools: Option<Vec<String>>,
         role: &str,
+    ) -> HarnessResult<ChildHarness> {
+        self.create_child_impl(session, emitter, max_turns, requested_tools, role, false)
+            .await
+    }
+
+    pub async fn create_exploration_child(
+        &self,
+        session: Session,
+        emitter: Arc<dyn AgentEmitter>,
+        max_turns: u32,
+        tools: Vec<String>,
+    ) -> HarnessResult<ChildHarness> {
+        if !self.speculative_exploration_allowed() || tools.is_empty() {
+            return Err(HarnessError::io("speculative exploration disabled"));
+        }
+        self.create_child_impl(session, emitter, max_turns, Some(tools), "Explorer", true)
+            .await
+    }
+
+    async fn create_child_impl(
+        &self,
+        session: Session,
+        emitter: Arc<dyn AgentEmitter>,
+        max_turns: u32,
+        requested_tools: Option<Vec<String>>,
+        role: &str,
+        exploration: bool,
     ) -> HarnessResult<ChildHarness> {
         if self.is_child || agent::tool_execution_scope::is_child_execution() {
             return Err(HarnessError::io("recursive child agents are not allowed"));
@@ -150,6 +193,19 @@ impl AgentHarness {
                 ));
             }
             tools.retain(|tool| names.contains(&tool.tool.schema().name));
+        }
+        if exploration
+            && tools.iter().any(|tool| {
+                !matches!(
+                    tool.tool.schema().name.as_str(),
+                    "read" | "grep" | "find" | "ls"
+                ) || tool.replay != crate::types::ToolReplay::Safe
+                    || !tool.tool.supports_early_argument_preparation()
+            })
+        {
+            return Err(HarnessError::io(
+                "exploration requires approved built-in readers",
+            ));
         }
         let execution_scope = Arc::new(
             agent::tool_execution_scope::ToolExecutionScope::with_context(serde_json::json!({

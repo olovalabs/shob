@@ -481,6 +481,25 @@ async fn ranged_read_offset_once_sentinel_eof_zero_and_default_cap() {
 }
 
 #[tokio::test]
+async fn exact_ranges_use_only_the_selected_client_buffer() {
+    let backend = Backend::text("one\ntwo\nthree\nfour\n");
+    let (_, ctx) = client_context(backend.clone()).await;
+    let result = run(
+        create_read_tool(&ctx, None),
+        serde_json::json!({"path":"unsaved.ts:1,3-4:raw"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output(result), "one\nthree\nfour");
+    let requests = backend.requests.lock().await;
+    assert!(matches!(&requests[1], FileIORequest::ReadText {
+        absolute_path,
+        range: FileIOReadRange::Lines { offset_1based: 3, limit: 2 },
+        ..
+    } if absolute_path == "/Workspace/unsaved.ts"));
+}
+
+#[tokio::test]
 async fn blank_line_pages_advance_without_skipping_at_the_byte_boundary() {
     let backend = Backend::text("");
     let (_, ctx) = client_context(backend.clone()).await;

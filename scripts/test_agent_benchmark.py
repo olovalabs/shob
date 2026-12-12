@@ -10,6 +10,20 @@ import repository_tasks as repo
 
 
 class RepositoryBenchmarkTest(unittest.TestCase):
+    def test_events_measure_first_attempt_without_counting_stream_deltas_twice(self):
+        turn = bench.Turn()
+        for elapsed, name in enumerate(["read", "read", "edit", "write"], 1):
+            turn.event({"type": "tool_execution_start", "toolName": name, "args": {"path": "x"}}, elapsed)
+        turn.event({"type": "tool_execution_end", "isError": True}, 5)
+        message = {"role": "assistant", "content": [{"type": "thinking"}, {"type": "text", "text": "42"}],
+                   "usage": {"input": 123, "cacheRead": 7}}
+        for event in ["message_update", "message_end", "turn_end"]:
+            turn.event({"type": event, "message": message}, 6)
+        self.assertEqual(turn.answer, "42")
+        self.assertEqual(turn.stats, dict(model_turns=1, tool_calls=4, tool_errors=1,
+                                         repeated_reads=1, first_tool_s=1, first_edit_attempt_s=3,
+                                         input=123, cacheRead=7))
+
     def test_baseline_fails_and_local_repair_passes(self):
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp).resolve()

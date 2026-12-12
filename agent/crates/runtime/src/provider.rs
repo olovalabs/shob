@@ -4,14 +4,15 @@
 //! and ValueSource. Credential precedence, exact model matching, saved defaults
 //! and provider/API routing are shared by embedded apps and the CLI adapter.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ai::providers::anthropic::models::anthropic_models;
 use ai::providers::anthropic::AnthropicProvider;
 use ai::providers::openai_completions::OpenAiCompletionsProvider;
-use ai::providers::openai_responses::openai_responses_models;
 use ai::providers::openai_responses::OpenAiResponsesProvider;
+use ai::providers::openai_responses::{codex_websocket_endpoint, openai_responses_models};
 use ai::{
     AssistantMessageEventStream, Context, Model, Provider, SimpleStreamOptions, ThinkingLevel,
 };
@@ -71,8 +72,50 @@ pub struct ResolvedModel {
     pub compat_warnings: Vec<String>,
     /// Private state shared with the selected configured provider.
     execution: Arc<ExecutionBinding>,
+    warmup: Option<(reqwest::Client, &'static str)>,
     pub(crate) snapshot_catalog: Vec<Model>,
     pub(crate) snapshot_auth: BTreeMap<String, crate::credentials::AuthState>,
+}
+
+impl ResolvedModel {
+    /// Explicitly warm the selected origin in an online session. Resolution and
+    /// catalog browsing alone must never make a network request.
+    pub fn prewarm(&self) {
+        static RECENT: Mutex<BTreeMap<&'static str, Instant>> = Mutex::new(BTreeMap::new());
+        let Some((client, url)) = &self.warmup else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+        if recent
+            .get(url)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
+        {
+            return;
+        }
+        recent.insert(url, Instant::now());
+        drop(recent);
+        let request = client.head(*url).timeout(Duration::from_secs(3));
+        runtime.spawn(async move {
+            let _ = request.send().await;
+        });
+    }
+}
+
+fn warmup_url(model: &Model) -> Option<&'static str> {
+    match (
+        model.provider.as_str(),
+        model.base_url.trim_end_matches('/'),
+    ) {
+        ("openai", "https://api.openai.com/v1") => Some("https://api.openai.com/v1/responses"),
+        ("anthropic", "https://api.anthropic.com") => Some("https://api.anthropic.com/v1/messages"),
+        ("google", "https://generativelanguage.googleapis.com/v1beta") => {
+            Some("https://generativelanguage.googleapis.com/v1beta/models")
+        }
+        _ => codex_websocket_endpoint(model),
+    }
 }
 
 impl std::fmt::Debug for ResolvedModel {
@@ -143,6 +186,56 @@ pub enum ResolveError {
     Config(#[from] config::ConfigError),
 }
 
+#[derive(PartialEq)]
+struct ClientPolicy {
+    env: Arc<HashMap<String, String>>,
+    idle_ms: i64,
+    codex: bool,
+    runtime: Option<tokio::runtime::Id>,
+}
+
+// Clients have no provider credentials, cookies or default auth headers. The
+// runtime owns their IO tasks; a short-lived runtime must not poison another.
+fn shared_client(policy: ClientPolicy) -> Result<reqwest::Client, ResolveError> {
+    const MAX_POLICIES: usize = 8;
+    static CLIENTS: Mutex<VecDeque<(ClientPolicy, reqwest::Client)>> = Mutex::new(VecDeque::new());
+    let clients = || CLIENTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, client)) = clients().iter().find(|(key, _)| *key == policy) {
+        return Ok(client.clone());
+    }
+    let env = policy.env.clone();
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .proxy(reqwest::Proxy::custom(move |url| {
+            ai::http::resolve_http_proxy_url_for_target(url.as_str(), Some(&env))
+                .ok()
+                .flatten()
+        }))
+        .connect_timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(8)
+        .pool_idle_timeout(
+            (policy.idle_ms > 0).then(|| Duration::from_millis(policy.idle_ms as u64)),
+        );
+    if policy.codex {
+        // RFC 6455 upgrade needs HTTP/1.1 ALPN and must not follow redirects.
+        builder = builder
+            .http1_only()
+            .redirect(reqwest::redirect::Policy::none());
+    }
+    let client = builder
+        .build()
+        .map_err(|_| ResolveError::HttpConfiguration)?;
+    let mut cache = clients();
+    if let Some((_, existing)) = cache.iter().find(|(key, _)| *key == policy) {
+        return Ok(existing.clone());
+    }
+    if cache.len() == MAX_POLICIES {
+        cache.pop_front();
+    }
+    cache.push_back((policy, client.clone()));
+    Ok(client)
+}
+
 /// Validate configured endpoints and build a client whose proxy routing uses
 /// each request URL, including NO_PROXY and scheme-specific proxy settings.
 pub(crate) fn provider_http_client(
@@ -153,7 +246,7 @@ pub(crate) fn provider_http_client(
 ) -> Result<reqwest::Client, ResolveError> {
     // Explicit entries prevent proxy lookup from falling back to process env.
     // Disable reqwest's own implicit system proxy discovery as well.
-    let env: std::collections::HashMap<String, String> = [
+    let env: HashMap<String, String> = [
         "http_proxy",
         "https_proxy",
         "all_proxy",
@@ -174,7 +267,6 @@ pub(crate) fn provider_http_client(
         )
     })
     .collect();
-    let builder = reqwest::Client::builder().no_proxy();
     // A redirect can leave the configured NO_PROXY hosts. Validate both proxy
     // routes independently of those hosts, unless every URL is explicitly
     // bypassed. Callback errors must not silently become direct connections.
@@ -212,20 +304,14 @@ pub(crate) fn provider_http_client(
         ai::http::resolve_http_proxy_url_for_target(target, Some(&env))
             .map_err(|_| ResolveError::HttpConfiguration)?;
     }
-    let mut builder = builder.proxy(reqwest::Proxy::custom(move |url| {
-        ai::http::resolve_http_proxy_url_for_target(url.as_str(), Some(&env))
-            .ok()
-            .flatten()
-    }));
-    let timeout = settings
-        .http_idle_timeout_ms
-        .unwrap_or(ai::http::DEFAULT_HTTP_IDLE_TIMEOUT_MS);
-    builder = builder.pool_idle_timeout(if timeout > 0 {
-        Some(std::time::Duration::from_millis(timeout as u64))
-    } else {
-        None
-    });
-    builder.build().map_err(|_| ResolveError::HttpConfiguration)
+    shared_client(ClientPolicy {
+        env: Arc::new(env),
+        idle_ms: settings
+            .http_idle_timeout_ms
+            .unwrap_or(ai::http::DEFAULT_HTTP_IDLE_TIMEOUT_MS),
+        codex: models.iter().any(|m| codex_websocket_endpoint(m).is_some()),
+        runtime: tokio::runtime::Handle::try_current().ok().map(|h| h.id()),
+    })
 }
 
 pub(crate) fn resolve_with_factories(
@@ -656,6 +742,11 @@ pub(crate) fn resolve_with_factories(
         .expect("selected provider is registered")
         .clone();
 
+    let warmup = warmup_url(&model).and_then(|url| {
+        provider_http_client(std::slice::from_ref(&model), url, settings, values)
+            .ok()
+            .map(|client| (client, url))
+    });
     // Only credential-free descriptors leave the resolver. The private binding
     // owns the authoritative endpoint and all request headers.
     model = execution
@@ -721,6 +812,7 @@ pub(crate) fn resolve_with_factories(
         providers,
         compat_warnings,
         execution,
+        warmup,
         snapshot_catalog,
         snapshot_auth,
     };

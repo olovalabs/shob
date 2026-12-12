@@ -47,6 +47,9 @@ pub struct FindInput {
     /// Directory to search in (default: current directory).
     #[serde(default)]
     pub path: Option<String>,
+    /// Return the full result even if already in the conversation.
+    #[serde(default)]
+    pub fresh: Option<bool>,
     /// Maximum number of results (default 1000).
     #[serde(default)]
     pub limit: Option<u32>,

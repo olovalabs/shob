@@ -9,7 +9,7 @@ pub(crate) const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
 
 pub(crate) const ACP_INSTRUCTIONS: &str = "Shob Plan Mode is active. Inspect files using read-only tools. Do not edit, run shell commands, use browser tools, or request a mode switch. When ready, return the complete plan as your final answer, starting with a single Markdown H1 title. Include concrete ordered steps, tradeoffs, and how to verify the outcome. Shob will ask the user to approve it before implementation. If the user gives feedback, revise the plan; do not implement it.";
 
-pub(crate) const INSTRUCTIONS: &str = "Plan Mode is active. Do not implement, edit, or run shell commands. Use codemode to inspect relevant code and project instructions with read, grep, find and ls. Group independent lookups with Promise.all and await dependent ones in the same script. Ask the user with ask_user only when a decision cannot reasonably be inferred and would materially change the plan. Once decisions are resolved, call propose_plan by itself with Markdown starting with a single H1 title. Include the goal, concrete ordered steps, significant assumptions or tradeoffs, and how to verify the outcome. Make the plan actionable for another agent without another round of discovery. Do not emit the plan a second time as chat text. If the user gives feedback, revise the proposal rather than implementing it.";
+pub(crate) const INSTRUCTIONS: &str = "Plan Mode is active. Do not implement, edit, or run shell commands. Inspect relevant code with read, grep, ast_grep, find and ls. Run independent lookups together. Use approved lsp navigation only when needed. Ask the user with ask_user only when a decision cannot reasonably be inferred and would materially change the plan. Once decisions are resolved, call propose_plan by itself with Markdown starting with a single H1 title. Include the goal, concrete ordered steps, significant assumptions or tradeoffs, and how to verify the outcome. Make the plan actionable for another agent without another round of discovery. Do not emit the plan a second time as chat text. If the user gives feedback, revise the proposal rather than implementing it.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proposal {
@@ -90,6 +90,20 @@ pub(crate) fn allowed(planning: bool, name: &str, args: &Value) -> bool {
         });
     }
     exploration_tool(name)
+        || name == "ast_grep"
+        || (name == "lsp"
+            && matches!(
+                args["action"].as_str(),
+                Some(
+                    "symbols"
+                        | "workspace_symbols"
+                        | "definition"
+                        | "references"
+                        | "hover"
+                        | "implementations"
+                        | "diagnostics"
+                )
+            ))
         || matches!(
             name,
             "codemode" | embedded::user_input::QUESTION | embedded::user_input::FORM | TOOL
@@ -121,12 +135,19 @@ mod tests {
 
     #[test]
     fn plan_tool_policy_fails_closed() {
-        for name in ["read", "grep", "find", "ls", "codemode", "ask_user", TOOL] {
+        assert!(allowed(true, "lsp", &json!({"action":"references"})));
+        assert!(!allowed(true, "lsp", &json!({"action":"rename"})));
+        for name in [
+            "read", "grep", "ast_grep", "find", "ls", "codemode", "ask_user", TOOL,
+        ] {
             assert!(allowed(true, name, &Value::Null), "{name}");
         }
         for name in [
             "bash",
             "edit",
+            "edit_many",
+            "ast_edit",
+            "eval",
             "write",
             "batch",
             "task",

@@ -19,8 +19,12 @@ impl AgentTool for ImageTool {
         self.0.schema()
     }
 
-    fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
-        self.0.model_tool_filter()
+    fn speculative_tool(&self) -> Option<&dyn agent::agent_tool::SpeculativeTool> {
+        self.0.speculative_tool()
+    }
+
+    fn supports_early_argument_preparation(&self) -> bool {
+        self.0.supports_early_argument_preparation()
     }
 
     fn validation_schema(&self) -> &Tool {

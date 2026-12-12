@@ -192,8 +192,8 @@ from the upstream library crates.
   extension identity is process-global. Built-in tools/providers, `models.json`,
   `auth.json`, environment credentials and session storage are reused.
 - **Content search.** The built-in `grep` embeds ripgrep's matcher and searcher.
-  Native searches stream files on a blocking worker and discover directories
-  incrementally, retaining ignore rules, deterministic breadth-first ordering,
+  Native searches scan files in bounded parallel groups and discover directories
+  incrementally, retaining ignore rules, deterministic ordering,
   cancellation and bounded output without an external `rg` process.
 - **Shell execution.** `tokio::process::Command` runs Bash/PowerShell with
   concurrently driven stdin, stdout, stderr, status, cancellation and deadlines.
@@ -305,7 +305,8 @@ AWS SDK credentials or Google ADC at request time, not during local discovery.
   cancellable timer delivers an owed throttled search refresh even if output
   stops.
 - `SHOB_STREAM_TIMINGS=1` reports queue admission/lock/backpressure/residence,
-  projection, UI apply, Markdown parse/wait, first-token paint and first tool
+  projection, UI apply, Markdown parse/wait, first-token paint, provider request
+  intervals, first tool start, first direct edit attempt and first tool
   snapshot-to-paint timings. `SHOB_DIAGNOSTICS=1` adds PTY read-to-parse,
   queue depth, read-to-paint and parse-to-paint counters, CPU and RSS.
   Paint timestamps end at CPU paint-command recording, not compositor scanout.

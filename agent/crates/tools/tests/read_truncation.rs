@@ -223,6 +223,115 @@ async fn native_large_reads_return_a_continuation_without_counting_the_tail() {
 }
 
 #[tokio::test]
+async fn large_code_outlines_reach_past_the_first_native_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut source =
+        "use std::time::Duration;\nstruct Timer;\nimpl Timer {\n    fn sleep() {\n".to_owned();
+    source.push_str(&"        let _ = Duration::from_secs(42);\n".repeat(2000));
+    source.push_str("    }\n    pub fn done() -> bool { true }\n}\n");
+    std::fs::write(dir.path().join("timer.rs"), source).unwrap();
+    let env = Arc::new(tools::OsExecutionEnv::with_cwd(dir.path().to_owned()));
+    let tool = tools::create_read_tool(&ExecutionToolContext::new(env, None), None);
+    let result = run_read(tool.clone(), serde_json::json!({"path":"timer.rs"}))
+        .await
+        .unwrap();
+    let outline = text_output(&result);
+    assert_eq!(result.details["outline"], true);
+    for header in [
+        "use std::time::Duration;",
+        "impl Timer",
+        "fn sleep()",
+        "2006",
+        "pub fn done()",
+    ] {
+        assert!(outline.contains(header), "{outline}");
+    }
+    assert!(!outline.contains("from_secs"));
+    let selected = run_read(
+        tool.clone(),
+        serde_json::json!({"path":"timer.rs:5,2006:raw"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        text_output(&selected),
+        "        let _ = Duration::from_secs(42);\n    pub fn done() -> bool { true }"
+    );
+    let method = run_read(
+        tool,
+        serde_json::json!({"path":"timer.rs", "symbol":"done"}),
+    )
+    .await
+    .unwrap();
+    let method = text_output(&method);
+    assert!(method.contains("impl Timer") && method.contains("pub fn done() -> bool { true }"));
+    assert!(!method.contains("sleep"));
+}
+
+#[tokio::test]
+async fn code_outlines_preserve_explicit_reads_and_small_files() {
+    let (env, ctx) = fresh_context();
+    let tool = tools::create_read_tool(&ctx, None);
+    let small = "def run():\n    return 'hidden'\n";
+    seed(&env, "small.py", small.as_bytes().to_vec()).await;
+    let result = run_read(tool.clone(), serde_json::json!({"path":"small.py"}))
+        .await
+        .unwrap();
+    assert_eq!(text_output(&result), small);
+    let source = format!("{small}{}", "# filler\n".repeat(98));
+    seed(&env, "run.py", source.as_bytes().to_vec()).await;
+    let result = run_read(tool.clone(), serde_json::json!({"path":"run.py"}))
+        .await
+        .unwrap();
+    assert!(!text_output(&result).contains("hidden"));
+    for args in [
+        serde_json::json!({"path":"run.py", "raw":true}),
+        serde_json::json!({"path":"run.py:raw"}),
+        serde_json::json!({"path":"run.py", "offset":1}),
+    ] {
+        let result = run_read(tool.clone(), args).await.unwrap();
+        assert_eq!(text_output(&result), source);
+    }
+}
+
+#[tokio::test]
+async fn exact_ranges_preserve_order_blank_lines_and_utf8_and_reject_ambiguous_requests() {
+    let (env, ctx) = fresh_context();
+    let tool = tools::create_read_tool(&ctx, None);
+    seed(
+        &env,
+        "ranges.txt",
+        "α\r\n\nβ\nomitted\nend\n".as_bytes().to_vec(),
+    )
+    .await;
+    for args in [
+        serde_json::json!({"path":"ranges.txt:raw:5,1-2,3"}),
+        serde_json::json!({"path":"ranges.txt", "raw":true, "ranges":"5,1+2,3"}),
+    ] {
+        let result = run_read(tool.clone(), args).await.unwrap();
+        assert_eq!(text_output(&result), "end\nα\r\n\nβ");
+        assert_eq!(result.details["partial"], true);
+    }
+    let exact = run_read(tool.clone(), serde_json::json!({"path":"ranges.txt:2-3"}))
+        .await
+        .unwrap();
+    assert_eq!(text_output(&exact), "\nβ");
+    for args in [
+        serde_json::json!({"path":"ranges.txt:0"}),
+        serde_json::json!({"path":"ranges.txt:4-2"}),
+        serde_json::json!({"path":"ranges.txt:1-2", "limit":2}),
+        serde_json::json!({"path":"ranges.txt:1", "ranges":"2"}),
+        serde_json::json!({"path":"ranges.txt:4294967295+2"}),
+        serde_json::json!({"path":"ranges.txt:1-2000,3"}),
+    ] {
+        assert!(matches!(
+            run_read(tool.clone(), args).await,
+            Err(AgentError::Validation(_))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn read_detects_supported_image_by_content() {
     use tools::encode_base64;
     let dir = tempfile::tempdir().unwrap();

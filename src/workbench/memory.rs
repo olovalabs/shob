@@ -7,13 +7,64 @@ static ACCESS: Mutex<()> = Mutex::new(());
 
 pub(super) async fn run(cwd: &Path, args: Value) -> Result<Value> {
     let cwd = cwd.to_owned();
-    smol::unblock(move || {
-        let root = cwd.canonicalize().map_err(err)?;
-        let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
-        let dir = crate::paths::data_dir().join("project-memory");
-        access(&dir.join(format!("{key:x}.json")), &args)
-    })
-    .await
+    smol::unblock(move || access(&notes_path(&cwd)?, &args)).await
+}
+
+fn notes_path(cwd: &Path) -> Result<PathBuf> {
+    let root = cwd.canonicalize().map_err(err)?;
+    let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    Ok(crate::paths::data_dir()
+        .join("project-memory")
+        .join(format!("{key:x}.json")))
+}
+
+pub(crate) fn relevant_notes(cwd: &Path, prompt: &str) -> Option<String> {
+    recall_matches(&notes_path(cwd).ok()?, prompt)
+}
+
+fn recall_matches(file: &Path, prompt: &str) -> Option<String> {
+    let mut query = String::new();
+    for word in prompt.split(|c: char| !c.is_alphanumeric() && c != '_') {
+        if word.len() < 4 || word.len() > 64 {
+            continue;
+        }
+        let word = word.to_lowercase();
+        if matches!(
+            word.as_str(),
+            "what"
+                | "this"
+                | "that"
+                | "with"
+                | "from"
+                | "please"
+                | "where"
+                | "have"
+                | "does"
+                | "should"
+        ) || query.split_whitespace().any(|term| term == word)
+        {
+            continue;
+        }
+        if query.len() + word.len() + 1 > 128 {
+            break;
+        }
+        query.push_str(&word);
+        query.push(' ');
+    }
+    if query.is_empty() {
+        return None;
+    }
+    let mut result = access(file, &json!({"action":"recall", "query":query})).ok()?;
+    let notes = result["untrusted_project_notes"].as_array_mut()?;
+    notes.truncate(2);
+    while !notes.is_empty() {
+        let text = serde_json::to_string(notes).ok()?;
+        if text.len() <= 4096 {
+            return Some(text);
+        }
+        notes.pop();
+    }
+    None
 }
 
 fn access(file: &Path, args: &Value) -> Result<Value> {
@@ -87,6 +138,13 @@ fn durable_keyed_notes_rank_exact_matches_and_support_deletion() {
     }
     let recall = || access(&path, &json!({"action":"recall","query":"Parser"})).unwrap();
     assert_eq!(recall()["untrusted_project_notes"][0]["key"], "parser");
+    assert!(
+        recall_matches(&path, "Where is the parser?")
+            .unwrap()
+            .contains("parser tests")
+    );
+    assert!(recall_matches(&path, "What is this?").is_none());
+    assert!(recall_matches(&path, "Change sidebar color").is_none());
     access(&path, &json!({"action":"forget","query":"parser"})).unwrap();
     assert_eq!(
         recall()["untrusted_project_notes"]

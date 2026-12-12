@@ -11,7 +11,10 @@
 //! message) it also returns the turn's start so compaction can summarize the
 //! turn prefix separately (the split-turn two-LLM-call path, invariant §10).
 
-use agent::message::AgentMessageRole;
+use std::collections::HashSet;
+
+use agent::message::AgentMessage;
+use ai::types::Content;
 
 use crate::compaction::tokens::estimate_tokens;
 use crate::messages::{
@@ -19,24 +22,59 @@ use crate::messages::{
 };
 use crate::session::types::Entry;
 
-/// `true` if `entry` is a valid compaction cut point. Mirrors the per-entry
-/// check in `findValidCutPoints`: a message whose role is in the cut set (never
-/// `toolResult`), or a `branch_summary` entry (regardless of content).
-fn is_valid_cut_point(entry: &Entry) -> bool {
+// Run the same cut algorithm on projected history and on public entry ranges
+// without manufacturing a second tree of synthetic entries.
+#[derive(Clone, Copy)]
+enum Row<'a> {
+    Message(&'a AgentMessage),
+    BranchSummary,
+    Compaction,
+    State,
+}
+
+fn row(entry: &Entry) -> Row<'_> {
     match entry {
-        Entry::Message(m) => match m.message.role() {
-            AgentMessageRole::User | AgentMessageRole::Assistant => true,
-            AgentMessageRole::Custom(role) => matches!(
-                role.as_str(),
+        Entry::Message(m) => Row::Message(&m.message),
+        Entry::BranchSummary(_) => Row::BranchSummary,
+        Entry::Compaction(_) => Row::Compaction,
+        _ => Row::State,
+    }
+}
+
+fn valid_cuts<'a>(start: usize, end: usize, at: impl Fn(usize) -> Row<'a>) -> Vec<usize> {
+    let mut cuts = Vec::new();
+    let mut pending = HashSet::new();
+    for i in start..end {
+        let item = at(i);
+        let valid = match item {
+            Row::BranchSummary
+            | Row::Message(AgentMessage::User(_) | AgentMessage::Assistant(_)) => true,
+            Row::Message(AgentMessage::Custom(c)) => matches!(
+                c.role.as_str(),
                 BASH_EXECUTION_ROLE | CUSTOM_ROLE | BRANCH_SUMMARY_ROLE | COMPACTION_SUMMARY_ROLE
             ),
-            AgentMessageRole::ToolResult => false,
-        },
-        Entry::BranchSummary(_) => true,
-        // thinking_level_change / model_change / active_tools_change / compaction
-        // / custom-entry are NOT valid cut points (the `break` arms in TS).
-        _ => false,
+            _ => false,
+        };
+        // An injected message between parallel results is not a safe cut.
+        if valid && pending.is_empty() {
+            cuts.push(i);
+        }
+        match item {
+            Row::Message(AgentMessage::Assistant(a)) => {
+                for block in &a.content {
+                    if let Content::ToolCall(call) = block {
+                        pending.insert(call.id.as_str());
+                    }
+                }
+            }
+            Row::Message(AgentMessage::ToolResult(t)) => {
+                pending.remove(t.tool_call_id.as_str());
+            }
+            Row::Compaction => pending.clear(),
+            _ => {}
+        }
     }
+    cuts
 }
 
 /// Collect the indices in `[start_index, end_index)` that are valid cut points.
@@ -46,14 +84,9 @@ pub fn find_valid_cut_points(
     start_index: usize,
     end_index: usize,
 ) -> Vec<usize> {
-    let mut out = Vec::new();
-    let end = end_index.min(entries.len());
-    for i in start_index..end {
-        if is_valid_cut_point(&entries[i]) {
-            out.push(i);
-        }
-    }
-    out
+    valid_cuts(start_index, end_index.min(entries.len()), |i| {
+        row(&entries[i])
+    })
 }
 
 /// Find the user-visible message that starts the turn containing `entry_index`.
@@ -65,26 +98,19 @@ pub fn find_turn_start_index(
     entry_index: usize,
     start_index: usize,
 ) -> Option<usize> {
-    if entry_index < start_index {
-        return None;
-    }
-    let mut i = entry_index;
-    loop {
-        match &entries[i] {
-            Entry::BranchSummary(_) => return Some(i),
-            Entry::Message(m) => match m.message.role() {
-                AgentMessageRole::User => return Some(i),
-                AgentMessageRole::Custom(role) if role == BASH_EXECUTION_ROLE => return Some(i),
-                _ => {}
-            },
-            _ => {}
+    (start_index..=entry_index)
+        .rev()
+        .find(|&i| starts_turn(row(&entries[i])))
+}
+
+fn starts_turn(item: Row<'_>) -> bool {
+    match item {
+        Row::BranchSummary | Row::Message(AgentMessage::User(_)) => true,
+        Row::Message(AgentMessage::Custom(c)) => {
+            matches!(c.role.as_str(), BASH_EXECUTION_ROLE | BRANCH_SUMMARY_ROLE)
         }
-        if i == start_index {
-            break;
-        }
-        i -= 1;
+        _ => false,
     }
-    None
 }
 
 /// Cut point selected for compaction. Mirrors `CutPointResult`. Fields use
@@ -107,7 +133,30 @@ pub fn find_cut_point(
     end_index: usize,
     keep_recent_tokens: i64,
 ) -> CutPointResult {
-    let cut_points = find_valid_cut_points(entries, start_index, end_index);
+    select_cut(
+        start_index,
+        end_index.min(entries.len()),
+        keep_recent_tokens,
+        |i| row(&entries[i]),
+    )
+}
+
+pub(super) fn message_cut_point(
+    messages: &[AgentMessage],
+    keep_recent_tokens: i64,
+) -> CutPointResult {
+    select_cut(0, messages.len(), keep_recent_tokens, |i| {
+        Row::Message(&messages[i])
+    })
+}
+
+fn select_cut<'a>(
+    start_index: usize,
+    end_index: usize,
+    keep_recent_tokens: i64,
+    at: impl Fn(usize) -> Row<'a>,
+) -> CutPointResult {
+    let cut_points = valid_cuts(start_index, end_index, &at);
 
     if cut_points.is_empty() {
         return CutPointResult {
@@ -120,51 +169,33 @@ pub fn find_cut_point(
     let mut accumulated_tokens = 0i64;
     let mut cut_index = cut_points[0];
 
-    // Walk back from endIndex-1 to startIndex, summing message tokens.
-    if end_index > 0 {
-        let start = start_index.min(entries.len());
-        let mut i = end_index.min(entries.len());
-        while i > start {
-            i -= 1;
-            let entry = &entries[i];
-            let message = match entry.as_message() {
-                Some(m) => m,
-                None => continue,
-            };
-            let message_tokens = estimate_tokens(message);
-            accumulated_tokens += message_tokens;
-            if accumulated_tokens >= keep_recent_tokens {
-                // Pick the smallest valid cut point >= i.
-                for &c in &cut_points {
-                    if c >= i {
-                        cut_index = c;
-                        break;
-                    }
-                }
-                break;
-            }
+    for i in (start_index..end_index).rev() {
+        let Row::Message(message) = at(i) else {
+            continue;
+        };
+        accumulated_tokens += estimate_tokens(message);
+        if accumulated_tokens >= keep_recent_tokens {
+            // An oversized final tool batch has no later cut. Retain its
+            // assistant and results, not the entire conversation.
+            let next = cut_points.partition_point(|&c| c < i);
+            cut_index = cut_points[next.min(cut_points.len() - 1)];
+            break;
         }
     }
 
-    // Walk cut_index back across non-message/non-compaction entries to land on
-    // a meaningful boundary (mirrors the TS `while (cutIndex > startIndex)`).
-    while cut_index > start_index {
-        let prev = &entries[cut_index - 1];
-        match prev {
-            Entry::Compaction(_) | Entry::Message(_) => break,
-            _ => cut_index -= 1,
-        }
-    }
-
-    let cut_entry = &entries[cut_index];
-    let is_user_message =
-        matches!(cut_entry, Entry::Message(m) if m.message.role() == AgentMessageRole::User);
-    let turn_start_index = if is_user_message {
+    let turn_start_index = if starts_turn(at(cut_index)) {
         None
     } else {
-        find_turn_start_index(entries, cut_index, start_index)
+        cut_points
+            .iter()
+            .rev()
+            .copied()
+            .find(|&i| i < cut_index && starts_turn(at(i)))
     };
-    let is_split_turn = !is_user_message && turn_start_index.is_some();
+    while cut_index > start_index && matches!(at(cut_index - 1), Row::State) {
+        cut_index -= 1;
+    }
+    let is_split_turn = turn_start_index.is_some();
 
     CutPointResult {
         first_kept_entry_index: cut_index,
@@ -177,7 +208,6 @@ pub fn find_cut_point(
 mod tests {
     use super::*;
     use crate::session::types::{EntryBase, MessageEntry};
-    use agent::message::AgentMessage;
     use ai::types::{UserContent, UserMessage};
 
     fn base(seq: u64) -> EntryBase {
@@ -242,5 +272,38 @@ mod tests {
         let cuts = find_valid_cut_points(&entries, 0, entries.len());
         // indices 0 (user), 1 (assistant), 3 (user) — NOT 2 (toolResult).
         assert_eq!(cuts, vec![0, 1, 3]);
+
+        let mut entries = entries;
+        let Entry::Message(call) = &mut entries[1] else {
+            unreachable!()
+        };
+        let AgentMessage::Assistant(a) = &mut call.message else {
+            unreachable!()
+        };
+        a.content = vec![
+            Content::tool_call("c1", "read", serde_json::json!({})),
+            Content::tool_call("c2", "read", serde_json::json!({})),
+        ];
+        let mut result = entries[2].clone();
+        let Entry::Message(m) = &mut result else {
+            unreachable!()
+        };
+        let AgentMessage::ToolResult(tool) = &mut m.message else {
+            unreachable!()
+        };
+        tool.tool_call_id = "c2".into();
+        entries.push(result);
+        assert_eq!(
+            find_valid_cut_points(&entries, 0, entries.len()),
+            vec![0, 1]
+        );
+        let cut = find_cut_point(&entries, 0, entries.len(), 1);
+        assert_eq!(cut.first_kept_entry_index, 1);
+        assert_eq!(cut.turn_start_index, Some(0));
+        entries.push(user_msg("next", 6));
+        assert_eq!(
+            find_cut_point(&entries, 0, entries.len(), 1).first_kept_entry_index,
+            5
+        );
     }
 }

@@ -414,6 +414,107 @@ fn result_body(result: &agent::types::AgentToolResult) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn grep_diverse_pages_resume_inside_and_after_dense_files() {
+    let (_directory, contexts) = search_contexts(&[
+        ("a", b"hit\n".repeat(23)),
+        ("b", b"hit\n".repeat(11)),
+        ("c", b"hit\n".to_vec()),
+    ])
+    .await;
+    for context in contexts {
+        let tool = tools::create_grep_tool(&context, None);
+        let first = run_grep(tool.clone(), serde_json::json!({"pattern":"hit"}))
+            .await
+            .unwrap();
+        let rows = result_body(&first);
+        assert_eq!(rows[9], "a:10: hit");
+        assert_eq!(rows[10], "b:1: hit");
+        assert_eq!(rows[20], "c:1: hit");
+        assert_eq!(first.details["next_offset"], 21);
+        assert_eq!(first.details["search_complete"], false);
+        assert_eq!(first.details["groups"][1]["matches"], 10);
+        let second = run_grep(
+            tool.clone(),
+            serde_json::json!({"pattern":"hit","offset":21}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result_body(&second)[0], "a:11: hit");
+        assert_eq!(result_body(&second)[10], "b:11: hit");
+        assert_eq!(second.details["next_offset"], 32);
+        let last = run_grep(
+            tool.clone(),
+            serde_json::json!({"pattern":"hit","offset":32}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result_body(&last), ["a:21: hit", "a:22: hit", "a:23: hit"]);
+        assert_eq!(last.details["search_complete"], true);
+        let explicit = run_grep(tool, serde_json::json!({"pattern":"hit","limit":15}))
+            .await
+            .unwrap();
+        assert_eq!(result_body(&explicit)[14], "a:15: hit");
+    }
+}
+
+#[tokio::test]
+async fn grep_combines_paths_patterns_and_caps_without_colliding_basenames() {
+    let (_directory, contexts) = search_contexts(&[
+        ("a/x", b"a+b beta\nbeta\nab\n".to_vec()),
+        ("b/x", b"beta\n".to_vec()),
+        ("c", b"no\n".to_vec()),
+    ])
+    .await;
+    for context in contexts {
+        let tool = tools::create_grep_tool(&context, None);
+        let mut query = serde_json::json!({"patterns":["a+b","beta"],"literal":true,
+            "paths":["b/x","a","a/x","c"], "perFileLimit":1,"fileLimit":1});
+        let mut actual = Vec::new();
+        for offset in 0..3 {
+            query["offset"] = offset.into();
+            let page = run_grep(tool.clone(), query.clone()).await.unwrap();
+            actual.push(result_body(&page)[0].replace('\\', "/"));
+            if offset == 2 {
+                assert_eq!(page.details["search_complete"], true);
+                assert_eq!(page.details["scanned_files"], 3);
+            } else {
+                assert_eq!(page.details["next_offset"], offset + 1);
+            }
+        }
+        assert_eq!(actual, ["b/x:1: beta", "a/x:1: a+b beta", "a/x:2: beta"]);
+    }
+}
+
+#[tokio::test]
+async fn grep_rechecks_directory_contents_ignore_chain_and_previously_unmatched_files() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("nested");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("a"), "miss").unwrap();
+    std::fs::write(dir.join("b"), "hit").unwrap();
+    let ignore = root.path().join(".ignore");
+    std::fs::write(&ignore, "b\n").unwrap();
+    let ctx = ExecutionToolContext::new(
+        Arc::new(tools::OsExecutionEnv::with_cwd(root.path().into())),
+        None,
+    );
+    let tool = tools::create_grep_tool(&ctx, None);
+    let search = || {
+        run_grep(
+            tool.clone(),
+            serde_json::json!({"pattern":"hit","path":"nested","mode":"files"}),
+        )
+    };
+    assert_eq!(text_output(&search().await.unwrap()), "No matches found");
+    std::fs::write(dir.join("a"), "hit").unwrap();
+    assert_eq!(text_output(&search().await.unwrap()), "a");
+    std::fs::write(&ignore, "a\n").unwrap();
+    assert_eq!(text_output(&search().await.unwrap()), "b");
+    std::fs::rename(dir.join("b"), dir.join("c")).unwrap();
+    assert_eq!(text_output(&search().await.unwrap()), "c");
+}
+
+#[tokio::test]
 async fn grep_all_modes_page_without_dropping_or_repeating_results() {
     let (_directory, contexts) = search_contexts(&[
         (
@@ -686,6 +787,10 @@ async fn grep_rejects_invalid_page_bounds_and_unknown_modes() {
     let (_env, context) = fresh_context();
     let tool = tools::create_grep_tool(&context, None);
     for params in [
+        serde_json::json!({"patterns": []}),
+        serde_json::json!({"pattern": "x", "paths": []}),
+        serde_json::json!({"pattern": "x", "perFileLimit": 0}),
+        serde_json::json!({"pattern": "x", "fileLimit": 0}),
         serde_json::json!({"pattern": "x", "limit": 0}),
         serde_json::json!({"pattern": "x", "limit": 10001}),
         serde_json::json!({"pattern": "x", "context": 1001}),

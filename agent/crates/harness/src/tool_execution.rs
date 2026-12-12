@@ -24,8 +24,11 @@ impl AgentTool for ToolExecutionBarrier {
         self.tool.schema()
     }
 
-    fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
-        self.tool.model_tool_filter()
+    fn speculative_tool(&self) -> Option<&dyn agent::agent_tool::SpeculativeTool> {
+        if self.signal.is_cancelled() || !self.harness.speculative_exploration_allowed() {
+            return None;
+        }
+        self.tool.speculative_tool()
     }
 
     fn validation_schema(&self) -> &Tool {

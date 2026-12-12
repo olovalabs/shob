@@ -52,7 +52,8 @@ use ai::types::{
 use ai::{Model, Provider as AiProvider};
 
 use crate::compaction::{
-    compact, estimate_context_tokens, prepare_compaction, should_compact, CompactionLlmOptions,
+    compact, compact_automatic, estimate_context_tokens, prepare_automatic, prepare_compaction,
+    should_compact, CompactionLlmOptions,
 };
 use crate::error::{SessionError, SessionErrorCode};
 use crate::events::{HarnessEvent, HarnessEventBus, RunEndEvent, RunEndOutcome, RunStartEvent};
@@ -786,6 +787,7 @@ struct HarnessInner {
     pending_resume: Option<PendingResume>,
     // ---- B3b: the three exists-but-`None` AgentLoopConfig hooks -----------
     before_tool_call: Option<BeforeToolCall>,
+    speculative_exploration: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     after_tool_call: Option<AfterToolCall>,
     transform_context: Option<TransformContext>,
     /// B4: per-call provider hooks fired inside the `StreamFn` closure.
@@ -1144,6 +1146,7 @@ impl AgentHarness {
             agent_emitter: options.agent_emitter,
             pending_resume,
             before_tool_call: options.before_tool_call,
+            speculative_exploration: None,
             after_tool_call: options.after_tool_call,
             transform_context: options.transform_context,
             provider_hooks: options.provider_hooks,
@@ -4700,11 +4703,18 @@ impl AgentHarness {
                     prebuilt_context = Some(ctx);
                 }
             } else {
-                // Only materialize the full entry path when the cheap context
-                // check says compaction may actually be necessary.
-                let path = self.branch_path_oldest_first().await?;
-                let mut compaction_applied = false;
-                if let Ok(Some(prep)) = prepare_compaction(&path, snap.compaction) {
+                let prep = if build_opts.entry_transforms.is_empty()
+                    && build_opts.entry_projectors.is_empty()
+                {
+                    prepare_automatic(ctx.messages, snap.compaction, ctx_tokens, self.view())
+                        .await
+                        .map_err(session_to_harness_err)?
+                } else {
+                    // Never bake a host's transient projection into the durable tail.
+                    let path = self.branch_path_oldest_first().await?;
+                    prepare_compaction(&path, snap.compaction).ok().flatten()
+                };
+                if let Some(prep) = prep {
                     let compaction_provider = Self::resolve_provider(&snap.models, &snap.model)
                         .or_else(|_| {
                             // Fall back to first provider if the model's
@@ -4733,7 +4743,7 @@ impl AgentHarness {
                             let _progress = crate::events::CompactionProgressGuard::new(
                                 &self.bus, &self.lane, false,
                             );
-                            compact(&prep, &llm_opts).await
+                            compact_automatic(prep, &llm_opts).await
                         } {
                             Ok(result) => {
                                 let _ = self
@@ -4747,7 +4757,6 @@ impl AgentHarness {
                                         CompactionReason::Threshold,
                                     )
                                     .await?;
-                                compaction_applied = true;
                             }
                             Err(e) => {
                                 let mut outcome = HarnessRunOutcome::Failed {
@@ -4764,12 +4773,6 @@ impl AgentHarness {
                             }
                         }
                     }
-                }
-                if !compaction_applied
-                    && build_opts.entry_transforms.is_empty()
-                    && build_opts.entry_projectors.is_empty()
-                {
-                    prebuilt_context = Some(ctx);
                 }
             }
         }
@@ -4981,13 +4984,15 @@ impl AgentHarness {
                         }
                         let context = ctx.context.clone();
                         Box::pin(async move {
-                            let entries: Vec<Entry> = context.messages.iter().enumerate().map(|(i, message)| Entry::Message(crate::session::types::MessageEntry {
-                                base: crate::session::types::EntryBase { entry_type: "message".into(), id: format!("runtime-{i}"), seq: i as u64 + 1, parent_id: None, timestamp: i as i64 },
-                                message: message.clone(), terminate: None,
-                            })).collect();
-                            let prep = match prepare_compaction(&entries, settings) { Ok(Some(p)) => p, _ => return None };
-                            let opts = CompactionLlmOptions { provider, model: model.clone(), api_key: None, signal: compaction_signal, thinking_level: None, retry: None, custom_instructions: None, stream_options };
-                            let result = match { let _progress = crate::events::CompactionProgressGuard::new(&harness.bus, &harness.lane, false); compact(&prep, &opts).await } { Ok(r) => r, Err(_) => return None };
+                            if compaction_signal.is_cancelled() {
+                                return None;
+                            }
+                            let prep = prepare_automatic(context.messages, settings, tokens, harness.view()).await.ok()??;
+                            let opts = CompactionLlmOptions { provider, model, api_key: None, signal: compaction_signal, thinking_level: None, retry: None, custom_instructions: None, stream_options };
+                            let result = {
+                                let _progress = crate::events::CompactionProgressGuard::new(&harness.bus, &harness.lane, false);
+                                compact_automatic(prep, &opts).await.ok()?
+                            };
                             // Mid-loop compaction fires because the turn pushed the
                             // context over the threshold.
                             if harness.persist_compaction_entry(&compaction_run_id, &result, CompactionReason::Threshold).await.is_err() { return None; }
@@ -4995,7 +5000,7 @@ impl AgentHarness {
                             let mut messages = Vec::with_capacity(result.retained_tail.len() + 1);
                             messages.push(create_compaction_summary_message(&result.summary, result.tokens_before, 0));
                             messages.extend(result.retained_tail);
-                            Some(agent::AgentLoopTurnUpdate { context: Some(AgentContext { system_prompt: context.system_prompt.clone(), messages, tools: context.tools.clone() }), model: None, thinking_level: None })
+                            Some(agent::AgentLoopTurnUpdate { context: Some(AgentContext { system_prompt: context.system_prompt, messages, tools: context.tools }), model: None, thinking_level: None })
                         })
                     }) as AfterToolResults)
                 } else {

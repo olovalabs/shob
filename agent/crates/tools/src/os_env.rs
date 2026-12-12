@@ -1483,6 +1483,60 @@ impl MutatingEnv for OsExecutionEnv {
     fn mutation_registry(&self) -> &MutationQueueRegistry {
         &self.registry
     }
+
+    async fn stage_replacement(
+        &self,
+        target: &str,
+        sibling: &str,
+        content: &str,
+    ) -> Result<(), FileError> {
+        use tokio::io::AsyncWriteExt;
+
+        let target = Self::resolve_path(&self.cwd, target);
+        let temp = Self::resolve_path(&self.cwd, sibling);
+        let meta = tokio::fs::symlink_metadata(&target)
+            .await
+            .map_err(|e| io_to_file_error(e, Some(&target.to_string_lossy())))?;
+        if !meta.is_file() || meta.permissions().readonly() {
+            return Err(
+                FileError::new(FileErrorCode::PermissionDenied, "not a writable file")
+                    .with_path(target.to_string_lossy()),
+            );
+        }
+        // A writable directory alone must not allow editing a protected file.
+        tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .await
+            .map_err(|e| io_to_file_error(e, Some(&target.to_string_lossy())))?;
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
+            .open(&temp)
+            .await
+            .map_err(|e| io_to_file_error(e, Some(sibling)))?;
+        let result = async {
+            file.write_all(content.as_bytes()).await?;
+            file.flush().await?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = meta.permissions().mode() & 0o777;
+                file.set_permissions(std::fs::Permissions::from_mode(mode))
+                    .await?;
+            }
+            Ok::<_, std::io::Error>(())
+        }
+        .await;
+        drop(file);
+        if let Err(e) = result {
+            let _ = tokio::fs::remove_file(temp).await;
+            return Err(io_to_file_error(e, Some(sibling)));
+        }
+        Ok(())
+    }
 }
 
 /// Validate a timeout (seconds). Mirrors `resolveTimeoutMs` semantics.

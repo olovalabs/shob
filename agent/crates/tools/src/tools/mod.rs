@@ -3,11 +3,13 @@
 //! (port of `packages/coding-agent/src/core/tools/{grep,find,ls}.ts`) + their
 //! shared helpers.
 
+pub mod ast;
 pub mod bash;
 pub mod batch;
 pub mod codemode;
 pub mod edit;
 pub mod edit_diff;
+pub mod edit_many;
 pub mod external;
 pub mod find;
 pub mod grep;
@@ -17,6 +19,7 @@ pub mod output;
 pub mod powershell;
 pub mod read;
 pub mod shell_job;
+pub mod structure;
 pub mod task_list;
 pub mod tool_context;
 pub mod user_input;

@@ -928,6 +928,12 @@ impl SettlingEmitter {
                         .unwrap()
                         .insert(index, entry_id.clone());
                     self.state.injected_indices.lock().unwrap().insert(index);
+                } else if matches!(message, AgentMessage::Custom(custom)
+                    if custom.data["customType"] == "subagent_report")
+                {
+                    // Like a steering delivery, this must commit any preceding
+                    // text-only assistant before it can drive another turn.
+                    self.state.injected_indices.lock().unwrap().insert(index);
                 } else if let AgentMessage::ToolResult(result) = message {
                     // The native loop rejects malformed call names/IDs with
                     // End + ToolResult but deliberately no execution Start:

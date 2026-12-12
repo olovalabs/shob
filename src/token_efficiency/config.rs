@@ -1,11 +1,6 @@
 //! Per-feature switches for the token-efficiency layer.
 //!
 //! Every capability is independently switchable and defaults to the safe value.
-//! `trust_mtime` and `anchor_edits` default off/on respectively for different
-//! reasons: `trust_mtime` trades correctness for a stat, so it must be opted
-//! into; `anchor_edits` is pure savings once the ledger exists, so it is on —
-//! but the *prompt hint* that tells the model the syntax exists is separate
-//! (see the design notes in `src/token_efficiency/README.md`).
 
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +15,7 @@ pub struct TokenEfficiencySettings {
     pub enabled: bool,
     /// Return "unchanged since turn N" instead of re-sending a file body.
     pub read_dedupe: bool,
-    /// Short-circuit an identical `grep`/`find` whose scanned set is unchanged.
+    /// Deduplicate complete, identical `grep`/`find`/`ls` results after execution.
     pub search_cache: bool,
     /// Accept `PUT`/`CUT` line-anchor edit operations and expand them locally.
     pub anchor_edits: bool,
@@ -31,16 +26,9 @@ pub struct TokenEfficiencySettings {
     /// Record per-turn token and cache-hit rows.
     pub metrics: bool,
 
-    /// Treat an unchanged `mtime` + byte length as proof the content is
-    /// unchanged, skipping the hash. Faster, and wrong when a file is rewritten
-    /// with the same length inside one millisecond. Off by default.
-    pub trust_mtime: bool,
     /// How many recent turns a delivered body is assumed to still be in
     /// context. Past this distance a re-read is sent in full.
     pub dedupe_window_turns: u32,
-    /// Refuse to validate a search entry whose scanned set is larger than this;
-    /// validating would cost more I/O than searching again.
-    pub max_validate_files: usize,
     /// Only minimize a tool result larger than this.
     pub minimize_over_bytes: usize,
     /// Hard cap on a minimized tool result.
@@ -59,9 +47,7 @@ impl Default for TokenEfficiencySettings {
             minimize_output: true,
             route_cheap_tasks: true,
             metrics: true,
-            trust_mtime: false,
             dedupe_window_turns: 8,
-            max_validate_files: 2000,
             minimize_over_bytes: 4096,
             minimize_max_bytes: 24 * 1024,
             smol_model: None,
@@ -110,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_enable_the_savings_and_disable_the_risky_shortcut() {
+    fn defaults_enable_the_savings() {
         let settings = TokenEfficiencySettings::default();
         assert!(settings.enabled);
         assert!(settings.read_dedupe);
@@ -118,7 +104,6 @@ mod tests {
         assert!(settings.anchor_edits);
         assert!(settings.minimize_output);
         assert!(settings.metrics);
-        assert!(!settings.trust_mtime, "mtime trust must be opt-in");
         assert_eq!(settings.dedupe_window_turns, 8);
         assert_eq!(settings.minimize_over_bytes, 4096);
         assert_eq!(settings.minimize_max_bytes, 24 * 1024);

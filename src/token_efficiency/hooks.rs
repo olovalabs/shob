@@ -12,11 +12,8 @@
 //!
 //! # The three decisions
 //!
-//! - [`intercept`] runs *before* a tool: it rewrites arguments (anchor edits →
-//!   `edits[]`) or answers the call from the search cache.
-//! - [`observe_result`] runs *after* a tool: it may replace a read body with an
-//!   "unchanged since turn N" stub, minimize noisy output, and record the stamps
-//!   for the next turn.
+//! - [`intercept`] expands anchor edits before the permission gate.
+//! - [`observe_delivery`] deduplicates successful results and minimizes noise.
 //! - [`note_write`] invalidates after `write`/`edit`.
 //!
 //! Each returns a value the seam maps onto `BeforeToolCallResult` /
@@ -30,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::anchors::{self, AnchorPatch};
-use super::cache::{CacheCounters, ContentStamp, Lookup, ReadKey, ReadRange, SearchKey, ToolCache};
+use super::cache::{CacheCounters, ContentStamp, Request, ToolCache};
 use super::config::TokenEfficiencySettings;
 use super::fsprobe::{FileProbe, OsFileProbe};
 use super::minimize;
@@ -53,7 +50,7 @@ impl TokenEfficiency {
     pub fn with_probe(settings: TokenEfficiencySettings, probe: Arc<dyn FileProbe>) -> Self {
         let settings = settings.resolved();
         Self {
-            cache: Mutex::new(ToolCache::new(settings.clone())),
+            cache: Mutex::new(ToolCache::new(settings.dedupe_window_turns)),
             probe,
             settings,
             turn_bytes_saved: AtomicU64::new(0),
@@ -88,7 +85,7 @@ impl TokenEfficiency {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ToolCache> {
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
-        // Apply the UI's clock on the tool worker, which owns cache probes and pruning.
+        // Prune on the tool worker, not the UI thread.
         let turn = self.turn.load(Ordering::Relaxed);
         if cache.turn() != turn {
             cache.begin_turn(turn);
@@ -109,7 +106,7 @@ pub enum Before {
     Continue,
     /// Run with these arguments instead.
     Rewrite(Value),
-    /// Do not run; this text is the result.
+    /// Refuse an invalid anchor edit.
     ShortCircuit(String),
 }
 
@@ -131,17 +128,7 @@ pub fn intercept(layer: &TokenEfficiency, tool: &str, args: &Value) -> Before {
     }
 
     if layer.settings.anchor_edits && tool == "edit" {
-        match try_anchor_edit(layer, args) {
-            Some(before) => return before,
-            None => return Before::Continue,
-        }
-    }
-
-    if layer.settings.search_cache
-        && matches!(tool, "grep" | "find" | "ls")
-        && let Some(hit) = try_search_hit(layer, tool, args)
-    {
-        return Before::ShortCircuit(hit);
+        return try_anchor_edit(layer, args).unwrap_or(Before::Continue);
     }
 
     Before::Continue
@@ -174,53 +161,37 @@ fn try_anchor_edit(layer: &TokenEfficiency, args: &Value) -> Option<Before> {
 
     let raw = PathBuf::from(path);
     let canonical = layer.probe.canonicalize(&raw);
-    let snapshot = match layer.probe.snapshot(&canonical) {
-        Some(snapshot) => snapshot,
-        None => {
-            return Some(Before::ShortCircuit(format!(
-                "cannot read {path}; anchor edits need the file on disk"
-            )));
-        }
+    let Some(ledger) = layer.lock().anchor(&canonical) else {
+        return Some(Before::ShortCircuit(
+            anchors::AnchorError::NotDelivered { path: path.into() }.to_string(),
+        ));
     };
-    let current = ContentStamp::of_bytes(&snapshot.bytes);
-    let content = String::from_utf8_lossy(&snapshot.bytes).into_owned();
-
+    let Some(bytes) = layer.probe.read(&canonical, ledger.stamp.len) else {
+        layer.lock().record_anchor_stale();
+        return Some(Before::ShortCircuit(format!(
+            "stale anchor: {path} changed size or became unreadable; re-read it before editing"
+        )));
+    };
+    let current = ContentStamp::of_bytes(&bytes);
     let patch = AnchorPatch {
         tag: anchor.to_string(),
-        ops: ops.clone(),
+        ops,
     };
-    let expansion = {
-        let mut cache = layer.lock();
-        let ledger = cache.anchor(&canonical);
-        // Verify inside one lock acquisition so a concurrent delivery cannot
-        // change the ledger between the check and the counter it updates.
-        let verified = anchors::verify(path, &patch, ledger, current);
-        match verified {
-            Ok(()) => {
-                cache.record_anchor_expansion();
-                anchors::expand(&content, &ops)
-            }
-            Err(error) => {
-                if matches!(
-                    error,
-                    anchors::AnchorError::Stale { .. } | anchors::AnchorError::Moved { .. }
-                ) {
-                    cache.record_anchor_stale();
-                }
-                return Some(Before::ShortCircuit(error.to_string()));
-            }
-        }
-    };
-
-    let edits = match expansion {
+    let latest = layer.lock().anchor(&canonical);
+    if let Err(error) = anchors::verify(path, &patch, latest, current) {
+        layer.lock().record_anchor_stale();
+        return Some(Before::ShortCircuit(error.to_string()));
+    }
+    let edits = match anchors::expand(&String::from_utf8_lossy(&bytes), &patch.ops) {
         Ok(edits) => edits,
         Err(error) => return Some(Before::ShortCircuit(error.to_string())),
     };
+    layer.lock().record_anchor_expansion();
 
     // The savings this buys: the model sent `PUT n.==m:` plus new lines instead
     // of the pre-image. Count what it did not have to send.
     let pre_image: usize = edits.iter().map(|edit| edit.old_text.len()).sum();
-    let op_body: usize = anchor.len() + ops.len();
+    let op_body: usize = anchor.len() + patch.ops.len();
     layer.add_saved(pre_image.saturating_sub(op_body));
 
     let edits: Vec<Value> = edits
@@ -244,64 +215,7 @@ fn try_anchor_edit(layer: &TokenEfficiency, args: &Value) -> Option<Before> {
     Some(Before::Rewrite(rewritten))
 }
 
-fn try_search_hit(layer: &TokenEfficiency, tool: &str, args: &Value) -> Option<String> {
-    let key = search_key(tool, args)?;
-    let cached = layer.lock().observe_search(layer.probe.as_ref(), &key)?;
-    layer.add_saved(cached.result_bytes);
-    Some(format!(
-        "[search cache hit: identical request, and no file it scanned changed since turn {}. \
-         {} match{} (same result as before — nothing new to find). \
-         Re-run with {{\"fresh\": true}} to force a new scan.]",
-        cached.turn,
-        cached.match_count,
-        if cached.match_count == 1 { "" } else { "es" },
-    ))
-}
-
-/// Build a search key from tool arguments, or `None` when the call is not
-/// cacheable (an explicit `fresh`, or a shape this module does not model).
-pub fn search_key(tool: &str, args: &Value) -> Option<SearchKey> {
-    if args.get("fresh").and_then(Value::as_bool).unwrap_or(false) {
-        return None;
-    }
-    let pattern = args
-        .get("pattern")
-        .and_then(Value::as_str)
-        .or_else(|| args.get("glob").and_then(Value::as_str))
-        .unwrap_or("")
-        .to_string();
-    let root = args
-        .get("path")
-        .and_then(Value::as_str)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    Some(SearchKey {
-        tool: tool.to_string(),
-        pattern,
-        root,
-        glob: args.get("glob").and_then(Value::as_str).map(str::to_string),
-        ignore_case: args
-            .get("ignoreCase")
-            .or_else(|| args.get("ignore_case"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        literal: args
-            .get("literal")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        limit: args
-            .get("limit")
-            .and_then(Value::as_u64)
-            .map(|limit| limit as u32),
-    })
-}
-
-// ---- after --------------------------------------------------------------
-
-/// Decide what to do with a completed tool result.
-///
-/// `text` is the result's concatenated text content; images are the caller's
-/// problem (this layer never rewrites or drops an image).
+/// Replays are ordered: every previous successful step reached the prompt.
 pub fn observe_result(
     layer: &TokenEfficiency,
     tool: &str,
@@ -309,119 +223,119 @@ pub fn observe_result(
     text: &str,
     is_error: bool,
 ) -> After {
-    if !layer.settings.enabled || is_error {
-        // A failed call is a different answer than the successful one it is
-        // being compared against; never claim "unchanged" for an error.
+    if is_error {
         return After::Continue;
     }
+    observe_delivery(layer, tool, args, text, &Value::Null, "", |_| true)
+}
 
-    if tool == "read" && layer.settings.read_dedupe {
-        return observe_read(layer, args, text);
+fn incomplete(details: &Value, text: &str) -> bool {
+    ["partial", "outline", "lines_truncated"]
+        .iter()
+        .any(|key| details.get(*key) == Some(&Value::Bool(true)))
+        || ["search_complete", "counts_complete"]
+            .iter()
+            .any(|key| details.get(*key) == Some(&Value::Bool(false)))
+        || [
+            "truncation",
+            "next_offset",
+            "match_limit_reached",
+            "result_limit_reached",
+            "entry_limit_reached",
+        ]
+        .iter()
+        .any(|key| details.get(*key).is_some_and(|value| !value.is_null()))
+        || text.lines().next_back().is_some_and(|line| {
+            line.starts_with('[')
+                && (line.contains("lines elided")
+                    || line.contains("limit reached")
+                    || line.contains("Limit reached")
+                    || line.contains("Use offset=")
+                    || line.contains("Continue with offset=")
+                    || line.contains("Some lines truncated"))
+        })
+        || text.starts_with("Read image file [")
+}
+
+/// `visible` checks the prior call's exact body, not just an ID that may have
+/// survived compaction. Never dedupe a search that was itself minimized.
+pub(super) fn observe_delivery(
+    layer: &TokenEfficiency,
+    tool: &str,
+    args: &Value,
+    text: &str,
+    details: &Value,
+    call_id: &str,
+    visible: impl FnOnce(&str) -> bool,
+) -> After {
+    let settings = &layer.settings;
+    if !settings.enabled {
+        return After::Continue;
     }
-
-    // Minimize first, then record: the search entry must describe the answer the
-    // model actually received, not the pre-compression buffer.
-    if layer.settings.minimize_output && minimize::is_minimizable_tool(tool) {
-        match maybe_minimize(layer, text) {
-            After::Replace(minimized) => {
-                if layer.settings.search_cache && matches!(tool, "grep" | "find" | "ls") {
-                    record_search(layer, tool, args, &minimized);
-                }
-                return After::Replace(minimized);
-            }
-            After::Continue => {}
+    let read = tool == "read";
+    let search = matches!(tool, "grep" | "find" | "ls");
+    let fresh = args.get("fresh").and_then(Value::as_bool) == Some(true);
+    if (read || search) && incomplete(details, text) {
+        return After::Continue;
+    }
+    if settings.minimize_output
+        && minimize::is_minimizable_tool(tool)
+        && !(search && fresh)
+        && let minimized @ After::Replace(_) = maybe_minimize(layer, text)
+    {
+        return minimized;
+    }
+    let dedupe = text.len() >= 64
+        && if read {
+            settings.read_dedupe
+        } else {
+            search && settings.search_cache
+        };
+    let anchor = read && settings.anchor_edits;
+    if !dedupe && !anchor {
+        return After::Continue;
+    }
+    let path = if read {
+        let Some(path) = args.get("path").and_then(Value::as_str) else {
+            return After::Continue;
+        };
+        // A selected window is not a byte snapshot of the file. Older tool
+        // results and benchmark fixtures may not carry a structured partial flag.
+        if ["limit", "ranges", "symbol"]
+            .iter()
+            .any(|key| args.get(*key).is_some_and(|v| !v.is_null()))
+            || args
+                .get("offset")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n > 1)
+        {
+            return After::Continue;
         }
+        Some(
+            layer
+                .probe
+                .canonicalize(Path::new(path.strip_suffix(":raw").unwrap_or(path))),
+        )
+    } else {
+        None
+    };
+    let stamp = ContentStamp::of_bytes(text.as_bytes());
+    let request = if dedupe {
+        Request::new(tool, args, path.clone())
+    } else {
+        None
+    };
+    let mut cache = layer.lock();
+    if let Some(key) = request
+        && let Some(stub) = cache.observe(key, stamp, fresh, call_id, visible)
+    {
+        layer.add_saved(text.len() - stub.len());
+        return After::Replace(stub);
     }
-
-    if layer.settings.search_cache && matches!(tool, "grep" | "find" | "ls") {
-        record_search(layer, tool, args, text);
+    if anchor && let Some(path) = path {
+        cache.set_anchor(path, stamp);
     }
-
     After::Continue
-}
-
-fn observe_read(layer: &TokenEfficiency, args: &Value, text: &str) -> After {
-    let Some(path) = args.get("path").and_then(Value::as_str) else {
-        return After::Continue;
-    };
-    let offset = args
-        .get("offset")
-        .and_then(Value::as_u64)
-        .map(|offset| offset as usize)
-        .unwrap_or(1);
-    let limit = args
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map(|l| l as usize);
-    let fresh = args.get("fresh").and_then(Value::as_bool).unwrap_or(false);
-
-    let range = ReadRange {
-        start: offset.saturating_sub(1),
-        end: limit.map(|limit| offset.saturating_sub(1).saturating_add(limit)),
-    };
-    let key = ReadKey::new(path, range, fresh);
-
-    let (lookup, previous) =
-        layer
-            .lock()
-            .observe_read(layer.probe.as_ref(), Path::new(path), key, text.len());
-
-    match lookup {
-        Lookup::Hit => {
-            let delivered = previous.expect("a hit implies a previous delivery");
-            layer.add_saved(delivered.delivered_bytes);
-            After::Replace(stub_text(path, delivered))
-        }
-        _ => After::Continue,
-    }
-}
-
-/// The stub that replaces a repeated body. It names the turn and the size so the
-/// model can judge whether it needs the content again, and it says how to get it.
-fn stub_text(path: &str, delivered: super::cache::DeliveredRead) -> String {
-    format!(
-        "[unchanged since turn {}: {path} — {} lines, {}, sha {}. \
-         Content is identical to that read; re-issue read with {{\"fresh\": true}} to force a resend.]",
-        delivered.turn,
-        delivered.stamp.lines,
-        human_bytes(delivered.stamp.len as usize),
-        delivered.stamp.digest.tag(8),
-    )
-}
-
-fn record_search(layer: &TokenEfficiency, tool: &str, args: &Value, text: &str) {
-    let Some(key) = search_key(tool, args) else {
-        return;
-    };
-    // A result with an elision marker is not the complete answer, and caching it
-    // would let a later identical call miss new matches hidden past the cap.
-    let capped = text.contains("lines elided") || text.contains("Limit reached");
-    if capped {
-        return;
-    }
-    // Record every file the result mentions as "scanned" — the search's own
-    // output is the authoritative list of files it read, and it is free.
-    let mut scanned: Vec<(PathBuf, i64)> = Vec::new();
-    for line in text.lines() {
-        let candidate = line.split(':').next().unwrap_or("").trim();
-        if candidate.is_empty() || !candidate.contains('/') && !candidate.contains('.') {
-            continue;
-        }
-        let path = PathBuf::from(candidate);
-        let canonical = layer.probe.canonicalize(&path);
-        if let Some(meta) = layer.probe.metadata(&canonical) {
-            scanned.push((canonical, meta.mtime_ms));
-        }
-    }
-    scanned.sort();
-    scanned.dedup();
-    if scanned.is_empty() {
-        return;
-    }
-    let matches = text.lines().filter(|line| !line.trim().is_empty()).count();
-    layer
-        .lock()
-        .record_search(key, scanned, text.as_bytes(), matches);
 }
 
 fn maybe_minimize(layer: &TokenEfficiency, text: &str) -> After {
@@ -441,6 +355,10 @@ fn maybe_minimize(layer: &TokenEfficiency, text: &str) -> After {
 /// A mutating tool changed `args.path`; drop everything that described the old
 /// bytes.
 pub fn note_write(layer: &TokenEfficiency, tool: &str, args: &Value) {
+    if matches!(tool, "edit_many" | "ast_edit") {
+        layer.invalidate_all();
+        return;
+    }
     if !matches!(tool, "write" | "edit") {
         return;
     }
@@ -449,18 +367,6 @@ pub fn note_write(layer: &TokenEfficiency, tool: &str, args: &Value) {
     };
     let canonical = layer.probe.canonicalize(Path::new(path));
     layer.lock().invalidate_path(&canonical);
-}
-
-fn human_bytes(bytes: usize) -> String {
-    const KIB: usize = 1024;
-    if bytes < KIB {
-        return format!("{bytes} B");
-    }
-    let kib = bytes as f64 / KIB as f64;
-    if kib < KIB as f64 {
-        return format!("{kib:.1} KiB");
-    }
-    format!("{:.1} MiB", kib / KIB as f64)
 }
 
 #[cfg(test)]
@@ -487,26 +393,24 @@ mod tests {
     #[test]
     fn a_repeated_read_is_replaced_by_a_stub() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "fn main() {}\n");
+        let body = "fn main() {}\n".repeat(40);
+        fs.write("/a.rs", &body);
         layer.begin_turn(3);
 
-        let first = observe_result(&layer, "read", &read_args("/a.rs"), "fn main() {}\n", false);
+        let first = observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         assert_eq!(
             first,
             After::Continue,
             "the first read must return the body"
         );
 
-        let second = observe_result(&layer, "read", &read_args("/a.rs"), "fn main() {}\n", false);
+        let second = observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         match second {
             After::Replace(stub) => {
-                assert!(
-                    stub.starts_with("[unchanged since turn 3: /a.rs"),
-                    "got {stub:?}"
-                );
+                assert!(stub.starts_with("[unchanged since turn 3,"), "got {stub:?}");
                 assert!(stub.contains("sha "));
                 assert!(stub.contains("fresh"));
-                assert!(stub.len() < 40 + "/a.rs".len() + 120);
+                assert!(stub.len() < body.len());
             }
             other => panic!("expected a stub, got {other:?}"),
         }
@@ -515,11 +419,12 @@ mod tests {
     #[test]
     fn an_edited_file_is_returned_in_full_again() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "one\n");
-        observe_result(&layer, "read", &read_args("/a.rs"), "one\n", false);
-
-        fs.write("/a.rs", "two\n");
-        let after_edit = observe_result(&layer, "read", &read_args("/a.rs"), "two\n", false);
+        // Disk already contains the second version when the first result arrives.
+        let old = "one\n".repeat(100);
+        let new = "two\n".repeat(100);
+        fs.write("/a.rs", &new);
+        observe_result(&layer, "read", &read_args("/a.rs"), &old, false);
+        let after_edit = observe_result(&layer, "read", &read_args("/a.rs"), &new, false);
         assert_eq!(
             after_edit,
             After::Continue,
@@ -530,65 +435,115 @@ mod tests {
     #[test]
     fn a_write_tool_invalidates_before_the_next_read() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "one\n");
-        observe_result(&layer, "read", &read_args("/a.rs"), "one\n", false);
-
+        let body = "one\n".repeat(100);
+        fs.write("/a.rs", &body);
+        observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         note_write(&layer, "edit", &json!({ "path": "/a.rs" }));
-        fs.write("/a.rs", "one\n");
-        let next = observe_result(&layer, "read", &read_args("/a.rs"), "one\n", false);
+        let next = observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         assert_eq!(next, After::Continue, "an edit must force a real re-read");
     }
 
     #[test]
     fn an_error_result_is_never_stubbed() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "body\n");
-        observe_result(&layer, "read", &read_args("/a.rs"), "body\n", false);
-        let failed = observe_result(&layer, "read", &read_args("/a.rs"), "body\n", true);
-        assert_eq!(failed, After::Continue);
+        let body = "body\n".repeat(100);
+        fs.write("/a.rs", &body);
+        for tool in ["read", "grep"] {
+            for (error, replaced) in [(true, false), (false, false), (true, false), (false, true)] {
+                let after = observe_result(&layer, tool, &read_args("/a.rs"), &body, error);
+                assert_eq!(matches!(after, After::Replace(_)), replaced);
+            }
+        }
     }
 
     #[test]
     fn a_fresh_read_escapes_the_stub() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "body\n");
-        observe_result(&layer, "read", &read_args("/a.rs"), "body\n", false);
+        let body = "body\n".repeat(100);
+        fs.write("/a.rs", &body);
+        observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
+        layer.begin_turn(1);
         let forced = observe_result(
             &layer,
             "read",
-            &json!({ "path": "/a.rs", "fresh": true }),
-            "body\n",
+            &json!({"path":"/a.rs","fresh":true}),
+            &body,
             false,
         );
         assert_eq!(forced, After::Continue);
+        assert!(
+            matches!(observe_result(&layer, "read", &read_args("/a.rs"), &body, false),
+            After::Replace(stub) if stub.contains("turn 1"))
+        );
     }
 
     #[test]
     fn a_ranged_read_does_not_collide_with_a_full_read() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "l1\nl2\nl3\n");
-        observe_result(&layer, "read", &read_args("/a.rs"), "l1\nl2\nl3\n", false);
-        let ranged = observe_result(
-            &layer,
-            "read",
-            &json!({ "path": "/a.rs", "offset": 2, "limit": 1 }),
-            "l2\n",
-            false,
-        );
+        let body = "same line\n".repeat(60);
+        fs.write("/a.rs", &body);
+        for args in [
+            json!({"path":"/a.rs", "offset":2}),
+            json!({"path":"/a.rs", "limit":60}),
+            json!({"path":"/a.rs", "ranges":"1-60"}),
+            json!({"path":"/a.rs", "symbol":"main"}),
+        ] {
+            assert_eq!(
+                observe_result(&layer, "read", &args, &body, false),
+                After::Continue
+            );
+            assert!(layer.lock().anchor(Path::new("/a.rs")).is_none());
+        }
         assert_eq!(
-            ranged,
-            After::Continue,
-            "a different range is a different answer"
+            observe_result(&layer, "read", &read_args("/a.rs"), &body, false),
+            After::Continue
+        );
+    }
+
+    #[test]
+    fn observation_never_rereads_file_bytes_or_probes_partial_results() {
+        struct Probe;
+        impl FileProbe for Probe {
+            fn canonicalize(&self, path: &Path) -> PathBuf {
+                assert_eq!(path, Path::new("a.rs"));
+                path.to_owned()
+            }
+            fn read(&self, _: &Path, _: u64) -> Option<Vec<u8>> {
+                panic!("post-execution dedupe must not read the file again")
+            }
+        }
+        let layer =
+            TokenEfficiency::with_probe(TokenEfficiencySettings::default(), Arc::new(Probe));
+        let body = "same body\n".repeat(100);
+        let page = json!({"path":"large.rs", "offset":500});
+        assert_eq!(
+            observe_result(&layer, "read", &page, &body, false),
+            After::Continue
+        );
+        let args = read_args("a.rs");
+        assert_eq!(
+            observe_result(&layer, "read", &args, &body, false),
+            After::Continue
+        );
+        assert!(matches!(
+            observe_result(&layer, "read", &args, &body, false),
+            After::Replace(_)
+        ));
+        let raw = json!({"path":"a.rs", "raw":true});
+        assert_eq!(
+            observe_result(&layer, "read", &raw, &body, false),
+            After::Continue
         );
     }
 
     #[test]
     fn compaction_invalidates_every_stub() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "body\n");
-        observe_result(&layer, "read", &read_args("/a.rs"), "body\n", false);
+        let body = "body\n".repeat(100);
+        fs.write("/a.rs", &body);
+        observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         layer.invalidate_all();
-        let next = observe_result(&layer, "read", &read_args("/a.rs"), "body\n", false);
+        let next = observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         assert_eq!(
             next,
             After::Continue,
@@ -604,8 +559,12 @@ mod tests {
         observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         assert_eq!(layer.take_bytes_saved(), 0);
 
-        observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
-        assert_eq!(layer.take_bytes_saved(), 2000);
+        let After::Replace(stub) =
+            observe_result(&layer, "read", &read_args("/a.rs"), &body, false)
+        else {
+            panic!("expected a stub")
+        };
+        assert_eq!(layer.take_bytes_saved(), (body.len() - stub.len()) as u64);
         assert_eq!(layer.take_bytes_saved(), 0, "taking resets the counter");
     }
 
@@ -615,10 +574,12 @@ mod tests {
             read_dedupe: false,
             ..TokenEfficiencySettings::default()
         });
-        fs.write("/a.rs", "body\n");
-        observe_result(&layer, "read", &read_args("/a.rs"), "body\n", false);
-        let again = observe_result(&layer, "read", &read_args("/a.rs"), "body\n", false);
+        let body = "body\n".repeat(100);
+        fs.write("/a.rs", &body);
+        observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
+        let again = observe_result(&layer, "read", &read_args("/a.rs"), &body, false);
         assert_eq!(again, After::Continue);
+        assert!(layer.lock().anchor(Path::new("/a.rs")).is_some());
     }
 
     #[test]
@@ -695,6 +656,20 @@ mod tests {
             Before::ShortCircuit(message) => assert!(message.contains("stale"), "got {message}"),
             other => panic!("expected a refusal, got {other:?}"),
         }
+        assert_eq!(layer.counters().anchor_stale, 1);
+    }
+
+    #[test]
+    fn an_anchor_checks_delivered_bytes_even_when_the_length_is_unchanged() {
+        let (layer, fs) = layer();
+        fs.write("/a.rs", "two");
+        observe_result(&layer, "read", &read_args("/a.rs"), "one", false);
+        let tag = ContentStamp::of_bytes(b"one").digest.tag(4);
+        let edit = json!({"path":"/a.rs", "anchor":tag, "ops":"PUT 1:\nONE"});
+        assert!(matches!(
+            intercept(&layer, "edit", &edit),
+            Before::ShortCircuit(_)
+        ));
         assert_eq!(layer.counters().anchor_stale, 1);
     }
 
@@ -777,108 +752,106 @@ mod tests {
     // ---- search ----------------------------------------------------------
 
     #[test]
-    fn an_identical_search_is_short_circuited() {
-        let (layer, fs) = layer();
-        fs.write("/work/a.rs", "fn one() {}\n");
-        let args = json!({ "pattern": "fn ", "path": "/work/a.rs" });
-        let result = "/work/a.rs:1:fn one() {}";
-        assert_eq!(
-            observe_result(&layer, "grep", &args, result, false),
-            After::Continue
-        );
-
-        match intercept(&layer, "grep", &args) {
-            Before::ShortCircuit(message) => {
-                assert!(message.contains("search cache hit"), "got {message}");
-                assert!(message.contains("turn 0"));
-                assert!(message.contains("fresh"));
+    fn searches_execute_before_deduplication_and_report_new_files() {
+        let (layer, _) = layer();
+        let args = json!({"pattern":"fn", "path":"src"});
+        let old = "a.rs:1:fn main() {}\n".repeat(20);
+        let new = format!("{old}new.rs:1:fn main() {{}}");
+        for tool in ["grep", "find", "ls"] {
+            for (body, duplicate) in [(&old, false), (&old, true), (&new, false), (&new, true)] {
+                assert_eq!(intercept(&layer, tool, &args), Before::Continue);
+                let result = observe_result(&layer, tool, &args, body, false);
+                assert_eq!(matches!(result, After::Replace(_)), duplicate);
             }
-            other => panic!("expected a short-circuit, got {other:?}"),
+        }
+        assert_eq!(layer.counters().search_invalidated, 3);
+    }
+
+    #[test]
+    fn incomplete_results_never_seed_or_consume_a_hit() {
+        let (layer, _) = layer();
+        let args = json!({"path":"a.rs"});
+        let body = "foo\n".repeat(100);
+        for (tool, details) in [
+            ("read", json!({"partial":true})),
+            ("read", json!({"outline":true})),
+            ("read", json!({"truncation":{"truncated":true}})),
+            ("grep", json!({"search_complete":false})),
+            ("grep", json!({"counts_complete":false})),
+            ("grep", json!({"match_limit_reached":100})),
+            ("grep", json!({"lines_truncated":true})),
+            ("grep", json!({"next_offset":100})),
+            ("find", json!({"result_limit_reached":100})),
+            ("ls", json!({"entry_limit_reached":100})),
+        ] {
+            layer.invalidate_all();
+            for meta in [&details, &Value::Null, &details] {
+                assert_eq!(
+                    observe_delivery(&layer, tool, &args, &body, meta, "id", |_| true),
+                    After::Continue
+                );
+            }
+        }
+        for notice in [
+            "lines elided",
+            "100 matches limit reached",
+            "Continue with offset=20",
+        ] {
+            let text = format!("{body}\n[{notice}]");
+            for _ in 0..2 {
+                assert_eq!(
+                    observe_result(&layer, "grep", &args, &text, false),
+                    After::Continue
+                );
+            }
         }
     }
 
     #[test]
-    fn a_search_is_short_circuited_only_while_its_files_are_unchanged() {
-        let (layer, fs) = layer();
-        fs.write("/work/a.rs", "fn one() {}\n");
-        let args = json!({ "pattern": "fn ", "path": "/work/a.rs" });
-        observe_result(&layer, "grep", &args, "/work/a.rs:1:fn one() {}", false);
+    fn a_fresh_search_resends_the_unminimized_result() {
+        let (layer, _) = layer();
+        let text = "a.rs:1:match\n".repeat(1000);
+        let args = json!({"pattern":"match"});
         assert!(matches!(
-            intercept(&layer, "grep", &args),
-            Before::ShortCircuit(_)
+            observe_result(&layer, "grep", &args, &text, false),
+            After::Replace(_)
         ));
-
-        fs.write("/work/a.rs", "fn one() {}\nfn two() {}\n");
-        assert_eq!(intercept(&layer, "grep", &args), Before::Continue);
-    }
-
-    #[test]
-    fn a_capped_search_result_is_not_cached() {
-        let (layer, fs) = layer();
-        fs.write("/work/a.rs", "x\n");
-        let args = json!({ "pattern": "x", "path": "/work/a.rs" });
-        observe_result(
-            &layer,
-            "grep",
-            &args,
-            "/work/a.rs:1:x\n[…9 lines elided to keep this result under 24576 bytes]",
-            false,
-        );
-        assert_eq!(intercept(&layer, "grep", &args), Before::Continue);
-    }
-
-    #[test]
-    fn a_fresh_search_bypasses_the_cache_both_ways() {
-        let (layer, fs) = layer();
-        fs.write("/work/a.rs", "fn one() {}\n");
-        let args = json!({ "pattern": "fn ", "path": "/work/a.rs" });
-        observe_result(&layer, "grep", &args, "/work/a.rs:1:fn one() {}", false);
-
-        let fresh = json!({ "pattern": "fn ", "path": "/work/a.rs", "fresh": true });
-        assert_eq!(intercept(&layer, "grep", &fresh), Before::Continue);
-        // And a fresh run does not overwrite the cached entry with a duplicate.
-        observe_result(&layer, "grep", &fresh, "/work/a.rs:1:fn one() {}", false);
-        assert!(matches!(
-            intercept(&layer, "grep", &args),
-            Before::ShortCircuit(_)
-        ));
-    }
-
-    #[test]
-    fn search_args_that_change_the_answer_do_not_hit() {
-        let (layer, fs) = layer();
-        fs.write("/work/a.rs", "fn one() {}\n");
-        observe_result(
-            &layer,
-            "grep",
-            &json!({ "pattern": "fn ", "path": "/work/a.rs" }),
-            "/work/a.rs:1:fn one() {}",
-            false,
-        );
+        let fresh = json!({"pattern":"match", "fresh":true});
         assert_eq!(
-            intercept(
-                &layer,
-                "grep",
-                &json!({ "pattern": "other", "path": "/work/a.rs" })
-            ),
-            Before::Continue
+            observe_result(&layer, "grep", &fresh, &text, false),
+            After::Continue
         );
-        assert_eq!(
-            intercept(
-                &layer,
-                "grep",
-                &json!({ "pattern": "fn ", "path": "/work/a.rs", "ignoreCase": true })
-            ),
-            Before::Continue
-        );
+        assert_eq!(layer.counters().search_hits, 0);
     }
 
     #[test]
-    fn search_key_accepts_camel_and_snake_case() {
-        let camel = search_key("grep", &json!({ "pattern": "a", "ignoreCase": true })).unwrap();
-        let snake = search_key("grep", &json!({ "pattern": "a", "ignore_case": true })).unwrap();
-        assert!(camel.ignore_case);
-        assert!(snake.ignore_case);
+    fn search_arguments_and_pages_have_independent_histories() {
+        let (layer, _) = layer();
+        let text = "src/a.rs:1:one\n".repeat(20);
+        for args in [
+            json!({"pattern":"one"}),
+            json!({"pattern":"one","offset":1}),
+            json!({"pattern":"one","context":1}),
+            json!({"pattern":"one","beforeContext":2}),
+            json!({"pattern":"one","afterContext":2}),
+            json!({"pattern":"one","mode":"files"}),
+            json!({"pattern":"one","mode":"count"}),
+            json!({"pattern":"one","limit":250}),
+            json!({"pattern":"one","ignoreCase":true}),
+            json!({"pattern":"one","literal":true}),
+            json!({"pattern":"one","glob":"*.rs"}),
+            json!({"pattern":"one","path":"src"}),
+            json!({"pattern":"other"}),
+        ] {
+            assert_eq!(
+                observe_result(&layer, "grep", &args, &text, false),
+                After::Continue
+            );
+            assert!(matches!(
+                observe_result(&layer, "grep", &args, &text, false),
+                After::Replace(_)
+            ));
+        }
     }
 
     // ---- minimization ----------------------------------------------------
@@ -931,13 +904,6 @@ mod tests {
             observe_result(&layer, "bash", &json!({}), &text, false),
             After::Continue
         );
-    }
-
-    #[test]
-    fn human_bytes_is_readable() {
-        assert_eq!(human_bytes(512), "512 B");
-        assert_eq!(human_bytes(2048), "2.0 KiB");
-        assert_eq!(human_bytes(3 * 1024 * 1024), "3.0 MiB");
     }
 
     /// `"s".repeat(n)` joined by newlines, without pulling in a helper crate.

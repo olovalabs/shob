@@ -37,7 +37,7 @@ impl MutationQueueRegistry {
 
     /// Get (or lazily create) the mutex for `key`. The key is a canonical path
     /// string (from [`get_mutation_queue_key`]).
-    async fn mutex_for(&self, key: &str) -> Arc<Mutex<()>> {
+    pub(crate) async fn mutex_for(&self, key: &str) -> Arc<Mutex<()>> {
         let mut map = self.queues.lock().await;
         if let Some(m) = map.get(key) {
             m.clone()
@@ -57,12 +57,35 @@ impl MutationQueueRegistry {
 /// The `as_env` indirection avoids needing trait-upcasting (`dyn MutatingEnv`
 /// → `dyn ExecutionEnv`, unstable before Rust 1.86); our min rust-version is
 /// 1.78, so we expose the env explicitly.
+#[async_trait::async_trait]
 pub trait MutatingEnv: Send + Sync {
     /// The underlying `ExecutionEnv` (for `FileSystem`/`Shell` calls).
     fn as_env(&self) -> &dyn ExecutionEnv;
 
     /// The registry holding per-canonical-path mutexes.
     fn mutation_registry(&self) -> &MutationQueueRegistry;
+
+    /// Stage a sibling for atomic rename. Backends with file modes must
+    /// preserve the target's permissions and create the sibling exclusively.
+    async fn stage_replacement(
+        &self,
+        _target: &str,
+        sibling: &str,
+        content: &str,
+    ) -> Result<(), FileError> {
+        let env = self.as_env();
+        if env.exists(sibling, None).await? {
+            return Err(FileError::new(
+                FileErrorCode::Invalid,
+                "staging path exists",
+            ));
+        }
+        if let Err(error) = env.write_file(sibling, content.into(), None).await {
+            let _ = env.remove(sibling, false, true, None).await;
+            return Err(error);
+        }
+        Ok(())
+    }
 }
 
 /// Compute the canonical-path queue key for `path`. Mirrors

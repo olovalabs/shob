@@ -276,16 +276,8 @@ impl Jobs {
             )
             .await;
             #[cfg(unix)]
-            if matches!(result.as_str(), "cancelled" | "timed out")
-                && matches!(child.try_status(), Ok(None))
-                && let Ok(pid) = i32::try_from(child.id())
-                && pid > 1
-            {
-                // SAFETY: this live child was spawned as its own process-group
-                // leader. Signal only that group, never the desktop's group.
-                unsafe {
-                    libc::kill(-pid, libc::SIGKILL);
-                }
+            if matches!(result.as_str(), "cancelled" | "timed out") {
+                kill_group(&mut child);
             }
             drop(child);
             passed.store(success, Ordering::Release);

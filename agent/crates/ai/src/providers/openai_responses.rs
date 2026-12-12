@@ -1,5 +1,8 @@
 //! OpenAI Responses API provider (`/v1/responses`).
 
+mod codex;
+pub use codex::codex_websocket_endpoint;
+
 use crate::event_stream::{
     create_assistant_message_event_stream_with_cancellation, AssistantMessageEventStream,
     AssistantMessageEventStreamProducer,
@@ -23,7 +26,7 @@ use crate::AiError;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub struct OpenAiResponsesProvider {
     id: String,
@@ -32,6 +35,7 @@ pub struct OpenAiResponsesProvider {
     require_auth: bool,
     http: reqwest::Client,
     models: Vec<Model>,
+    codex_pool: LazyLock<Arc<Mutex<codex::Pool>>>,
 }
 pub fn openai_responses_models() -> Vec<Model> {
     let mut model = Model::new(
@@ -71,6 +75,7 @@ impl OpenAiResponsesProvider {
             require_auth: true,
             http,
             models,
+            codex_pool: LazyLock::new(Arc::default),
         }
     }
 
@@ -89,6 +94,7 @@ impl OpenAiResponsesProvider {
             require_auth: true,
             http,
             models,
+            codex_pool: LazyLock::new(Arc::default),
         }
     }
 
@@ -135,7 +141,7 @@ impl OpenAiResponsesProvider {
         let mut opts = opts.clone();
         opts.signal = producer.cancellation_token();
         tokio::spawn(async move {
-            run_stream(&mut producer, http, &model, preparation, &opts).await;
+            run_stream(&mut producer, http, &model, preparation, &opts, None).await;
         });
         stream
     }
@@ -221,11 +227,16 @@ impl Provider for OpenAiResponsesProvider {
             self.require_auth,
             build_request,
         );
+        let attempt = if model.api == Api::OpenaiCodexResponses {
+            codex::Pool::checkout(&self.codex_pool, model, ctx, opts)
+        } else {
+            None
+        };
         let model = model.clone();
         let mut opts = opts.clone();
         opts.signal = producer.cancellation_token();
         tokio::spawn(async move {
-            run_stream(&mut producer, http, &model, preparation, &opts).await;
+            run_stream(&mut producer, http, &model, preparation, &opts, attempt).await;
         });
         stream
     }
@@ -1414,12 +1425,42 @@ fn apply_api_key(
     }
 }
 
+enum Transport {
+    Sse(SseEventStream),
+    WebSocket(Box<codex::Stream>),
+}
+
+enum Event {
+    Sse(crate::providers::anthropic::sse::ServerSentEvent),
+    WebSocket(Value),
+}
+
+impl Transport {
+    async fn next(
+        &mut self,
+        flush: Option<tokio::time::Instant>,
+        opts: &SimpleStreamOptions,
+    ) -> Option<Result<Option<Event>, AiError>> {
+        match self {
+            Self::Sse(events) => events
+                .next_event_before(flush)
+                .await
+                .map(|event| event.map(|ev| ev.map(Event::Sse))),
+            Self::WebSocket(ws) => ws
+                .next_before(flush, opts)
+                .await
+                .map(|event| event.map(|value| Some(Event::WebSocket(value)))),
+        }
+    }
+}
+
 async fn run_stream(
     p: &mut AssistantMessageEventStreamProducer,
     http: reqwest::Client,
     model: &Model,
     preparation: Result<PreparedRequest, String>,
     opts: &SimpleStreamOptions,
+    attempt: Option<codex::Attempt>,
 ) {
     let mut out = AssistantMessage::empty(
         model.api.clone(),
@@ -1440,85 +1481,130 @@ async fn run_stream(
         }
     };
     let url = url.unwrap_or_else(|| responses_url(model));
-    let timeout = opts.request_timeout();
-    let signal = opts.signal.clone();
-    let mut builder = http.post(&url).timeout(timeout);
-    for (name, value) in headers {
-        builder = builder.header(name, value);
-    }
-    let request = match super::request::PreparedJsonRequest::new(builder, &body) {
-        Ok(request) => request,
-        Err(error) => {
-            emit_error(
-                p,
-                &mut out,
-                format!("failed to encode request: {error}"),
-                false,
-            )
-            .await;
+    let started = tokio::time::Instant::now();
+    let ws = if let Some(attempt) = attempt {
+        attempt
+            .start(&http, &url, &headers, &body, opts, &mut out)
+            .await
+    } else {
+        None
+    };
+    let mut events = if let Some(stream) = ws {
+        drop(body);
+        drop(headers);
+        Transport::WebSocket(Box::new(stream))
+    } else {
+        // A rejected socket can have delivered response.created but never
+        // anything visible. Don't associate its metadata with the HTTP turn.
+        out.response_id = None;
+        out.response_model = None;
+        out.usage = Usage::zero();
+        if opts.signal.is_cancelled() {
+            emit_error(p, &mut out, "Request aborted", true).await;
             return;
         }
-    };
-    drop(body);
-    let response = retry_provider_request(move || { let request=request.clone(); let signal=signal.clone(); async move {
-        let response = tokio::select! { r=request.send()=>r?, _=signal.cancelled()=>return Err(AiError::Abort{message:"Request aborted".into()})};
-        if response.status().is_success() { Ok(response) } else { let status=response.status().as_u16(); let msg=response.text().await.unwrap_or_default(); Err(AiError::Http{status:Some(status),message:msg}) }
-    }}, opts.max_retries, opts.max_retry_delay, &opts.signal).await;
-    let response = match response {
-        Ok(r) => r,
-        Err(e) => {
-            emit_error(p, &mut out, e.to_string(), e.is_abort()).await;
+        let Some(timeout) = opts.request_timeout().checked_sub(started.elapsed()) else {
+            emit_error(p, &mut out, "Request timed out", false).await;
             return;
+        };
+        let mut builder = http.post(&url).timeout(timeout);
+        for (name, value) in headers {
+            builder = builder.header(name, value);
         }
+        let request = match super::request::PreparedJsonRequest::new(builder, &body) {
+            Ok(request) => request,
+            Err(error) => {
+                emit_error(
+                    p,
+                    &mut out,
+                    format!("failed to encode request: {error}"),
+                    false,
+                )
+                .await;
+                return;
+            }
+        };
+        drop(body);
+        let response = retry_provider_request(
+            || async {
+                let response = request.send().await?;
+                if response.status().is_success() {
+                    Ok(response)
+                } else {
+                    Err(AiError::Http {
+                        status: Some(response.status().as_u16()),
+                        message: response.text().await.unwrap_or_default(),
+                    })
+                }
+            },
+            opts.max_retries,
+            opts.max_retry_delay,
+            &opts.signal,
+        )
+        .await;
+        let response = match response {
+            Ok(r) => r,
+            Err(e) => {
+                emit_error(p, &mut out, e.to_string(), e.is_abort()).await;
+                return;
+            }
+        };
+        Transport::Sse(
+            SseEventStream::new(response, opts.signal.clone())
+                .with_idle_timeout(opts.stream_idle_timeout()),
+        )
     };
-    let mut events = SseEventStream::new(response, opts.signal.clone())
-        .with_idle_timeout(opts.stream_idle_timeout());
     let mut state = ResponsesStreamState::with_tools(custom_tool_properties);
-    // The stream contract exposes a pending assistant message immediately after
-    // the HTTP response is accepted, before the first output item arrives.
+    // Publish exactly one Start after the transport has committed.
     p.push(AssistantMessageEvent::Start {
         partial: Arc::new(out.clone()),
     })
     .await;
     loop {
-        let Some(next) = events.next_event_before(state.flush_deadline()).await else {
+        let Some(next) = events.next(state.flush_deadline(), opts).await else {
             state.flush_pending(&mut out, p).await;
             continue;
         };
         match next {
-            Ok(Some(ev)) => {
-                // A few OpenAI-compatible gateways still terminate with the
-                // Chat Completions-style `[DONE]` sentinel.  Treat it as a
-                // normal terminal marker, but surface every other malformed
-                // JSON frame instead of silently losing the real protocol
-                // error and reporting only an unexpected EOF later.
-                if ev.data.trim() == "[DONE]" {
-                    state.terminal = true;
-                    state.finish_open_slots(&mut out, p).await;
-                    finish(p, out, model, None, None).await;
-                    return;
-                }
-                if ev.data.trim().is_empty() {
-                    continue;
-                }
-                let value: Value = match serde_json::from_str(&ev.data) {
-                    Ok(v) => v,
-                    Err(error) => {
-                        state.flush_pending(&mut out, p).await;
-                        emit_error(
-                            p,
-                            &mut out,
-                            format!(
-                                "invalid OpenAI Responses SSE event: {error}; data={}",
-                                ev.data
-                            ),
-                            false,
-                        )
-                        .await;
-                        return;
+            Ok(Some(event)) => {
+                let (event_name, value) = match event {
+                    Event::WebSocket(value) => (None, value),
+                    Event::Sse(ev) => {
+                        // A few OpenAI-compatible gateways still terminate with the
+                        // Chat Completions-style `[DONE]` sentinel.  Treat it as a
+                        // normal terminal marker, but surface every other malformed
+                        // JSON frame instead of silently losing the real protocol
+                        // error and reporting only an unexpected EOF later.
+                        if ev.data.trim() == "[DONE]" {
+                            state.terminal = true;
+                            state.finish_open_slots(&mut out, p).await;
+                            finish(p, out, model, None, None).await;
+                            return;
+                        }
+                        if ev.data.trim().is_empty() {
+                            continue;
+                        }
+                        let value: Value = match serde_json::from_str(&ev.data) {
+                            Ok(v) => v,
+                            Err(error) => {
+                                state.flush_pending(&mut out, p).await;
+                                emit_error(
+                                    p,
+                                    &mut out,
+                                    format!(
+                                        "invalid OpenAI Responses SSE event: {error}; data={}",
+                                        ev.data
+                                    ),
+                                    false,
+                                )
+                                .await;
+                                return;
+                            }
+                        };
+                        (ev.event, value)
                     }
                 };
-                if !state.mark_sequence(&value) {
+                if matches!(events, Transport::Sse(_)) && !state.mark_sequence(&value) {
                     // A few gateways replay an SSE frame after reconnecting.
                     // Sequence numbers make those duplicates harmless.
                     continue;
@@ -1527,7 +1613,7 @@ async fn run_stream(
                 // field and put the discriminator only in the JSON payload.
                 // Preserve the wire event name when present, and use the
                 // payload type as a fallback for those gateways.
-                let kind = response_event_kind(ev.event.as_deref(), &value);
+                let kind = response_event_kind(event_name.as_deref(), &value);
                 match kind {
                     "response.created" => {
                         if let Some(response) = value.get("response") {
@@ -1760,6 +1846,11 @@ async fn run_stream(
                         state.finish_open_slots(&mut out, p).await;
                         let status = response_terminal_status(kind, resp, &value);
                         let incomplete_reason = response_incomplete_reason(resp, &value);
+                        if status == Some("completed") && !opts.signal.is_cancelled() {
+                            if let Transport::WebSocket(stream) = events {
+                                stream.complete(&out);
+                            }
+                        }
                         finish(p, out, model, status, incomplete_reason).await;
                         return;
                     }
@@ -2059,10 +2150,9 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
     }
     flush_pending_tool_results(&mut input, &mut pending, &mut completed, &index);
 
-    // Responses requests are replayed statelessly from the provider-neutral
-    // transcript. Disable server-side response storage so an omitted
-    // `previous_response_id` cannot change that contract.
-    let mut body = json!({"model":model.id,"input":input,"stream":true,"store":false});
+    // The complete transcript stays available until transport selection.
+    let mut body = json!({"model":model.id,"stream":true,"store":false});
+    body["input"] = Value::Array(input);
     if let Some(s) = &ctx.system_prompt {
         body["instructions"] = Value::String(s.clone());
     }
@@ -2122,6 +2212,11 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
     if let Some(params) = &model.sampling_params {
         if let Value::Object(map) = &mut body {
             for (k, v) in params {
+                if model.api == Api::OpenaiCodexResponses
+                    && matches!(k.as_str(), "input" | "prompt_cache_key")
+                {
+                    continue;
+                }
                 map.insert(k.clone(), v.clone());
             }
         }
@@ -2144,7 +2239,7 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
     body
 }
 
-/// ChatGPT's Codex endpoint speaks Responses SSE, but rejects the public
+/// ChatGPT's Codex endpoint speaks Responses, but rejects the public
 /// API's sampling/output limits and requires stateless encrypted reasoning.
 fn shape_codex_request(body: &mut Value) {
     let Some(object) = body.as_object_mut() else {
@@ -2162,6 +2257,7 @@ fn shape_codex_request(body: &mut Value) {
         "frequency_penalty",
         "stop",
         "prompt_cache_retention",
+        "previous_response_id",
     ] {
         object.remove(name);
     }
@@ -2834,6 +2930,7 @@ mod tests {
             &model,
             prepared,
             &opts,
+            None,
         )
         .await;
         drop(producer);

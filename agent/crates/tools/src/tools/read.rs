@@ -4,6 +4,7 @@
 //! `ReadImageProcessor` seam supports resize/convert implementations; without
 //! one, BMP images yield an omitted notice and other formats are inlined.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use agent::agent_tool::AgentTool;
@@ -23,6 +24,7 @@ use crate::file_io::{
 };
 use crate::image::{detect_supported_image_mime_type, encode_base64};
 use crate::path_utils::resolve_read_tool_path;
+use crate::tools::structure;
 use crate::tools::tool_context::ExecutionToolContext;
 use crate::truncate::{
     format_size, truncate_head, TruncationOptions, TruncationResult, DEFAULT_MAX_BYTES,
@@ -45,6 +47,114 @@ pub struct ReadInput {
     /// (`src/token_efficiency/README.md`).
     #[serde(default)]
     pub fresh: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReadRequest {
+    #[serde(flatten)]
+    input: ReadInput,
+    /// Exact inclusive 1-based lines, e.g. "12-16,40,60+3". Alternative to a path suffix.
+    ranges: Option<String>,
+    /// Exact unqualified declaration name, including its implementation.
+    symbol: Option<String>,
+    /// Skip automatic code outlines and omit separators/context from selections.
+    raw: Option<bool>,
+}
+
+const MAX_RANGES: usize = 16;
+
+#[derive(Clone, Copy)]
+struct LineRange {
+    start: u32,
+    count: u32,
+}
+
+fn parse_ranges(value: &str) -> Result<Vec<LineRange>, AgentError> {
+    let invalid = || AgentError::Validation("Expected 1-based lines such as 2-4,9,14+2".into());
+    let number = |s: &str| {
+        let digits = s.trim();
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        digits
+            .parse::<u32>()
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or_else(invalid)
+    };
+    if value.len() > 512 {
+        return Err(invalid());
+    }
+    let mut ranges = Vec::new();
+    let mut remaining = DEFAULT_MAX_LINES as u32;
+    for item in value.split(',') {
+        let (start, count) = if let Some((first, last)) = item.split_once('-') {
+            let start = number(first)?;
+            (
+                start,
+                number(last)?.checked_sub(start).ok_or_else(invalid)? + 1,
+            )
+        } else if let Some((first, n)) = item.split_once('+') {
+            (number(first)?, number(n)?)
+        } else {
+            (number(item)?, 1)
+        };
+        start.checked_add(count - 1).ok_or_else(invalid)?;
+        if ranges.len() == MAX_RANGES || count > remaining {
+            return Err(AgentError::Validation(format!(
+                "Select at most {MAX_RANGES} ranges and {DEFAULT_MAX_LINES} lines per read"
+            )));
+        }
+        remaining -= count;
+        ranges.push(LineRange { start, count });
+    }
+    Ok(ranges)
+}
+
+impl ReadRequest {
+    fn selectors(&mut self) -> Result<Vec<LineRange>, AgentError> {
+        let mut path = self.input.path.as_str();
+        if let Some(base) = path.strip_suffix(":raw") {
+            self.raw = Some(true);
+            path = base;
+        }
+        let mut ranges = self.ranges.as_deref();
+        if let Some((base, suffix)) = path.rsplit_once(':') {
+            if !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b',' | b' '))
+            {
+                if ranges.is_some() {
+                    return Err(AgentError::Validation(
+                        "Use ranges or a path selector, not both".into(),
+                    ));
+                }
+                ranges = Some(suffix);
+                path = base;
+                if let Some(base) = path.strip_suffix(":raw") {
+                    self.raw = Some(true);
+                    path = base;
+                }
+            }
+        }
+        if path.is_empty()
+            || self
+                .symbol
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 256)
+            || (ranges.is_some() && self.symbol.is_some())
+            || ((ranges.is_some() || self.symbol.is_some())
+                && (self.input.offset.is_some() || self.input.limit.is_some()))
+        {
+            return Err(AgentError::Validation(
+                "Provide a path and at most one of ranges, symbol, or offset/limit".into(),
+            ));
+        }
+        let selection = ranges.map(parse_ranges).transpose()?.unwrap_or_default();
+        self.input.path.truncate(path.len());
+        Ok(selection)
+    }
 }
 
 /// Structured details for the read tool. Mirrors TS `ReadToolDetails`.
@@ -118,14 +228,14 @@ pub struct ReadTool {
 
 impl ReadTool {
     fn schema() -> Tool {
-        let params = schemars::schema_for!(ReadInput);
+        let params = schemars::schema_for!(ReadRequest);
         Tool {
             name: "read".to_string(),
             description: format!(
-                "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). \
-                 Images are sent as attachments. For text files, output is truncated to {DEFAULT_MAX_LINES} \
-                 lines or {kb}KB (whichever is hit first). Use offset/limit for large files. When you need \
-                 the full file, continue with offset until complete.",
+                "Read text or images (jpg, png, gif, webp, bmp). Large local Rust, JS, TS/TSX and Python \
+                 files open as outlines. Read exact lines with path 'file.rs:12-20,45,70+3' or use symbol \
+                 for an implementation. Append :raw or set raw=true for plain source. Use offset/limit \
+                 to page through text ({DEFAULT_MAX_LINES} lines or {kb}KB per call).",
                 kb = DEFAULT_MAX_BYTES / 1024
             ),
             parameters: ai::types::Schema::new(serde_json::to_value(params).unwrap_or_default()),
@@ -175,36 +285,88 @@ impl AgentTool for ReadTool {
         signal: CancellationToken,
         _on_update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
     ) -> Result<AgentToolResult, AgentError> {
-        let input: ReadInput = serde_json::from_value(params)
+        let mut request: ReadRequest = serde_json::from_value(params)
             .map_err(|e| AgentError::Validation(format!("read input invalid: {e}")))?;
-
-        if let Some(router) = &self.file_io {
-            if let Some(client) = router
+        let ranges = request.selectors()?;
+        let input = request.input;
+        let raw = request.raw.unwrap_or(false);
+        let client = match &self.file_io {
+            Some(router) => router
                 .select(FileIOOperation::Read)
                 .await
+                .map_err(|e| file_err_to_agent(e.into()))?,
+            None => None,
+        };
+        let abs = if client.is_some() {
+            resolve_client_path(self.env.cwd(), &input.path)
                 .map_err(|e| file_err_to_agent(e.into()))?
-            {
-                let abs = resolve_client_path(self.env.cwd(), &input.path)
-                    .map_err(|e| file_err_to_agent(e.into()))?;
-                // Text only: never sniff extensions or fetch host image bytes.
-                return client_text_result(&client, &abs, &input, &signal).await;
-            }
+        } else {
+            resolve_read_tool_path(&*self.env, &input.path, Some(&signal))
+                .await
+                .map_err(file_err_to_agent)?
+        };
+        if !ranges.is_empty() {
+            return exact_ranges(&*self.env, client.as_ref(), &abs, &ranges, raw, &signal).await;
         }
-
-        let abs = resolve_read_tool_path(&*self.env, &input.path, Some(&signal))
-            .await
-            .map_err(file_err_to_agent)?;
+        if let (Some(client), None) = (&client, &request.symbol) {
+            return client_text_result(client, &abs, &input, &signal).await;
+        }
         let offset = u64::from(input.offset.unwrap_or(1).max(1));
         let max_lines = input
             .limit
             .map_or(DEFAULT_MAX_LINES, |limit| limit as usize)
             .min(DEFAULT_MAX_LINES);
-        let bytes = match self
-            .env
-            .read_tool_file(&abs, offset, max_lines, Some(&signal))
-            .await
-            .map_err(file_err_to_agent)?
-        {
+        let by_symbol = request.symbol.is_some();
+        let language = if by_symbol || (!raw && input.offset.is_none() && input.limit.is_none()) {
+            structure::language(Path::new(&abs))
+        } else {
+            None
+        };
+        if by_symbol && language.is_none() {
+            return Err(AgentError::Validation(
+                "Symbol reads support Rust, JS, TS/TSX and Python".into(),
+            ));
+        }
+        let mut file = if let Some(client) = client {
+            let text = client
+                .read_text(&abs, FileIOReadRange::Complete, &signal)
+                .await
+                .map_err(|e| file_err_to_agent(e.into()))?;
+            ReadToolFile::Complete(text.into_bytes())
+        } else {
+            self.env
+                .read_tool_file(&abs, offset, max_lines, Some(&signal))
+                .await
+                .map_err(file_err_to_agent)?
+        };
+        if let Some(language) = language {
+            let mut snapshot;
+            let source = match &mut file {
+                ReadToolFile::Complete(bytes) => Some(bytes),
+                _ => {
+                    snapshot = source_snapshot(&*self.env, &abs, &signal).await?;
+                    snapshot.as_mut()
+                }
+            };
+            if let Some(bytes) = source {
+                if let Some(text) =
+                    structure::analyze(bytes, language, request.symbol, raw, &signal).await?
+                {
+                    return Ok(AgentToolResult {
+                        content: vec![TextContentOrImage::text(text)],
+                        details: serde_json::json!({"partial":true, "outline": !by_symbol}),
+                        ..Default::default()
+                    });
+                }
+            }
+            if by_symbol {
+                return Err(AgentError::Tool(
+                    "Symbol reads need complete UTF-8 source up to 1 MiB. Use line ranges instead."
+                        .into(),
+                ));
+            }
+        }
+        let bytes = match file {
             ReadToolFile::Complete(bytes) => bytes,
             ReadToolFile::Page {
                 mut text,
@@ -222,9 +384,9 @@ impl AgentTool for ReadTool {
                                 "[More lines in file. Use offset={next} to continue.]"
                             ));
                         }
-                        serde_json::json!({ "next_offset": next })
+                        serde_json::json!({ "next_offset": next, "partial": true })
                     }
-                    None => serde_json::Value::Null,
+                    None => serde_json::json!({"partial":true}),
                 };
                 return Ok(AgentToolResult {
                     content: vec![TextContentOrImage::text(text)],
@@ -238,6 +400,7 @@ impl AgentTool for ReadTool {
                         "[Line {offset} exceeds the {} display limit. Use offset={} to try the next line.]",
                         format_size(DEFAULT_MAX_BYTES), offset + 1,
                     ))],
+                    details: serde_json::json!({"partial":true}),
                     ..Default::default()
                 });
             }
@@ -250,12 +413,10 @@ impl AgentTool for ReadTool {
 
         // Image path.
         if let Some(mime) = detect_supported_image_mime_type(&bytes) {
-            return Ok(image_result(
-                mime,
-                &bytes,
-                &self.options,
-                self.image_processor.as_deref(),
-            ));
+            let mut result =
+                image_result(mime, &bytes, &self.options, self.image_processor.as_deref());
+            result.details = serde_json::json!({"partial":true});
+            return Ok(result);
         }
 
         // Text path.
@@ -335,10 +496,13 @@ impl AgentTool for ReadTool {
         };
 
         let details_value = match details {
-            Some(t) => serde_json::to_value(ReadToolDetails {
-                truncation: Some(t),
-            })
-            .unwrap_or(serde_json::Value::Null),
+            Some(t) => serde_json::json!({"partial":true, "truncation":t}),
+            None if input.offset.is_some()
+                || input.limit.is_some()
+                || matches!(text_content, std::borrow::Cow::Owned(_)) =>
+            {
+                serde_json::json!({"partial":true})
+            }
             None => serde_json::Value::Null,
         };
         Ok(AgentToolResult {
@@ -347,6 +511,136 @@ impl AgentTool for ReadTool {
             ..Default::default()
         })
     }
+}
+
+/// Large native files normally yield a single display page. Read only a known,
+/// bounded length from one opened generation, even if the path changes or grows.
+async fn source_snapshot(
+    env: &dyn ExecutionEnv,
+    path: &str,
+    signal: &CancellationToken,
+) -> Result<Option<Vec<u8>>, AgentError> {
+    let read = async {
+        let Some(reader) = env.open_read_file(path).await? else {
+            return Ok(None);
+        };
+        let Some(len) = reader.byte_len().await? else {
+            return Ok(None);
+        };
+        if len == 0 || len > structure::MAX_SOURCE_BYTES as u64 {
+            return Ok(None);
+        }
+        reader.read_range(0, len as usize).await.map(Some)
+    };
+    tokio::select! {
+        biased;
+        _ = signal.cancelled() => Err(file_err_to_agent(crate::FileError::aborted().with_path(path))),
+        result = read => result.map_err(file_err_to_agent),
+    }
+}
+
+async fn exact_ranges(
+    env: &dyn ExecutionEnv,
+    client: Option<&FileIOSnapshot>,
+    path: &str,
+    ranges: &[LineRange],
+    raw: bool,
+    signal: &CancellationToken,
+) -> Result<AgentToolResult, AgentError> {
+    let too_large = || {
+        AgentError::Tool(format!(
+            "Selection exceeds {}. Request fewer lines.",
+            format_size(DEFAULT_MAX_BYTES)
+        ))
+    };
+    let mut output = String::new();
+    let mut complete = if client.is_none() && ranges.len() > 1 {
+        source_snapshot(env, path, signal)
+            .await?
+            .map(range_source)
+            .transpose()?
+    } else {
+        None
+    };
+    for (index, &LineRange { start, count }) in ranges.iter().enumerate() {
+        crate::env::check_cancel_file(Some(signal), Some(path)).map_err(file_err_to_agent)?;
+        let mut page = None;
+        if let Some(client) = client {
+            let mut text = client
+                .read_text(
+                    path,
+                    FileIOReadRange::Lines {
+                        offset_1based: start,
+                        limit: count,
+                    },
+                    signal,
+                )
+                .await
+                .map_err(|e| file_err_to_agent(e.into()))?;
+            if text.ends_with('\n') {
+                text.pop();
+            }
+            page = Some(text);
+        } else if complete.is_none() {
+            match env
+                .read_tool_file(path, u64::from(start), count as usize, Some(signal))
+                .await
+                .map_err(file_err_to_agent)?
+            {
+                ReadToolFile::Complete(bytes) => complete = Some(range_source(bytes)?),
+                ReadToolFile::Page { text, next_offset } => {
+                    if next_offset.is_some_and(|n| n < u64::from(start) + u64::from(count)) {
+                        return Err(too_large());
+                    }
+                    page = Some(text);
+                }
+                ReadToolFile::OversizedFirstLine => return Err(too_large()),
+                ReadToolFile::OffsetPastEnd { total_lines } => {
+                    return Err(AgentError::Tool(format!(
+                        "Offset {start} is beyond end of file ({total_lines} lines total)"
+                    )));
+                }
+            }
+        }
+        let selected = if let Some((text, total)) = &complete {
+            if start as usize > *total {
+                return Err(AgentError::Tool(format!(
+                    "Offset {start} is beyond end of file ({total} lines total)"
+                )));
+            }
+            line_window(text, start as usize - 1, Some(count), *total).0
+        } else {
+            page.as_deref().unwrap()
+        };
+        if index > 0 {
+            output.push('\n');
+        }
+        if !raw && ranges.len() > 1 {
+            use std::fmt::Write;
+            writeln!(output, "[lines {start}-{}]", start + (count - 1)).unwrap();
+        }
+        if output.len() + selected.len() > DEFAULT_MAX_BYTES {
+            return Err(too_large());
+        }
+        output.push_str(selected);
+    }
+    Ok(AgentToolResult {
+        content: vec![TextContentOrImage::text(output)],
+        details: serde_json::json!({"partial":true}),
+        ..Default::default()
+    })
+}
+
+fn range_source(bytes: Vec<u8>) -> Result<(String, usize), AgentError> {
+    if detect_supported_image_mime_type(&bytes).is_some() {
+        return Err(AgentError::Tool(
+            "Line ranges require text, not images.".into(),
+        ));
+    }
+    let total = memchr::memchr_iter(b'\n', &bytes).count() + 1;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    Ok((text, total))
 }
 
 /// The backend has already applied offset. The sentinel proves only that more
@@ -410,7 +704,7 @@ async fn client_text_result(
     // client file. Do not serialize it as misleading file metadata.
     Ok(AgentToolResult {
         content: vec![TextContentOrImage::text(output)],
-        details: serde_json::Value::Null,
+        details: serde_json::json!({"partial":true}),
         ..Default::default()
     })
 }

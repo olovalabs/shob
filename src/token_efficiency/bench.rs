@@ -214,7 +214,7 @@ pub fn run_optimized(task: &Task, settings: &TokenEfficiencySettings) -> ArmResu
         let mut arg_tokens =
             estimate_tokens(&baseline_payload(step)) - estimate_tokens(&step.result);
 
-        // ---- before: anchor expansion, search short-circuit ----
+        // ---- before: anchor expansion ----
         let mut short_circuit: Option<String> = None;
         match super::hooks::intercept(&layer, &step.tool, &args) {
             super::hooks::Before::ShortCircuit(message) => short_circuit = Some(message),
@@ -231,9 +231,9 @@ pub fn run_optimized(task: &Task, settings: &TokenEfficiencySettings) -> ArmResu
         }
 
         let payload = if let Some(message) = short_circuit {
-            result.search_stubs += 1;
             message
         } else {
+            super::hooks::note_write(&layer, &step.tool, &args);
             match super::hooks::observe_result(&layer, &step.tool, &args, &step.result, false) {
                 super::hooks::After::Replace(replacement) => {
                     if step.tool == "read" {
@@ -252,6 +252,8 @@ pub fn run_optimized(task: &Task, settings: &TokenEfficiencySettings) -> ArmResu
         result.result_bytes += payload.len() as u64;
         result.final_prompt_tokens = history_tokens;
     }
+    result.search_stubs = layer.counters().search_hits;
+    result.minimized -= result.search_stubs;
     result
 }
 
@@ -517,6 +519,21 @@ mod tests {
         let result = run_optimized(&task(), &TokenEfficiencySettings::default());
         assert_eq!(result.read_stubs, 1);
         assert!(result.prompt_tokens < run_baseline(&task()).prompt_tokens);
+    }
+
+    #[test]
+    fn replay_counts_only_complete_duplicate_searches_as_stubs() {
+        let mut task = task();
+        for step in &mut task.steps {
+            step.tool = "find".into();
+            step.args = serde_json::json!({"pattern":"*.rs"});
+        }
+        let mut changed = task.steps[1].clone();
+        changed.result.push_str("new.rs");
+        task.steps.push(changed);
+        let result = run_optimized(&task, &TokenEfficiencySettings::default());
+        assert_eq!(result.search_stubs, 1);
+        assert_eq!(result.minimized, 0);
     }
 
     #[test]

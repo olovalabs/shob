@@ -1,6 +1,6 @@
 //! Mirrors `packages/agent/src/harness/compaction/compaction.ts` — the core
-//! compaction pipeline: `prepare_compaction` (cut-point selection + virtual
-//! retained-tail re-injection + file-op extraction), `compact` (split-turn TWO
+//! compaction pipeline: `prepare_compaction` (projection + cut-point selection
+//! + file-op extraction), `compact` (split-turn TWO
 //! LLM calls, invariant §10), `complete_simple_with_retries` (standalone
 //! summary request, `CacheRetention::None` + fresh `session_id`), the
 //! summarization prompts, `combine_usage`, and the `CompactionError` type.
@@ -37,14 +37,16 @@ use ai::{CacheRetention, Model, Provider, SimpleStreamOptions, ThinkingLevel};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::compaction::cut_point::find_cut_point;
+use crate::compaction::cut_point::message_cut_point;
 use crate::compaction::tokens::{
     build_session_context, compute_file_lists, create_file_ops, estimate_context_tokens,
     extract_file_ops_from_message, format_file_operations, serialize_conversation, FileOperations,
 };
 use crate::messages::convert_to_llm;
-use crate::messages::{create_branch_summary_message, create_compaction_summary_message};
-use crate::session::types::{Entry, EntryBase, MessageEntry};
+use crate::messages::{
+    compaction_summary_data, create_branch_summary_message, create_compaction_summary_message,
+};
+use crate::session::types::Entry;
 use crate::types::{CompactionSettings, RetryPolicy};
 
 // ---------------------------------------------------------------------------
@@ -195,16 +197,6 @@ pub fn get_message_from_entry_for_compaction(entry: &Entry) -> Option<AgentMessa
     get_message_from_entry(entry)
 }
 
-/// The timestamp carried by an `AgentMessage` (each variant stores one).
-fn agent_message_timestamp(message: &AgentMessage) -> i64 {
-    match message {
-        AgentMessage::User(u) => u.timestamp,
-        AgentMessage::Assistant(a) => a.timestamp,
-        AgentMessage::ToolResult(t) => t.timestamp,
-        AgentMessage::Custom(c) => c.timestamp,
-    }
-}
-
 // ---------------------------------------------------------------------------
 // extractFileOperations — seeds from prev compaction details + summarized msgs
 // ---------------------------------------------------------------------------
@@ -265,124 +257,49 @@ pub fn prepare_compaction(
         return Ok(None);
     }
 
-    let prev_compaction_index = path_entries
+    let messages = build_session_context(path_entries).messages;
+    let tokens_before = estimate_context_tokens(&messages).tokens;
+    Ok(Some(prepare_projected(
+        messages,
+        settings,
+        tokens_before,
+        path_entries,
+    )))
+}
+
+pub(super) fn prepare_projected(
+    mut messages: Vec<AgentMessage>,
+    settings: CompactionSettings,
+    tokens_before: i64,
+    entries: &[Entry],
+) -> CompactionPreparation {
+    let previous_summary = messages
+        .first()
+        .and_then(compaction_summary_data)
+        .map(|s| s.summary);
+    if previous_summary.is_some() {
+        messages.remove(0);
+    }
+    let cut = message_cut_point(&messages, settings.keep_recent_tokens);
+    let retained_tail = messages.split_off(cut.first_kept_entry_index);
+    let previous = entries
         .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, e)| matches!(e, Entry::Compaction(_)))
-        .map(|(i, _)| i);
-
-    let (previous_summary, compactable_entries): (Option<String>, Vec<Entry>) =
-        match prev_compaction_index {
-            Some(i) => {
-                let prev = match &path_entries[i] {
-                    Entry::Compaction(c) => c.clone(),
-                    _ => unreachable!("prev_compaction_index points at a compaction"),
-                };
-                let prev_summary = prev.summary.clone();
-                let prev_id = prev.base.id.clone();
-                let prev_seq = prev.base.seq;
-                let mut virtual_entries: Vec<Entry> = Vec::with_capacity(prev.retained_tail.len());
-                for (idx, message) in prev.retained_tail.iter().enumerate() {
-                    let id = format!("{prev_id}:retained:{idx}");
-                    let parent_id = if idx == 0 {
-                        Some(prev_id.clone())
-                    } else {
-                        Some(format!("{prev_id}:retained:{}", idx - 1))
-                    };
-                    let timestamp = agent_message_timestamp(message);
-                    virtual_entries.push(Entry::Message(MessageEntry {
-                        base: EntryBase {
-                            entry_type: "message".into(),
-                            id,
-                            seq: prev_seq,
-                            parent_id,
-                            timestamp,
-                        },
-                        message: message.clone(),
-                        terminate: None,
-                    }));
-                }
-                // `…virtualRetainedEntries, ...pathEntries.slice(prevCompactionIndex + 1)`.
-                let rest: Vec<Entry> = path_entries[i + 1..].to_vec();
-                virtual_entries.extend(rest);
-                (Some(prev_summary), virtual_entries)
-            }
-            None => (None, path_entries.to_vec()),
-        };
-
-    let boundary_end = compactable_entries.len();
-
-    // `tokensBefore` uses the ORIGINAL path entries (not compactable), matching
-    // TS `buildSessionContext(pathEntries).messages`.
-    let tokens_before =
-        estimate_context_tokens(&build_session_context(path_entries).messages).tokens;
-
-    let cut_point = find_cut_point(
-        &compactable_entries,
-        0,
-        boundary_end,
-        settings.keep_recent_tokens,
-    );
-    let history_end = if cut_point.is_split_turn {
-        cut_point
-            .turn_start_index
-            .expect("is_split_turn ⇒ turn_start_index is Some")
-    } else {
-        cut_point.first_kept_entry_index
+        .rposition(|e| matches!(e, Entry::Compaction(_)));
+    let file_ops = extract_file_operations(&messages, entries, previous);
+    let turn_prefix_messages = match cut.turn_start_index {
+        Some(start) => messages.split_off(start),
+        None => Vec::new(),
     };
-
-    let mut messages_to_summarize: Vec<AgentMessage> = Vec::new();
-    for entry in compactable_entries.iter().take(history_end) {
-        if let Some(m) = get_message_from_entry_for_compaction(entry) {
-            messages_to_summarize.push(m);
-        }
-    }
-
-    let mut turn_prefix_messages: Vec<AgentMessage> = Vec::new();
-    if cut_point.is_split_turn {
-        let turn_start = cut_point
-            .turn_start_index
-            .expect("is_split_turn ⇒ turn_start_index is Some");
-        for entry in compactable_entries
-            .iter()
-            .take(cut_point.first_kept_entry_index)
-            .skip(turn_start)
-        {
-            if let Some(m) = get_message_from_entry_for_compaction(entry) {
-                turn_prefix_messages.push(m);
-            }
-        }
-    }
-
-    let mut retained_tail: Vec<AgentMessage> = Vec::new();
-    for entry in compactable_entries
-        .iter()
-        .skip(cut_point.first_kept_entry_index)
-    {
-        if let Some(m) = get_message_from_entry_for_compaction(entry) {
-            retained_tail.push(m);
-        }
-    }
-
-    let mut file_ops =
-        extract_file_operations(&messages_to_summarize, path_entries, prev_compaction_index);
-    if cut_point.is_split_turn {
-        for msg in &turn_prefix_messages {
-            extract_file_ops_from_message(msg, &mut file_ops);
-        }
-    }
-
-    Ok(Some(CompactionPreparation {
-        messages_to_summarize,
+    CompactionPreparation {
+        messages_to_summarize: messages,
         turn_prefix_messages,
         retained_tail,
-        is_split_turn: cut_point.is_split_turn,
+        is_split_turn: cut.is_split_turn,
         tokens_before,
         previous_summary,
         file_ops,
         settings,
-    }))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -683,7 +600,12 @@ pub async fn generate_summary_with_usage(
     }
 
     let text = Content::text_only(&response.content, "\n");
-    Ok((text, response.usage.clone()))
+    if text.trim().is_empty() {
+        return Err(CompactionError::summarization_failed(
+            "Empty compaction summary",
+        ));
+    }
+    Ok((text, response.usage))
 }
 
 /// `generateTurnPrefixSummary`. Same shape as the history summary but with the
@@ -738,7 +660,12 @@ pub async fn generate_turn_prefix_summary(
     }
 
     let text = Content::text_only(&response.content, "\n");
-    Ok((text, response.usage.clone()))
+    if text.trim().is_empty() {
+        return Err(CompactionError::summarization_failed(
+            "Empty compaction summary",
+        ));
+    }
+    Ok((text, response.usage))
 }
 
 // ---------------------------------------------------------------------------
@@ -754,10 +681,19 @@ pub async fn compact(
     preparation: &CompactionPreparation,
     opts: &CompactionLlmOptions,
 ) -> Result<CompactResult, CompactionError> {
+    if opts.signal.is_cancelled() {
+        return Err(CompactionError::aborted("Compaction cancelled"));
+    }
     let (summary, usage) =
         if preparation.is_split_turn && !preparation.turn_prefix_messages.is_empty() {
             let (history_text, history_usage) = if preparation.messages_to_summarize.is_empty() {
-                ("No prior history.".to_string(), None)
+                (
+                    preparation
+                        .previous_summary
+                        .clone()
+                        .unwrap_or_else(|| "No prior history.".into()),
+                    None,
+                )
             } else {
                 let (t, u) = generate_summary_with_usage(
                     &preparation.messages_to_summarize,
@@ -792,26 +728,52 @@ pub async fn compact(
             (t, Some(u))
         };
 
-    let (read_files, modified_files) = compute_file_lists(&preparation.file_ops);
-    let file_ops_text = format_file_operations(&read_files, &modified_files);
-    let summary = format!("{summary}{file_ops_text}");
-
-    Ok(CompactResult {
+    if opts.signal.is_cancelled() {
+        return Err(CompactionError::aborted("Compaction cancelled"));
+    }
+    Ok(checkpoint(
         summary,
-        tokens_before: preparation.tokens_before,
+        preparation.tokens_before,
         usage,
-        retained_tail: preparation.retained_tail.clone(),
+        preparation.retained_tail.clone(),
+        &preparation.file_ops,
+    ))
+}
+
+pub(super) fn checkpoint(
+    mut summary: String,
+    tokens_before: i64,
+    usage: Option<Usage>,
+    mut retained_tail: Vec<AgentMessage>,
+    file_ops: &FileOperations,
+) -> CompactResult {
+    let (read_files, modified_files) = compute_file_lists(file_ops);
+    if usage.is_some() {
+        summary.push_str(&format_file_operations(&read_files, &modified_files));
+    }
+    // Old provider usage describes a different prefix. Keep it on the original
+    // durable messages, not as a token-count anchor on the projected copies.
+    for message in &mut retained_tail {
+        if let AgentMessage::Assistant(a) = message {
+            a.usage = Usage::zero();
+        }
+    }
+    CompactResult {
+        summary,
+        tokens_before,
+        usage,
+        retained_tail,
         details: Some(CompactionDetails {
             read_files,
             modified_files,
         }),
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::types::EntryBase;
+    use crate::session::types::{EntryBase, MessageEntry};
 
     #[test]
     fn compaction_inherits_total_and_idle_timeouts() {

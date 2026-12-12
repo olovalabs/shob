@@ -1,5 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
 use url::Url;
 
 pub(super) async fn map(cwd: &Path) -> Result<Value> {
@@ -21,7 +22,7 @@ pub(super) async fn map(cwd: &Path) -> Result<Value> {
         .await
         .map_err(err)?;
     let capped = bytes.len() == 512 * 1024;
-    if !capped && !git._child.status().await.map_err(err)?.success() {
+    if !capped && !git.child.0.status().await.map_err(err)?.success() {
         return Err("Repository map requires a Git worktree".into());
     }
     let mut files = Vec::new();
@@ -62,64 +63,96 @@ pub(super) async fn map(cwd: &Path) -> Result<Value> {
 
 impl Worker {
     pub(super) async fn send_rpc(&mut self, msg: Value) -> Result<()> {
-        let body = msg.to_string();
-        let packet = format!("Content-Length: {}\r\n\r\n{body}", body.len());
-        self.input.write_all(packet.as_bytes()).await.map_err(err)?;
-        self.input.flush().await.map_err(err)
+        write_frame(&mut self.input, msg).await
     }
 
     pub(super) async fn frame(&mut self) -> Result<Value> {
-        let mut size = None;
-        for _ in 0..16 {
-            let line = self.line(4096).await?;
-            if line.trim().is_empty() {
-                break;
-            }
-            if let Some((key, value)) = line.split_once(':')
-                && key.eq_ignore_ascii_case("Content-Length")
-            {
-                size = value.trim().parse::<usize>().ok();
-            }
-        }
-        let size = size
-            .filter(|v| *v <= 4194304)
-            .ok_or("Invalid protocol frame")?;
-        let mut body = vec![0; size];
-        self.output.read_exact(&mut body).await.map_err(err)?;
-        serde_json::from_slice(&body).map_err(err)
+        read_frame(&mut self.output).await
     }
+}
 
-    async fn response(&mut self, id: i64) -> Result<Value> {
-        loop {
-            let msg = self.frame().await?;
-            if msg.get("method").is_some() {
-                if let Some(key) = msg.get("id") {
-                    self.send_rpc(json!({"jsonrpc":"2.0","id":key,"error":{"code":-32601,"message":"Unsupported client request"}})).await?;
-                }
-                continue;
-            }
-            if msg["id"] == id {
-                if let Some(error) = msg.get("error") {
-                    return Err(error.to_string());
-                }
-                return Ok(msg["result"].clone());
-            }
+async fn write_frame(input: &mut ChildStdin, msg: Value) -> Result<()> {
+    let body = msg.to_string();
+    let header = format!("Content-Length: {}\r\n\r\n", body.len());
+    input.write_all(header.as_bytes()).await.map_err(err)?;
+    input.write_all(body.as_bytes()).await.map_err(err)?;
+    input.flush().await.map_err(err)
+}
+
+async fn read_frame(output: &mut BufReader<ChildStdout>) -> Result<Value> {
+    let mut size = None;
+    for _ in 0..16 {
+        let line = Worker::line(output, 4096).await?;
+        if line.trim().is_empty() {
+            break;
+        }
+        if let Some((key, value)) = line.split_once(':')
+            && key.eq_ignore_ascii_case("Content-Length")
+        {
+            size = value.trim().parse::<usize>().ok();
         }
     }
+    let size = size
+        .filter(|v| *v <= 4194304)
+        .ok_or("Invalid protocol frame")?;
+    let mut body = vec![0; size];
+    output.read_exact(&mut body).await.map_err(err)?;
+    serde_json::from_slice(&body).map_err(err)
+}
+
+pub(super) const ACTIONS: &[&str] = &[
+    "symbols",
+    "workspace_symbols",
+    "definition",
+    "hover",
+    "references",
+    "implementations",
+    "diagnostics",
+    "rename",
+];
+
+const MAX_SERVERS: usize = 3;
+const MAX_OPEN: usize = 8;
+const MAX_SOURCE: u64 = 2 * 1024 * 1024;
+
+type Slot = Arc<smol::lock::Mutex<Option<Server>>>;
+
+struct Entry {
+    root: PathBuf,
+    name: &'static str,
+    slot: Slot,
 }
 
 #[derive(Default)]
-pub(super) struct Index(smol::lock::Mutex<Option<Server>>);
-
-struct Server {
-    name: &'static str,
-    base: String,
-    worker: Worker,
-    id: i64,
-    document: Option<(String, [u8; 32])>,
-}
+pub(super) struct Index(Mutex<VecDeque<Entry>>);
 
 impl Index {
+    fn slot(&self, root: &Path, name: &'static str) -> Result<Slot> {
+        let mut entries = self.0.lock().unwrap();
+        let entry = if let Some(i) = entries
+            .iter()
+            .position(|e| e.name == name && e.root == root)
+        {
+            entries.remove(i).unwrap()
+        } else {
+            if entries.len() == MAX_SERVERS {
+                let idle = entries
+                    .iter()
+                    .position(|e| Arc::strong_count(&e.slot) == 1)
+                    .ok_or("All language servers are busy")?;
+                entries.remove(idle);
+            }
+            Entry {
+                root: root.to_owned(),
+                name,
+                slot: Slot::default(),
+            }
+        };
+        let slot = entry.slot.clone();
+        entries.push_back(entry);
+        Ok(slot)
+    }
+
     pub(super) async fn query(&self, cwd: &Path, args: &Value) -> Result<Value> {
         let root = smol::fs::canonicalize(cwd).await.map_err(err)?;
         let path = smol::fs::canonicalize(root.join(args["path"].as_str().ok_or("path required")?))
@@ -128,134 +161,427 @@ impl Index {
         if !path.starts_with(&root) {
             return Err("File outside project".into());
         }
-        let (server, language, flags): (&str, &str, &[&str]) =
+        let (name, language, flags): (&str, &str, &[&str]) =
             match path.extension().and_then(|e| e.to_str()) {
                 Some("rs") => ("rust-analyzer", "rust", &[]),
-                Some("py") => ("pyright-langserver", "python", &["--stdio"]),
-                Some("ts") => ("typescript-language-server", "typescript", &["--stdio"]),
+                Some("py" | "pyi") => ("pyright-langserver", "python", &["--stdio"]),
+                Some("ts" | "mts" | "cts") => {
+                    ("typescript-language-server", "typescript", &["--stdio"])
+                }
                 Some("tsx") => (
                     "typescript-language-server",
                     "typescriptreact",
                     &["--stdio"],
                 ),
-                Some("js") => ("typescript-language-server", "javascript", &["--stdio"]),
+                Some("js" | "cjs" | "mjs") => {
+                    ("typescript-language-server", "javascript", &["--stdio"])
+                }
+                Some("jsx") => (
+                    "typescript-language-server",
+                    "javascriptreact",
+                    &["--stdio"],
+                ),
                 Some("go") => ("gopls", "go", &[]),
                 Some("c") => ("clangd", "c", &[]),
-                Some("cpp" | "h") => ("clangd", "cpp", &[]),
+                Some("cpp" | "cc" | "cxx" | "h" | "hpp") => ("clangd", "cpp", &[]),
                 _ => return Err("Unsupported language".into()),
             };
-        let meta = smol::fs::metadata(&path).await.map_err(err)?;
-        if !meta.is_file() || meta.len() > 2097152 {
-            return Err("Expected a source file up to 2 MiB".into());
-        }
-        let mut slot = self.0.lock().await;
-        let mut text = String::new();
-        smol::fs::File::open(&path)
-            .await
-            .map_err(err)?
-            .take(2097153)
-            .read_to_string(&mut text)
-            .await
-            .map_err(err)?;
-        if text.len() > 2097152 {
-            return Err("Source grew beyond 2 MiB".into());
-        }
-        let uri = Url::from_file_path(path)
+        let uri = Url::from_file_path(&path)
             .map_err(|_| "Invalid file URI")?
             .to_string();
-        let base = Url::from_directory_path(root)
-            .map_err(|_| "Invalid root URI")?
-            .to_string();
-        let cached = slot
+        let (method, params) = request_params(args, &uri)?;
+        let slot = self.slot(&root, name)?;
+        let mut guard = slot.lock().await;
+        let text = source(&path).await?;
+        // Only put a session back after a complete exchange. Dropping an
+        // interrupted future also drops its process and any partial frame.
+        let cached = guard
             .take()
-            .filter(|s| s.name == server && s.base == base && args["reset"] != true);
+            .filter(|s| args["reset"] != true && !s.reader.is_finished());
         let reused = cached.is_some();
-        let mut session = if let Some(session) = cached {
-            session
+        let mut server = if let Some(server) = cached {
+            server
         } else {
-            let mut worker = Worker::spawn(cwd, server, flags)?;
-            worker
-                .send_rpc(
-                    json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-                        "processId":std::process::id(),"rootUri":base,"capabilities":{},
-                        "workspaceFolders":[{"name":"project","uri":base}]
-                    }}),
-                )
-                .await?;
-            worker.response(1).await?;
-            worker
-                .send_rpc(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
-                .await?;
-            Server {
-                name: server,
-                base,
-                worker,
-                id: 1,
-                document: None,
+            Server::start(&root, Worker::spawn(&root, name, flags)?).await?
+        };
+        server.sync(path, &uri, text, language).await?;
+        let diagnostics = method == "textDocument/diagnostic";
+        let response = if diagnostics && !server.pull {
+            server.published(&uri).await
+        } else {
+            let mut response = server.request(method, params).await?;
+            if let Some(error) = response.get("error") {
+                let reason = error["message"].as_str().unwrap_or("Language server error");
+                Err(reason[..reason.floor_char_boundary(4096)].to_owned())
+            } else if diagnostics {
+                let items = response["result"]
+                    .get_mut("items")
+                    .map(Value::take)
+                    .unwrap_or_default();
+                bounded(items, true)
+            } else {
+                bounded(response["result"].take(), false)
             }
         };
-        session.id += 1;
-        let worker = &mut session.worker;
-        let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
-        match session.document.as_ref() {
-            Some((open, previous)) if open == &uri => {
-                if previous != &digest {
-                    worker.send_rpc(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
-                        "textDocument":{"uri":uri,"version":session.id},"contentChanges":[{"text":text}]
-                    }})).await?;
-                }
-            }
-            previous => {
-                if let Some((open, _)) = previous {
-                    worker.send_rpc(json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":open}}})).await?;
-                }
-                worker.send_rpc(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
-                    "textDocument":{"uri":uri,"version":session.id,"languageId":language,"text":text}
-                }})).await?;
-            }
+        *guard = Some(server);
+        let (result, truncated) = response?;
+        let mut reply = json!({"server":name,"reused":reused,"truncated":truncated});
+        reply["result"] = result;
+        if method == "textDocument/rename" {
+            reply["applied"] = Value::Bool(false);
         }
-        session.document = Some((uri.clone(), digest));
-        let mut params = json!({"textDocument":{"uri":uri}});
-        let method = match args["action"].as_str() {
-            Some("symbols") => "textDocument/documentSymbol",
-            Some("hover") => "textDocument/hover",
-            Some("workspace_symbols") => {
-                let query = args["query"]
-                    .as_str()
-                    .filter(|q| !q.trim().is_empty() && q.len() <= 256)
-                    .ok_or("Provide a symbol query up to 256 bytes")?;
-                params = json!({"query":query});
-                "workspace/symbol"
-            }
-            Some("references") => {
-                params["context"] = json!({"includeDeclaration":true});
-                "textDocument/references"
-            }
-            _ => "textDocument/definition",
-        };
-        if !matches!(method, "textDocument/documentSymbol" | "workspace/symbol") {
-            let line = args["line"]
-                .as_u64()
-                .and_then(|n| n.checked_sub(1))
-                .ok_or("positive line required")?;
-            let col = args["column"].as_u64().unwrap_or(1).saturating_sub(1);
-            params["position"] = json!({"line":line,"character":col});
-        }
-        worker
-            .send_rpc(json!({"jsonrpc":"2.0","id":session.id,"method":method,"params":params}))
-            .await?;
-        let mut result = worker.response(session.id).await?;
-        *slot = Some(session);
-        let mut truncated = false;
-        if let Some(rows) = result.as_array_mut() {
-            truncated = rows.len() > 100;
-            rows.truncate(100);
-        }
-        if result.to_string().len() > 65536 {
-            return Err("Result exceeds 64 KiB. Narrow the query.".into());
-        }
-        Ok(json!({"server":server,"reused":reused,"result":result,"truncated":truncated}))
+        Ok(reply)
     }
+}
+
+fn request_params(args: &Value, uri: &str) -> Result<(&'static str, Value)> {
+    let mut params = json!({"textDocument":{"uri":uri}});
+    let method = match args["action"].as_str() {
+        Some("symbols") => return Ok(("textDocument/documentSymbol", params)),
+        Some("diagnostics") => return Ok(("textDocument/diagnostic", params)),
+        Some("workspace_symbols") => {
+            let query = args["query"]
+                .as_str()
+                .filter(|q| !q.trim().is_empty() && q.len() <= 256)
+                .ok_or("Provide a symbol query up to 256 bytes")?;
+            return Ok(("workspace/symbol", json!({"query":query})));
+        }
+        Some("definition") => "textDocument/definition",
+        Some("implementations") => "textDocument/implementation",
+        Some("hover") => "textDocument/hover",
+        Some("references") => {
+            params["context"] = json!({"includeDeclaration":true});
+            "textDocument/references"
+        }
+        Some("rename") => {
+            let name = args["new_name"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.len() <= 256 && !s.contains(char::is_control))
+                .ok_or("Provide new_name up to 256 bytes")?;
+            params["newName"] = Value::String(name.to_owned());
+            "textDocument/rename"
+        }
+        _ => return Err("Unknown language server operation".into()),
+    };
+    let line = args["line"]
+        .as_u64()
+        .and_then(|n| n.checked_sub(1))
+        .ok_or("positive line required")?;
+    let column = args["column"]
+        .as_u64()
+        .unwrap_or(1)
+        .checked_sub(1)
+        .ok_or("positive column required")?;
+    params["position"] = json!({"line":line,"character":column});
+    Ok((method, params))
+}
+
+async fn source(path: &Path) -> Result<String> {
+    let meta = smol::fs::metadata(path).await.map_err(err)?;
+    if !meta.is_file() || meta.len() > MAX_SOURCE {
+        return Err("Expected a source file up to 2 MiB".into());
+    }
+    let mut text = String::with_capacity(meta.len() as usize);
+    smol::fs::File::open(path)
+        .await
+        .map_err(err)?
+        .take(MAX_SOURCE + 1)
+        .read_to_string(&mut text)
+        .await
+        .map_err(err)?;
+    if text.len() as u64 > MAX_SOURCE {
+        return Err("Source grew beyond 2 MiB".into());
+    }
+    Ok(text)
+}
+
+type Output = (Value, bool);
+
+fn bounded(mut result: Value, diagnostics: bool) -> Result<Output> {
+    if diagnostics && !result.is_array() {
+        return Err("Server did not return a full diagnostic report".into());
+    }
+    let mut truncated = false;
+    if let Some(rows) = result.as_array_mut() {
+        truncated = rows.len() > 100;
+        if truncated {
+            rows.truncate(100);
+            rows.shrink_to_fit();
+        }
+    }
+    if result.to_string().len() > 65536 {
+        return Err("Result exceeds 64 KiB. Narrow the query.".into());
+    }
+    Ok((result, truncated))
+}
+
+struct Document {
+    path: PathBuf,
+    uri: String,
+    digest: [u8; 32],
+    end: (usize, usize),
+}
+
+struct Report {
+    version: i64,
+    latest: Option<Result<Output>>,
+}
+
+type Reports = Arc<Mutex<HashMap<String, Report>>>;
+
+enum Event {
+    Published,
+    Response(Value),
+}
+
+struct Server {
+    _child: Process,
+    input: Arc<smol::lock::Mutex<ChildStdin>>,
+    reader: smol::Task<()>,
+    events: smol::channel::Receiver<Result<Event>>,
+    reports: Reports,
+    open: VecDeque<Document>,
+    version: i64,
+    incremental: bool,
+    pull: bool,
+}
+
+impl Server {
+    async fn start(root: &Path, worker: Worker) -> Result<Self> {
+        let base = Url::from_directory_path(root).map_err(|_| "Invalid root URI")?;
+        let Worker {
+            child,
+            input,
+            mut output,
+        } = worker;
+        let input = Arc::new(smol::lock::Mutex::new(input));
+        let reports = Reports::default();
+        let (tx, events) = smol::channel::bounded(1);
+        // Drain pushes even between requests: a full stdout pipe can otherwise
+        // stall a warm server before it reads our next document change.
+        let reader = {
+            let reports = reports.clone();
+            let input = input.clone();
+            smol::spawn(async move {
+                loop {
+                    if let Err(error) = receive(&mut output, &input, &reports, &tx).await {
+                        let _ = tx.send(Err(error)).await;
+                        break;
+                    }
+                }
+            })
+        };
+        let mut server = Self {
+            _child: child,
+            input,
+            reader,
+            events,
+            reports,
+            open: VecDeque::new(),
+            version: 0,
+            incremental: false,
+            pull: false,
+        };
+        let init = server.request("initialize", json!({
+            "processId":std::process::id(),"rootUri":base.as_str(),
+            "capabilities":{
+                "textDocument":{"diagnostic":{},"publishDiagnostics":{"versionSupport":true}},
+                "workspace":{"workspaceEdit":{"documentChanges":true},"applyEdit":false}
+            },
+            "workspaceFolders":[{"name":"project","uri":base.as_str()}]
+        })).await?;
+        let caps = &init["result"]["capabilities"];
+        if !caps.is_object() {
+            return Err("Language server initialization failed".into());
+        }
+        server.pull = caps["diagnosticProvider"].is_object() || caps["diagnosticProvider"] == true;
+        server.incremental =
+            caps["textDocumentSync"] == 2 || caps["textDocumentSync"]["change"] == 2;
+        server
+            .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
+            .await?;
+        Ok(server)
+    }
+
+    async fn send(&mut self, msg: Value) -> Result<()> {
+        let mut input = self.input.lock().await;
+        write_frame(&mut input, msg).await
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.version += 1;
+        let mut msg = json!({"jsonrpc":"2.0","id":self.version,"method":method});
+        msg["params"] = params;
+        self.send(msg).await?;
+        loop {
+            if let Event::Response(response) = self.events.recv().await.map_err(err)??
+                && response["id"] == self.version
+            {
+                return Ok(response);
+            }
+        }
+    }
+
+    async fn published(&mut self, uri: &str) -> Result<Output> {
+        loop {
+            if let Some(report) = self.reports.lock().unwrap()[uri].latest.clone() {
+                return report;
+            }
+            self.events.recv().await.map_err(err)??;
+        }
+    }
+
+    async fn close(&mut self, doc: Document) -> Result<()> {
+        self.reports.lock().unwrap().remove(&doc.uri);
+        self.send(json!({"jsonrpc":"2.0","method":"textDocument/didClose",
+            "params":{"textDocument":{"uri":doc.uri}}}))
+            .await
+    }
+
+    async fn sync(&mut self, path: PathBuf, uri: &str, text: String, language: &str) -> Result<()> {
+        let current = self
+            .open
+            .iter()
+            .position(|doc| doc.path == path)
+            .and_then(|i| self.open.remove(i));
+        if self.open.len() == MAX_OPEN {
+            let oldest = self.open.pop_front().unwrap();
+            self.close(oldest).await?;
+        }
+        for _ in 0..self.open.len() {
+            let doc = self.open.pop_front().unwrap();
+            // Never follow a previously open path that now redirects elsewhere.
+            if !smol::fs::canonicalize(&doc.path)
+                .await
+                .is_ok_and(|path| path == doc.path)
+            {
+                self.close(doc).await?;
+                continue;
+            }
+            match source(&doc.path).await {
+                Ok(text) => self.update(doc, text).await?,
+                Err(_) => self.close(doc).await?,
+            }
+        }
+        if let Some(doc) = current {
+            self.update(doc, text).await
+        } else {
+            let doc = Document {
+                path,
+                uri: uri.to_owned(),
+                digest: Sha256::digest(text.as_bytes()).into(),
+                end: end_position(&text),
+            };
+            self.invalidate(uri);
+            let mut msg = json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri,"version":self.version,"languageId":language}
+            }});
+            msg["params"]["textDocument"]["text"] = Value::String(text);
+            self.send(msg).await?;
+            self.open.push_back(doc);
+            Ok(())
+        }
+    }
+
+    fn invalidate(&mut self, uri: &str) {
+        self.version += 1;
+        self.reports.lock().unwrap().insert(
+            uri.to_owned(),
+            Report {
+                version: self.version,
+                latest: None,
+            },
+        );
+    }
+
+    async fn update(&mut self, mut doc: Document, text: String) -> Result<()> {
+        let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        if digest != doc.digest {
+            self.invalidate(&doc.uri);
+            let mut msg = json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":doc.uri,"version":self.version},"contentChanges":[{}]
+            }});
+            let change = &mut msg["params"]["contentChanges"][0];
+            if self.incremental {
+                change["range"] = json!({"start":{"line":0,"character":0},"end":{"line":doc.end.0,"character":doc.end.1}});
+            }
+            doc.end = end_position(&text);
+            doc.digest = digest;
+            change["text"] = Value::String(text);
+            self.send(msg).await?;
+        }
+        self.open.push_back(doc);
+        Ok(())
+    }
+}
+
+fn end_position(text: &str) -> (usize, usize) {
+    let line = text.bytes().filter(|b| *b == b'\n').count();
+    let last = text.rsplit('\n').next().unwrap_or_default();
+    (line, last.encode_utf16().count())
+}
+
+async fn receive(
+    output: &mut BufReader<ChildStdout>,
+    input: &smol::lock::Mutex<ChildStdin>,
+    reports: &Reports,
+    tx: &smol::channel::Sender<Result<Event>>,
+) -> Result<()> {
+    let mut msg = read_frame(output).await?;
+    match msg["method"].as_str() {
+        None => tx.send(Ok(Event::Response(msg))).await.map_err(err)?,
+        Some(_) if msg.get("id").is_some() => {
+            // In particular never execute workspace/applyEdit.
+            let reply = json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32601,"message":"Unsupported client request"}});
+            let mut input = input.lock().await;
+            write_frame(&mut input, reply).await?;
+        }
+        Some("textDocument/publishDiagnostics") => {
+            let params = &mut msg["params"];
+            let rows = params
+                .get_mut("diagnostics")
+                .map(Value::take)
+                .unwrap_or_default();
+            if let Some(uri) = params["uri"].as_str()
+                && let Some(report) = reports.lock().unwrap().get_mut(uri)
+                && params["version"]
+                    .as_i64()
+                    .is_none_or(|v| v == report.version)
+            {
+                report.latest = Some(bounded(rows, true));
+                let _ = tx.try_send(Ok(Event::Published));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[test]
+fn language_sessions_evict_only_idle_least_recently_used_entries() {
+    let index = Index::default();
+    let slot = |path: &str| index.slot(Path::new(path), "clangd").unwrap();
+    let active = slot("a");
+    let b = Arc::downgrade(&slot("b"));
+    let c = Arc::downgrade(&slot("c"));
+    assert!(Arc::ptr_eq(&slot("b"), &b.upgrade().unwrap()));
+    let python = index.slot(Path::new("a"), "pyright-langserver").unwrap();
+    assert!(c.upgrade().is_none());
+    assert!(!Arc::ptr_eq(&python, &active));
+    assert!(Arc::ptr_eq(&slot("a"), &active));
+    let _busy = b.upgrade().unwrap();
+    assert!(index.slot(Path::new("d"), "clangd").is_err());
+}
+
+#[test]
+fn rename_requires_a_name_and_uses_utf16_coordinates() {
+    let mut args = json!({"action":"rename","line":2,"column":4});
+    assert!(request_params(&args, "file:///example.ts").is_err());
+    args["new_name"] = json!("value");
+    let (_, params) = request_params(&args, "file:///example.ts").unwrap();
+    assert_eq!(params["position"], json!({"line":1,"character":3}));
+    assert_eq!(params["newName"], "value");
+    assert_eq!(end_position("a\r\n𐐀 "), (1, 3));
 }
 
 #[test]
@@ -286,6 +612,23 @@ fn syncs_current_sources_without_restarting_the_index() {
             assert_eq!(result["reused"], reused);
             assert_eq!(result["result"][0]["name"], name);
         }
+        let file = root.path().join("a.c");
+        let source = "int foo(void){int x=1;return x;}\n";
+        std::fs::write(&file, source).unwrap();
+        let proposal = deadline(
+            10,
+            index.query(
+                root.path(),
+                &json!({
+                    "action":"rename","path":"a.c","line":1,"column":19,"new_name":"value"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(proposal["applied"], false);
+        assert!(proposal["result"].is_object(), "{proposal}");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), source);
     });
 }
 
@@ -294,7 +637,7 @@ fn syncs_current_sources_without_restarting_the_index() {
 fn rpc_handles_interleaved_notifications_and_replies() {
     smol::block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let mut server = Worker::spawn(
+        let worker = Worker::spawn(
             dir.path(),
             python(),
             &[
@@ -307,18 +650,60 @@ def send(obj):
     body=json.dumps(obj).encode()
     sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n'%len(body)+body)
     sys.stdout.buffer.flush()
+def read():
+    size=int(sys.stdin.buffer.readline().split(b':')[1])
+    sys.stdin.buffer.readline()
+    return json.loads(sys.stdin.buffer.read(size))
+request=read()
 send({"method":"window/logMessage","params":{}})
-send({"id":7,"method":"unsupported"})
-size=int(sys.stdin.buffer.readline().split(b':')[1])
-sys.stdin.buffer.readline()
-reply=json.loads(sys.stdin.buffer.read(size))
+send({"id":7,"method":"workspace/applyEdit"})
+reply=read()
 assert reply["id"]==7 and reply["error"]["code"]==-32601
-send({"id":2,"result":[{"name":"test"}]})
+send({"id":request["id"],"result":{"capabilities":{"textDocumentSync":2}}})
+assert read()["method"]=="initialized"
+first=read()["params"]["textDocument"]
+edit=read()["params"]
+assert edit["textDocument"]["uri"]==first["uri"]
+assert edit["contentChanges"][0]["range"]["end"]=={"line":0,"character":2}
+assert edit["contentChanges"][0]["text"]=="updated"
+second=read()["params"]["textDocument"]
+assert first["uri"]!=second["uri"]
+for doc, message in [(edit["textDocument"],"new"), (first,"old")]:
+    send({"method":"textDocument/publishDiagnostics","params":dict(doc, diagnostics=[{"message":message}])})
+request=read()
+send({"id":request["id"],"result":[{"name":"test"}]})
 "#,
             ],
         )
         .unwrap();
-        let result = deadline(5, server.response(2)).await.unwrap();
-        assert_eq!(result[0]["name"], "test");
+        let mut server = deadline(5, Server::start(dir.path(), worker))
+            .await
+            .unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let first = root.join("first.py");
+        let uri = Url::from_file_path(&first).unwrap().to_string();
+        server
+            .sync(first.clone(), &uri, "𐐀".into(), "python")
+            .await
+            .unwrap();
+        std::fs::write(first, "updated").unwrap();
+        server
+            .sync(
+                root.join("second.py"),
+                "file:///second.py",
+                "value".into(),
+                "python",
+            )
+            .await
+            .unwrap();
+        let result = deadline(
+            5,
+            server.request("workspace/symbol", json!({"query":"test"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["result"][0]["name"], "test");
+        let (report, _) = deadline(5, server.published(&uri)).await.unwrap();
+        assert_eq!(report[0]["message"], "new");
     });
 }

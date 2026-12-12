@@ -42,7 +42,7 @@ pub(crate) fn is_truthy_env_flag(value: Option<&str>) -> bool {
     })
 }
 
-pub(crate) fn offline_env_enabled() -> bool {
+pub fn offline_env_enabled() -> bool {
     is_truthy_env_flag(std::env::var(SHOB_OFFLINE_ENV).ok().as_deref())
 }
 

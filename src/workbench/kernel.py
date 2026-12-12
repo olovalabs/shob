@@ -8,8 +8,11 @@ import traceback
 class Output:
     def __init__(self):
         self.text = ""
+        self.truncated = False
     def write(self, chunk):
-        self.text += chunk[:max(0, 16000 - len(self.text))]
+        remaining = 16000 - len(self.text)
+        self.truncated |= len(chunk) > remaining
+        self.text += chunk[:remaining]
         return len(chunk)
     def flush(self):
         pass
@@ -21,7 +24,7 @@ for line in sys.stdin:
     ok = True
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
-            tree = ast.parse(json.loads(line)["code"], "<cell>")
+            tree = ast.parse(json.loads(line), "<cell>")
             last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
             exec(compile(tree, "<cell>", "exec"), scope)
             if last:
@@ -31,4 +34,4 @@ for line in sys.stdin:
         except BaseException:
             ok = False
             traceback.print_exc(limit=8)
-    print(json.dumps({"ok": ok, "output": out.text}), flush=True)
+    print(json.dumps({"ok": ok, "output": out.text, "truncated": out.truncated}), flush=True)

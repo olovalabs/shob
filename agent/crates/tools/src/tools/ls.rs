@@ -47,6 +47,9 @@ pub struct LsInput {
         alias = "src"
     )]
     pub path: Option<String>,
+    /// Return the full result even if already in the conversation.
+    #[serde(default)]
+    pub fresh: Option<bool>,
     /// Maximum number of entries to return (default 500).
     #[serde(default)]
     pub limit: Option<u32>,

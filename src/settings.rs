@@ -234,6 +234,7 @@ pub struct AppSettings {
     /// Token-reduction layer. Every field defaults to a working value, so an
     /// older `settings.json` without this key behaves as intended.
     pub token_efficiency: crate::token_efficiency::TokenEfficiencySettings,
+    pub auto_recall_project_notes: bool,
     /// Idle-session reclamation. Missing in older files, so it defaults on.
     pub memory: MemorySettings,
     #[serde(skip_serializing_if = "crate::shortcuts::Overrides::is_empty")]
@@ -280,6 +281,7 @@ impl Default for AppSettings {
             window: None,
             restore: RestoreOptions::default(),
             token_efficiency: crate::token_efficiency::TokenEfficiencySettings::default(),
+            auto_recall_project_notes: false,
             memory: MemorySettings::default(),
             keybinds: Default::default(),
         }
@@ -574,6 +576,7 @@ mod tests {
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
+            auto_recall_project_notes: true,
             sidebar: SavedSidebar {
                 visible: false,
                 width: 300.0,

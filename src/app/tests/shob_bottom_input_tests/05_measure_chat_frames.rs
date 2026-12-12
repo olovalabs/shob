@@ -578,8 +578,8 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
         _ => None,
     }).expect("structured proposal received");
     let implementation = run(TurnMode::ImplementPlan, &plan.implementation_prompt());
-    assert!(implementation.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: true, output, .. } if name == "write" && output.contains("Use codemode"))));
-    assert!(!cwd.join("direct-marker.txt").exists());
+    assert!(implementation.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, .. } if name == "write")));
+    assert_eq!(std::fs::read_to_string(cwd.join("direct-marker.txt")).unwrap(), "approved");
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "written");
 }
 
@@ -749,26 +749,35 @@ fn loopback_tool_workflow_benchmark() {
             "Benchmark one-pass context search.",
             ["codemode"].as_slice(),
         ),
+        (
+            "direct",
+            "Benchmark direct context search.",
+            ["grep"].as_slice(),
+        ),
     ]
     .map(|(name, prompt, tools)| {
         let bridge = AgentBridge::spawn_model(&cwd, Some("bench/fixture")).unwrap();
-        (name, prompt, tools, bridge, Vec::with_capacity(SAMPLES - 1))
+        (name, prompt, tools, bridge, Vec::with_capacity(SAMPLES - 1), Vec::with_capacity(SAMPLES - 1))
     });
     for sample in 0..SAMPLES {
         let expected_answer = format!(
             "workflow-{sample:02}-alpha.txt:2 engine=113\nworkflow-{sample:02}-beta.txt:2 engine=127"
         );
-        for (name, prompt, expected_tools, bridge, warm) in &mut workloads {
+        for (name, prompt, expected_tools, bridge, warm, first_tool) in &mut workloads {
             let prompt = format!("{prompt} {sample:02}");
             let start = Instant::now();
             bridge.send_prompt(&prompt).unwrap();
             let mut answer = String::new();
             let mut tools = Vec::new();
             let mut answer_time = None;
+            let mut tool_time = None;
             'turn: loop {
                 assert!(bridge.poll_requests().is_empty());
                 for event in bridge.poll() {
                     match event {
+                        AgentEvent::ToolStart { .. } => {
+                            tool_time.get_or_insert_with(|| start.elapsed().as_micros());
+                        }
                         AgentEvent::ToolEnd {
                             name, output, failed, ..
                         } => {
@@ -798,15 +807,18 @@ fn loopback_tool_workflow_benchmark() {
                 println!("workflow variant={name} cold_answer_us={elapsed}");
             } else {
                 warm.push(elapsed);
+                first_tool.push(tool_time.expect("tool start before the answer"));
             }
         }
     }
-    for (name, _, _, _, mut warm) in workloads {
+    for (name, _, _, _, mut warm, mut first_tool) in workloads {
+        first_tool.sort_unstable();
+        let first_tool_p50 = first_tool[first_tool.len().div_ceil(2) - 1];
         warm.sort_unstable();
         let p50 = warm[warm.len().div_ceil(2) - 1];
         let p95 = warm[(warm.len() * 95).div_ceil(100) - 1];
         println!(
-            "workflow variant={name} warm_n={} answer_p50_us={p50} answer_p95_us={p95}",
+            "workflow variant={name} warm_n={} first_tool_p50_us={first_tool_p50} answer_p50_us={p50} answer_p95_us={p95}",
             warm.len(),
         );
     }

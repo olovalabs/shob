@@ -75,8 +75,8 @@ impl AgentTool for MeasuredTool {
         self.tool.schema()
     }
 
-    fn model_tool_filter(&self) -> Option<fn(&str) -> bool> {
-        self.tool.model_tool_filter()
+    fn speculative_tool(&self) -> Option<&dyn agent::agent_tool::SpeculativeTool> {
+        self.tool.speculative_tool()
     }
 
     fn validation_schema(&self) -> &Tool {

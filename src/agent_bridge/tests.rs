@@ -8,6 +8,15 @@ fn automatic_approval_only_covers_existing_workspace_files() {
     let args = |path: &str| serde_json::json!({"path": path});
     assert!(super::workspace_edit("edit", &args("file"), &workspace));
     assert!(super::workspace_edit("write", &args("file"), &workspace));
+    assert!(super::workspace_edit("ast_edit", &args("file"), &workspace));
+    let many = |files: &[&str]| {
+        let files = files.iter().map(|path| args(path)).collect::<Vec<_>>();
+        super::workspace_edit("edit_many", &serde_json::json!({"files":files}), &workspace)
+    };
+    assert!(many(&["file"]));
+    assert!(!many(&["file", "../outside"]));
+    assert!(!many(&["file", "new"]));
+    assert!(!many(&[]));
     assert!(!super::workspace_edit("bash", &args("file"), &workspace));
     assert!(!super::workspace_edit("write", &args("new"), &workspace));
     assert!(!super::workspace_edit(

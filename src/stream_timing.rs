@@ -306,6 +306,8 @@ struct TurnTrace {
     sent: Instant,
     warm: bool,
     provider_request: Option<Instant>,
+    first_tool: bool,
+    first_edit: bool,
     last_tool_end: Option<Instant>,
     first: [Option<Instant>; 2],
     applied: [Option<Instant>; 2],
@@ -382,6 +384,8 @@ pub fn turn_sent(trace: u64, warm: bool) {
             sent: Instant::now(),
             warm,
             provider_request: None,
+            first_tool: false,
+            first_edit: false,
             last_tool_end: None,
             first: [None; 2],
             applied: [None; 2],
@@ -390,6 +394,27 @@ pub fn turn_sent(trace: u64, warm: bool) {
             settled: false,
         },
     );
+}
+
+pub(crate) fn turn_tool_started(trace: u64, name: &str) {
+    if !enabled() {
+        return;
+    }
+    let mut turns = lock(&TURNS);
+    let Some(turn) = turns.get_mut(&trace) else {
+        return;
+    };
+    let first = !std::mem::replace(&mut turn.first_tool, true);
+    let edit = matches!(name, "edit" | "edit_many" | "ast_edit" | "write")
+        && !std::mem::replace(&mut turn.first_edit, true);
+    let sent = turn.sent;
+    drop(turns);
+    if first {
+        record_since("turn.send_to_first_tool", sent);
+    }
+    if edit {
+        record_since("turn.send_to_first_edit_attempt", sent);
+    }
 }
 
 /// The provider request was handed to the HTTP client. Fired from the
@@ -402,10 +427,11 @@ pub fn turn_provider_request(trace: u64) {
     let Some(turn) = turns.get_mut(&trace) else {
         return;
     };
-    if turn.provider_request.is_some() {
+    if let Some(previous) = turn.provider_request.replace(Instant::now()) {
+        drop(turns);
+        record_since("turn.provider_request_interval", previous);
         return;
     }
-    turn.provider_request = Some(Instant::now());
     let sent = turn.sent;
     let label = phase_label(turn.warm, "send_to_provider");
     drop(turns);

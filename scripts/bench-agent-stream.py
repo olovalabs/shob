@@ -31,7 +31,7 @@ TOOL_SAMPLES = 5  # Must match loopback_tool_latency_benchmark.
 TOOL_WORKLOADS = {
     "Benchmark short shell.": [("bash", {"command": "printf ready"})],
     "Benchmark independent reads.": [
-        ("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"}),
+        ("read", {"path": "alpha.txt", "fresh": True}), ("read", {"path": "beta.txt", "fresh": True}),
     ],
     "Benchmark noisy failure.": [("bash", {"command": (
         "i=0; while [ \"$i\" -lt 64 ]; do "
@@ -49,6 +49,7 @@ WORKFLOW_PROMPTS = {
     "Benchmark separate search and read.": ("separate", 3),
     "Benchmark grouped search and read.": ("grouped", 2),
     "Benchmark one-pass context search.": ("context", 2),
+    "Benchmark direct context search.": ("direct", 2),
 }
 WORKFLOW_SAMPLES = 21  # Includes one cold turn; must match loopback_tool_workflow_benchmark.
 WORKFLOW_HIT = r"^(workflow-\d{2}-[a-z]+\.txt):(\d+): workflow_marker$"
@@ -66,9 +67,11 @@ def workflow_reply(messages, sample, variant):
     results = [message for message in turn if message["role"] == "tool"]
     if not results:
         grep = {"pattern": "workflow_marker", "literal": True, "glob": f"workflow-{sample}-*.txt"}
-        if variant in {"separate", "context"}:
-            if variant == "context":
+        if variant in {"separate", "context", "direct"}:
+            if variant != "separate":
                 grep["afterContext"] = 1
+            if variant == "direct":
+                return [("grep", grep)], None
             return [("codemode", {"code": f"return await tools.grep({json.dumps(grep)});"})], None
         script = (
             '// @options: {"timeout_ms":5000}\n'
@@ -81,7 +84,7 @@ def workflow_reply(messages, sample, variant):
         return [("codemode", {"code": script})], None
     if variant != "separate" and len(results) == 1:
         output = re.sub(r"^Script completed \(\d+ ms\)\n", "", results[0]["content"]).strip()
-        if variant == "context":
+        if variant in {"context", "direct"}:
             expected = "\n".join(f"{path}:1: workflow_marker\n{path}-2- {value}"
                                  for path, value in files.items())
         else:
@@ -147,14 +150,14 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 time.sleep(self.server.workflow_provider_delay)
         elif "Plan the fixture change." in prompts:
             advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
-            if not {"codemode", "propose_plan"} <= advertised or advertised & {"read", "grep", "write", "batch"}:
+            if not {"codemode", "propose_plan", "read", "grep", "write", "batch", "ast_grep", "edit_many"} <= advertised:
                 self.send_error(400, f"Unexpected Plan Mode tool declarations: {sorted(advertised)}")
                 return
             system = "\n".join(message["content"] for message in messages if message["role"] == "system")
             standalone, _, _ = system.partition("\nGuidelines:")
             tool_lines = {line.partition(" — ")[0].strip() for line in standalone.splitlines()}
-            if tool_lines & {"- read", "- grep", "- write", "- batch"}:
-                self.send_error(400, "System prompt lists Codemode tools as standalone tools")
+            if not {"- read", "- grep", "- write", "- batch"} <= tool_lines:
+                self.send_error(400, "System prompt is missing direct workspace tools")
                 return
             if messages[-1]["role"] == "tool":
                 tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
@@ -174,9 +177,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                          )})]
         elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts):
             if messages[-1]["role"] != "tool":
-                # Simulate a model using a stale direct tool name despite the declarations.
-                tools = [("write", {"path": "direct-marker.txt", "content": "must not run"})]
-            elif "Use codemode" in messages[-1]["content"]:
+                tools = [("write", {"path": "direct-marker.txt", "content": "approved"})]
+            elif messages[-2]["tool_calls"][0]["function"]["name"] == "write":
                 tools = [("codemode", {"code": "return await tools.write({path: 'plan-marker.txt', content: 'written'});"})]
         fail = any("Fail request." in prompt for prompt in prompts)
         if gemini and run_tools:
@@ -413,7 +415,7 @@ def main():
                     (cwd / path).write_text(f"workflow_marker\n{value}\n", encoding="utf-8")
             print(f"workflow simulated_provider_delay_ms={args.workflow_provider_delay_ms}", flush=True)
             subprocess.run([args.test_executable, "loopback_tool_workflow_benchmark", "--ignored", "--nocapture"],
-                           env=dict(env, SHOB_TOKEN_EFFICIENCY="0"), check=True, timeout=120)
+                           env=env, check=True, timeout=120)
             prompts = [prompt for _, prompt in server.requests]
             expected = [f"{prompt} {sample:02}" for sample in range(WORKFLOW_SAMPLES)
                         for prompt, (_, count) in WORKFLOW_PROMPTS.items() for _ in range(count)]

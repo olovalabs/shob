@@ -52,42 +52,59 @@ pub use prefix::{PrefixGuard, PrefixSnapshot};
 
 use std::sync::Arc;
 
-use embedded::{AfterToolCallResult, BeforeToolCallResult, TextContentOrImage};
+use embedded::{
+    AfterToolCallResult, AgentMessage, BeforeToolCallResult, Content, TextContentOrImage,
+};
 
 /// Build the `after_tool_call` hook for one conversation.
 ///
-/// This is what `AgentHarnessOptions::after_tool_call` takes. It does no I/O
-/// beyond a stat/hash of the file a tool just touched, and the harness calls it
-/// after the tool's own I/O has completed, off the GPUI thread.
+/// Nested results are program inputs, not deliveries to the model. Never
+/// minimize them or let them seed the parent's read/search history.
 pub fn after_tool_call(layer: Arc<TokenEfficiency>) -> embedded::AfterToolCall {
-    Arc::new(move |context, _cancel| {
-        let layer = Arc::clone(&layer);
-        let tool = context.tool_call.name.clone();
-        let args = context.args.clone();
-        let is_error = context.is_error;
-        // Do not copy a large tool body for invalidation-only calls or errors.
-        let settings = layer.settings();
-        let needs_text = !is_error
-            && ((settings.read_dedupe && tool == "read")
-                || (settings.search_cache && matches!(tool.as_str(), "grep" | "find" | "ls"))
-                || (settings.minimize_output && minimize::is_minimizable_tool(&tool)));
-        let text = needs_text.then(|| join_text(&context.result.content));
-        Box::pin(async move {
-            if is_error {
-                return None;
-            }
-            // Write-invalidation must happen even when the result itself is
-            // left alone, so it runs on both branches.
-            hooks::note_write(&layer, &tool, &args);
-            let text = text?;
-            match hooks::observe_result(&layer, &tool, &args, &text, is_error) {
+    Arc::new(move |context, cancel| {
+        let tool = context.tool_call.name.as_str();
+        let args = context.args;
+        if !context.is_error {
+            hooks::note_write(&layer, tool, args);
+        }
+        let direct = !context.is_error
+            && !cancel.is_cancelled()
+            && !embedded::is_child_execution()
+            && embedded::nested_parent().is_none();
+        let replacement = direct_text(direct, &context.result.content).and_then(|text| {
+            match hooks::observe_delivery(
+                &layer,
+                tool,
+                args,
+                text,
+                &context.result.details,
+                &context.tool_call.id,
+                |id| delivered(&context.context.messages, id, tool, text),
+            ) {
                 After::Continue => None,
-                After::Replace(replacement) => Some(AfterToolCallResult {
-                    content: Some(vec![TextContentOrImage::text(replacement)]),
+                After::Replace(body) => Some(AfterToolCallResult {
+                    content: Some(vec![TextContentOrImage::text(body)]),
                     ..AfterToolCallResult::default()
                 }),
             }
-        })
+        });
+        Box::pin(std::future::ready(replacement))
+    })
+}
+
+fn direct_text(direct: bool, content: &[TextContentOrImage]) -> Option<&str> {
+    match content {
+        [TextContentOrImage::Text(block)] if direct => Some(&block.text),
+        _ => None,
+    }
+}
+
+fn delivered(messages: &[AgentMessage], call_id: &str, tool: &str, text: &str) -> bool {
+    // If a very wide tool batch pushed the body out of this bounded tail, resend.
+    messages.iter().rev().take(128).any(|message| {
+        matches!(message, AgentMessage::ToolResult(result)
+            if !result.is_error && result.tool_call_id == call_id && result.tool_name == tool
+                && matches!(result.content.as_slice(), [Content::Text(block)] if block.text == text))
     })
 }
 
@@ -116,9 +133,8 @@ fn approved_edit(
 /// 1. This layer runs first, so an anchor edit is expanded *before* the approval
 ///    gate sees it. The gate is then judging the `oldText`/`newText` that will
 ///    actually be written, not an anchor it cannot display.
-/// 2. A cache short-circuit returns without consulting the gate: no tool runs,
-///    so there is nothing to approve.
-/// 3. The gate still runs on every path that executes a tool, and its veto wins.
+/// 2. Only invalid anchor edits are refused here. The gate runs on every
+///    executable call, including repeated reads and searches, and its veto wins.
 pub fn compose_before_hook(
     layer: Arc<TokenEfficiency>,
     existing: Option<embedded::BeforeToolCall>,
@@ -166,20 +182,15 @@ pub fn compose_before_hook(
     })
 }
 
-/// The layer's settings as configured in `settings.json`, with the environment
-/// switch applied. Read per session, so a settings change takes effect on the
-/// next conversation — the same behavior as the rest of `AppSettings`.
-pub fn settings_from_app() -> TokenEfficiencySettings {
-    crate::settings::load().token_efficiency.resolved()
-}
-
 /// Build the layer for a new conversation, or `None` when every feature is off.
 ///
 /// `None` rather than an inert instance, so the hooks are never installed: a
 /// layer that does nothing should not sit on the tool path taking a lock per
 /// call.
-pub fn layer_for_workspace(cwd: &std::path::Path) -> Option<Arc<TokenEfficiency>> {
-    let settings = settings_from_app();
+pub fn layer_for_workspace(
+    cwd: &std::path::Path,
+    settings: TokenEfficiencySettings,
+) -> Option<Arc<TokenEfficiency>> {
     if settings.is_inert() {
         return None;
     }
@@ -231,21 +242,6 @@ pub fn metrics_summary() -> Option<Summary> {
         .and_then(|slot| slot.as_ref().map(|sink| sink.summary().clone()))
 }
 
-/// Concatenate a result's text blocks. Images are ignored: the seam only
-/// replaces results whose savings are textual, and never drops an image block.
-pub fn join_text(content: &[TextContentOrImage]) -> String {
-    let mut out = String::new();
-    for block in content {
-        if let TextContentOrImage::Text(text) = block {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&text.text);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,44 +271,67 @@ mod tests {
         (layer, fs)
     }
 
-    fn text_block(text: &str) -> TextContentOrImage {
-        TextContentOrImage::text(text)
+    #[test]
+    fn nested_and_multiblock_results_are_never_replaced() {
+        let text = TextContentOrImage::text("body");
+        let image = TextContentOrImage::Image(
+            serde_json::from_value(serde_json::json!({
+                "type":"image", "data":"AA==", "mimeType":"image/png"
+            }))
+            .unwrap(),
+        );
+        assert_eq!(direct_text(false, std::slice::from_ref(&text)), None);
+        assert_eq!(direct_text(true, &[text, image]), None);
     }
 
     #[test]
-    fn join_text_combines_blocks() {
-        assert_eq!(join_text(&[text_block("a"), text_block("b")]), "a\nb");
-        assert_eq!(join_text(&[text_block("only")]), "only");
-        assert_eq!(join_text(&[]), "");
-    }
-
-    #[test]
-    fn the_after_hook_replaces_a_repeated_read() {
-        let (layer, fs) = layer();
-        fs.write("/a.rs", "fn main() {}\n");
-        let args = serde_json::json!({ "path": "/a.rs" });
-
+    fn dedupe_requires_the_previous_full_successful_result_in_history() {
+        let (layer, _) = layer();
+        let args = serde_json::json!({"path":"src"});
+        let body = "a.rs\n".repeat(100);
+        let message = |text: &str, error: bool| -> AgentMessage {
+            serde_json::from_value(serde_json::json!({
+                "kind":"tool_result", "role":"toolResult", "toolCallId":"previous",
+                "toolName":"ls", "content":[{"type":"text","text":text}],
+                "isError":error, "timestamp":0
+            }))
+            .unwrap()
+        };
+        let observe = |messages: &[AgentMessage]| {
+            hooks::observe_delivery(
+                &layer,
+                "ls",
+                &args,
+                &body,
+                &serde_json::Value::Null,
+                "previous",
+                |id| delivered(messages, id, "ls", &body),
+            )
+        };
+        assert_eq!(observe(&[]), After::Continue);
+        assert_eq!(observe(&[]), After::Continue);
+        assert_eq!(observe(&[message(&body, true)]), After::Continue);
         assert_eq!(
-            hooks::observe_result(&layer, "read", &args, "fn main() {}\n", false),
-            After::Continue,
-            "the first read returns the body"
+            observe(&[message("compacted preview", false)]),
+            After::Continue
         );
         assert!(matches!(
-            hooks::observe_result(&layer, "read", &args, "fn main() {}\n", false),
-            After::Replace(stub) if stub.contains("unchanged")
+            observe(&[message(&body, false)]),
+            After::Replace(_)
         ));
     }
 
     #[test]
     fn the_layer_is_shared_across_hooks() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "body\n");
+        let body = "a.rs\n".repeat(100);
+        fs.write("/a.rs", &body);
         let args = serde_json::json!({ "path": "/a.rs" });
-        hooks::observe_result(&layer, "read", &args, "body\n", false);
+        hooks::observe_result(&layer, "read", &args, &body, false);
 
         let clone = Arc::clone(&layer);
         assert!(matches!(
-            hooks::observe_result(&clone, "read", &args, "body\n", false),
+            hooks::observe_result(&clone, "read", &args, &body, false),
             After::Replace(_)
         ));
         assert_eq!(layer.counters().read_hits, 1);
@@ -321,14 +340,15 @@ mod tests {
     #[test]
     fn turn_advancement_is_measured_in_turns() {
         let (layer, fs) = layer();
-        fs.write("/a.rs", "body\n");
+        let body = "a.rs\n".repeat(100);
+        fs.write("/a.rs", &body);
         let args = serde_json::json!({ "path": "/a.rs" });
 
         layer.begin_turn(1);
-        hooks::observe_result(&layer, "read", &args, "body\n", false);
+        hooks::observe_result(&layer, "read", &args, &body, false);
         layer.begin_turn(2);
         assert!(matches!(
-            hooks::observe_result(&layer, "read", &args, "body\n", false),
+            hooks::observe_result(&layer, "read", &args, &body, false),
             After::Replace(stub) if stub.contains("turn 1")
         ));
     }

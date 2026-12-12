@@ -18,7 +18,7 @@
 //! The loop is fully testable without [`crate::Agent`] — `run_agent_loop` takes
 //! plain `AgentContext`/`AgentLoopConfig` + an `AgentEmitter`.
 
-use crate::agent_tool::AgentTool;
+use crate::agent_tool::{background, AgentTool};
 use crate::error::AgentError;
 use crate::events::{AgentEmitter, AgentEvent};
 use crate::hooks::AgentLoopConfig;
@@ -237,7 +237,39 @@ async fn run_loop(
     // `new_messages`, because it is already in the transcript.
     pending_assistant: Option<AssistantMessage>,
 ) -> Result<LoopOutcome, AgentError> {
-    let mut pending_assistant = pending_assistant;
+    let outcome = background::scope(
+        &config.signal,
+        emit,
+        // Keep the turn state off the stack across task-local scope and nested child runs.
+        Box::pin(run_turns(
+            current_context,
+            new_messages,
+            config,
+            emit,
+            stream_fn,
+            pending_assistant,
+        )),
+    )
+    .await?;
+    emit_event(
+        emit,
+        AgentEvent::AgentEnd {
+            messages: new_messages.clone(),
+        },
+    )
+    .await;
+    Ok(outcome)
+}
+
+async fn run_turns(
+    current_context: &mut AgentContext,
+    new_messages: &mut Vec<AgentMessage>,
+    config: &AgentLoopConfig,
+    emit: &Arc<dyn AgentEmitter>,
+    stream_fn: &StreamFn,
+    mut pending_assistant: Option<AssistantMessage>,
+) -> Result<LoopOutcome, AgentError> {
+    let mut reports: Vec<AgentMessage> = Vec::new();
     let mut provider_cache = ProviderMessageCache::new();
     let mut first_turn = true;
     // Check for steering messages at start (user may have typed while waiting).
@@ -249,11 +281,15 @@ async fn run_loop(
         let mut has_more_tool_calls = true;
 
         // Inner loop: process tool calls and steering messages.
-        while has_more_tool_calls || !pending_messages.is_empty() {
+        while has_more_tool_calls || !pending_messages.is_empty() || !reports.is_empty() {
             if !first_turn {
                 emit_event(emit, AgentEvent::TurnStart).await;
             } else {
                 first_turn = false;
+            }
+
+            if !reports.is_empty() {
+                append_worker_reports(emit, current_context, new_messages, &mut reports).await;
             }
 
             // Inject pending (steering/follow-up) messages before the next LLM call.
@@ -301,6 +337,7 @@ async fn run_loop(
                 }
             };
 
+            background::retain_offers(Some(&message));
             if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
                 let am = AgentMessage::Assistant(Box::new(message.clone()));
                 emit_event(
@@ -309,13 +346,6 @@ async fn run_loop(
                         message: am,
                         tool_results: Vec::new(),
                         pending_messages: pending_count(config),
-                    },
-                )
-                .await;
-                emit_event(
-                    emit,
-                    AgentEvent::AgentEnd {
-                        messages: new_messages.clone(),
                     },
                 )
                 .await;
@@ -359,6 +389,7 @@ async fn run_loop(
                 }
             }
 
+            background::retain_offers(None);
             if !tool_results.is_empty() {
                 if let Some(upd) = after_tool_results(
                     config,
@@ -413,15 +444,9 @@ async fn run_loop(
                 new_messages,
             )
             .await
-                && !(config.signal.is_cancelled() && !tool_calls.is_empty())
+                && !(config.signal.is_cancelled()
+                    && (!tool_calls.is_empty() || background::has_workers()))
             {
-                emit_event(
-                    emit,
-                    AgentEvent::AgentEnd {
-                        messages: new_messages.clone(),
-                    },
-                )
-                .await;
                 return Ok(LoopOutcome::Completed);
             }
 
@@ -430,8 +455,23 @@ async fn run_loop(
             // public callers return messages, not LoopOutcome, and the harness
             // derives/persists its authoritative outcome from that assistant.
             pending_messages = drain_steering(config).await;
-            if config.signal.is_cancelled() && !tool_calls.is_empty() {
+            let workers = background::has_workers();
+            if workers && !config.signal.is_cancelled() {
+                background::collect(false, &mut reports).await;
+                if !has_more_tool_calls && pending_messages.is_empty() && reports.is_empty() {
+                    pending_messages = drain_follow_up(config).await;
+                    if pending_messages.is_empty() {
+                        background::collect(true, &mut reports).await;
+                        pending_messages = drain_steering(config).await;
+                    }
+                }
+            }
+            if config.signal.is_cancelled() && (!tool_calls.is_empty() || workers) {
                 emit_event(emit, AgentEvent::TurnStart).await;
+                if workers {
+                    background::cancel_into(&mut reports).await;
+                    append_worker_reports(emit, current_context, new_messages, &mut reports).await;
+                }
                 let aborted = AgentMessage::Assistant(Box::new(AssistantMessage::terminal(
                     message.api.clone(),
                     message.provider.clone(),
@@ -479,13 +519,6 @@ async fn run_loop(
                     },
                 )
                 .await;
-                emit_event(
-                    emit,
-                    AgentEvent::AgentEnd {
-                        messages: new_messages.clone(),
-                    },
-                )
-                .await;
                 return Ok(LoopOutcome::Aborted);
             }
         }
@@ -499,14 +532,36 @@ async fn run_loop(
         break;
     }
 
-    emit_event(
-        emit,
-        AgentEvent::AgentEnd {
-            messages: new_messages.clone(),
-        },
-    )
-    .await;
     Ok(LoopOutcome::Completed)
+}
+
+// Run-owned messages, not user queue reservations.
+async fn append_worker_reports(
+    emit: &Arc<dyn AgentEmitter>,
+    context: &mut AgentContext,
+    new_messages: &mut Vec<AgentMessage>,
+    reports: &mut Vec<AgentMessage>,
+) {
+    for message in reports.drain(..) {
+        emit_event(
+            emit,
+            AgentEvent::MessageStart {
+                message_id: None,
+                message: message.clone(),
+            },
+        )
+        .await;
+        emit_event(
+            emit,
+            AgentEvent::MessageEnd {
+                message_id: None,
+                message: message.clone(),
+            },
+        )
+        .await;
+        context.messages.push(message.clone());
+        new_messages.push(message);
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -712,11 +767,6 @@ async fn stream_assistant_response(
     diagnostics.llm_messages = llm_messages.len();
 
     let context_build_started = diagnostics.enabled.then(Instant::now);
-    let tool_filters: Vec<_> = context
-        .tools
-        .iter()
-        .filter_map(|tool| tool.model_tool_filter())
-        .collect();
     let mut llm_context = ai::types::Context {
         system_prompt: if context.system_prompt.is_empty() {
             None
@@ -728,7 +778,6 @@ async fn stream_assistant_response(
             .tools
             .iter()
             .map(|tool| tool.schema())
-            .filter(|schema| tool_filters.iter().all(|keep| keep(&schema.name)))
             .cloned()
             .collect(),
     };
@@ -758,6 +807,7 @@ async fn stream_assistant_response(
     }
 
     let mut early = EarlyToolPreparation::default();
+    let mut streamed = StreamedWorkers::default();
     let mut thinking_started = HashMap::new();
     let mut thinking_durations = HashMap::new();
     let mut added_partial = false;
@@ -807,9 +857,21 @@ async fn stream_assistant_response(
                     thinking_durations.insert(*content_index, started.elapsed().as_millis() as u64);
                 }
             }
-            AssistantMessageEvent::ToolCallEnd { tool_call, .. }
-                if !config.signal.is_cancelled() =>
-            {
+            AssistantMessageEvent::ToolCallDelta {
+                content_index,
+                delta,
+                partial,
+            } if !config.signal.is_cancelled() => {
+                if let Some(Content::ToolCall(call)) = partial.content.get(*content_index) {
+                    streamed.observe(context, call, *content_index, Some(delta));
+                }
+            }
+            AssistantMessageEvent::ToolCallEnd {
+                tool_call,
+                content_index,
+                ..
+            } if !config.signal.is_cancelled() => {
+                streamed.observe(context, tool_call, *content_index, None);
                 early.prepare(context, tool_call);
             }
             _ => {}
@@ -1578,20 +1640,6 @@ async fn prepare_tool_call(
             };
         }
     };
-    if crate::tool_program::nested_parent().is_none()
-        && current_context
-            .tools
-            .iter()
-            .filter_map(|tool| tool.model_tool_filter())
-            .any(|keep| !keep(&tool_call.name))
-    {
-        return Prepared::Immediate {
-            result: create_error_tool_result(
-                "This tool is not available as a direct call. Use codemode to call workspace tools.",
-            ),
-            is_error: true,
-        };
-    }
 
     let (prepared_tool_call, validated_args) = match early
         .and_then(|early| early.take(tool_call, &tool))
@@ -1628,6 +1676,9 @@ async fn prepare_tool_call(
             };
         }
         if let Some(br) = before_result {
+            if br.block || br.args.as_ref().is_some_and(|args| args != &validated_args) {
+                background::dismiss(&tool_call.id);
+            }
             if let Some(replacement) = br.args {
                 validated_args = replacement;
             }
@@ -1682,8 +1733,240 @@ fn prepare_tool_arguments(tool: &dyn AgentTool, tool_call: &ToolCall) -> Prepare
     Ok((prepared_call, validated_args))
 }
 
-// Cache only preparation, not execution: durable intent, authorization, and
-// result handling all depend on the final assistant message.
+// A partial snapshot can contain repaired (unfinished) JSON. Only parse the
+// actual wire deltas, never an inferred closing quote/brace.
+#[derive(Default)]
+struct StreamedWorkers(Vec<(usize, Option<String>)>);
+
+impl StreamedWorkers {
+    fn observe(
+        &mut self,
+        context: &AgentContext,
+        call: &ToolCall,
+        index: usize,
+        delta: Option<&str>,
+    ) {
+        const LIMIT: usize = 8 * 1024;
+        if call.name != "subagent"
+            || call.id.trim().is_empty()
+            || call.id.len() > 512
+            || call.namespace.is_some()
+            || call.recorded.is_some()
+            || call.thought_signature.is_some()
+            || !background::available()
+        {
+            return;
+        }
+        let entry = match self.0.iter().position(|(i, _)| *i == index) {
+            Some(i) => &mut self.0[i].1,
+            None if self.0.len() < 4 => {
+                self.0.push((index, Some(String::new())));
+                &mut self.0.last_mut().unwrap().1
+            }
+            _ => return,
+        };
+        let Some(wire) = entry else { return };
+        let complete;
+        let call = if let Some(delta) = delta {
+            if wire.len().saturating_add(delta.len()) > LIMIT {
+                *entry = None;
+                return;
+            }
+            wire.push_str(delta);
+            if !delta.trim_end().ends_with('}') {
+                return;
+            }
+            let Ok(serde_json::Value::Object(args)) = serde_json::from_str(wire) else {
+                return;
+            };
+            complete = ToolCall {
+                kind: call.kind,
+                id: call.id.clone(),
+                name: call.name.clone(),
+                arguments: serde_json::Value::Object(args),
+                namespace: None,
+                recorded: None,
+                thought_signature: None,
+            };
+            &complete
+        } else {
+            if !wire.is_empty() {
+                return;
+            }
+            // No deltas (e.g. block-oriented providers): cap before copying.
+            let Some(args) = call.arguments.as_object() else {
+                return;
+            };
+            if args.len() > 5
+                || args.iter().any(|(key, value)| {
+                    key.len() > 32
+                        || value.is_object()
+                        || value.as_str().is_some_and(|s| s.len() > LIMIT)
+                        || value.as_array().is_some_and(|v| {
+                            v.len() > 4
+                                || v.iter()
+                                    .any(|s| s.as_str().is_none_or(|name| name.len() > 4))
+                        })
+                })
+            {
+                return;
+            }
+            call
+        };
+        *entry = None;
+        let Some(tool) = context
+            .tools
+            .iter()
+            .find(|tool| tool.schema().name == call.name)
+        else {
+            return;
+        };
+        let Some(worker) = tool.speculative_tool() else {
+            return;
+        };
+        if let Ok((_, args)) = prepare_tool_arguments(tool.as_ref(), call) {
+            background::speculate(worker, call, &args);
+        }
+    }
+}
+
+#[cfg(test)]
+mod streamed_worker_tests {
+    use super::*;
+    use crate::agent_tool::background::{SpeculativeTool, WorkerTask, WorkerUpdate};
+    use serde_json::{json, Value};
+    use std::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
+
+    struct Probe {
+        tool: ai::types::Tool,
+        launches: Mutex<Vec<CancellationToken>>,
+    }
+
+    impl SpeculativeTool for Probe {
+        fn start_worker(
+            &self,
+            _: &Value,
+            signal: CancellationToken,
+            _: WorkerUpdate,
+            _: bool,
+        ) -> Result<WorkerTask, AgentError> {
+            self.launches.lock().unwrap().push(signal.clone());
+            Ok(WorkerTask {
+                receipt: AgentToolResult::text("accepted"),
+                cancelled: AgentToolResult::text("cancelled"),
+                run: Box::pin(async move {
+                    signal.cancelled().await;
+                    AgentToolResult::text("cancelled")
+                }),
+                report: |result| {
+                    let [TextContentOrImage::Text(text)] = result.content.as_slice() else {
+                        unreachable!()
+                    };
+                    ai::types::UserMessage::new(text.text.clone(), 0).into()
+                },
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AgentTool for Probe {
+        fn schema(&self) -> &ai::types::Tool {
+            &self.tool
+        }
+        fn label(&self) -> &str {
+            "worker"
+        }
+        fn speculative_tool(&self) -> Option<&dyn SpeculativeTool> {
+            Some(self)
+        }
+        async fn execute(
+            &self,
+            id: &str,
+            params: Value,
+            _: CancellationToken,
+            _: WorkerUpdate,
+        ) -> Result<AgentToolResult, AgentError> {
+            background::launch(self, id, &params)
+        }
+    }
+
+    #[tokio::test]
+    async fn only_complete_wire_arguments_launch_once_and_abort_reclaims_the_task() {
+        let emitter: Arc<dyn AgentEmitter> = Arc::new(crate::CollectorEmitter::default());
+        let signal = CancellationToken::new();
+        let probe = Arc::new(Probe {
+            tool: ai::types::Tool {
+                name: "subagent".into(),
+                description: String::new(),
+                parameters: ai::types::Schema::new(
+                    json!({"type":"object","properties":{"task":{"type":"string"}},"required":["task"]}),
+                ),
+                constrained_sampling: None,
+            },
+            launches: Mutex::default(),
+        });
+        let context = AgentContext {
+            tools: vec![probe.clone()],
+            ..Default::default()
+        };
+        let Content::ToolCall(call) = Content::tool_call("id", "subagent", json!({"task":"find"}))
+        else {
+            unreachable!()
+        };
+        let mut message = AssistantMessage::empty(ai::Api::Faux, "test", "test", 0);
+        message.stop_reason = StopReason::ToolUse;
+        message.content.push(Content::ToolCall(call.clone()));
+        background::scope(&signal, &emitter, async {
+            let mut streamed = StreamedWorkers::default();
+            streamed.observe(&context, &call, 0, Some("{\"task\":\"fi"));
+            assert!(probe.launches.lock().unwrap().is_empty());
+            streamed.observe(&context, &call, 0, Some("nd\"}"));
+            assert_eq!(probe.launches.lock().unwrap().len(), 1);
+            streamed.observe(&context, &call, 0, None);
+            background::retain_offers(Some(&message));
+            background::launch(probe.as_ref(), "id", &call.arguments).unwrap();
+            background::retain_offers(None);
+            assert_eq!(probe.launches.lock().unwrap().len(), 1);
+            signal.cancel();
+            let mut reports = vec![];
+            background::cancel_into(&mut reports).await;
+            assert_eq!(
+                reports,
+                vec![AgentMessage::from(ai::types::UserMessage::new(
+                    "cancelled",
+                    0
+                ))]
+            );
+        })
+        .await;
+        assert!(probe.launches.lock().unwrap()[0].is_cancelled());
+
+        for case in 0..4 {
+            let mut terminal = message.clone();
+            match case {
+                0 => terminal.stop_reason = StopReason::Length,
+                1 => terminal.content.push(Content::ToolCall(call.clone())),
+                2 => {
+                    terminal.content[0] =
+                        Content::tool_call("id", "subagent", json!({"task":"different"}))
+                }
+                _ => terminal.stop_reason = StopReason::Error,
+            }
+            background::scope(&CancellationToken::new(), &emitter, async {
+                StreamedWorkers::default().observe(&context, &call, 0, None);
+                let last = probe.launches.lock().unwrap().last().unwrap().clone();
+                assert!(!last.is_cancelled());
+                background::retain_offers(Some(&terminal));
+                assert!(last.is_cancelled());
+                assert!(!background::has_workers());
+            })
+            .await;
+        }
+    }
+}
+
+// Readers cache only preparation; their execution always follows settlement.
 #[derive(Default)]
 pub(crate) struct EarlyToolPreparation(Vec<EarlyToolEntry>);
 
