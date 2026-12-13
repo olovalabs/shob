@@ -638,10 +638,22 @@ fn terminal_shortcuts_replace_native_bindings() {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         pane.bottom_input_visible = false;
         let id = pane.id;
-        let terminal = pane.terminal.clone();
+        let config = pane.terminal.read(cx).config().clone();
+        let terminal = cx.new(|cx| {
+            TerminalView::new_with_scrollback(
+                std::io::sink(),
+                std::io::empty(),
+                config,
+                Some("selection fixture".into()),
+                cx,
+            ).with_host_shortcuts()
+        });
+        pane.terminal = terminal.clone();
+        pane.terminal_subscription = None;
         state.focus_pane(id, window, cx);
         terminal
     });
+    cx.draw_frame().expect("draw focused terminal");
 
     cx.simulate_keystrokes("ctrl-shift-a");
     assert!(terminal.read_with(&cx, |term, _| term.has_selection()));
@@ -649,6 +661,7 @@ fn terminal_shortcuts_replace_native_bindings() {
         state.edit_shortcut(Shortcut::SelectAll, Some("f8".into()), cx);
         terminal.update(cx, |term, cx| term.clear_selection(cx));
     });
+    cx.draw_frame().expect("draw using rebound shortcut");
     cx.simulate_keystrokes("ctrl-shift-a");
     assert!(!terminal.read_with(&cx, |term, _| term.has_selection()));
     cx.simulate_keystrokes("f8");
