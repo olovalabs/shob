@@ -300,6 +300,17 @@ impl AppState {
                 }
                 row.into_any_element()
             }
+            ChatRole::Status if message.text.contains('\n') || message.text.len() > 70 => div()
+                .w_full()
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .bg(tokens.card_hover)
+                .text_color(tokens.text_primary)
+                .text_size(px(12.0))
+                .whitespace_normal()
+                .child(message.literal.get_or_init(|| SharedString::from(message.text.clone())).clone())
+                .into_any_element(),
             ChatRole::Status => div()
                 .w_full()
                 .flex()

@@ -143,6 +143,11 @@ fn subagent_rpc_keeps_parallel_workers_distinct_and_routes_positioned_updates() 
 
 #[test]
 fn only_settled_or_handled_prompts_complete() {
+    let report = format!("{}界", "a".repeat(65535));
+    assert!(
+        matches!(&decode_event(&json!({"type":"command_output","text":report}))[..],
+        [AgentEvent::Status(text)] if text.starts_with(&report[..65535]) && text.ends_with("64 KiB]"))
+    );
     assert!(decode_event(&json!({"type":"agent_end"})).is_empty());
     assert!(matches!(
         &decode_event(&json!({"type":"agent_settled"}))[..],

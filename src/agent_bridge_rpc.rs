@@ -14,7 +14,7 @@ use pi_run::PiRun;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 
 use crate::agent_protocol::EventQueue;
@@ -225,7 +225,7 @@ impl Write for DeferredStdin {
 
 #[derive(Default)]
 struct LiveDiscovery {
-    skills: OnceLock<Arc<crate::skills::Catalog>>,
+    skills: parking_lot::RwLock<Option<Arc<crate::skills::Catalog>>>,
     next_id: AtomicU64,
     models: Mutex<Option<PendingModels>>,
 }
@@ -543,18 +543,21 @@ impl RpcAgentBridge {
             && self.session_id().is_some()
     }
 
+    pub(super) fn worker_available(&self) -> bool {
+        !self.closed && !self.writer.is_closed()
+    }
+
     fn can_discover(&self, cwd: &Path) -> bool {
         self.binary.is_none()
-            && !self.closed
-            && !self.writer.is_closed()
+            && self.worker_available()
             && cwd.is_absolute()
             && self.cwd == cwd
-            && self.discovery.skills.get().is_some()
+            && self.discovery.skills.read().is_some()
     }
 
     pub(crate) fn live_skills(&self, cwd: &Path) -> Option<Arc<crate::skills::Catalog>> {
         self.can_discover(cwd)
-            .then(|| self.discovery.skills.get().cloned())
+            .then(|| self.discovery.skills.read().clone())
             .flatten()
     }
 
@@ -757,7 +760,9 @@ impl RpcAgentBridge {
                     return;
                 }
             };
-            let mut stdin = Some(child.stdin.take().expect("piped stdin"));
+            // Startup dialogs may outlive discovery. Only the handshake and extension
+            // replies may write directly until the approval hook releases the pipe.
+            let mut stdin = Some(Arc::new(parking_lot::Mutex::new(child.stdin.take())));
             let stdout = child.stdout.take().expect("piped stdout");
             let stderr_pipe = child.stderr.take().expect("piped stderr");
             let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -806,7 +811,9 @@ impl RpcAgentBridge {
                 let mut stats_pending = !installed;
                 let mut refresh_stats = false;
                 let failure = loop {
-                    if first_record && let Some(pipe) = stdin.as_mut() {
+                    if first_record && let Some(startup) = &stdin {
+                        let mut startup = startup.lock();
+                        let pipe = startup.as_mut().expect("piped stdin");
                         let result = if installed {
                             pipe.write_all(b"{\"id\":\"shob-hook\",\"type\":\"get_commands\"}\n")
                         } else {
@@ -867,7 +874,17 @@ impl RpcAgentBridge {
                         && matches!(record["id"].as_str(), Some("shob-protocol" | "shob-stream"))
                     {
                         if record["success"] != true {
-                            break Some("OMP rejected RPC stream configuration".into());
+                            break Some("Shob rejected RPC stream configuration".into());
+                        }
+                        continue;
+                    }
+                    if !installed && record["type"] == "available_commands_update" {
+                        // Initial discovery is authoritative only after the approval handshake.
+                        if stdin.is_none()
+                            && let Some(commands) = record["commands"].as_array()
+                        {
+                            let catalog = crate::skills::Catalog::from_commands(commands);
+                            *worker_discovery.skills.write() = Some(Arc::new(catalog));
                         }
                         continue;
                     }
@@ -888,9 +905,8 @@ impl RpcAgentBridge {
                         }
                         if !installed && let Some(commands) = record["data"]["commands"].as_array()
                         {
-                            let _ = worker_discovery
-                                .skills
-                                .set(Arc::new(crate::skills::Catalog::from_commands(commands)));
+                            let catalog = crate::skills::Catalog::from_commands(commands);
+                            *worker_discovery.skills.write() = Some(Arc::new(catalog));
                         }
                         if activated {
                             crate::stream_timing::record_since(
@@ -898,7 +914,8 @@ impl RpcAgentBridge {
                                 started,
                             );
                         }
-                        if let Some(pipe) = stdin.take() {
+                        if let Some(startup) = stdin.take() {
+                            let pipe = startup.lock().take().expect("piped stdin");
                             if stdin_tx.send(pipe).is_err() {
                                 break None;
                             }
@@ -1077,32 +1094,17 @@ impl RpcAgentBridge {
                         }
                         if matches!(
                             record["method"].as_str(),
-                            Some("input" | "confirm" | "editor" | "select")
+                            Some("input" | "confirm" | "editor" | "select" | "form")
                         ) {
-                            // Startup extensions can request input before discovery completes.
-                            if let Some(pipe) = stdin.as_mut() {
-                                let response = smol::block_on(worker_host.reply(&record));
-                                if let Err(error) = writeln!(pipe, "{response}") {
-                                    break Some(error.to_string());
-                                }
-                            } else if let Err(error) = worker_host.dispatch(record, &reply_writer) {
+                            if let Err(error) =
+                                worker_host.dispatch(record, &reply_writer, stdin.clone())
+                            {
                                 break Some(error);
                             }
-                        } else if record["method"] == "form" {
-                            let response = json!({"type":"extension_ui_response","id":record["id"],"cancelled":true});
-                            if let Some(pipe) = stdin.as_mut() {
-                                if let Err(error) = writeln!(pipe, "{response}") {
-                                    break Some(error.to_string());
-                                }
-                            } else if let Err(error) = reply_writer.send_json(response) {
-                                break Some(error);
+                        } else if record["method"] == "cancel" {
+                            if let Some(target) = record["targetId"].as_str() {
+                                worker_host.cancel_dialog(target);
                             }
-                            emit(
-                                &reader_events,
-                                AgentEvent::Status(
-                                    "This agent form requires the terminal UI.".into(),
-                                ),
-                            );
                         } else if record["method"] == "notify"
                             && let Some(message) = record["message"].as_str()
                         {
@@ -1348,12 +1350,15 @@ impl RpcAgentBridge {
         {
             let mut follow_up = self.follow_up.lock().unwrap_or_else(|e| e.into_inner());
             if follow_up.pending.is_some() {
-                return Err("Wait for the pending OMP follow-up to settle.".into());
+                return Err("Wait for the pending Shob follow-up to settle.".into());
             }
             follow_up.plain_chat = mode == TurnMode::Chat && !prompt.starts_with('/');
             follow_up.streaming = false;
         }
         self.host.prepare(suffix, history, mode)?;
+        if prompt.trim() == "/forget-approvals" && self.binary.is_none() {
+            self.host.clear_model_approvals();
+        }
         self.prepare_thinking();
         self.next_id = self.next_id.wrapping_add(1);
         self.host.prompt_id.store(self.next_id, Ordering::Release);
@@ -1370,20 +1375,22 @@ impl RpcAgentBridge {
         result
     }
 
-    pub(crate) fn compact_context(&self) -> Result<(), String> {
+    pub(crate) fn compact_context(&self, instructions: &str) -> Result<(), String> {
         if self.binary.is_some() {
-            return Err("Context compaction is only available in native OMP chat.".into());
+            return Err("Context compaction is only available in native chat.".into());
         }
         if self.closed || self.session_id().is_none() {
-            return Err("Open an active native OMP conversation before compacting context.".into());
+            return Err("Open an active native chat before compacting context.".into());
         }
         if self.host.active.swap(true, Ordering::AcqRel) {
-            return Err("Wait for OMP to finish the current operation.".into());
+            return Err("Wait for Shob to finish the current operation.".into());
         }
         self.compacting.store(true, Ordering::Release);
-        let result = self
-            .writer
-            .send_json(json!({"type":"compact","id":COMPACT_ID}));
+        let mut request = json!({"type":"compact","id":COMPACT_ID});
+        if !instructions.is_empty() {
+            request["customInstructions"] = Value::String(instructions.to_owned());
+        }
+        let result = self.writer.send_json(request);
         if result.is_err() {
             self.compacting.store(false, Ordering::Release);
             self.host.active.store(false, Ordering::Release);
@@ -1438,7 +1445,9 @@ impl RpcAgentBridge {
         {
             let mut state = self.follow_up.lock().unwrap_or_else(|e| e.into_inner());
             if state.pending.is_some() {
-                return Err("Wait for the pending OMP follow-up before steering this turn.".into());
+                return Err(
+                    "Wait for the pending Shob follow-up before steering this turn.".into(),
+                );
             }
             state.plain_chat = false;
         }
@@ -1717,6 +1726,16 @@ fn shell_result(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
 fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> Vec<AgentEvent> {
     let mut events = Vec::new();
     match record["type"].as_str().unwrap_or("") {
+        "command_output" => {
+            if let Some(text) = record["text"].as_str().filter(|text| !text.is_empty()) {
+                let end = text.floor_char_boundary(64 * 1024);
+                let mut output = text[..end].to_owned();
+                if end < text.len() {
+                    output.push_str("\n[Command output truncated at 64 KiB]");
+                }
+                events.push(AgentEvent::Status(output));
+            }
+        }
         "response" => {
             let command = record["command"].as_str().unwrap_or("command");
             if record["success"] == false {

@@ -1,5 +1,5 @@
 <system-reminder>
-OMP restarted while your cut-off `task` call was running. These subagents go on from where they stopped, as background jobs under the same ids:
+Shob restarted while your cut-off `task` call was running. These subagents go on from where they stopped, as background jobs under the same ids:
 {% for id in ids %}
 - `{{ id }}`
 {% endfor %}

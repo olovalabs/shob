@@ -535,7 +535,7 @@ impl AppState {
             )
             .when(!connected && !stored && !methods.oauth && !methods.api_key, |form| {
                 form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                    .child("Configure credentials for this provider in your environment or OMP settings."))
+                    .child("Configure credentials for this provider in your environment or Shob settings."))
             })
             .when(connected && !stored, |form| {
                 form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)

@@ -312,8 +312,16 @@ impl AppState {
                 .pb(px(if show_welcome_context { 8.0 } else { 12.0 })))
             .flex()
             .flex_col()
-            .when(pane.chat.active && pane.chat.native_follow_up.is_some(), |bar| {
-                bar.child(div().px_2().text_xs().text_color(tokens.text_muted).child("OMP follow-up queued"))
+            .when_some(pane.chat.native_follow_up.as_ref().filter(|_| pane.chat.active), |bar, prompt| {
+                bar.child(
+                    div()
+                        .debug_selector(|| "agent-native-follow-up".into())
+                        .px_2()
+                        .truncate()
+                        .text_xs()
+                        .text_color(tokens.text_muted)
+                        .child(format!("Queued with Shob · {}", clip_tool_text(first_line(prompt), 160).0)),
+                )
             })
             .children(pane.chat.active.then(|| self.render_agent_follow_ups(pane, &tokens, cx)).flatten())
             .children(pane.chat.active.then(|| self.render_agent_recovery(pane, &tokens, cx)).flatten())

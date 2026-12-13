@@ -132,7 +132,7 @@ Shob follows Zed's per-platform directory convention (`src/paths.rs`):
 - `settings.json` is user-editable and parsed as JSONC (comments allowed). Agent model and permission selections are app-wide; explicit changes are saved atomically off the UI thread without waiting for the workspace debounce.
 - `workspace.json` is auto-managed and debounced (300 ms) with an atomic temp+rename write and a generation guard. It records project paths, session kinds and titles/logos, the split tree, per-pane cwd, input drafts, command history, and selected agent models/session ids.
 - Scrollback is written separately so the debounced hot path stays small. Periodic autosave snapshots one pane at a time and writes off the UI thread. Scrollback and workspace writers reject older snapshots after deletion. Close and quit still flush synchronously. Restored panes seed the previous buffer; a fresh shell starts in the saved cwd only when shown or sent input.
-- Agent transcripts are appended as raw events and replayed through `push_chat_event`, so the restored UI matches the previous session exactly. Native OMP sessions reopen their durable session id. Older engine transcripts restore without reopening incompatible engine logs.
+- Agent transcripts are appended as raw events and replayed through `push_chat_event`, so the restored UI matches the previous session exactly. Native Shob sessions reopen their durable session id. Older engine transcripts restore without reopening incompatible engine logs.
 - Window geometry is loaded synchronously before `open_window`, validated against the current displays, and saved on close/quit.
 - Legacy v1 `workspace.json` files (including the old `com.Markup.Markup` location) are backed up to `<data>/backups/` and migrated automatically.
 
@@ -142,7 +142,7 @@ Environment overrides: `SHOB_DATA_DIR=/absolute/path` (derives config/state/logs
 
 Local and release builds compile the same private worker and Rust native addon from `runtime` on the target platform. Cargo verifies the worker against the build’s SHA-256 digest and embeds it compressed with zstd. The desktop speaks RPC over local pipes so the JavaScript runtime, tools and provider work stay outside GPUI. No standalone OMP CLI, TUI or system JavaScript runtime is required.
 
-- **Lifecycle.** One OMP RPC process per active native conversation. A bounded
+- **Lifecycle.** One Shob runtime RPC process per active native conversation. A bounded
   stdin writer holds prompts until the approval extension handshake succeeds.
   RPC v2 sends incremental message deltas and chunks large records. A prompt
   acknowledgement is not completion: match `prompt_result` to the request and
@@ -151,7 +151,7 @@ Local and release builds compile the same private worker and Rust native addon f
   remain untouched; the desktop supplies recent transcript context instead.
 - **Permissions.** The Shob extension routes tool calls through host policy.
   An unavailable host denies the call. The host owns approvals, Plan Mode,
-  thread and browser grants. OMP owns provider execution, tool selection,
+  thread and browser grants. The worker owns provider execution, tool selection,
   skills, extensions and MCP. Approvals are not a sandbox: trusted extensions
   can execute code outside the tool pipeline.
 - **Transport.** The host event queue admits 256 records / 4 MiB and a single
@@ -172,7 +172,7 @@ Local and release builds compile the same private worker and Rust native addon f
 
 The provider picker and sign-in flow run the worker’s provider service outside
 the project directory. Keys travel through stdin, not command-line arguments.
-Native sessions share the same OMP configuration. ACP probes stay independent
+Native sessions retain the legacy `~/.omp` configuration, extension imports and session format so upgrades keep working. ACP probes stay independent
 of native catalog discovery and use the selected installed CLI's credentials.
 
 ### 2.8 Streaming presentation and diagnostics

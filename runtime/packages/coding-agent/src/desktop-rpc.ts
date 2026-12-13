@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { logger, postmortem } from "@oh-my-pi/pi-utils";
 import { cfgOffline } from "./config/auxiliary-model-policy";
-import { all } from "./config/registry";
 import { Settings } from "./config/settings";
 import { claimRpcInput } from "./modes/rpc/rpc-input";
 import { runRpcMode } from "./modes/rpc/rpc-mode";
@@ -18,7 +17,7 @@ import { forkIfMovedAway } from "./session/session-transfer";
 import { createPersistedSubagentReviverFactory } from "./task/persisted-revive";
 import { cfgTaskAgentIdleTtlMs } from "./task/settings";
 import { parseConfiguredThinkingLevel } from "./thinking/levels";
-import { cfgLaunchPersist, cfgToolsApprovalMode } from "./tools/settings";
+import { cfgToolsApprovalMode } from "./tools/settings";
 
 async function openSession(cwd: string, directory?: string, file?: string): Promise<SessionManager> {
 	if (!file) return SessionManager.create(cwd, directory);
@@ -69,17 +68,14 @@ export async function rpc(args: string[]): Promise<void> {
 	if (values.prewarm && !waitForDesktopActivation()) return;
 	const input = claimRpcInput();
 	const cwd = process.cwd();
+	// RPC is only the desktop transport; inherit the interactive OMP settings layers.
 	const settings = await Settings.init({ cwd });
-	for (const setting of all()) {
-		if (setting.definition.protocolDefault?.includes("rpc")) setting.pinDefault(settings);
-	}
 	const approvalMode = values["approval-mode"];
 	if (approvalMode !== undefined) {
 		if (approvalMode !== "write" && approvalMode !== "yolo") throw new Error("Invalid approval mode");
 		cfgToolsApprovalMode.override(settings, approvalMode);
 	}
 	if (values.offline) cfgOffline.override(settings, true);
-	cfgLaunchPersist.override(settings, true);
 	const sessionManager = values["no-session"]
 		? SessionManager.inMemory()
 		: await openSession(cwd, values["session-dir"], values.session);

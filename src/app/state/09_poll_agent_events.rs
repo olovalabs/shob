@@ -288,6 +288,11 @@ impl AppState {
                                 }
                                 _ => {}
                             }
+                            if matches!(event, agent_bridge::AgentEvent::Cancelled
+                                | agent_bridge::AgentEvent::Done | agent_bridge::AgentEvent::Closed)
+                            {
+                                pane.chat.finish_requested_stop(save_history);
+                            }
                             pane.chat.observe_status_at(&event, event_at);
                             if save_history
                                 && !startup_error
@@ -824,8 +829,7 @@ impl AppState {
             && let Some(input) = pane.input_state.clone()
         {
             let command = input.read(cx).value().trim().to_owned();
-            if let Some(level) = command.strip_prefix("/thinking ").or_else(|| (command == "/thinking").then_some("")) {
-                let level = level.trim();
+            if let Some(level) = command_argument(&command, "/thinking").or_else(|| command_argument(&command, "/effort")) {
                 let effort = self.acp_effort_for_pane(pane);
                 let status = if level == "inherit" {
                     self.reset_picker_effort(pane_id, cx);
@@ -860,10 +864,153 @@ impl AppState {
             set_input_text(&input, "@browser ".into(), window, cx);
             return;
         }
+        let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
+        if native && command_argument(&command, "/session")
+            .and_then(|args| args.split_whitespace().next())
+            .is_some_and(|verb| verb.eq_ignore_ascii_case("delete"))
+        {
+            if let Some(&(project, session, _)) = self.pane_index.get(&pane_id) {
+                let id = self.projects[project].sessions[session].id;
+                set_input_text(&input, String::new(), window, cx);
+                self.confirm_thread_deletion(vec![id], window, cx);
+            }
+            return;
+        }
+        if matches!(command.as_str(), "/pin" | "/unpin") {
+            if let Some(&(project, session, _)) = self.pane_index.get(&pane_id)
+                && let Some(uid) = self.sidebar_thread_uid(project, session)
+            {
+                set_input_text(&input, String::new(), window, cx);
+                if command == "/pin" || self.sidebar_threads.get(&uid).is_some_and(|state| state.pinned) {
+                    self.toggle_sidebar_thread_pin(project, session, cx);
+                }
+            }
+            return;
+        }
+        if command == "/retry" {
+            set_input_text(&input, String::new(), window, cx);
+            if self.pane_ref(pane_id).is_some_and(|pane| self.can_retry_agent_turn(pane)) {
+                self.retry_agent_turn(pane_id, cx);
+            } else {
+                window.push_notification(Notification::new().message("No interrupted turn to retry in this mode."), cx);
+            }
+            return;
+        }
+        if native && matches!(command.as_str(), "/move" | "/cd") {
+            set_input_text(&input, String::new(), window, cx);
+            self.choose_agent_folder(pane_id, cx);
+            return;
+        }
+        if native && matches!(command.as_str(), "/fork" | "/btw") {
+            let relation = if command == "/fork" { ThreadRelation::Fork } else { ThreadRelation::SideChat };
+            match self.create_related_thread(pane_id, relation, cx) {
+                Ok(id) => {
+                    set_input_text(&input, String::new(), window, cx);
+                    self.open_thread_pane(id, window, cx);
+                }
+                Err(error) => {
+                    window.push_notification(Notification::new().message(error).with_type(NotificationType::Error), cx);
+                }
+            }
+            return;
+        }
+        if command == "/rename" {
+            if let Some(&(project, session, _)) = self.pane_index.get(&pane_id) {
+                let id = self.projects[project].sessions[session].id;
+                set_input_text(&input, String::new(), window, cx);
+                self.start_thread_rename(id, true, window, cx);
+            }
+            return;
+        }
+        if let Some(body) = command_argument(&command, "/queue")
+            .or_else(|| command.strip_prefix("->")).or_else(|| command.strip_prefix("=>"))
+        {
+            if body.trim().is_empty() {
+                set_input_text(&input, "/queue ".into(), window, cx);
+                return;
+            }
+            let result = crate::queued_prompts::split(body).and_then(|items| {
+                let pending = pane.chat.follow_ups.len() + usize::from(pane.chat.native_follow_up.is_some());
+                if pending + items.len() > 16 {
+                    Err("Not enough space in the 16-message queue. Nothing was sent.")
+                } else if pane.chat.plan_mode || !pane.attachments.is_empty()
+                    || items.iter().any(|item| item.starts_with('/') || agent_bridge::has_browser_mention(item))
+                {
+                    Err("Queue plain text in chat mode without attachments, browser mentions or commands.")
+                } else {
+                    Ok(items)
+                }
+            });
+            match result {
+                Ok(items) => {
+                    let start = !pane.chat.visible_running() && pane.chat.follow_ups.is_empty()
+                        && pane.chat.native_follow_up.is_none() && !pane.chat.auth_refresh_pending
+                        && !pane.chat.bridge.as_ref().is_some_and(ModelBridge::model_switch_in_progress);
+                    pane.chat.follow_ups.extend(items.into_iter().map(str::to_owned));
+                    pane.chat.follow_ups_collapsed = false;
+                    set_input_text(&input, String::new(), window, cx);
+                    if start {
+                        pane.chat.follow_ups_paused = false;
+                        self.send_queued_follow_up(pane_id, cx);
+                    }
+                    self.schedule_workspace_save(cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    window.push_notification(Notification::new().message(error).with_type(NotificationType::Error), cx);
+                }
+            }
+            return;
+        }
+        if native && let Some(text) = command_argument(&command, "/steer") {
+            if text.is_empty() {
+                set_input_text(&input, "/steer ".into(), window, cx);
+                return;
+            }
+            let result = if !pane.chat.running || pane.chat.native_follow_up.is_some() {
+                Err("Steering needs a running turn without a pending native follow-up.")
+            } else if !pane.attachments.is_empty() || text.starts_with('/') || text.len() > 64 * 1024 {
+                Err("Steer with plain text up to 64 KiB, without attachments.")
+            } else {
+                Ok(())
+            };
+            let result = result.map_err(str::to_owned)
+                .and_then(|()| self.thread_send(pane_id, text.to_owned(), true, cx));
+            match result {
+                Ok(_) => set_input_text(&input, String::new(), window, cx),
+                Err(error) => {
+                    window.push_notification(Notification::new().message(error).with_type(NotificationType::Error), cx);
+                }
+            }
+            return;
+        }
         match command.as_str() {
-            "/compact" => {
+            "/settings" | "/hotkeys" | "/skills" | "/context" | "/export" | "/resume" | "/subagents" | "/stop" => {
+                set_input_text(&input, String::new(), window, cx);
+                match command.as_str() {
+                    "/context" => self.show_context_tab(pane_id, window, cx),
+                    "/export" => self.export_context(pane_id, window, cx),
+                    "/resume" => self.open_sidebar_search(window, cx),
+                    "/subagents" => self.show_subagents_tab(pane_id, window, cx),
+                    "/stop" => {
+                        if let Err(error) = self.stop_chat_turn(pane_id, cx) {
+                            window.push_notification(Notification::new().message(error).with_type(NotificationType::Error), cx);
+                        }
+                    }
+                    _ => {
+                        match command.as_str() {
+                            "/hotkeys" => self.settings_section = SettingsSection::Shortcuts,
+                            "/skills" => self.settings_section = SettingsSection::Skills,
+                            _ => {}
+                        }
+                        self.open_settings(window, cx);
+                    }
+                }
+                return;
+            }
+            text if command_argument(text, "/compact").is_some() => {
                 let result = if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
-                    Err("Context compaction is only available in native OMP chat.".into())
+                    Err("Context compaction is only available in native chat.".into())
                 } else if pane.chat.running || !pane.chat.follow_ups.is_empty()
                     || pane.chat.native_follow_up.is_some() || pane.chat.auth_refresh_pending
                 {
@@ -871,15 +1018,15 @@ impl AppState {
                 } else if pane.chat.bridge_needs_context || pane.chat.bridge_model != pane.chat.selected_model
                     || pane.chat.cwd.as_ref() != Some(&cwd)
                 {
-                    Err("Open an active native OMP conversation before compacting context.".into())
+                    Err("Open an active native chat before compacting context.".into())
                 } else if let Some(bridge) = &pane.chat.bridge {
-                    bridge.compact_context()
+                    bridge.compact_context(command_argument(text, "/compact").unwrap_or_default())
                 } else {
-                    Err("Open an active native OMP conversation before compacting context.".into())
+                    Err("Open an active native chat before compacting context.".into())
                 };
                 let status = result.map_or_else(
                     |error| error,
-                    |()| "Compacting context. Wait for OMP to finish before sending another prompt.".into(),
+                    |()| "Compacting context. Wait for Shob to finish before sending another prompt.".into(),
                 );
                 input.update(cx, |state, cx| state.set_value("", window, cx));
                 pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Status, status)));
@@ -913,8 +1060,7 @@ impl AppState {
             }
             "/help" | "/version" | "/copy" => {
                 let status = match command.as_str() {
-                    "/help" => AGENT_SLASH_COMMANDS
-                        .iter()
+                    "/help" => chat_commands(native)
                         .map(|(name, description)| format!("{name} — {description}"))
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -946,14 +1092,24 @@ impl AppState {
             }
             _ => {}
         }
-        let page = match input.read(cx).value().trim() {
-            "/auth" => Some(AgentDialogPage::Auth),
-            "/model" => Some(AgentDialogPage::Models),
-            _ => None,
-        };
-        if let Some(page) = page {
+        let picker = ["/auth", "/login", "/logout", "/model", "/models", "/switch"].into_iter()
+            .find_map(|name| command_argument(&command, name).map(|query| (name, query)));
+        if let Some((name, query)) = picker {
+            let page = if matches!(name, "/model" | "/models" | "/switch") {
+                AgentDialogPage::Models
+            } else {
+                AgentDialogPage::Auth
+            };
             input.update(cx, |state, cx| state.set_value("", window, cx));
             self.open_agent_auth(pane_id, page, window, cx);
+            if name == "/switch" && let Some(auth) = self.pane_mut(pane_id).and_then(|pane| pane.chat.auth.as_mut()) {
+                auth.temporary_model = true;
+            }
+            if !query.is_empty()
+                && let Some(auth) = self.pane_ref(pane_id).and_then(|pane| pane.chat.auth.as_ref())
+            {
+                set_input_text(&auth.filter, query.to_owned(), window, cx);
+            }
             return;
         }
         let mut prompt = input.read(cx).value().to_string();
@@ -968,7 +1124,7 @@ impl AppState {
             return;
         }
         // Reasoning controls update the session before the next prompt.
-        if trimmed == "/fast" {
+        if trimmed == "/quick" || (!native && trimmed == "/fast") {
             input.update(cx, |state, cx| state.set_value("", window, cx));
             self.toggle_fast_mode(pane_id, cx);
             if !self.pane_ref(pane_id).is_some_and(|pane| pane.chat.supports_native_thinking()) {
@@ -981,7 +1137,7 @@ impl AppState {
             let msg = if fast {
                 "⚡ Fast mode enabled (reduced reasoning for rapid responses)."
             } else {
-                "🧠 Using OMP’s default reasoning level."
+                "🧠 Using Shob’s default reasoning level."
             };
             if let Some(pane) = self.pane_mut(pane_id) {
                 pane.chat
@@ -994,8 +1150,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        if trimmed == "/thinking" || trimmed.starts_with("/thinking ") {
-            let level = trimmed.trim_start_matches("/thinking").trim();
+        if let Some(level) = command_argument(trimmed, "/thinking").or_else(|| command_argument(trimmed, "/effort")) {
             let levels = pane.chat.selected_model.as_ref()
                 .filter(|model| !model.is_acp())
                 .map(|model| pane.chat.native_thinking_levels(model))
@@ -1110,6 +1265,7 @@ impl AppState {
         }
         if self.start_agent_turn(pane_id, prompt, cwd, cx) {
             if let Some(pane) = self.pane_mut(pane_id) {
+                pane.chat.list_state.follow_tail();
                 pane.attachments.clear();
             }
             input.update(cx, |state, cx| state.set_value("", window, cx));

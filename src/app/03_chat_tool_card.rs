@@ -694,7 +694,7 @@ fn picker_provider_icon(id: &str, custom: bool) -> SharedString {
 
 fn picker_effort_label(level: &str) -> &str {
     match level {
-        "inherit" => "OMP default",
+        "inherit" => "Shob default",
         "low" => "Low",
         "xhigh" => "Extra High",
         "max" => "Max",
@@ -1551,6 +1551,7 @@ impl CompatibleCapabilitiesForm {
 
 struct AuthModal {
     page: AgentDialogPage,
+    temporary_model: bool,
     live_models: Option<(u64, agent_bridge::LiveModels)>,
     live_models_pending: Option<gpui::Task<()>>,
     model_filter: ModelPickerFilter,

@@ -111,12 +111,15 @@ impl AppState {
             return;
         }
         drop(previous);
-        let bridge = ModelBridge::park_native(
-            cwd,
-            chat.shob_session_id.as_deref(),
-            &agent_model_selector(model),
-        )
-        .ok();
+        let selector = agent_model_selector(model);
+        // Never open a saved session speculatively: it may be leased by another worker.
+        let bridge = if chat.shob_session_id.is_none() && chat.messages.is_empty()
+            && self.settings.prewarm_chat_folders.iter().any(|path| path == cwd)
+        {
+            ModelBridge::spawn_with_permissions(cwd, None, Some(&selector), agent_bridge::PermissionMode::Ask)
+        } else {
+            ModelBridge::park_native(cwd, chat.shob_session_id.as_deref(), &selector)
+        }.ok();
         self.native_warmup = Some(NativeWarmup {
             pane_id: pane.id,
             generation: pane.generation.clone(),
@@ -158,7 +161,7 @@ impl AppState {
             return None;
         }
         warm.expire(std::time::Instant::now());
-        warm.bridge
+        warm.bridge.filter(ModelBridge::worker_available)
     }
 }
 

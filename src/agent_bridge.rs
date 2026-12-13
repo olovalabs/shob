@@ -579,12 +579,14 @@ impl AgentBridge {
         }
     }
 
-    pub(crate) fn compact_context(&self) -> Result<(), String> {
+    pub(crate) fn worker_available(&self) -> bool {
+        matches!(&self.backend, Backend::Rpc(bridge) if bridge.worker_available())
+    }
+
+    pub(crate) fn compact_context(&self, instructions: &str) -> Result<(), String> {
         match &self.backend {
-            Backend::Rpc(bridge) => bridge.compact_context(),
-            Backend::Acp(_) => {
-                Err("Context compaction is only available in native OMP chat.".into())
-            }
+            Backend::Rpc(bridge) => bridge.compact_context(instructions),
+            Backend::Acp(_) => Err("Context compaction is only available in native chat.".into()),
         }
     }
 

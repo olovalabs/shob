@@ -93,6 +93,7 @@ impl AppState {
         filter.update(cx, |state, cx| state.focus(window, cx));
         let auth = AuthModal {
             page,
+            temporary_model: false,
             live_models: None,
             live_models_pending: None,
             model_filter: ModelPickerFilter::All,
@@ -348,7 +349,9 @@ impl AppState {
             return;
         }
         if self.bot_form.is_none()
-            && let Some(pane) = self.pane_mut(pane_id).filter(|pane| pane.chat.thread_origin.is_some())
+            && let Some(pane) = self.pane_mut(pane_id).filter(|pane| {
+                pane.chat.thread_origin.is_some() || pane.chat.auth.as_ref().is_some_and(|auth| auth.temporary_model)
+            })
         {
             pane.chat.startup_error = None;
             pane.chat.selected_model = model;

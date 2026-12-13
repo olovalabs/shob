@@ -1,4 +1,3 @@
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -46,14 +45,14 @@ impl Request<'_> {
 
     async fn execute(&self, login: Option<Interaction>) -> Result<Vec<CatalogRow>, String> {
         let timeout = Duration::from_secs(if login.is_some() { 660 } else { 60 });
-        let (mut child, _dir) = smol::unblock(start_omp).await?;
-        let mut stdin = child.stdin.take().ok_or("Missing OMP input")?;
-        let mut output = BufReader::new(child.stdout.take().ok_or("Missing OMP output")?);
-        let mut request = serde_json::to_vec(self).map_err(|_| "Invalid OMP request")?;
+        let (mut child, _dir) = smol::unblock(crate::omp_runtime::start_providers).await?;
+        let mut stdin = child.stdin.take().ok_or("Missing Shob input")?;
+        let mut output = BufReader::new(child.stdout.take().ok_or("Missing Shob output")?);
+        let mut request = serde_json::to_vec(self).map_err(|_| "Invalid Shob request")?;
         request.push(b'\n');
         let login = login.as_ref();
         let write = async move {
-            let closed = "OMP closed the authentication channel";
+            let closed = "Shob closed the authentication channel";
             stdin.write_all(&request).await.map_err(|_| closed)?;
             if let Some(login) = login {
                 while let Ok(mut line) = login.input.recv().await {
@@ -73,16 +72,16 @@ impl Request<'_> {
                     .take(cap)
                     .read_until(b'\n', &mut line)
                     .await
-                    .map_err(|_| "Cannot read the OMP response")?;
+                    .map_err(|_| "Cannot read the Shob response")?;
                 if line.last() != Some(&b'\n') {
-                    return Err("OMP exited or exceeded the authentication response limit".into());
+                    return Err("Shob exited or exceeded the authentication response limit".into());
                 }
-                let message = serde_json::from_slice(&line).map_err(|_| "Invalid OMP response")?;
+                let message = serde_json::from_slice(&line).map_err(|_| "Invalid Shob response")?;
                 let event = match message {
                     Message::Catalog { rows } if catalog => break rows,
                     Message::Done if !catalog => break Vec::new(),
                     Message::ConfigError => {
-                        return Err("Check the providers in OMP’s models.yml.".into());
+                        return Err("Check the providers in the runtime’s models.yml.".into());
                     }
                     Message::ModelError => {
                         return Err("Enter exact OpenAI Chat Completions model IDs for this provider. Nothing was changed.".into());
@@ -95,21 +94,21 @@ impl Request<'_> {
                     }
                     Message::Reserved => return Err(super::ID_TAKEN.into()),
                     Message::Browser { url } => {
-                        let target = url::Url::parse(&url).map_err(|_| "Invalid OMP login URL")?;
+                        let target = url::Url::parse(&url).map_err(|_| "Invalid Shob login URL")?;
                         if !matches!(target.scheme(), "http" | "https")
                             || !target.username().is_empty()
                             || target.password().is_some()
                         {
-                            return Err("Invalid OMP login URL".into());
+                            return Err("Invalid Shob login URL".into());
                         }
                         LoginEvent::BrowserUrl(url)
                     }
                     Message::Prompt { text } => LoginEvent::Prompt(text),
                     Message::Output { text } => LoginEvent::Output(text),
-                    _ => return Err("OMP could not complete the provider operation.".into()),
+                    _ => return Err("Shob could not complete the provider operation.".into()),
                 };
                 login
-                    .ok_or("Unexpected OMP login prompt")?
+                    .ok_or("Unexpected Shob login prompt")?
                     .send(event)
                     .await?;
             };
@@ -117,15 +116,15 @@ impl Request<'_> {
         };
         let exchange = async {
             let result = smol::future::race(read, write).await?;
-            let status = child.status().await.map_err(|_| "Cannot wait for OMP")?;
+            let status = child.status().await.map_err(|_| "Cannot wait for Shob")?;
             if !status.success() {
-                return Err("OMP authentication exited unexpectedly.".into());
+                return Err("Shob authentication exited unexpectedly.".into());
             }
             Ok(result)
         };
         smol::future::race(exchange, async {
             smol::Timer::after(timeout).await;
-            Err("OMP authentication timed out.".into())
+            Err("Shob authentication timed out.".into())
         })
         .await
     }
@@ -144,39 +143,6 @@ enum Message {
     InvalidKey,
     Reserved,
     Failed,
-}
-
-fn start_omp() -> Result<(async_process::Child, tempfile::TempDir), String> {
-    let mut command = crate::omp_runtime::command()?;
-    // Resolve a relative override before isolating the helper from the project.
-    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR").filter(|d| !d.is_empty()) {
-        let dir = std::path::absolute(dir).map_err(|error| error.to_string())?;
-        command.env("PI_CODING_AGENT_DIR", dir);
-    } else if cfg!(test) {
-        return Err("Set PI_CODING_AGENT_DIR to a scratch directory for tests.".into());
-    }
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let dir = builder.tempdir().map_err(|error| error.to_string())?;
-    // Catalog discovery must not inherit the open project's local settings.
-    command.current_dir(dir.path()).arg("providers");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    let child = async_process::Command::from(command)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| format!("Cannot start OMP authentication: {error}"))?;
-    Ok((child, dir))
 }
 
 pub enum LoginEvent {
@@ -252,7 +218,7 @@ impl Login {
 
     pub fn submit(&mut self, input: &str) -> Result<(), String> {
         if !self.waiting {
-            return Err("OMP is not waiting for input.".into());
+            return Err("Shob is not waiting for input.".into());
         }
         if input.contains(['\r', '\n', '\0']) || input.len() > MAX_EVENT as usize {
             return Err("Enter a single line of up to 16 KiB.".into());

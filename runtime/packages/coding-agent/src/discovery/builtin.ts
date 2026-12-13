@@ -43,8 +43,8 @@ import {
 } from "./helpers";
 
 const PROVIDER_ID = "native";
-const DISPLAY_NAME = "OMP";
-const DESCRIPTION = "Native OMP configuration from ~/.omp and .omp/";
+const DISPLAY_NAME = "Shob";
+const DESCRIPTION = "Shob runtime configuration from the compatible ~/.omp and .omp/ directories";
 const PRIORITY = 100;
 
 const PATHS = SOURCE_PATHS.native;

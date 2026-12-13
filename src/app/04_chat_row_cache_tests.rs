@@ -50,7 +50,14 @@ mod chat_row_cache_tests {
     fn cancelled_pi_turn_does_not_release_work_as_successful() {
         let mut chat = PaneChat { running: true, status: SessionStatus::Working, ..Default::default() };
         apply(&mut chat, AgentEvent::Text("partial".into()));
+        chat.stop_requested = true;
+        apply(&mut chat, AgentEvent::Text(" in flight".into()));
+        chat.finish_requested_stop(false);
         apply(&mut chat, AgentEvent::Cancelled);
+        chat.finish_requested_stop(false);
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(chat.messages[0].text, "partial in flight");
+        assert_eq!(chat.messages[1].text, STOPPED_TURN_STATUS);
         assert!(chat.running);
         apply(&mut chat, AgentEvent::Done);
         assert_eq!(chat.status, SessionStatus::Idle);
@@ -807,7 +814,7 @@ fn supported_thinking_effort(level: &str) -> bool {
 
 fn reasoning_effort_label(level: &str) -> &str {
     match level {
-        "inherit" => "OMP default",
+        "inherit" => "Shob default",
         "off" => "Off",
         "minimal" => "Minimal",
         "low" => "Light",
@@ -870,6 +877,7 @@ struct PaneChat {
     follow_ups_paused: bool,
     // Runtime-only disposition for delegate waiters; the transcript retains Cancelled.
     turn_cancelled: bool,
+    stop_requested: bool,
     thread_origin: Option<crate::thread_tools::Origin>,
     thread_result_pending: bool,
     deferred_delegation: Option<DeferredDelegation>,
@@ -953,6 +961,7 @@ impl Default for PaneChat {
             native_follow_up: None,
             follow_ups_paused: false,
             turn_cancelled: false,
+            stop_requested: false,
             thread_origin: None,
             thread_result_pending: false,
             deferred_delegation: None,

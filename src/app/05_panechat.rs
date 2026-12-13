@@ -181,6 +181,22 @@ impl PaneChat {
         self.observe_status_at(event, None);
     }
 
+    fn finish_requested_stop(&mut self, save_history: bool) {
+        if !std::mem::take(&mut self.stop_requested) {
+            return;
+        }
+        self.turn_cancelled = true;
+        if self.status != SessionStatus::Error {
+            self.status = SessionStatus::Idle;
+        }
+        if save_history && let Some(log) = &mut self.conversation {
+            log.append_local(ChatRole::Status, STOPPED_TURN_STATUS);
+        }
+        finish_chat_streaming(&mut self.messages);
+        self.messages.push(Arc::new(ChatMessage::new(ChatRole::Status, STOPPED_TURN_STATUS.into())));
+        self.mark_active_dirty();
+    }
+
     fn observe_status_at(&mut self, event: &agent_bridge::AgentEvent, at_ms: Option<u64>) {
         use agent_bridge::AgentEvent;
         self.invalidate_event_rows(event);
@@ -972,15 +988,85 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/version", "Show the application version"),
     ("/auth", "Manage provider authentication"),
     ("/model", "Choose a model"),
-    ("/fast", "Toggle fast reasoning"),
+    ("/quick", "Toggle reduced reasoning effort"),
+    ("/queue", "Queue text or a numbered list, also with -> or =>"),
+    ("/switch", "Pick a model for this chat only"),
+    ("/rename", "Rename this thread"),
+    ("/pin", "Pin or unpin this thread in the sidebar"),
+    ("/unpin", "Remove this thread from pinned threads"),
+    ("/retry", "Retry or resume the last interrupted turn"),
     ("/thinking", "Set reasoning effort"),
-    ("/compact", "Summarize context in the current native OMP chat"),
-    ("/follow-up", "Send a message after the current OMP turn"),
+    ("/compact", "Summarize context, optionally with focus instructions"),
+    ("/follow-up", "Send a message after the current turn"),
+    ("/context", "Inspect context, usage and transcript"),
+    ("/export", "Save the transcript as JSON"),
+    ("/resume", "Find and reopen a thread"),
+    ("/subagents", "Open the subagent panel"),
+    ("/settings", "Open Shob settings"),
+    ("/hotkeys", "View or change keyboard shortcuts"),
+    ("/skills", "Browse installed skills"),
+    ("/login", "Connect a provider"),
+    ("/logout", "Manage connected accounts"),
+    ("/effort", "Set reasoning effort"),
+    ("/stop", "Stop the current turn and pause the queue"),
 ];
+
+// These go through OMP prompt dispatch, not the ACP agent or a local shell.
+const NATIVE_CHAT_COMMANDS: &[(&str, &str)] = &[
+    ("/steer", "Guide the running turn without waiting for a follow-up"),
+    ("/fast", "Toggle priority service where supported"),
+    ("/ultrafast", "Toggle the highest available priority tier"),
+    ("/slow", "Toggle flex or low-priority service"),
+    ("/modelpreset", "List model presets, or save, switch, delete, clear"),
+    ("/prewalk", "Arm a one-shot handoff, restart or turn off"),
+    ("/fork", "Continue in a new thread with a copy of recent context"),
+    ("/btw", "Start a side chat with recent context"),
+    ("/move", "Choose a new working folder for this chat"),
+    ("/fresh", "Reset provider stream state, keeping the transcript"),
+    ("/perf", "Show runtime CPU and stall samples"),
+    ("/changelog", "Show runtime release notes"),
+    ("/shake", "Reduce context: elide, images or thinking"),
+    ("/handoff", "Compact for handoff or create a brief with --local"),
+    ("/computer", "Switch computer-use prelude on or off where available"),
+    ("/browser", "Set browser tool mode: visible or headless"),
+    ("/ssh", "Manage remote hosts: list, add or remove"),
+    ("/ratchet", "Start an evaluation flow with a goal"),
+    ("/session", "Session info, pin or unpin a provider account"),
+    ("/usage", "View provider usage and limits"),
+    ("/tools", "List active and available tools"),
+    ("/jobs", "List background jobs, or kill <id>"),
+    ("/todo", "Show tasks, append, start or complete a task"),
+    ("/mcp", "Manage servers, resources and prompts; try /mcp help"),
+    ("/plugins", "List, enable or disable plugins"),
+    ("/reload-plugins", "Refresh plugin skills and commands"),
+    ("/marketplace", "Browse and manage plugin marketplaces"),
+    ("/dirs", "Show additional workspace directories"),
+    ("/add-dir", "Add a workspace directory"),
+    ("/remove-dir", "Remove a workspace directory"),
+    ("/sampling", "Inspect or change sampling parameters"),
+    ("/skillful", "Include available skills in the system prompt: on, off, status"),
+    ("/extended-context", "Extended context: on, off, status"),
+    ("/advisor", "Advisor: on, off, status or configure"),
+    ("/memory", "Manage agent memory"),
+    ("/force", "Choose a tool for the next turn"),
+    ("/forget-approvals", "Clear remembered tool approvals"),
+    ("/commit", "Prepare a commit with optional instructions"),
+];
+
+fn chat_commands(native: bool) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    AGENT_SLASH_COMMANDS.iter().chain(if native { NATIVE_CHAT_COMMANDS } else { &[] })
+}
+
+fn command_argument<'a>(input: &'a str, name: &str) -> Option<&'a str> {
+    let rest = input.strip_prefix(name)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with(':'))
+        .then(|| rest.strip_prefix(':').unwrap_or(rest).trim())
+}
 
 fn agent_slash_completions(
     value: &str,
     installed: &[skills::Skill],
+    native: bool,
 ) -> Vec<completion::CompletionItem> {
     if value.starts_with('@') && !value.chars().any(char::is_whitespace) {
         let query = value.to_lowercase();
@@ -1017,8 +1103,7 @@ fn agent_slash_completions(
             is_dir: false,
         })
         .chain(
-            AGENT_SLASH_COMMANDS
-                .iter()
+            chat_commands(native)
                 .filter(|(name, _)| name.starts_with(&query))
                 .map(|(name, description)| completion::CompletionItem {
                     value: (*name).into(),

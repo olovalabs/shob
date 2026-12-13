@@ -1,5 +1,5 @@
 {
-	"name": "omp",
+	"name": "shob-runtime",
 	"private": true,
 	"license": "MIT",
 	"workspaces": {

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "omp",
+      "name": "shob-runtime",
     },
     "packages/agent": {
       "name": "@oh-my-pi/pi-agent-core",

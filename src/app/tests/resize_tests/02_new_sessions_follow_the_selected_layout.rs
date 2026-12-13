@@ -176,6 +176,14 @@ fn selecting_a_model_updates_all_panes_and_new_panes() {
     cx.update_window_entity(&state, |s, window, cx| {
         s.create_new_session_in_project(0, window, cx);
         let pane_id = s.projects[0].sessions[0].panes[0].id;
+        let previous = s.settings.default_agent_model.clone();
+        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        set_input_text(&input, "/switch gemini".into(), window, cx);
+        s.submit_agent_prompt(pane_id, window, cx);
+        s.select_agent_model(pane_id, Some(model.clone()), window, cx);
+        assert_eq!(s.settings.default_agent_model, previous);
+        assert_eq!(s.pane_ref(pane_id).unwrap().chat.selected_model.as_ref(), Some(&model));
+        s.close_agent_auth(pane_id, window, cx);
         s.select_agent_model(pane_id, Some(model.clone()), window, cx);
         s.create_new_session_in_project(0, window, cx);
         assert_eq!(
@@ -412,6 +420,104 @@ fn agent_composer_queues_follow_up_without_touching_transcript() {
     });
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-follow-up-panel").is_some());
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        let input = pane.input_state.clone().unwrap();
+        let id = pane.id;
+        for prefix in ["/queue", "->", "=>"] {
+            set_input_text(&input, format!("{prefix} 1. build\n2. verify"), window, cx);
+            s.execute_pane_input(id, window, cx);
+        }
+        assert_eq!(s.saved_workspace(cx).projects[0].sessions[0].panes[0].queued_messages,
+            ["Check the tests next", "build", "verify", "build", "verify", "build", "verify"]);
+    });
+}
+
+#[test]
+fn agent_queue_shortcuts_restore_last_local_message_before_the_draft() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane = &mut s.projects[0].sessions[0].panes[0];
+        let id = pane.id;
+        pane.chat.active = true;
+        pane.chat.running = true;
+        pane.chat.native_follow_up = Some("Already accepted".into());
+        pane.chat.follow_ups = ["First".into(), "Second\ncafé".into()].into();
+        pane.chat.follow_ups_collapsed = true;
+        pane.input_state.as_ref().unwrap().update(cx, |input, cx| {
+            input.set_value("  Unsent\nnotes  ", window, cx);
+        });
+        s.focus_pane_input(id, window, cx);
+    });
+    cx.draw_commands();
+    cx.simulate_keystrokes("alt-up");
+    cx.simulate_input("!");
+    state.read_with(&cx, |s, cx| {
+        let saved = s.saved_workspace(cx);
+        let pane = &saved.projects[0].sessions[0].panes[0];
+        assert_eq!(pane.agent_draft, "Second\ncafé!\n\n  Unsent\nnotes  ");
+        assert_eq!(pane.queued_messages, ["Already accepted", "First"]);
+    });
+    cx.simulate_keystrokes("shift-up alt-up");
+    state.read_with(&cx, |s, cx| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        assert_eq!(
+            pane.input_state.as_ref().unwrap().read(cx).value().as_ref(),
+            "First\n\nSecond\ncafé!\n\n  Unsent\nnotes  "
+        );
+        assert!(pane.chat.follow_ups.is_empty());
+        assert_eq!(
+            pane.chat.native_follow_up.as_deref(),
+            Some("Already accepted")
+        );
+        assert!(pane.chat.running);
+        assert!(pane.chat.messages.is_empty());
+    });
+    cx.draw_commands();
+    assert!(cx.debug_bounds("agent-follow-up-panel").is_none());
+    assert!(cx.debug_bounds("agent-native-follow-up").is_some());
+}
+
+#[test]
+fn agent_queue_edit_targets_the_selected_paused_row_and_respects_pending_requests() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane = &mut s.projects[0].sessions[0].panes[0];
+        let id = pane.id;
+        pane.chat.active = true;
+        pane.chat.follow_ups_paused = true;
+        pane.chat.follow_ups = ["First".into(), "Middle".into(), "Last".into()].into();
+        pane.input_state.as_ref().unwrap().update(cx, |input, cx| {
+            input.set_value("Keep this", window, cx);
+        });
+        s.focus_pane_input(id, window, cx);
+    });
+    cx.draw_commands();
+    let edit = cx.debug_bounds("agent-queue-edit-1").unwrap().center();
+    cx.simulate_click(edit, Modifiers::none());
+    let (request, reply) = crate::agent_interaction::request("Allow?".into(), None, vec![], true);
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane = &mut s.projects[0].sessions[0].panes[0];
+        assert!(pane.chat.follow_ups_paused);
+        assert_eq!(pane.chat.follow_ups, ["First", "Last"]);
+        let input = pane.input_state.as_ref().unwrap().read(cx);
+        assert_eq!(input.value().as_ref(), "Middle\n\nKeep this");
+        assert!(input.focus_handle().is_focused(window));
+        pane.chat.requests.push_back(request);
+        cx.notify();
+    });
+    cx.simulate_keystrokes("alt-up");
+    cx.draw_commands();
+    assert!(cx.debug_bounds("agent-queue-edit-0").is_none());
+    assert!(reply.try_recv().is_err());
+    state.read_with(&cx, |s, cx| {
+        let saved = s.saved_workspace(cx);
+        let pane = &saved.projects[0].sessions[0].panes[0];
+        assert_eq!(pane.agent_draft, "Middle\n\nKeep this");
+        assert_eq!(pane.queued_messages, ["First", "Last"]);
+    });
 }
 
 #[test]
@@ -817,15 +923,18 @@ fn pi_skill_completion_drafts_only_native_skill_commands_without_sending() {
 #[test]
 fn agent_slash_menu_filters_only_command_input() {
     let names = |input: &str| {
-        agent_slash_completions(input, &[])
+        agent_slash_completions(input, &[], true)
             .into_iter()
             .map(|item| item.value)
             .collect::<Vec<_>>()
     };
-    assert_eq!(names("/").len(), AGENT_SLASH_COMMANDS.len());
-    assert_eq!(names("/pl"), vec!["/plan"]);
-    assert_eq!(names("/mo"), vec!["/model"]);
-    assert_eq!(names("/comp"), vec!["/compact"]);
+    assert_eq!(names("/pl"), vec!["/plan", "/plugins"]);
+    assert_eq!(names("/mcp"), vec!["/mcp"]);
+    assert!(agent_slash_completions("/mcp", &[], false).is_empty());
+    assert_eq!(command_argument("/compact:keep paths", "/compact"), Some("keep paths"));
+    assert_eq!(command_argument("/compactly", "/compact"), None);
+    assert_eq!(names("/mo"), vec!["/model", "/modelpreset", "/move"]);
+    assert_eq!(names("/comp"), vec!["/compact", "/computer"]);
     assert_eq!(names("/TH"), vec!["/thinking"]);
     assert!(names("/thinking high").is_empty());
     assert!(names("explain /model").is_empty());
@@ -842,13 +951,13 @@ fn compact_without_an_active_native_session_never_sends_a_prompt() {
         let pane_id = s.projects[0].sessions[0].panes[0].id;
         s.set_chat_mode(pane_id, true, window, cx);
         let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
-        set_input_text(&input, "/compact".into(), window, cx);
+        set_input_text(&input, "/compact keep filenames".into(), window, cx);
         s.submit_agent_prompt(pane_id, window, cx);
         let chat = &s.pane_ref(pane_id).unwrap().chat;
         assert!(!chat.running);
         assert!(chat.bridge.is_none());
         assert!(chat.messages.iter().all(|message| message.role == ChatRole::Status));
-        assert!(chat.messages.last().unwrap().text.contains("active native OMP"));
+        assert!(chat.messages.last().unwrap().text.contains("active native chat"));
         assert!(input.read(cx).value().is_empty());
     });
 }

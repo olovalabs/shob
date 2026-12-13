@@ -46,7 +46,7 @@ impl Catalog {
     fn from_listing(listing: &Value) -> Result<Self, String> {
         let skills = listing["skills"]
             .as_array()
-            .ok_or("OMP did not return a skill list.")?;
+            .ok_or("Shob did not return a skill list.")?;
         Ok(Self::from_skills(skills.iter().filter_map(|skill| {
             Some((skill["name"].as_str()?, skill))
         })))
@@ -126,7 +126,7 @@ async fn read_json(cwd: &Path, mut command: Command) -> Result<Value, String> {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("Cannot start OMP: {error}"))?;
+        .map_err(|error| format!("Cannot start the Shob runtime: {error}"))?;
     let mut output = Vec::new();
     child
         .stdout
@@ -135,15 +135,15 @@ async fn read_json(cwd: &Path, mut command: Command) -> Result<Value, String> {
         .take(MAX_RESPONSE + 1)
         .read_to_end(&mut output)
         .await
-        .map_err(|error| format!("Cannot read OMP skills: {error}"))?;
+        .map_err(|error| format!("Cannot read Shob skills: {error}"))?;
     if output.len() as u64 > MAX_RESPONSE {
-        return Err("OMP exceeded the skill list size limit.".into());
+        return Err("Shob exceeded the skill list size limit.".into());
     }
     let status = child.status().await.map_err(|error| error.to_string())?;
     if !status.success() {
-        return Err(format!("OMP skill discovery failed: {status}"));
+        return Err(format!("Shob skill discovery failed: {status}"));
     }
-    serde_json::from_slice(&output).map_err(|error| format!("Invalid OMP response: {error}"))
+    serde_json::from_slice(&output).map_err(|error| format!("Invalid Shob response: {error}"))
 }
 
 async fn list_skills(cwd: &Path) -> Result<Catalog, String> {
@@ -156,7 +156,7 @@ async fn list_skills(cwd: &Path) -> Result<Catalog, String> {
 pub async fn discover(cwd: &Path) -> Result<Catalog, String> {
     smol::future::race(list_skills(cwd), async {
         smol::Timer::after(Duration::from_secs(15)).await;
-        Err("OMP skill discovery timed out.".into())
+        Err("Shob skill discovery timed out.".into())
     })
     .await
 }

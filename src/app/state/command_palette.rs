@@ -109,6 +109,7 @@ impl AppState {
                 use Shortcut::*;
                 match command {
                     Palette | StopAgent | CopyOrInterrupt | AttachImage => false,
+                    Dequeue => workspace && pane.is_some_and(|pane| self.can_edit_follow_ups(pane)),
                     SplitRight | SplitDown | Maximize | PreviousPane | NextPane => {
                         workspace && pane.is_some() && regular_layout
                     }

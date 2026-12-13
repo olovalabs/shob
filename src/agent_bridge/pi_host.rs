@@ -5,6 +5,8 @@ use crate::{agent_plan, browser_automation, thread_tools};
 use std::sync::atomic::{AtomicBool, AtomicU8};
 use tokio_util::sync::CancellationToken;
 
+type StartupPipe = Arc<parking_lot::Mutex<Option<ChildStdin>>>;
+
 #[derive(Default)]
 struct Prompt {
     suffix: Option<Arc<str>>,
@@ -24,6 +26,7 @@ pub(super) struct Host {
     pub(super) cancelling: std::sync::atomic::AtomicU64,
     prompt: parking_lot::Mutex<Prompt>,
     approvals: parking_lot::Mutex<std::collections::HashSet<(String, String)>>,
+    dialogs: parking_lot::Mutex<std::collections::HashMap<String, CancellationToken>>,
     requests: smol::channel::Sender<Request>,
     cwd: PathBuf,
     browser: Turn,
@@ -48,6 +51,7 @@ impl Host {
             cancelling: std::sync::atomic::AtomicU64::new(0),
             prompt: Default::default(),
             approvals: Default::default(),
+            dialogs: Default::default(),
             requests,
             cwd: cwd.to_owned(),
             browser: browser.clone(),
@@ -256,6 +260,19 @@ impl Host {
             };
             return json!({"type":"extension_ui_response", "id":id, "value":reply.to_string()});
         }
+        if method == "form" {
+            let Some((request, reply)) = record["html"].as_str().and_then(Request::form) else {
+                return cancelled(id);
+            };
+            return match self.ask(request, reply, false).await {
+                Response::Submit(data @ Value::Object(_)) => {
+                    let mut response = json!({"type":"extension_ui_response", "id":id});
+                    response["data"] = data;
+                    response
+                }
+                _ => cancelled(id),
+            };
+        }
         let confirm = method == "confirm";
         let fields = if confirm {
             Vec::new()
@@ -309,22 +326,41 @@ impl Host {
         }
     }
 
-    pub(super) async fn reply(&self, record: &Value) -> Value {
-        let cancel = self.prompt.lock().cancel.clone();
+    fn register_dialog(&self, id: &str) -> Result<CancellationToken, String> {
+        // Register before spawning: a cancel frame may be the very next line.
+        let cancel = self.prompt.lock().cancel.child_token();
+        let mut dialogs = self.dialogs.lock();
+        if dialogs.contains_key(id) {
+            return Err("Duplicate extension dialog id".into());
+        }
+        dialogs.insert(id.to_owned(), cancel.clone());
+        Ok(cancel)
+    }
+
+    pub(super) fn cancel_dialog(&self, target: &str) {
+        if let Some(cancel) = self.dialogs.lock().get(target) {
+            cancel.cancel();
+        }
+    }
+
+    async fn reply(&self, record: &Value, cancel: &CancellationToken) -> Value {
+        let id = &record["id"];
         let timeout = async {
-            match record["timeout"].as_u64() {
-                Some(ms) => {
-                    smol::Timer::after(std::time::Duration::from_millis(ms)).await;
-                }
-                None => std::future::pending().await,
+            let Some(ms) = record["timeout"].as_u64() else {
+                return std::future::pending().await;
+            };
+            if ms > 0 {
+                smol::Timer::after(std::time::Duration::from_millis(ms)).await;
             }
+            // OMP applies form defaults only on timeout, never on dismissal.
+            json!({"type":"extension_ui_response", "id":id, "cancelled":true, "timedOut":true})
         };
         smol::future::or(
             async {
-                smol::future::or(cancel.cancelled(), timeout).await;
-                cancelled(&record["id"])
+                cancel.cancelled().await;
+                cancelled(id)
             },
-            self.dialog(record),
+            smol::future::or(timeout, self.dialog(record)),
         )
         .await
     }
@@ -333,16 +369,37 @@ impl Host {
         self: &Arc<Self>,
         record: Value,
         writer: &AgentWriter,
+        startup: Option<StartupPipe>,
     ) -> Result<(), String> {
-        let Ok(permit) = self.capacity.clone().try_acquire_owned() else {
-            return writer.send_json(cancelled(&record["id"]));
-        };
-        let host = self.clone();
         let writer = writer.clone();
+        let starting = startup.is_some();
+        let send = move |response: Value| {
+            if let Some(pipe) = &startup
+                && let Some(pipe) = pipe.lock().as_mut()
+            {
+                return writeln!(pipe, "{response}").map_err(|error| error.to_string());
+            }
+            writer.send_json(response)
+        };
+        let Ok(permit) = self.capacity.clone().try_acquire_owned() else {
+            return send(cancelled(&record["id"]));
+        };
+        let id = record["id"].as_str().ok_or("Missing extension dialog id")?;
+        let cancel = self.register_dialog(id)?;
+        let host = self.clone();
         smol::spawn(async move {
             let _permit = permit;
-            if writer.send_json(host.reply(&record).await).is_err() {
-                let _ = writer.send_json(cancelled(&record["id"]));
+            let response = host.reply(&record, &cancel).await;
+            host.dialogs.lock().remove(record["id"].as_str().unwrap());
+            if response["cancelled"] == true {
+                // Dropping the receiver invalidates any already-visible panel.
+                signal_wake();
+            }
+            if starting {
+                // A pre-handshake reply may be a pipe write, not an enqueue.
+                let _ = smol::unblock(move || send(response)).await;
+            } else if send(response).is_err() {
+                let _ = send(cancelled(&record["id"]));
             }
         })
         .detach();
@@ -359,6 +416,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn form_wire_response_is_named_data_and_dismissal_is_not_timeout() {
+        let (tx, rx) = smol::channel::bounded(1);
+        let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
+        let cancel = CancellationToken::new();
+        let mut form = json!({
+            "method":"form", "id":"pick", "html":"<form><label>Count<input name=n type=number></label></form>"
+        });
+        for submit in [true, false] {
+            let interact = async {
+                let request = rx.recv().await.unwrap();
+                assert!(!request.approval && !request.allow_session);
+                let response = if submit {
+                    request
+                        .submission(|_, field| agent_interaction::field_value(field, "2", &[]))
+                        .unwrap()
+                } else {
+                    Response::Deny
+                };
+                request.reply.try_send(response).unwrap();
+            };
+            let response =
+                smol::block_on(smol::future::zip(host.reply(&form, &cancel), interact)).0;
+            if submit {
+                assert_eq!(
+                    response,
+                    json!({"type":"extension_ui_response","id":"pick","data":{"n":2}})
+                );
+            } else {
+                assert_eq!(response, cancelled(&form["id"]));
+            }
+        }
+        form["timeout"] = json!(0);
+        let reply = smol::block_on(host.reply(&form, &cancel));
+        assert_eq!(
+            reply,
+            json!({"type":"extension_ui_response","id":"pick","cancelled":true,"timedOut":true})
+        );
+        assert!(rx.is_empty());
+    }
+
+    #[test]
+    fn targeted_cancellation_closes_only_the_addressed_form() {
+        let (tx, rx) = smol::channel::bounded(1);
+        let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
+        let form = json!({"method":"form", "id":"target", "html":"<input name=q>"});
+        let target = host.register_dialog("target").unwrap();
+        let other = host.register_dialog("other").unwrap();
+        let cancel = async {
+            let request = rx.recv().await.unwrap();
+            host.cancel_dialog("target");
+            request
+        };
+        let (response, request) =
+            smol::block_on(smol::future::zip(host.reply(&form, &target), cancel));
+        assert_eq!(response, cancelled(&form["id"]));
+        assert!(!request.alive());
+        assert!(!other.is_cancelled());
+        host.cancel();
+        assert!(other.is_cancelled());
+    }
+
+    #[test]
     fn extension_dialogs_and_nested_tool_approvals_use_separate_decisions() {
         let (tx, rx) = smol::channel::bounded(1);
         let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
@@ -368,7 +487,8 @@ mod tests {
                 assert_eq!(request.allow_session, allow_session);
                 request.reply.try_send(response).unwrap();
             };
-            smol::block_on(smol::future::zip(host.reply(&record), interact)).0
+            let cancel = host.prompt.lock().cancel.clone();
+            smol::block_on(smol::future::zip(host.reply(&record, &cancel), interact)).0
         };
         let confirm = json!({"id":"question", "method":"confirm", "title":"Enable?"});
         assert_eq!(answer(confirm, Response::Deny, false)["confirmed"], false);
@@ -388,7 +508,8 @@ mod tests {
                 .contains("Plan Mode")
         );
         host.cancel();
-        let reply = smol::block_on(host.reply(&json!({"id":"stale", "method":"input"})));
+        let cancel = host.prompt.lock().cancel.clone();
+        let reply = smol::block_on(host.reply(&json!({"id":"stale", "method":"input"}), &cancel));
         assert_eq!(reply["cancelled"], true);
         assert!(rx.is_empty());
     }

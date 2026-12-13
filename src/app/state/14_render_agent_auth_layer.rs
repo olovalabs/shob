@@ -308,6 +308,7 @@ impl AppState {
         let provider_ids: std::collections::HashSet<_> =
             providers.iter().map(|p| p.id.as_str()).collect();
         let default_filter = selected
+            .filter(|_| query.is_empty())
             .filter(|model| provider_ids.contains(model.provider.as_str()))
             .map(|model| ModelPickerFilter::Provider(model.provider.clone()))
             .unwrap_or(ModelPickerFilter::All);
@@ -333,6 +334,9 @@ impl AppState {
                         ModelPickerFilter::Provider(provider) => provider == &model.provider,
                     }
                     && (query.is_empty()
+                        || query.split_once('/').is_some_and(|(provider, id)| {
+                            model.provider.eq_ignore_ascii_case(provider) && model.id.eq_ignore_ascii_case(id)
+                        })
                         || model.id.to_lowercase().contains(&query)
                         || model_label(model, &catalog.acp_model_names).to_lowercase().contains(&query)
                         || model.provider.to_lowercase().contains(&query)
@@ -736,6 +740,7 @@ impl AppState {
             .child(
                 div()
                     .id(("model-filter", pane_id))
+                    .when(auth.temporary_model, |bar| bar.child(div().flex_none().pr(px(6.0)).text_size(px(11.0)).text_color(accent).child("This chat only")))
                     .debug_selector(|| "agent-model-filter".into())
                     .px(px(12.0))
                     .h(px(29.0))

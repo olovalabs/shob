@@ -82,13 +82,13 @@ jobs:
               env.update(SHOB_DATA_DIR=data, SHOB_DISABLE_RESTORE="1", PATH="", HOME=data,
                          USERPROFILE=data, TMPDIR=data, TMP=data, TEMP=data,
                          PI_CONFIG_DIR=str(Path(data, "config")), PI_CODING_AGENT_DIR=str(agent))
-              result = subprocess.check_output([binary, "--verify-omp-runtime", "version"], cwd=data, env=env,
+              result = subprocess.check_output([binary, "--verify-shob-runtime", "version"], cwd=data, env=env,
                                                text=True, timeout=60)
               package = Path("runtime/packages/coding-agent/package.json")
-              expected = "omp/" + json.loads(package.read_text(encoding="utf-8"))["version"]
+              expected = "shob/" + json.loads(package.read_text(encoding="utf-8"))["version"]
               assert result.strip() == expected, result
               rpc = subprocess.check_output(
-                  [binary, "--verify-omp-runtime", "rpc"],
+                  [binary, "--verify-shob-runtime", "rpc"],
                   input=json.dumps({"id": "smoke", "type": "get_state"}) + chr(10),
                   cwd=data, env=env, encoding="utf-8", timeout=60,
               )

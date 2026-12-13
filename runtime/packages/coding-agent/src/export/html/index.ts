@@ -18,7 +18,7 @@ export { type ExportThemeNames, parseExportArgs } from "./args";
 const SESSION_DATA_MARKER = "{{SESSION_DATA}}";
 
 export function getTemplate(): string {
-	throw new Error("The standalone Oh My Pi web exporter is not part of Shob Desktop.");
+	throw new Error("The standalone web exporter is not included in Shob Desktop.");
 }
 
 export interface ExportOptions {

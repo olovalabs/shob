@@ -196,6 +196,7 @@ impl AppState {
                 false
             }
         };
+        let can_dequeue = prompt_focused && !overlay && pane.is_some_and(|pane| self.can_edit_follow_ups(pane));
         let overrides = &self.settings.keybinds;
         let match_result = self.shortcut_map.dispatch(
             &event.keystroke,
@@ -239,6 +240,7 @@ impl AppState {
                     HistoryPrevious | HistoryNext => completion || !agent && history_boundary,
                     Eof => empty,
                     StopAgent => running || prompt_focused,
+                    Dequeue => can_dequeue,
                     RenameThread => sidebar || has_pane && overrides.contains_key(command.id()),
                     _ => true,
                 }
@@ -419,6 +421,7 @@ impl AppState {
                     Reasoning => self.cycle_shortcut_reasoning(id, cx),
                     Plan => self.toggle_plan_mode(id, cx),
                     Fast => self.toggle_fast_mode(id, cx),
+                    Dequeue => return self.restore_last_follow_up(id, window, cx),
                     StopAgent | InterruptPrompt => {
                         if let Some(input) =
                             self.pane_ref(id).and_then(|pane| pane.input_state.as_ref())

@@ -76,13 +76,13 @@ impl AppState {
                 || skill.description.to_lowercase().contains(&query)
         }).collect();
         let message = if self.skills.cwd.is_none() {
-            Some("Open a project or chat to see its OMP skills.")
+            Some("Open a project or chat to see its available skills.")
         } else if self.skills.loading.is_some() {
-            Some("Loading skills from OMP…")
+            Some("Loading skills…")
         } else if self.skills.error.is_some() {
             None
         } else if self.skills.catalog.entries.is_empty() {
-            Some("OMP found no skills for this folder.")
+            Some("Shob found no skills for this folder.")
         } else if entries.is_empty() {
             Some("No skills match your search.")
         } else {
@@ -90,7 +90,7 @@ impl AppState {
         };
         div().font_family(cx.theme().font_family.clone()).flex().flex_col().gap(px(12.0))
             .child(div().text_size(px(13.0)).text_color(tokens.text_secondary)
-                .child("Type /skill:name in native Agent chat. Manage skills in OMP or add a SKILL.md under ~/.agents/skills or a trusted project’s .agents/skills. Start a new chat after changes."))
+                .child("Type /skill:name in native Agent chat. To add a skill, place a SKILL.md under ~/.agents/skills or a trusted project’s .agents/skills. Start a new chat after changes."))
             .when_some(self.skills.cwd.as_ref(), |page, cwd| {
                 page.child(div().text_size(px(12.0)).text_color(tokens.text_muted)
                     .truncate().child(cwd.display().to_string()))
@@ -126,7 +126,7 @@ impl AppState {
             }))
             .when(self.skills.catalog.limited, |page| {
                 page.child(div().text_size(px(12.0)).text_color(tokens.text_muted)
-                    .child("Only the first skills are listed. Other OMP skills can still be entered by name."))
+                    .child("Only the first skills are listed. Other skills can still be entered by name."))
             })
     }
 }

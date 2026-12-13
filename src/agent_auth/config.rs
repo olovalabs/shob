@@ -66,7 +66,7 @@ impl CompatibleCapabilities {
                 mode @ ("omit" | "lowest-effort" | "none-effort" | "openrouter-enabled-false"
                 | "cline-enabled-false" | "venice-disable-thinking" | "zai-thinking-disabled"
                 | "qwen-enable-thinking-false" | "qwen-template-false" | "chat-template-thinking-false") => Some(mode),
-                _ => return Err("Use an OMP reasoning disable mode (such as omit or none-effort), or leave Off blank.".into()),
+                _ => return Err("Use a reasoning disable mode (such as omit or none-effort), or leave Off blank.".into()),
             };
             if let Some(mode) = mode {
                 compat["reasoningDisableMode"] = mode.into();
@@ -81,7 +81,7 @@ impl CompatibleCapabilities {
                     compat["supportsReasoningEffort"] = true.into();
                 }
             }
-            _ => return Err("Choose a supported OMP thinking format, or use auto.".into()),
+            _ => return Err("Choose a supported thinking format, or use auto.".into()),
         }
         if compat.as_object().is_some_and(|o| !o.is_empty()) {
             fields["compat"] = compat;

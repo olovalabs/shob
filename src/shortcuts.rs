@@ -86,6 +86,7 @@ commands! {
     Plan, "agent.plan", "Toggle plan mode", "Model and agent", Agent, "none";
     Fast, "model.fast", "Toggle fast mode", "Model and agent", Agent, "none";
     StopAgent, "agent.stop", "Stop agent (or clear an idle prompt)", "Model and agent", Agent, "ctrl+c";
+    Dequeue, "agent.dequeue", "Edit last queued message in composer", "Prompt", Agent, "alt+up, shift+up";
     Submit, "prompt.submit", "Send prompt or run command", "Prompt", Prompt, "enter";
     Newline, "prompt.newline", "Insert newline", "Prompt", Prompt, "shift+enter";
     Complete, "prompt.complete", "Complete input", "Prompt", Prompt, "tab";

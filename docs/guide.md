@@ -6,7 +6,7 @@
 
 New sessions use Shob’s built-in agent by default. To run a shell or a terminal-based agent, choose **Terminal** from **New thread** (`Ctrl/Cmd+N`). Agent and terminal sessions share the same sidebar, and switching between them keeps your conversations, drafts, and running shells in place.
 
-Terminal shells and their I/O threads start when a pane is first shown or sent input, rather than for every restored tab. Native agent runtimes start on the first prompt. Idle background tabs release disposable view caches and settled native OMP sessions; opening the conversation again preserves its history, and the next prompt resumes its saved session.
+Terminal shells and their I/O threads start when a pane is first shown or sent input, rather than for every restored tab. Native agent runtimes start on the first prompt. Idle background tabs release disposable view caches and settled native sessions; opening the conversation again preserves its history, and the next prompt resumes its saved session.
 
 Running commands, blocked agents, and queued work stay live. Already-started shells, terminal buffers, and conversation text remain in memory to preserve state.
 
@@ -20,7 +20,7 @@ The Files surface restores open files, unsaved drafts, expanded folders, and the
 
 In the desktop composer, press `Ctrl+V` (`Cmd+V` on macOS) to attach a copied image or screenshot without changing your draft.
 
-To send the actual image to a vision-capable native OMP model, turn on **Settings → Appearance → Send images in native chat**. This is off by default. Sending a turn with this enabled passes up to four attached PNG or JPEG files (8 MiB total) to OMP and the selected model provider. OMP may keep the image in its session history. Other attachments, terminal sessions and ACP agents still use paths. Image turns aren't automatically queued behind a running turn; wait, then send the staged draft.
+To send the actual image to a vision-capable native model, turn on **Settings → Appearance → Send images in native chat**. This is off by default. Sending a turn with this enabled passes up to four attached PNG or JPEG files (8 MiB total) to the Shob runtime and the selected model provider. Shob may keep the image in its session history. Other attachments, terminal sessions and ACP agents still use paths. Image turns aren't automatically queued behind a running turn; wait, then send the staged draft.
 
 The chat's right-side menu shows the branch, current commit, and working-tree changes for that chat's directory. Chats sharing a worktree share its changes. Open **Commit** to review and stage files, commit, fetch or push to `origin`, or pull from the tracked branch (fast-forward only).
 
@@ -62,7 +62,7 @@ Ask a built-in agent to start a separate thread, delegate a task to another mode
 
 A delegate can wait on an active or waiting sibling created by the same parent. Use `after` on `shob_thread create`, or `shob thread create TITLE PROMPT --delegate --after THREAD` from a Shob terminal. The successor starts after its prerequisite ends normally with an answer. A failure, stop, or restart leaves the task in a paused queue for manual review. Dependencies control launch order only: they don’t pass results or merge files, and `--after` can’t be combined with `--worktree`.
 
-Saved threads created by an agent appear under **Active** in the left sidebar, even while working. A worker provided by OMP or an extension is not a saved Shob thread. If a project filter hides a thread, use **⋯ → Collaborate → Related threads** beside the parent’s title or switch the sidebar to that project.
+Saved threads created by an agent appear under **Active** in the left sidebar, even while working. A worker started by a runtime tool or extension is not a saved Shob thread. If a project filter hides a thread, use **⋯ → Collaborate → Related threads** beside the parent’s title or switch the sidebar to that project.
 
 Open **⋯ → Collaborate** beside the conversation title to create a **New linked thread** without asking a model, copy an `@thread:` reference, fork with recent conversation context, open a side chat, or put the latest reply into another chat's draft without sending it. Saved threads keep their links, model choices, and workspace on relaunch. Interrupted work is not replayed automatically.
 
@@ -228,7 +228,7 @@ shob integration doctor
 
 To use Shob's native AI chat, switch a terminal pane to **Agent** mode and run `/auth` to connect your model provider. For Cloudflare Workers AI, also set `CLOUDFLARE_ACCOUNT_ID` in Shob's environment.
 
-To use an existing CLI account, turn on **Settings → ACP Agents → Enable ACP agents**. Shob detects ACP-capable versions of **OpenCode**, **Antigravity CLI**, **Cursor**, **Devin**, **Grok**, **Factory Droid**, and **Oh My Pi**. **Pi** connects directly through the installed `pi` CLI. The installed CLI uses the same desktop integration and approval checks as bundled OMP. Update Pi if it can’t load Shob’s approval hook. `pi-acp` remains a fallback and follows the adapter’s own approval behavior. **Codex** and **Claude Code** require the separate `codex-acp` and `claude-agent-acp` adapters. Shob does not install adapters automatically. Settings → ACP Agents can check and update verified global npm installations; other installation methods must use their original installer. ACP usage shows reported workspace context usage and, when requested, account limits from the local Codex CLI. Antigravity requires `agy` 1.5.0 or newer; the desktop app alone is not enough.
+To use an existing CLI account, turn on **Settings → ACP Agents → Enable ACP agents**. Shob detects ACP-capable versions of **OpenCode**, **Antigravity CLI**, **Cursor**, **Devin**, **Grok**, **Factory Droid**, and **Oh My Pi**. **Pi** connects directly through the installed `pi` CLI. The installed CLI uses the same desktop integration and approval checks as the bundled Shob runtime. Update Pi if it can’t load Shob’s approval hook. `pi-acp` remains a fallback and follows the adapter’s own approval behavior. **Codex** and **Claude Code** require the separate `codex-acp` and `claude-agent-acp` adapters. Shob does not install adapters automatically. Settings → ACP Agents can check and update verified global npm installations; other installation methods must use their original installer. ACP usage shows reported workspace context usage and, when requested, account limits from the local Codex CLI. Antigravity requires `agy` 1.5.0 or newer; the desktop app alone is not enough.
 
 The model picker lists the models each agent exposes for the current pane’s working directory, or **Use agent default** if it exposes no models. Shob reuses the last check when you reopen the picker in the same folder and keeps the selected agent’s initialized session warm, so model changes and the first prompt do not repeat the ACP handshake. After installing a CLI or changing accounts, use **Refresh models** in ACP Settings. Shob reuses existing CLI sign-ins. If sign-in is required, choose **Manage CLI sign-in**, run the prefilled command, and refresh the model list. In Pi and Oh My Pi, use `/login` inside the CLI. Credentials stay with the CLI.
 
@@ -252,31 +252,45 @@ While reasoning streams, chat shows a fixed-height preview of the newest text. E
 
 For an OpenAI-compatible Chat Completions service, choose **OpenAI-compatible API** in `/auth`. Enter a unique provider ID, display name, base URL (including `/v1` if required), API key, and comma-separated model IDs. The provider and models are saved for future sessions; keys use the same credential store as other providers.
 
-Enable **Reasoning levels** for models that accept effort controls. Select only the supported levels and enter the API value for each, such as mapping Max to a gateway-specific value. OpenAI is the default request format; use the gateway's OMP format if its request uses a different structure. Enable **Image** for vision models, and turn on **Send images in native chat** in **Settings → Appearance** to send PNG/JPEG data. For an existing provider, use **Edit model capabilities** in its authentication page. These settings update the named models without changing the API key or endpoint.
+Enable **Reasoning levels** for models that accept effort controls. Select only the supported levels and enter the API value for each, such as mapping Max to a gateway-specific value. OpenAI is the default request format; use the gateway's reasoning format if its request uses a different structure. Enable **Image** for vision models, and turn on **Send images in native chat** in **Settings → Appearance** to send PNG/JPEG data. For an existing provider, use **Edit model capabilities** in its authentication page. These settings update the named models without changing the API key or endpoint.
 
 The editor shortcut opens the last editor you chose. If you haven’t chosen one, Shob uses the first supported editor it finds on your PATH.
 
 Project scripts are saved per project in `settings.json` and run in a new terminal tab using the project directory.
 
-### OMP in native chat
+### Shob native chat
 
-Native chat uses Oh My Pi (OMP) for models, tools, prompts, skills, extensions and MCP. Configure OMP in `~/.omp/agent` by default, or set `PI_CODING_AGENT_DIR`. Start a new chat after changing the configuration. Extensions that require OMP’s standalone terminal UI are not supported.
+The bundled Shob runtime provides models, tools, prompts, skills, extensions and MCP. It keeps the compatible `~/.omp/agent` configuration and `PI_CODING_AGENT_DIR` override so existing settings and sign-ins keep working. Start a new chat after changing the configuration. Extensions that require a standalone terminal UI are not supported.
 
 For the native **Antigravity CLI** provider, place the authorized Google desktop OAuth client JSON in `~/.omp/agent/antigravity-cli-oauth.json` (or your configured agent directory). It must contain `installed.client_id` and `installed.client_secret` for the same client used by `agy`. Keep it private and outside your project. Sign-in and token refresh require this file. If you don’t have that client configuration, use your installed Antigravity CLI through ACP instead.
 
-Only load extensions you trust. Shob checks tool calls and handles confirm, select, input and editor dialogs, but extensions run with your account’s permissions outside the approval gate.
+Only load extensions you trust. Shob checks tool calls and handles confirm, select, input, editor and form dialogs, but extensions run with your account’s permissions outside the approval gate. Forms use desktop controls, without scripts or external resources. Shob rejects forms over 512 KiB, 128 fields or 512 choices.
 
-Use `/thinking inherit` for OMP’s default reasoning effort or select an explicit level. Shob no longer adds a separate coding toolkit, project-memory lookup, automatic effort classifier or token cache. Existing saved project notes remain on disk.
+Use `/thinking inherit` for the runtime’s default reasoning effort or select an explicit level. Shob no longer adds a separate coding toolkit, project-memory lookup, automatic effort classifier or token cache. Existing saved project notes remain on disk.
 
-Use `/compact` between turns in an active native OMP conversation to summarize older model context without removing the visible transcript. It can make a model request and incur usage. It is not available for ACP agents.
+Type `/` in chat to browse commands. Use `/model` or `/login` with an optional search term, `/hotkeys` to edit shortcuts, `/resume` to search threads, and `/context` or `/subagents` to open the corresponding panel. `/export` saves the transcript as JSON. During a native turn, `/steer message` guides the current run, `/follow-up message` waits for it to finish, and `/stop` cancels it and pauses the queue.
 
-In OMP chat, Bash and PowerShell tool calls default to a 10-minute timeout unless the call specifies one. Use a terminal pane for persistent servers. **Stop** also cancels a pending provider retry. After a failure, **Retry** resends the request; once a tool has started, **Resume** asks the agent to inspect prior work before continuing. Neither action runs automatically. Image retries are kept in memory for the failed turn only and require the same model and image opt-in.
+Use `/compact` between turns in an active native conversation to summarize older model context without removing the visible transcript. Add instructions such as `/compact keep file paths and test failures`. This can incur model usage and is unavailable for ACP agents.
 
-While OMP is working in standard native chat, use `/follow-up your message` to queue one plain-text message after the current work. Shob keeps its normal editable queue for other messages. A native follow-up that cannot be confirmed returns as a paused draft rather than being resent automatically.
+Use `/pin` or `/unpin` for sidebar pins, `/rename` to edit a thread title, `/retry` to reopen interrupted work, and `/move` to choose a working folder. In native chat `/fork` and `/btw` open related threads with recent context, not a copy of the entire runtime session tree.
+
+Use `/tools`, `/session`, `/jobs`, `/usage`, `/todo`, `/plugins`, and `/mcp help` for native session controls. `/reload-plugins` refreshes skills and commands; start a new chat to reload extension hooks and tools.
+
+On Linux x86-64, open **Settings → Appearance → Prepare new chats** from a trusted chat folder to start extensions and MCP servers before submitting the first message. This opt-in applies only to that folder. Shob prepares one focused chat at a time and discards the unused worker after two minutes without input. Saved sessions still open only on submission.
+
+In native chat, Bash and PowerShell tool calls default to a 10-minute timeout unless the call specifies one. Use a terminal pane for persistent servers. **Stop** also cancels a pending provider retry. After a failure, **Retry** resends the request; once a tool has started, **Resume** asks the agent to inspect prior work before continuing. Neither action runs automatically. Image retries are kept in memory for the failed turn only and require the same model and image opt-in.
+
+While Shob is working in native chat, use `/follow-up your message` to queue one plain-text message after the current work. Shob keeps its normal editable queue for other messages. A native follow-up that cannot be confirmed returns as a paused draft rather than being resent automatically.
+
+Use `/queue`, `->` or `=>` followed by plain text or a sequential list (`1.`, `2.` on separate lines) for the editable queue. Idle chats start the first item immediately. Alt+Up or Shift+Up returns the last local item to the composer. Queue lists accept up to 16 messages and 64 KiB in total, without attachments or slash commands.
+
+`/switch` opens a chat-only model picker; `/model` changes the shared default. `/quick` toggles reduced reasoning. In native chat `/fast`, `/ultrafast` and `/slow` request provider service tiers instead; support and billing depend on the model.
+
+Native chat inherits the bundled OMP defaults and reads existing global and project configuration automatically. `/settings` opens Shob’s desktop settings. Sign-ins stay under provider authentication.
 
 ### Skills
 
-Open **Settings → Skills** to see OMP’s skills for the current directory. Add skills to OMP or Shob’s skills directory, then invoke a skill with `/skill:<name>` followed by your request. OMP decides which skills are active and expands the command.
+Open **Settings → Skills** to see the skills available for the current directory. Add skills to the runtime’s configuration or Shob’s skills directory, then invoke one with `/skill:<name>` followed by your request.
 
 ### Plan Mode
 
@@ -290,9 +304,9 @@ Desktop screen readers can read Shob’s approval prompts and choose **Deny**, *
 
 ### Desktop agent runtime
 
-Shob includes a desktop worker built from [Oh My Pi](https://github.com/can1357/oh-my-pi) source, not the standalone OMP app. No separate OMP, Bun or Node installation is needed to run it. Shob unpacks the worker under its data directory on first use. Native chat uses OMP’s models and sign-ins. Older Pi chats keep their visible transcript and pass recent context to a new OMP session. If your model is unavailable, select a provider and sign in with `/auth`.
+Shob builds and bundles its desktop runtime from the source in `runtime/`, derived from [Oh My Pi](https://github.com/can1357/oh-my-pi). No separate OMP, Bun or Node installation is needed. Shob unpacks the worker under its data directory on first use. Older Pi chats keep their visible transcript and pass recent context to a new native session. If your model is unavailable, select a provider and sign in with `/auth`.
 
-When Shob first loads the default local OMP catalog, it copies compatible API keys and Shob-created OpenAI-compatible providers from the previous configuration without replacing existing OMP entries. It leaves the source files untouched. OAuth sessions, scripted credentials and custom routes are not copied. Sign in again with `/auth` if needed.
+When Shob first loads the default local provider catalog, it copies compatible API keys and Shob-created OpenAI-compatible providers from the previous configuration without replacing existing runtime entries. It leaves the source files untouched. OAuth sessions, scripted credentials and custom routes are not copied. Sign in again with `/auth` if needed.
 
 
 ## Configuration
@@ -329,7 +343,7 @@ The first use downloads the speech model’s engine. Transcription runs locally 
 
 In **Settings → Voice → Cleanup**, choose **Install local cleanup** to download the optional engine and Hex’s 27 MB model. If you already have the model, **Install cleanup engine** reuses it. With **Clean** and an English-only speech model selected, Shob removes fillers, stutters, and self-corrections and formats spoken email addresses and times locally. If cleanup fails or the engine is unavailable, you still get the original transcript. **Off** keeps the files without using them; **Remove local cleanup** frees the space. For source builds, see [Installation](#installation).
 
-If you choose a provider or ACP model for cleanup instead, Shob sends it the buffered transcript, not the audio. OpenCode, native OMP, and installed Oh My Pi run cleanup in a separate session with tools disabled. Choose a model that can run without extended reasoning.
+If you choose a provider or ACP model for cleanup instead, Shob sends it the buffered transcript, not the audio. OpenCode, Shob native chat, and installed Oh My Pi run cleanup in a separate session with tools disabled. Choose a model that can run without extended reasoning.
 
 To dictate into another app, record a shortcut in **Settings → Voice → Desktop**. While Shob is open, press it once to record and again to stop. Shob applies your cleanup settings, puts the transcript on the clipboard, and pastes into the focused app. On Linux and Windows, choose **Terminal (Ctrl+Shift+V)** if the target uses that shortcut. On macOS, grant Shob Accessibility access. On Wayland, install `wl-clipboard`, approve the shortcut when saving it, and approve keyboard access on the first paste. The compositor must support the Global Shortcuts and Remote Desktop portals and layer-shell overlays.
 

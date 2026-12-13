@@ -76,8 +76,9 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
 
     src = Path(__file__).resolve().parents[1]
     version = json.loads((src / "runtime/packages/coding-agent/package.json").read_text())["version"]
-    assert run("version").strip() == f"omp/{version}"
-    for args in [[], ["--help"], ["tui"], ["models", "--json"], ["--mode", "rpc"], ["--print", "hello"]]:
+    assert run("version").strip() == f"shob/{version}"
+
+    for args in [[], ["--help"], ["tui"], ["settings"], ["models", "--json"], ["--mode", "rpc"], ["--print", "hello"]]:
         rejected = subprocess.run([binary, *args], cwd=project, env=env, input="",
                                   text=True, capture_output=True, timeout=10)
         assert rejected.returncode != 0, (args, rejected.stdout[:200])
@@ -130,6 +131,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 assert state is not None
                 if state.get("id") == "prewarmed":
                     assert state["success"] and state["data"]["model"]["id"] == "fixture", state
+                    assert state["data"]["autoCompactionEnabled"] is True, state
                     break
             else:
                 raise AssertionError("No state from the prewarmed worker")
@@ -144,6 +146,8 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 parked.wait()
             marker_thread.join(timeout=5)
 
+    config = agent / "config.yml"
+    config.write_text("compaction:\n  enabled: false\n")
     with (root / "rpc.stderr").open("w+") as diagnostics:
         child = subprocess.Popen([binary, *rpc_args], cwd=project, env=env,
                                  text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics)
@@ -181,6 +185,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 event = receive()
                 if event.get("id") == "state":
                     assert event["success"] and event["data"]["model"]["id"] == "fixture", event
+                    assert event["data"]["autoCompactionEnabled"] is False, event
                     break
             else:
                 raise AssertionError("No RPC state response")

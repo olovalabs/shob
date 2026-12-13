@@ -39,7 +39,7 @@ impl SettingsSection {
             Self::Appearance => (
                 "settings-nav-appearance",
                 "Appearance",
-                "Choose a light or dark appearance and configure the conversation minimap.",
+                "Choose an appearance, configure the minimap, and manage native chat images and prewarming.",
                 "icons/sun.svg",
             ),
             Self::Themes => (

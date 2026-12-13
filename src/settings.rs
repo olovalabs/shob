@@ -217,6 +217,8 @@ pub struct AppSettings {
     pub chat_minimap: bool,
     /// Off until explicitly enabled: native OMP and its selected provider receive image bytes.
     pub send_native_image_attachments: bool,
+    /// Explicit permission to initialize extensions and MCP before the first prompt.
+    pub prewarm_chat_folders: Vec<PathBuf>,
     pub default_voice_model: Option<String>,
     pub voice_input_device: Option<String>,
     pub dictation_cleanup_model: Option<AgentModel>,
@@ -266,6 +268,7 @@ impl Default for AppSettings {
             acp_agents_enabled: false,
             chat_minimap: false,
             send_native_image_attachments: false,
+            prewarm_chat_folders: Vec::new(),
             default_voice_model: None,
             voice_input_device: None,
             dictation_cleanup_model: None,
@@ -684,6 +687,7 @@ mod tests {
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
+            prewarm_chat_folders: vec![PathBuf::from("/tmp/prepared")],
             sidebar: SavedSidebar {
                 visible: false,
                 width: 300.0,

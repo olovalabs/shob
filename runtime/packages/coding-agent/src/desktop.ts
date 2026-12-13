@@ -11,7 +11,7 @@ try {
 import type * as WorkerThreads from "node:worker_threads";
 import type { MessagePort } from "node:worker_threads";
 import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { resolveProfileEnv, setProfile, USER_AGENT } from "@oh-my-pi/pi-utils/dirs";
+import { resolveProfileEnv, setProfile } from "@oh-my-pi/pi-utils/dirs";
 import { materializeDatalessFiles } from "@oh-my-pi/pi-utils/dataless-files";
 import {
 	declareWorkerHostEntry,
@@ -20,6 +20,7 @@ import {
 	SHELL_PROCESS_SELECTOR,
 } from "@oh-my-pi/pi-utils/worker-host";
 import { installSqliteLockShim } from "@oh-my-pi/pi-natives/sqlite-locks";
+import { version } from "../package.json" with { type: "json" };
 import {
 	COMPUTER_WORKER_ARG,
 	PARENT_WATCHDOG_WORKER_ARG,
@@ -312,7 +313,7 @@ async function start(selector: string | undefined, args: string[]): Promise<void
 		return;
 	}
 	if (selector === "version" && !args.length) {
-		process.stdout.write(USER_AGENT + "\n");
+		process.stdout.write(`shob/${version}\n`);
 		return;
 	}
 	if (selector !== "rpc" && selector !== "skills" && selector !== "complete" && selector !== "providers") {

@@ -53,9 +53,12 @@ impl AppState {
         let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
         let slash = native && value.starts_with('/') && !value.chars().any(char::is_whitespace);
         let live = if slash {
-            pane.chat.bridge.as_ref().and_then(|bridge| {
-                bridge.live_skills(self.agent_working_directory_ref(pane))
-            })
+            let cwd = self.agent_working_directory_ref(pane);
+            pane.chat.bridge.as_ref().or_else(|| {
+                let warm = self.native_warmup.as_ref()?;
+                warm.matches(pane_id, &pane.generation, self.agent_catalog.credential_generation, cwd, &pane.chat)
+                    .then_some(warm.bridge.as_ref()?)
+            }).and_then(|bridge| bridge.live_skills(cwd))
         } else {
             None
         };
@@ -70,12 +73,12 @@ impl AppState {
         } else {
             &[]
         };
-        let mut items = agent_slash_completions(&value, installed);
+        let mut items = agent_slash_completions(&value, installed, native);
         if let Some(live) = live {
             let query = value[1..].to_lowercase();
             items.extend(live.commands.iter()
                 .filter(|command| command.name.to_lowercase().starts_with(&query))
-                .filter(|command| !AGENT_SLASH_COMMANDS.iter()
+                .filter(|command| !chat_commands(native)
                     .any(|(name, _)| name.strip_prefix('/') == Some(command.name.as_str())))
                 .map(|command| completion::CompletionItem {
                     value: format!("/{}", command.name),
@@ -251,7 +254,9 @@ impl AppState {
             };
             self.close_completion_menu(pane_id, cx);
             if item.kind == completion::CompletionKind::Skill
-                || item.value == "/thinking"
+                || matches!(item.value.as_str(), "/thinking" | "/effort" | "/steer" | "/force"
+                    | "/add-dir" | "/remove-dir" | "/commit" | "/handoff" | "/shake" | "/browser"
+                    | "/ratchet" | "/prewalk" | "/computer" | "/ssh")
                 || item.value == "@browser"
             {
                 set_input_text(&input, format!("{} ", item.value), window, cx);

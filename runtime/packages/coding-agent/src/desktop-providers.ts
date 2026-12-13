@@ -110,7 +110,7 @@ async function login(request, input, registry, storage) {
     const target = getProviderDefinition(provider)?.storeCredentialsAs ?? provider;
     if (builtins.has(target) && !process.env.PI_OFFLINE) {
         await registry.refreshProvider(target, "online").catch(() => {
-            output("Signed in. OMP could not refresh the online catalog.");
+            output("Signed in. Shob could not refresh the online catalog.");
         });
     }
     return done;

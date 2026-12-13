@@ -174,6 +174,39 @@ impl AppState {
             .child(div().flex().gap(px(10.0)).children(cards))
             .child(toggle)
             .child(self.render_native_image_setting(&tokens, cx))
+            .when(cfg!(all(target_os = "linux", target_arch = "x86_64")), |view| {
+                let Some(pane) = self.focused_conversation_pane() else { return view };
+                let cwd = self.agent_working_directory(pane);
+                if !cwd.is_absolute() { return view }
+                let enabled = self.settings.prewarm_chat_folders.contains(&cwd);
+                let label = format!("Prepare new chats in {}", cwd.display());
+                view.child(
+                    div().id("settings-prewarm-chat").role(gpui::Role::Button)
+                        .aria_label(label.clone()).tab_index(0).flex().items_center()
+                        .justify_between().gap(px(12.0)).px(px(14.0)).py(px(10.0))
+                        .rounded(px(8.0)).border_1().border_color(tokens.card_border)
+                        .bg(tokens.card_bg).cursor_pointer()
+                        .hover(move |row| row.bg(tokens.card_hover))
+                        .focus_visible(move |row| row.border_color(tokens.ring))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let folders = &mut this.settings.prewarm_chat_folders;
+                            if let Some(index) = folders.iter().position(|path| path == &cwd) {
+                                folders.swap_remove(index);
+                            } else {
+                                folders.push(cwd.clone());
+                            }
+                            this.native_warmup = None;
+                            this.schedule_workspace_save(cx);
+                            cx.notify();
+                        }))
+                        .child(div().flex().min_w_0().flex_col().gap(px(2.0))
+                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(label))
+                            .child(div().text_size(px(11.0)).text_color(tokens.text_secondary)
+                                .child("Starts extensions and MCP servers before you send a message. Only enable for a trusted folder. Expires after two minutes idle.")))
+                        .child(gpui_component::switch::Switch::new("prewarm-chat-switch").checked(enabled).flex_shrink_0())
+                )
+            })
     }
 
     fn render_native_image_setting(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {

@@ -25,7 +25,7 @@ pub(super) struct Chunks {
 
 impl Chunks {
     pub(super) fn accept(&mut self, frame: Value) -> Result<Option<Value>, &'static str> {
-        const INVALID: &str = "Invalid OMP RPC chunk sequence";
+        const INVALID: &str = "Invalid Shob RPC chunk sequence";
         if frame["type"] != "rpc_chunk" {
             return if self.next == 0 {
                 Ok(Some(frame))
@@ -162,7 +162,7 @@ impl Completion {
                     self.error = Some(
                         record["error"]["message"]
                             .as_str()
-                            .unwrap_or("OMP request failed")
+                            .unwrap_or("Shob request failed")
                             .to_owned(),
                     );
                 }

@@ -19,14 +19,48 @@ const LICENSE: &[u8] = include_bytes!("../assets/omp-LICENSE");
 /// Blocking: verify the runtime before each launch, never on the GPUI thread.
 pub(crate) fn command() -> Result<Command, String> {
     let cache = std::path::absolute(crate::paths::data_dir().join("cache/omp"))
-        .map_err(|e| format!("Locate Oh My Pi cache: {e}"))?;
-    let binary =
-        install(&cache).map_err(|e| format!("Prepare Oh My Pi in {}: {e}", cache.display()))?;
+        .map_err(|e| format!("Locate Shob runtime cache: {e}"))?;
+    let binary = install(&cache)
+        .map_err(|e| format!("Prepare the Shob runtime in {}: {e}", cache.display()))?;
     let mut command = Command::new(binary);
     // An inherited Bun override must not turn the worker into a JS interpreter.
     command.env_remove("BUN_BE_BUN");
     command.env("PI_NATIVES_DIR", cache.join("natives"));
     Ok(command)
+}
+
+/// Provider discovery must not inherit project settings.
+pub(crate) fn start_providers() -> Result<(async_process::Child, tempfile::TempDir), String> {
+    use std::process::Stdio;
+
+    let mut command = command()?;
+    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR").filter(|d| !d.is_empty()) {
+        let dir = std::path::absolute(dir).map_err(|error| error.to_string())?;
+        command.env("PI_CODING_AGENT_DIR", dir);
+    } else if cfg!(test) {
+        return Err("Set PI_CODING_AGENT_DIR to a scratch directory for tests.".into());
+    }
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder.tempdir().map_err(|error| error.to_string())?;
+    command.current_dir(dir.path()).arg("providers");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let child = async_process::Command::from(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("Cannot start Shob providers: {error}"))?;
+    Ok((child, dir))
 }
 
 fn install(cache: &Path) -> io::Result<PathBuf> {
@@ -119,13 +153,13 @@ fn copy_verified(
         copied += count as u64;
     }
     if copied != size || format!("{:x}", hash.finalize()) != expected_digest {
-        return Err(io::Error::other("Oh My Pi size or SHA-256 mismatch"));
+        return Err(io::Error::other("Shob runtime size or SHA-256 mismatch"));
     }
     Ok(())
 }
 
 fn check_private(metadata: &fs::Metadata) -> io::Result<()> {
-    let invalid = || io::Error::other("Oh My Pi cache must be private to this user");
+    let invalid = || io::Error::other("Shob runtime cache must be private to this user");
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -151,7 +185,7 @@ fn check_dir(path: &Path) -> io::Result<()> {
     let metadata = path.symlink_metadata()?;
     check_private(&metadata)?;
     if !metadata.is_dir() {
-        return Err(io::Error::other("Expected an Oh My Pi directory"));
+        return Err(io::Error::other("Expected a Shob runtime directory"));
     }
     Ok(())
 }
@@ -160,7 +194,7 @@ fn check_file(path: &Path, size: u64) -> io::Result<fs::Metadata> {
     let metadata = path.symlink_metadata()?;
     check_private(&metadata)?;
     if !metadata.is_file() || metadata.len() != size {
-        return Err(io::Error::other("Invalid Oh My Pi file"));
+        return Err(io::Error::other("Invalid Shob runtime file"));
     }
     Ok(metadata)
 }
@@ -173,7 +207,9 @@ fn verify_layout(root: &Path, size: u64) -> io::Result<fs::Metadata> {
         for (index, entry) in fs::read_dir(dir)?.enumerate() {
             entry?;
             if index >= expected {
-                return Err(io::Error::other("Unexpected Oh My Pi installation entry"));
+                return Err(io::Error::other(
+                    "Unexpected Shob runtime installation entry",
+                ));
             }
         }
     }
@@ -187,7 +223,7 @@ fn verify_layout(root: &Path, size: u64) -> io::Result<fs::Metadata> {
     {
         use std::os::unix::fs::PermissionsExt;
         if metadata.permissions().mode() & 0o100 == 0 {
-            return Err(io::Error::other("Oh My Pi is not executable"));
+            return Err(io::Error::other("The Shob runtime is not executable"));
         }
     }
     Ok(metadata)
@@ -226,7 +262,7 @@ fn verify(root: &Path, size: u64) -> io::Result<()> {
     let mut hash = Sha256::new();
     io::copy(&mut File::open(binary)?, &mut hash)?;
     if format!("{:x}", hash.finalize()) != env!("SHOB_OMP_DIGEST") {
-        return Err(io::Error::other("Oh My Pi SHA-256 mismatch"));
+        return Err(io::Error::other("Shob runtime SHA-256 mismatch"));
     }
     #[cfg(unix)]
     remember_verified(&_metadata);
@@ -273,7 +309,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            concat!("omp/", env!("SHOB_OMP_VERSION"))
+            concat!("shob/", env!("SHOB_OMP_VERSION"))
         );
 
         let root = cache.join(RELEASE);

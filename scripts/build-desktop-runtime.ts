@@ -77,7 +77,7 @@ try {
 		PI_CODING_AGENT_DIR: join(scratch, "agent"),
 		PI_NATIVES_DIR: join(scratch, "natives"),
 	}, true);
-	if (version !== `omp/${agentVersion}`) throw new Error(`Unexpected desktop worker version: ${version}`);
+	if (version !== `shob/${agentVersion}`) throw new Error(`Unexpected desktop worker version: ${version}`);
 
 	const hash = new Bun.CryptoHasher("sha256");
 	for await (const chunk of createReadStream(worker)) hash.update(chunk);

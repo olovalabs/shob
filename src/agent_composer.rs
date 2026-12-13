@@ -5,6 +5,42 @@ use crate::agent_interaction::{self, Draft, FieldDraft, Kind, Response};
 use gpui_component::Disableable as _;
 use gpui_component::button::ButtonVariants as _;
 
+#[cfg(test)]
+#[test]
+fn agent_form_preserves_prechecked_boxes_and_ignores_disabled_clicks() {
+    use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
+    use gpui::{Modifiers, VisualContext};
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let (request, reply) = agent_interaction::Request::form(
+        "<form><input type=checkbox name=os value=linux checked>\
+         <input type=checkbox name=os value=mac>\
+         <input type=checkbox name=os value=win disabled></form>",
+    )
+    .unwrap();
+    cx.update_window_entity(&state, |app, _, cx| {
+        let chat = &mut app.projects[0].sessions[0].panes[0].chat;
+        chat.active = true;
+        chat.running = true;
+        chat.requests.push_back(request);
+        cx.notify();
+    });
+    for selector in [
+        "agent-request-choice-0-1",
+        "agent-request-choice-0-2",
+        "agent-request-submit",
+    ] {
+        cx.draw_frame().unwrap();
+        let point = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(point, Modifiers::none());
+    }
+    let Ok(Response::Submit(data)) = reply.try_recv() else {
+        panic!("form was not submitted");
+    };
+    assert_eq!(data, serde_json::json!({"os":["linux", "mac"]}));
+}
+
 fn panel(tokens: &ThemeTokens) -> gpui::Div {
     div()
         .w_full()
@@ -23,6 +59,15 @@ fn panel(tokens: &ThemeTokens) -> gpui::Div {
         .text_size(px(13.0))
 }
 
+#[derive(Clone, Copy)]
+enum QueueAction {
+    MoveUp,
+    MoveDown,
+    Send,
+    Edit,
+    Remove,
+}
+
 fn queue_icon_button(
     id: (&'static str, usize),
     icon: &'static str,
@@ -31,6 +76,11 @@ fn queue_icon_button(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .debug_selector(move || format!("{}-{}", id.0, id.1))
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .focus_visible(move |style| style.bg(tokens.card_hover))
         .size(px(28.0))
         .flex_none()
         .flex()
@@ -109,7 +159,9 @@ impl AppState {
                 .fields
                 .iter()
                 .map(|field| FieldDraft {
-                    input: (field.custom || field.kind != Kind::Single).then(|| {
+                    input: (field.custom
+                        || matches!(field.kind, Kind::Text | Kind::Editor(_) | Kind::FormText(_)))
+                    .then(|| {
                         cx.new(|cx| {
                             let input = InputState::new(window, cx);
                             match &field.kind {
@@ -119,10 +171,26 @@ impl AppState {
                                     .default_value(prefill.clone()),
                                 Kind::Single => input.placeholder("Or write your own response"),
                                 Kind::Text => input.placeholder("Type your answer"),
+                                Kind::FormText(text) => {
+                                    let input = input
+                                        .masked(text.input_type == "password")
+                                        .default_value(text.initial.clone())
+                                        .placeholder(text.placeholder.clone());
+                                    if text.input_type == "textarea" {
+                                        input.multi_line(true).rows(text.rows)
+                                    } else {
+                                        input
+                                    }
+                                }
+                                Kind::FormChoice(_) => input.placeholder("Other"),
+                                Kind::Card(_) => unreachable!("cards have no text input"),
                             }
                         })
                     }),
-                    choices: Vec::new(),
+                    choices: match &field.kind {
+                        Kind::FormChoice(choice) => choice.initial(),
+                        _ => Vec::new(),
+                    },
                 })
                 .collect();
             Draft {
@@ -141,19 +209,39 @@ impl AppState {
         }
         for (index, field) in request.fields.iter().enumerate() {
             let state = &draft.read(cx).fields[index];
+            let multiple = matches!(&field.kind, Kind::FormChoice(choice) if choice.multiple);
             let mut row = div()
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(field.label.clone());
+                .child(field.label.clone())
+                .when(request.is_form() && (field.required || multiple), |row| {
+                    row.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(tokens.text_secondary)
+                            .child(if field.required && multiple {
+                                "Select at least one"
+                            } else if multiple {
+                                "Select any"
+                            } else {
+                                "Required"
+                            }),
+                    )
+                });
             let labels = &field.options;
             if !labels.is_empty() {
+                let custom = !multiple
+                    && state.input.as_ref().is_some_and(|input| {
+                        input.read(cx).text().chars().any(|ch| !ch.is_whitespace())
+                    });
                 let choices = div().flex().flex_col().gap(px(2.0)).children(
                     labels.iter().cloned().enumerate().map(|(option, label)| {
                         let draft = draft.clone();
-                        let selected = state.choices.contains(&option);
+                        let selected = !custom && state.choices.contains(&option);
+                        let disabled = matches!(&field.kind, Kind::FormChoice(choice) if choice.disabled(option));
                         div()
-                            .id(("agent-request-choice", index * 16 + option))
+                            .id(("agent-request-choice", (index << 16) | option))
                             .debug_selector(move || {
                                 format!("agent-request-choice-{index}-{option}")
                             })
@@ -164,20 +252,23 @@ impl AppState {
                             .px(px(4.0))
                             .py(px(5.0))
                             .rounded(px(6.0))
-                            .cursor_pointer()
+                            .when(disabled, |row| row.opacity(0.5))
+                            .when(!disabled, |row| {
+                                row.cursor_pointer().hover(|style| style.bg(tokens.sidebar_item_hover))
+                            })
                             .bg(if selected {
                                 tokens.sidebar_item_active
                             } else {
                                 gpui::transparent_black()
                             })
-                            .hover(|style| style.bg(tokens.sidebar_item_hover))
                             .child(
                                 div()
                                     .size(px(20.0))
+                                    .flex_none()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(4.0))
+                                    .rounded(px(if multiple { 4.0 } else { 10.0 }))
                                     .border_1()
                                     .border_color(tokens.border)
                                     .text_color(if selected {
@@ -192,25 +283,31 @@ impl AppState {
                                     }),
                             )
                             .child(label)
-                            .on_click(move |_, window, cx| {
-                                draft.update(cx, |draft, cx| {
-                                    let field = &mut draft.fields[index];
-                                    if let Some(position) =
-                                        field.choices.iter().position(|choice| *choice == option)
-                                    {
-                                        field.choices.remove(position);
-                                    } else {
-                                        field.choices.clear();
-                                        if let Some(input) = &field.input {
-                                            input.update(cx, |input, cx| {
-                                                input.set_value("", window, cx)
-                                            });
+                            .when(!disabled, |row| {
+                                row.on_click(move |_, window, cx| {
+                                    draft.update(cx, |draft, cx| {
+                                        let field = &mut draft.fields[index];
+                                        if multiple {
+                                            if let Some(at) = field.choices.iter().position(|&i| i == option) {
+                                                field.choices.remove(at);
+                                            } else {
+                                                field.choices.push(option);
+                                            }
+                                        } else {
+                                            field.choices.clear();
+                                            if let Some(input) = &field.input {
+                                                input.update(cx, |input, cx| {
+                                                    input.set_value("", window, cx)
+                                                });
+                                            }
+                                            if !selected {
+                                                field.choices.push(option);
+                                            }
                                         }
-                                        field.choices.push(option);
-                                    }
-                                    draft.error = None;
-                                    cx.notify();
-                                });
+                                        draft.error = None;
+                                        cx.notify();
+                                    });
+                                })
                             })
                     }),
                 );
@@ -273,7 +370,13 @@ impl AppState {
         let mut actions = div().flex().flex_wrap().justify_end().gap(px(5.0)).child(
             action(
                 "agent-request-dismiss",
-                if request.approval { "Deny" } else { "Skip" },
+                if request.approval {
+                    "Deny"
+                } else if request.is_form() {
+                    "Cancel"
+                } else {
+                    "Skip"
+                },
                 "Deny",
                 Response::Deny,
             )
@@ -461,7 +564,13 @@ impl AppState {
                                             .text_size(px(10.0))
                                             .child("?"),
                                     )
-                                    .child(if approval { "Approval" } else { "Question" }),
+                                    .child(if approval {
+                                        "Approval"
+                                    } else if request.is_form() {
+                                        "Form"
+                                    } else {
+                                        "Question"
+                                    }),
                             )
                             .child(close),
                     )
@@ -511,29 +620,19 @@ impl AppState {
         else {
             return;
         };
-        let values = request
-            .fields
-            .iter()
-            .zip(&draft.read(cx).fields)
-            .map(|(field, state)| {
-                let text = state
-                    .input
-                    .as_ref()
-                    .map(|input| input.read(cx).value())
-                    .unwrap_or_default();
-                let value = agent_interaction::field_value(field, &text, &state.choices)?;
-                Ok(serde_json::json!({"field":field.label,"value":value}))
-            })
-            .collect::<Result<Vec<_>, String>>();
-        match values {
-            Ok(values) => self.answer_agent_request(
-                pane_id,
-                id,
-                Response::Submit(serde_json::Value::Array(values)),
-                panel_focus,
-                window,
-                cx,
-            ),
+        let response = request.submission(|index, field| {
+            let state = &draft.read(cx).fields[index];
+            let text = state
+                .input
+                .as_ref()
+                .map(|input| input.read(cx).value())
+                .unwrap_or_default();
+            agent_interaction::field_value(field, &text, &state.choices)
+        });
+        match response {
+            Ok(response) => {
+                self.answer_agent_request(pane_id, id, response, panel_focus, window, cx)
+            }
             Err(error) => draft.update(cx, |draft, cx| {
                 draft.error = Some(error);
                 cx.notify();
@@ -577,215 +676,274 @@ impl AppState {
         cx.notify();
     }
 
+    pub(super) fn can_edit_follow_ups(&self, pane: &TerminalPane) -> bool {
+        !pane.chat.follow_ups.is_empty()
+            && pane.chat.active
+            && !pane.chat.has_inline_worker()
+            && !pane.chat.plan_mode
+            && pane.chat.auth.is_none()
+            && pane.chat.requests.is_empty()
+            && pane.input_state.is_some()
+            && !pane.input_submitting
+            && !pane.clipboard_image_pending
+            && self.delegated_request(pane).is_none()
+    }
+
+    fn can_send_follow_up_now(pane: &TerminalPane) -> bool {
+        pane.chat.native_follow_up.is_none()
+            && pane.chat.deferred_delegation.is_none()
+            && (!pane.chat.running || !pane.chat.turn_cancelled && pane.chat.bridge.is_some())
+            && !pane
+                .chat
+                .bridge
+                .as_ref()
+                .is_some_and(ModelBridge::model_switch_in_progress)
+    }
+
+    pub(super) fn restore_last_follow_up(
+        &mut self,
+        id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = self
+            .pane_ref(id)
+            .and_then(|pane| pane.chat.follow_ups.len().checked_sub(1))
+        else {
+            return false;
+        };
+        self.apply_queue_action(id, index, QueueAction::Edit, window, cx)
+    }
+
+    fn apply_queue_action(
+        &mut self,
+        id: usize,
+        index: usize,
+        action: QueueAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self
+            .pane_ref(id)
+            .filter(|pane| self.can_edit_follow_ups(pane))
+        else {
+            return false;
+        };
+        if matches!(action, QueueAction::Send) {
+            if !Self::can_send_follow_up_now(pane) {
+                return false;
+            }
+            self.send_follow_up_now(id, index, cx);
+            return true;
+        }
+        let pane = self.pane_mut(id).unwrap();
+        let queue = &mut pane.chat.follow_ups;
+        match action {
+            QueueAction::MoveUp if index > 0 => queue.swap(index, index - 1),
+            QueueAction::MoveDown if index + 1 < queue.len() => queue.swap(index, index + 1),
+            QueueAction::Remove => {
+                queue.remove(index);
+            }
+            QueueAction::Edit => {
+                // Only locally held prompts can be withdrawn. Leave the running turn,
+                // runtime-owned follow-up and any attachments in the composer alone.
+                let text = &mut queue[index];
+                let end = text.len();
+                let input = pane.input_state.as_ref().unwrap();
+                let inserted = input.update(cx, |input, cx| {
+                    let draft_len = input.text().len();
+                    if draft_len > 0 {
+                        text.push_str("\n\n");
+                    }
+                    gpui::EntityInputHandler::replace_text_in_range(
+                        input,
+                        Some(0..0),
+                        text,
+                        window,
+                        cx,
+                    );
+                    if input.text().len() == draft_len {
+                        return false;
+                    }
+                    if draft_len > 0 {
+                        let position = input.text().offset_to_position(end);
+                        input.set_cursor_position(position, window, cx);
+                    }
+                    true
+                });
+                if !inserted {
+                    text.truncate(end);
+                    return false;
+                }
+                queue.remove(index);
+                self.focus_pane_input(id, window, cx);
+            }
+            _ => return false,
+        }
+        self.schedule_workspace_save(cx);
+        cx.notify();
+        true
+    }
+
     pub(super) fn render_agent_follow_ups(
         &self,
         pane: &TerminalPane,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if pane.chat.follow_ups.is_empty() {
+        let count = pane.chat.follow_ups.len();
+        if count == 0 || pane.chat.has_inline_worker() {
             return None;
         }
         let id = pane.id;
-        let can_edit = pane.input_state.is_some() && pane.input_prompt_empty;
-        let rows = pane
-            .chat
-            .follow_ups
-            .iter()
-            .enumerate()
-            .map(|(index, prompt)| {
-                let group: SharedString = format!("queue-row-{id}-{index}").into();
-                let mut actions = div()
-                    .absolute()
-                    .right(px(8.0))
-                    .top_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .rounded(px(6.0))
-                    .bg(tokens.card_bg)
-                    .invisible()
-                    .group_hover(group.clone(), |style| style.visible());
-                if pane.chat.follow_ups.len() > 1 {
-                    if index > 0 {
-                        actions = actions.child(
-                            queue_icon_button(
-                                ("agent-queue-up", index),
-                                "icons/arrow-up.svg",
-                                "Move up",
-                                *tokens,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if let Some(pane) = this.pane_mut(id)
-                                        && index < pane.chat.follow_ups.len()
-                                    {
-                                        pane.chat.follow_ups.swap(index, index - 1);
-                                        this.schedule_workspace_save(cx);
-                                        cx.notify();
-                                    }
-                                },
-                            )),
-                        );
-                    }
-                    if index + 1 < pane.chat.follow_ups.len() {
-                        actions = actions.child(
-                            queue_icon_button(
-                                ("agent-queue-down", index),
-                                "icons/arrow-down.svg",
-                                "Move down",
-                                *tokens,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if let Some(pane) = this.pane_mut(id)
-                                        && index + 1 < pane.chat.follow_ups.len()
-                                    {
-                                        pane.chat.follow_ups.swap(index, index + 1);
-                                        this.schedule_workspace_save(cx);
-                                        cx.notify();
-                                    }
-                                },
-                            )),
-                        );
-                    }
-                }
-                actions = actions.child(
-                    queue_icon_button(
-                        ("agent-queue-send", index),
-                        "icons/queue-send.svg",
-                        "Send now",
-                        *tokens,
-                    )
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.send_follow_up_now(id, index, cx)),
-                    ),
-                );
-                if can_edit {
-                    actions = actions.child(
-                        queue_icon_button(
-                            ("agent-queue-edit", index),
-                            "icons/pencil.svg",
-                            "Edit",
-                            *tokens,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                let Some(pane) = this.pane_mut(id) else {
-                                    return;
-                                };
-                                let Some(input) = pane.input_state.as_ref() else {
-                                    return;
-                                };
-                                if !input.read(cx).value().trim().is_empty() {
-                                    return;
-                                }
-                                if let Some(text) = pane.chat.follow_ups.remove(index) {
-                                    input.update(cx, |input, cx| {
-                                        input.set_value(text, window, cx);
-                                        input.focus(window, cx);
-                                    });
-                                    this.schedule_workspace_save(cx);
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    );
-                }
-                actions = actions.child(
-                    queue_icon_button(
-                        ("agent-queue-remove", index),
-                        "icons/queue-trash.svg",
-                        "Delete",
-                        *tokens,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(pane) = this.pane_mut(id) {
-                            pane.chat.follow_ups.remove(index);
-                            this.schedule_workspace_save(cx);
-                            cx.notify();
-                        }
-                    })),
-                );
-                div()
-                    .group(group)
-                    .relative()
-                    .h(px(29.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
+        let editable = self.can_edit_follow_ups(pane);
+        let collapsed = pane.chat.follow_ups_collapsed;
+        let paused = pane.chat.follow_ups_paused;
+        let header = div()
+            .h(px(30.0))
+            .pl(px(12.0))
+            .pr(px(5.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(11.0))
+            .text_color(tokens.text_muted)
+            .child(div().flex_none().child(if paused {
+                format!("{count} queued · paused")
+            } else {
+                format!("{count} queued")
+            }))
+            .when(editable, |header| {
+                let binding = self.shortcut_map.display(Shortcut::Dequeue);
+                header
                     .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(tokens.text_primary)
-                            .child(prompt.replace(['\n', '\r'], " ")),
+                        Button::new(("agent-queue-edit-last", id))
+                            .ghost()
+                            .small()
+                            .label("Edit last")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.restore_last_follow_up(id, window, cx);
+                            })),
                     )
-                    .child(actions)
+                    .child(div().min_w_0().truncate().child(binding))
             })
-            .collect::<Vec<_>>();
+            .child(div().flex_1())
+            .child(
+                queue_icon_button(
+                    ("agent-queue-collapse", id),
+                    if collapsed {
+                        "icons/chevron-up.svg"
+                    } else {
+                        "icons/chevron-down.svg"
+                    },
+                    if collapsed {
+                        "Show queued messages"
+                    } else {
+                        "Collapse queued messages"
+                    },
+                    *tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(pane) = this.pane_mut(id) {
+                        pane.chat.follow_ups_collapsed = !pane.chat.follow_ups_collapsed;
+                        cx.notify();
+                    }
+                })),
+            );
+        let can_send = editable && !collapsed && Self::can_send_follow_up_now(pane);
+        let queue = pane.chat.follow_ups.iter().enumerate();
+        let rows = queue.map(|(index, prompt)| {
+            let prompt: SharedString = prompt.clone().into();
+            let button = |name, icon, label, action| {
+                let expected = prompt.clone();
+                queue_icon_button((name, index), icon, label, *tokens).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        // The head can be dispatched between painting and handling this click.
+                        if this
+                            .pane_ref(id)
+                            .and_then(|pane| pane.chat.follow_ups.get(index))
+                            .is_some_and(|current| current.as_str() == expected.as_ref())
+                        {
+                            this.apply_queue_action(id, index, action, window, cx);
+                        }
+                    },
+                ))
+            };
+            let preview = if prompt.contains(['\n', '\r']) {
+                prompt.replace(['\n', '\r'], " ").into()
+            } else {
+                prompt.clone()
+            };
+            div()
+                .h(px(29.0))
+                .pl(px(12.0))
+                .pr(px(5.0))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(tokens.text_primary)
+                        .child(preview),
+                )
+                .when(editable, |row| {
+                    row.when(index > 0, |row| {
+                        row.child(button(
+                            "agent-queue-up",
+                            "icons/arrow-up.svg",
+                            "Move up",
+                            QueueAction::MoveUp,
+                        ))
+                    })
+                    .when(index + 1 < count, |row| {
+                        row.child(button(
+                            "agent-queue-down",
+                            "icons/arrow-down.svg",
+                            "Move down",
+                            QueueAction::MoveDown,
+                        ))
+                    })
+                    .when(can_send, |row| {
+                        row.child(button(
+                            "agent-queue-send",
+                            "icons/queue-send.svg",
+                            "Send now",
+                            QueueAction::Send,
+                        ))
+                    })
+                    .child(button(
+                        "agent-queue-edit",
+                        "icons/pencil.svg",
+                        if pane.input_prompt_empty {
+                            "Edit in composer"
+                        } else {
+                            "Edit before the current draft"
+                        },
+                        QueueAction::Edit,
+                    ))
+                    .child(button(
+                        "agent-queue-remove",
+                        "icons/queue-trash.svg",
+                        "Delete queued message",
+                        QueueAction::Remove,
+                    ))
+                })
+        });
         Some(
             div()
                 .mx(px(12.0))
-                .relative()
                 .id(("agent-follow-up-panel", id))
                 .debug_selector(|| "agent-follow-up-panel".into())
                 .rounded(px(12.0))
                 .border_1()
                 .border_color(tokens.border_subtle)
                 .bg(tokens.card_bg)
-                .child(
-                    div()
-                        .h(px(12.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().w(px(28.0)).h(px(1.0)).bg(tokens.text_muted)),
-                )
-                .child(
-                    div().absolute().right(px(5.0)).top_0().child(
-                        queue_icon_button(
-                            ("agent-queue-collapse", id),
-                            if pane.chat.follow_ups_collapsed {
-                                "icons/chevron-up.svg"
-                            } else {
-                                "icons/chevron-down.svg"
-                            },
-                            if pane.chat.follow_ups_collapsed {
-                                "Show queued messages"
-                            } else {
-                                "Collapse queued messages"
-                            },
-                            *tokens,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(pane) = this.pane_mut(id) {
-                                pane.chat.follow_ups_collapsed = !pane.chat.follow_ups_collapsed;
-                                cx.notify();
-                            }
-                        })),
-                    ),
-                )
-                .when(pane.chat.follow_ups_collapsed, |card| {
-                    card.h(px(36.0)).child(
-                        div()
-                            .px(px(12.0))
-                            .text_size(px(11.0))
-                            .text_color(tokens.text_muted)
-                            .child(format!("{} queued", pane.chat.follow_ups.len())),
-                    )
-                })
-                .when(!pane.chat.follow_ups_collapsed, |card| {
-                    card.children(pane.chat.follow_ups_paused.then(|| {
-                        div()
-                            .px(px(12.0))
-                            .text_size(px(11.0))
-                            .text_color(tokens.text_muted)
-                            .child("Queue paused")
-                    }))
-                    .child(
+                .child(header)
+                .when(!collapsed, |card| {
+                    card.child(
                         div()
                             .id(("agent-follow-ups", id))
                             .max_h(px(87.0))
@@ -898,9 +1056,6 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        if pane.chat.plan_mode {
-            return;
-        }
         if !pane.chat.running {
             let pane = self.pane_mut(pane_id).unwrap();
             if let Some(prompt) = pane.chat.follow_ups.remove(index) {
@@ -951,7 +1106,7 @@ impl AppState {
         cx.notify();
     }
 
-    fn choose_agent_folder(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+    pub(super) fn choose_agent_folder(&mut self, pane_id: usize, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
                 return;
@@ -964,7 +1119,7 @@ impl AppState {
         .detach();
     }
 
-    fn can_retry_agent_turn(&self, pane: &TerminalPane) -> bool {
+    pub(super) fn can_retry_agent_turn(&self, pane: &TerminalPane) -> bool {
         !pane.chat.running
             && pane.chat.retry_prompt.as_ref().is_some_and(|retry| {
                 (retry.mode == agent_bridge::TurnMode::Plan) == pane.chat.plan_mode
@@ -974,7 +1129,7 @@ impl AppState {
             })
     }
 
-    fn retry_agent_turn(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+    pub(super) fn retry_agent_turn(&mut self, pane_id: usize, cx: &mut Context<Self>) {
         let Some(pane) = self
             .pane_ref(pane_id)
             .filter(|pane| self.can_retry_agent_turn(pane))

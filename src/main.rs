@@ -83,6 +83,7 @@ mod omp_runtime;
 mod paths;
 mod pi_tasks;
 mod project_diff;
+mod queued_prompts;
 mod session_context;
 #[cfg(unix)]
 mod shob_compat;

@@ -262,7 +262,7 @@ fn main() -> Result<ExitCode> {
             run_gui()
         }
         None => run_gui(),
-        Some("--verify-omp-runtime") => cli::verify_omp_runtime(args.skip(1)),
+        Some("--verify-shob-runtime" | "--verify-omp-runtime") => cli::verify_shob_runtime(args.skip(1)),
         Some("tui") => anyhow::bail!("Shob is desktop-only. Run `shob` to open the desktop."),
         Some(command) => anyhow::bail!("Unknown Shob command {command:?}; see `shob --help`."),
     }

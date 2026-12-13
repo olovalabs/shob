@@ -26,6 +26,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 getrandom = "0.4"
 sha2 = "0.10"
 smol = "2"
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
 httparse = "1"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 jsonc-parser = { version = "0.33.1", default-features = false, features = ["cst", "serde_json", "serde"] }

@@ -275,6 +275,7 @@ impl AppState {
                 pane.chat.checklist = AgentChecklist::default();
                 pane.chat.running = true;
                 pane.chat.turn_cancelled = false;
+                pane.chat.stop_requested = false;
                 pane.chat.status = SessionStatus::Working;
                 pane.chat.recovery = None;
                 if mode == agent_bridge::TurnMode::Chat {

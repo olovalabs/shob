@@ -3,7 +3,7 @@ use base64::Engine as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn verify_omp_runtime(mut args: impl Iterator<Item = String>) -> Result<()> {
+pub(crate) fn verify_shob_runtime(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut command = crate::omp_runtime::command().map_err(anyhow::Error::msg)?;
     let probe = args.next();
     anyhow::ensure!(args.next().is_none(), "Unexpected runtime probe argument");

@@ -19,7 +19,6 @@ struct ThreadLaunch {
 
 impl AppState {
     fn stop_chat_turn(&mut self, id: usize, cx: &mut Context<Self>) -> Result<bool, String> {
-        let save_history = self.settings.restore.agent_history;
         let Some(pane) = self.pane_mut(id) else {
             return Ok(false);
         };
@@ -33,27 +32,8 @@ impl AppState {
         bridge.cancel()?;
         crate::stream_timing::turn_cancelled(bridge.trace_id());
         pane.chat.requests.clear();
-        let already_stopped = pane
-            .chat
-            .messages
-            .iter()
-            .rev()
-            .take_while(|message| message.role != ChatRole::User)
-            .any(|message| message.role == ChatRole::Status && message.text == STOPPED_TURN_STATUS);
-        if !already_stopped {
-            if save_history && let Some(log) = &mut pane.chat.conversation {
-                log.append_local(ChatRole::Status, STOPPED_TURN_STATUS);
-            }
-            finish_chat_streaming(&mut pane.chat.messages);
-            pane.chat
-                .visible_messages_mut()
-                .push(Arc::new(ChatMessage::new(
-                    ChatRole::Status,
-                    STOPPED_TURN_STATUS.into(),
-                )));
-            pane.chat.mark_active_dirty();
-            pane.chat.notify_content(cx);
-        }
+        // Deltas already in the pipe still belong above the stop marker.
+        pane.chat.stop_requested = true;
         cx.notify();
         Ok(true)
     }
