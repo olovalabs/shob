@@ -7,7 +7,7 @@ use gpui::{HighlightStyle, SharedString};
 use ropey::{ChunkCursor, Rope};
 use std::{
     cell::RefCell,
-    collections::{BTreeSet, HashMap},
+    collections::{BinaryHeap, HashMap},
     ops::Range,
     sync::{Arc, LazyLock, Mutex},
 };
@@ -593,6 +593,88 @@ pub(crate) fn unique_styles(
         return styles;
     }
 
+    // A capture later in the input overrides only the fields it supplies.
+    // Separate heaps preserve that precedence without rescanning every
+    // capture at every byte boundary.
+    let mut boundaries = Vec::with_capacity(styles.len().saturating_mul(2).saturating_add(2));
+    const START: u8 = 0;
+    const END: u8 = 1;
+    const LIMIT: u8 = 2;
+    boundaries.extend([(total_range.start, LIMIT, 0), (total_range.end, LIMIT, 0)]);
+    for (index, (range, _)) in styles.iter().enumerate() {
+        boundaries.push((range.start, START, index));
+        boundaries.push((range.end, END, index));
+    }
+    boundaries.sort_unstable_by_key(|event| event.0);
+
+    let [mut color, mut font_weight, mut font_style, mut background_color, mut underline,
+        mut strikethrough, mut fade_out]: [BinaryHeap<(usize, usize)>; 7] =
+        std::array::from_fn(|_| BinaryHeap::new());
+
+    let mut merged: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    let mut cursor = 0;
+    while cursor < boundaries.len() {
+        let start = boundaries[cursor].0;
+        let mut significant = false;
+        while let Some(&(at, kind, index)) = boundaries.get(cursor) {
+            if at != start {
+                break;
+            }
+            cursor += 1;
+            significant |= kind == END;
+            if kind != START || styles[index].0.end <= start {
+                continue;
+            }
+            let (range, style) = &styles[index];
+            macro_rules! activate {
+                ($($field:ident),+) => {
+                    $(if style.$field.is_some() {
+                        $field.push((index, range.end));
+                    })+
+                };
+            }
+            activate!(color, font_weight, font_style, background_color, underline, strikethrough, fade_out);
+        }
+        let Some(&(end, _, _)) = boundaries.get(cursor) else {
+            break;
+        };
+
+        macro_rules! current_style {
+            ($($field:ident),+) => {
+                HighlightStyle {
+                    $($field: {
+                        while $field.peek().is_some_and(|&(_, end)| end <= start) {
+                            $field.pop();
+                        }
+                        $field.peek().and_then(|&(index, _)| styles[index].1.$field)
+                    }),+
+                }
+            };
+        }
+        let style = current_style!(color, font_weight, font_style, background_color, underline, strikethrough, fade_out);
+        if !significant
+            && let Some((previous, previous_style)) = merged.last_mut()
+            && *previous_style == style
+        {
+            previous.end = end;
+        } else {
+            merged.push((start..end, style));
+        }
+    }
+    merged
+}
+
+#[cfg(test)]
+fn unique_styles_reference(
+    total_range: &Range<usize>,
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    use std::collections::BTreeSet;
+
+    if styles.is_empty() {
+        return styles;
+    }
+
     let mut intervals = BTreeSet::new();
     let mut significant_intervals = BTreeSet::new();
 
@@ -661,6 +743,7 @@ pub(crate) fn unique_styles(
 }
 
 /// Merge other style (Other on top)
+#[cfg(test)]
 fn merge_highlight_style(style: &mut HighlightStyle, other: &HighlightStyle) {
     if let Some(color) = other.color {
         style.color = Some(color);
@@ -779,4 +862,53 @@ mod tests {
             ],
         );
     }
+    #[test]
+    fn sweep_matches_reference_with_overlapping_partial_styles() {
+        let mut seed = 42u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed >> 16
+        };
+        for _ in 0..100 {
+            let captures = (0..64).map(|_| {
+                let start = next() as usize % 100;
+                let end = start + next() as usize % 40;
+                let n = next();
+                (
+                    start..end,
+                    HighlightStyle {
+                        color: (n & 1 != 0).then(gpui::red),
+                        background_color: (n & 2 != 0).then(gpui::blue),
+                        font_weight: (n & 4 != 0).then_some(gpui::FontWeight::BOLD),
+                        font_style: (n & 8 != 0).then_some(gpui::FontStyle::Italic),
+                        fade_out: (n & 16 != 0).then_some((n % 10) as f32 / 10.0),
+                        ..Default::default()
+                    },
+                )
+            }).collect::<Vec<_>>();
+            assert_eq!(
+                unique_styles(&(0..140), captures.clone()),
+                unique_styles_reference(&(0..140), captures),
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "times the reference scan versus the range sweep"]
+    fn syntax_range_merge_benchmark() {
+        let captures = (0..5_000).flat_map(|i| [
+            (i * 6..i * 6 + 3, color_style(gpui::red())),
+            (i * 6 + 1..i * 6 + 5, HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), ..Default::default() }),
+        ]).collect::<Vec<_>>();
+        let range = 0..30_000;
+        let start = std::time::Instant::now();
+        let reference = unique_styles_reference(&range, captures.clone());
+        let scan = start.elapsed();
+        let start = std::time::Instant::now();
+        let swept = unique_styles(&range, captures);
+        let sweep = start.elapsed();
+        assert_eq!(reference, swept);
+        eprintln!("10,000 captures: scan={scan:?}, sweep={sweep:?}");
+    }
+
 }
