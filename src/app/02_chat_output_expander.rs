@@ -813,14 +813,16 @@ impl gpui::RenderOnce for ProjectFavicon {
         let Some(root) = self.root else {
             return frame.child(no_project_icon(self.size, self.tokens.text_secondary));
         };
+        let surface = self.tokens.window_bg.blend(self.tokens.pane_bg);
+        let dark_surface = crate::theme::luminance(surface) <= 0.179;
         if let Some(Ok(favicon)) = window.use_asset::<ProjectFaviconAsset>(&root, cx) {
             return frame
-                .when(favicon.needs_backdrop(self.tokens.is_dark), |frame| {
+                .when(favicon.needs_backdrop(dark_surface), |frame| {
                     frame
                         .bg(self
                             .tokens
                             .pane_bg
-                            .blend(self.tokens.text_primary.opacity(0.85)))
+                            .blend(crate::theme::on_color(surface).opacity(0.85)))
                         .p(self.size * 0.1)
                 })
                 .child(
@@ -836,20 +838,21 @@ impl gpui::RenderOnce for ProjectFavicon {
         let mut accent = Hsla {
             h: (hasher.finish() % 360) as f32 / 360.0,
             s: 0.72,
-            l: if self.tokens.is_dark { 0.74 } else { 0.30 },
+            l: if dark_surface { 0.74 } else { 0.30 },
             a: 1.0,
         };
         if self.grayscale {
             accent.s = 0.0;
         }
+        let background = surface.blend(accent.opacity(0.19));
         frame
             .flex()
             .items_center()
             .justify_center()
-            .bg(self.tokens.pane_bg.blend(accent.opacity(0.19)))
+            .bg(background)
             .text_size(self.size * 0.49)
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(accent)
+            .text_color(crate::theme::readable(accent, background))
             .child(self.initials)
     }
 }

@@ -97,9 +97,12 @@ impl TextViewStyle {
                 border_base: theme.border,
                 border_muted: theme.border.opacity(0.8),
                 code_bg: theme.editor_background(),
+                code_text: theme.foreground,
+                code_header_text: theme.muted_foreground,
                 inline_code_bg: theme.foreground.opacity(0.08),
                 shell_code_bg: theme.muted,
                 table_frame_bg: theme.table_head,
+                table_header_text: theme.muted_foreground,
                 table_body_bg: theme.table,
                 table_body_border: theme.table_row_border,
             }

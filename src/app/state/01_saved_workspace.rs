@@ -943,7 +943,7 @@ impl AppState {
     }
 
     pub fn tokens(&self, cx: &App) -> ThemeTokens {
-        *cx.global::<ThemeTokens>()
+        *crate::theme::active_tokens(cx)
     }
 
     /// Switch the desktop and terminal palette.
@@ -956,14 +956,24 @@ impl AppState {
         if self.palette_scheme == scheme {
             return;
         }
-        self.settings
-            .theme_colors
-            .change_scheme(self.palette_scheme, scheme);
-        self.palette_scheme = scheme;
-        if self.persistence_path.is_some()
-            && let Err(error) = settings::save_with_theme(&self.saved_settings())
-        {
-            eprintln!("failed to save theme: {error}");
+        if self.persistence_path.is_some() && self.persistence_enabled {
+            match settings::save_theme_change(
+                &self.saved_settings(),
+                settings::ThemeChange::Palette(scheme),
+            ) {
+                Ok(saved) => {
+                    self.settings.theme_colors = saved.theme_colors;
+                    self.theme_preference = saved.theme;
+                    self.palette_scheme = saved.palette_scheme;
+                }
+                Err(error) => {
+                    eprintln!("failed to save theme: {error}");
+                    return;
+                }
+            }
+        } else {
+            self.settings.theme_colors.change_scheme(self.palette_scheme, scheme);
+            self.palette_scheme = scheme;
         }
         self.apply_theme_preference(window, cx);
         self.schedule_workspace_save(cx);
@@ -978,11 +988,23 @@ impl AppState {
         if self.theme_preference == preference {
             return;
         }
-        self.theme_preference = preference;
-        if self.persistence_path.is_some()
-            && let Err(error) = settings::save_with_theme(&self.saved_settings())
-        {
-            eprintln!("failed to save theme preference: {error}");
+        if self.persistence_path.is_some() && self.persistence_enabled {
+            match settings::save_theme_change(
+                &self.saved_settings(),
+                settings::ThemeChange::Preference(preference),
+            ) {
+                Ok(saved) => {
+                    self.settings.theme_colors = saved.theme_colors;
+                    self.theme_preference = saved.theme;
+                    self.palette_scheme = saved.palette_scheme;
+                }
+                Err(error) => {
+                    eprintln!("failed to save theme preference: {error}");
+                    return;
+                }
+            }
+        } else {
+            self.theme_preference = preference;
         }
         self.apply_theme_preference(window, cx);
         self.schedule_workspace_save(cx);
@@ -1005,9 +1027,17 @@ impl AppState {
         let mode = self.theme_preference.resolve_mode(appearance);
         let colors = &self.settings.theme_colors;
         let (tokens, palette) = colors.resolve(mode, self.palette_scheme);
+        let ui_changed = *theme::active_tokens(cx) != tokens;
+        let terminal_changed = self.palette != palette;
+        if !ui_changed && !terminal_changed {
+            cx.notify();
+            return;
+        }
         self.palette = palette;
-        theme::apply_component_theme(mode, tokens, window, cx);
-        sync_component_fonts(cx);
+        if ui_changed {
+            theme::apply_component_theme(mode, tokens, window, cx);
+            sync_component_fonts(cx);
+        }
 
         for project in &mut self.projects {
             for session in &mut project.sessions {
@@ -1015,6 +1045,9 @@ impl AppState {
                     let mut config = pane.terminal.read(cx).config().clone();
                     config.colors = self.palette.clone();
                     Self::apply_terminal_theme(&mut config, &tokens);
+                    if pane.terminal.read(cx).config().same_theme(&config) {
+                        continue;
+                    }
                     pane.terminal.update(cx, |term, cx| {
                         term.update_config(config, cx);
                     });

@@ -319,14 +319,12 @@ impl AppState {
                         SidebarThreadDrag {
                             session_id,
                             title: self.sidebar_thread_title(session).clone(),
-                            tokens,
                             members: self.sidebar_selection.members.clone(),
                         },
                         |drag, _, _, cx| {
                             cx.new(|_| SidebarThreadDrag {
                                 session_id: drag.session_id,
                                 title: drag.title.clone(),
-                                tokens: drag.tokens,
                                 members: drag.members.clone(),
                             })
                         },

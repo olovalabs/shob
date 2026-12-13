@@ -20,37 +20,31 @@ pub fn hex_to_rgb(hex: u32) -> (u8, u8, u8) {
 }
 
 pub fn load_github_palette(dark: bool) -> ColorPalette {
-    static PALETTES: std::sync::LazyLock<[ColorPalette; 2]> = std::sync::LazyLock::new(|| {
-        let asset =
-            crate::assets::AppAssets::get("themes/github.json").expect("bundled GitHub theme");
-        let file: Value = serde_json::from_slice(&asset.data).expect("valid GitHub theme");
-        let themes = file["themes"].as_array().expect("GitHub theme variants");
-        ["GitHub Light", "GitHub Dark"].map(|name| {
-            let theme = themes
-                .iter()
-                .find(|t| t["name"] == name)
-                .expect("GitHub appearance");
-            let style = &theme["style"];
-            let rgb = |value: &Value| {
-                hex_to_rgb(
-                    value
-                        .as_str()
-                        .and_then(parse_hex)
-                        .expect("GitHub terminal color"),
-                )
-            };
-            let (r, g, b) = rgb(&style["terminal.background"]);
-            let builder = ColorPalette::builder().background(r, g, b);
-            let (r, g, b) = rgb(&style["terminal.foreground"]);
-            let builder = builder.foreground(r, g, b);
-            let (r, g, b) = rgb(&style["players"][0]["cursor"]);
-            builder
-                .cursor(r, g, b)
-                .ansi(overrides::ANSI.map(|key| rgb(&style[format!("terminal.ansi.{key}")])))
-                .build()
-        })
-    });
-    PALETTES[usize::from(dark)].clone()
+    static PALETTES: std::sync::LazyLock<[Option<ColorPalette>; 2]> =
+        std::sync::LazyLock::new(|| {
+            let file = crate::assets::AppAssets::get("themes/github.json")
+                .and_then(|asset| serde_json::from_slice::<Value>(&asset.data).ok());
+            ["GitHub Light", "GitHub Dark"].map(|name| {
+                let style = &file.as_ref()?["themes"]
+                    .as_array()?
+                    .iter()
+                    .find(|theme| theme["name"] == name)?["style"];
+                let rgb = |value: &Value| Some(hex_to_rgb(parse_hex(value.as_str()?)?));
+                let (r, g, b) = rgb(&style["terminal.background"])?;
+                let builder = ColorPalette::builder().background(r, g, b);
+                let (r, g, b) = rgb(&style["terminal.foreground"])?;
+                let builder = builder.foreground(r, g, b);
+                let (r, g, b) = rgb(&style["players"][0]["cursor"])?;
+                let mut ansi = [(0, 0, 0); 16];
+                for (entry, name) in ansi.iter_mut().zip(overrides::ANSI) {
+                    *entry = rgb(&style[format!("terminal.ansi.{name}")])?;
+                }
+                Some(builder.cursor(r, g, b).ansi(ansi).build())
+            })
+        });
+    PALETTES[usize::from(dark)]
+        .clone()
+        .unwrap_or_else(|| load_warp_palette(dark))
 }
 
 fn base_builder(tokens: &ThemeTokens, cursor: Hsla) -> terminal::ColorPaletteBuilder {

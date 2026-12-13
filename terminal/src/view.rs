@@ -119,6 +119,16 @@ impl Default for TerminalConfig {
 }
 
 impl TerminalConfig {
+    pub fn same_theme(&self, other: &Self) -> bool {
+        self.colors == other.colors
+            && self.scrollbar_color == other.scrollbar_color
+            && self.selection_color == other.selection_color
+            && self.search_match_color == other.search_match_color
+            && self.active_search_match_color == other.active_search_match_color
+            && self.error_bg == other.error_bg
+            && self.error_fg == other.error_fg
+    }
+
     pub fn with_palette(colors: ColorPalette) -> Self {
         let paint = PaintContext::default();
         Self {

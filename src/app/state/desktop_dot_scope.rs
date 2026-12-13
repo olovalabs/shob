@@ -193,7 +193,7 @@ impl Render for DesktopDotScope {
                         bounds,
                         &entity.read(cx).scope,
                         wave_mix,
-                        cx.global::<ThemeTokens>(),
+                        crate::theme::active_tokens(cx),
                         window,
                     );
                 }

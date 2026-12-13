@@ -23,7 +23,7 @@ fn hover(color: Hsla) -> Hsla {
     color.blend(on_color(color).opacity(0.08))
 }
 
-fn luminance(color: Hsla) -> f32 {
+pub(crate) fn luminance(color: Hsla) -> f32 {
     let rgb: gpui::Rgba = color.into();
     let linear = |v: f32| {
         if v <= 0.04045 {
@@ -35,7 +35,7 @@ fn luminance(color: Hsla) -> f32 {
     0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
 }
 
-pub(super) fn on_color(color: Hsla) -> Hsla {
+pub(crate) fn on_color(color: Hsla) -> Hsla {
     if luminance(color) > 0.179 {
         gpui::black()
     } else {
@@ -49,7 +49,7 @@ pub(super) fn contrast(ink: Hsla, background: Hsla) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-fn readable(ink: Hsla, background: Hsla) -> Hsla {
+pub(crate) fn readable(ink: Hsla, background: Hsla) -> Hsla {
     if contrast(ink, background) >= 4.5 {
         return ink;
     }
@@ -130,6 +130,16 @@ impl ThemeTokens {
         self.block_success = readable(self.block_success, panel);
         self.block_failure = readable(self.block_failure, panel);
         self.block_warning = readable(self.block_warning, panel);
+        self.primary_btn_pressed = self.primary_btn_hover;
+        self.secondary_btn_pressed = self.secondary_btn_hover;
+        self.link = self.ring;
+        self.link_hover = self.link;
+        self.link_pressed = self.link;
+        self.selection = selection_fill(self.ring);
+        self.scrollbar_thumb = scrollbar_thumb(self.text_primary);
+        self.scrollbar_thumb_hover = scrollbar_thumb_hover(self.text_primary);
+        self.terminal_scrollbar = self.text_secondary;
+        self.switch_thumb_off = self.control_thumb;
     }
 }
 
@@ -138,6 +148,11 @@ impl ThemeTokens {
 macro_rules! ui_fields {
     ($($field:ident: $key:literal $(| $role:literal)? $(<- $parent:ident $(=> $derive:ident)?)?;)+) => {
         impl AppearanceColors {
+            fn is_ui_key(key: &str) -> bool {
+                matches!(key, $($key | stringify!($field) $(| $role)? )|+)
+                    || matches!(key, "model_picker.bg" | "model_picker_bg" | "model_picker.accent" | "model_picker_accent")
+            }
+
             fn export_ui(&mut self, tokens: &ThemeTokens) {
                 $(self.style.insert($key.into(), hex(tokens.$field));)+
             }
@@ -237,6 +252,35 @@ ui_fields! {
     overlay: "overlay" <- scrim => overlay;
     chart_accent: "chart.accent";
     chart_contrast: "chart.contrast";
+    welcome_rim: "welcome.rim" <- primary_btn_bg;
+    welcome_mid: "welcome.mid" <- ring;
+    welcome_depth: "welcome.depth" <- pane_bg;
+    welcome_base: "welcome.base" <- window_bg;
+    welcome_glow: "welcome.glow" <- text_primary;
+    welcome_ink: "welcome.ink" <- text_secondary;
+    primary_btn_pressed: "primary.btn.pressed" <- primary_btn_hover;
+    secondary_btn_pressed: "secondary.btn.pressed" <- secondary_btn_hover;
+    link: "link" <- ring;
+    link_hover: "link.hover" <- link;
+    link_pressed: "link.pressed" <- link;
+    selection: "selection" <- ring => selection_fill;
+    scrollbar_track: "scrollbar.track";
+    scrollbar_thumb: "scrollbar.thumb" <- text_primary => scrollbar_thumb;
+    scrollbar_thumb_hover: "scrollbar.thumb.hover" <- text_primary => scrollbar_thumb_hover;
+    terminal_scrollbar: "terminal.scrollbar" <- text_secondary;
+    switch_thumb_off: "switch.thumb.off" <- control_thumb;
+}
+
+fn selection_fill(color: Hsla) -> Hsla {
+    color.opacity(0.25)
+}
+
+fn scrollbar_thumb(color: Hsla) -> Hsla {
+    color.opacity(0.14)
+}
+
+fn scrollbar_thumb_hover(color: Hsla) -> Hsla {
+    color.opacity(0.38)
 }
 
 fn selection(primary: Hsla) -> Hsla {
@@ -351,6 +395,47 @@ impl AppearanceColors {
                 t.chat_user_bg = prompt_surface(t.card_bg, t.primary_btn_bg);
             }
         }
+        if t.chat_user_bg != base.chat_user_bg
+            && self
+                .color("chat.user.fg", "chat_user_fg", base.chat_user_fg)
+                .is_none()
+        {
+            t.chat_user_fg = readable(t.chat_user_fg, t.pane_bg.blend(t.chat_user_bg));
+        }
+        if t.sidebar_item_active != base.sidebar_item_active
+            && self
+                .color(
+                    "sidebar.item.active.fg",
+                    "sidebar_item_active_fg",
+                    base.sidebar_item_active_fg,
+                )
+                .is_none()
+        {
+            t.sidebar_item_active_fg = readable(
+                t.sidebar_item_active_fg,
+                t.sidebar_bg.blend(t.sidebar_item_active),
+            );
+        }
+        if t.pane_bg != base.pane_bg
+            && self
+                .color("text.primary", "text_primary", base.text_primary)
+                .is_none()
+            && self.color("text", "text", base.text_primary).is_none()
+        {
+            t.text_primary = readable(t.text_primary, base.pane_bg.blend(t.pane_bg));
+        }
+        if (t.secondary_btn_bg != base.secondary_btn_bg || t.control_thumb != base.control_thumb)
+            && self
+                .color(
+                    "switch.thumb.off",
+                    "switch_thumb_off",
+                    base.switch_thumb_off,
+                )
+                .is_none()
+            && contrast(t.switch_thumb_off, t.card_bg.blend(t.secondary_btn_bg)) < 3.0
+        {
+            t.switch_thumb_off = on_color(t.card_bg.blend(t.secondary_btn_bg));
+        }
         t.model_picker_bg = self
             .color("model_picker.bg", "model_picker_bg", base.model_picker_bg)
             .unwrap_or(t.card_bg);
@@ -379,8 +464,8 @@ impl AppearanceColors {
             (&mut fg, t.text_primary, base.text_primary),
             (&mut cursor, t.primary_btn_bg, base.primary_btn_bg),
         ] {
-            if color != original && color.a == 1.0 {
-                *slot = color;
+            if color != original {
+                *slot = slot.blend(color);
             }
         }
         let legacy = self
@@ -439,6 +524,46 @@ impl AppearanceColors {
 }
 
 impl ThemeColors {
+    pub fn validate_overrides(&self) -> Result<(), String> {
+        let mut invalid = Vec::new();
+        let terminal_key = |key: &str| {
+            matches!(key, "background" | "foreground" | "cursor")
+                || ANSI.contains(&key.strip_prefix("ansi.").unwrap_or(key))
+        };
+        for (mode, appearance) in [("light", &self.light), ("dark", &self.dark)] {
+            for (section, entries) in [
+                ("style", &appearance.style),
+                ("ui", &appearance.ui),
+                ("terminal", &appearance.terminal),
+            ] {
+                for (key, value) in entries {
+                    let terminal = match section {
+                        "terminal" => terminal_key(key),
+                        "style" => key.strip_prefix("terminal.").is_some_and(terminal_key),
+                        _ => false,
+                    };
+                    let ui = section != "terminal" && AppearanceColors::is_ui_key(key);
+                    if !terminal && !ui {
+                        continue;
+                    }
+                    if !parse_hex(value).is_some_and(|color| !terminal || color & 0xff == 0xff) {
+                        let format = if terminal {
+                            "#RRGGBB or #RRGGBBFF"
+                        } else {
+                            "#RRGGBB or #RRGGBBAA"
+                        };
+                        invalid.push(format!("{mode}.{section}.{key} must be {format}"));
+                    }
+                }
+            }
+        }
+        if invalid.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid.join("\n"))
+        }
+    }
+
     fn appearance(&self, mode: ThemeMode) -> &AppearanceColors {
         if mode.is_dark() {
             &self.dark
@@ -456,8 +581,17 @@ impl ThemeColors {
         let appearance = self.appearance(mode);
         let base = ThemeTokens::from_mode_with_scheme(mode, scheme);
         let tokens = appearance.tokens(&base);
-        let palette =
+        let mut palette =
             appearance.terminal_palette(load_palette(scheme, mode.is_dark()), &base, &tokens);
+        if scheme == PaletteScheme::MidnightGarden
+            && mode.is_dark()
+            && tokens.card_hover != base.card_hover
+        {
+            let panel = hsla_to_rgb(palette.background().blend(tokens.card_hover));
+            palette = ColorPaletteBuilder::from_palette(palette)
+                .background_override((0x0f, 0x12, 0x16), (panel.r, panel.g, panel.b))
+                .build();
+        }
         (tokens, palette)
     }
 }

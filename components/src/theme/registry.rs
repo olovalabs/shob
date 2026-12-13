@@ -44,6 +44,9 @@ pub(super) fn init(cx: &mut App) {
     ThemeRegistry::global_mut(cx).init_default_themes();
 
     cx.observe_global::<ThemeRegistry>(|cx| {
+        if Theme::global(cx).has_application_data() {
+            return;
+        }
         let mode = Theme::global(cx).mode;
         let light_theme = Theme::global(cx).light_theme.name.clone();
         let dark_theme = Theme::global(cx).dark_theme.name.clone();

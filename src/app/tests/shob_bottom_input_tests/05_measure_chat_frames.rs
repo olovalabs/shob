@@ -940,56 +940,58 @@ fn agent_chat_appearance_capture() {
     let codemode = std::env::var_os("SHOB_CHAT_CAPTURE_CODEMODE").is_some();
     std::fs::create_dir_all(&output).unwrap();
     for (width, height) in [(819., 684.), (955., 955.), (420., 800.)] {
+        let mut app = TestAppContext::new();
+        let (mut cx, state) = open_app(&mut app);
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+        cx.update_window_entity(&state, |state, window, cx| {
+            state.projects[0].sessions[0].kind = SessionKind::Agent;
+            state.sidebar_visible = false;
+            state.set_chat_mode(pane_id, true, window, cx);
+            let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+            chat.messages = vec![
+                Arc::new(ChatMessage::new(ChatRole::User, "Make the agent chat readable and consistent.".into())),
+                Arc::new(ChatMessage::new(ChatRole::Assistant, "Implemented a shared **Markdown appearance** with readable spacing and `inline code`. User messages preserve line breaks, paths, and ~~strikethrough~~.\n\n### How Shob runs\n\nThe renderer uses `with_frame_cell_geometry` and `request_render_using_scroll_content()` to keep updates responsive when a long inline code span wraps onto another line.\n\n- **Native text** keeps selection and copying.\n- Nested lists stay aligned:\n  - Links open [source files](src/main.rs) or [documentation](https://example.com).\n- [x] Keep completed messages stable\n\n```rust\nlet ready = true;\nprintln!(\"Shob is ready\");\n```\n\n> Background parsing keeps the interface responsive.\n\n| Group | Bytes | MiB | Share of total |\n| :--- | ---: | ---: | ---: |\n| **Markdown** (`markdown`, `renderer`, `inline_code`) | `1,408,979` | `1.34 MiB` | `1.7%` |\n| **Streaming** (`coalesced_event_queue`) | `956,112` | `0.91 MiB` | `1.1%` |".into())),
+            ];
+            let mut answer = chat.messages.pop().unwrap();
+            Arc::make_mut(&mut answer).source_timestamp = Some(3_500);
+            push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Thinking("Checking the renderer and the composer layout.".into()), Some(1_000));
+            let id = "appearance-read";
+            let (name, input) = if codemode {
+                chat.selected_model = Some(agent_auth::AgentModel {
+                    provider: "openai".into(), id: "gpt-5".into(), backend: agent_auth::ModelBackend::Embedded,
+                });
+                ("codemode", r#"{"code":"return await Promise.all([tools.read({path: 'src/main.rs'}), tools.find({pattern: '*.rs'})]);"}"#)
+            } else {
+                ("read", r#"{"path":"src/main.rs"}"#)
+            };
+            push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolStart { id: Some(id.into()), name: name.into(), input: input.into() }, Some(1_500));
+            push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolEnd { id: Some(id.into()), name: name.into(), output: "Read the agent chat entry point.".into(), failed: false }, Some(2_000));
+            if codemode {
+                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Codemode {
+                    tool_id: id.into(),
+                    report: crate::agent_protocol::CodemodeReport {
+                        calls: [
+                            ("read", serde_json::json!({"path":"src/main.rs"})),
+                            ("find", serde_json::json!({"pattern":"*.rs", "path":"src"})),
+                        ].into_iter().map(|(name, args)| crate::agent_protocol::CodemodeCall {
+                            state: crate::agent_protocol::CodemodeCallState::Completed, elapsed_ms: Some(12),
+                            ..crate::agent_protocol::CodemodeCall::running(name, Some(&args))
+                        }).collect(),
+                        elapsed_ms: Some(18),
+                    },
+                }, Some(2_000));
+            }
+            chat.messages.push(answer);
+            Arc::make_mut(&mut chat.messages[0]).source_timestamp = Some(1_000);
+            finish_worked_turn(&mut chat.messages, Some(861_000));
+            chat.info_open = Some(false);
+            chat.notify_content(cx);
+        });
         for dark in [true, false] {
-            let mut app = TestAppContext::new();
-            let (mut cx, state) = open_app(&mut app);
-            cx.simulate_resize(gpui::size(px(width), px(height)));
-            let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
             cx.update_window_entity(&state, |state, window, cx| {
-                state.projects[0].sessions[0].kind = SessionKind::Agent;
-                state.sidebar_visible = false;
                 state.theme_preference = if dark { ThemePreference::Dark } else { ThemePreference::Light };
                 state.apply_theme_preference(Some(window), cx);
-                state.set_chat_mode(pane_id, true, window, cx);
-                let chat = &mut state.pane_mut(pane_id).unwrap().chat;
-                chat.messages = vec![
-                    Arc::new(ChatMessage::new(ChatRole::User, "Make the agent chat readable and consistent.".into())),
-                    Arc::new(ChatMessage::new(ChatRole::Assistant, "Implemented a shared **Markdown appearance** with readable spacing and `inline code`. User messages preserve line breaks, paths, and ~~strikethrough~~.\n\n### How Shob runs\n\nThe renderer uses `with_frame_cell_geometry` and `request_render_using_scroll_content()` to keep updates responsive when a long inline code span wraps onto another line.\n\n- **Native text** keeps selection and copying.\n- Nested lists stay aligned:\n  - Links open [source files](src/main.rs) or [documentation](https://example.com).\n- [x] Keep completed messages stable\n\n```rust\nlet ready = true;\nprintln!(\"Shob is ready\");\n```\n\n> Background parsing keeps the interface responsive.\n\n| Group | Bytes | MiB | Share of total |\n| :--- | ---: | ---: | ---: |\n| **Markdown** (`markdown`, `renderer`, `inline_code`) | `1,408,979` | `1.34 MiB` | `1.7%` |\n| **Streaming** (`coalesced_event_queue`) | `956,112` | `0.91 MiB` | `1.1%` |".into())),
-                ];
-                let mut answer = chat.messages.pop().unwrap();
-                Arc::make_mut(&mut answer).source_timestamp = Some(3_500);
-                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Thinking("Checking the renderer and the composer layout.".into()), Some(1_000));
-                let id = "appearance-read";
-                let (name, input) = if codemode {
-                    chat.selected_model = Some(agent_auth::AgentModel {
-                        provider: "openai".into(), id: "gpt-5".into(), backend: agent_auth::ModelBackend::Embedded,
-                    });
-                    ("codemode", r#"{"code":"return await Promise.all([tools.read({path: 'src/main.rs'}), tools.find({pattern: '*.rs'})]);"}"#)
-                } else {
-                    ("read", r#"{"path":"src/main.rs"}"#)
-                };
-                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolStart { id: Some(id.into()), name: name.into(), input: input.into() }, Some(1_500));
-                push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::ToolEnd { id: Some(id.into()), name: name.into(), output: "Read the agent chat entry point.".into(), failed: false }, Some(2_000));
-                if codemode {
-                    push_chat_event_at(&mut chat.messages, agent_bridge::AgentEvent::Codemode {
-                        tool_id: id.into(),
-                        report: crate::agent_protocol::CodemodeReport {
-                            calls: [
-                                ("read", serde_json::json!({"path":"src/main.rs"})),
-                                ("find", serde_json::json!({"pattern":"*.rs", "path":"src"})),
-                            ].into_iter().map(|(name, args)| crate::agent_protocol::CodemodeCall {
-                                state: crate::agent_protocol::CodemodeCallState::Completed, elapsed_ms: Some(12),
-                                ..crate::agent_protocol::CodemodeCall::running(name, Some(&args))
-                            }).collect(),
-                            elapsed_ms: Some(18),
-                        },
-                    }, Some(2_000));
-                }
-                chat.messages.push(answer);
-                Arc::make_mut(&mut chat.messages[0]).source_timestamp = Some(1_000);
-                finish_worked_turn(&mut chat.messages, Some(861_000));
-                chat.info_open = Some(false);
-                chat.notify_content(cx);
             });
             for _ in 0..12 { cx.run_until_parked(); cx.draw_commands(); }
             let path = PathBuf::from(&output).join(format!("chat-{}x{}-{}.png", width as u32, height as u32, if dark { "dark" } else { "light" }));
@@ -1021,7 +1023,7 @@ fn codex_markdown_reference_capture() {
                     }),
                     work_started_at: None,
                     focused_layout: true, pane_id: self.pane_id,
-                    conversation: pane.chat.conversation_key.clone().into(), tokens, rows,
+                    conversation: pane.chat.conversation_key.clone().into(), rows,
                     list_state: None,
                     preserve_anchor: false,
                     host: UiHost::new(cx.weak_entity()),

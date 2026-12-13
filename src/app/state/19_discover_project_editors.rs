@@ -3,23 +3,23 @@ struct ToolPanelTabDrag {
     owner_id: usize,
     tab: workspace_state::ToolPanelTab,
     title: SharedString,
-    tokens: ThemeTokens,
 }
 
 impl Render for ToolPanelTabDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = crate::theme::active_tokens(cx);
         div()
             .max_w(px(168.0))
             .h(px(28.0))
             .px(px(8.0))
             .rounded(px(6.0))
             .border_1()
-            .border_color(self.tokens.border_subtle)
-            .bg(self.tokens.pane_bg)
+            .border_color(tokens.border_subtle)
+            .bg(tokens.pane_bg)
             .flex()
             .items_center()
             .text_size(px(13.0))
-            .text_color(self.tokens.text_primary)
+            .text_color(tokens.text_primary)
             .child(div().min_w_0().truncate().child(self.title.clone()))
     }
 }
@@ -1156,7 +1156,6 @@ impl AppState {
                                 owner_id,
                                 tab,
                                 title,
-                                tokens,
                             },
                             |drag, _, _, cx| cx.new(|_| drag.clone()),
                         )

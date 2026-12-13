@@ -167,8 +167,8 @@ impl FlowFragment {
             element = match wrapper {
                 FlowWrapper::Quote { alert, first } => div()
                     .w_full()
-                    .border_l(px(if alert.is_some() { 3. } else { 1. }))
-                    .border_color(alert.map_or(colors.border_base, |kind| kind.appearance(cx).1))
+                    .border_l(px(if alert.is_some() { 3. } else { 2. }))
+                    .border_color(alert.map_or(colors.border_muted, |kind| kind.appearance(cx).1))
                     .text_color(if alert.is_some() {
                         colors.text_base
                     } else {
@@ -428,6 +428,7 @@ impl Node {
                         rows.push(TableRow {
                             children,
                             header: row.header,
+                            continues_in_next_fragment: cells.iter().any(|(_, parts)| parts.len() != 0),
                         });
                     }
                 }
@@ -651,6 +652,9 @@ mod tests {
                 .iter()
                 .all(|table| table.children[0].header)
         );
+        assert!(tables[..tables.len() - 2]
+            .iter().all(|table| table.children[0].continues_in_next_fragment));
+        assert!(!tables[tables.len() - 2].children[0].continues_in_next_fragment);
         let empty_row = &tables.last().unwrap().children[0];
         assert!(!empty_row.header);
         assert_eq!(empty_row.children.len(), 2);

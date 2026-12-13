@@ -3,6 +3,7 @@ use gpui::{px, App, Global, Hsla, Pixels, SharedString, Window, WindowAppearance
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
+    any::Any,
     ops::{Deref, DerefMut},
     rc::Rc,
     sync::Arc,
@@ -59,6 +60,8 @@ pub struct Theme {
     pub shadow: bool,
     #[serde(default = "gpui::black")]
     pub shadow_color: Hsla,
+    #[serde(default)]
+    pub switch_thumb_off: Option<Hsla>,
     pub transparent: Hsla,
 
     pub scrollbar_show: ScrollbarShow,
@@ -68,6 +71,10 @@ pub struct Theme {
     pub tile_shadow: bool,
 
     pub tile_radius: Pixels,
+
+    #[serde(skip)]
+    #[schemars(skip)]
+    application_data: Option<Rc<dyn Any>>,
 }
 
 impl Default for Theme {
@@ -104,6 +111,27 @@ impl Theme {
         cx.global_mut::<Theme>()
     }
 
+    /// Semantic roles owned by the application that installed this Theme.
+    pub fn application_data<T: Any>(&self) -> Option<&T> {
+        self.application_data.as_deref()?.downcast_ref()
+    }
+
+    pub fn has_application_data(&self) -> bool {
+        self.application_data.is_some()
+    }
+
+    pub fn apply_application_theme<T: Any>(
+        mode: ThemeMode,
+        data: T,
+        cx: &mut App,
+        edit: impl FnOnce(&mut Self),
+    ) {
+        Self::load_mode(mode, cx);
+        let theme = Self::global_mut(cx);
+        edit(theme);
+        theme.application_data = Some(Rc::new(data));
+    }
+
     #[inline(always)]
     pub fn is_dark(&self) -> bool {
         self.mode.is_dark()
@@ -136,7 +164,16 @@ impl Theme {
     }
 
     pub fn change(mode: impl Into<ThemeMode>, window: Option<&mut Window>, cx: &mut App) {
-        let mode = mode.into();
+        if cx.has_global::<Theme>() && Self::global(cx).has_application_data() {
+            return;
+        }
+        Self::load_mode(mode.into(), cx);
+        if let Some(window) = window {
+            window.refresh();
+        }
+    }
+
+    fn load_mode(mode: ThemeMode, cx: &mut App) {
         if !cx.has_global::<Theme>() {
             let mut theme = Theme::default();
             theme.light_theme = ThemeRegistry::global(cx).default_light_theme().clone();
@@ -152,9 +189,6 @@ impl Theme {
             theme.apply_config(&theme.light_theme.clone());
         }
 
-        if let Some(window) = window {
-            window.refresh();
-        }
     }
 
     #[inline]
@@ -186,6 +220,7 @@ impl From<&ThemeColor> for Theme {
             radius_lg: px(8.),
             shadow: true,
             shadow_color: gpui::black(),
+            switch_thumb_off: None,
             scrollbar_show: ScrollbarShow::default(),
             tile_grid_size: px(8.),
             tile_shadow: true,
@@ -194,6 +229,7 @@ impl From<&ThemeColor> for Theme {
             light_theme: Rc::new(ThemeConfig::default()),
             dark_theme: Rc::new(ThemeConfig::default()),
             highlight_theme: HighlightTheme::default_light(),
+            application_data: None,
         }
     }
 }

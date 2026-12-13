@@ -19,7 +19,7 @@
 
 use crate::colors::ColorPalette;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::term::ClipboardType;
+use alacritty_terminal::term::{ClipboardType, color::Colors};
 use alacritty_terminal::vte::ansi::Rgb;
 use parking_lot::Mutex;
 use std::fmt;
@@ -170,6 +170,9 @@ impl fmt::Debug for TerminalEvent {
 /// writer to the proxy *after* the terminal has been constructed.
 pub type NotifierSlot = Arc<Mutex<Option<TerminalNotifier>>>;
 
+type ColorReply = (usize, Arc<dyn Fn(Rgb) -> String + Send + Sync>);
+type DeferredColors = Arc<Mutex<Option<Vec<ColorReply>>>>;
+
 /// Cheap, clonable handle to the shared PTY notifier slot.
 ///
 /// The notifier lives behind an `Arc`, so this handle can be stored anywhere
@@ -179,6 +182,7 @@ pub type NotifierSlot = Arc<Mutex<Option<TerminalNotifier>>>;
 #[derive(Clone)]
 pub struct TerminalNotifierHandle {
     notifier: NotifierSlot,
+    deferred_colors: DeferredColors,
 }
 
 impl TerminalNotifierHandle {
@@ -190,6 +194,21 @@ impl TerminalNotifierHandle {
             notifier.write(bytes);
         }
     }
+
+    pub(crate) fn defer_color_requests(&self) {
+        *self.deferred_colors.lock() = Some(Vec::new());
+    }
+
+    pub(crate) fn flush_color_requests(&self, colors: &Colors) {
+        let requests = self.deferred_colors.lock().take().unwrap_or_default();
+        let notifier = self.notifier.lock().clone();
+        if let Some(notifier) = notifier {
+            for (index, format) in requests {
+                let color = colors[index].unwrap_or_else(|| notifier.color(index));
+                notifier.reply(format(color));
+            }
+        }
+    }
 }
 
 /// Clone shares the event channel and notifier slot, so a terminal whose grid is
@@ -199,6 +218,7 @@ impl TerminalNotifierHandle {
 pub struct GpuiEventProxy {
     tx: Sender<TerminalEvent>,
     notifier: NotifierSlot,
+    deferred_colors: DeferredColors,
 }
 
 impl GpuiEventProxy {
@@ -206,6 +226,7 @@ impl GpuiEventProxy {
         Self {
             tx,
             notifier: Arc::new(Mutex::new(None)),
+            deferred_colors: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -219,6 +240,7 @@ impl GpuiEventProxy {
     pub fn notifier_handle(&self) -> TerminalNotifierHandle {
         TerminalNotifierHandle {
             notifier: Arc::clone(&self.notifier),
+            deferred_colors: Arc::clone(&self.deferred_colors),
         }
     }
 
@@ -251,10 +273,16 @@ impl EventListener for GpuiEventProxy {
 
             // Answered inline: the requesting program is blocked on stdin.
             Event::PtyWrite(text) => self.with_notifier(|notifier| notifier.reply(text)),
-            Event::ColorRequest(index, formatter) => self.with_notifier(|notifier| {
-                let rgb = notifier.color(index);
-                notifier.reply(formatter(rgb));
-            }),
+            Event::ColorRequest(index, formatter) => {
+                if let Some(requests) = self.deferred_colors.lock().as_mut() {
+                    requests.push((index, formatter));
+                    return;
+                }
+                self.with_notifier(|notifier| {
+                    let rgb = notifier.color(index);
+                    notifier.reply(formatter(rgb));
+                });
+            }
             Event::TextAreaSizeRequest(formatter) => self.with_notifier(|notifier| {
                 let size = notifier.window_size();
                 notifier.reply(formatter(size));

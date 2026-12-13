@@ -1,7 +1,7 @@
 //! Responsive, cursor-reactive gradient ASCII welcome background.
 use gpui::{
     App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, rgba,
+    StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -43,16 +43,7 @@ fn line(row: usize, rows: usize, columns: usize, pointer: Option<(f32, f32)>) ->
     result
 }
 
-fn color(x: f32, y: f32) -> gpui::Rgba {
-    // The reference has cyan upper edges, a white central glow, royal blue
-    // through the middle, and a near-black purple lower edge.
-    let stops = [
-        (0.0, [25.0, 186.0, 232.0]),
-        (0.27, [24.0, 110.0, 213.0]),
-        (0.55, [6.0, 22.0, 76.0]),
-        (0.78, [16.0, 14.0, 23.0]),
-        (1.0, [16.0, 14.0, 23.0]),
-    ];
+fn color(x: f32, y: f32, stops: &[(f32, [f32; 3]); 5], glow: [f32; 3]) -> gpui::Rgba {
     let index = stops
         .windows(2)
         .position(|pair| y <= pair[1].0)
@@ -67,7 +58,7 @@ fn color(x: f32, y: f32) -> gpui::Rgba {
     let mut rgb = [0u8; 3];
     for i in 0..3 {
         let base = (ca[i] * (1.0 - t) + cb[i] * t) * (1.0 - center_shadow * 0.6);
-        rgb[i] = (base + (255.0 - base) * white).clamp(0.0, 255.0) as u8;
+        rgb[i] = (base + (glow[i] - base) * white).clamp(0.0, 255.0) as u8;
     }
     gpui::rgb((rgb[0] as u32) << 16 | (rgb[1] as u32) << 8 | rgb[2] as u32)
 }
@@ -101,6 +92,20 @@ pub fn render() -> impl IntoElement {
                     if width <= 0.0 || height <= 0.0 {
                         return;
                     }
+                    let theme = crate::theme::active_tokens(cx);
+                    let ink = theme.welcome_ink;
+                    let rgb = |color| {
+                        let rgb = terminal::hsla_to_rgb(color);
+                        [f32::from(rgb.r), f32::from(rgb.g), f32::from(rgb.b)]
+                    };
+                    let stops = [
+                        (0.0, rgb(theme.welcome_rim)),
+                        (0.27, rgb(theme.welcome_mid)),
+                        (0.55, rgb(theme.welcome_depth)),
+                        (0.78, rgb(theme.welcome_base)),
+                        (1.0, rgb(theme.welcome_base)),
+                    ];
+                    let glow = rgb(theme.welcome_glow);
                     // Narrow horizontal bands use native linear gradients, keeping
                     // the two-dimensional glow smooth without thousands of quads.
                     let bands = 96;
@@ -111,8 +116,8 @@ pub fn render() -> impl IntoElement {
                             let x = half as f32 * 0.5;
                             let gradient = gpui::linear_gradient(
                                 90.0,
-                                gpui::linear_color_stop(color(x, y), 0.0),
-                                gpui::linear_color_stop(color(x + 0.5, y), 1.0),
+                                gpui::linear_color_stop(color(x, y, &stops, glow), 0.0),
+                                gpui::linear_color_stop(color(x + 0.5, y, &stops, glow), 1.0),
                             );
                             let rect = Bounds::new(
                                 Point {
@@ -147,12 +152,10 @@ pub fn render() -> impl IntoElement {
                             }
                             let x = (start + end) as f32 / (2.0 * columns.max(1) as f32);
                             let central = (-((x - 0.5) / 0.3).powi(2)).exp();
-                            let mut ink: gpui::Hsla = rgba(0xc8f3ffff).into();
-                            ink.a = (0.38 + central * 0.42) * fade;
                             runs.push(gpui::TextRun {
                                 len: end - start,
                                 font: gpui::font(crate::assets::MONO_FONT),
-                                color: ink,
+                                color: ink.opacity((0.38 + central * 0.42) * fade),
                                 ..Default::default()
                             });
                         }

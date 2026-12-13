@@ -3,12 +3,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use terminal::ColorPalette;
 
-// Use the resolved tokens for paint; don't parse the settings maps during rendering.
-impl gpui::Global for ThemeTokens {}
+pub fn active_tokens(cx: &App) -> &ThemeTokens {
+    gpui_component::Theme::global(cx)
+        .application_data::<ThemeTokens>()
+        .expect("Shob theme is installed before rendering")
+}
 
 mod components;
 pub(crate) use components::apply_component_theme;
 mod overrides;
+pub(crate) use overrides::{luminance, on_color, readable};
 
 pub use imported::PaletteScheme;
 
@@ -40,7 +44,7 @@ impl ThemePreference {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
 pub struct ThemeTokens {
     pub is_dark: bool,
@@ -59,6 +63,23 @@ pub struct ThemeTokens {
     pub overlay: Hsla,
     pub chart_accent: Hsla,
     pub chart_contrast: Hsla,
+    pub welcome_rim: Hsla,
+    pub welcome_mid: Hsla,
+    pub welcome_depth: Hsla,
+    pub welcome_base: Hsla,
+    pub welcome_glow: Hsla,
+    pub welcome_ink: Hsla,
+    pub primary_btn_pressed: Hsla,
+    pub secondary_btn_pressed: Hsla,
+    pub link: Hsla,
+    pub link_hover: Hsla,
+    pub link_pressed: Hsla,
+    pub selection: Hsla,
+    pub scrollbar_track: Hsla,
+    pub scrollbar_thumb: Hsla,
+    pub scrollbar_thumb_hover: Hsla,
+    pub terminal_scrollbar: Hsla,
+    pub switch_thumb_off: Hsla,
 
     // Titlebar
     pub titlebar_bg: Hsla,
@@ -542,6 +563,23 @@ impl ThemeTokens {
             overlay: rgba(0xffffff08).into(),
             chart_accent: rgba(0x9333eaff).into(),
             chart_contrast: rgba(0x06b6d4ff).into(),
+            welcome_rim: rgba(0x19bae8ff).into(),
+            welcome_mid: rgba(0x186ed5ff).into(),
+            welcome_depth: rgba(0x06164cff).into(),
+            welcome_base: rgba(0x100e17ff).into(),
+            welcome_glow: gpui::white(),
+            welcome_ink: rgba(0xc8f3ffff).into(),
+            primary_btn_pressed: gpui::transparent_black(),
+            secondary_btn_pressed: gpui::transparent_black(),
+            link: gpui::transparent_black(),
+            link_hover: gpui::transparent_black(),
+            link_pressed: gpui::transparent_black(),
+            selection: gpui::transparent_black(),
+            scrollbar_track: gpui::transparent_black(),
+            scrollbar_thumb: gpui::transparent_black(),
+            scrollbar_thumb_hover: gpui::transparent_black(),
+            terminal_scrollbar: gpui::transparent_black(),
+            switch_thumb_off: gpui::transparent_black(),
 
             titlebar_bg: rgba(0x14151bff).into(),
             titlebar_border: rgba(0x20212aff).into(),
@@ -624,6 +662,23 @@ impl ThemeTokens {
             overlay: rgba(0x0000000d).into(),
             chart_accent: rgba(0x9333eaff).into(),
             chart_contrast: rgba(0x06b6d4ff).into(),
+            welcome_rim: rgba(0x19bae8ff).into(),
+            welcome_mid: rgba(0x186ed5ff).into(),
+            welcome_depth: rgba(0x06164cff).into(),
+            welcome_base: rgba(0x100e17ff).into(),
+            welcome_glow: gpui::white(),
+            welcome_ink: rgba(0xc8f3ffff).into(),
+            primary_btn_pressed: gpui::transparent_black(),
+            secondary_btn_pressed: gpui::transparent_black(),
+            link: gpui::transparent_black(),
+            link_hover: gpui::transparent_black(),
+            link_pressed: gpui::transparent_black(),
+            selection: gpui::transparent_black(),
+            scrollbar_track: gpui::transparent_black(),
+            scrollbar_thumb: gpui::transparent_black(),
+            scrollbar_thumb_hover: gpui::transparent_black(),
+            terminal_scrollbar: gpui::transparent_black(),
+            switch_thumb_off: gpui::transparent_black(),
 
             titlebar_bg: rgba(0xffffffff).into(),
             titlebar_border: rgba(0xd1d9e0ff).into(),

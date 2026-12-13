@@ -5,8 +5,6 @@ use gpui::{
 };
 use gpui_component::StyledExt as _;
 
-use crate::theme::ThemeTokens;
-
 pub(crate) fn install(cx: &mut App) {
     cx.set_prompt_builder(|level, title, detail, actions, handle, window, cx| {
         let prompt = cx.new(|cx| ConfirmationPrompt {
@@ -73,7 +71,7 @@ impl ConfirmationPrompt {
 
 impl Render for ConfirmationPrompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = *cx.global::<ThemeTokens>();
+        let tokens = *crate::theme::active_tokens(cx);
         let buttons = self
             .buttons
             .iter()

@@ -53,9 +53,12 @@ pub struct MarkdownColors {
     pub border_base: Hsla,
     pub border_muted: Hsla,
     pub code_bg: Hsla,
+    pub code_text: Hsla,
+    pub code_header_text: Hsla,
     pub inline_code_bg: Hsla,
     pub shell_code_bg: Hsla,
     pub table_frame_bg: Hsla,
+    pub table_header_text: Hsla,
     pub table_body_bg: Hsla,
     pub table_body_border: Hsla,
 }
@@ -316,6 +319,7 @@ impl From<mdast::AlignKind> for ColumnumnAlign {
 pub(crate) struct TableRow {
     pub children: Vec<TableCell>,
     pub header: bool,
+    pub continues_in_next_fragment: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -567,7 +571,7 @@ impl CodeBlock {
             (
                 colors.code_bg,
                 colors.border_base,
-                colors.text_base,
+                colors.code_text,
                 self.styles.clone(),
             )
         };
@@ -578,6 +582,7 @@ impl CodeBlock {
         let is_first_fragment = self.flow_edges.is_none_or(|(first, _)| first);
         let is_last_fragment = self.flow_edges.is_none_or(|(_, last)| last);
         let view = window.current_view();
+        let header_ink = colors.code_header_text;
         let header = self
             .wrap
             .as_ref()
@@ -601,7 +606,9 @@ impl CodeBlock {
                     .gap(px(6.))
                     .font_family(cx.theme().font_family.clone())
                     .text_size(px(13.))
-                    .text_color(text_color)
+                    .text_color(header_ink)
+                    .border_b(px(0.5))
+                    .border_color(colors.table_body_border)
                     .child(Icon::default().path("icons/code-brackets.svg").size(px(18.)))
                     .child(div().flex_1().min_w_0().truncate().child(language))
                     .child(
@@ -618,7 +625,7 @@ impl CodeBlock {
                                     "code-wrap",
                                     if wrap { "Unwrap lines" } else { "Wrap lines" },
                                     Icon::default().path("icons/wrap-lines.svg"),
-                                    if wrap { colors.link } else { text_color },
+                                    if wrap { colors.link } else { header_ink },
                                     move |cx| {
                                         state.fetch_xor(true, Ordering::Relaxed);
                                         cx.notify(view);
@@ -629,7 +636,7 @@ impl CodeBlock {
                     .when(can_copy, |header| {
                         header.child(
                             div().debug_selector(|| "chat-code-copy".into()).child(
-                                code_action("code-copy", "Copy code", Icon::default().path("icons/chat-copy.svg"), text_color, move |cx| {
+                                code_action("code-copy", "Copy code", Icon::default().path("icons/chat-copy.svg"), header_ink, move |cx| {
                                     if let Some(text) = copy.text() {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                                     }
@@ -1474,16 +1481,16 @@ impl Node {
                         .id(("row", row_ix))
                         .w_full()
                         .min_w_0()
-                        .when(is_header || !is_body_last, |this| {
-                            this.border_b(px(0.5)).border_color(colors.border_muted)
+                        .when(!row.continues_in_next_fragment && (is_header || !is_body_last || !is_last_fragment), |this| {
+                            this.border_b(px(0.5)).border_color(colors.table_body_border)
                         })
                         .flex()
                         .flex_row()
                         .text_size(px(13.))
                         .line_height(px(16.))
                         .when(is_header, |this| {
-                            this.text_color(colors.text_muted)
-                                .font_weight(FontWeight::MEDIUM)
+                            this.text_color(colors.table_header_text)
+                                .font_weight(FontWeight::SEMIBOLD)
                         })
                         .when(!is_header, |this| {
                             this.text_color(colors.text_base)
@@ -1732,7 +1739,11 @@ impl Node {
                     .w_full()
                     .min_w_0()
                     .when(!options.is_first && !options.in_list, |this| {
-                        this.pt(top_margin)
+                        this.pt(if node_cx.style.agent_markdown == super::AgentMarkdown::Off {
+                            top_margin
+                        } else {
+                            top_margin - px(6.)
+                        })
                     })
                     .when(!options.is_last, |this| this.pb(bottom_margin))
                     .whitespace_normal()
@@ -1765,9 +1776,9 @@ impl Node {
                         } else {
                             colors.text_muted
                         })
-                        .border_l(px(if alert.is_some() { 3. } else { 1. }))
+                        .border_l(px(if alert.is_some() { 3. } else { 2. }))
                         .border_color(
-                            alert.map_or(colors.border_base, |kind| kind.appearance(cx).1),
+                            alert.map_or(colors.border_muted, |kind| kind.appearance(cx).1),
                         )
                         .pl(px(10.))
                         .children(alert.map(|kind| kind.heading(cx)))

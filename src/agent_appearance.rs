@@ -19,7 +19,6 @@ pub struct ChatAppearance {
     pub user_foreground: Hsla,
     pub user_border: Hsla,
     pub link: Hsla,
-    pub inline_code: Hsla,
 }
 
 impl ChatAppearance {
@@ -34,8 +33,7 @@ impl ChatAppearance {
             user_background: theme.chat_user_bg,
             user_foreground: theme.chat_user_fg,
             user_border: theme.chat_user_border,
-            link: theme.ring,
-            inline_code: theme.card_hover,
+            link: theme.link,
         }
     }
 
@@ -45,6 +43,20 @@ impl ChatAppearance {
         user: bool,
         highlight_theme: std::sync::Arc<HighlightTheme>,
     ) -> TextViewStyle {
+        use crate::theme::readable;
+
+        let surface = if user {
+            self.background.blend(self.user_background)
+        } else {
+            self.background
+        };
+        let text = if user {
+            self.user_foreground
+        } else {
+            self.foreground
+        };
+        let code_bg = surface.blend(self.surface);
+        let inline_code_bg = text.opacity(0.065);
         TextViewStyle {
             agent_markdown: if user {
                 AgentMarkdown::User
@@ -59,21 +71,20 @@ impl ChatAppearance {
             paragraph_gap: gpui::rems(0.65),
             is_dark: dark,
             colors: Some(MarkdownColors {
-                text_base: if user {
-                    self.user_foreground
-                } else {
-                    self.foreground
-                },
-                text_muted: self.muted,
-                link: self.link,
+                text_base: text,
+                text_muted: readable(self.muted, surface),
+                link: readable(self.link, surface.blend(inline_code_bg)),
                 border_base: self.border,
-                border_muted: self.border,
-                code_bg: self.surface,
-                shell_code_bg: self.surface,
-                inline_code_bg: self.inline_code,
-                table_frame_bg: self.surface,
-                table_body_bg: self.background,
-                table_body_border: self.border,
+                border_muted: surface.blend(text.opacity(0.22)),
+                code_bg,
+                code_text: readable(self.foreground, code_bg),
+                code_header_text: readable(self.muted, code_bg),
+                shell_code_bg: code_bg,
+                inline_code_bg,
+                table_frame_bg: code_bg,
+                table_header_text: readable(self.muted, code_bg.blend(inline_code_bg)),
+                table_body_bg: surface,
+                table_body_border: surface.blend(text.opacity(0.13)),
             }),
             highlight_theme,
             ..Default::default()

@@ -2,7 +2,7 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 use gpui::Hsla;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ColorPalette {
     ansi_colors: [Hsla; 16],
 
@@ -220,7 +220,9 @@ impl ColorPalette {
                 }
             }
             Color::Spec(rgb) => rgb_to_hsla(rgb),
-            Color::Indexed(idx) => self.extended_colors[idx as usize],
+            Color::Indexed(idx) => colors[idx as usize]
+                .map(rgb_to_hsla)
+                .unwrap_or(self.extended_colors[idx as usize]),
         }
     }
 
@@ -337,7 +339,7 @@ fn rgb_to_hsla(rgb: Rgb) -> Hsla {
     Hsla { h, s, l, a: 1.0 }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ColorPaletteBuilder {
     palette: ColorPalette,
 }

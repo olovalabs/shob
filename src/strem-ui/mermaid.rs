@@ -77,6 +77,7 @@ impl Preview {
         svg: Arc<str>,
         colors: DiagramColors,
         show_source: bool,
+        previous_image: Option<Arc<RenderImage>>,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let load = cx
@@ -85,6 +86,9 @@ impl Preview {
         let task = cx.spawn(async move |state, cx| {
             let result = load.await;
             let _ = state.update(cx, |preview, cx| {
+                if preview.colors != colors {
+                    return;
+                }
                 preview.image = result;
                 preview.finished = true;
                 cx.notify();
@@ -92,7 +96,7 @@ impl Preview {
         });
         Self {
             colors,
-            image: None,
+            image: previous_image,
             finished: false,
             show_source,
             _load: task,
@@ -171,11 +175,17 @@ impl FencedBlock for Diagram {
             ink: markdown.text_base,
         };
         let state = window.use_keyed_state(("mermaid-preview", self.id), cx, |_, cx| {
-            Preview::load(self.svg.clone(), colors, false, cx)
+            Preview::load(self.svg.clone(), colors, false, None, cx)
         });
         if state.read(cx).colors != colors {
             state.update(cx, |preview, cx| {
-                *preview = Preview::load(self.svg.clone(), colors, preview.show_source, cx);
+                *preview = Preview::load(
+                    self.svg.clone(),
+                    colors,
+                    preview.show_source,
+                    preview.image.clone(),
+                    cx,
+                );
             });
         }
         let preview = state.read(cx);

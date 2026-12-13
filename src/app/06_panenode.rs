@@ -259,21 +259,21 @@ struct SidebarThreadRename {
 struct SidebarThreadDrag {
     session_id: usize,
     title: SharedString,
-    tokens: ThemeTokens,
     members: Rc<HashSet<usize>>,
 }
 
 impl Render for SidebarThreadDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = crate::theme::active_tokens(cx);
         div()
             .max_w(SIDEBAR_MIN_WIDTH)
             .px(px(10.0))
             .py(px(4.0))
             .rounded(px(6.0))
-            .bg(self.tokens.sidebar_bg)
-            .text_color(self.tokens.sidebar_fg)
+            .bg(tokens.sidebar_bg)
+            .text_color(tokens.sidebar_fg)
             .border_1()
-            .border_color(self.tokens.sidebar_border)
+            .border_color(tokens.sidebar_border)
             .text_sm()
             .truncate()
             .child(self.title.clone())

@@ -7,7 +7,8 @@ use std::{
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId, GlobalElementId, Half,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, Window, point, px, quad,
+    MouseUpEvent, Pixels, Point, SharedString, StyledText, TextAlign, TextLayout, Window, point,
+    px, quad,
 };
 
 use crate::{ActiveTheme, global_state::GlobalState, input::Selection, text::node::LinkMark};
@@ -63,7 +64,21 @@ impl Inline {
         }
     }
 
-    pub(super) fn code_ranges(mut self, ranges: Vec<Range<usize>>, background: gpui::Hsla) -> Self {
+    pub(super) fn code_ranges(
+        mut self,
+        mut ranges: Vec<Range<usize>>,
+        background: gpui::Hsla,
+    ) -> Self {
+        ranges.retain(|range| range.start < range.end);
+        ranges.sort_unstable_by_key(|range| range.start);
+        ranges.dedup_by(|next, previous| {
+            if next.start < previous.end {
+                previous.end = previous.end.max(next.end);
+                true
+            } else {
+                false
+            }
+        });
         self.code_ranges = ranges;
         self.code_background = background;
         if self.links.iter().any(|(_, link)| link.icon.is_some()) {
@@ -76,7 +91,11 @@ impl Inline {
         let mut text = String::with_capacity(self.text.len() + self.links.len() * ICON_SLOT.len());
         let mut copied = 0;
         let mut extra = 0;
-        let mut highlights = self.highlights.iter_mut().map(|(range, _)| range).peekable();
+        let mut highlights = self
+            .highlights
+            .iter_mut()
+            .map(|(range, _)| range)
+            .peekable();
         let mut code = self.code_ranges.iter_mut().peekable();
         for (range, link) in Rc::make_mut(&mut self.links) {
             let start = range.start;
@@ -107,7 +126,11 @@ impl Inline {
 
     fn source_offset(&self, offset: usize) -> usize {
         let mut source = offset;
-        for (range, link) in self.links.iter().take_while(|(range, _)| range.start < offset) {
+        for (range, link) in self
+            .links
+            .iter()
+            .take_while(|(range, _)| range.start < offset)
+        {
             if link.icon.is_some() {
                 source -= (offset - range.start).min(ICON_SLOT.len());
             }
@@ -195,6 +218,103 @@ impl Inline {
         }
 
         (true, true, selection)
+    }
+
+    fn paint_code_backgrounds(&self, layout: &TextLayout, window: &mut Window) {
+        if self.code_ranges.is_empty() || self.code_background.a == 0.0 {
+            return;
+        }
+
+        let bounds = layout.bounds();
+        let line_height = layout.line_height();
+        let text_style = window.text_style();
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
+        let chip_height = (font_size * 1.12).min((line_height - px(2.)).max(px(0.)));
+        let radius = (font_size * 0.22).min(chip_height.half());
+        let mut top = bounds.top() + (line_height - chip_height).half();
+        let mut source_line_start = 0;
+        let mut code = self.code_ranges.iter().peekable();
+
+        // Paint one rounded background per visual fragment, without adding text
+        // runs or changing the layout used by selection, copy, or link hit-testing.
+        for line in layout.line_layouts() {
+            let unwrapped = &line.unwrapped_layout;
+            let mut glyphs = unwrapped.runs.iter().flat_map(|run| &run.glyphs).peekable();
+            let mut x_for = |index| {
+                while glyphs.peek().is_some_and(|glyph| glyph.index < index) {
+                    glyphs.next();
+                }
+                glyphs
+                    .peek()
+                    .map_or(unwrapped.width, |glyph| glyph.position.x)
+            };
+            let mut start = 0;
+            let mut start_x = px(0.);
+            let breaks = line.wrap_boundaries.iter().map(|boundary| {
+                let glyph = &unwrapped.runs[boundary.run_ix].glyphs[boundary.glyph_ix];
+                (glyph.index, glyph.position.x)
+            });
+            for (end, end_x) in breaks.chain([(line.len(), unwrapped.width)]) {
+                let row = source_line_start + start..source_line_start + end;
+                while code.peek().is_some_and(|span| span.end <= row.start) {
+                    code.next();
+                }
+
+                let row_width = end_x - start_x;
+                let origin_x = bounds.left()
+                    + match text_style.text_align {
+                        TextAlign::Left => px(0.),
+                        TextAlign::Center => (bounds.size.width - row_width).half(),
+                        TextAlign::Right => bounds.size.width - row_width,
+                    };
+                while let Some(span) = code.peek().filter(|span| span.start < row.end) {
+                    let from = span.start.max(row.start);
+                    let to = span.end.min(row.end);
+                    let left = origin_x + x_for(from - source_line_start) - start_x;
+                    let right = origin_x + x_for(to - source_line_start) - start_x;
+                    if from < to && left < right {
+                        // Only borrow room from whitespace. Tight punctuation,
+                        // such as the parentheses around a file name, stays plain.
+                        let left = if from > row.start
+                            && self.text[..from].ends_with(char::is_whitespace)
+                        {
+                            (left - px(2.)).max(bounds.left())
+                        } else {
+                            left
+                        };
+                        let right =
+                            if to < row.end && self.text[to..].starts_with(char::is_whitespace) {
+                                (right + px(2.)).min(bounds.right())
+                            } else {
+                                right
+                            };
+                        window.paint_quad(
+                            gpui::fill(
+                                Bounds::from_corners(
+                                    point(left, top),
+                                    point(right, top + chip_height),
+                                ),
+                                self.code_background,
+                            )
+                            .corner_radii(radius),
+                        );
+                    }
+
+                    if span.end > row.end {
+                        break;
+                    }
+                    code.next();
+                }
+                if code.peek().is_none() {
+                    return;
+                }
+
+                start = end;
+                start_x = end_x;
+                top += line_height;
+            }
+            source_line_start += line.len() + 1;
+        }
     }
 
     fn paint_selection(
@@ -311,7 +431,7 @@ impl Element for Inline {
                 .is_some_and(|code| code.contains(&range.start))
             {
                 style.font_family = cx.theme().mono_font_family.clone();
-                style.background_color = Some(self.code_background);
+                style.background_color = None;
             }
             runs.push(style.to_run(range.len()));
             ix = range.end;
@@ -359,6 +479,7 @@ impl Element for Inline {
         let mut state = self.state.lock().unwrap();
 
         let text_layout = self.styled_text.layout().clone();
+        self.paint_code_backgrounds(&text_layout, window);
         self.styled_text
             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
 
@@ -368,7 +489,8 @@ impl Element for Inline {
         for (range, link) in self.links.iter() {
             // GPUI maps the start of a wrapped line to the previous line's trailing edge.
             if let Some((path, color)) = link.icon
-                && let Some(mut origin) = text_layout.position_for_index(range.start + ICON_SLOT.len())
+                && let Some(mut origin) =
+                    text_layout.position_for_index(range.start + ICON_SLOT.len())
             {
                 let size = window.text_style().font_size.to_pixels(window.rem_size());
                 origin.x = (origin.x - size).max(bounds.left());
@@ -384,9 +506,8 @@ impl Element for Inline {
             }
         }
 
-        state.selection = selection.map(|span| {
-            (self.source_offset(span.start)..self.source_offset(span.end)).into()
-        });
+        state.selection = selection
+            .map(|span| (self.source_offset(span.start)..self.source_offset(span.end)).into());
 
         if is_selection || is_selectable {
             window.set_cursor_style(CursorStyle::IBeam, &hitbox);

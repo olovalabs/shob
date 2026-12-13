@@ -158,10 +158,16 @@ impl AppState {
     /// Palette cards show both appearances of each built-in theme.
     fn render_palette_scheme_picker(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
+        let selected_colors = [gpui_component::ThemeMode::Light, gpui_component::ThemeMode::Dark]
+            .map(|mode| self.settings.theme_colors.tokens(mode, self.palette_scheme));
         let cards = PaletteScheme::ALL.into_iter().map(|scheme| {
             let selected = self.palette_scheme == scheme;
-            let swatch = |mode| {
-                let preview = ThemeTokens::from_mode_with_scheme(mode, scheme);
+            let swatch = |mode: gpui_component::ThemeMode| {
+                let preview = if selected {
+                    selected_colors[usize::from(mode.is_dark())]
+                } else {
+                    ThemeTokens::from_mode_with_scheme(mode, scheme)
+                };
                 div()
                     .size(px(36.0))
                     .rounded_full()

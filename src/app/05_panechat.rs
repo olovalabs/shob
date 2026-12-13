@@ -705,10 +705,11 @@ struct DiffPreview {
 }
 
 struct InlinePatchState {
-    // Keep the inputs alive while their addresses identify this cached rendering.
+    // Keep the patch alive while its address identifies this cached rendering.
     _patch: SharedString,
-    _theme: Arc<HighlightTheme>,
+    theme: Option<Arc<HighlightTheme>>,
     diff: Option<project_diff::InlineDiff>,
+    pending: Option<gpui::Task<()>>,
 }
 
 struct ReadOnlyFile {

@@ -163,40 +163,33 @@ impl AppState {
         let editor_bg = cx.theme().editor_background();
         let added = tokens.block_success.opacity(0.18);
         let removed = tokens.block_failure.opacity(0.18);
-        let key = format!(
-            "inline-patch-{pane_id}-{}-{:p}-{:p}",
-            file.path,
-            file.patch.as_ptr(),
-            Arc::as_ptr(&theme)
-        );
-        let state = window.use_keyed_state(key, cx, |_, cx| {
+        let key = format!("inline-patch-{pane_id}-{}-{:p}", file.path, file.patch.as_ptr());
+        let state = window.use_keyed_state(key, cx, |_, _| InlinePatchState {
+            _patch: file.patch.clone(),
+            theme: None,
+            diff: None,
+            pending: None,
+        });
+        if state.read(cx).theme.as_ref().is_none_or(|previous| previous.style.syntax != theme.style.syntax) {
             let path = file.path.clone();
             let patch = file.patch.clone();
-            let theme_for_worker = theme.clone();
-            let patch_for_worker = patch.clone();
-            cx.spawn(async move |state, cx| {
-                let diff = cx
-                    .background_executor()
-                    .spawn(async move {
-                        project_diff::InlineDiff::from_patch(
-                            &path,
-                            &patch_for_worker,
-                            &theme_for_worker,
-                        )
-                    })
-                    .await;
-                let _ = state.update(cx, |state: &mut InlinePatchState, cx| {
-                    state.diff = Some(diff);
-                    cx.notify();
+            state.update(cx, |state, cx| {
+                state.theme = Some(theme.clone());
+                let worker_theme = theme.clone();
+                let worker = cx.background_executor().spawn(async move {
+                    project_diff::InlineDiff::from_patch(&path, &patch, &worker_theme)
                 });
-            })
-            .detach();
-            InlinePatchState {
-                _patch: patch,
-                _theme: theme,
-                diff: None,
-            }
-        });
+                state.pending = Some(cx.spawn(async move |entity, cx| {
+                    let diff = worker.await;
+                    let _ = entity.update(cx, |state: &mut InlinePatchState, cx| {
+                        if state.theme.as_ref().is_some_and(|current| Arc::ptr_eq(current, &theme)) {
+                            state.diff = Some(diff);
+                            cx.notify();
+                        }
+                    });
+                }));
+            });
+        }
         let diff = state.read(cx).diff.as_ref();
         let mut code = div().flex().flex_col().flex_shrink_0().min_w(relative(1.0));
         if let Some(diff) = diff {

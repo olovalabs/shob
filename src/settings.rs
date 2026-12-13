@@ -2,13 +2,15 @@
 //!
 //! Settings are loaded synchronously before the window is created so the saved
 //! bounds can be restored. The file is parsed with `jsonc-parser`, so comments
-//! and trailing commas are tolerated even though Shob writes plain JSON.
+//! and trailing commas are preserved when updating existing settings.
 
 use crate::agent_auth::AgentModel;
 use crate::paths;
 use crate::theme::{PaletteScheme, ThemeColors, ThemePreference};
 use gpui::{Bounds, Pixels, Size, WindowBounds, point, px, size};
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -380,10 +382,14 @@ pub fn save_atomic(settings: &AppSettings) -> io::Result<()> {
 }
 
 fn save_unlocked(path: &Path, settings: &AppSettings) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
+    write_unlocked(path, &bytes)
+}
+
+fn write_unlocked(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let bytes = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
     let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     fs::write(&temp, bytes)?;
     if let Err(error) = paths::atomic_replace(&temp, path) {
@@ -391,6 +397,56 @@ fn save_unlocked(path: &Path, settings: &AppSettings) -> io::Result<()> {
         return Err(error);
     }
     Ok(())
+}
+
+fn cst_value(value: &Value) -> CstInputValue {
+    match value {
+        Value::Null => CstInputValue::Null,
+        Value::Bool(value) => (*value).into(),
+        Value::Number(value) => CstInputValue::Number(value.to_string()),
+        Value::String(value) => value.as_str().into(),
+        Value::Array(items) => CstInputValue::Array(items.iter().map(cst_value).collect()),
+        Value::Object(fields) => CstInputValue::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), cst_value(value)))
+                .collect(),
+        ),
+    }
+}
+
+fn patch_settings(object: &CstObject, before: &Map<String, Value>, after: &Map<String, Value>) {
+    for (key, old) in before {
+        if !after.contains_key(key)
+            && let Some(property) = object.get(key)
+        {
+            // Preserve unknown siblings even if all known keys were removed.
+            if let (Some(old), Some(child)) = (old.as_object(), property.object_value()) {
+                patch_settings(&child, old, &Map::new());
+            } else {
+                property.remove();
+            }
+        }
+    }
+    for (key, new) in after {
+        let old = before.get(key);
+        if old == Some(new) {
+            continue;
+        }
+        if let Some(property) = object.get(key) {
+            if let (Some(child), Some(new)) = (property.object_value(), new.as_object()) {
+                if let Some(old) = old.and_then(Value::as_object) {
+                    patch_settings(&child, old, new);
+                } else {
+                    patch_settings(&child, &Map::new(), new);
+                }
+            } else {
+                property.set_value(cst_value(new));
+            }
+        } else {
+            object.append(key, cst_value(new));
+        }
+    }
 }
 
 /// Preserve manually edited theme and shortcuts during routine autosaves.
@@ -425,16 +481,40 @@ fn save_preserving_theme_in(
         }
         merged
     })
+    .map(|_| ())
 }
 
-pub(crate) fn save_with_theme(settings: &AppSettings) -> io::Result<()> {
-    update_settings_in(&paths::settings_path(), None, |disk| {
-        let mut merged = settings.clone();
-        if let Some(disk) = disk {
-            merged.keybinds = disk.keybinds;
+pub(crate) enum ThemeChange {
+    Preference(ThemePreference),
+    Palette(PaletteScheme),
+}
+
+pub(crate) fn save_theme_change(
+    current: &AppSettings,
+    change: ThemeChange,
+) -> io::Result<AppSettings> {
+    save_theme_change_in(&paths::settings_path(), current, change)
+}
+
+fn save_theme_change_in(
+    path: &Path,
+    current: &AppSettings,
+    change: ThemeChange,
+) -> io::Result<AppSettings> {
+    update_settings_in(path, None, |disk| {
+        let mut settings = disk.unwrap_or_else(|| current.clone());
+        match change {
+            ThemeChange::Preference(preference) => settings.theme = preference,
+            ThemeChange::Palette(scheme) => {
+                settings
+                    .theme_colors
+                    .change_scheme(settings.palette_scheme, scheme);
+                settings.palette_scheme = scheme;
+            }
         }
-        merged
-    })
+        settings
+    })?
+    .ok_or_else(|| io::Error::other("theme change was superseded"))
 }
 
 pub(crate) fn save_keybinds_if_current(
@@ -448,6 +528,7 @@ pub(crate) fn save_keybinds_if_current(
         settings.keybinds.clone_from(keybinds);
         settings
     })
+    .map(|_| ())
 }
 
 pub(crate) fn save_agent_preferences_if_current(
@@ -463,13 +544,14 @@ pub(crate) fn save_agent_preferences_if_current(
         settings.permission_mode = permission;
         settings
     })
+    .map(|_| ())
 }
 
 fn update_settings_in(
     path: &Path,
     generation: Option<(&AtomicU64, u64)>,
     update: impl FnOnce(Option<AppSettings>) -> AppSettings,
-) -> io::Result<()> {
+) -> io::Result<Option<AppSettings>> {
     let _guard = WRITE_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
@@ -477,14 +559,36 @@ fn update_settings_in(
     if let Some((generation, expected)) = generation
         && generation.load(Ordering::SeqCst) != expected
     {
-        return Ok(());
+        return Ok(None);
     }
-    let disk = match fs::read_to_string(path) {
-        Ok(text) => Some(parse_settings(&text).map_err(io::Error::other)?),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+    let (text, disk) = match fs::read_to_string(path) {
+        Ok(text) => {
+            let disk = parse_settings(&text).map_err(io::Error::other)?;
+            (Some(text), Some(disk))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
         Err(error) => return Err(error),
     };
-    save_unlocked(path, &update(disk))
+    let next = update(disk.clone());
+    if let (Some(text), Some(disk)) = (text, disk) {
+        if disk != next {
+            let root = CstRootNode::parse(&text, &jsonc_parser::ParseOptions::default())
+                .map_err(io::Error::other)?;
+            let object = root
+                .object_value()
+                .ok_or_else(|| io::Error::other("expected a settings object"))?;
+            let before = serde_json::to_value(&disk).map_err(io::Error::other)?;
+            let after = serde_json::to_value(&next).map_err(io::Error::other)?;
+            let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
+                return Err(io::Error::other("expected a settings object"));
+            };
+            patch_settings(&object, before, after);
+            write_unlocked(path, root.to_string().as_bytes())?;
+        }
+    } else {
+        save_unlocked(path, &next)?;
+    }
+    Ok(Some(next))
 }
 
 fn parse_settings(text: &str) -> Result<AppSettings, String> {
@@ -499,7 +603,9 @@ fn parse_settings(text: &str) -> Result<AppSettings, String> {
 pub fn reload() -> Result<AppSettings, String> {
     let path = paths::settings_path();
     let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-    parse_settings(&text)
+    let settings = parse_settings(&text)?;
+    settings.theme_colors.validate_overrides()?;
+    Ok(settings)
 }
 
 /// Convert persisted geometry into `WindowBounds`, falling back to a centered
@@ -609,6 +715,46 @@ mod tests {
         let text = serde_json::to_string(&settings).unwrap();
         let restored: AppSettings = serde_json::from_str(&text).unwrap();
         assert_eq!(settings, restored);
+    }
+
+    #[test]
+    fn theme_changes_preserve_manual_jsonc_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r##"{
+          // hand-edited root
+          "theme": "dark",
+          "palette_scheme": "shob",
+          "future_setting": true,
+          "theme_colors": {"dark": {"style": {
+            // keep this accent
+            "primary": "#ff00ff",
+          }}},
+        }"##,
+        )
+        .unwrap();
+        let stale = AppSettings::default();
+        let mode = save_theme_change_in(
+            &path,
+            &stale,
+            ThemeChange::Preference(ThemePreference::Light),
+        )
+        .unwrap();
+        assert_eq!(mode.theme, ThemePreference::Light);
+        let palette =
+            save_theme_change_in(&path, &stale, ThemeChange::Palette(PaletteScheme::Nord)).unwrap();
+        assert_eq!(palette.theme, ThemePreference::Light);
+        assert_eq!(palette.palette_scheme, PaletteScheme::Nord);
+        assert_eq!(palette.theme_colors.dark.style["primary"], "#ff00ff");
+        save_preserving_theme_in(&path, &stale, None).unwrap();
+        let text = fs::read_to_string(path).unwrap();
+        assert!(text.contains("// hand-edited root"));
+        assert!(text.contains("// keep this accent"));
+        assert!(text.contains(r#""future_setting": true"#));
+        let saved = parse_settings(&text).unwrap();
+        assert_eq!(saved.theme_colors.dark.style["primary"], "#ff00ff");
     }
 
     #[test]

@@ -4,20 +4,20 @@ const SIDEBAR_FOLDER_PREVIEW: usize = 6;
 struct SidebarProjectDrag {
     id: usize,
     label: SharedString,
-    tokens: ThemeTokens,
 }
 
 impl Render for SidebarProjectDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = crate::theme::active_tokens(cx);
         div()
             .max_w(SIDEBAR_MIN_WIDTH)
             .px(px(10.))
             .py(px(4.))
             .rounded(px(6.))
             .border_1()
-            .border_color(self.tokens.sidebar_border)
-            .bg(self.tokens.sidebar_bg)
-            .text_color(self.tokens.sidebar_fg)
+            .border_color(tokens.sidebar_border)
+            .bg(tokens.sidebar_bg)
+            .text_color(tokens.sidebar_fg)
             .text_sm()
             .truncate()
             .child(self.label.clone())
@@ -174,7 +174,7 @@ impl AppState {
                                 cx.stop_propagation();
                             }
                         }))
-                        .on_drag(SidebarProjectDrag { id, label: project.name.clone(), tokens }, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                        .on_drag(SidebarProjectDrag { id, label: project.name.clone() }, |drag, _, _, cx| cx.new(|_| drag.clone()))
                         .drag_over::<SidebarProjectDrag>(move |row, drag, _, _| {
                             if drag.id == id { row } else { row.bg(tokens.sidebar_item_active) }
                         })

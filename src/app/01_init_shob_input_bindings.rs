@@ -648,7 +648,6 @@ fn chat_markdown_view(
         markdown,
     } = render;
     let dark = cx.theme().is_dark();
-    let themed_id: SharedString = format!("{id}-{}", if dark { "dark" } else { "light" }).into();
 
     let mut style = tokens.chat().markdown(dark, false, cx.theme().highlight_theme.clone())
         .heading_font_size(move |level, _| base * agent_appearance::heading_scale(level))
@@ -658,15 +657,15 @@ fn chat_markdown_view(
         style.fenced_block = Some(stream_artifact::parse);
     }
     let mut view = match text.into() {
-        ChatMarkdown::Text(text) => TextView::markdown(themed_id, text, window, cx),
-        ChatMarkdown::Blocks(blocks) => TextView::markdown_blocks(themed_id, blocks, window, cx),
+        ChatMarkdown::Text(text) => TextView::markdown(id, text, window, cx),
+        ChatMarkdown::Blocks(blocks) => TextView::markdown_blocks(id, blocks, window, cx),
         ChatMarkdown::Stream {
             blocks,
             tail,
             literal,
             code_tail,
         } => {
-            TextView::streaming_markdown(themed_id, blocks, tail, literal, code_tail, window, cx)
+            TextView::streaming_markdown(id, blocks, tail, literal, code_tail, window, cx)
         }
     }
     .style(style)

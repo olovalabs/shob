@@ -194,7 +194,7 @@ impl Render for DictationWaveform {
         if moving {
             window.request_animation_frame();
         }
-        let tokens = cx.global::<ThemeTokens>();
+        let tokens = crate::theme::active_tokens(cx);
         let (plate, ink) = if tokens.is_dark {
             (tokens.window_bg, tokens.text_primary)
         } else {

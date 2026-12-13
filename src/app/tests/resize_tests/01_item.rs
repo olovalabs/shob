@@ -469,6 +469,43 @@ fn primary_theme_reload_repaints_each_settings_section_and_existing_panes() {
 }
 
 #[test]
+fn every_scheme_switches_in_place_and_projects_one_theme() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let magenta: Hsla = rgba(0xff00ffff).into();
+    for preference in [ThemePreference::Dark, ThemePreference::Light] {
+        for scheme in PaletteScheme::ALL {
+            cx.update_window_entity(&state, |s, window, cx| {
+                let terminal = s.pane_ref(1).unwrap().terminal.clone();
+                let mut colors = theme::ThemeColors::default();
+                for appearance in [&mut colors.light, &mut colors.dark] {
+                    appearance.style.insert("primary".into(), "#ff00ff".into());
+                }
+                s.settings.theme_colors = colors;
+                s.set_theme_preference(preference, Some(window), cx);
+                s.set_palette_scheme(scheme, Some(window), cx);
+                s.apply_theme_preference(Some(window), cx);
+                let tokens = s.tokens(cx);
+                let kit = gpui_kit::component::Theme::global(cx);
+                assert_eq!(s.palette_scheme, scheme);
+                assert_eq!(cx.theme().is_dark(), preference == ThemePreference::Dark);
+                assert_eq!(kit.is_dark(), cx.theme().is_dark());
+                assert_eq!(tokens.primary_btn_bg, magenta);
+                assert_eq!(cx.theme().link, magenta);
+                assert_eq!(kit.tokens.button_primary.color, magenta);
+                assert_eq!(terminal.read(cx).config().colors.cursor(), magenta);
+                assert_eq!(terminal, s.pane_ref(1).unwrap().terminal);
+            });
+        }
+    }
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.settings.theme_colors = theme::ThemeColors::default();
+        s.apply_theme_preference(Some(window), cx);
+        assert_ne!(cx.theme().primary, magenta);
+    });
+}
+
+#[test]
 fn theme_colors_reach_terminal_and_agent_input() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);

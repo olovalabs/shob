@@ -1819,7 +1819,6 @@ struct ChatSnapshot {
     focused_layout: bool,
     pane_id: usize,
     conversation: SharedString,
-    tokens: ThemeTokens,
     rows: std::rc::Rc<std::cell::RefCell<ChatRowCache>>,
     list_state: Option<TranscriptListState>,
     preserve_anchor: bool,

@@ -191,7 +191,6 @@ impl AppState {
             focused_layout: agent_layout,
             pane_id,
             conversation: conversation.into(),
-            tokens,
             rows: row_cache,
             list_state: Some(source.list_state.clone()),
             preserve_anchor: !source.list_state.is_following_tail(),
@@ -719,7 +718,7 @@ impl AppState {
         let Some(row) = cached.rows.get(index) else {
             return (div().into_any_element(), true);
         };
-        let tokens = snapshot.tokens;
+        let tokens = *crate::theme::active_tokens(cx);
         let measurement = ChatRowMeasurement {
             ready: std::cell::Cell::new(true),
             list_row: snapshot.list_state.as_ref().map(|list| (list, index, snapshot.preserve_anchor)),

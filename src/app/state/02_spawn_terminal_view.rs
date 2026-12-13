@@ -16,7 +16,7 @@ impl AppState {
         config.selection_color = tokens.ring.opacity(0.35);
         config.search_match_color = tokens.block_warning.opacity(0.30);
         config.active_search_match_color = tokens.primary_btn_bg.opacity(0.55);
-        config.scrollbar_color = tokens.text_secondary;
+        config.scrollbar_color = tokens.terminal_scrollbar;
         config.error_bg = tokens.pane_bg.blend(tokens.block_failure.opacity(0.24));
         config.error_fg = tokens.text_primary;
     }
@@ -132,7 +132,7 @@ impl AppState {
             read_only: true,
             ..TerminalConfig::with_palette(palette)
         };
-        Self::apply_terminal_theme(&mut config, cx.global::<ThemeTokens>());
+        Self::apply_terminal_theme(&mut config, crate::theme::active_tokens(cx));
         let start_control = control.clone();
 
         let resize_callback = move |cols: usize, rows: usize| {

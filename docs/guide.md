@@ -86,6 +86,8 @@ Customize `theme_colors.dark.style` and `theme_colors.light.style` separately. F
 
 A specific edit such as `ring`, `sidebar.bg`, `card.bg` or `terminal.cursor` takes precedence over its inherited color. Unchanged generated entries don't pin colors. Delete a custom entry to inherit again. Custom colors survive switching palettes.
 
+Shob preserves JSONC comments and reads the latest saved overrides when you change appearance or palette. If a recognized color is invalid, **Reload theme** reports what to fix and leaves the active theme in place. For more control, use roles such as `primary.btn.pressed`, `link.hover`, `scrollbar.thumb`, `terminal.scrollbar`, `switch.thumb.off`, and `welcome.ink`. Programs in the terminal can still emit their own colors, and Pi’s standalone TUI keeps its own palette.
+
 ### Keyboard shortcuts
 
 Open **Settings → Keyboard shortcuts** to search and rebind desktop commands for threads, panes, agent chat, the prompt, files, and the terminal. Click a binding and press a key to record it. Use **+** to add another stroke (up to four), **Unbind** to disable a command, or **Reset** to restore its default. The command palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on macOS) runs available commands even when they have no shortcut.

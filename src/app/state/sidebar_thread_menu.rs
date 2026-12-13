@@ -44,7 +44,7 @@ fn sidebar_menu_action(
             .justify_between()
             .gap(px(12.))
             .when(id.as_str() == "session-close", |row| {
-                row.text_color(cx.global::<ThemeTokens>().block_failure)
+                row.text_color(crate::theme::active_tokens(cx).block_failure)
             })
             .child(div().truncate().child(label.clone()))
             .when_some(detail.as_ref(), |row, detail| {

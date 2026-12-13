@@ -250,8 +250,10 @@ impl TerminalState {
             || self.palette.cursor() != palette.cursor();
         self.palette = palette;
         if changed {
+            let background =
+                self.term.lock().colors()[257].unwrap_or_else(|| self.palette.rgb_at(257));
             self.theme_protocol
-                .palette_changed(&self.notifier, &self.palette);
+                .palette_changed(&self.notifier, background);
         }
     }
 
@@ -893,6 +895,30 @@ mod tests {
             terminal.process_bytes(std::slice::from_ref(byte));
         }
         assert_eq!(recorder.take(), expected);
+    }
+
+    #[test]
+    fn color_queries_follow_runtime_overrides_and_reset() {
+        let input =
+            b"\x1b]4;42;#123456\x07\x1b]4;42;?\x07\x1b]11;#ffffff\x1b\\\x1b]11;?\x1b\\\x1b[?996n";
+        let expected =
+            b"\x1b]4;42;rgb:1212/3434/5656\x07\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b[?997;2n";
+        for split in 0..=input.len() {
+            let (mut terminal, recorder, palette) = state_with_recorder();
+            terminal.process_bytes(&input[..split]);
+            terminal.process_bytes(&input[split..]);
+            assert_eq!(recorder.take(), expected, "split at {split}");
+            terminal.process_bytes(b"\x1b]111\x07\x1b]11;?\x07");
+            let rgb = palette.lock().rgb_at(257);
+            assert_eq!(
+                recorder.take(),
+                format!(
+                    "\x1b]11;rgb:{0:02x}{0:02x}/{1:02x}{1:02x}/{2:02x}{2:02x}\x07",
+                    rgb.r, rgb.g, rgb.b
+                )
+                .into_bytes(),
+            );
+        }
     }
 
     #[test]

@@ -77,7 +77,7 @@ impl DesktopNotice {
 
 impl Render for DesktopDictationPill {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = cx.global::<ThemeTokens>();
+        let tokens = crate::theme::active_tokens(cx);
         if let Some(waveform) = &self.waveform {
             return div()
                 .id("desktop-dictation-pill")

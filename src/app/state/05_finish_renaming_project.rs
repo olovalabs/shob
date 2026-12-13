@@ -617,7 +617,7 @@ impl AppState {
             read_only: true,
             ..TerminalConfig::with_palette(self.palette.clone())
         };
-        Self::apply_terminal_theme(&mut config, cx.global::<ThemeTokens>());
+        Self::apply_terminal_theme(&mut config, crate::theme::active_tokens(cx));
         let terminal = cx.new(|cx| TerminalView::new(std::io::sink(), std::io::empty(), config, cx));
         let mut pane = TerminalPane::new(
             id,

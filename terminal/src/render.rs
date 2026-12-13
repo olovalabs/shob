@@ -740,7 +740,14 @@ impl TerminalRenderer {
             if cell.flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg_color, &mut bg_color);
             }
-            bg_color = self.palette.map_background(bg_color);
+            let source = if cell.flags.contains(Flags::INVERSE) {
+                cell.fg
+            } else {
+                cell.bg
+            };
+            if matches!(source, Color::Spec(_)) {
+                bg_color = self.palette.map_background(bg_color);
+            }
 
             if cell.flags.contains(Flags::DIM) {
                 fg_color.a *= 0.65;
@@ -1218,7 +1225,14 @@ impl TerminalRenderer {
                     if cell.flags.contains(Flags::INVERSE) {
                         std::mem::swap(&mut fg_color, &mut bg_color);
                     }
-                    bg_color = self.palette.map_background(bg_color);
+                    let source = if cell.flags.contains(Flags::INVERSE) {
+                        cell.fg
+                    } else {
+                        cell.bg
+                    };
+                    if matches!(source, Color::Spec(_)) {
+                        bg_color = self.palette.map_background(bg_color);
+                    }
 
                     // `DIM_BOLD` means "dim applied to a bold cell": alacritty
                     // encodes it as DIM | BOLD, so checking DIM alone is correct.
