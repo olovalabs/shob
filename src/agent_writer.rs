@@ -1,6 +1,6 @@
 //! Ordered, non-blocking writes to a child-process agent.
 //!
-//! Native Pi sessions run as child processes. Their prompt, abort and extension
+//! Native sessions run as child processes. Their prompt, abort and extension
 //! replies share one stdin pipe, so a single writer thread owns that pipe and
 //! preserves command order. Sending only enqueues an owned command, so a large
 //! prompt written to a slow-reading child can never block the UI thread.
@@ -31,6 +31,7 @@ enum WriteCommand {
     Cancel {
         id: u64,
         retry: bool,
+        installed_pi: bool,
     },
     Shutdown,
 }
@@ -109,8 +110,21 @@ impl AgentWriter {
     }
 
     /// Admit the complete stop sequence as one reserved item, even at capacity.
-    pub(crate) fn cancel_run(&self, id: u64, retry: bool) -> Result<(), String> {
-        self.enqueue(WriteCommand::Cancel { id, retry }, 256, true)
+    pub(crate) fn cancel_run(
+        &self,
+        id: u64,
+        retry: bool,
+        installed_pi: bool,
+    ) -> Result<(), String> {
+        self.enqueue(
+            WriteCommand::Cancel {
+                id,
+                retry,
+                installed_pi,
+            },
+            256,
+            true,
+        )
     }
 
     pub(crate) fn send_json(&self, command: serde_json::Value) -> Result<(), String> {
@@ -247,12 +261,23 @@ fn write_command(sink: &mut impl Write, command: WriteCommand) -> std::io::Resul
             sink.write_all(b"\n")?;
         }
         WriteCommand::Json(value) => record(value)?,
-        WriteCommand::Cancel { id, retry } => {
-            record(json!({"type":"clear_queue", "id":format!("clear-{id}")}))?;
+        WriteCommand::Cancel {
+            id,
+            retry,
+            installed_pi,
+        } => {
+            if installed_pi {
+                record(json!({"type":"clear_queue", "id":format!("clear-{id}")}))?;
+            }
             if retry {
                 record(json!({"type":"abort_retry", "id":format!("retry-{id}")}))?;
             }
-            record(json!({"type":"abort", "id":format!("abort-{id}")}))?;
+            let action = if installed_pi {
+                "abort"
+            } else {
+                "abort_and_restore_queue"
+            };
+            record(json!({"type":action, "id":format!("abort-{id}")}))?;
         }
         WriteCommand::Shutdown => unreachable!(),
     }
@@ -476,7 +501,7 @@ mod tests {
                 .send_prompt("overflow".into(), String::new())
                 .is_err()
         );
-        writer.cancel_run(42, true).unwrap();
+        writer.cancel_run(42, true, false).unwrap();
         for _ in 0..1000 {
             writer
                 .send_json(serde_json::json!({"type":"abort","id":"duplicate"}))
@@ -493,11 +518,10 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(records.len(), MAX_QUEUED_COMMANDS + 3);
+        assert_eq!(records.len(), MAX_QUEUED_COMMANDS + 2);
         let control = &records[MAX_QUEUED_COMMANDS..];
-        assert_eq!(control[0]["type"], "clear_queue");
-        assert_eq!(control[1]["type"], "abort_retry");
-        assert_eq!(control[2]["type"], "abort");
-        assert_ne!(control[0]["id"], control[2]["id"]);
+        assert_eq!(control[0]["type"], "abort_retry");
+        assert_eq!(control[1]["type"], "abort_and_restore_queue");
+        assert_ne!(control[0]["id"], control[1]["id"]);
     }
 }

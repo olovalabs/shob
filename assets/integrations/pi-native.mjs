@@ -22,8 +22,11 @@ export default function (pi) {
       pi.setThinkingLevel(inherited);
       inherited = undefined;
     }
-    const identity = "You are Shob. When asked your name or agent identity, answer Shob, not Pi.";
-    return { systemPrompt: [event.systemPrompt, suffix, identity].filter(Boolean).join("\n\n") };
+    const identity = "You are Shob. When asked your name or agent identity, answer Shob, not OMP or Pi.";
+    const instructions = suffix ? [suffix, identity] : [identity];
+    return { systemPrompt: Array.isArray(event.systemPrompt)
+      ? [...event.systemPrompt, ...instructions]
+      : [event.systemPrompt, ...instructions].join("\n\n") };
   });
   pi.on("before_provider_request", (_event, ctx) => {
     ctx.ui.setStatus("shob-provider", "request");
@@ -39,7 +42,7 @@ export default function (pi) {
     }
   });
   for (const { name, description, inputSchema } of hostTools) {
-    pi.registerTool({ name, label: name, description, parameters: inputSchema,
+    pi.registerTool({ name, label: name, description, parameters: inputSchema, loadMode: "essential",
       async execute(toolCallId, input, signal, onUpdate, ctx) {
         const abort = signal && ctx.signal && signal !== ctx.signal
           ? AbortSignal.any([signal, ctx.signal]) : signal ?? ctx.signal;

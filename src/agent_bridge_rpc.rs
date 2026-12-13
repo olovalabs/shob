@@ -1,4 +1,6 @@
-//! Long-lived native Pi process. No model work is sent before the permission handshake.
+//! Bundled OMP or explicitly selected external Pi. No prompt before the approval handshake.
+#[path = "agent_bridge/omp_rpc.rs"]
+mod omp_rpc;
 use super::{PermissionMode, TurnMode};
 use crate::agent_interaction::Request;
 use crate::browser_automation::Turn;
@@ -48,7 +50,8 @@ impl LiveFollowUp {
     fn observe(&mut self, record: &Value, writer: &AgentWriter) -> Option<bool> {
         match record["type"].as_str() {
             Some("agent_start") => self.streaming = true,
-            Some("agent_settled") => self.streaming = false,
+            Some("session_settled") => self.streaming = false,
+            Some("prompt_result") if record["sessionSettled"] == true => self.streaming = false,
             _ => {}
         }
         let pending = self.pending.as_mut()?;
@@ -78,11 +81,7 @@ impl LiveFollowUp {
                 }
             }
             Some("response") if record["id"] == FOLLOW_UP_ID => {
-                if record["success"] == true && record["data"]["disposition"] == "handled" {
-                    self.pending = None;
-                    return Some(true);
-                }
-                if record["success"] != true || record["data"]["disposition"] != "queued" {
+                if record["success"] != true {
                     self.pending = None;
                     return Some(false);
                 }
@@ -94,14 +93,29 @@ impl LiveFollowUp {
             }
             _ => {}
         }
-        if pending.acknowledged && (!self.streaming || pending.cancelled) && !pending.clearing {
-            pending.clearing = writer
-                .send_json(json!({"type":"clear_queue","id":FOLLOW_CLEAR_ID}))
-                .is_ok();
+        if pending.acknowledged
+            && (!self.streaming || pending.cancelled)
+            && !pending.clearing
+            && !pending.withdraw(writer)
+        {
+            self.pending = None;
+            return Some(false);
         }
         None
     }
 }
+
+impl PendingFollowUp {
+    fn withdraw(&mut self, writer: &AgentWriter) -> bool {
+        self.clearing = self.wire_text.as_ref().is_some_and(|text| {
+            writer.send_json(json!({
+                "type":"remove_queued_message", "queue":"followUp", "message":text, "id":FOLLOW_CLEAR_ID
+            })).is_ok()
+        });
+        self.clearing
+    }
+}
+
 const COMPACT_ID: &str = "shob-compact";
 
 #[derive(Default)]
@@ -141,7 +155,7 @@ impl SessionAccounting {
         let baseline = self.accounted.is_none();
         let mut accounted = self.accounted.take().unwrap_or_default();
         let observed = std::mem::take(&mut self.observed);
-        // Pi's snapshot includes finalized messages already shown by the live stream.
+        // The snapshot includes finalized messages already shown by the live stream.
         macro_rules! update {
             ($field:ident) => {{
                 let expected = accounted.$field.saturating_add(observed.$field);
@@ -266,7 +280,7 @@ impl LiveDiscovery {
         let catalog = if record["success"] == true {
             record["data"]["models"]
                 .as_array()
-                .and_then(|models| crate::agent_auth::Catalog::from_pi_availability(models))
+                .and_then(|models| crate::agent_auth::Catalog::from_omp_availability(models))
         } else {
             None
         };
@@ -616,12 +630,12 @@ impl RpcAgentBridge {
             let spawned = (|| -> io::Result<_> {
                 let mut command = match worker_binary {
                     Some(binary) => Command::new(binary),
-                    None => crate::pi_runtime::command().map_err(io::Error::other)?,
+                    None => crate::omp_runtime::command().map_err(io::Error::other)?,
                 };
                 let dir = tempfile::tempdir()?;
-                Host::configure(&mut command, dir.path())?;
+                Host::configure(&mut command, dir.path(), installed)?;
                 let (root, saved) =
-                    crate::shob_storage::pi_session(&worker_cwd, session.as_deref())?;
+                    crate::shob_storage::rpc_session(&worker_cwd, session.as_deref(), installed)?;
                 worker_host
                     .resumed
                     .store(saved.is_some(), Ordering::Release);
@@ -702,33 +716,41 @@ impl RpcAgentBridge {
                 let mut turns_since_stats = 0u8;
                 let mut first_record = true;
                 let mut response_model = None;
+                let mut session_file = None;
                 let mut effort_state = None;
                 let mut generation = 0u64;
                 let mut state_id = String::from("shob-session");
                 let mut levels_id = String::from("shob-levels");
                 let mut accounting = SessionAccounting::default();
                 let mut run = PiRun::default();
+                let mut completion = omp_rpc::Completion::default();
+                let mut chunks = omp_rpc::Chunks::default();
                 let mut stats_pending = !installed;
                 let mut refresh_stats = false;
                 let failure = loop {
-                    if let Some(pipe) = stdin.as_mut()
-                        && first_record
-                        && let Err(err) =
+                    if first_record && let Some(pipe) = stdin.as_mut() {
+                        let result = if installed {
                             pipe.write_all(b"{\"id\":\"shob-hook\",\"type\":\"get_commands\"}\n")
-                    {
-                        break Some(err.to_string());
+                        } else {
+                            omp_rpc::handshake(pipe)
+                        };
+                        if let Err(err) = result {
+                            break Some(err.to_string());
+                        }
                     }
                     line.clear();
-                    const LIMIT: u64 = 32 * 1024 * 1024;
+                    const LIMIT: u64 = omp_rpc::RECORD_LIMIT;
                     match std::io::Read::by_ref(&mut reader)
                         .take(LIMIT)
                         .read_line(&mut line)
                     {
                         Ok(0) => break None,
                         Ok(_) if !line.ends_with('\n') => {
-                            break Some("Pi RPC record exceeds 32 MiB or is incomplete".into());
+                            break Some("Agent RPC record exceeds 32 MiB or is incomplete".into());
                         }
-                        Err(error) => break Some(format!("Failed reading Pi RPC output: {error}")),
+                        Err(error) => {
+                            break Some(format!("Failed reading agent RPC output: {error}"));
+                        }
                         _ => {}
                     }
                     let parse_start = crate::stream_timing::enabled().then(std::time::Instant::now);
@@ -744,7 +766,12 @@ impl RpcAgentBridge {
                     }
                     let record: Value = match serde_json::from_str(&line) {
                         Ok(record) => record,
-                        Err(error) => break Some(format!("Invalid Pi RPC output: {error}")),
+                        Err(error) => break Some(format!("Invalid agent RPC output: {error}")),
+                    };
+                    let record = match chunks.accept(record) {
+                        Ok(Some(record)) => record,
+                        Ok(None) => continue,
+                        Err(error) => break Some(error.into()),
                     };
                     if let Some(start) = parse_start {
                         crate::stream_timing::record_since("bridge.rpc.decode", start);
@@ -757,6 +784,15 @@ impl RpcAgentBridge {
                             started.elapsed(),
                         );
                     }
+                    if !installed
+                        && record["type"] == "response"
+                        && matches!(record["id"].as_str(), Some("shob-protocol" | "shob-stream"))
+                    {
+                        if record["success"] != true {
+                            break Some("OMP rejected RPC stream configuration".into());
+                        }
+                        continue;
+                    }
                     if record["id"] == "shob-hook" && record["type"] == "response" {
                         if record["success"] != true
                             || !record["data"]["commands"]
@@ -768,7 +804,7 @@ impl RpcAgentBridge {
                                 })
                         {
                             break Some(
-                                "Pi did not load Shob's approval extension. No prompt was sent."
+                                "Agent did not load Shob's approval extension. No prompt was sent."
                                     .into(),
                             );
                         }
@@ -831,7 +867,11 @@ impl RpcAgentBridge {
                         || matches!(
                             record["type"].as_str(),
                             Some(
-                                "agent_start" | "agent_settled" | "queue_update" | "message_start"
+                                "agent_start"
+                                    | "prompt_result"
+                                    | "session_settled"
+                                    | "queue_update"
+                                    | "message_start"
                             )
                         )
                     {
@@ -854,6 +894,7 @@ impl RpcAgentBridge {
                             continue;
                         }
                         response_model = RpcResponseModel::from_pi_model(&record["data"]["model"]);
+                        session_file = record["data"]["sessionFile"].as_str().map(PathBuf::from);
                         if let Some(id) = record["data"]["sessionId"].as_str() {
                             *worker_session.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(id.to_owned());
@@ -954,7 +995,7 @@ impl RpcAgentBridge {
                             record["method"].as_str(),
                             Some("input" | "confirm" | "editor" | "select")
                         ) {
-                            // Startup extensions can request input before get_commands completes.
+                            // Startup extensions can request input before discovery completes.
                             if let Some(pipe) = stdin.as_mut() {
                                 let response = smol::block_on(worker_host.reply(&record));
                                 if let Err(error) = writeln!(pipe, "{response}") {
@@ -963,6 +1004,21 @@ impl RpcAgentBridge {
                             } else if let Err(error) = worker_host.dispatch(record, &reply_writer) {
                                 break Some(error);
                             }
+                        } else if record["method"] == "form" {
+                            let response = json!({"type":"extension_ui_response","id":record["id"],"cancelled":true});
+                            if let Some(pipe) = stdin.as_mut() {
+                                if let Err(error) = writeln!(pipe, "{response}") {
+                                    break Some(error.to_string());
+                                }
+                            } else if let Err(error) = reply_writer.send_json(response) {
+                                break Some(error);
+                            }
+                            emit(
+                                &reader_events,
+                                AgentEvent::Status(
+                                    "This agent form requires the terminal UI.".into(),
+                                ),
+                            );
                         } else if record["method"] == "notify"
                             && let Some(message) = record["message"].as_str()
                         {
@@ -989,9 +1045,19 @@ impl RpcAgentBridge {
                             turns_since_stats = 0;
                         }
                         let was_retrying = run.retrying;
-                        let decoded = if record["type"] == "agent_settled"
-                            && worker_host.cancelling.load(Ordering::Acquire) != 0
-                        {
+                        let cancelled = worker_host.cancelling.load(Ordering::Acquire) != 0;
+                        let decoded = if !installed {
+                            omp_rpc::tools(&record, session_file.as_deref())
+                                .or_else(|| {
+                                    completion.observe(
+                                        &record,
+                                        worker_host.prompt_id.load(Ordering::Acquire),
+                                        &mut run,
+                                        cancelled,
+                                    )
+                                })
+                                .unwrap_or_else(|| run.decode(&record, response_model.as_ref()))
+                        } else if record["type"] == "agent_settled" && cancelled {
                             run.settle(true)
                         } else {
                             run.decode(&record, response_model.as_ref())
@@ -1007,7 +1073,7 @@ impl RpcAgentBridge {
                                 }
                                 if !installed {
                                     turns_since_stats = turns_since_stats.saturating_add(1);
-                                    // Pi totals scan the full session; live deltas cover ordinary turns.
+                                    // Totals scan the full session; live deltas cover ordinary turns.
                                     if turns_since_stats >= 8 && !stats_pending {
                                         stats_pending =
                                             request_session_stats(&reply_writer).is_ok();
@@ -1091,9 +1157,9 @@ impl RpcAgentBridge {
                             continue;
                         }
                         break Some(if cancelling == 0 {
-                            "Pi startup timed out"
+                            "Agent startup timed out"
                         } else {
-                            "Pi did not respond to cancellation. The session was stopped."
+                            "Agent did not respond to cancellation. The session was stopped."
                         });
                     }
                 }
@@ -1109,7 +1175,7 @@ impl RpcAgentBridge {
                     .trim()
                     .to_owned();
             let mut error =
-                failure.unwrap_or_else(|| timeout.unwrap_or("Pi process exited").into());
+                failure.unwrap_or_else(|| timeout.unwrap_or("Agent process exited").into());
             if !diagnostic.is_empty() {
                 error.push_str(&format!(": {diagnostic}"));
             }
@@ -1187,7 +1253,7 @@ impl RpcAgentBridge {
         images: Arc<[Value]>,
     ) -> Result<(), String> {
         if self.closed {
-            return Err("The Pi process has exited".into());
+            return Err("The agent process has exited".into());
         }
         let (text, history) = if resume.is_some() || prompt.starts_with('/') {
             (prompt.to_owned(), context)
@@ -1197,7 +1263,7 @@ impl RpcAgentBridge {
         {
             let mut follow_up = self.follow_up.lock().unwrap_or_else(|e| e.into_inner());
             if follow_up.pending.is_some() {
-                return Err("Wait for the pending Pi follow-up to settle.".into());
+                return Err("Wait for the pending OMP follow-up to settle.".into());
             }
             follow_up.plain_chat = mode == TurnMode::Chat && !prompt.starts_with('/');
             follow_up.streaming = false;
@@ -1205,6 +1271,7 @@ impl RpcAgentBridge {
         self.host.prepare(suffix, history, mode)?;
         self.prepare_thinking();
         self.next_id = self.next_id.wrapping_add(1);
+        self.host.prompt_id.store(self.next_id, Ordering::Release);
         let result =
             self.writer
                 .send_prompt_with_images(format!("shob-{}", self.next_id), text, images);
@@ -1216,13 +1283,13 @@ impl RpcAgentBridge {
 
     pub(crate) fn compact_context(&self) -> Result<(), String> {
         if self.binary.is_some() {
-            return Err("Context compaction is only available in native Pi chat.".into());
+            return Err("Context compaction is only available in native OMP chat.".into());
         }
         if self.closed || self.session_id().is_none() {
-            return Err("Open an active native Pi conversation before compacting context.".into());
+            return Err("Open an active native OMP conversation before compacting context.".into());
         }
         if self.host.active.swap(true, Ordering::AcqRel) {
-            return Err("Wait for Pi to finish the current operation.".into());
+            return Err("Wait for OMP to finish the current operation.".into());
         }
         self.compacting.store(true, Ordering::Release);
         let result = self
@@ -1258,7 +1325,10 @@ impl RpcAgentBridge {
         {
             return false;
         }
-        state.pending = Some(PendingFollowUp::default());
+        state.pending = Some(PendingFollowUp {
+            wire_text: Some(text.to_owned()),
+            ..Default::default()
+        });
         true
     }
 
@@ -1271,7 +1341,7 @@ impl RpcAgentBridge {
             .as_mut()
         {
             pending.cancelled = true;
-            let _ = self.writer.send_json(json!({"type":"clear_queue"}));
+            pending.withdraw(&self.writer);
         }
     }
 
@@ -1279,7 +1349,7 @@ impl RpcAgentBridge {
         {
             let mut state = self.follow_up.lock().unwrap_or_else(|e| e.into_inner());
             if state.pending.is_some() {
-                return Err("Wait for the pending Pi follow-up before steering this turn.".into());
+                return Err("Wait for the pending OMP follow-up before steering this turn.".into());
             }
             state.plain_chat = false;
         }
@@ -1289,7 +1359,7 @@ impl RpcAgentBridge {
 
     pub(crate) fn cancel(&mut self) -> Result<(), String> {
         if self.closed {
-            return Err("The Pi process has exited".into());
+            return Err("The agent process has exited".into());
         }
         if !self.host.active.load(Ordering::Acquire) {
             return Ok(());
@@ -1313,10 +1383,11 @@ impl RpcAgentBridge {
         {
             return Ok(());
         }
-        if let Err(error) = self
-            .writer
-            .cancel_run(self.next_id, self.host.retrying.load(Ordering::Acquire))
-        {
+        if let Err(error) = self.writer.cancel_run(
+            self.next_id,
+            self.host.retrying.load(Ordering::Acquire),
+            self.binary.is_some(),
+        ) {
             self.host.cancelling.store(0, Ordering::Release);
             return Err(error);
         }
@@ -1561,7 +1632,7 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             let command = record["command"].as_str().unwrap_or("command");
             if record["success"] == false {
                 let error = record["error"].as_str().unwrap_or("unknown error");
-                let message = format!("Pi {command}: {error}");
+                let message = format!("Agent {command}: {error}");
                 if command == "prompt" {
                     events.push(AgentEvent::Error(message));
                     events.push(AgentEvent::Done);
@@ -1613,7 +1684,7 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             let error = record["error"]
                 .as_str()
                 .unwrap_or("Unknown extension error");
-            events.push(AgentEvent::Error(format!("Pi extension: {error}")));
+            events.push(AgentEvent::Error(format!("Agent extension: {error}")));
         }
         _ => {}
     }
@@ -1649,7 +1720,7 @@ mod model_control_tests {
     }
 
     #[test]
-    fn follow_up_is_not_delivered_until_pi_starts_its_user_message() {
+    fn follow_up_is_not_delivered_until_omp_starts_its_user_message() {
         let writer = AgentWriter::spawn(io::sink(), |_| {});
         let mut queue = LiveFollowUp {
             streaming: true,
@@ -1668,8 +1739,7 @@ mod model_control_tests {
         assert_eq!(
             queue.observe(
                 &json!({
-                    "type":"response", "id":FOLLOW_UP_ID, "success":true,
-                    "data":{"disposition":"queued"}
+                    "type":"response", "id":FOLLOW_UP_ID, "success":true
                 }),
                 &writer
             ),
@@ -1699,13 +1769,22 @@ mod model_control_tests {
             pending: Some(PendingFollowUp::default()),
             ..LiveFollowUp::default()
         };
-        assert_eq!(queue.observe(&json!({"type":"agent_end"}), &writer), None);
-        assert_eq!(queue.observe(&json!({
-            "type":"response","id":FOLLOW_UP_ID,"success":true,"data":{"disposition":"queued"}
-        }), &writer), None);
+        assert_eq!(
+            queue.observe(&json!({"type":"queue_update","followUp":["late"]}), &writer),
+            None
+        );
+        assert_eq!(
+            queue.observe(
+                &json!({
+                    "type":"response","id":FOLLOW_UP_ID,"success":true
+                }),
+                &writer
+            ),
+            None
+        );
         assert!(!queue.pending.as_ref().unwrap().clearing);
         assert_eq!(
-            queue.observe(&json!({"type":"agent_settled"}), &writer),
+            queue.observe(&json!({"type":"session_settled"}), &writer),
             None
         );
         assert!(queue.pending.as_ref().unwrap().clearing);

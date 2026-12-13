@@ -970,8 +970,8 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/model", "Choose a model"),
     ("/fast", "Toggle fast reasoning"),
     ("/thinking", "Set reasoning effort"),
-    ("/compact", "Summarize context in the current native Pi chat"),
-    ("/follow-up", "Send a message after the current Pi turn"),
+    ("/compact", "Summarize context in the current native OMP chat"),
+    ("/follow-up", "Send a message after the current OMP turn"),
 ];
 
 fn agent_slash_completions(

@@ -1,0 +1,23 @@
+{
+	"name": "@oh-my-pi/pi-tui",
+	"version": "19.6.0",
+	"private": true,
+	"description": "Shared text, theme and extension types for the desktop worker",
+	"license": "MIT",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./src/index.ts"
+		},
+		"./text/*": "./src/text/*.ts",
+		"./theme/*": "./src/theme/*.ts",
+		"./text/*.js": "./src/text/*.ts",
+		"./theme/*.js": "./src/theme/*.ts",
+		"./*": "./src/*.ts"
+	},
+	"dependencies": {
+		"@oh-my-pi/pi-natives": "catalog:",
+		"@oh-my-pi/pi-utils": "catalog:",
+		"@oh-my-pi/pi-wire": "catalog:"
+	}
+}

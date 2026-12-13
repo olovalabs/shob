@@ -69,9 +69,7 @@ fn loopback_agent_stream_benchmark() {
             }
             assert_eq!(count, 16);
             assert_eq!(seen, "x".repeat(16), "exact transcript text and order");
-            if !settle {
-                assert_eq!(completions, 1);
-            }
+            assert_eq!(completions, 1);
             println!(
                 "sample={sample} turn={turn} spawn_us={} ttft_us={} last_us={} total_us={} max_gap_us={} completions={completions}",
                 spawn.as_micros(),
@@ -82,12 +80,21 @@ fn loopback_agent_stream_benchmark() {
             );
             if settle {
                 std::thread::sleep(Duration::from_millis(15));
-                bridge.poll();
+                for event in bridge.poll() {
+                    match event {
+                        AgentEvent::Error(error) => panic!("{error}"),
+                        AgentEvent::Done => panic!("duplicate completion after settling"),
+                        AgentEvent::Text(_) => panic!("answer text after completion"),
+                        _ => {}
+                    }
+                }
             }
         }
-        if let Some(id) = bridge.session_id() {
-            resumed_session = Some(id);
+        let id = bridge.session_id().expect("durable OMP session");
+        if let Some(previous) = &resumed_session {
+            assert_eq!(&id, previous, "resuming must preserve the session");
         }
+        resumed_session = Some(id);
         let drop_start = Instant::now();
         drop(bridge);
         println!("drop_us={}", drop_start.elapsed().as_micros());
@@ -97,6 +104,7 @@ fn loopback_agent_stream_benchmark() {
     // Bursty stream: the fixture writes 512 tokens without pacing. Warm
     // turns must deliver the first delta within a frame of the request.
     const BURST_TOKENS: usize = 512;
+    let expected = (0..BURST_TOKENS / 4).map(|index| format!("{index:04}")).collect::<String>();
     for sample in 0..8 {
         let startup = Instant::now();
         let mut bridge = AgentBridge::spawn_model(&cwd, Some("bench/fixture")).unwrap();
@@ -145,7 +153,7 @@ fn loopback_agent_stream_benchmark() {
                 }
             }
             assert_eq!(count, BURST_TOKENS);
-            assert_eq!(seen, "x".repeat(BURST_TOKENS));
+            assert_eq!(seen, expected);
             assert_eq!(completions, 1, "one completion per turn");
             println!(
                 "burst sample={sample} turn={turn} spawn_us={} ttft_us={} last_us={} total_us={} max_gap_us={}",
@@ -206,10 +214,7 @@ fn loopback_agent_stream_benchmark() {
     let cancel_at = cancel_at.expect("a delta arrived before cancel");
     println!(
         "cancel first_delta_to_cancel_us={} settle_us={}",
-        first_delta
-            .expect("first delta")
-            .duration_since(cancel_at)
-            .as_micros(),
+        cancel_at.duration_since(first_delta.expect("first delta")).as_micros(),
         cancel_at.elapsed().as_micros()
     );
     drop(bridge);

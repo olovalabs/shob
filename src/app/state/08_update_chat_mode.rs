@@ -517,7 +517,7 @@ impl AppState {
         fields[if editing { 4 } else { 0 }].update(cx, |state, cx| state.focus(window, cx));
         let values = agent_auth::EFFORT_LEVELS.map(|level| {
             cx.new(|cx| InputState::new(window, cx).placeholder(
-                if level == "off" { "Pi default off behavior" } else { "Provider API value" }
+                if level == "off" { "Default, omit, or none-effort" } else { "Provider API value" }
             ))
         });
         for (index, field) in values.iter().enumerate().skip(1) {

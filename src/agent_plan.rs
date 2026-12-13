@@ -74,7 +74,7 @@ impl Proposal {
 }
 
 pub(crate) fn read_only(name: &str) -> bool {
-    matches!(name, "read" | "find" | "grep" | "ls" | "codemode")
+    matches!(name, "read" | "find" | "grep" | "ls" | "glob")
 }
 
 pub(crate) fn allowed(planning: bool, name: &str) -> bool {
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn plan_tool_policy_fails_closed() {
-        for name in ["read", "grep", "find", "ls", "codemode", TOOL] {
+        for name in ["read", "grep", "find", "ls", "glob", TOOL] {
             assert!(allowed(true, name), "{name}");
         }
         for name in [
@@ -112,6 +112,9 @@ mod tests {
             "edit",
             "write",
             "batch",
+            "codemode",
+            "eval",
+            "task",
             "lsp",
             "preview_browser",
             "custom",

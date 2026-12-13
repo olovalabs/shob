@@ -24,7 +24,6 @@ use gpui_kit::base::{Scrollbar as KitScrollbar, VirtualListScrollHandle, v_virtu
 use gpui_kit::component::TitleBar;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::collections::{HashMap, HashSet};
-use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -80,8 +79,8 @@ mod gui_instance;
 mod integrations;
 mod local_storage;
 mod logos;
+mod omp_runtime;
 mod paths;
-mod pi_runtime;
 mod pi_tasks;
 mod project_diff;
 mod session_context;

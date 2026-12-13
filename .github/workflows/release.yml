@@ -226,6 +226,7 @@ jobs:
               <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
                 <Component Id="shob.exe" Guid="8CD2BADD-7F87-4013-B283-16A4859EF571">
                   <File Id="shob.exe" Source="$($exe.FullName)" KeyPath="yes" />
+                  <File Id="ompLicense" Source="$($exe.DirectoryName)\omp-LICENSE" />
                   <Environment Id="ShobPath" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
                 </Component>
               </ComponentGroup>
@@ -361,6 +362,7 @@ jobs:
           # usr/, and only usr/. Nothing may be left at the root of payload/:
           # dpkg-deb and rpmbuild would faithfully install it at /.
           install -Dm755 "$extract/shob" payload/usr/bin/shob
+          install -Dm644 "$extract/omp-LICENSE" payload/usr/share/licenses/shob/omp-LICENSE
           rm -rf "$extract"
 
           # Icons at the sizes a panel is likely to ask for. hicolor is keyed by
@@ -447,6 +449,7 @@ jobs:
           done
 
           cp LICENSE-MIT rpmbuild/BUILD/LICENSE
+          cp payload/usr/share/licenses/shob/omp-LICENSE rpmbuild/BUILD/
 
           {
             echo "Name:           shob"
@@ -473,6 +476,7 @@ jobs:
             echo "install -m 755 shob %{buildroot}/usr/bin/shob"
             echo "install -Dm644 shob.desktop %{buildroot}/usr/share/applications/shob.desktop"
             echo "install -Dm644 LICENSE %{buildroot}/usr/share/licenses/%{name}/LICENSE"
+            echo "install -Dm644 omp-LICENSE %{buildroot}/usr/share/licenses/%{name}/omp-LICENSE"
             for size in 16 24 32 48 64 128 256 512; do
               echo "  install -Dm644 icons/${size}x${size}/shob-brand-v3.png \\"
               echo "    %{buildroot}/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v3.png"
@@ -482,6 +486,7 @@ jobs:
             echo "/usr/bin/shob"
             echo "/usr/share/applications/shob.desktop"
             echo "/usr/share/licenses/%{name}/LICENSE"
+            echo "/usr/share/licenses/%{name}/omp-LICENSE"
             for size in 16 24 32 48 64 128 256 512; do
               echo "/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v3.png"
             done
@@ -504,6 +509,7 @@ jobs:
 
           rm -rf build-arch build-arch-out && mkdir -p build-arch/icons build-arch-out
           cp payload/usr/bin/shob build-arch/shob
+          cp payload/usr/share/licenses/shob/omp-LICENSE build-arch/
           cp payload/usr/share/applications/shob.desktop build-arch/shob.desktop
           for size in 16 24 32 48 64 128 256 512; do
             mkdir -p "build-arch/icons/${size}x${size}"
@@ -531,6 +537,7 @@ jobs:
 
           package() {
             install -Dm755 "\$startdir/shob" "\$pkgdir/usr/bin/shob"
+            install -Dm644 "\$startdir/omp-LICENSE" "\$pkgdir/usr/share/licenses/shob/omp-LICENSE"
             install -Dm644 "\$startdir/shob.desktop" \\
               "\$pkgdir/usr/share/applications/shob.desktop"
             for size in 16 24 32 48 64 128 256 512; do
@@ -576,6 +583,7 @@ jobs:
                    "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 
           install -m755 payload/usr/bin/shob "$APPDIR/usr/bin/shob"
+          install -Dm644 payload/usr/share/licenses/shob/omp-LICENSE "$APPDIR/usr/share/licenses/shob/omp-LICENSE"
           install -m644 payload/usr/share/applications/shob.desktop \
             "$APPDIR/usr/share/applications/shob.desktop"
           # appimagetool aborts with "Desktop file not found" unless one is at

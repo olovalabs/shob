@@ -1,0 +1,166 @@
+/**
+ * The resolved keymap: every action's default chords, overridden action by
+ * action by the user's `keybindings.yml`, matched against pi-tui key events.
+ */
+import type { KeyEvent } from "@oh-my-pi/pi-tui";
+import { getAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { KEYBINDINGS, type Keybinding } from "./app-keybindings";
+import {
+	type KeybindingsConfig,
+	type KeybindingsCreateOptions,
+	loadKeybindingsConfig,
+	loadKeybindingsFile,
+	mergeKeybindingsConfig,
+} from "./config-file";
+import { canonicalKeyId, type KeyId } from "./key-id";
+import type { KeybindingDefinition } from "./tui-keybindings";
+
+/** A chord the user bound to more than one action. */
+export interface KeybindingConflict {
+	key: KeyId;
+	keybindings: Keybinding[];
+}
+
+/**
+ * Default chords that give way to a user remap: when another action's user
+ * binding claims one and the user left this action at its defaults, the
+ * chord is dropped from it. Ctrl+Q backs up Ctrl+Enter for follow-up, which
+ * Windows Terminal cannot deliver (#1903); Shift+Up backs up Alt+Up for
+ * dequeue, which macOS Terminal.app consumes.
+ */
+const YIELDING_DEFAULTS: Partial<Record<Keybinding, KeyId>> = {
+	"app.message.followUp": "ctrl+q",
+	"app.message.dequeue": "shift+up",
+};
+
+/** Chords lowercased (config chords are case-insensitive) and deduplicated, in configured order. */
+function normalizeKeys(keys: KeyId | readonly KeyId[] | undefined): KeyId[] {
+	if (keys === undefined) return [];
+	const result: KeyId[] = [];
+	for (const key of typeof keys === "string" ? [keys] : keys) {
+		const lower = key.toLowerCase() as KeyId;
+		if (!result.includes(lower)) result.push(lower);
+	}
+	return result;
+}
+
+function isKeybinding(id: string): id is Keybinding {
+	return Object.hasOwn(KEYBINDINGS, id);
+}
+
+export class KeybindingsManager {
+	#userBindings: KeybindingsConfig;
+	readonly #configPath: string | undefined;
+	readonly #inheritedConfigPath: string | undefined;
+	readonly #keys = new Map<Keybinding, KeyId[]>();
+	/** Event ids each action answers to. */
+	readonly #ids = new Map<Keybinding, Set<string>>();
+	#conflicts: KeybindingConflict[] = [];
+
+	constructor(userBindings: KeybindingsConfig = {}, configPath?: string, inheritedConfigPath?: string) {
+		this.#userBindings = userBindings;
+		this.#configPath = configPath;
+		this.#inheritedConfigPath = inheritedConfigPath;
+		this.#rebuild();
+	}
+
+	/**
+	 * Load the bindings for `agentDir` (merged over the default profile's under
+	 * a named profile), migrating legacy files, and make the result the global
+	 * keymap ({@link getKeybindings}).
+	 */
+	static create(agentDir: string = getAgentDir(), options: KeybindingsCreateOptions = {}): KeybindingsManager {
+		const { config, profilePath, inheritedPath } = loadKeybindingsConfig(agentDir, options);
+		const manager = new KeybindingsManager(config, profilePath, inheritedPath);
+		setKeybindings(manager);
+		return manager;
+	}
+
+	/** A keymap over `userBindings` without file persistence. */
+	static inMemory(userBindings: KeybindingsConfig = {}): KeybindingsManager {
+		return new KeybindingsManager(userBindings);
+	}
+
+	/** Re-read the config files this keymap was created from (no-op for in-memory keymaps). */
+	reload(): void {
+		if (!this.#configPath) return;
+		const inherited = this.#inheritedConfigPath ? loadKeybindingsFile(this.#inheritedConfigPath).config : {};
+		this.setUserBindings(mergeKeybindingsConfig(inherited, loadKeybindingsFile(this.#configPath).config));
+	}
+
+	setUserBindings(userBindings: KeybindingsConfig): void {
+		this.#userBindings = userBindings;
+		this.#rebuild();
+	}
+
+	#rebuild(): void {
+		this.#keys.clear();
+		this.#ids.clear();
+		const claims = new Map<KeyId, Keybinding[]>();
+		for (const id in this.#userBindings) {
+			if (!isKeybinding(id)) continue;
+			for (const key of normalizeKeys(this.#userBindings[id])) {
+				const claimants = claims.get(key);
+				if (claimants) claimants.push(id);
+				else claims.set(key, [id]);
+			}
+		}
+		this.#conflicts = [];
+		for (const [key, keybindings] of claims) {
+			if (keybindings.length > 1) this.#conflicts.push({ key, keybindings });
+		}
+		for (const id in KEYBINDINGS) {
+			const action = id as Keybinding;
+			const userKeys = this.#userBindings[action];
+			const definition: KeybindingDefinition = KEYBINDINGS[action];
+			let keys = normalizeKeys(userKeys ?? definition.defaultKeys);
+			const yielding = YIELDING_DEFAULTS[action];
+			if (userKeys === undefined && yielding !== undefined && claims.has(yielding)) {
+				keys = keys.filter(key => key !== yielding);
+			}
+			this.#keys.set(action, keys);
+			this.#ids.set(action, new Set(keys.map(canonicalKeyId)));
+		}
+	}
+
+	/** Whether `event` presses (or auto-repeats) a chord bound to `action`; releases never match. */
+	matches(event: KeyEvent, action: Keybinding): boolean {
+		return event.kind !== "release" && (this.#ids.get(action)?.has(event.id) ?? false);
+	}
+
+	/** Whether the key event id `id` (a press) is bound to `action`, for models handed bare key ids. */
+	matchesId(id: string, action: Keybinding): boolean {
+		return this.#ids.get(action)?.has(id) ?? false;
+	}
+
+	/** The chords bound to `action`, lowercased as configured, primary first; empty when unbound. */
+	keysFor(action: Keybinding): KeyId[] {
+		return [...(this.#keys.get(action) ?? [])];
+	}
+
+	/** Chords the user bound to more than one action (defaults never conflict). */
+	conflicts(): KeybindingConflict[] {
+		return this.#conflicts.map(conflict => ({ key: conflict.key, keybindings: [...conflict.keybindings] }));
+	}
+
+	/** Every action's effective chords: one chord as a string, several (or none) as an array. */
+	resolvedBindings(): KeybindingsConfig {
+		const resolved: KeybindingsConfig = {};
+		for (const [action, keys] of this.#keys) resolved[action] = keys.length === 1 ? keys[0] : [...keys];
+		return resolved;
+	}
+}
+
+let globalKeybindings: KeybindingsManager | undefined;
+
+export function setKeybindings(keybindings: KeybindingsManager): void {
+	globalKeybindings = keybindings;
+}
+
+/** The session keymap: the one {@link KeybindingsManager.create} loaded, or the defaults before that. */
+export function getKeybindings(): KeybindingsManager {
+	if (globalKeybindings) return globalKeybindings;
+	const keybindings = KeybindingsManager.inMemory();
+	setKeybindings(keybindings);
+	return keybindings;
+}

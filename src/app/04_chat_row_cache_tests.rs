@@ -807,7 +807,7 @@ fn supported_thinking_effort(level: &str) -> bool {
 
 fn reasoning_effort_label(level: &str) -> &str {
     match level {
-        "inherit" => "Pi default",
+        "inherit" => "OMP default",
         "off" => "Off",
         "minimal" => "Minimal",
         "low" => "Light",
@@ -827,7 +827,7 @@ struct AgentChecklist {
     browsing: bool,
 }
 
-// One in-memory retry only. Never persist image payloads outside Pi's session.
+// One in-memory retry only. Never persist image payloads outside OMP's session.
 #[derive(Clone)]
 struct RetryPrompt {
     text: String,

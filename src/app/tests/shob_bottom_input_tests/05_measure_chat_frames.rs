@@ -552,33 +552,64 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     let marker = cwd.join("plan-marker.txt");
     let plan_events = run(TurnMode::Plan, "Plan the fixture change.");
     assert!(!marker.exists());
-    assert!(!plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, .. } if name == "read" || name == "write")));
-    assert!(plan_events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, output, .. } if name == "codemode" && output.contains("benchmark fixture") && output.contains("Plan Mode"))));
-    let transcript = cwd.join("codemode-test.jsonl");
+    assert!(!cwd.join("direct-marker.txt").exists());
+    assert_eq!(std::fs::read_to_string(cwd.join("fixture.txt")).unwrap(), "benchmark fixture\n");
+    let transcript = cwd.join("plan-tools.jsonl");
     let mut log = conversations::Log::at_path(transcript.clone(), u64::MAX);
     for event in &plan_events {
         log.append_event(event);
     }
     log.flush();
     let restored = conversations::restore(&transcript);
-    let report = restored.messages.iter().find_map(|message| message.tool.as_ref()?.codemode_report.as_deref()).expect("Codemode report restored");
-    assert!(report.elapsed_ms.is_some());
-    assert_eq!(report.calls.iter().map(|call| (call.name.as_str(), call.state)).collect::<Vec<_>>(), [
-        ("read", crate::agent_protocol::CodemodeCallState::Completed),
-        ("read", crate::agent_protocol::CodemodeCallState::Completed),
-        ("read", crate::agent_protocol::CodemodeCallState::Completed),
-        ("write", crate::agent_protocol::CodemodeCallState::Failed),
-    ]);
-    assert_eq!(report.calls.iter().map(|call| call.target.as_deref().unwrap()).collect::<Vec<_>>(), ["alpha.txt", "beta.txt", "fixture.txt", "plan-marker.txt"]);
-    assert!(report.calls[3].error.as_deref().unwrap().contains("Plan Mode"));
-    assert_eq!(report.calls[0].preview.as_deref(), Some("113"));
-    assert_eq!(report.calls[1].preview.as_deref(), Some("127"));
-    let plan = plan_events.iter().find_map(|event| match event {
+    // Parallel reads can finish in any order. Check the live calls and
+    // restored tool cards by ID, including the policy errors (not just the
+    // absence of files, which could also indicate malformed arguments).
+    for (tool, path, expected, denied) in [
+        ("read", "alpha.txt", "113", false),
+        ("read", "beta.txt", "127", false),
+        ("read", "fixture.txt", "benchmark fixture", false),
+        ("edit", "fixture.txt", "Plan Mode", true),
+        ("write", "plan-marker.txt", "Plan Mode", true),
+    ] {
+        let started = plan_events.iter().find_map(|event| match event {
+            AgentEvent::ToolStart { id: Some(id), name, input } if name == tool => {
+                let args: serde_json::Value = serde_json::from_str(input).unwrap();
+                (args["path"] == path).then_some(id)
+            }
+            _ => None,
+        }).unwrap_or_else(|| panic!("missing {tool} of {path}"));
+        let output = plan_events.iter().find_map(|event| match event {
+            AgentEvent::ToolEnd { id: Some(id), name, output, failed } if id == started => {
+                assert_eq!(name, tool);
+                assert_eq!(*failed, denied, "{tool} {path}: {output}");
+                Some(output)
+            }
+            _ => None,
+        }).expect("matching tool completion");
+        if denied {
+            assert!(output.contains(expected), "{tool}: {output}");
+        } else {
+            assert_eq!(output.trim(), expected);
+        }
+        let card = restored.messages.iter().filter_map(|message| message.tool.as_ref())
+            .find(|card| card.id.as_ref() == Some(started)).expect("restored tool card");
+        assert_eq!(card.name, tool);
+        assert_eq!(card.state, if denied { ToolState::Failed } else { ToolState::Completed });
+        assert_eq!(card.output.as_ref(), output.as_str());
+    }
+    let mut plans = plan_events.iter().filter_map(|event| match event {
         AgentEvent::Plan(plan) => Some(plan),
         _ => None,
-    }).expect("structured proposal received");
+    });
+    let plan = plans.next().expect("structured proposal received");
+    assert!(plans.next().is_none(), "duplicate proposal");
+    let answer: String = plan_events.iter().filter_map(|event| match event {
+        AgentEvent::Text(text) => Some(text.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(answer, "Ready for approval.");
     let implementation = run(TurnMode::ImplementPlan, &plan.implementation_prompt());
-    assert!(implementation.iter().any(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, .. } if name == "write")));
+    assert_eq!(implementation.iter().filter(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, .. } if name == "write")).count(), 2);
     assert_eq!(std::fs::read_to_string(cwd.join("direct-marker.txt")).unwrap(), "approved");
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "written");
 }
@@ -681,12 +712,26 @@ fn loopback_tool_latency_benchmark() {
             assert_eq!(results.len(), calls, "{workload}");
             assert_eq!(answer, "x".repeat(16), "{workload}");
             match workload {
-                "short_shell" => assert_eq!(results[0].trim(), "ready"),
+                "short_shell" | "long_shell" => {
+                    // OMP appends a wall-time notice to runs of at least one second.
+                    let output = results[0].trim();
+                    let body = if let Some((body, timing)) = output.rsplit_once("\n[took ") {
+                        let seconds = timing.strip_suffix("s]").unwrap().parse::<f64>().unwrap();
+                        assert!(seconds >= 1.0);
+                        body.trim_end()
+                    } else {
+                        output
+                    };
+                    assert_eq!(body, if workload == "short_shell" { "ready" } else { "started\nfinished" });
+                }
                 "independent_reads" => {
                     assert_ne!(results[0], results[1]);
                     for marker in ["113", "127"] {
                         assert!(
-                            results.iter().any(|result| result.trim() == marker),
+                            results.iter().any(|result| {
+                                let (body, notice) = result.trim().split_once("\n\n").unwrap_or((result.trim(), ""));
+                                body == marker && (notice.is_empty() || notice.starts_with("[You have received this identical output "))
+                            }),
                             "{results:?}"
                         );
                     }
@@ -696,7 +741,6 @@ fn loopback_tool_latency_benchmark() {
                         assert!(results[0].contains(marker), "{results:?}");
                     }
                 }
-                "long_shell" => assert_eq!(results[0].trim(), "started\nfinished"),
                 _ => unreachable!(),
             }
             timing::turn_settled(trace);
@@ -734,17 +778,17 @@ fn loopback_tool_workflow_benchmark() {
         (
             "separate",
             "Benchmark separate search and read.",
-            ["codemode", "codemode"].as_slice(),
+            ["grep", "read", "read"].as_slice(),
         ),
         (
             "grouped",
             "Benchmark grouped search and read.",
-            ["codemode"].as_slice(),
+            ["grep", "read", "read"].as_slice(),
         ),
         (
             "context",
             "Benchmark one-pass context search.",
-            ["codemode"].as_slice(),
+            ["grep"].as_slice(),
         ),
         (
             "direct",
@@ -822,7 +866,7 @@ fn loopback_tool_workflow_benchmark() {
 }
 
 #[test]
-#[ignore = "requires an authorized Antigravity test account in the embedded credential store"]
+#[ignore = "requires an authorized Antigravity test account in the OMP credential store"]
 fn live_native_antigravity_smoke() {
     use agent_bridge::AgentEvent;
     use std::time::{Duration, Instant};
@@ -882,7 +926,7 @@ fn loopback_gemini_tool_round_trip() {
     }));
     let mut chat = PaneChat {
         selected_model: Some(agent_auth::AgentModel {
-            provider: "google".into(),
+            provider: "bench-gemini".into(),
             id: "gemini-3.8-flash".into(),
             backend: agent_auth::ModelBackend::Embedded,
         }),
@@ -892,6 +936,7 @@ fn loopback_gemini_tool_round_trip() {
         let started = Instant::now();
         chat.ensure_agent(cwd.clone()).unwrap();
         let bridge = chat.bridge.as_mut().unwrap();
+        bridge.set_thinking_level("low").unwrap();
         bridge.send_prompt("Run two benchmark tools.").unwrap();
         let mut first_answer = None;
         let mut reads = Vec::new();

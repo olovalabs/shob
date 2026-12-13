@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
-use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use smol::io::AsyncReadExt;
 
 const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
 const MAX_COMMANDS: usize = 512;
@@ -26,27 +26,46 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    fn from_skills<'a>(skills: impl Iterator<Item = (&'a str, &'a Value)>) -> Self {
+        let mut skills =
+            skills
+                .filter(|(name, _)| valid_command_name(name))
+                .map(|(name, skill)| Skill {
+                    name: name.to_owned(),
+                    description: description(skill),
+                });
+        let mut entries: Vec<_> = skills.by_ref().take(MAX_COMMANDS).collect();
+        entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        Self {
+            entries,
+            limited: skills.next().is_some(),
+            commands: Vec::new(),
+        }
+    }
+
+    fn from_listing(listing: &Value) -> Result<Self, String> {
+        let skills = listing["skills"]
+            .as_array()
+            .ok_or("OMP did not return a skill list.")?;
+        Ok(Self::from_skills(skills.iter().filter_map(|skill| {
+            Some((skill["name"].as_str()?, skill))
+        })))
+    }
+
     pub fn from_commands(commands: &[Value]) -> Self {
-        let mut skills = commands.iter().filter_map(|command| {
+        let mut catalog = Self::from_skills(commands.iter().filter_map(|command| {
             if command["source"] != "skill" {
                 return None;
             }
-            let name = command["name"].as_str()?.strip_prefix("skill:")?;
-            if !valid_command_name(name) {
-                return None;
-            }
-            let description = command["description"].as_str().unwrap_or_default();
-            Some(Skill {
-                name: name.to_owned(),
-                description: description[..description.floor_char_boundary(4096)].to_owned(),
-            })
-        });
-        let mut entries: Vec<_> = skills.by_ref().take(MAX_COMMANDS).collect();
-        entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        let mut slash_commands: Vec<_> = commands
+            Some((command["name"].as_str()?.strip_prefix("skill:")?, command))
+        }));
+        catalog.commands = commands
             .iter()
             .filter_map(|command| {
-                if !matches!(command["source"].as_str(), Some("extension" | "prompt")) {
+                if !matches!(
+                    command["source"].as_str(),
+                    Some("extension" | "file" | "custom" | "mcp_prompt")
+                ) {
                     return None;
                 }
                 let name = command["name"].as_str()?;
@@ -56,22 +75,22 @@ impl Catalog {
                 {
                     return None;
                 }
-                let description = command["description"].as_str().unwrap_or_default();
                 Some(SlashCommand {
                     name: name.to_owned(),
-                    description: description[..description.floor_char_boundary(4096)].to_owned(),
+                    description: description(command),
                 })
             })
             .take(MAX_COMMANDS)
             .collect();
-        slash_commands.sort_by(|a, b| a.name.cmp(&b.name));
-        slash_commands.dedup_by(|a, b| a.name == b.name);
-        Self {
-            entries,
-            limited: skills.next().is_some(),
-            commands: slash_commands,
-        }
+        catalog.commands.sort_by(|a, b| a.name.cmp(&b.name));
+        catalog.commands.dedup_by(|a, b| a.name == b.name);
+        catalog
     }
+}
+
+fn description(item: &Value) -> String {
+    let text = item["description"].as_str().unwrap_or_default();
+    text[..text.floor_char_boundary(4096)].to_owned()
 }
 
 fn valid_command_name(name: &str) -> bool {
@@ -81,84 +100,95 @@ fn valid_command_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// Keep existing Shob installations visible alongside Pi's own skill locations.
+fn shob_skills_dir() -> Option<std::path::PathBuf> {
+    std::path::absolute(crate::paths::skills_dir())
+        .ok()
+        .filter(|root| root.is_dir())
+}
+
+/// Both OMP and external Pi sessions support explicit skill directories.
 pub(crate) fn add_shob_skills(command: &mut Command) {
-    if let Ok(root) = std::path::absolute(crate::paths::skills_dir())
-        && root.is_dir()
-    {
+    if let Some(root) = shob_skills_dir() {
         command.arg("--skill").arg(root);
     }
 }
 
-pub async fn discover(cwd: &Path) -> Result<Catalog, String> {
-    let mut command = crate::pi_runtime::command()?;
-    // Let Pi decide project trust and package resources, without running extensions or MCP.
-    command.current_dir(cwd).args([
-        "--mode",
-        "rpc",
-        "--no-session",
-        "--no-extensions",
-        "--no-mcp",
-        "--no-tools",
-        "--no-prompt-templates",
-        "--no-context-files",
-        "--no-themes",
-    ]);
-    add_shob_skills(&mut command);
+async fn read_json(cwd: &Path, mut command: Command) -> Result<Value, String> {
+    command.current_dir(cwd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     }
     let mut child = async_process::Command::from(command)
-        .stdin(Stdio::piped())
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("Cannot start Pi: {error}"))?;
-    let exchange = async {
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
-        stdin
-            .write_all(b"{\"type\":\"get_commands\",\"id\":\"skills\"}\n")
-            .await
-            .map_err(|_| "Cannot request Pi skills")?;
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            (&mut stdout)
-                .take(MAX_RESPONSE)
-                .read_until(b'\n', &mut line)
-                .await
-                .map_err(|_| "Cannot read Pi skills")?;
-            if line.last() != Some(&b'\n') {
-                return Err("Pi exited or exceeded the command list size limit.".into());
-            }
-            let reply: Value = serde_json::from_slice(&line).map_err(|_| "Invalid Pi response")?;
-            if reply["type"] != "response" || reply["id"] != "skills" {
-                continue;
-            }
-            drop(stdin);
-            let commands = reply["data"]["commands"]
-                .as_array()
-                .ok_or("Pi did not return a command list.")?;
-            let catalog = Catalog::from_commands(commands);
-            child.status().await.map_err(|_| "Cannot wait for Pi")?;
-            return Ok(catalog);
-        }
-    };
-    smol::future::race(exchange, async {
+        .map_err(|error| format!("Cannot start OMP: {error}"))?;
+    let mut output = Vec::new();
+    child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take(MAX_RESPONSE + 1)
+        .read_to_end(&mut output)
+        .await
+        .map_err(|error| format!("Cannot read OMP skills: {error}"))?;
+    if output.len() as u64 > MAX_RESPONSE {
+        return Err("OMP exceeded the skill list size limit.".into());
+    }
+    let status = child.status().await.map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("OMP skill discovery failed: {status}"));
+    }
+    serde_json::from_slice(&output).map_err(|error| format!("Invalid OMP response: {error}"))
+}
+
+async fn list_skills(cwd: &Path) -> Result<Catalog, String> {
+    let mut command = smol::unblock(crate::omp_runtime::command).await?;
+    command.arg("skills");
+    add_shob_skills(&mut command);
+    Catalog::from_listing(&read_json(cwd, command).await?)
+}
+
+pub async fn discover(cwd: &Path) -> Result<Catalog, String> {
+    smol::future::race(list_skills(cwd), async {
         smol::Timer::after(Duration::from_secs(15)).await;
-        Err("Pi skill discovery timed out.".into())
+        Err("OMP skill discovery timed out.".into())
     })
     .await
 }
 
 pub fn mention(prompt: &str) -> bool {
-    prompt
-        .strip_prefix("/skill:")
-        .is_some_and(|rest| rest.starts_with(|c: char| !c.is_whitespace()))
+    let prompt = prompt.trim_start();
+    if let Some(rest) = prompt.strip_prefix("/skill:") {
+        return rest.starts_with(|c: char| !c.is_whitespace());
+    }
+    // OMP also accepts an inline skill token unless another command owns the draft.
+    if prompt.starts_with(['/', '!']) {
+        return false;
+    }
+    if let Some(rest) = prompt.strip_prefix('$') {
+        let rest = rest.strip_prefix('$').unwrap_or(rest);
+        if rest.is_empty() || rest.starts_with([' ', '\t', '\n', '\r']) {
+            return false;
+        }
+    }
+    prompt.match_indices("/skill:").any(|(index, token)| {
+        if !prompt[..index].ends_with(char::is_whitespace) {
+            return false;
+        }
+        let name = prompt[index + token.len()..]
+            .split(char::is_whitespace)
+            .next()
+            .unwrap();
+        !name.is_empty()
+            && name.split_once('/').is_none_or(|(prefix, name)| {
+                !prefix.is_empty() && !name.is_empty() && !name.contains('/')
+            })
+    })
 }
 
 pub fn title(name: &str) -> String {
@@ -180,20 +210,46 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn only_user_visible_pi_discovery_commands_are_retained() {
+    fn only_user_visible_omp_discovery_commands_are_retained() {
         let input = [
             json!({"name":"shob-native-v1","source":"extension"}),
-            json!({"name":"check","source":"prompt","description":"Run checks"}),
+            json!({"name":"check","source":"file","description":"Run checks"}),
             json!({"name":"check","source":"extension"}),
+            json!({"name":"docs","source":"mcp_prompt"}),
+            json!({"name":"review","source":"custom"}),
             json!({"name":"skill:debug","source":"skill"}),
-            json!({"name":"invalid\ncommand","source":"prompt"}),
-            json!({"name":"skip","source":"unknown"}),
+            json!({"name":"invalid\ncommand","source":"file"}),
+            json!({"name":"security","source":"builtin"}),
         ];
         let catalog = Catalog::from_commands(&input);
         assert_eq!(catalog.entries.len(), 1);
         assert_eq!(catalog.entries[0].name, "debug");
-        assert_eq!(catalog.commands.len(), 1);
-        assert_eq!(catalog.commands[0].name, "check");
+        let names: Vec<_> = catalog.commands.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["check", "docs", "review"]);
         assert_eq!(catalog.commands[0].description, "Run checks");
+    }
+
+    #[test]
+    fn skill_listing_preserves_qualified_names_without_a_command_prefix() {
+        let catalog = Catalog::from_listing(&json!({"skills": [
+            {"name":"native/debug", "description":"Debug a program", "source":"native:project"},
+            {"name":"bad name", "source":"custom:user"}
+        ]}))
+        .unwrap();
+        assert_eq!(catalog.entries.len(), 1);
+        assert_eq!(catalog.entries[0].name, "native/debug");
+        assert_eq!(catalog.entries[0].description, "Debug a program");
+    }
+
+    #[test]
+    fn inline_skill_tokens_are_not_commands_inside_another_command() {
+        assert!(mention("help /skill:native/debug please"));
+        assert!(mention("  /skill:debug"));
+        assert!(!mention("help /skill:native/debug/file"));
+        assert!(!mention("help path/skill:debug"));
+        assert!(!mention("/model /skill:debug"));
+        assert!(!mention("!echo /skill:debug"));
+        assert!(!mention("$ echo /skill:debug"));
+        assert!(!mention("help /skill: please"));
     }
 }

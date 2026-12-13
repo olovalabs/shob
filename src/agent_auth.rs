@@ -1,4 +1,4 @@
-//! Provider discovery and authentication via the bundled Pi SDK.
+//! Provider discovery and authentication via the bundled Oh My Pi runtime.
 
 mod client;
 mod config;
@@ -10,7 +10,6 @@ use std::sync::{Arc, LazyLock};
 use serde::{Deserialize, Serialize};
 
 pub use client::{Login, LoginEvent};
-pub(crate) use config::prepare_pi_config;
 pub use config::remove_custom_provider;
 pub(crate) use config::{
     CompatibleCapabilities, EFFORT_LEVELS, add_openai_compatible_provider,
@@ -37,7 +36,7 @@ pub enum ModelBackend {
 
 impl<'de> Deserialize<'de> for ModelBackend {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Preserve the workspace wire names; both non-ACP variants now use Pi.
+        // Preserve the workspace wire names; both non-ACP variants now use OMP.
         let name = String::deserialize(deserializer)?;
         Ok(match name.as_str() {
             "Shob" | "Omp" => Self::Shob,
@@ -47,10 +46,10 @@ impl<'de> Deserialize<'de> for ModelBackend {
     }
 }
 
-fn pi_provider(id: &str) -> &str {
+fn omp_provider(id: &str) -> &str {
     match id {
         "azure-openai-responses" => "azure",
-        "opencode-zen" => "opencode",
+        "opencode" => "opencode-zen",
         "openai-codex-device" => "openai-codex",
         _ => id,
     }
@@ -68,10 +67,10 @@ pub(crate) fn restore_efforts(efforts: &HashMap<String, String>) -> HashMap<Stri
             level.as_str()
         };
         if let Some((provider, model)) = parts
-            && provider != pi_provider(provider)
+            && provider != omp_provider(provider)
         {
             restored
-                .entry(format!("{}/{model}", pi_provider(provider)))
+                .entry(format!("{}/{model}", omp_provider(provider)))
                 .or_insert_with(|| level.to_owned());
         } else {
             restored.insert(selector.clone(), level.to_owned());
@@ -82,7 +81,7 @@ pub(crate) fn restore_efforts(efforts: &HashMap<String, String>) -> HashMap<Stri
 
 fn deserialize_provider<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let provider = String::deserialize(d)?;
-    let canonical = pi_provider(&provider);
+    let canonical = omp_provider(&provider);
     if canonical == provider {
         Ok(provider)
     } else {
@@ -176,7 +175,7 @@ pub(crate) struct Catalog {
 impl Catalog {
     // The native RPC result describes availability in one live project. It never
     // supplies global provider authentication methods or capability metadata.
-    pub(crate) fn from_pi_availability(models: &[serde_json::Value]) -> Option<Self> {
+    pub(crate) fn from_omp_availability(models: &[serde_json::Value]) -> Option<Self> {
         if models.is_empty() || models.len() > 4096 {
             return None;
         }
@@ -243,14 +242,14 @@ impl Catalog {
 }
 
 pub(crate) fn catalog() -> Result<Catalog, String> {
-    let rows = client::Request::new("catalog", "").run()?;
+    let rows = client::Request::Catalog.run()?;
     let mut providers = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.iter().map(|row| row.models.len()).sum());
     let mut metadata = HashMap::with_capacity(rows.len());
     for row in rows {
         let mut levels = HashMap::new();
         for model in row.models {
-            if model.levels.len() > 1 {
+            if !model.levels.is_empty() {
                 levels.insert(model.id.clone(), model.levels.into());
             }
             models.push(AgentModel {
@@ -292,7 +291,7 @@ fn validate_key(key: &str) -> Result<(), String> {
 }
 
 pub fn disconnect_provider(provider: &str) -> Result<(), String> {
-    client::Request::new("logout", provider).run().map(|_| ())
+    client::Request::Logout { provider }.run().map(|_| ())
 }
 
 #[cfg(test)]
@@ -301,15 +300,14 @@ mod tests {
 
     #[test]
     fn legacy_model_and_thinking_selectors_stay_paired() {
-        let model: AgentModel = serde_json::from_str(
-            r#"{"provider":"opencode-zen","id":"vendor/model","backend":"Shob"}"#,
-        )
-        .unwrap();
-        assert_eq!(model.provider, "opencode");
-        let mut old = HashMap::from([("opencode-zen/vendor/model".into(), "high".into())]);
-        assert_eq!(restore_efforts(&old)["opencode/vendor/model"], "high");
-        old.insert("opencode/vendor/model".into(), "low".into());
-        assert_eq!(restore_efforts(&old)["opencode/vendor/model"], "low");
+        let model: AgentModel =
+            serde_json::from_str(r#"{"provider":"opencode","id":"vendor/model","backend":"Shob"}"#)
+                .unwrap();
+        assert_eq!(model.provider, "opencode-zen");
+        let mut old = HashMap::from([("opencode/vendor/model".into(), "high".into())]);
+        assert_eq!(restore_efforts(&old)["opencode-zen/vendor/model"], "high");
+        old.insert("opencode-zen/vendor/model".into(), "low".into());
+        assert_eq!(restore_efforts(&old)["opencode-zen/vendor/model"], "low");
         old.insert("google/model".into(), "auto".into());
         old.insert("acp-opencode/model".into(), "auto".into());
         let restored = restore_efforts(&old);
@@ -325,7 +323,7 @@ mod availability_tests {
 
     #[test]
     fn live_model_availability_is_deduplicated_and_is_not_auth_metadata() {
-        let catalog = Catalog::from_pi_availability(&[
+        let catalog = Catalog::from_omp_availability(&[
             json!({"provider":"custom-api","id":"path/model","apiKey":"ignored"}),
             json!({"provider":"custom-api","id":"path/model"}),
             json!({"provider":"custom-api","id":"model-2"}),
@@ -335,7 +333,7 @@ mod availability_tests {
         assert_eq!(catalog.models.len(), 2);
         assert_eq!(catalog.models[0].id, "path/model");
         assert!(catalog.metadata.is_empty());
-        assert!(Catalog::from_pi_availability(&[]).is_none());
-        assert!(Catalog::from_pi_availability(&[json!({"provider":"a/b","id":"c"})]).is_none());
+        assert!(Catalog::from_omp_availability(&[]).is_none());
+        assert!(Catalog::from_omp_availability(&[json!({"provider":"a/b","id":"c"})]).is_none());
     }
 }

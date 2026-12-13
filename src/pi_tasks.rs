@@ -22,7 +22,7 @@ impl SessionTitleRequest {
         first_prompt: &str,
         wake: fn(),
     ) -> Result<Self, String> {
-        let (provider, model) = selector
+        selector
             .split_once('/')
             .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
             .ok_or("Select a provider and model to generate a title.")?;
@@ -35,14 +35,12 @@ impl SessionTitleRequest {
             &first_prompt[..end],
         );
         let cwd = cwd.to_owned();
-        let provider = provider.to_owned();
-        let model = model.to_owned();
+        let selector = selector.to_owned();
         let (send, result) = smol::channel::bounded(1);
         let task = smol::spawn(async move {
             let title = complete(
                 cwd,
-                provider,
-                model,
+                selector,
                 TITLE_INSTRUCTIONS,
                 &prompt,
                 Duration::from_secs(5),
@@ -99,8 +97,7 @@ pub(crate) async fn clean_up_dictation(
     let prompt = format!("Raw transcript:\n{transcript}");
     complete(
         cwd,
-        provider,
-        model,
+        format!("{provider}/{model}"),
         DICTATION_CLEANUP_INSTRUCTIONS,
         &prompt,
         Duration::from_secs(10),
@@ -110,15 +107,14 @@ pub(crate) async fn clean_up_dictation(
 
 async fn complete(
     cwd: PathBuf,
-    provider: String,
-    model: String,
+    selector: String,
     instructions: &'static str,
     prompt: &str,
     timeout: Duration,
 ) -> Option<String> {
     let work = async {
         let mut child = smol::unblock(move || {
-            let mut command = crate::pi_runtime::command().ok()?;
+            let mut command = crate::omp_runtime::command().ok()?;
             command.current_dir(cwd);
             #[cfg(windows)]
             {
@@ -127,23 +123,9 @@ async fn complete(
             }
             async_process::Command::from(command)
                 .args([
-                    "--print",
-                    "--offline",
-                    "--no-session",
-                    "--no-tools",
-                    "--no-mcp",
-                    "--no-approve",
-                    "--no-extensions",
-                    "--no-skills",
-                    "--no-prompt-templates",
-                    "--no-context-files",
-                    "--no-themes",
-                    "--thinking",
-                    "off",
-                    "--provider",
-                    &provider,
+                    "complete",
                     "--model",
-                    &model,
+                    &selector,
                     "--system-prompt",
                     instructions,
                 ])
@@ -163,7 +145,7 @@ async fn complete(
             .await
             .ok()?;
         let mut reply = String::new();
-        // Pi print mode appends a newline and exits unsuccessfully on truncation.
+        // Allow one trailing newline from OMP's text output.
         child
             .stdout
             .take()?

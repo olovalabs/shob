@@ -77,7 +77,7 @@ class ToolFixture(http.server.BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("runtime", type=Path, help="installed shob-provider executable")
+    parser.add_argument("runtime", type=Path, help="path to the Shob desktop worker")
     parser.add_argument("--samples", type=int, default=3, help="cold/warm pairs (1–20)")
     parser.add_argument("--approval-mode", choices=("write", "yolo"), default="write",
                         help="write exercises real approval round trips; yolo is confined to the disposable fixture")
@@ -133,7 +133,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         samples = {"cold": [], "warm": []}
         for _ in range(args.samples):
-            command = [str(runtime), "--mode", "rpc", "--model", "bench/fixture", "--no-session",
+            command = [str(runtime), "rpc", "--model", "bench/fixture", "--no-session",
                        "--thinking", "off", "--tools", "read,bash", "--approval-mode", args.approval_mode,
                        "--no-extensions", "--extension", str(TIMING_EXTENSION)]
             start = time.monotonic()

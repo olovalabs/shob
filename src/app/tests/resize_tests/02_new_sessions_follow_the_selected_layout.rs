@@ -848,7 +848,7 @@ fn compact_without_an_active_native_session_never_sends_a_prompt() {
         assert!(!chat.running);
         assert!(chat.bridge.is_none());
         assert!(chat.messages.iter().all(|message| message.role == ChatRole::Status));
-        assert!(chat.messages.last().unwrap().text.contains("active native Pi"));
+        assert!(chat.messages.last().unwrap().text.contains("active native OMP"));
         assert!(input.read(cx).value().is_empty());
     });
 }

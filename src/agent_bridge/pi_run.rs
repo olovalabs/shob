@@ -1,6 +1,6 @@
 use super::{AgentEvent, RpcResponseModel, Value, decode_event_with_model};
 
-/// A Pi run can span multiple failed attempts, compactions and low-level agent_end events.
+/// A run can span multiple attempts, compactions and low-level agent_end events.
 #[derive(Default)]
 pub(super) struct PiRun {
     failure: Option<String>,
@@ -107,15 +107,15 @@ impl PiRun {
                 self.failure = (message["stopReason"] == "error").then(|| {
                     message["errorMessage"]
                         .as_str()
-                        .unwrap_or("Pi request failed")
+                        .unwrap_or("Agent request failed")
                         .to_owned()
                 });
                 self.incomplete = match message["stopReason"].as_str() {
                     Some("length") => {
-                        Some("Pi reached the output limit before completing the response.")
+                        Some("Agent reached the output limit before completing the response.")
                     }
                     Some("deferred" | "pending") => {
-                        Some("Pi stopped before the response was complete.")
+                        Some("Agent stopped before the response was complete.")
                     }
                     _ => None,
                 };
@@ -147,7 +147,7 @@ impl PiRun {
                     self.failure = Some(
                         record["finalError"]
                             .as_str()
-                            .unwrap_or("Pi exhausted its retries")
+                            .unwrap_or("Agent exhausted its retries")
                             .to_owned(),
                     );
                 }

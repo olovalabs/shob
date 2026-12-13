@@ -3,25 +3,35 @@ use base64::Engine as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn run_pi(args: impl Iterator<Item = String>) -> Result<std::process::ExitCode> {
-    let mut command = crate::pi_runtime::command().map_err(anyhow::Error::msg)?;
-    command.args(args).env("PI_SKIP_VERSION_CHECK", "1");
-    const SESSION_DIR: &str = "PI_CODING_AGENT_SESSION_DIR";
-    if std::env::var_os(SESSION_DIR).is_none_or(|path| path.is_empty()) {
-        command.env(SESSION_DIR, crate::paths::shob_sessions_dir());
+pub(crate) fn verify_omp_runtime(mut args: impl Iterator<Item = String>) -> Result<()> {
+    let mut command = crate::omp_runtime::command().map_err(anyhow::Error::msg)?;
+    let probe = args.next();
+    anyhow::ensure!(args.next().is_none(), "Unexpected runtime probe argument");
+    match probe.as_deref() {
+        Some("version") => {
+            command.arg("version");
+        }
+        Some("rpc") => {
+            command.args([
+                "rpc",
+                "--model",
+                "bench/fixture",
+                "--offline",
+                "--no-session",
+                "--no-tools",
+                "--no-context-files",
+            ]);
+        }
+        _ => anyhow::bail!("Unknown runtime probe"),
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        Err(command.exec()).context("Could not launch bundled Pi")
-    }
-    #[cfg(not(unix))]
-    {
-        let status = command.status().context("Could not launch bundled Pi")?;
-        Ok(std::process::ExitCode::from(
-            status.code().unwrap_or(1) as u8
-        ))
-    }
+    let status = command
+        .status()
+        .context("Could not launch the bundled desktop runtime")?;
+    anyhow::ensure!(
+        status.success(),
+        "Desktop runtime probe exited with {status}"
+    );
+    Ok(())
 }
 
 const SKILL: &str = r#"---

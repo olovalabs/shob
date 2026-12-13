@@ -4,7 +4,7 @@
 Build with cargo test --locked --bin shob --no-run, then pass the printed
 test executable. Use --tools-only for native tool baselines or --tool-workflow
 to compare separate calls, grouped calls, and one-pass grep. Pass --cli
-with the path to a Shob binary to compare against direct Pi RPC.
+with the path to the pinned OMP binary to compare against direct OMP RPC.
 """
 
 import argparse
@@ -51,7 +51,7 @@ WORKFLOW_PROMPTS = {
     "Benchmark direct context search.": ("direct", 2),
 }
 WORKFLOW_SAMPLES = 21  # Includes one cold turn; must match loopback_tool_workflow_benchmark.
-WORKFLOW_HIT = r"^(workflow-\d{2}-[a-z]+\.txt):(\d+): workflow_marker$"
+WORKFLOW_HIT = r"^# (workflow-\d{2}-[a-z]+\.txt)\n\*1\|workflow_marker$"
 
 
 def workflow_files(sample):
@@ -65,45 +65,37 @@ def workflow_reply(messages, sample, variant):
     turn = messages[user_index + 1:]
     results = [message for message in turn if message["role"] == "tool"]
     if not results:
-        grep = {"pattern": "workflow_marker", "literal": True, "glob": f"workflow-{sample}-*.txt"}
-        if variant in {"separate", "context", "direct"}:
-            if variant != "separate":
-                grep["afterContext"] = 1
-            if variant == "direct":
-                return [("grep", grep)], None
-            return [("codemode", {"code": f"return await tools.grep({json.dumps(grep)});"})], None
-        script = (
-            '// @options: {"timeout_ms":5000}\n'
-            f"const matches = await tools.grep({json.dumps(grep)});\n"
-            f"const hits = [...matches.matchAll(/{WORKFLOW_HIT}/gm)];\n"
-            "return (await Promise.all(hits.map(async ([, path, line]) => "
-            "`${path}:${Number(line) + 1} ${(await tools.read({path})).trim().split('\\n')[Number(line)]}`)))"
-            ".sort().join('\\n');"
-        )
-        return [("codemode", {"code": script})], None
-    if variant != "separate" and len(results) == 1:
-        output = results[0]["content"].split("\nOutput:\n", 1)[-1].strip()
-        if variant in {"context", "direct"}:
-            expected = "\n".join(f"{path}:1: workflow_marker\n{path}-2- {value}"
-                                 for path, value in files.items())
-        else:
-            expected = answer
-        if output == expected:
+        # OMP scopes grep with a path glob. Compare fetching both lines by
+        # alternation with a single multiline match that requires adjacency.
+        pattern = {
+            "context": r"workflow_marker|engine=\d+",
+            "direct": "workflow_marker\n" + r"engine=\d+",
+        }.get(variant, "workflow_marker")
+        calls = [("grep", {"pattern": pattern, "path": f"workflow-{sample}-*.txt"})]
+        if variant == "grouped":
+            calls.extend(("read", {"path": path}) for path in files)
+        return calls, None
+
+    evidence = [result["content"].strip() for result in results]
+    if variant in {"context", "direct"}:
+        prefix = "*" if variant == "context" else " "
+        expected = [f"# {path}\n*1|workflow_marker\n{prefix}2|{value}" for path, value in files.items()]
+        if len(evidence) == 1 and sorted(evidence[0].split("\n\n")) == sorted(expected):
             return None, answer
-    if variant == "separate":
-        hits = re.findall(WORKFLOW_HIT, results[0]["content"], re.M)
-        paths = sorted(path for path, line in hits if line == "1")
+    else:
+        paths = sorted(re.findall(WORKFLOW_HIT, evidence[0], re.M))
         if paths == sorted(files):
-            if len(results) == 1:
-                script = f"return await Promise.all({json.dumps(paths)}.map(path => tools.read({{path}})));"
-                return [("codemode", {"code": script})], None
-            if len(results) == 2:
-                output = results[1]["content"].split("\nOutput:\n", 1)[-1]
-                if [part.strip() for part in json.loads(output)] == [
-                    "workflow_marker\n" + files[path] for path in paths
-                ]:
-                    return None, answer
+            if variant == "separate" and len(evidence) == 1:
+                return [("read", {"path": path}) for path in paths], None
+            if evidence[1:] == ["workflow_marker\n" + files[path] for path in paths]:
+                return None, answer
     raise ValueError(f"Unexpected workflow evidence: {results!r}")
+
+
+def message_text(parts):
+    # OMP injects a separate date/cwd reminder before the original user text.
+    return "".join(part.get("text", "") for part in parts
+                   if not part.get("text", "").startswith("<system-reminder>"))
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -112,15 +104,56 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def gemini(self, body, digest):
+        # Use Google's native transport: the model must receive each tool
+        # result alongside its original signed function call on the next hop.
+        contents = body["contents"]
+        parts = contents[-1]["parts"]
+        signatures = ["YWxwaGE=", "YmV0YQ=="]
+        if not body.get("tools"):
+            reply = [{"text": "Fixture"}]
+        elif body["generationConfig"]["thinkingConfig"].get("thinkingLevel") != "LOW":
+            self.send_error(400, "Expected low Gemini thinking")
+            return
+        elif "functionResponse" not in parts[0]:
+            prompt = message_text(parts)
+            if prompt != "Run two benchmark tools.":
+                self.send_error(400, "Unexpected Gemini prompt")
+                return
+            self.server.requests.append((digest, prompt))
+            reply = [
+                {"functionCall": {"name": "read", "args": {"path": path}}, "thoughtSignature": signature}
+                for path, signature in zip(("alpha.txt", "beta.txt"), signatures)
+            ]
+        else:
+            self.server.requests.append((digest, message_text(contents[-3]["parts"])))
+            calls = contents[-2]["parts"]
+            results = [part["functionResponse"] for part in parts]
+            if ([call.get("thoughtSignature") for call in calls] != signatures
+                    or [call["functionCall"]["id"] for call in calls] != [result["id"] for result in results]
+                    or [result["response"]["output"] for result in results] != ["113", "127"]):
+                self.send_error(400, "Missing signed Gemini calls or incorrect read results")
+                return
+            reply = [{"text": "x" * TOKENS}]
+        candidate = {"index": 0, "content": {"role": "model", "parts": reply}, "finishReason": "STOP"}
+        frame = ("data: " + json.dumps({"candidates": [candidate]}) + "\n\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(frame)))
+        self.end_headers()
+        self.wfile.write(frame)
+
     def do_POST(self):
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         request = self.rfile.read(int(self.headers["Content-Length"]))
         body = json.loads(request)
-        canonical = json.dumps(body, sort_keys=True).encode()
+        digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        if self.path.startswith("/google/models/gemini-3.8-flash:streamGenerateContent"):
+            return self.gemini(body, digest)
         for message in body.get("messages", []):
             content = message.get("content")
             if isinstance(content, list):
-                message["content"] = "".join(part.get("text", "") for part in content)
+                message["content"] = message_text(content)
         # Only the current (last) user prompt selects the fixture behavior;
         # history may still contain an earlier prompt with a different role.
         prompts = [
@@ -129,17 +162,19 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             if message.get("role") == "user"
             and isinstance(message.get("content"), str)
         ][:1]
+        # Capability probes and auxiliary title requests carry no tool
+        # declarations and are not foreground turns.
+        if body.get("tools"):
+            self.server.requests.append((digest, prompts[0]))
+        else:
+            prompts = []
         prompt = prompts[0] if prompts else None
-        self.server.requests.append((hashlib.sha256(canonical).hexdigest(), prompt))
         burst = any(BURST_PROMPT in prompt for prompt in prompts)
         slow = any("Slow 200 tokens." in prompt for prompt in prompts)
-        gemini = body.get("model") == "gemini-3.8-flash"
-        run_tools = any("Run two benchmark tools." in prompt for prompt in prompts)
         messages = body.get("messages", [])
-        request_tools = run_tools and messages and messages[-1]["role"] != "tool"
         workload = TOOL_WORKLOADS.get(prompt)
         tools = workload if workload and messages[-1]["role"] != "tool" else None
-        answer = None
+        answer = None if prompts else "Fixture"
         workflow, _, sample = (prompt or "").rpartition(" ")
         if workflow in WORKFLOW_PROMPTS:
             try:
@@ -153,44 +188,35 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 time.sleep(self.server.workflow_provider_delay)
         elif "Plan the fixture change." in prompts:
             advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
-            if not {"codemode", "propose_plan", "read", "grep", "write", "edit"} <= advertised:
+            if not {"propose_plan", "read", "grep", "write", "edit"} <= advertised:
                 self.send_error(400, f"Unexpected Plan Mode tool declarations: {sorted(advertised)}")
                 return
             system = "\n".join(message["content"] for message in messages if message["role"] in ("system", "developer"))
-            if "Plan Mode is active" not in system:
-                self.send_error(400, "System prompt is missing Plan Mode instructions")
+            if "Plan Mode is active" not in system or "You are Shob." not in system:
+                self.send_error(400, "Missing Shob identity or Plan Mode instructions")
                 return
             if messages[-1]["role"] == "tool":
-                tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
+                # OMP returns extension tool results to the model for a final
+                # answer. Do not echo the structured proposal into chat.
+                last_calls = next(m["tool_calls"] for m in reversed(messages) if m.get("tool_calls"))
+                if last_calls[0]["function"]["name"] == "propose_plan":
+                    answer = "Ready for approval."
+                else:
+                    tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
             else:
-                tools = [("codemode", {"code": (
-                             '// @options: {"timeout_ms": 5000}\n'
-                             "if (!(await describeTool('read')) || !(await searchTools('read')).length) "
-                             "throw Error('missing tool discovery'); "
-                             "const [a, b] = await Promise.all(["
-                             "tools.read({path: 'alpha.txt'}), tools.read({path: 'beta.txt'})]); "
-                             "if (typeof require !== 'undefined' || typeof fetch !== 'undefined' || 'codemode' in tools) "
-                             "throw Error('unexpected host capability'); "
-                             "const path = a.length && b.length ? 'fixture.txt' : 'missing'; "
-                             "text(await tools.read({path})); "
-                             "try { await tools.write({path: 'plan-marker.txt', content: 'unauthorized'}); } "
-                             "catch (error) { return error.message; }"
-                         )})]
+                tools = [
+                    ("read", {"path": "alpha.txt"}),
+                    ("read", {"path": "beta.txt"}),
+                    ("read", {"path": "fixture.txt"}),
+                    ("edit", {"path": "fixture.txt", "old_string": "benchmark fixture", "new_string": "changed"}),
+                    ("write", {"path": "plan-marker.txt", "content": "unauthorized"}),
+                ]
         elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts):
             if messages[-1]["role"] != "tool":
                 tools = [("write", {"path": "direct-marker.txt", "content": "approved"})]
-            elif messages[-2]["tool_calls"][0]["function"]["name"] == "write":
-                tools = [("codemode", {"code": "return await tools.write({path: 'plan-marker.txt', content: 'written'});"})]
-        fail = any("Fail request." in prompt for prompt in prompts)
-        if gemini and run_tools:
-            fail = body.get("extra_body", {}).get("google", {}).get("thinking_config", {}).get("thinking_level") != "low"
-            if not request_tools:
-                assistant = next(message for message in reversed(messages) if message["role"] == "assistant")
-                signatures = [call["extra_content"]["google"]["thought_signature"] for call in assistant["tool_calls"]]
-                results = [message["content"] for message in messages[-2:] if message["role"] == "tool"]
-                fail |= signatures != ["fixture-0", "fixture-1"] or not all(
-                    any(value in result for result in results) for value in ("113", "127")
-                )
+            elif json.loads(messages[-2]["tool_calls"][0]["function"]["arguments"])["path"] == "direct-marker.txt":
+                tools = [("write", {"path": "plan-marker.txt", "content": "written"})]
+        fail = "Fail request." in prompts
         if "Check switched provider history." in prompts:
             prior_turn = any(
                 message["role"] == "user" and message.get("content") == "Remember the switch fixture."
@@ -235,11 +261,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             "model": body["model"],
             "choices": [{"index": 0, "delta": {"content": "x"}, "finish_reason": None}],
         }
-        if request_tools or tools:
-            tools = tools or ([("read", {"path": "alpha.txt"}), ("read", {"path": "beta.txt"})] if gemini else [
-                ("read", {"path": "fixture.txt"}),
-                ("bash", {"command": "printf ready"}),
-            ])
+        if tools:
             calls = [
                 {
                     "index": index,
@@ -249,10 +271,6 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 }
                 for index, (name, arguments) in enumerate(tools)
             ]
-            if gemini:
-                for index, call in enumerate(calls):
-                    del call["index"]
-                    call["extra_content"] = {"google": {"thought_signature": f"fixture-{index}"}}
             token["choices"][0]["delta"] = {"tool_calls": calls}
             frame = ("data: " + json.dumps(token) + "\n\n").encode()
             end = (
@@ -265,11 +283,17 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if answer is not None:
             token["choices"][0]["delta"]["content"] = answer
             tokens, delay = 1, 0
-        frame = ("data: " + json.dumps(token) + "\n\n").encode()
         if burst:
-            if not send(frame * tokens):
+            # Repeating one character trips OMP's repetition guard. A numbered
+            # sequence also catches lost, duplicated and reordered deltas.
+            data = bytearray()
+            for char in "".join(f"{i:04}" for i in range(tokens // 4)):
+                token["choices"][0]["delta"]["content"] = char
+                data.extend(("data: " + json.dumps(token) + "\n\n").encode())
+            if not send(data):
                 return
         else:
+            frame = ("data: " + json.dumps(token) + "\n\n").encode()
             for _ in range(tokens):
                 if not send(frame):
                     return
@@ -287,7 +311,7 @@ def print_resources(before):
 
 def benchmark_cli(executable, env, cwd):
     args = [executable, "--mode", "rpc", "--offline", "--no-extensions",
-            "--model", "bench/fixture", "--no-mcp", "--no-approve"]
+            "--model", "bench/fixture", "--no-title", "--no-session", "--no-lsp"]
     for sample in range(SAMPLES):
         cold_start = time.perf_counter_ns()
         with subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE,
@@ -298,7 +322,7 @@ def benchmark_cli(executable, env, cwd):
             try:
                 for turn in range(2):
                     start = cold_start if turn == 0 else time.perf_counter_ns()
-                    cli.stdin.write(json.dumps({"type": "prompt", "message": PROMPT}) + "\n")
+                    cli.stdin.write(json.dumps({"type": "prompt", "id": str(turn), "message": PROMPT}) + "\n")
                     cli.stdin.flush()
                     first = last = max_gap = count = 0
                     for line in cli.stdout:
@@ -312,8 +336,8 @@ def benchmark_cli(executable, env, cwd):
                                 if last:
                                     max_gap = max(max_gap, now - last)
                                 last = now
-                        elif record["type"] == "agent_settled":
-                            assert record["outcome"] == "completed", record
+                        elif record["type"] == "prompt_result" and record["id"] == str(turn):
+                            assert record["status"] == "completed", record
                             break
                         elif record["type"] == "response" and not record["success"]:
                             raise RuntimeError(record.get("error", "RPC failed"))
@@ -340,7 +364,7 @@ def benchmark_tools(executable, env, server):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("test_executable", type=lambda value: str(Path(value).resolve()))
-    parser.add_argument("--cli", metavar="SHOB", type=lambda value: str(Path(value).resolve()))
+    parser.add_argument("--cli", metavar="OMP", type=lambda value: str(Path(value).resolve()))
     parser.add_argument("--settle", action="store_true", help="allow baseline completion to settle between turns")
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--plan-mode", action="store_true", help="run only the native Plan Mode tool-policy fixture")
@@ -374,37 +398,49 @@ def main():
                 "api": "openai-completions",
                 "baseUrl": f"http://127.0.0.1:{server.server_port}{route}/v1",
                 "apiKey": "loopback",
-                "models": [{"id": model}],
+                "models": [{"id": model, "reasoning": False}],
             }
             for name, model, route in (
                 ("bench", "fixture", ""),
                 ("bench-second", "switched", "/second"),
             )
         }
-        providers["google"] = {
-            "api": "openai-completions",
-            "baseUrl": f"http://127.0.0.1:{server.server_port}/google/v1",
+        providers["bench-gemini"] = {
+            "api": "google-generative-ai",
+            "baseUrl": f"http://127.0.0.1:{server.server_port}/google",
             "apiKey": "loopback",
             "models": [{"id": "gemini-3.8-flash", "reasoning": True}],
         }
-        (config / "models.json").write_text(json.dumps({"providers": providers}))
-        env = dict(os.environ, PI_CODING_AGENT_DIR=str(config), PI_OFFLINE="1",
+        (config / "models.yml").write_text(json.dumps({"providers": providers}))
+        home = Path(tmp, "home")
+        home.mkdir()
+        # Start from an allowlist: neither Shob nor any child may discover
+        # user credentials, auth brokers, extensions, profiles or user config.
+        env = {key: os.environ[key] for key in (
+            "PATH", "LANG", "LC_ALL", "TZ", "SYSTEMROOT", "WINDIR", "LD_LIBRARY_PATH",
+        ) if key in os.environ}
+        env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=tmp,
+                   PI_CODING_AGENT_DIR=str(config), PI_CONFIG_DIR=".shob-provider",
+                   PI_OFFLINE="1", OMP_OFFLINE="1", NO_PROXY="127.0.0.1",
+                   OMP_DAEMON_DIR=str(Path(tmp, "daemon")),
+                   HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1",
                    PI_CODING_AGENT_SESSION_DIR=str(Path(tmp, "sessions")),
                    SHOB_DATA_DIR=str(Path(tmp, "shob")), SHOB_DISABLE_RESTORE="1",
                    SHOB_BENCH_CWD=str(cwd))
-        for key in ("SHOB_BENCH_SETTLE", "SHOB_STREAM_TIMINGS"):
-            env.pop(key, None)
         if args.tool_feedback:
             env["SHOB_STREAM_TIMINGS"] = "1"
             subprocess.run([args.test_executable, "tool_feedback_frame_benchmark", "--ignored", "--nocapture"],
                            env=env, check=True, timeout=60)
             return
-        if args.plan_mode or args.tool_workflow:
-            (config / "settings.json").write_text(json.dumps({"defaultTools": ["+codemode", "+grep"]}))
         if args.plan_mode:
+            (config / "config.yml").write_text("edit:\n  mode: replace\n")
             subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
                             "--ignored", "--nocapture"], env=env, check=True, timeout=60)
-            assert len(server.requests) == 5, server.requests
+            prompts = [prompt for _, prompt in server.requests]
+            assert prompts[:3] == ["Plan the fixture change."] * 3, prompts
+            assert len(prompts) == 6 and all(
+                prompt.startswith("Implement this approved plan.") for prompt in prompts[3:]
+            ), prompts
             return
         if args.tool_workflow:
             for sample in range(WORKFLOW_SAMPLES):
@@ -420,8 +456,6 @@ def main():
             for variant, count in WORKFLOW_PROMPTS.values():
                 print(f"workflow variant={variant} provider_requests_per_turn={count} samples={WORKFLOW_SAMPLES}")
             return
-        # Keep the direct-tool latency and protocol baselines independent of Codemode.
-        (config / "settings.json").write_text(json.dumps({"defaultTools": ["read", "bash"]}))
         if args.tools_only:
             benchmark_tools(args.test_executable, env, server)
             return
@@ -435,22 +469,28 @@ def main():
         subprocess.run([args.test_executable, "slow_reader_writer_benchmark",
                         "--ignored", "--nocapture"], env=env, check=True, timeout=60)
         print_resources(before)
+        expected = SAMPLES * 2 + 8 * 3 + 1 + 2 + 2  # cancellation, concurrent panes, failure/recovery
+        assert len(server.requests) == expected, server.requests
         if args.cli:
-            expected = SAMPLES * 2 + 8 * 3 + 1 + 2
-            assert len(server.requests) == expected
             before = resource.getrusage(resource.RUSAGE_CHILDREN)
             benchmark_cli(args.cli, env, cwd)
             print_resources(before)
             direct = server.requests[expected:]
             primary = SAMPLES * 2
+            assert len(direct) == primary, direct
             print(f"matching JSON requests: "
                   f"{sum(left[0] == right[0] for left, right in zip(server.requests[:primary], direct))}"
                   f"/{primary}")
         benchmark_tools(args.test_executable, env, server)
+        start = len(server.requests)
         subprocess.run([args.test_executable, "loopback_gemini_tool_round_trip",
                         "--ignored", "--nocapture"], env=env, check=True, timeout=60)
         subprocess.run([args.test_executable, "loopback_provider_switch_keeps_context",
                         "--ignored", "--nocapture"], env=env, check=True, timeout=60)
+        prompts = [prompt for _, prompt in server.requests[start:]]
+        assert prompts == ["Run two benchmark tools."] * 4 + [
+            "Remember the switch fixture.", "Check switched provider history."
+        ], prompts
 
 
 if __name__ == "__main__":

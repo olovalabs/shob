@@ -24,9 +24,15 @@ jobs:
         include:
           - runner: ubuntu-latest
             browser: false
+          - runner: ubuntu-22.04-arm
+            browser: false
           - runner: macos-26
             browser: true
+          - runner: macos-26-intel
+            browser: true
           - runner: windows-latest
+            browser: true
+          - runner: windows-11-arm
             browser: true
     uses: ./.github/workflows/platform-ci.yml
     with:

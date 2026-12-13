@@ -5,7 +5,7 @@ import { ensureBinary, releaseTarget } from "./release";
 
 export async function launch(args: string[]) {
   try {
-    const desktop = args[0] === "gui";
+    const desktop = args.length === 0 || args[0] === "gui";
     const action = desktop ? args[1] : undefined;
     if (desktop && (action === "--help" || action === "-h") && args.length === 2) {
       console.log("Usage: shob gui [install|remove]");
@@ -26,7 +26,7 @@ export async function launch(args: string[]) {
       return;
     }
 
-    const child = spawn(target.binary, args.length ? args : ["tui"], {
+    const child = spawn(target.binary, args.length ? args : ["gui"], {
       detached: desktop,
       stdio: desktop ? "ignore" : "inherit",
       windowsHide: desktop,

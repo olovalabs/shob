@@ -57,29 +57,10 @@ jobs:
   check:
     name: cargo check
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
-
-      # Same system libraries the release build needs (see release.yml).
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libxkbcommon-x11-dev \
-            libxkbcommon-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libxcb1-dev \
-            fonts-dejavu-core \
-            libvulkan1 \
-            mesa-vulkan-drivers
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - uses: ./.github/actions/build-desktop-runtime
 
       - name: Check
         run: cargo check --workspace --all-targets --locked
@@ -93,6 +74,7 @@ jobs:
           SHOB_NO_SOUND: "1"
           XDG_RUNTIME_DIR: ${{ runner.temp }}/shob-ui-runtime
         run: |
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core mesa-vulkan-drivers
           install -d -m 700 "$XDG_RUNTIME_DIR"
           cargo test --locked --bin shob -- --include-ignored \
             legacy_workspace_restores_terminal_splits_and_native_agent_draft \
@@ -101,7 +83,7 @@ jobs:
             desktop_accessibility_tree
 
       - name: Test optional voice cleanup engine
-        run: cargo test --locked --manifest-path tools/cleanup-worker/Cargo.toml --target-dir target
+        run: cargo test --locked --manifest-path tools/cleanup-worker/Cargo.toml
 
       - name: Check standalone terminal lockfile
         run: cargo metadata --locked --manifest-path terminal/Cargo.toml --format-version 1 > /dev/null
@@ -109,27 +91,13 @@ jobs:
   clippy:
     name: clippy
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libxkbcommon-x11-dev \
-            libxkbcommon-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libxcb1-dev
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/build-desktop-runtime
         with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          check-worker: 'false'
+      - run: rustup component add clippy
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked

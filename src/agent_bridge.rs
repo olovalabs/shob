@@ -563,7 +563,7 @@ impl AgentBridge {
         match &self.backend {
             Backend::Rpc(bridge) => bridge.compact_context(),
             Backend::Acp(_) => {
-                Err("Context compaction is only available in native Pi chat.".into())
+                Err("Context compaction is only available in native OMP chat.".into())
             }
         }
     }
@@ -898,7 +898,7 @@ fn tool_output(result: &Value) -> String {
     }
 }
 
-/// Pi's built-in shell tools report cumulative snapshots, not RPC `bash` deltas.
+/// OMP's built-in shell tools report cumulative snapshots, not RPC `bash` deltas.
 pub(crate) fn decode_tool_event(record: &Value) -> Option<AgentEvent> {
     let id = record["toolCallId"]
         .as_str()

@@ -1,0 +1,63 @@
+{
+	"name": "@oh-my-pi/pi-mnemopi",
+	"version": "19.6.0",
+	"private": true,
+	"description": "Local SQLite memory engine for omp agents",
+	"license": "MIT",
+	"type": "module",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"import": "./src/index.ts"
+		},
+		"./core": {
+			"types": "./src/core/index.ts",
+			"import": "./src/core/index.ts"
+		},
+		"./core/beam": {
+			"types": "./src/core/beam/index.ts",
+			"import": "./src/core/beam/index.ts"
+		},
+		"./beam": {
+			"types": "./src/core/beam/index.ts",
+			"import": "./src/core/beam/index.ts"
+		},
+		"./diagnose": {
+			"types": "./src/diagnose.ts",
+			"import": "./src/diagnose.ts"
+		},
+		"./mcp": {
+			"types": "./src/mcp-tools.ts",
+			"import": "./src/mcp-tools.ts"
+		},
+		"./cli": {
+			"types": "./src/cli.ts",
+			"import": "./src/cli.ts"
+		},
+		"./*": {
+			"types": "./src/*.ts",
+			"import": "./src/*.ts"
+		},
+		"./*.js": "./src/*.ts"
+	},
+	"dependencies": {
+		"@oh-my-pi/pi-ai": "catalog:",
+		"@oh-my-pi/pi-catalog": "catalog:",
+		"@oh-my-pi/pi-natives": "catalog:",
+		"@oh-my-pi/pi-utils": "catalog:"
+	},
+	"peerDependencies": {
+		"fastembed": "3.0.0",
+		"onnxruntime-node": "1.21.0"
+	},
+	"peerDependenciesMeta": {
+		"fastembed": {
+			"optional": true
+		},
+		"onnxruntime-node": {
+			"optional": true
+		}
+	}
+}

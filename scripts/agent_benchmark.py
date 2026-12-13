@@ -1,4 +1,4 @@
-"""Paired CLI benchmark. Only --live invokes providers and can incur charges."""
+"""Paired desktop worker and upstream RPC benchmark. Only --live invokes providers."""
 import argparse
 import asyncio
 from collections import Counter
@@ -170,18 +170,39 @@ class MeasurementTimeout(TimeoutError):
         self.turn = turn
 
 
-async def measured(cmd, project, env, timeout):
+async def measured(cmd, project, env, timeout, prompt):
     turn = Turn()
     start = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=project, env=env, stdin=subprocess.DEVNULL,
+        *cmd, cwd=project, env=env, stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, limit=8 * 1024 * 1024)
     try:
         async with asyncio.timeout(timeout):
+            async def send(record):
+                proc.stdin.write((json.dumps(record) + "\n").encode())
+                await proc.stdin.drain()
+
+            await send({"type": "prompt", "id": "bench", "message": prompt})
+            outcome = None
             async for line in proc.stdout:
-                if line.startswith(b"{"):
-                    turn.event(json.loads(line), time.monotonic() - start)
-            await proc.wait()
+                if not line.startswith(b"{"):
+                    continue
+                record = json.loads(line)
+                turn.event(record, time.monotonic() - start)
+                kind = record.get("type")
+                if kind == "extension_ui_request" and record.get("method") in (
+                    "input", "editor", "confirm", "select", "ask", "form"
+                ):
+                    await send({"type": "extension_ui_response", "id": record["id"], "cancelled": True})
+                elif kind == "response" and record.get("id") == "bench" and not record["success"]:
+                    break
+                elif kind == "prompt_result" and record.get("id") == "bench":
+                    outcome = record["status"]
+                    if record["sessionSettled"]:
+                        break
+                elif kind == "session_settled" and outcome is not None:
+                    break
+            return (0 if outcome == "completed" else 1), turn
     except TimeoutError as error:
         turn.timed_out = True
         raise MeasurementTimeout(turn) from error
@@ -189,7 +210,6 @@ async def measured(cmd, project, env, timeout):
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
-    return proc.returncode, turn
 
 def run(agent, cmd, name, repeat, opts):
     with tempfile.TemporaryDirectory(prefix="shob-pair-") as temp:
@@ -203,19 +223,13 @@ def run(agent, cmd, name, repeat, opts):
         env = dict(os.environ, SHOB_DATA_DIR=str(root / "data"), SHOB_DISABLE_RESTORE="1")
         start = time.monotonic()
         measurements = []
-        command = cmd + ["--no-session", "--model", opts.model, "--thinking", opts.thinking]
+        mode = ["rpc"] if agent == "shob" else ["--mode", "rpc-ui", "--no-title"]
+        command = cmd + mode + ["--no-session", "--model", opts.model, "--thinking", opts.thinking]
         try:
+            code, turn = asyncio.run(measured(command, project, env, opts.timeout, prompt))
             if opts.events:
-                code, turn = asyncio.run(measured(command + ["--mode", "json", prompt],
-                                                  project, env, opts.timeout))
                 measurements.append(turn.stats)
-                answer = turn.answer
-            else:
-                p = subprocess.run(command + ["--print", prompt], cwd=project, env=env,
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, timeout=opts.timeout)
-                code = p.returncode
-                answer = p.stdout.decode(errors="replace")
+            answer = turn.answer
             if code:
                 state = f"exit {code}"
             else:
@@ -265,7 +279,7 @@ def main():
     parser.add_argument("--thinking", default="medium")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=180)
-    parser.add_argument("--shob", default="shob")
+    parser.add_argument("--shob", help="Shob desktop worker (defaults to the sole local target)")
     parser.add_argument("--omp", default="omp")
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--events", action="store_true",
@@ -278,12 +292,18 @@ def main():
     print(json.dumps(plan), flush=True)
     if not opts.live:
         return
+    if not opts.shob:
+        worker = "shob-worker.exe" if os.name == "nt" else "shob-worker"
+        candidates = list(Path("target/omp-desktop").glob(f"*/{worker}"))
+        if len(candidates) != 1:
+            parser.error("Specify --shob with the path to the built desktop worker")
+        opts.shob = str(candidates[0])
     bins = {}
     for agent in ("shob", "omp"):
         path = shutil.which(getattr(opts, agent))
         if not path:
             parser.error(f"Missing {agent} executable")
-        bins[agent] = [os.path.abspath(path)] + (["tui"] if agent == "shob" else [])
+        bins[agent] = [os.path.abspath(path)]
     rows = []
     for i in range(opts.repeats):
         for index, name in enumerate(TASKS):

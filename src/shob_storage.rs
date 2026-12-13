@@ -25,23 +25,28 @@ fn session_file(name: &str, id: &str) -> bool {
         == Some(id)
 }
 
-/// Pi must never append to a Rust runtime transcript. For an older session
-/// the desktop supplies its bounded conversation history on the first turn.
-pub(crate) fn pi_session(cwd: &Path, id: Option<&str>) -> io::Result<(PathBuf, Option<PathBuf>)> {
-    pi_session_in(&crate::paths::shob_sessions_dir(), cwd, id)
+/// Never open another engine's log. The desktop supplies bounded history instead.
+pub(crate) fn rpc_session(
+    cwd: &Path,
+    id: Option<&str>,
+    installed_pi: bool,
+) -> io::Result<(PathBuf, Option<PathBuf>)> {
+    let engine = if installed_pi { "pi" } else { "omp" };
+    rpc_session_in(&crate::paths::shob_sessions_dir(), cwd, id, engine)
 }
 
-fn pi_session_in(
+fn rpc_session_in(
     root: &Path,
     cwd: &Path,
     id: Option<&str>,
+    engine: &str,
 ) -> io::Result<(PathBuf, Option<PathBuf>)> {
-    let dir = root.join(format!("pi{}", project_dir(cwd)));
+    let dir = root.join(format!("{engine}{}", project_dir(cwd)));
     let Some(id) = id else { return Ok((dir, None)) };
     if !valid_id(id) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "invalid Pi session id",
+            "invalid agent session id",
         ));
     }
     match fs::read_dir(&dir) {
@@ -147,6 +152,14 @@ fn delete_sessions_in(root: &Path, ids: &[String]) -> io::Result<()> {
                     .unwrap_or(name);
                 session_file(base, id)
             }) {
+                if name.ends_with(".jsonl")
+                    && dir.file_name().to_string_lossy().starts_with("omp--")
+                {
+                    match fs::remove_dir_all(path.with_extension("")) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
+                }
                 match fs::remove_file(&path) {
                     Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                     _ => {}
@@ -177,24 +190,31 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("date_abc.jsonl"), "old").unwrap();
         fs::write(old.join("date_abc.jsonl.progress.jsonl"), "progress").unwrap();
-        let (pi_dir, saved) = pi_session_in(&root, &project, Some("abc")).unwrap();
+        let session = |id, engine| rpc_session_in(&root, &project, Some(id), engine);
+        let (pi_dir, saved) = session("abc", "pi").unwrap();
         assert!(saved.is_none());
         fs::create_dir_all(&pi_dir).unwrap();
         let pi_file = pi_dir.join("timestamp_pi-id.jsonl");
         fs::write(&pi_file, "pi").unwrap();
-        assert_eq!(
-            pi_session_in(&root, &project, Some("pi-id")).unwrap().1,
-            Some(pi_file.clone())
-        );
-        assert!(
-            pi_session_in(&root, &project, Some("pi"))
-                .unwrap()
-                .1
-                .is_none()
-        );
-        assert!(pi_session_in(&root, &project, Some("..")).is_err());
+        assert_eq!(session("pi-id", "pi").unwrap().1, Some(pi_file.clone()));
+        assert!(session("pi", "pi").unwrap().1.is_none());
+        assert!(session("..", "omp").is_err());
+        let (omp_dir, saved) = session("pi-id", "omp").unwrap();
+        assert!(saved.is_none());
+        fs::create_dir_all(&omp_dir).unwrap();
+        let omp_file = omp_dir.join("timestamp_omp-id.jsonl");
+        fs::write(&omp_file, "omp").unwrap();
+        let workers = omp_file.with_extension("");
+        fs::create_dir(&workers).unwrap();
+        fs::write(workers.join("worker.jsonl"), "child").unwrap();
+        assert_eq!(session("omp-id", "omp").unwrap().1, Some(omp_file.clone()));
+        assert!(session("omp-id", "pi").unwrap().1.is_none());
         delete_sessions_in(&root, &["pi-id".into()]).unwrap();
         assert!(!pi_file.exists());
+        assert!(omp_file.exists());
+        delete_sessions_in(&root, &["omp-id".into()]).unwrap();
+        assert!(!omp_file.exists());
+        assert!(!workers.exists());
         let new = root.join(project_dir(&project));
         assert_eq!(
             fs::read_to_string(new.join("date_abc.jsonl")).unwrap(),

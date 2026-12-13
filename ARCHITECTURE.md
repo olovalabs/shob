@@ -132,38 +132,28 @@ Shob follows Zed's per-platform directory convention (`src/paths.rs`):
 - `settings.json` is user-editable and parsed as JSONC (comments allowed). Agent model and permission selections are app-wide; explicit changes are saved atomically off the UI thread without waiting for the workspace debounce.
 - `workspace.json` is auto-managed and debounced (300 ms) with an atomic temp+rename write and a generation guard. It records project paths, session kinds and titles/logos, the split tree, per-pane cwd, input drafts, command history, and selected agent models/session ids.
 - Scrollback is written separately so the debounced hot path stays small. Periodic autosave snapshots one pane at a time and writes off the UI thread. Scrollback and workspace writers reject older snapshots after deletion. Close and quit still flush synchronously. Restored panes seed the previous buffer; a fresh shell starts in the saved cwd only when shown or sent input.
-- Agent transcripts are appended as raw events and replayed through `push_chat_event`, so the restored UI matches the previous session exactly. Native Pi sessions reopen their durable session id. Historical OMP sessions restore their transcript.
+- Agent transcripts are appended as raw events and replayed through `push_chat_event`, so the restored UI matches the previous session exactly. Native OMP sessions reopen their durable session id. Older engine transcripts restore without reopening incompatible engine logs.
 - Window geometry is loaded synchronously before `open_window`, validated against the current displays, and saved on close/quit.
 - Legacy v1 `workspace.json` files (including the old `com.Markup.Markup` location) are backed up to `<data>/backups/` and migrated automatically.
 
 Environment overrides: `SHOB_DATA_DIR=/absolute/path` (derives config/state/logs from it) and `SHOB_DISABLE_RESTORE=1` (clean launch without reading saved state).
 
-### 2.6 Bundled Pi agent
+### 2.6 Desktop agent worker
 
-Shob embeds one target-specific Pi payload, not an agent library. Portable
-release builds package the locked Pi production modules and a pinned Node
-executable. The bundle omits examples, source maps, TypeScript declarations
-and non-runtime sources and docs, but keeps license files and the help pages
-referenced by authentication and Code Mode. Source builds default to the
-upstream standalone Pi archive. Both formats use a
-private, versioned cache and verify the extracted files against the manifest
-compiled into Shob. Installation, provider discovery, process startup and
-teardown stay off GPUI. Bundled chat needs neither Pi nor Node on PATH.
-Explicitly selected installed Pi uses the same RPC client.
+Local and release builds compile the same private worker and Rust native addon from `runtime/omp` on the target platform. Cargo verifies the worker against the build’s SHA-256 digest and embeds it compressed with zstd. The desktop speaks RPC over local pipes so the JavaScript runtime, tools and provider work stay outside GPUI. No standalone OMP CLI, TUI or system JavaScript runtime is required.
 
-- **Lifecycle.** One Pi RPC process per active native conversation. A bounded
-  stdin writer queues prompts until the extension handshake succeeds. A prompt
-  response only acknowledges acceptance. Completion waits for `agent_settled`,
-  not `agent_end`, except for a rejected or locally handled prompt. Closing a pane
-  cancels the host requests and reaps the process. The next prompt resumes the
-  exact Pi session in the project's private session directory. Older engine logs
+- **Lifecycle.** One OMP RPC process per active native conversation. A bounded
+  stdin writer holds prompts until the approval extension handshake succeeds.
+  RPC v2 sends incremental message deltas and chunks large records. A prompt
+  acknowledgement is not completion: match `prompt_result` to the request and
+  wait for `session_settled` if background work remains. Explicitly selected
+  external Pi retains its own protocol and session directory. Older engine logs
   remain untouched; the desktop supplies recent transcript context instead.
-- **Permissions.** The explicit Shob extension routes direct and nested tool
-  calls through the same host policy. An unavailable host denies the call. The
-  host owns approvals, Plan Mode, thread and browser grants. Pi owns provider
-  execution, tool selection, skills, extension loading, MCP and project trust.
-  Tool approvals are not a sandbox: trusted extensions run inside Pi and can
-  execute code outside the tool pipeline. Other ACP agents use their own protocol.
+- **Permissions.** The Shob extension routes tool calls through host policy.
+  An unavailable host denies the call. The host owns approvals, Plan Mode,
+  thread and browser grants. OMP owns provider execution, tool selection,
+  skills, extensions and MCP. Approvals are not a sandbox: trusted extensions
+  can execute code outside the tool pipeline.
 - **Transport.** The host event queue admits 256 records / 4 MiB and a single
   oversized record exclusively. Cumulative snapshots can coalesce. GPUI drains
   64 records / 256 KiB per pane and resignals pending work.
@@ -180,10 +170,10 @@ Explicitly selected installed Pi uses the same RPC client.
 
 ### 2.7 Provider catalog and authentication
 
-The provider picker and sign-in flow use the bundled Pi model runtime in an
-isolated helper. Keys travel through stdin, not command-line arguments. Native
-sessions and the TUI share Pi configuration. ACP probes stay independent of
-native catalog discovery and use the selected installed CLI's credentials.
+The provider picker and sign-in flow run the worker’s provider service outside
+the project directory. Keys travel through stdin, not command-line arguments.
+Native sessions share the same OMP configuration. ACP probes stay independent
+of native catalog discovery and use the selected installed CLI's credentials.
 
 ### 2.8 Streaming presentation and diagnostics
 

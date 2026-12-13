@@ -17,34 +17,11 @@ jobs:
   build:
     name: ${{ inputs.target }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       CARGO_BUILD_TARGET: ${{ inputs.target }}
     steps:
       - uses: actions/checkout@v6
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libxkbcommon-x11-dev \
-            libxkbcommon-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libxcb1-dev
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ inputs.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-
-      - name: Install x64 Rust target for the Windows ARM64 voice worker
-        if: inputs.target == 'aarch64-pc-windows-msvc'
-        run: rustup target add x86_64-pc-windows-msvc
 
       - name: Check tag matches Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -53,13 +30,15 @@ jobs:
           version=$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)
           test "${GITHUB_REF_NAME#v}" = "$version"
 
+      - uses: ./.github/actions/build-desktop-runtime
+
       - name: Build optional voice cleanup engine
         shell: bash
         run: |
           set -euo pipefail
           target=$CARGO_BUILD_TARGET
-          cargo build --locked --release --manifest-path tools/cleanup-worker/Cargo.toml --target-dir target
-          worker="target/$target/release/shob-cleanup"
+          cargo build --locked --release --manifest-path tools/cleanup-worker/Cargo.toml
+          worker="$CARGO_TARGET_DIR/$target/release/shob-cleanup"
           if [[ "$RUNNER_OS" == Windows ]]; then
             worker="$worker.exe"
           elif [[ "$RUNNER_OS" == macOS ]]; then
@@ -69,47 +48,56 @@ jobs:
           gzip -9n -c "$worker" > "shob-$target.cleanup.gz"
           echo "SHOB_CLEANUP_WORKER=$worker" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.24.0'
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-
-      - name: Prepare self-contained Pi and Node
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/bundle-node-pi.py --target "$CARGO_BUILD_TARGET" --output target/pi-node.tar.xz
-          bundle=$(python -c 'from pathlib import Path; print(Path("target/pi-node.tar.xz").resolve())')
-          echo "SHOB_PI_NODE_XZ=$bundle" >> "$GITHUB_ENV"
-
       - name: Build
         id: build
         env:
+          # Tagged Shob builds enable the updater and pin the voice cleanup engine.
           SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
         run: cargo build --locked --release --timings -p shob
 
-      - name: Verify embedded Pi through Shob
+      - name: Sign macOS build
+        if: runner.os == 'macOS'
+        run: |
+          binary="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/release/shob"
+          codesign --force --sign - "$binary"
+          codesign --verify --strict "$binary"
+
+      - name: Verify embedded desktop RPC and reject TUI launch
         shell: bash
         run: |
           python - <<'PY'
           import json, os, subprocess, tempfile
           from pathlib import Path
-          binary = Path("target", os.environ["CARGO_BUILD_TARGET"], "release",
+          binary = Path(os.environ["CARGO_TARGET_DIR"], os.environ["CARGO_BUILD_TARGET"], "release",
                         "shob.exe" if os.name == "nt" else "shob").resolve()
           with tempfile.TemporaryDirectory() as data:
-              env = dict(os.environ, SHOB_DATA_DIR=data, SHOB_DISABLE_RESTORE="1", PATH="")
-              result = subprocess.check_output([binary, "tui", "--version"], env=env, text=True, timeout=60)
-              assert result.strip() == "1.10.0", result
+              agent = Path(data, "agent")
+              agent.mkdir()
+              # RPC requires a model even when no prompt or provider request is sent.
+              provider = {"api": "openai-completions", "apiKey": "loopback",
+                          "baseUrl": "http://127.0.0.1:1/v1",
+                          "models": [{"id": "fixture", "name": "Local fixture"}]}
+              (agent / "models.yml").write_text(json.dumps({"providers": {"bench": provider}}))
+              env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
+              env.update(SHOB_DATA_DIR=data, SHOB_DISABLE_RESTORE="1", PATH="", HOME=data,
+                         USERPROFILE=data, TMPDIR=data, TMP=data, TEMP=data,
+                         PI_CONFIG_DIR=str(Path(data, "config")), PI_CODING_AGENT_DIR=str(agent))
+              result = subprocess.check_output([binary, "--verify-omp-runtime", "version"], cwd=data, env=env,
+                                               text=True, timeout=60)
+              package = Path("runtime/omp/packages/coding-agent/package.json")
+              expected = "omp/" + json.loads(package.read_text(encoding="utf-8"))["version"]
+              assert result.strip() == expected, result
               rpc = subprocess.check_output(
-                  [binary, "tui", "--mode", "rpc", "--offline", "--no-session",
-                   "--no-extensions", "--no-mcp", "--no-context-files", "--no-prompt-templates"],
+                  [binary, "--verify-omp-runtime", "rpc"],
                   input=json.dumps({"id": "smoke", "type": "get_state"}) + chr(10),
-                  cwd=data, env=env, text=True, timeout=60,
+                  cwd=data, env=env, encoding="utf-8", timeout=60,
               )
               messages = [json.loads(line) for line in rpc.splitlines()]
-              assert any(m.get("id") == "smoke" and m.get("success") for m in messages), messages
+              state = next(m for m in messages if m.get("id") == "smoke")
+              assert state["success"] and state["data"]["model"]["id"] == "fixture", state
+              denied = subprocess.run([binary, "tui"], cwd=data, env=env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=15)
+              assert denied.returncode != 0 and "desktop-only" in denied.stderr, denied
           PY
 
       - name: Package Linux or macOS build
@@ -118,14 +106,10 @@ jobs:
         run: |
           set -euo pipefail
           target=$CARGO_BUILD_TARGET
-          binary="target/$target/release/shob"
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            codesign --force --sign - "$binary"
-            codesign --verify --strict "$binary"
-          fi
+          binary="$CARGO_TARGET_DIR/$target/release/shob"
           "$binary" --version
           mkdir -p "dist/shob-$target"
-          cp "$binary" README.md "dist/shob-$target/"
+          cp "$binary" README.md assets/omp-LICENSE "dist/shob-$target/"
           tar cf - -C dist "shob-$target" | gzip -9n > "shob-$target.tar.gz"
           if [[ "$RUNNER_OS" == macOS ]]; then
             shasum -a 256 "shob-$target.tar.gz" > "shob-$target.tar.gz.sha256"
@@ -138,11 +122,11 @@ jobs:
         shell: pwsh
         run: |
           $t = $env:CARGO_BUILD_TARGET
-          $binary = "target/$t/release/shob.exe"
+          $binary = "$env:CARGO_TARGET_DIR/$t/release/shob.exe"
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path "dist/shob-$t" | Out-Null
-          Copy-Item $binary, "README.md" "dist/shob-$t/"
+          Copy-Item $binary, "README.md", "assets/omp-LICENSE" "dist/shob-$t/"
           Compress-Archive -Path "dist/shob-$t" -DestinationPath "shob-$t.zip" -Force
           $zipHash = (Get-FileHash "shob-$t.zip" -Algorithm SHA256).Hash.ToLower()
           $exeHash = (Get-FileHash $binary -Algorithm SHA256).Hash.ToLower()
@@ -163,6 +147,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: timings-${{ inputs.target }}
-          path: target/cargo-timings/cargo-timing.html
+          path: ${{ env.CARGO_TARGET_DIR }}/cargo-timings/cargo-timing.html
           overwrite: true
           if-no-files-found: ignore

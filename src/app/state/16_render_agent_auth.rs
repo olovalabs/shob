@@ -478,7 +478,7 @@ impl AppState {
                                     ))))
                             }).collect::<Vec<_>>())
                             .child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                                .child("Thinking format: auto, openai, openrouter, deepseek, qwen, or another Pi format"))
+                                .child("Thinking format: openai, openrouter, zai, kimi, qwen, qwen-chat-template, chat-template"))
                             .child(style_auth_input(Input::new(&form.format), tokens, form.format.read(cx).focus_handle().is_focused(window)))
                     })
             })
@@ -535,11 +535,11 @@ impl AppState {
             )
             .when(!connected && !stored && !methods.oauth && !methods.api_key, |form| {
                 form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                    .child("Configure credentials for this provider in your environment or Pi settings."))
+                    .child("Configure credentials for this provider in your environment or OMP settings."))
             })
             .when(connected && !stored, |form| {
                 form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                    .child("Connected through the environment or models.json. Remove that setting to disconnect."))
+                    .child("Connected through the environment or models.yml. Remove that setting to disconnect."))
             })
             .when(stored, |form| {
                 let id = selected.to_owned();

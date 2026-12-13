@@ -471,7 +471,7 @@ impl AppState {
                             });
                             match result {
                                 Ok(()) => {}
-                                // Pi is still opening its
+                                // OMP is still opening its
                                 // session; retry on the next tick instead of
                                 // surfacing a spurious error.
                                 Err(error) if error.contains("still starting") => retry = true,
@@ -593,7 +593,7 @@ impl AppState {
                     }
                     let mut threads = terminal.thread_count();
                     if pane.chat.bridge.is_some() {
-                        // Count the bridge handle, not Pi's internal workers.
+                        // Count the bridge handle, not OMP's internal workers.
                         tasks += 1;
                         threads += 1;
                     }
@@ -848,7 +848,7 @@ impl AppState {
         match command.as_str() {
             "/compact" => {
                 let result = if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
-                    Err("Context compaction is only available in native Pi chat.".into())
+                    Err("Context compaction is only available in native OMP chat.".into())
                 } else if pane.chat.running || !pane.chat.follow_ups.is_empty()
                     || pane.chat.native_follow_up.is_some() || pane.chat.auth_refresh_pending
                 {
@@ -856,15 +856,15 @@ impl AppState {
                 } else if pane.chat.bridge_needs_context || pane.chat.bridge_model != pane.chat.selected_model
                     || pane.chat.cwd.as_ref() != Some(&cwd)
                 {
-                    Err("Open an active native Pi conversation before compacting context.".into())
+                    Err("Open an active native OMP conversation before compacting context.".into())
                 } else if let Some(bridge) = &pane.chat.bridge {
                     bridge.compact_context()
                 } else {
-                    Err("Open an active native Pi conversation before compacting context.".into())
+                    Err("Open an active native OMP conversation before compacting context.".into())
                 };
                 let status = result.map_or_else(
                     |error| error,
-                    |()| "Compacting context. Wait for Pi to finish before sending another prompt.".into(),
+                    |()| "Compacting context. Wait for OMP to finish before sending another prompt.".into(),
                 );
                 input.update(cx, |state, cx| state.set_value("", window, cx));
                 pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Status, status)));
@@ -966,7 +966,7 @@ impl AppState {
             let msg = if fast {
                 "⚡ Fast mode enabled (reduced reasoning for rapid responses)."
             } else {
-                "🧠 Using Pi’s default reasoning level."
+                "🧠 Using OMP’s default reasoning level."
             };
             if let Some(pane) = self.pane_mut(pane_id) {
                 pane.chat
@@ -1049,7 +1049,7 @@ impl AppState {
                 && pane.chat.requests.is_empty()
                 && pane.chat.selected_model == pane.chat.bridge_model
                 && pane.chat.follow_ups.is_empty() && pane.chat.native_follow_up.is_none()
-                // Pi follow-ups reuse the current turn's system prompt.
+                // OMP follow-ups reuse the current turn's system prompt.
                 && !stream_artifact::requests_format(&queued)
                 && pane.chat.messages.iter().rev().find(|message| message.role == ChatRole::User)
                     .is_some_and(|message| !agent_bridge::has_browser_mention(&message.text)

@@ -313,7 +313,7 @@ impl AppState {
             .flex()
             .flex_col()
             .when(pane.chat.active && pane.chat.native_follow_up.is_some(), |bar| {
-                bar.child(div().px_2().text_xs().text_color(tokens.text_muted).child("Pi follow-up queued"))
+                bar.child(div().px_2().text_xs().text_color(tokens.text_muted).child("OMP follow-up queued"))
             })
             .children(pane.chat.active.then(|| self.render_agent_follow_ups(pane, &tokens, cx)).flatten())
             .children(pane.chat.active.then(|| self.render_agent_recovery(pane, &tokens, cx)).flatten())

@@ -1,0 +1,36 @@
+import { adaptDesktopSession } from "./desktop-adapter.js";
+import { loadNative } from "./loader-state.js";
+
+let DesktopSession;
+
+/**
+ * Construct a desktop session without loading the native addon until the
+ * computer worker receives its initialization message.
+ */
+export function createDesktopSession(options) {
+	DesktopSession ??= adaptDesktopSession(loadNative().DesktopSession);
+	return new DesktopSession(options);
+}
+
+/** Physical-Escape stops counted under `key`, loading the native addon on first use. */
+export function desktopEscapeStops(key) {
+	return loadNative().desktopEscapeStops(key);
+}
+
+/** Drop the stop count kept under `key`. */
+export function forgetDesktopEscapeStops(key) {
+	loadNative().forgetDesktopEscapeStops(key);
+}
+
+/** Invalidate this process's event taps before it exits. */
+export function closeDesktopEventTaps() {
+	loadNative().closeDesktopEventTaps?.();
+}
+
+/**
+ * Sample every on-screen window, popup menus and system panels included,
+ * loading the native addon on first use. Needs no desktop session.
+ */
+export function desktopWindowRoster() {
+	return loadNative().desktopWindowRoster();
+}

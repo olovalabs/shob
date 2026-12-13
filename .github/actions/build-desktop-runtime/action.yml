@@ -1,0 +1,74 @@
+name: Build Shob desktop runtime
+description: Prepare the native toolchain and compile the vendored worker before building Shob.
+
+inputs:
+  check-worker:
+    description: Exercise the worker against the local provider fixture
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Install Linux build dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential clang libclang-dev cmake ninja-build pkg-config \
+          libasound2-dev libfontconfig-dev libfreetype-dev libssl-dev \
+          libvulkan1 libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        # The voice worker is x64 even on Windows ARM64. The desktop worker is always native.
+        targets: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'x86_64-pc-windows-msvc' || '' }}
+
+    - name: Install the worker's pinned Rust nightly without changing Shob's stable toolchain
+      shell: bash
+      working-directory: runtime/omp
+      run: rustup toolchain install --profile minimal --no-self-update
+
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: '1.4.5'
+
+    - uses: actions/setup-python@v6
+      if: inputs.check-worker == 'true'
+      with:
+        python-version: '3.13'
+
+    - uses: actions/cache@v5
+      with:
+        path: ~/.bun/install/cache
+        key: bun-1.4.5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/omp/bun.lock', 'runtime/omp/patches/*.patch') }}
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        # Keep the two dependency caches disjoint and the finished worker out of both.
+        workspaces: |
+          . -> target/cargo
+          runtime/omp -> ../../target/omp-desktop/native
+        cache-bin: false
+        save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+    - name: Compile the desktop worker from source
+      shell: pwsh
+      run: |
+        'CARGO_TARGET_DIR=target/cargo' >> $env:GITHUB_ENV
+        if ($IsWindows) {
+          # Scope Ninja's MSVC environment to this step, not the x64 voice build.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch $arch -HostArch amd64
+        }
+        bun scripts/build-desktop-runtime.ts
+
+    - name: Check desktop RPC, sessions, providers and skills
+      if: inputs.check-worker == 'true'
+      shell: pwsh
+      run: |
+        $target = rustc --print host-tuple
+        $worker = if ($IsWindows) { 'shob-worker.exe' } else { 'shob-worker' }
+        python -X utf8 scripts/check-desktop-runtime.py "$PWD/target/omp-desktop/$target/$worker"

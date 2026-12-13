@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare cold and warm turns using Shob's installed Antigravity runtime.
 
-Pass the installed shob-provider executable as the first argument.
+Pass the Shob desktop worker as the first argument.
 Uses the existing Antigravity login and makes real inference requests.
 Each pair runs the same prompt twice in one process. Cold timing includes
 process startup. Warm timing includes the context from the first turn.
@@ -182,7 +182,7 @@ def run_pair(runtime, root, workload, effort, timeout):
         extension = workspace / "http-probe.mjs"
         extension.write_text(TIMING_EXTENSION.read_text(encoding="utf-8"), encoding="utf-8")
         tool_args = ["--no-tools"] if workload == "short" else ["--tools", "read"]
-        command = [str(runtime), "--mode", "rpc", "--model", MODEL, "--no-session",
+        command = [str(runtime), "rpc", "--model", MODEL, "--no-session",
                    "--thinking", effort, "--extension", str(extension), *tool_args]
         cold_start = time.monotonic()
         with subprocess.Popen(command, cwd=workspace, env=provider_env(root), stdin=subprocess.PIPE,
@@ -251,8 +251,8 @@ def summarize(turns):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("runtime", type=Path, help="path to Shob's installed shob-provider")
-    parser.add_argument("--provider-root", type=Path, help="defaults to the runtime's provider directory")
+    parser.add_argument("runtime", type=Path, help="path to the Shob desktop worker")
+    parser.add_argument("--provider-root", type=Path, required=True, help="isolated benchmark profile containing agent/")
     parser.add_argument("--samples", type=int, default=3, help="cold/warm pairs per workload, 1–20")
     parser.add_argument("--timeout", type=float, default=75, help="maximum seconds per turn, 1–180")
     parser.add_argument("--effort", choices=["medium", "high"], default="medium")
@@ -262,9 +262,7 @@ def main():
     runtime = args.runtime.resolve()
     if not runtime.is_file():
         parser.error("runtime executable not found")
-    if args.provider_root is None and runtime.parent.parent.name != "runtime":
-        parser.error("pass --provider-root for a runtime outside the installed directory layout")
-    root = args.provider_root.resolve() if args.provider_root else runtime.parents[2]
+    root = args.provider_root.resolve()
     if not (root / "agent").is_dir():
         parser.error("Shob provider agent directory not found")
     result = {}

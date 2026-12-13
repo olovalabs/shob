@@ -247,11 +247,10 @@ fn main() -> Result<ExitCode> {
         Some("--help" | "-h") => {
             println!(
                 "Usage: shob [command] [options]\n\n\
-                 Shob commands:\n  gui                         Open the desktop workspace\n  tui [options]               Run bundled Pi (shob tui --help for all options)\n  update [--check]            Check for or install a Shob update\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ...\n  thread <create|list|read|send|stop|wait> ...\n  worktree <review|integrate> Review or fast-forward worker commits"
+                 Shob commands:\n  gui                         Open the desktop workspace\n  update [--check]            Check for or install a Shob update\n  report|skill|integration|status|status-event|status-hook\n  pane <report-agent|report-agent-session|release-agent> ...\n  thread <create|list|read|send|stop|wait> ...\n  worktree <review|integrate> Review or fast-forward worker commits"
             );
             #[cfg(embedded_browser)]
             println!("  browser install             Download the embedded Chromium engine");
-            println!("\nPi options can also be passed directly, e.g. shob -p \"prompt\" or shob --mode rpc.");
             Ok(())
         }
         Some("--version" | "-V" | "-v") => {
@@ -262,32 +261,16 @@ fn main() -> Result<ExitCode> {
             anyhow::ensure!(args.nth(1).is_none(), "usage: shob gui");
             run_gui()
         }
-        None if launched_by_cargo() || launched_without_terminal() => run_gui(),
-        Some("tui") => return cli::run_pi(args.skip(1)),
-        _ => return cli::run_pi(args),
+        None => run_gui(),
+        Some("--verify-omp-runtime") => cli::verify_omp_runtime(args.skip(1)),
+        Some("tui") => anyhow::bail!("Shob is desktop-only. Run `shob` to open the desktop."),
+        Some(command) => anyhow::bail!("Unknown Shob command {command:?}; see `shob --help`."),
     }
     .map(|()| ExitCode::SUCCESS)
 }
 
 fn launched_by_cargo() -> bool {
     std::env::var_os("CARGO_MANIFEST_DIR").is_some_and(|dir| dir == env!("CARGO_MANIFEST_DIR"))
-}
-
-fn launched_without_terminal() -> bool {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Console::GetConsoleProcessList;
-
-        // Explorer starts console binaries in a new console of their own.
-        let mut processes = [0; 1];
-        let count = unsafe { GetConsoleProcessList(processes.as_mut_ptr(), 1) };
-        if count != 0 {
-            return count == 1;
-        }
-    }
-    !std::io::stdin().is_terminal()
-        && !std::io::stdout().is_terminal()
-        && !std::io::stderr().is_terminal()
 }
 
 fn run_gui() -> Result<()> {
@@ -643,7 +626,7 @@ fn run_gui() -> Result<()> {
                             }
                         })
                     });
-                    // Only warm Pi for an agent pane, not for a terminal-only startup.
+                    // Only warm OMP for an agent pane, not for a terminal-only startup.
                     app_state.update(cx, |state, _| {
                         state.prefetch_agent_catalog(false);
                     });

@@ -667,7 +667,7 @@ fn provider_icon_stem(id: &str) -> &str {
 }
 
 /// Providers added through the OpenAI-compatible API form (or hand-added to
-/// `models.json`) get the OpenAI-compatible logo; the rest get monochrome stems.
+/// `models.yml`) get the OpenAI-compatible logo; the rest get monochrome stems.
 fn provider_icon_path(id: &str) -> SharedString {
     provider_icon_path_for(id, agent_auth::is_custom_provider(id))
 }
@@ -694,7 +694,7 @@ fn picker_provider_icon(id: &str, custom: bool) -> SharedString {
 
 fn picker_effort_label(level: &str) -> &str {
     match level {
-        "inherit" => "Pi default",
+        "inherit" => "OMP default",
         "low" => "Low",
         "xhigh" => "Extra High",
         "max" => "Max",

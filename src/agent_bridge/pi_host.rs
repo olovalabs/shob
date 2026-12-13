@@ -19,6 +19,7 @@ pub(super) struct Host {
     pub(super) planning: AtomicBool,
     pub(super) resumed: AtomicBool,
     pub(super) active: AtomicBool,
+    pub(super) prompt_id: AtomicU64,
     pub(super) retrying: AtomicBool,
     pub(super) cancelling: std::sync::atomic::AtomicU64,
     prompt: parking_lot::Mutex<Prompt>,
@@ -42,6 +43,7 @@ impl Host {
             planning: AtomicBool::new(false),
             resumed: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            prompt_id: AtomicU64::new(0),
             retrying: AtomicBool::new(false),
             cancelling: std::sync::atomic::AtomicU64::new(0),
             prompt: Default::default(),
@@ -54,7 +56,11 @@ impl Host {
         }
     }
 
-    pub(super) fn configure(command: &mut Command, dir: &Path) -> io::Result<()> {
+    pub(super) fn configure(
+        command: &mut Command,
+        dir: &Path,
+        installed_pi: bool,
+    ) -> io::Result<()> {
         let path = dir.join("shob.mjs");
         let mut definitions = vec![
             agent_plan::tool_definition(),
@@ -66,7 +72,12 @@ impl Host {
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "const hostTools = {};", Value::Array(definitions))?;
         file.write_all(include_bytes!("../../assets/integrations/pi-native.mjs"))?;
-        command.args(["--mode", "rpc", "--extension"]).arg(path);
+        if installed_pi {
+            command.args(["--mode", "rpc"]);
+        } else {
+            command.arg("rpc");
+        }
+        command.arg("--extension").arg(path);
         crate::skills::add_shob_skills(command);
         Ok(())
     }
@@ -99,7 +110,7 @@ impl Host {
         mode: TurnMode,
     ) -> Result<(), String> {
         if self.active.swap(true, Ordering::AcqRel) {
-            return Err("Wait for the current Pi turn to finish.".into());
+            return Err("Wait for the current agent turn to finish.".into());
         }
         let mut prompt = self.prompt.lock();
         if prompt.cancel.is_cancelled() {
@@ -172,7 +183,9 @@ impl Host {
 
     async fn handle(&self, mut record: Value) -> Result<Value, String> {
         let args = record["input"].take();
-        let action = record["action"].as_str().ok_or("Missing Pi host action")?;
+        let action = record["action"]
+            .as_str()
+            .ok_or("Missing agent host action")?;
         if action == "start" {
             let mut p = self.prompt.lock();
             let mut suffix = p.suffix.as_deref().unwrap_or_default().to_owned();
@@ -201,7 +214,7 @@ impl Host {
             return Ok(Value::Null);
         }
         if action != "execute" {
-            return Err("Unknown Pi host action".into());
+            return Err("Unknown agent host action".into());
         }
         let text = match name {
             agent_plan::TOOL => {
@@ -229,7 +242,7 @@ impl Host {
 
     async fn dialog(&self, record: &Value) -> Value {
         let id = &record["id"];
-        let title = record["title"].as_str().unwrap_or("Pi extension");
+        let title = record["title"].as_str().unwrap_or("Agent extension");
         let method = record["method"].as_str().unwrap_or_default();
         if method == "input" && title == "shob/native/v1" {
             let result =

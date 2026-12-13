@@ -215,7 +215,7 @@ pub struct AppSettings {
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
     pub chat_minimap: bool,
-    /// Off until explicitly enabled: native Pi and its selected provider receive image bytes.
+    /// Off until explicitly enabled: native OMP and its selected provider receive image bytes.
     pub send_native_image_attachments: bool,
     pub default_voice_model: Option<String>,
     pub voice_input_device: Option<String>,

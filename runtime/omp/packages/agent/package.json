@@ -1,0 +1,37 @@
+{
+	"name": "@oh-my-pi/pi-agent-core",
+	"version": "19.6.0",
+	"private": true,
+	"description": "General-purpose agent with transport abstraction, state management, and attachment support",
+	"license": "MIT",
+	"type": "module",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"import": "./src/index.ts"
+		},
+		"./compaction": {
+			"types": "./src/compaction.ts",
+			"import": "./src/compaction.ts"
+		},
+		"./compaction/*": {
+			"types": "./src/compaction/*.ts",
+			"import": "./src/compaction/*.ts"
+		},
+		"./*": {
+			"types": "./src/*.ts",
+			"import": "./src/*.ts"
+		}
+	},
+	"dependencies": {
+		"@oh-my-pi/pi-ai": "catalog:",
+		"@oh-my-pi/pi-catalog": "catalog:",
+		"@oh-my-pi/pi-natives": "catalog:",
+		"@oh-my-pi/pi-utils": "catalog:",
+		"@oh-my-pi/pi-wire": "catalog:",
+		"@oh-my-pi/snapcompact": "catalog:",
+		"@opentelemetry/api": "catalog:"
+	}
+}
