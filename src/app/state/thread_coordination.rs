@@ -32,7 +32,6 @@ impl AppState {
         };
         bridge.cancel()?;
         crate::stream_timing::turn_cancelled(bridge.trace_id());
-        pane.canvas.turn_enabled = false;
         pane.chat.requests.clear();
         let already_stopped = pane
             .chat

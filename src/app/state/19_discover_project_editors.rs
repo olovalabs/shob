@@ -796,64 +796,59 @@ impl AppState {
 
     fn render_tool_panel_chooser(
         &self,
-        owner: usize,
+        pane: &TerminalPane,
         focus: &gpui::FocusHandle,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tokens = self.tokens(cx);
+        let owner = pane.id;
+        let rows = Self::build_chat_rows(&pane.chat, pane.chat.visible_running());
+        let has_workers = !rows.borrow().workers.is_empty();
         let choices = [
-            (
+            Some((
                 "tool-panel-choose-terminal",
                 "Terminal",
                 Some("icons/terminal.svg"),
                 "T",
                 Self::new_tool_panel_terminal
                     as fn(&mut Self, usize, &mut Window, &mut Context<Self>),
-            ),
-            (
+            )),
+            Some((
                 "tool-panel-choose-files",
                 "Files",
                 Some("ui_icons/file.svg"),
                 "F",
                 Self::open_files_surface,
-            ),
-            (
+            )),
+            Some((
                 "tool-panel-choose-diff",
                 "Diff",
                 Some("icons/git-branch.svg"),
                 "D",
                 Self::open_project_diff,
-            ),
-            (
+            )),
+            pane.chat.context_usage.has_usage().then_some((
                 "tool-panel-choose-context",
                 "Context",
                 Some(session_context::CONTEXT_ICON),
                 "C",
                 Self::show_context_tab,
-            ),
-            (
+            )),
+            has_workers.then_some((
                 "tool-panel-choose-subagents",
                 "Subagents",
                 Some("icons/bot.svg"),
                 "S",
                 Self::show_subagents_tab,
-            ),
+            )),
             #[cfg(embedded_browser)]
-            (
-                "tool-panel-choose-canvas",
-                "Canvas",
-                Some("icons/sparkle.svg"),
-                "A",
-                Self::show_canvas,
-            ),
-            #[cfg(embedded_browser)]
-            (
+            Some((
                 "tool-panel-choose-browser",
                 "Browser",
                 None,
                 "B",
                 Self::open_tool_panel_browser,
-            ),
+            )),
         ];
         let click_focus = focus.clone();
         div()
@@ -877,6 +872,7 @@ impl AppState {
                     this.dismiss_tool_panel_chooser(owner, window, cx);
                 } else if let Some((_, _, _, _, open)) = choices
                     .iter()
+                    .flatten()
                     .find(|(_, _, _, shortcut, _)| key.eq_ignore_ascii_case(shortcut))
                 {
                     cx.stop_propagation();
@@ -891,7 +887,7 @@ impl AppState {
                     .text_size(px(14.0))
                     .text_color(tokens.text_primary)
                     .child(div().pb(px(12.0)).text_center().child("Open a surface"))
-                    .children(choices.map(|(selector, label, icon, key, open)| {
+                    .children(choices.into_iter().flatten().map(|(selector, label, icon, key, open)| {
                         div()
                             .id(selector)
                             .debug_selector(move || selector.into())
@@ -991,7 +987,7 @@ impl AppState {
                 let selected = match tab {
                     ToolPanelTab::Context => context_selected,
                     ToolPanelTab::Plan => plan_selected,
-                    ToolPanelTab::Canvas => self.canvas_selected(owner) && owner.tool_panel_chooser.is_none(),
+                    ToolPanelTab::Unknown => return None,
                     ToolPanelTab::Subagents => subagents_selected,
                     ToolPanelTab::Pane(id) => Some(id) == active,
                 };
@@ -1041,31 +1037,7 @@ impl AppState {
                         self.render_plan_tab(owner, selected, tokens, cx)
                             .into_any_element(),
                     ),
-                    ToolPanelTab::Canvas => {
-                        let title = SharedString::from("Canvas");
-                        let close = sidebar_icon_button(
-                            ("close-canvas-tab", owner_id),
-                            "icons/x.svg",
-                            11.0,
-                            &tokens,
-                            cx.listener(move |this, _, window, cx| this.close_canvas(owner_id, window, cx)),
-                        )
-                        .debug_selector(|| "close-canvas-tab".into());
-                        let element = Self::render_regular_tool_panel_tab(
-                            div()
-                                .id(("tool-panel-canvas-tab", owner_id))
-                                .debug_selector(|| "tool-panel-canvas-tab".into()),
-                            div(),
-                            title.clone(),
-                            close,
-                            selected,
-                            tokens,
-                        )
-                        .on_mouse_down(MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| this.show_canvas(owner_id, window, cx)))
-                        .into_any_element();
-                        (("drag-canvas-tab", owner_id), title, element)
-                    }
+                    ToolPanelTab::Unknown => return None,
                     ToolPanelTab::Subagents => {
                         let title = SharedString::from("Subagents");
                         let close = sidebar_icon_button(

@@ -139,8 +139,7 @@ impl AppState {
             .context_stack
             .iter()
             .any(|context| context.contains("ShobFiles"));
-        let canvas = self.canvas_focused(window, cx);
-        let agent = !terminal && !in_files && !canvas && pane.is_some_and(|pane| pane.chat.active);
+        let agent = !terminal && !in_files && pane.is_some_and(|pane| pane.chat.active);
         let worker = pane.is_some_and(|pane| pane.chat.has_inline_worker());
         let completion = pane.is_some_and(|pane| pane.completion_menu.is_some());
         let has_pane = pane.is_some();
@@ -181,7 +180,7 @@ impl AppState {
             && !event.keystroke.modifiers.control
             && !event.keystroke.modifiers.platform
             && !event.keystroke.modifiers.alt;
-        let browser = canvas || {
+        let browser = {
             #[cfg(all(
                 target_os = "linux",
                 any(target_arch = "x86_64", target_arch = "aarch64")
@@ -239,7 +238,7 @@ impl AppState {
                     ClearPrompt => !agent || completion,
                     HistoryPrevious | HistoryNext => completion || !agent && history_boundary,
                     Eof => empty,
-                    StopAgent => !canvas && (running || prompt_focused),
+                    StopAgent => running || prompt_focused,
                     RenameThread => sidebar || has_pane && overrides.contains_key(command.id()),
                     _ => true,
                 }

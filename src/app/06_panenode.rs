@@ -511,8 +511,6 @@ struct AppState {
     focused_pane_id: Option<usize>,
     #[cfg(embedded_browser)]
     visible_browser: Option<gpui::WeakEntity<crate::browser_surface::BrowserSurface>>,
-    #[cfg(embedded_browser)]
-    live_canvas: Option<LiveCanvas>,
     pub active_view: ActiveView,
     pub theme_preference: ThemePreference,
     /// Desktop and terminal color palette.
@@ -756,7 +754,6 @@ include!("state/23_render_settings_page.rs");
 include!("state/local_storage_settings.rs");
 include!("state/24_toggle_restore_option.rs");
 include!("state/agent_plan.rs");
-include!("state/canvas.rs");
 
 /// Small square icon button used by the sidebar rows and the sidebar
 /// toolbar. `on_click` is a `cx.listener`; the button stops mouse propagation

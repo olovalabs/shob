@@ -228,8 +228,6 @@ impl AppState {
         }
         #[cfg(embedded_browser)]
         self.sync_browser_visibility(_window, cx);
-        #[cfg(embedded_browser)]
-        self.sync_canvas(workspace, _window, cx);
 
         if let Some((owner, _)) = self.tool_panel_chat_drag
             && (!workspace
@@ -400,17 +398,13 @@ impl AppState {
                         if panel_open {
                             let panel = self.active_tool_panel(pane);
                             let plan_selected = pane.chat.plan_tab_selected && pane.tool_panel_chooser.is_none();
-                            let canvas_selected = cfg!(embedded_browser) && self.canvas_selected(pane)
-                                && pane.tool_panel_chooser.is_none();
                             let subagents_selected = pane.subagents_tab_open
                                 && !plan_selected
-                                && !canvas_selected
                                 && pane.tool_panel_chooser.is_none()
                                 && panel.is_none()
                                 && (pane.subagents_tab_selected || !pane.context_tab_open);
                             let context_selected = pane.context_tab_open
                                 && !plan_selected
-                                && !canvas_selected
                                 && !subagents_selected
                                 && pane.tool_panel_chooser.is_none()
                                 && panel.is_none();
@@ -426,13 +420,11 @@ impl AppState {
                             let chat = (chat_width > px(0.0)).then(|| render_chat(cx));
                             let surface = if let Some(focus) = &pane.tool_panel_chooser {
                                 Some(
-                                    self.render_tool_panel_chooser(panel_owner, focus, cx)
+                                    self.render_tool_panel_chooser(pane, focus, cx)
                                         .into_any_element(),
                                 )
                             } else if plan_selected {
                                 Some(self.render_plan_surface(pane, _window, cx))
-                            } else if canvas_selected {
-                                Some(self.render_canvas(pane.id))
                             } else if subagents_selected {
                                 Some(self.render_subagents_surface(pane, _window, cx))
                             } else if context_selected {
@@ -795,7 +787,7 @@ impl AppState {
                     && (keystroke.modifiers.control || keystroke.modifiers.platform)
                     && !keystroke.modifiers.alt)
                     || (key == "insert" && keystroke.modifiers.shift);
-                if !is_paste || this.canvas_focused(window, cx) {
+                if !is_paste {
                     return;
                 }
 

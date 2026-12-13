@@ -36,14 +36,6 @@ On Linux, Browser audio plays through PulseAudio or PipeWire’s PulseAudio comp
 
 To install the shared Chromium engine without opening the panel, run `shob browser install` (or `cargo run --locked -- browser install` from source). To see Chromium’s terminal logs, start Shob with `SHOB_DIAGNOSTICS=1`.
 
-### Canvas
-
-Open **Canvas** from an agent thread’s right panel, or start a request with `@canvas`, for example `@canvas build an interactive checklist`. Chat previews the artifact inline, and past artifacts can be reopened from their cards. Canvas uses the same Chromium engine as Browser and may download it on first use. Frameworks such as React must be bundled locally; external requests aren’t supported.
-
-For multi-file artifacts, create a named folder under `.shob/canvas/` in the active project with an `index.html` and local, relative asset URLs. The preview gets a private copy of the folder, not access to the rest of the project. Bundles are limited to 128 MiB and 256 entries. Agents can use installed tools such as FFmpeg to generate WebM clips under their normal tool permissions.
-
-Canvas saves its source with the thread. Inline chat and the right panel share one live preview. Temporary state, such as form values, resets when you reopen it.
-
 ### Charts and diagrams
 
 Desktop agent chat renders supported `shob-chart` blocks as interactive charts and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and slide selections are temporary. Simple Mermaid flowcharts and sequence diagrams open as expandable previews rendered locally without JavaScript. Unsupported diagrams remain readable as source.
@@ -260,7 +252,7 @@ When an agent exposes adjustable reasoning effort for the selected model, choose
 
 The Context panel shows usage reported by the CLI; fields the CLI doesn’t report stay blank. ACP cost, when reported, covers the CLI session, not earlier sessions in the saved transcript. Shob saves the transcript and selected model; after a restart it gives a new ACP session recent context from the saved transcript rather than reopening the CLI’s session.
 
-The context ring in a native chat shows tokens used, the context limit, and the percentage full. It updates when a model step reports usage, including steps that finish before the chat turn ends. Click it to open the **Context** tab in the right sidebar. Cost covers the recorded conversation, and unavailable values show as `—`. You can inspect Shob's raw transcript records and export the conversation as JSON.
+The context ring and **Context** surface appear when a model first reports tokens used, even before the turn ends. Click the ring to inspect token usage, the context limit, and the percentage full. Cost covers the recorded conversation, and unavailable values show as `—`. You can inspect Shob's raw transcript records and export the conversation as JSON. **Subagents** appears in the surface picker once the conversation has workers.
 
 With the Browser pane available, start an Agent chat request with `@browser`, for example `@browser Open http://localhost:3000 and check that the sign-in form renders`. The agent can open tabs in the right-hand Browser pane, inspect visible page content, take screenshots, click, type, and scroll. Browser actions follow the chat's approval mode. The agent can only use its own private tabs in the visible thread; it cannot access your browser tabs or saved sign-ins. Hiding the Browser pauses access, and interacting with an agent tab takes it over from the agent. Agent tabs are not restored after restarting Shob.
 

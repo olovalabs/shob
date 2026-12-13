@@ -163,8 +163,6 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         focused_pane_id: Some(1),
         #[cfg(embedded_browser)]
         visible_browser: None,
-        #[cfg(embedded_browser)]
-        live_canvas: None,
         sidebar_visible: true,
         compact_sidebar_open: false,
         sidebar_focus: cx.focus_handle(),
@@ -1956,7 +1954,7 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         "usage is hidden before a response"
     );
     let empty_bar_height = cx.debug_bounds("shob-input-bar").unwrap().size.height;
-    assert!(cx.debug_bounds("agent-context-toggle").is_some());
+    assert!(cx.debug_bounds("agent-context-toggle").is_none());
     assert!(cx.debug_bounds("agent-context-usage").is_none());
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
@@ -1968,6 +1966,7 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         cx.debug_bounds("agent-usage").is_none(),
         "empty usage remains hidden"
     );
+    assert!(cx.debug_bounds("agent-context-toggle").is_none());
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
         // Start a fresh total so the test below can verify known cost accumulation.

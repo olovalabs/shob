@@ -97,6 +97,10 @@ impl ContextUsage {
         self.latest_at = at;
     }
 
+    pub(super) fn has_usage(&self) -> bool {
+        self.tokens().is_some_and(|tokens| tokens > 0)
+    }
+
     pub(crate) fn tokens(&self) -> Option<u64> {
         if let Some(context) = &self.pi_context {
             return context.tokens;
@@ -375,7 +379,6 @@ impl AppState {
             pane.context_tab_open = true;
             pane.context_tab_selected = true;
             pane.subagents_tab_selected = false;
-            pane.canvas.selected = false;
             AppState::set_plan_tab_selected(pane, false, cx);
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;

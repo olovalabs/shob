@@ -391,8 +391,6 @@ fn run_gui() -> Result<()> {
                         focused_pane_id: None,
                         #[cfg(embedded_browser)]
                         visible_browser: None,
-                        #[cfg(embedded_browser)]
-                        live_canvas: None,
                         sidebar_visible: app_settings.sidebar.visible,
                         compact_sidebar_open: false,
                         sidebar_focus: cx.focus_handle(),

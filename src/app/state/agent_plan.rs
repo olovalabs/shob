@@ -301,7 +301,6 @@ impl AppState {
         {
             pane.context_tab_selected = false;
             pane.subagents_tab_selected = false;
-            pane.canvas.selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
             if let Some(position) = position {

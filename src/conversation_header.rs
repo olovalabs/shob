@@ -75,7 +75,11 @@ impl AppState {
             .text_color(tokens.text_muted)
             .child(self.render_conversation_breadcrumb(pane_id, tokens, cx))
             .child(div().flex_1().min_w_0())
-            .child(self.context_button(pane_id, tokens, cx))
+            .when(
+                self.pane_ref(pane_id)
+                    .is_some_and(|pane| pane.chat.context_usage.has_usage()),
+                |header| header.child(self.context_button(pane_id, tokens, cx)),
+            )
             .child(self.conversation_info_button(pane_id, wide, info_visible, tokens, cx))
     }
 

@@ -237,7 +237,6 @@ impl AppState {
                             }
                             match &event {
                                 agent_bridge::AgentEvent::Error(error) => {
-                                    pane.canvas.turn_enabled = false;
                                     pane.chat.recovery = Some(
                                         agent_appearance::provider_error_message(error)
                                             .unwrap_or_else(|| error.clone()),
@@ -292,10 +291,6 @@ impl AppState {
                                     }
                                     finish_chat_tools(&mut pane.chat.messages);
                                     finish_chat_streaming(&mut pane.chat.messages);
-                                    if pane.canvas.apply_turn(&pane.chat.messages) {
-                                        session_changed = true;
-                                        changed = true;
-                                    }
                                     if pane.chat.plan_mode && pane.chat.status == SessionStatus::Done
                                         && let Some(id) = pane.chat.latest_turn_plan().and_then(|message| message.plan_id.clone())
                                         && let Some(cwd) = pane.chat.cwd.clone()
@@ -315,7 +310,6 @@ impl AppState {
                                         pane.chat.follow_ups.push_front(prompt);
                                         session_changed = true;
                                     }
-                                    pane.canvas.turn_enabled = false;
                                     display_changed = true;
                                     pane.chat.follow_ups_paused = true;
                                     if pane.chat.status == SessionStatus::Error
@@ -1020,12 +1014,11 @@ impl AppState {
         if let Some(queued) = trimmed.strip_prefix("/follow-up ").map(str::trim) {
             if queued.is_empty() || queued.starts_with('/') || !pane.attachments.is_empty()
                 || queued.len() > 64 * 1024 || agent_bridge::has_browser_mention(queued)
-                || canvas_mentioned(queued)
             {
                 return;
             }
             let queued = queued.to_owned();
-            if pane.chat.running && !pane.chat.plan_mode && !pane.canvas.turn_enabled
+            if pane.chat.running && !pane.chat.plan_mode
                 && !pane.chat.auth_refresh_pending && pane.chat.cwd.as_ref() == Some(&cwd)
                 && pane.chat.thread_origin.is_none() && pane.chat.thread_waiters.is_empty()
                 && pane.chat.requests.is_empty()

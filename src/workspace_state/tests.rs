@@ -275,7 +275,7 @@ fn load_repairs_duplicate_and_out_of_range_ids_without_losing_drafts() {
                 "id": 2, "focused_pane": 3, "maximized_pane_id": huge,
                 "panes": [{"id": 3, "draft": "keep me", "tool_panel_tab": huge,
                            "context_tab_open": true,
-                           "tool_panel_order": [{"pane": huge}, "plan", "context",
+                           "tool_panel_order": [{"pane": huge}, "retired", "plan", "context",
                                                 {"pane": huge}, {"pane": 999}]},
                           {"id": huge, "tool_panel_owner": 3}],
                 "tree": {"type": "split", "id": huge,

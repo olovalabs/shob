@@ -59,8 +59,6 @@ zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(all(any(target_os = "linux", target_os = "macos", windows), any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 base64-simd = "0.8"
-cap-fs-ext = "4"
-cap-std = "4"
 arboard = { version = "3.6.1", default-features = false }
 enigo = "0.6.1"
 global-hotkey = "0.11"

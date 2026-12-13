@@ -818,7 +818,6 @@ pub struct TerminalPane {
     tool_panel_order: Vec<workspace_state::ToolPanelTab>,
     tool_panel_hidden: bool,
     context_tab_open: bool,
-    canvas: CanvasState,
     context_tab_selected: bool,
     subagents_tab_open: bool,
     subagents_tab_selected: bool,
@@ -937,7 +936,6 @@ fn agent_slash_completions(
         };
         return [("@browser", browser)]
             .into_iter()
-            .chain(cfg!(embedded_browser).then_some(("@canvas", "Update this Agent thread’s Canvas")))
             .filter(|(mention, _)| mention.starts_with(&query))
             .map(|(mention, detail)| completion::CompletionItem {
                 value: mention.into(),
@@ -1038,7 +1036,6 @@ impl TerminalPane {
             tool_panel_order: Vec::new(),
             tool_panel_hidden: false,
             context_tab_open: false,
-            canvas: CanvasState::default(),
             context_tab_selected: false,
             subagents_tab_open: false,
             subagents_tab_selected: false,

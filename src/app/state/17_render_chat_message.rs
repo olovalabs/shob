@@ -11,7 +11,6 @@ impl AppState {
             index,
             running,
             copy_range,
-            ..
         } = options;
         let is_worker = conversation.starts_with("worker-");
         let prefix = if is_worker { "worker-" } else { "" };
@@ -240,15 +239,6 @@ impl AppState {
                     .text_color(markdown_text_color);
 
                 let stream = message.stream.as_ref().filter(|_| message.streaming);
-                let canvas_pending = stream.is_some_and(|view| view.canvas.first.is_some());
-                let canvas = (!message.streaming).then(|| message.canvas_reply()).flatten();
-                if canvas_pending || canvas.is_some_and(|reply| reply.has_artifact && reply.update != Some(None)) {
-                    body = body.child(render_canvas_artifact(
-                        &options, canvas_pending,
-                        canvas.and_then(|reply| reply.update.as_ref()?.as_ref()),
-                        host, tokens, measurement_ready,
-                    ));
-                }
                 let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
                 body = body.child(chat_markdown_view(
                     id,
@@ -268,7 +258,7 @@ impl AppState {
                         .text_size(px(12.0)).text_color(chat.muted)
                         .child("Receiving interactive preview…"));
                 }
-                if !canvas_pending && stream.is_some_and(|view| view.plain_tail) {
+                if stream.is_some_and(|view| view.plain_tail) {
                     body = body.child(chat_stream_preview_notice(tokens))
                         .child(chat_stream_copy(host, pane_id, index, tokens));
                 }
@@ -691,7 +681,6 @@ impl AppState {
             pane.subagents_tab_open = true;
             pane.subagents_tab_selected = true;
             pane.context_tab_selected = false;
-            pane.canvas.selected = false;
             Self::set_plan_tab_selected(pane, false, cx);
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
@@ -717,7 +706,6 @@ impl AppState {
             Pane(usize),
             Context,
             Plan,
-            Canvas,
         }
         let fallback = self.pane_ref(pane_id).and_then(|pane| {
             if !pane.subagents_tab_selected {
@@ -729,8 +717,6 @@ impl AppState {
                 Some(Fallback::Context)
             } else if pane.chat.plan_tab.is_some() {
                 Some(Fallback::Plan)
-            } else if cfg!(embedded_browser) && pane.canvas.open {
-                Some(Fallback::Canvas)
             } else {
                 None
             }
@@ -746,7 +732,6 @@ impl AppState {
             Some(Fallback::Pane(id)) => self.select_tool_panel_tab(pane_id, id, window, cx),
             Some(Fallback::Context) => self.show_context_tab(pane_id, window, cx),
             Some(Fallback::Plan) => self.select_plan_tab(pane_id, window, cx),
-            Some(Fallback::Canvas) => self.show_canvas(pane_id, window, cx),
             None => {
                 self.schedule_workspace_save(cx);
                 cx.notify();
@@ -905,8 +890,6 @@ impl AppState {
                                 index,
                                 running: message.streaming,
                                 copy_range: None,
-                                inline_canvas: None,
-                                canvas_controls: false,
                             },
                             &host,
                             ChatRenderContext {

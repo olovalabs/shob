@@ -87,7 +87,6 @@ impl AppState {
                                         .collect(),
                                     tool_panel_hidden: pane.tool_panel_hidden,
                                     context_tab_open: pane.context_tab_open,
-                                    canvas: pane.canvas.snapshot(),
                                     subagents: (pane.subagents_tab_open || pane.chat.worker_view.is_some()).then(|| {
                                         let worker = pane.chat.worker_view.as_ref();
                                         workspace_state::SavedSubagentsTab {
@@ -559,12 +558,7 @@ impl AppState {
                     pane.tool_panel_order
                         .retain(|tab| *tab != workspace_state::ToolPanelTab::Plan);
                     pane.tool_panel_hidden = saved_pane.tool_panel_hidden;
-                    pane.context_tab_open = saved_pane.context_tab_open;
-                    pane.canvas = CanvasState::restore(saved_pane.canvas);
-                    pane.context_tab_selected = saved_pane.context_tab_open && saved_pane.context_tab_selected;
                     let saved_subagents = saved_pane.subagents.unwrap_or_default();
-                    pane.subagents_tab_open = saved_subagents.open;
-                    pane.subagents_tab_selected = saved_subagents.open && saved_subagents.selected;
                     pane.tool_panel_chooser = saved_pane
                         .tool_panel_chooser_open
                         .then(|| cx.focus_handle());
@@ -703,6 +697,11 @@ impl AppState {
                             || !pane.chat.messages.is_empty()
                             || pane.chat.shob_session_id.is_some();
                     }
+                    pane.context_tab_open = saved_pane.context_tab_open && pane.chat.context_usage.has_usage();
+                    pane.context_tab_selected = pane.context_tab_open && saved_pane.context_tab_selected;
+                    pane.subagents_tab_open = saved_subagents.open && pane.chat.visible_messages().iter()
+                        .any(|message| message.tool.as_ref().is_some_and(|tool| !tool.workers.is_empty()));
+                    pane.subagents_tab_selected = pane.subagents_tab_open && saved_subagents.selected;
                     if pane.subagents_tab_open
                         && self.settings.restore.agent_history
                         && let (Some(worker_index), Some(worker_id)) =
@@ -922,9 +921,7 @@ impl AppState {
             let Some(owner) = self.pane_mut(id) else {
                 continue;
             };
-            let selected = if owner.canvas.selected {
-                Some(ToolPanelTab::Canvas)
-            } else if owner.subagents_tab_selected {
+            let selected = if owner.subagents_tab_selected {
                 Some(ToolPanelTab::Subagents)
             } else if owner.context_tab_selected {
                 Some(ToolPanelTab::Context)
