@@ -23,7 +23,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-x11-dev libxkbcommon-dev libfreetype6-dev libxcb1-dev libvulkan1
+          sudo apt-get install -y \
+            pkg-config \
+            libxkbcommon-x11-dev \
+            libxkbcommon-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libxcb1-dev \
+            libvulkan1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

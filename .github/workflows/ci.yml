@@ -69,6 +69,7 @@ jobs:
             pkg-config \
             libxkbcommon-x11-dev \
             libxkbcommon-dev \
+            libfontconfig1-dev \
             libfreetype6-dev \
             libxcb1-dev \
             fonts-dejavu-core \
