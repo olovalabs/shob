@@ -1649,7 +1649,6 @@ struct ChatActivity {
 struct ToolGroupSummary {
     icon: gpui_component::IconName,
     label: SharedString,
-    failed: usize,
     running: usize,
 }
 
@@ -1663,7 +1662,6 @@ enum ChatRow {
         open: bool,
         has_details: bool,
         calls: usize,
-        failed: usize,
     },
     Subagents {
         start: usize,

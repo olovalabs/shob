@@ -492,7 +492,7 @@ impl AppState {
             if message.worked_end > cursor && worked.is_none_or(|range| range.start != cursor) {
                 checkpoints.push(checkpoint);
                 let details = &visible[cursor..message.worked_end];
-                let (mut calls, mut failed, mut has_details) = (0, 0, false);
+                let (mut calls, mut has_failure, mut has_details) = (0, false, false);
                 let mut stopped = false;
                 for (offset, detail) in details.iter().enumerate() {
                     has_details |= Some(cursor + offset) != message.worked_answer
@@ -502,11 +502,13 @@ impl AppState {
                     if let Some(tool) = &detail.tool {
                         if let Some(report) = &tool.codemode_report {
                             calls += report.calls.len();
-                            failed += report.calls.iter().filter(|call| call.state == crate::agent_protocol::CodemodeCallState::Failed).count();
+                            has_failure = has_failure || report.calls.iter().any(|call| {
+                                call.state == crate::agent_protocol::CodemodeCallState::Failed
+                            });
                         } else {
                             calls += if chat_batch::is_batch(&tool.name) { chat_batch::known_count(tool).unwrap_or(1) } else { 1 };
-                            failed += tool.batch_result.as_ref().map_or(0, |result| result.failed_count())
-                                .max(usize::from(tool.state == ToolState::Failed));
+                            has_failure = has_failure || tool.state == ToolState::Failed
+                                || tool.batch_result.as_ref().is_some_and(|result| result.failed_count() > 0);
                         }
                     }
                 }
@@ -521,7 +523,7 @@ impl AppState {
                     None
                 };
                 // Only fold successful work with a final answer. Never hide an unanswered turn.
-                let expanded = outcome.is_some() || failed > 0 || message.worked_answer != Some(message.worked_end - 1);
+                let expanded = outcome.is_some() || has_failure || message.worked_answer != Some(message.worked_end - 1);
                 let toggled = source.toggled_rows.is_some_and(|keys| keys.contains(&ChatRowKey(cursor, ChatRowKind::Worked)));
                 let open = expanded != toggled;
                 rows.push(ChatRow::Worked {
@@ -531,7 +533,6 @@ impl AppState {
                     open,
                     has_details,
                     calls,
-                    failed,
                 });
                 worked = Some(WorkedRange {
                     start: cursor,
@@ -579,7 +580,6 @@ impl AppState {
                 let start = cursor;
                 let mut has_live_reasoning = false;
                 let mut running_calls = 0;
-                let mut failed_calls = 0;
                 while let Some(message) = visible.get(cursor)
                     && worked.is_none_or(|range| cursor < range.end)
                 {
@@ -589,7 +589,6 @@ impl AppState {
                         message.role == ChatRole::Tool && tool.workers.is_empty() && tool.name != "codemode" && !chat_batch::is_batch(&tool.name)
                     }) {
                         running_calls += usize::from(tool.state == ToolState::Running);
-                        failed_calls += usize::from(tool.state == ToolState::Failed);
                     } else { break; }
                     cursor += 1;
                 }
@@ -604,6 +603,8 @@ impl AppState {
                     });
                 } else {
                     let messages = &visible[start..cursor];
+                    // The next request can extend the trailing group even with no calls in flight.
+                    let live = live || (running && worked.is_none() && cursor == visible.len());
                     let key = ChatRowKey::tools(start, messages.len(), live);
                     let open = live != source.toggled_rows.is_some_and(|keys| keys.contains(&key));
                     let (icon, label) = if running_calls > 0 {
@@ -623,7 +624,6 @@ impl AppState {
                             icon,
                             label: label.into(),
                             running: running_calls,
-                            failed: failed_calls,
                         },
                         live,
                         open,
@@ -732,7 +732,6 @@ impl AppState {
                 open,
                 has_details,
                 calls,
-                failed,
             } => {
                 let start = *start;
                 let pane_id = snapshot.pane_id;
@@ -782,10 +781,6 @@ impl AppState {
                     .child(div().debug_selector(|| "worked-turn-label".into()).min_w_0().truncate()
                         .when(*outcome == Some("Failed"), |label| label.text_color(tokens.block_failure))
                         .child(label))
-                    .when(*failed > 0, |header| header.child(
-                        div().flex_shrink_0().text_color(tokens.block_failure)
-                            .child(format!("· {failed} failed")),
-                    ))
                     .when(*has_details, |header| header.child(tool_activity_chevron(*open, tokens)))
                     .into_any_element()
             }
@@ -847,10 +842,6 @@ impl AppState {
                     }))
                     .child(tool_activity_icon(summary.icon.clone()))
                     .child(div().min_w_0().truncate().child(summary.label.clone()))
-                    .when(summary.failed > 0, |row| row.child(
-                        div().flex_shrink_0().text_color(tokens.block_failure)
-                            .child(format!("· {} failed", summary.failed)),
-                    ))
                     .when(*live && summary.running > 0, |row| {
                         row.child(format!("· {} running", summary.running))
                     })

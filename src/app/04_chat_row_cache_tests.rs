@@ -73,14 +73,15 @@ mod chat_row_cache_tests {
         finish_worked_turn(&mut chat.messages, Some(10_000));
         apply(&mut chat, AgentEvent::Done);
         build(&chat);
-        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: true, has_details: true, elapsed_ms: Some(9_000), calls: 4, failed: 2, .. }));
+        assert!(matches!(&cache.borrow().rows[1], ChatRow::Worked { open: true, has_details: true, elapsed_ms: Some(9_000), calls: 4, .. }));
         assert!(matches!(&cache.borrow().rows[2], ChatRow::Message { message, .. } if message.text == "progress"));
-        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: false, summary, .. }
-            if messages.len() == 2 && summary.failed == 1));
+        assert!(matches!(&cache.borrow().rows[3], ChatRow::ToolGroup { start: 2, messages, open: false, .. }
+            if messages.len() == 2));
         chat.toggled_rows.entry(chat.conversation_key.clone()).or_default().insert(ChatRowKey::tools(2, 2, false));
         chat.invalidate_message_row(2);
         build(&chat);
-        assert!(matches!(&cache.borrow().rows[4], ChatRow::ToolCall { index: 2, .. }));
+        assert!(matches!(&cache.borrow().rows[4], ChatRow::ToolCall { index: 2, message, .. }
+            if message.tool.as_ref().unwrap().state == ToolState::Failed));
         let built = cache.borrow().built_rows;
         build(&chat);
         assert_eq!(cache.borrow().built_rows, built);
@@ -129,6 +130,38 @@ mod chat_row_cache_tests {
         assert_eq!(cache.activity.as_ref(), Some(&activity));
         assert!(matches!(&cache.rows[cache.rows.len() - 2],
             ChatRow::Message { message, .. } if message.text.ends_with("more more more more more more more more ")));
+    }
+
+    #[test]
+    fn activity_stays_open_between_requests_until_the_group_ends() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        for id in ["one", "two", "three"] {
+            apply(&mut chat, AgentEvent::ToolStart {
+                id: Some(id.into()), name: "read".into(), input: "{}".into(),
+            });
+            build(&chat);
+            apply(&mut chat, AgentEvent::ToolEnd {
+                id: Some(id.into()), name: "read".into(), output: "contents".into(), failed: false,
+            });
+            if id != "one" {
+                assert!(matches!(&build(&chat).borrow().rows[0],
+                    ChatRow::ToolGroup { open: true, summary, .. } if summary.running == 0));
+            }
+        }
+        apply(&mut chat, AgentEvent::Text("Next step".into()));
+        assert!(matches!(&build(&chat).borrow().rows[0], ChatRow::ToolGroup { open: false, .. }));
+        apply(&mut chat, AgentEvent::Thinking("Checking".into()));
+        apply(&mut chat, AgentEvent::ToolStart {
+            id: Some("four".into()), name: "read".into(), input: "{}".into(),
+        });
+        let snapshot = build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[..], [
+            ChatRow::ToolGroup { open: false, .. },
+            ChatRow::Message { .. },
+            ChatRow::ToolGroup { open: true, .. }, ..
+        ]));
+        apply(&mut chat, AgentEvent::Done);
+        assert!(matches!(&build(&chat).borrow().rows[2], ChatRow::ToolGroup { open: false, .. }));
     }
 
     #[test]

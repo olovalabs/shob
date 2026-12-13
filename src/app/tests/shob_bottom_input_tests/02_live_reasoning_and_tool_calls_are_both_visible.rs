@@ -101,9 +101,21 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
             agent_bridge::AgentEvent::ToolEnd {
                 id: Some("t2".into()),
                 name: "bash".into(),
-                output: "finished".into(),
-                failed: false,
+                output: "Command exited with code 1".into(),
+                failed: true,
             },
+        );
+        pane.chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_frame().expect("draw between requests");
+    assert!(cx.debug_bounds("tool-row-2").is_some());
+    capture_chat_test(&mut cx, "tool-failure-inline.png");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let pane = s.pane_mut(pane_id).unwrap();
+        push_chat_event(
+            &mut pane.chat.messages,
+            agent_bridge::AgentEvent::Text("Next step".into()),
         );
         pane.chat.mark_active_dirty();
         cx.notify();
@@ -1404,6 +1416,37 @@ fn worked_header_toggles_progress_and_keeps_the_answer_visible() {
             assert_eq!(list.is_scrolled_to_end(), Some(false), "folding history must not discard the following rows' height map");
         });
     }
+}
+
+#[test]
+fn worked_header_keeps_a_failed_command_visible_with_the_final_answer() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.sidebar_visible = false;
+        state.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        let mut user = ChatMessage::new(ChatRole::User, "Check the project".into());
+        user.source_timestamp = Some(11_000);
+        chat.messages.push(Arc::new(user));
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::ToolEnd {
+            id: Some("check".into()),
+            name: "bash".into(),
+            output: "Command exited with code 1".into(),
+            failed: true,
+        });
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text("The check failed.".into()));
+        finish_chat_streaming(&mut chat.messages);
+        finish_worked_turn(&mut chat.messages, Some(43_000));
+        chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("worked-turn-1").is_some());
+    assert!(cx.debug_bounds("tool-row-1").is_some());
+    assert!(cx.debug_bounds("chat-message-2").is_some());
+    capture_chat_test(&mut cx, "worked-inline-failure.png");
 }
 
 #[test]
