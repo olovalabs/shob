@@ -301,6 +301,7 @@ pub(crate) struct RpcAgentBridge {
     compacting: Arc<AtomicBool>,
     follow_up: Arc<Mutex<LiveFollowUp>>,
     closed: bool,
+    parked: bool,
     next_id: u64,
     trace_id: u64,
     cwd: PathBuf,
@@ -354,7 +355,14 @@ impl ModelControl {
     }
 }
 
+enum Startup {
+    Normal,
+    Parked,
+    After(Arc<Cleanup>),
+}
+
 enum Lifecycle {
+    Activate,
     Ready,
     Cancel,
     Stop,
@@ -369,7 +377,33 @@ impl RpcAgentBridge {
         trace_id: u64,
         browser: Turn,
     ) -> Result<Self, String> {
-        Self::spawn_session_with(binary, cwd, session, model, trace_id, None, browser)
+        Self::spawn_session_with(
+            binary,
+            cwd,
+            session,
+            model,
+            trace_id,
+            Startup::Normal,
+            browser,
+        )
+    }
+
+    pub(super) fn park(
+        cwd: &Path,
+        session: Option<&str>,
+        model: &str,
+        trace_id: u64,
+        browser: Turn,
+    ) -> Result<Self, String> {
+        Self::spawn_session_with(
+            None,
+            cwd,
+            session,
+            Some(model),
+            trace_id,
+            Startup::Parked,
+            browser,
+        )
     }
 
     pub(super) fn native_replacement(
@@ -386,7 +420,7 @@ impl RpcAgentBridge {
             session,
             model,
             trace_id,
-            Some(Arc::clone(&self.cleanup)),
+            Startup::After(Arc::clone(&self.cleanup)),
             browser,
         )
     }
@@ -564,7 +598,7 @@ impl RpcAgentBridge {
         session: Option<&str>,
         model: Option<&str>,
         trace_id: u64,
-        after_cleanup: Option<Arc<Cleanup>>,
+        startup: Startup,
         browser: Turn,
     ) -> Result<Self, String> {
         let events = Arc::new(EventQueue::default());
@@ -609,9 +643,10 @@ impl RpcAgentBridge {
         let worker_discovery = Arc::clone(&discovery);
         let reader_stop = stop.clone();
         let worker_cwd = cwd.to_path_buf();
+        let parked = matches!(startup, Startup::Parked);
         let worker = move || {
             let _cleaned = CleanupSignal(cleaned);
-            if let Some(predecessor) = after_cleanup {
+            if let Startup::After(predecessor) = startup {
                 let mut done = predecessor.done.lock().unwrap_or_else(|e| e.into_inner());
                 while !*done {
                     done = predecessor
@@ -620,22 +655,27 @@ impl RpcAgentBridge {
                         .unwrap_or_else(|e| e.into_inner());
                 }
             }
-            if matches!(stopped.try_recv(), Ok(Lifecycle::Stop)) {
+            // Never consume a prompt's activation while the process is still starting.
+            if worker_writer.is_closed() {
                 worker_writer.close();
                 drop(stdin_tx);
                 worker_writer.shutdown();
                 return;
             }
-            let start = std::time::Instant::now();
-            let spawned = (|| -> io::Result<_> {
-                let mut command = match worker_binary {
+            let spawn = |prewarm: bool| -> io::Result<_> {
+                let start = std::time::Instant::now();
+                let mut command = match &worker_binary {
                     Some(binary) => Command::new(binary),
                     None => crate::omp_runtime::command().map_err(io::Error::other)?,
                 };
                 let dir = tempfile::tempdir()?;
                 Host::configure(&mut command, dir.path(), installed)?;
-                let (root, saved) =
-                    crate::shob_storage::rpc_session(&worker_cwd, session.as_deref(), installed)?;
+                let (root, saved) = if prewarm {
+                    command.arg("--prewarm");
+                    crate::shob_storage::parked_rpc_session(&worker_cwd, session.as_deref())?
+                } else {
+                    crate::shob_storage::rpc_session(&worker_cwd, session.as_deref(), installed)?
+                };
                 worker_host
                     .resumed
                     .store(saved.is_some(), Ordering::Release);
@@ -646,20 +686,59 @@ impl RpcAgentBridge {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
-                if let Some(saved) = saved {
+                if let Some(saved) = &saved {
                     command.arg("--session").arg(saved);
                 }
-                if let Some(model) = model {
-                    command.args(["--model", &model]);
+                if let Some(model) = &model {
+                    command.args(["--model", model]);
                 }
                 #[cfg(unix)]
                 {
                     use std::os::unix::process::CommandExt;
                     command.process_group(0);
                 }
-                Ok((command.spawn()?, dir))
-            })();
-            let (mut child, _dir) = match spawned {
+                if worker_writer.is_closed() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let child = command.spawn()?;
+                crate::stream_timing::record_since("engine.rpc.spawn", start);
+                Ok((child, dir, saved))
+            };
+            let mut spawned = spawn(parked);
+            let mut activated = false;
+            if parked {
+                // The private worker loads its modules, then waits before opening
+                // settings, extensions, MCP, credentials or a session. No startup
+                // timeout, handshake or writes to stdin until prompt admission.
+                if !matches!(stopped.recv(), Ok(Lifecycle::Activate)) {
+                    if let Ok((mut child, _, _)) = spawned {
+                        terminate(&mut child, false);
+                    }
+                    worker_writer.close();
+                    drop(stdin_tx);
+                    worker_writer.shutdown();
+                    return;
+                }
+                // A speculative failure is not a chat error. If the worker died
+                // or its transcript disappeared, use the ordinary startup path
+                // before handing any commands (let alone prompts) to the child.
+                if let Ok((child, _, saved)) = &mut spawned
+                    && !matches!(child.try_wait(), Ok(Some(_)))
+                {
+                    activated = saved.as_ref().is_none_or(|path| path.is_file())
+                        && child
+                            .stdin
+                            .as_mut()
+                            .is_some_and(|pipe| pipe.write_all(b"\n").is_ok());
+                    if !activated {
+                        terminate(child, false);
+                    }
+                }
+                if !activated {
+                    spawned = spawn(false);
+                }
+            }
+            let (mut child, _dir, _) = match spawned {
                 Ok(child) => child,
                 Err(error) => {
                     // Disconnect deferred stdin before joining its writer.
@@ -678,7 +757,6 @@ impl RpcAgentBridge {
                     return;
                 }
             };
-            crate::stream_timing::record_since("engine.rpc.spawn", start);
             let mut stdin = Some(child.stdin.take().expect("piped stdin"));
             let stdout = child.stdout.take().expect("piped stdout");
             let stderr_pipe = child.stderr.take().expect("piped stderr");
@@ -813,6 +891,12 @@ impl RpcAgentBridge {
                             let _ = worker_discovery
                                 .skills
                                 .set(Arc::new(crate::skills::Catalog::from_commands(commands)));
+                        }
+                        if activated {
+                            crate::stream_timing::record_since(
+                                "engine.rpc.parked_to_hook",
+                                started,
+                            );
                         }
                         if let Some(pipe) = stdin.take() {
                             if stdin_tx.send(pipe).is_err() {
@@ -1150,7 +1234,7 @@ impl RpcAgentBridge {
                 };
                 match signal {
                     Ok(Lifecycle::Ready) => ready = true,
-                    Ok(Lifecycle::Cancel) => continue,
+                    Ok(Lifecycle::Cancel | Lifecycle::Activate) => continue,
                     Ok(Lifecycle::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break None,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         if worker_host.cancelling.load(Ordering::Acquire) != cancelling {
@@ -1200,6 +1284,7 @@ impl RpcAgentBridge {
             requests,
             stop,
             closed: false,
+            parked,
             next_id: 0,
             trace_id,
             cleanup,
@@ -1225,7 +1310,7 @@ impl RpcAgentBridge {
             .map_err(|_| "shob model lock was poisoned")?
             .clone()
             .ok_or("The agent model is still starting; try again shortly")?;
-        let predecessor = Some(Arc::clone(&self.cleanup));
+        let predecessor = Startup::After(Arc::clone(&self.cleanup));
         let replacement = Self::spawn_session_with(
             self.binary.as_deref(),
             &self.cwd,
@@ -1277,6 +1362,10 @@ impl RpcAgentBridge {
                 .send_prompt_with_images(format!("shob-{}", self.next_id), text, images);
         if result.is_err() {
             self.host.active.store(false, Ordering::Release);
+        } else if std::mem::take(&mut self.parked) {
+            // Activation goes through the lifecycle owner, not the stdin writer:
+            // normal commands remain behind the verified approval extension.
+            let _ = self.stop.try_send(Lifecycle::Activate);
         }
         result
     }
@@ -2057,7 +2146,7 @@ mod tests {
             None,
             None,
             1,
-            None,
+            Startup::Normal,
             Turn::default(),
         )
         .unwrap();
@@ -2145,7 +2234,7 @@ mod tests {
             None,
             None,
             2,
-            None,
+            Startup::Normal,
             Turn::default(),
         )
         .unwrap();

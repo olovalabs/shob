@@ -401,6 +401,7 @@ fn run_gui() -> Result<()> {
                         theme_preference: app_settings.theme,
                         palette_scheme: app_settings.palette_scheme,
                         agent_catalog: AgentCatalog::default(),
+                        native_warmup: None,
                         integration_panel_visible: false,
                         integration_feedback: SharedString::from("Setup is opt-in. Status becomes Reporting only after a live event arrives."),
                         sidebar_width: px(app_settings.sidebar.width).max(SIDEBAR_MIN_WIDTH),
@@ -672,7 +673,9 @@ fn run_gui() -> Result<()> {
                                     {
                                         return (true, pending);
                                     }
-                                    state.poll_agent_events(cx)
+                                    let result = state.poll_agent_events(cx);
+                                    state.update_native_warmup();
+                                    result
                                 })
                             else {
                                 break;

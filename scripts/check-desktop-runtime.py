@@ -75,7 +75,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
         return out.stdout
 
     src = Path(__file__).resolve().parents[1]
-    version = json.loads((src / "runtime/omp/packages/coding-agent/package.json").read_text())["version"]
+    version = json.loads((src / "runtime/packages/coding-agent/package.json").read_text())["version"]
     assert run("version").strip() == f"omp/{version}"
     for args in [[], ["--help"], ["tui"], ["models", "--json"], ["--mode", "rpc"], ["--print", "hello"]]:
         rejected = subprocess.run([binary, *args], cwd=project, env=env, input="",
@@ -89,6 +89,61 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
     rpc_args = ("rpc", "--model", "fixture/fixture", "--offline", "--session-dir", str(session_dir),
                 "--thinking", "off", "--no-extensions", "--no-context-files",
                 "--extension", str(extension))
+    parked_dir = root / "unactivated-sessions"
+    parked_args = (*rpc_args, "--session-dir", str(parked_dir), "--prewarm")
+    parked_env = {**env, "SHOB_OMP_PREWARM_TRACE": "1"}
+    closed = subprocess.run([binary, *parked_args], cwd=project, env=parked_env, input="",
+                            text=True, capture_output=True, timeout=30, check=True)
+    assert not closed.stdout and not parked_dir.exists() and not Fixture.requests, closed.stdout
+    invalid = subprocess.run([binary, *parked_args], cwd=project, env=parked_env, input="{",
+                             text=True, capture_output=True, timeout=30)
+    assert invalid.returncode and "Invalid desktop RPC activation byte" in invalid.stderr
+    assert not parked_dir.exists() and not Fixture.requests
+    with subprocess.Popen([binary, *parked_args], cwd=project, env=parked_env, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as parked:
+        markers = queue.Queue()
+
+        def read_markers():
+            for line in parked.stderr:
+                if "[startup] desktop.rpc:waiting-for-activation" in line:
+                    markers.put(True)
+            markers.put(False)
+
+        marker_thread = threading.Thread(target=read_markers, daemon=True)
+        marker_thread.start()
+        try:
+            assert markers.get(timeout=30), "Worker did not reach its activation gate"
+            assert not parked_dir.exists() and not Fixture.requests
+            # Pipe both at once: the raw gate must not swallow any of the following JSON.
+            parked.stdin.write('\n{"id":"prewarmed","type":"get_state"}\n')
+            parked.stdin.flush()
+            parked_events = queue.Queue()
+
+            def read_parked_events():
+                for line in parked.stdout:
+                    parked_events.put(json.loads(line))
+                parked_events.put(None)
+
+            threading.Thread(target=read_parked_events, daemon=True).start()
+            for _ in range(100):
+                state = parked_events.get(timeout=30)
+                assert state is not None
+                if state.get("id") == "prewarmed":
+                    assert state["success"] and state["data"]["model"]["id"] == "fixture", state
+                    break
+            else:
+                raise AssertionError("No state from the prewarmed worker")
+            assert not Fixture.requests
+        finally:
+            if parked.poll() is None:
+                parked.terminate()
+            try:
+                parked.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                parked.kill()
+                parked.wait()
+            marker_thread.join(timeout=5)
+
     with (root / "rpc.stderr").open("w+") as diagnostics:
         child = subprocess.Popen([binary, *rpc_args], cwd=project, env=env,
                                  text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics)

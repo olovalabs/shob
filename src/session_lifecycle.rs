@@ -193,6 +193,21 @@ impl PaneLifecycle {
     }
 }
 
+/// One additional previously used native chat may survive a quick tab switch.
+/// Visibility, not incidental PTY output or background completion, starts the clock.
+pub fn recent_native_chat(
+    now: Instant,
+    policy: LifecyclePolicy,
+    eligible: impl Iterator<Item = (usize, PaneLifecycle)>,
+) -> Option<usize> {
+    let limit = Duration::from_secs(60).min(policy.hibernate_after);
+    eligible
+        .filter_map(|(id, pane)| Some((id, pane.last_seen?)))
+        .filter(|(_, seen)| now.saturating_duration_since(*seen) < limit)
+        .max_by_key(|(_, seen)| *seen)
+        .map(|(id, _)| id)
+}
+
 /// Estimated bytes for one pane or a whole session. Every field is an estimate
 /// and says so in its name at the call site; the point is ranking consumers,
 /// not accounting to the byte.
@@ -312,6 +327,29 @@ mod tests {
 
     fn at(base: Instant, secs: u64) -> Instant {
         base + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn only_the_last_seen_idle_native_chat_gets_a_bounded_grace_period() {
+        let now = Instant::now();
+        let mut first = PaneLifecycle::new(now);
+        let mut second = PaneLifecycle::new(now);
+        let hidden = PaneLifecycle::new(now);
+        first.mark_seen(now);
+        second.mark_seen(at(now, 5));
+        first.touch(at(now, 32));
+        let choose = |secs, policy| {
+            recent_native_chat(
+                at(now, secs),
+                policy,
+                [(2, second), (3, hidden), (1, first)].into_iter(),
+            )
+        };
+        assert_eq!(choose(64, LifecyclePolicy::default()), Some(2));
+        assert_eq!(choose(65, LifecyclePolicy::default()), None);
+        let short = LifecyclePolicy::new(true, Duration::ZERO, Duration::from_secs(30));
+        assert_eq!(choose(34, short), Some(2));
+        assert_eq!(choose(35, short), None);
     }
 
     #[test]

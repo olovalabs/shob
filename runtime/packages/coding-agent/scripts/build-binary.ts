@@ -21,6 +21,9 @@ const result = await Bun.build({
 		"process.env.PI_DOCS_EMBED": JSON.stringify("[]\nH4sIAAAAAAAC/4uOBQApu0wNAgAAAA=="),
 	},
 	format: "esm",
+	// Keep default release downloads compact. Local builders can trade size
+	// for lower startup latency without changing the runtime protocol.
+	bytecode: Bun.env.SHOB_OMP_BYTECODE === "1",
 	splitting: true,
 	// Same-named facade chunks can have identical contents; include their source directories.
 	naming: { chunk: "chunks/[dir]/[name]-[hash].[ext]" },

@@ -140,7 +140,7 @@ Environment overrides: `SHOB_DATA_DIR=/absolute/path` (derives config/state/logs
 
 ### 2.6 Desktop agent worker
 
-Local and release builds compile the same private worker and Rust native addon from `runtime/omp` on the target platform. Cargo verifies the worker against the build’s SHA-256 digest and embeds it compressed with zstd. The desktop speaks RPC over local pipes so the JavaScript runtime, tools and provider work stay outside GPUI. No standalone OMP CLI, TUI or system JavaScript runtime is required.
+Local and release builds compile the same private worker and Rust native addon from `runtime` on the target platform. Cargo verifies the worker against the build’s SHA-256 digest and embeds it compressed with zstd. The desktop speaks RPC over local pipes so the JavaScript runtime, tools and provider work stay outside GPUI. No standalone OMP CLI, TUI or system JavaScript runtime is required.
 
 - **Lifecycle.** One OMP RPC process per active native conversation. A bounded
   stdin writer holds prompts until the approval extension handshake succeeds.
@@ -228,7 +228,13 @@ reproduction commands and measurement limitations.
 
 Memory follows attention: `Active -> Idle -> Hibernated`. A session is `Active`
 while it is visible, focused, or has work in flight; `Idle` once it is neither,
-which releases disposable render caches and any releasable agent bridge. After
+which releases disposable render caches. One idle native chat can keep its own
+worker for up to 60 seconds after it was last visible, never past hibernation.
+On Linux x64 the focused native chat can also park one worker for up to two
+minutes without input. It imports modules but waits for the first admitted prompt before
+loading workspace settings, extensions, providers or a session. A different pane
+generation, working directory, model, session or credential generation cannot
+claim it. Neither optimization changes workspace persistence. After
 `memory.hibernate_after_secs` of no input or output, a *quiescent* pane
 hibernates: `TerminalView::hibernate` snapshots the newest 2 000 lines as text,
 replaces the alacritty grid with an empty one at the same dimensions, and keeps

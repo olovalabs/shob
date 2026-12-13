@@ -32,7 +32,20 @@ pub(crate) fn rpc_session(
     installed_pi: bool,
 ) -> io::Result<(PathBuf, Option<PathBuf>)> {
     let engine = if installed_pi { "pi" } else { "omp" };
-    rpc_session_in(&crate::paths::shob_sessions_dir(), cwd, id, engine)
+    rpc_session_in(&crate::paths::shob_sessions_dir(), cwd, id, engine, true)
+}
+
+/// Locate a native transcript without migrating any files before a real turn.
+pub(crate) fn parked_rpc_session(
+    cwd: &Path,
+    id: Option<&str>,
+) -> io::Result<(PathBuf, Option<PathBuf>)> {
+    let session = rpc_session_in(&crate::paths::shob_sessions_dir(), cwd, id, "omp", false)?;
+    if id.is_some() && session.1.is_none() {
+        // Defer a missing or legacy session to normal startup on send.
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(session)
 }
 
 fn rpc_session_in(
@@ -40,6 +53,7 @@ fn rpc_session_in(
     cwd: &Path,
     id: Option<&str>,
     engine: &str,
+    import_legacy: bool,
 ) -> io::Result<(PathBuf, Option<PathBuf>)> {
     let dir = root.join(format!("{engine}{}", project_dir(cwd)));
     let Some(id) = id else { return Ok((dir, None)) };
@@ -66,7 +80,9 @@ fn rpc_session_in(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    copy_legacy_session_to(cwd, id, root)?;
+    if import_legacy {
+        copy_legacy_session_to(cwd, id, root)?;
+    }
     Ok((dir, None))
 }
 
@@ -190,7 +206,10 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("date_abc.jsonl"), "old").unwrap();
         fs::write(old.join("date_abc.jsonl.progress.jsonl"), "progress").unwrap();
-        let session = |id, engine| rpc_session_in(&root, &project, Some(id), engine);
+        let probe = |id| rpc_session_in(&root, &project, Some(id), "omp", false);
+        assert!(probe("abc").unwrap().1.is_none());
+        assert!(!root.exists(), "prewarming must never import legacy files");
+        let session = |id, engine| rpc_session_in(&root, &project, Some(id), engine, true);
         let (pi_dir, saved) = session("abc", "pi").unwrap();
         assert!(saved.is_none());
         fs::create_dir_all(&pi_dir).unwrap();
@@ -207,6 +226,8 @@ mod tests {
         let workers = omp_file.with_extension("");
         fs::create_dir(&workers).unwrap();
         fs::write(workers.join("worker.jsonl"), "child").unwrap();
+        assert_eq!(probe("omp-id").unwrap().1, Some(omp_file.clone()));
+        assert!(probe("pi-id").unwrap().1.is_none());
         assert_eq!(session("omp-id", "omp").unwrap().1, Some(omp_file.clone()));
         assert!(session("omp-id", "pi").unwrap().1.is_none());
         delete_sessions_in(&root, &["pi-id".into()]).unwrap();

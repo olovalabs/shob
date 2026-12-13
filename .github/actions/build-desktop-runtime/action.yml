@@ -26,7 +26,7 @@ runs:
 
     - name: Install the worker's pinned Rust nightly without changing Shob's stable toolchain
       shell: bash
-      working-directory: runtime/omp
+      working-directory: runtime
       run: rustup toolchain install --profile minimal --no-self-update
 
     - uses: oven-sh/setup-bun@v2
@@ -41,14 +41,14 @@ runs:
     - uses: actions/cache@v5
       with:
         path: ~/.bun/install/cache
-        key: bun-1.4.5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/omp/bun.lock', 'runtime/omp/patches/*.patch') }}
+        key: bun-1.4.5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/bun.lock', 'runtime/patches/*.patch') }}
 
     - uses: Swatinem/rust-cache@v2
       with:
         # Keep the two dependency caches disjoint and the finished worker out of both.
         workspaces: |
           . -> target/cargo
-          runtime/omp -> ../../target/omp-desktop/native
+          runtime -> ../target/omp-desktop/native
         cache-bin: false
         save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 

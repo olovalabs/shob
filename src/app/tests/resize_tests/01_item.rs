@@ -190,6 +190,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         theme_preference: ThemePreference::System,
         palette_scheme: PaletteScheme::default(),
         agent_catalog: AgentCatalog::default(),
+        native_warmup: None,
         integration_panel_visible: false,
         integration_feedback: SharedString::from(
             "Setup is opt-in. Status becomes Reporting only after a live event arrives.",

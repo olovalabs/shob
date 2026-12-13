@@ -492,7 +492,16 @@ fn loopback_provider_switch_keeps_context() {
             id: model.into(),
             backend: agent_auth::ModelBackend::Embedded,
         });
-        chat.ensure_agent(cwd.clone()).unwrap();
+        // Admit the first turn while the parked process may still be spawning.
+        // The replacement must preserve the session, not reuse its old model.
+        let parked = (provider == "bench").then(|| {
+            ModelBridge::park_native(&cwd, None, "bench/fixture").unwrap()
+        });
+        let parked_trace = parked.as_ref().map(ModelBridge::trace_id);
+        chat.ensure_agent(cwd.clone(), parked).unwrap();
+        if let Some(trace) = parked_trace {
+            assert_eq!(chat.bridge.as_ref().unwrap().trace_id(), trace);
+        }
         let context = chat.context_prompt(prompt);
         let bridge = chat.bridge.as_mut().unwrap();
         bridge
@@ -934,7 +943,7 @@ fn loopback_gemini_tool_round_trip() {
     };
     for phase in ["cold", "warm"] {
         let started = Instant::now();
-        chat.ensure_agent(cwd.clone()).unwrap();
+        chat.ensure_agent(cwd.clone(), None).unwrap();
         let bridge = chat.bridge.as_mut().unwrap();
         bridge.set_thinking_level("low").unwrap();
         bridge.send_prompt("Run two benchmark tools.").unwrap();

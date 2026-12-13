@@ -620,8 +620,8 @@ impl AppState {
     /// Reclaim what an unselected pane does not need.
     ///
     /// Two levels, both reversible without touching the shell:
-    /// 1. every idle pane releases render caches and any releasable agent
-    ///    bridge (the pre-existing behaviour);
+    /// 1. every idle pane releases render caches. Only the most recently
+    ///    viewed native chat gets a short grace period for its idle bridge;
     /// 2. a pane that has been quiet for the configured threshold and has no
     ///    work in flight drops its terminal grid, keeping the PTY, a bounded
     ///    text snapshot and a bounded backlog of whatever arrives while asleep.
@@ -634,6 +634,24 @@ impl AppState {
         let now = std::time::Instant::now();
         let mut session_changed = false;
         let persist_scrollback = self.saves_scrollback();
+        let keep_warm = session_lifecycle::recent_native_chat(
+            now,
+            policy,
+            self.projects.iter()
+                .flat_map(|project| &project.sessions)
+                .filter(|session| Some(session.id) != selected)
+                .flat_map(|session| &session.panes)
+                .filter(|pane| {
+                    let chat = &pane.chat;
+                    chat.bridge.is_some() && chat.active && !chat.bridge_needs_context
+                        && chat.status != SessionStatus::Error && !pane.has_live_work()
+                        && chat.bridge_model == chat.selected_model
+                        && chat.selected_model.as_ref().is_some_and(|model| !model.is_acp())
+                        && chat.cwd.as_deref() == Some(self.agent_working_directory_ref(pane))
+                        && chat.bridge.as_ref().is_some_and(ModelBridge::can_release_idle)
+                })
+                .map(|pane| (pane.id, pane.lifecycle)),
+        );
         // A deep scrollback is thousands of small row allocations, and its drop
         // runs on this thread. Hibernating one pane per tick keeps the freed
         // total bounded instead of stalling a restored 50-session workspace.
@@ -701,11 +719,8 @@ impl AppState {
                             continue;
                         }
                     }
-                    let bridge = if pane
-                        .chat
-                        .bridge
-                        .as_ref()
-                        .is_some_and(ModelBridge::can_release_idle)
+                    let bridge = if keep_warm != Some(pane.id)
+                        && pane.chat.bridge.as_ref().is_some_and(ModelBridge::can_release_idle)
                     {
                         let bridge = pane.chat.bridge.take().unwrap();
                         if !pane.chat.bridge_needs_context

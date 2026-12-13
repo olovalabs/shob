@@ -304,7 +304,7 @@ impl PaneChat {
         self.mode_thinking_level().to_owned()
     }
 
-    fn ensure_agent(&mut self, cwd: PathBuf) -> Result<(), String> {
+    fn ensure_agent(&mut self, cwd: PathBuf, parked: Option<ModelBridge>) -> Result<(), String> {
         if self.running || self.bridge.as_ref().is_some_and(ModelBridge::is_compacting) {
             return Ok(());
         }
@@ -335,6 +335,10 @@ impl PaneChat {
             previous.spawn_native_after(
                 &cwd, self.bridge_resume.as_deref(), selector.as_deref(), self.permission_mode,
             )?
+        } else if let Some(bridge) = parked {
+            // Never inherit a permission setting captured before the user sent.
+            bridge.set_permission_mode(self.permission_mode);
+            bridge
         } else {
             ModelBridge::spawn_with_permissions(
                 &cwd,

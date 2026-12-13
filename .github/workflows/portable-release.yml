@@ -84,7 +84,7 @@ jobs:
                          PI_CONFIG_DIR=str(Path(data, "config")), PI_CODING_AGENT_DIR=str(agent))
               result = subprocess.check_output([binary, "--verify-omp-runtime", "version"], cwd=data, env=env,
                                                text=True, timeout=60)
-              package = Path("runtime/omp/packages/coding-agent/package.json")
+              package = Path("runtime/packages/coding-agent/package.json")
               expected = "omp/" + json.loads(package.read_text(encoding="utf-8"))["version"]
               assert result.strip() == expected, result
               rpc = subprocess.check_output(

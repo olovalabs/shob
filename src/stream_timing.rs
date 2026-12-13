@@ -370,7 +370,12 @@ fn kind_index(kind: DeltaKind) -> usize {
 }
 
 /// Mark the moment a prompt was submitted for a conversation.
+#[cfg(test)]
 pub fn turn_sent(trace: u64, warm: bool) {
+    turn_sent_at(trace, warm, Instant::now());
+}
+
+pub(crate) fn turn_sent_at(trace: u64, warm: bool, sent: Instant) {
     if !enabled() {
         return;
     }
@@ -381,7 +386,7 @@ pub fn turn_sent(trace: u64, warm: bool) {
     turns.insert(
         trace,
         TurnTrace {
-            sent: Instant::now(),
+            sent,
             warm,
             provider_request: None,
             first_tool: false,

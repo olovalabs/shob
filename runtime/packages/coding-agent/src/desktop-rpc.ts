@@ -1,3 +1,4 @@
+import { readSync, writeSync } from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { logger, postmortem } from "@oh-my-pi/pi-utils";
@@ -28,11 +29,25 @@ async function openSession(cwd: string, directory?: string, file?: string): Prom
 	return forkIfMovedAway(manager, directory);
 }
 
-export async function rpc(args: string[]): Promise<never> {
+// The parent may load this module before the user submits a prompt. Wait
+// before any session/store or extension initialization; a raw one-byte read
+// leaves any JSON frames already queued behind the activation byte intact.
+function waitForDesktopActivation(): boolean {
+	if (process.env.SHOB_OMP_PREWARM_TRACE === "1") {
+		writeSync(2, "[startup] desktop.rpc:waiting-for-activation\n");
+	}
+	const byte = Buffer.alloc(1);
+	if (readSync(0, byte, 0, 1, null) === 0) return false;
+	if (byte[0] !== 0x0a) throw new Error("Invalid desktop RPC activation byte");
+	return true;
+}
+
+export async function rpc(args: string[]): Promise<void> {
 	const { values } = parseArgs({
 		args,
 		options: {
 			model: { type: "string" },
+			prewarm: { type: "boolean" },
 			thinking: { type: "string" },
 			"session-dir": { type: "string" },
 			session: { type: "string" },
@@ -51,6 +66,7 @@ export async function rpc(args: string[]): Promise<never> {
 	const thinkingLevel = parseConfiguredThinkingLevel(values.thinking);
 	if (values.thinking !== undefined && !thinkingLevel) throw new Error("Invalid thinking level");
 	if (values["no-session"] && values.session) throw new Error("Cannot resume an in-memory session");
+	if (values.prewarm && !waitForDesktopActivation()) return;
 	const input = claimRpcInput();
 	const cwd = process.cwd();
 	const settings = await Settings.init({ cwd });

@@ -124,6 +124,7 @@ impl AppState {
             cx.notify();
             return false;
         }
+        let sent_at = crate::stream_timing::enabled().then(std::time::Instant::now);
         let save_history = self.settings.restore.agent_history;
         let uses_browser = mode == agent_bridge::TurnMode::Chat && agent_bridge::has_browser_mention(&prompt);
         let browser = self
@@ -137,6 +138,7 @@ impl AppState {
             &prompt,
             self.bot_for_pane(pane_id).map(|bot| &bot.system_prompt),
         );
+        let parked = self.claim_native_warmup(pane_id, &cwd);
         let Some(pane) = self.pane_mut(pane_id) else {
             return false;
         };
@@ -185,7 +187,8 @@ impl AppState {
                 &pane.chat.conversation_key,
             ));
         }
-        if let Err(error) = pane.chat.ensure_agent(cwd) {
+        let claimed_warmup = parked.is_some();
+        if let Err(error) = pane.chat.ensure_agent(cwd, parked) {
             pane.chat.recovery = Some(error.clone());
             pane.chat.status = SessionStatus::Error;
             pane.chat
@@ -211,6 +214,9 @@ impl AppState {
                 .unwrap()
                 .set_thinking_level(&level)
         {
+            if claimed_warmup {
+                pane.chat.discard_unstarted_warmup();
+            }
             pane.chat.recovery = Some(error.clone());
             pane.chat.status = SessionStatus::Error;
             pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Error, error)));
@@ -219,8 +225,8 @@ impl AppState {
         }
         let trace = pane.chat.bridge.as_ref().map(|bridge| bridge.trace_id());
         let warm = pane.chat.completed_turns > 0 && !pane.chat.bridge_needs_context;
-        if let Some(trace) = trace {
-            crate::stream_timing::turn_sent(trace, warm);
+        if let (Some(trace), Some(sent_at)) = (trace, sent_at) {
+            crate::stream_timing::turn_sent_at(trace, warm, sent_at);
         }
         let context = if pane.chat.bridge_needs_context {
             pane.chat.context_prompt(enriched_input.as_deref().unwrap_or(&prompt))
@@ -284,6 +290,9 @@ impl AppState {
             }
             Err(error) => {
                 bridge.set_browser_sender(None);
+                if claimed_warmup {
+                    pane.chat.discard_unstarted_warmup();
+                }
                 pane.chat.recovery = Some(error.clone());
                 pane.chat.status = SessionStatus::Error;
                 pane.chat

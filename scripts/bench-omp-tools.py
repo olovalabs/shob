@@ -6,11 +6,13 @@ and one real two-step shell command. Reports inference, scheduling and execution
 boundaries, not a claimed speedup against an unmeasured provider.
 """
 import argparse
+from collections import deque
 import http.server
 import json
 from pathlib import Path
 import queue
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -81,6 +83,8 @@ def main():
     parser.add_argument("--samples", type=int, default=3, help="cold/warm pairs (1–20)")
     parser.add_argument("--approval-mode", choices=("write", "yolo"), default="write",
                         help="write exercises real approval round trips; yolo is confined to the disposable fixture")
+    parser.add_argument("--prewarm", action="store_true",
+                        help="load the worker before submit; measure release of the activation gate")
     args = parser.parse_args()
     runtime = args.runtime.resolve()
     if not runtime.is_file() or not 1 <= args.samples <= 20:
@@ -131,24 +135,56 @@ def main():
             process.stdin.flush()
 
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        samples = {"cold": [], "warm": []}
+        first_phase = "prewarmed_first" if args.prewarm else "cold"
+        samples = {first_phase: [], "warm": []}
+        preload_samples = []
+        parked_rss_kib = []
+        if args.prewarm:
+            environment["SHOB_OMP_PREWARM_TRACE"] = "1"
         for _ in range(args.samples):
             command = [str(runtime), "rpc", "--model", "bench/fixture", "--no-session",
                        "--thinking", "off", "--tools", "read,bash", "--approval-mode", args.approval_mode,
                        "--no-extensions", "--extension", str(TIMING_EXTENSION)]
+            if args.prewarm:
+                command.append("--prewarm")
             start = time.monotonic()
             with subprocess.Popen(command, cwd=project, env=environment, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
                 frames = queue.Queue()
                 reader = threading.Thread(target=read_frames, args=(process.stdout, frames), daemon=True)
                 reader.start()
+                diagnostics_frames = deque(maxlen=100)
+                ready = threading.Event()
+
+                def drain_diagnostics():
+                    for line in process.stderr:
+                        diagnostics_frames.append(line)
+                        if b"[startup] desktop.rpc:waiting-for-activation" in line:
+                            ready.set()
+
+                diagnostics_reader = threading.Thread(target=drain_diagnostics, daemon=True)
+                diagnostics_reader.start()
                 try:
+                    if args.prewarm:
+                        if not ready.wait(timeout=20):
+                            details = b"".join(diagnostics_frames).decode(errors="replace").strip()
+                            raise RuntimeError(f"Worker did not reach the prewarm gate (exit={process.poll()}): {details}")
+                        preload_samples.append((time.monotonic() - start) * 1000)
+                        try:
+                            status = Path(f"/proc/{process.pid}/status").read_text()
+                            for row in status.splitlines():
+                                if row.startswith("VmRSS:"):
+                                    parked_rss_kib.append(int(row.split()[1]))
+                        except OSError:
+                            pass  # /proc is Linux-specific.
+                        start = time.monotonic()
+                        process.stdin.write(b"\n")
                     process.stdin.write((json.dumps({"type": "set_event_filter", "events": EVENTS,
                                                     "messageUpdates": "delta"}) + "\n").encode())
                     process.stdin.flush()
-                    for phase in ("cold", "warm"):
+                    for phase in (first_phase, "warm"):
                         turn = run_turn(process, frames, phase, "Run the local tool fixture.",
-                                        start if phase == "cold" else time.monotonic(), 30, respond_fixture_approval)
+                                        start if phase == first_phase else time.monotonic(), 30, respond_fixture_approval)
                         samples[phase].append(turn)
                         if turn.outcome != "completed":
                             break
@@ -156,7 +192,10 @@ def main():
                     process.kill()
                     process.wait()
                     reader.join(timeout=5)
-                    diagnostics = process.stderr.read().decode(errors="replace")
+                    diagnostics_reader.join(timeout=5)
+                    # The opt-in gate marker is expected, not an error.
+                    diagnostics = b"".join(line for line in diagnostics_frames
+                                          if b"desktop.rpc:waiting-for-activation" not in line).decode(errors="replace")
             if diagnostics:
                 print(diagnostics, end="", file=sys.stderr)
         expected_turns = args.samples * 2
@@ -165,6 +204,10 @@ def main():
                   "verified_tool_turns": server.verified_turns, "invalid_tool_turns": server.invalid_turns,
                   "approval_mode": args.approval_mode, "one_shot_approvals": server.approvals,
                   "workloads": {phase: summarize(turns) for phase, turns in samples.items()}}
+        if preload_samples:
+            report["worker_preload_to_gate_ms"] = statistics.median(preload_samples)
+        if parked_rss_kib:
+            report["worker_parked_rss_kib"] = statistics.median(parked_rss_kib)
         print(json.dumps(report, indent=2))
         valid = server.verified_turns == expected_turns and server.invalid_turns == 0
         valid &= server.approvals == (expected_turns if args.approval_mode == "write" else 0)

@@ -154,7 +154,7 @@ to `shob gui install`. Older Shob builds may still register a desktop entry on l
 
 ### Prerequisites
 
-Install [Rust](https://www.rust-lang.org/tools/install) 1.94.1 or newer through rustup, [Bun](https://bun.sh/) 1.4.5, CMake, and Ninja. Use native builds for your CPU. The desktop worker uses the Rust nightly pinned in `runtime/omp/rust-toolchain.toml`. On macOS install Xcode Command Line Tools; on Windows install MSVC with the C++ desktop workload.
+Install [Rust](https://www.rust-lang.org/tools/install) 1.94.1 or newer through rustup, [Bun](https://bun.sh/) 1.4.5, CMake, and Ninja. Use native builds for your CPU. The desktop worker uses the Rust nightly pinned in `runtime/rust-toolchain.toml`. On macOS install Xcode Command Line Tools; on Windows install MSVC with the C++ desktop workload.
 
 For native Windows ARM64 builds, install the x64 MSVC build tools and run `rustup target add x86_64-pc-windows-msvc` as well.
 
@@ -177,7 +177,9 @@ bun scripts/build-desktop-runtime.ts
 cargo run --locked
 ```
 
-The first command after cloning builds the private desktop worker and its native addon from `runtime/omp` for your platform. Re-run it after changing the runtime or cleaning `target/`. Cargo verifies and embeds the result. `cargo run` opens the desktop app.
+The first command after cloning builds the private desktop worker and its native addon from `runtime` for your platform. Re-run it after changing the runtime or cleaning `target/`. Cargo verifies and embeds the result. `cargo run` opens the desktop app.
+
+On Linux x64, set `SHOB_OMP_BYTECODE=1` when building the desktop runtime for faster cold starts at the cost of a larger executable. The default build keeps downloads smaller.
 
 For an optimized release build:
 

@@ -3,13 +3,13 @@ import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
-import { version as agentVersion } from "../runtime/omp/packages/coding-agent/package.json" with { type: "json" };
+import { version as agentVersion } from "../runtime/packages/coding-agent/package.json" with { type: "json" };
 
 if (process.argv.length !== 2) throw new Error("Usage: bun scripts/build-desktop-runtime.ts");
 if (Bun.version !== "1.4.5") throw new Error("Bun 1.4.5 is required");
 
 const root = resolve(import.meta.dir, "..");
-const runtime = join(root, "runtime", "omp");
+const runtime = join(root, "runtime");
 const target = join(root, "target", "omp-desktop");
 const native = join(target, "native");
 const tmp = join(target, "tmp");

@@ -448,6 +448,26 @@ impl AgentBridge {
         })
     }
 
+    /// Import the bundled runtime only. Permission mode is bound when the
+    /// matching pane claims the worker, before the first admitted prompt.
+    pub(crate) fn park_native(
+        cwd: &Path,
+        session: Option<&str>,
+        model: &str,
+    ) -> Result<Self, String> {
+        let trace_id = crate::stream_timing::new_trace();
+        let browser = Turn::default();
+        let backend =
+            agent_bridge_rpc::RpcAgentBridge::park(cwd, session, model, trace_id, browser.clone())?;
+        Ok(Self {
+            backend: Backend::Rpc(backend),
+            trace_id,
+            browser,
+            #[cfg(test)]
+            replay: None,
+        })
+    }
+
     pub(crate) fn spawn_with_permissions(
         cwd: &Path,
         session: Option<&str>,

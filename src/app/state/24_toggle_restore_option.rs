@@ -99,6 +99,7 @@ impl AppState {
         self.clear_data_confirm = false;
         self.workspace_cleared = true;
         self.clear_data_running = true;
+        self.native_warmup = None;
         self.save_generation.fetch_add(1, Ordering::SeqCst);
         self.scrollback_generation.fetch_add(1, Ordering::SeqCst);
         self.workspace_save_task = None;

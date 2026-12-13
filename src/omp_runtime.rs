@@ -71,21 +71,57 @@ fn install(cache: &Path) -> io::Result<PathBuf> {
     {
         let mut file = files.open(payload.join("bin").join(BINARY))?;
         let decoder = zstd::Decoder::with_buffer(ARCHIVE)?;
-        io::copy(&mut decoder.take(size + 1), &mut file)?;
+        // Verify the bytes while writing instead of rereading the new executable.
+        copy_verified(decoder, &mut file, size, env!("SHOB_OMP_DIGEST"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(fs::Permissions::from_mode(0o700))?;
         }
     }
-    verify(&payload, size)?;
+    let metadata = verify_layout(&payload, size)?;
     if let Err(error) = fs::rename(&root, staging.path().join("invalid"))
         && error.kind() != io::ErrorKind::NotFound
     {
         return Err(error);
     }
     fs::rename(payload, root)?;
+    #[cfg(unix)]
+    remember_verified(&metadata);
+    #[cfg(not(unix))]
+    let _ = metadata;
     Ok(binary)
+}
+
+// A failed digest or a truncated/oversized frame leaves the staged
+// executable unpublished.
+fn copy_verified(
+    reader: impl Read,
+    output: &mut impl Write,
+    size: u64,
+    expected_digest: &str,
+) -> io::Result<()> {
+    let mut reader = reader.take(size + 1);
+    let mut hash = Sha256::new();
+    let mut copied = 0;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            other => other?,
+        };
+        if count == 0 {
+            break;
+        }
+        let chunk = &buffer[..count];
+        output.write_all(chunk)?;
+        hash.update(chunk);
+        copied += count as u64;
+    }
+    if copied != size || format!("{:x}", hash.finalize()) != expected_digest {
+        return Err(io::Error::other("Oh My Pi size or SHA-256 mismatch"));
+    }
+    Ok(())
 }
 
 fn check_private(metadata: &fs::Metadata) -> io::Result<()> {
@@ -129,7 +165,7 @@ fn check_file(path: &Path, size: u64) -> io::Result<fs::Metadata> {
     Ok(metadata)
 }
 
-fn verify(root: &Path, size: u64) -> io::Result<()> {
+fn verify_layout(root: &Path, size: u64) -> io::Result<fs::Metadata> {
     let bin = root.join("bin");
     // Reject links before descent and extra files (notably DLLs next to the executable).
     for (dir, expected) in [(root, 2), (bin.as_path(), 1)] {
@@ -146,44 +182,72 @@ fn verify(root: &Path, size: u64) -> io::Result<()> {
     if fs::read(license)? != LICENSE {
         return Err(io::Error::other("Invalid desktop runtime license"));
     }
-    let binary = bin.join(BINARY);
-    let _metadata = check_file(&binary, size)?;
-    // Avoid rehashing hundreds of MiB on every pane or model lookup. Unix
-    // changes ctime on writes (including ones that restore the old mtime).
+    let metadata = check_file(&bin.join(BINARY), size)?;
     #[cfg(unix)]
-    static VERIFIED: std::sync::Mutex<Option<(u64, u64, i64, i64)>> = std::sync::Mutex::new(None);
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if _metadata.permissions().mode() & 0o100 == 0 {
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o100 == 0 {
             return Err(io::Error::other("Oh My Pi is not executable"));
         }
-        let identity = (
-            _metadata.dev(),
-            _metadata.ino(),
-            _metadata.ctime(),
-            _metadata.ctime_nsec(),
-        );
-        if *VERIFIED.lock().unwrap() == Some(identity) {
-            return Ok(());
-        }
-        identity
-    };
+    }
+    Ok(metadata)
+}
+
+#[cfg(unix)]
+type FileIdentity = (u64, u64, i64, i64);
+
+#[cfg(unix)]
+static VERIFIED: std::sync::Mutex<Option<FileIdentity>> = std::sync::Mutex::new(None);
+
+// Unix changes ctime on writes, including those that restore the old mtime.
+#[cfg(unix)]
+fn identity(metadata: &fs::Metadata) -> FileIdentity {
+    use std::os::unix::fs::MetadataExt;
+    (
+        metadata.dev(),
+        metadata.ino(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
+    )
+}
+
+#[cfg(unix)]
+fn remember_verified(metadata: &fs::Metadata) {
+    *VERIFIED.lock().unwrap() = Some(identity(metadata));
+}
+
+fn verify(root: &Path, size: u64) -> io::Result<()> {
+    let _metadata = verify_layout(root, size)?;
+    #[cfg(unix)]
+    if *VERIFIED.lock().unwrap() == Some(identity(&_metadata)) {
+        return Ok(());
+    }
+    let binary = root.join("bin").join(BINARY);
     let mut hash = Sha256::new();
     io::copy(&mut File::open(binary)?, &mut hash)?;
     if format!("{:x}", hash.finalize()) != env!("SHOB_OMP_DIGEST") {
         return Err(io::Error::other("Oh My Pi SHA-256 mismatch"));
     }
     #[cfg(unix)]
-    {
-        *VERIFIED.lock().unwrap() = Some(identity);
-    }
+    remember_verified(&_metadata);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extraction_checks_size_and_digest_as_it_writes() {
+        let data = b"runtime";
+        let expected = format!("{:x}", Sha256::digest(data));
+        let mut output = Vec::new();
+        assert!(copy_verified(&data[..], &mut output, 7, &expected).is_ok());
+        assert_eq!(output, data);
+        for (size, digest) in [(6, expected.as_str()), (8, expected.as_str()), (7, "bad")] {
+            assert!(copy_verified(&data[..], &mut io::sink(), size, digest).is_err());
+        }
+    }
 
     #[test]
     fn bundled_omp_runs_without_path_and_rejects_cache_substitutions() {

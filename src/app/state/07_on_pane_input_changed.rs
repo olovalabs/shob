@@ -7,6 +7,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.pane_ref(pane_id).is_some_and(|pane| pane.chat.active) {
+            self.note_warmup_input(pane_id);
             if let Some(input) = self
                 .pane_ref(pane_id)
                 .and_then(|pane| pane.input_state.clone())

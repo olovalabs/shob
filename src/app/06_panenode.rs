@@ -516,6 +516,7 @@ struct AppState {
     /// Desktop and terminal color palette.
     pub palette_scheme: PaletteScheme,
     agent_catalog: AgentCatalog,
+    native_warmup: Option<NativeWarmup>,
     pub sidebar_visible: bool,
     compact_sidebar_open: bool,
     sidebar_focus: gpui::FocusHandle,
@@ -721,6 +722,7 @@ include!("state/05_finish_renaming_project.rs");
 include!("state/06_render_preview_tab.rs");
 include!("state/07_on_pane_input_changed.rs");
 include!("state/08_update_chat_mode.rs");
+include!("state/native_warmth.rs");
 include!("state/09_poll_agent_events.rs");
 include!("state/10_start_agent_turn.rs");
 include!("state/thread_coordination.rs");

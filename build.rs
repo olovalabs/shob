@@ -140,10 +140,9 @@ fn bundle_omp() {
         );
         staged.persist(&archive).expect("Cache desktop worker");
     }
-    let manifest: serde_json::Value = serde_json::from_str(include_str!(
-        "runtime/omp/packages/coding-agent/package.json"
-    ))
-    .expect("Read vendored runtime version");
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("runtime/packages/coding-agent/package.json"))
+            .expect("Read vendored runtime version");
     let version = manifest["version"]
         .as_str()
         .expect("Missing runtime version");
