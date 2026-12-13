@@ -76,6 +76,8 @@ mod file_preview;
 mod files_surface;
 mod git_hosting;
 mod git_workspace;
+#[cfg(target_os = "linux")]
+mod gui_instance;
 mod integrations;
 mod local_storage;
 mod logos;

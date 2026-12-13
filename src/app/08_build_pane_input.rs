@@ -291,6 +291,10 @@ fn launched_without_terminal() -> bool {
 }
 
 fn run_gui() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let Some(instance) = gui_instance::Instance::acquire()? else {
+        return Ok(());
+    };
     crate::acp_agents::refresh_installed_pi();
     let startup_error = Rc::new(std::cell::Cell::new(None));
     let report_error = Rc::clone(&startup_error);
@@ -934,6 +938,8 @@ fn run_gui() -> Result<()> {
                 cx,
                 #[cfg(target_os = "linux")]
                 platform.clone(),
+                #[cfg(target_os = "linux")]
+                instance,
             );
             cx.activate(true);
         });

@@ -348,7 +348,7 @@ If you choose a provider or ACP model for cleanup instead, Shob sends it the buf
 
 To dictate into another app, record a shortcut in **Settings → Voice → Desktop**. While Shob is open, press it once to record and again to stop. Shob applies your cleanup settings, puts the transcript on the clipboard, and pastes into the focused app. On Linux and Windows, choose **Terminal (Ctrl+Shift+V)** if the target uses that shortcut. On macOS, grant Shob Accessibility access. On Wayland, install `wl-clipboard`, approve the shortcut when saving it, and approve keyboard access on the first paste. The compositor must support the Global Shortcuts and Remote Desktop portals and layer-shell overlays.
 
-When a tray or menu-bar icon is available, closing the workspace window keeps Shob, its sessions, and desktop dictation running. Use **Open Shob** or **Quit Shob** from the icon. To turn this off, go to **Settings → Restore → Keep Shob running when the window closes**. This does not start Shob at login.
+When a tray or menu-bar icon is available, closing the workspace window keeps Shob, its sessions, and desktop dictation running. Use **Open Shob** or **Quit Shob** from the icon. On Linux, launching Shob again from the applications menu or running `shob gui` brings the existing workspace forward. To turn off background operation, go to **Settings → Restore → Keep Shob running when the window closes**. This does not start Shob at login.
 
 ### Idle sessions
 

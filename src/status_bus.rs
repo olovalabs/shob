@@ -178,7 +178,7 @@ pub fn start() -> std::io::Result<BusIdentity> {
     Ok(BusIdentity { socket, app_id })
 }
 
-fn peer_is_same_user(stream: &UnixStream) -> bool {
+pub(crate) fn peer_is_same_user(stream: &UnixStream) -> bool {
     #[cfg(target_os = "linux")]
     {
         let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };

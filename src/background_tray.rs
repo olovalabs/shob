@@ -31,6 +31,7 @@ pub(crate) fn install(
     window: AnyWindowHandle,
     cx: &mut App,
     #[cfg(target_os = "linux")] platform: std::rc::Rc<dyn gpui::Platform>,
+    #[cfg(target_os = "linux")] instance: crate::gui_instance::Instance,
 ) {
     let (events, incoming) = channel::bounded(8);
     let available = Arc::new(AtomicBool::new(false));
@@ -50,8 +51,7 @@ pub(crate) fn install(
     let tray = native::register(events).inspect(|_| available.store(true, Ordering::Release));
 
     cx.spawn(async move |cx| {
-        #[cfg(target_os = "linux")]
-        let tray = tray.await;
+        #[cfg(not(target_os = "linux"))]
         let Ok(_tray) = tray else {
             return;
         };
@@ -65,6 +65,17 @@ pub(crate) fn install(
                 tray.wayland.replace(Some(wayland));
             });
         }
+        #[cfg(target_os = "linux")]
+        cx.spawn(async move |cx| {
+            while let Ok(token) = instance.next_activation().await {
+                cx.update(|cx| {
+                    let _ = window.update(cx, |_, window, cx| reopen(window, cx, token));
+                });
+            }
+        })
+        .detach();
+        #[cfg(target_os = "linux")]
+        let _tray = tray.await;
         while let Ok(action) = incoming.recv().await {
             cx.update(|cx| match action {
                 #[cfg(not(target_os = "linux"))]
@@ -73,7 +84,9 @@ pub(crate) fn install(
                 }
                 #[cfg(target_os = "linux")]
                 Action::Open(token) => {
-                    let _ = window.update(cx, |_, window, cx| reopen(window, cx, token));
+                    if may_reopen(cx) {
+                        let _ = window.update(cx, |_, window, cx| reopen(window, cx, token));
+                    }
                 }
                 Action::Quit => cx.quit(),
                 #[cfg(target_os = "linux")]
@@ -133,7 +146,7 @@ fn may_reopen(cx: &App) -> bool {
 
 #[cfg(target_os = "linux")]
 fn reopen(window: &Window, cx: &App, token: Option<String>) {
-    if may_reopen(cx) && !window.is_window_active() {
+    if !window.is_window_active() {
         skip_taskbar(cx, false);
         if !token.is_some_and(|token| {
             cx.global::<TrayState>()
