@@ -826,13 +826,24 @@ impl AppState {
                             Button::new("agent-retry")
                                 .small()
                                 .outline()
-                                .label("Retry")
+                                .label(
+                                    if pane
+                                        .chat
+                                        .retry_prompt
+                                        .as_ref()
+                                        .is_some_and(|retry| retry.resume)
+                                    {
+                                        "Resume"
+                                    } else {
+                                        "Retry"
+                                    },
+                                )
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         this.retry_agent_turn(id, cx)
                                     }),
                                 )
-                                .disabled(pane.chat.retry_prompt.is_none() || missing_folder),
+                                .disabled(missing_folder || !self.can_retry_agent_turn(pane)),
                         )
                         .when(missing_folder, |actions| {
                             actions.child(
@@ -953,17 +964,32 @@ impl AppState {
         .detach();
     }
 
+    fn can_retry_agent_turn(&self, pane: &TerminalPane) -> bool {
+        !pane.chat.running
+            && pane.chat.retry_prompt.as_ref().is_some_and(|retry| {
+                (retry.mode == agent_bridge::TurnMode::Plan) == pane.chat.plan_mode
+                    && (retry.images.is_empty()
+                        || (self.settings.send_native_image_attachments
+                            && retry.model == pane.chat.selected_model))
+            })
+    }
+
     fn retry_agent_turn(&mut self, pane_id: usize, cx: &mut Context<Self>) {
-        let Some(pane) = self.pane_ref(pane_id) else {
+        let Some(pane) = self
+            .pane_ref(pane_id)
+            .filter(|pane| self.can_retry_agent_turn(pane))
+        else {
             return;
         };
-        if pane.chat.running {
-            return;
-        }
-        let Some(prompt) = pane.chat.retry_prompt.clone() else {
+        let Some(retry) = pane.chat.retry_prompt.clone() else {
             return;
         };
         let cwd = self.agent_working_directory(pane);
-        self.start_agent_turn(pane_id, prompt, cwd, cx);
+        let prompt = if retry.resume {
+            "Resume the interrupted task. Inspect the current state and prior tool results first. Do not repeat completed or irreversible actions. Verify the remaining work.".to_owned()
+        } else {
+            retry.text
+        };
+        self.start_agent_turn_with_images(pane_id, prompt, cwd, retry.mode, retry.images, cx);
     }
 }

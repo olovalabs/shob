@@ -280,6 +280,8 @@ Use `/thinking inherit` for Pi’s default reasoning effort or select an explici
 
 Use `/compact` between turns in an active native Pi conversation to summarize older model context without removing the visible transcript. It can make a model request and incur usage. It is not available for ACP agents.
 
+In Pi chat, Bash and PowerShell tool calls default to a 10-minute timeout unless the call specifies one. Use a terminal pane for persistent servers. **Stop** also cancels a pending provider retry. After a failure, **Retry** resends the request; once a tool has started, **Resume** asks the agent to inspect prior work before continuing. Neither action runs automatically. Image retries are kept in memory for the failed turn only and require the same model and image opt-in.
+
 While Pi is working in standard native chat, use `/follow-up your message` to queue one plain-text message after the current work. Shob keeps its normal editable queue for other messages. A native follow-up that cannot be confirmed returns as a paused draft rather than being resent automatically.
 
 ### Skills

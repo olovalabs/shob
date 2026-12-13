@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[path = "agent_bridge/pi_host.rs"]
 mod pi_host;
 use pi_host::Host;
+#[path = "agent_bridge/pi_run.rs"]
+mod pi_run;
+use pi_run::PiRun;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -45,7 +48,7 @@ impl LiveFollowUp {
     fn observe(&mut self, record: &Value, writer: &AgentWriter) -> Option<bool> {
         match record["type"].as_str() {
             Some("agent_start") => self.streaming = true,
-            Some("agent_end") if record["willRetry"] != true => self.streaming = false,
+            Some("agent_settled") => self.streaming = false,
             _ => {}
         }
         let pending = self.pending.as_mut()?;
@@ -75,13 +78,17 @@ impl LiveFollowUp {
                 }
             }
             Some("response") if record["id"] == FOLLOW_UP_ID => {
+                if record["success"] == true && record["data"]["disposition"] == "handled" {
+                    self.pending = None;
+                    return Some(true);
+                }
                 if record["success"] != true || record["data"]["disposition"] != "queued" {
                     self.pending = None;
                     return Some(false);
                 }
                 pending.acknowledged = true;
             }
-            Some("response") if record["id"] == FOLLOW_CLEAR_ID && record["success"] == true => {
+            Some("response") if record["id"] == FOLLOW_CLEAR_ID => {
                 self.pending = None;
                 return Some(false);
             }
@@ -299,6 +306,7 @@ struct ModelControl {
     levels: Option<Arc<[String]>>,
     inherited: Option<String>,
     applied: Option<String>,
+    thinking_request: Option<String>,
 }
 
 impl ModelControl {
@@ -306,6 +314,7 @@ impl ModelControl {
         self.confirmed = selector;
         self.inherited = level.map(str::to_owned);
         self.applied = self.inherited.clone();
+        self.thinking_request = None;
         self.levels = None;
     }
 
@@ -333,6 +342,7 @@ impl ModelControl {
 
 enum Lifecycle {
     Ready,
+    Cancel,
     Stop,
 }
 
@@ -440,10 +450,11 @@ impl RpcAgentBridge {
         self.host.thinking_rpc(true);
         if state.applied.as_deref() != Some(level) {
             let level = level.to_owned();
+            let id = format!("shob-thinking-{}", self.next_id);
             if self
                 .writer
                 .send_json(json!({
-                    "type":"set_thinking_level","id":"shob-thinking","level":level
+                    "type":"set_thinking_level","id":id,"level":level
                 }))
                 .is_err()
             {
@@ -451,6 +462,7 @@ impl RpcAgentBridge {
                 return;
             }
             state.applied = Some(level);
+            state.thinking_request = Some(id);
         }
     }
 
@@ -561,13 +573,11 @@ impl RpcAgentBridge {
         let model_id = Arc::new(Mutex::new(model.map(str::to_owned)));
         let model_control = Arc::new(Mutex::new(ModelControl::default()));
         let worker_control = Arc::clone(&model_control);
-        let (stop, stopped) = mpsc::sync_channel(2);
+        let (stop, stopped) = mpsc::sync_channel(4);
         let cleanup = Arc::new(Cleanup::default());
         let cleaned = Arc::clone(&cleanup);
         let installed = binary.is_some();
-        if installed {
-            writer.send_json(json!({"type":"get_available_thinking_levels","id":"shob-levels"}))?;
-        } else {
+        if !installed {
             request_session_stats(&writer)?;
         }
         let compacting = Arc::new(AtomicBool::new(false));
@@ -596,7 +606,7 @@ impl RpcAgentBridge {
                         .unwrap_or_else(|e| e.into_inner());
                 }
             }
-            if stopped.try_recv().is_ok() {
+            if matches!(stopped.try_recv(), Ok(Lifecycle::Stop)) {
                 worker_writer.close();
                 drop(stdin_tx);
                 worker_writer.shutdown();
@@ -693,7 +703,13 @@ impl RpcAgentBridge {
                 let mut first_record = true;
                 let mut response_model = None;
                 let mut effort_state = None;
+                let mut generation = 0u64;
+                let mut state_id = String::from("shob-session");
+                let mut levels_id = String::from("shob-levels");
                 let mut accounting = SessionAccounting::default();
+                let mut run = PiRun::default();
+                let mut stats_pending = !installed;
+                let mut refresh_stats = false;
                 let failure = loop {
                     if let Some(pipe) = stdin.as_mut()
                         && first_record
@@ -715,12 +731,24 @@ impl RpcAgentBridge {
                         Err(error) => break Some(format!("Failed reading Pi RPC output: {error}")),
                         _ => {}
                     }
-                    let parse_start = std::time::Instant::now();
+                    let parse_start = crate::stream_timing::enabled().then(std::time::Instant::now);
+                    if !first_record && let Some(event) = stream_delta(&line) {
+                        if let Some(start) = parse_start {
+                            crate::stream_timing::record_since("bridge.rpc.decode", start);
+                        }
+                        run.observe_delta(&event);
+                        if !emit_delta(&reader_events, trace_id, event) {
+                            break None;
+                        }
+                        continue;
+                    }
                     let record: Value = match serde_json::from_str(&line) {
                         Ok(record) => record,
                         Err(error) => break Some(format!("Invalid Pi RPC output: {error}")),
                     };
-                    crate::stream_timing::record_since("bridge.rpc.decode", parse_start);
+                    if let Some(start) = parse_start {
+                        crate::stream_timing::record_since("bridge.rpc.decode", start);
+                    }
                     if first_record {
                         first_record = false;
                         crate::stream_timing::record_for_trace(
@@ -758,7 +786,10 @@ impl RpcAgentBridge {
                         }
                         continue;
                     }
-                    if record["type"] == "response" && record["id"] == "shob-switch" {
+                    if record["type"] == "response"
+                        && record["id"] == "shob-switch"
+                        && record["command"] == "set_model"
+                    {
                         let next = (record["success"] == true)
                             .then(|| RpcResponseModel::from_pi_model(&record["data"]))
                             .flatten();
@@ -772,18 +803,25 @@ impl RpcAgentBridge {
                                 Some(next.selector());
                             response_model = Some(next);
                         }
-                        let _ =
-                            reply_writer.send_json(json!({"type":"get_state","id":"shob-session"}));
+                        generation = generation.wrapping_add(1);
+                        state_id = format!("shob-session-{generation}");
+                        levels_id = format!("shob-levels-{generation}");
+                        let _ = reply_writer.send_json(json!({"type":"get_state","id":state_id}));
                         emit(&reader_events, AgentEvent::NativePiCapabilities);
                         continue;
                     }
-                    if record["type"] == "response" && record["id"] == "shob-thinking" {
-                        if record["success"] != true {
-                            worker_control
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .applied = None;
-                            worker_host.thinking_rpc(false);
+                    if record["type"] == "response" && record["command"] == "set_thinking_level" {
+                        let mut control = worker_control.lock().unwrap_or_else(|e| e.into_inner());
+                        if control
+                            .thinking_request
+                            .as_deref()
+                            .is_some_and(|id| record["id"] == id)
+                        {
+                            control.thinking_request = None;
+                            if record["success"] != true {
+                                control.applied = None;
+                                worker_host.thinking_rpc(false);
+                            }
                         }
                         continue;
                     }
@@ -792,7 +830,9 @@ impl RpcAgentBridge {
                     if follow_response
                         || matches!(
                             record["type"].as_str(),
-                            Some("agent_start" | "agent_end" | "queue_update" | "message_start")
+                            Some(
+                                "agent_start" | "agent_settled" | "queue_update" | "message_start"
+                            )
                         )
                     {
                         let follow_up = worker_follow_up
@@ -810,6 +850,9 @@ impl RpcAgentBridge {
                         continue;
                     }
                     if record["type"] == "response" && record["command"] == "get_state" {
+                        if record["id"] != state_id {
+                            continue;
+                        }
                         response_model = RpcResponseModel::from_pi_model(&record["data"]["model"]);
                         if let Some(id) = record["data"]["sessionId"].as_str() {
                             *worker_session.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -819,21 +862,28 @@ impl RpcAgentBridge {
                             *worker_model.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(format!("{}/{}", model.provider, model.id));
                         }
-                        if installed {
-                            effort_state = Some(record["data"].clone());
-                        } else if record["success"] == true && response_model.is_some() {
-                            worker_control
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .observe_state(
-                                    response_model.as_ref().map(RpcResponseModel::selector),
-                                    record["data"]["thinkingLevel"].as_str(),
-                                );
+                        if record["success"] == true && (installed || response_model.is_some()) {
+                            if installed {
+                                effort_state = Some(record["data"].clone());
+                            } else {
+                                worker_control
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .observe_state(
+                                        response_model.as_ref().map(RpcResponseModel::selector),
+                                        record["data"]["thinkingLevel"].as_str(),
+                                    );
+                            }
                             let _ = reply_writer.send_json(
-                                json!({"type":"get_available_thinking_levels","id":"shob-levels"}),
+                                json!({"type":"get_available_thinking_levels","id":levels_id}),
                             );
                         }
-                    } else if record["id"] == "shob-levels" && record["type"] == "response" {
+                    } else if record["type"] == "response"
+                        && record["command"] == "get_available_thinking_levels"
+                    {
+                        if record["id"] != levels_id {
+                            continue;
+                        }
                         if installed {
                             if let Some(state) = effort_state.take() {
                                 let effort =
@@ -867,11 +917,17 @@ impl RpcAgentBridge {
                             {
                                 emit(&reader_events, AgentEvent::PiSessionStats(stats));
                             }
+                            stats_pending = std::mem::take(&mut refresh_stats)
+                                && request_session_stats(&reply_writer).is_ok();
                             continue;
                         }
                         if record["id"] == COMPACT_ID && record["command"] == "compact" {
                             if worker_compacting.swap(false, Ordering::AcqRel) {
-                                let _ = request_session_stats(&reply_writer);
+                                if stats_pending {
+                                    refresh_stats = true;
+                                } else {
+                                    stats_pending = request_session_stats(&reply_writer).is_ok();
+                                }
                                 worker_host.active.store(false, Ordering::Release);
                                 let message = if record["success"] == true {
                                     "Context compacted. The Shob transcript is unchanged."
@@ -920,7 +976,29 @@ impl RpcAgentBridge {
                             continue;
                         }
                         let project_start = std::time::Instant::now();
-                        let decoded = decode_event_with_model(&record, response_model.as_ref());
+                        if !installed
+                            && record["type"] == "compaction_end"
+                            && record["reason"] != "manual"
+                            && record["result"].is_object()
+                        {
+                            if stats_pending {
+                                refresh_stats = true;
+                            } else {
+                                stats_pending = request_session_stats(&reply_writer).is_ok();
+                            }
+                            turns_since_stats = 0;
+                        }
+                        let was_retrying = run.retrying;
+                        let decoded = if record["type"] == "agent_settled"
+                            && worker_host.cancelling.load(Ordering::Acquire) != 0
+                        {
+                            run.settle(true)
+                        } else {
+                            run.decode(&record, response_model.as_ref())
+                        };
+                        if run.retrying != was_retrying {
+                            worker_host.retrying.store(run.retrying, Ordering::Release);
+                        }
                         crate::stream_timing::record_since("bridge.rpc.project", project_start);
                         for event in decoded {
                             if matches!(event, AgentEvent::Done) {
@@ -930,12 +1008,14 @@ impl RpcAgentBridge {
                                 if !installed {
                                     turns_since_stats = turns_since_stats.saturating_add(1);
                                     // Pi totals scan the full session; live deltas cover ordinary turns.
-                                    if turns_since_stats >= 8 {
-                                        let _ = request_session_stats(&reply_writer);
+                                    if turns_since_stats >= 8 && !stats_pending {
+                                        stats_pending =
+                                            request_session_stats(&reply_writer).is_ok();
                                         turns_since_stats = 0;
                                     }
                                 }
                                 worker_host.active.store(false, Ordering::Release);
+                                worker_host.cancelling.store(0, Ordering::Release);
                             }
                             if !installed && let AgentEvent::Usage(usage) = &event {
                                 accounting.observe(usage);
@@ -959,17 +1039,11 @@ impl RpcAgentBridge {
                                 continue;
                             }
                             match &event {
-                                AgentEvent::Text(text) if !text.is_empty() => {
-                                    crate::stream_timing::turn_delta_arrived(
-                                        trace_id,
-                                        crate::stream_timing::DeltaKind::Answer,
-                                    )
-                                }
-                                AgentEvent::Thinking(text) if !text.is_empty() => {
-                                    crate::stream_timing::turn_delta_arrived(
-                                        trace_id,
-                                        crate::stream_timing::DeltaKind::Reasoning,
-                                    )
+                                AgentEvent::Text(_) | AgentEvent::Thinking(_) => {
+                                    if !emit_delta(&reader_events, trace_id, event) {
+                                        break;
+                                    }
+                                    continue;
                                 }
                                 AgentEvent::ToolStart { name, .. } => {
                                     crate::stream_timing::turn_tool_started(trace_id, name)
@@ -996,12 +1070,37 @@ impl RpcAgentBridge {
                 worker_host.cancel();
                 failure
             });
-            let startup = stopped.recv_timeout(std::time::Duration::from_secs(30));
-            if matches!(startup, Ok(Lifecycle::Ready)) {
-                let _ = stopped.recv();
-            }
+            let mut ready = false;
+            let timeout = loop {
+                let cancelling = worker_host.cancelling.load(Ordering::Acquire);
+                let signal = if cancelling != 0 {
+                    stopped.recv_timeout(std::time::Duration::from_secs(10))
+                } else if !ready {
+                    stopped.recv_timeout(std::time::Duration::from_secs(30))
+                } else {
+                    stopped
+                        .recv()
+                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                };
+                match signal {
+                    Ok(Lifecycle::Ready) => ready = true,
+                    Ok(Lifecycle::Cancel) => continue,
+                    Ok(Lifecycle::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if worker_host.cancelling.load(Ordering::Acquire) != cancelling {
+                            continue;
+                        }
+                        break Some(if cancelling == 0 {
+                            "Pi startup timed out"
+                        } else {
+                            "Pi did not respond to cancellation. The session was stopped."
+                        });
+                    }
+                }
+            };
             worker_host.cancel();
-            terminate(&mut child);
+            worker_writer.request_eof();
+            terminate(&mut child, ready && timeout.is_none());
             worker_writer.shutdown();
             let failure = reader.join().ok().flatten();
             let _ = stderr_thread.join();
@@ -1009,13 +1108,8 @@ impl RpcAgentBridge {
                 String::from_utf8_lossy(&stderr.lock().unwrap_or_else(|e| e.into_inner()))
                     .trim()
                     .to_owned();
-            let mut error = failure.unwrap_or_else(|| {
-                if startup.is_err() {
-                    "Pi startup timed out".into()
-                } else {
-                    "Pi process exited".into()
-                }
-            });
+            let mut error =
+                failure.unwrap_or_else(|| timeout.unwrap_or("Pi process exited").into());
             if !diagnostic.is_empty() {
                 error.push_str(&format!(": {diagnostic}"));
             }
@@ -1090,7 +1184,7 @@ impl RpcAgentBridge {
         context: Option<String>,
         suffix: Option<Arc<str>>,
         mode: TurnMode,
-        images: Vec<Value>,
+        images: Arc<[Value]>,
     ) -> Result<(), String> {
         if self.closed {
             return Err("The Pi process has exited".into());
@@ -1197,6 +1291,9 @@ impl RpcAgentBridge {
         if self.closed {
             return Err("The Pi process has exited".into());
         }
+        if !self.host.active.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.host.cancel();
         if let Some(pending) = self
             .follow_up
@@ -1207,10 +1304,32 @@ impl RpcAgentBridge {
         {
             pending.cancelled = true;
         }
-        self.writer.send_json(json!({"type":"clear_queue"}))?;
-        self.next_id = self.next_id.wrapping_add(1);
-        self.writer
-            .send_json(json!({"type":"abort","id":format!("shob-{}", self.next_id)}))
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        if self
+            .host
+            .cancelling
+            .compare_exchange(0, self.next_id, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Ok(());
+        }
+        if let Err(error) = self
+            .writer
+            .cancel_run(self.next_id, self.host.retrying.load(Ordering::Acquire))
+        {
+            self.host.cancelling.store(0, Ordering::Release);
+            return Err(error);
+        }
+        if !self.host.active.load(Ordering::Acquire) {
+            self.host.cancelling.store(0, Ordering::Release);
+        } else {
+            let _ = self.stop.try_send(Lifecycle::Cancel);
+        }
+        Ok(())
+    }
+
+    pub(super) fn poll_stream(&self) -> Vec<AgentEvent> {
+        drain_stream(&self.events)
     }
 
     pub(crate) fn poll(&mut self) -> Vec<AgentEvent> {
@@ -1231,13 +1350,23 @@ impl RpcAgentBridge {
 impl Drop for RpcAgentBridge {
     fn drop(&mut self) {
         self.events.close();
+        let _ = self.cancel();
         self.writer.close();
         self.host.cancel();
         let _ = self.stop.try_send(Lifecycle::Stop);
     }
 }
 
-fn terminate(child: &mut Child) {
+fn terminate(child: &mut Child, graceful: bool) {
+    if graceful {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
     #[cfg(unix)]
     unsafe {
         libc::kill(-(child.id() as i32), libc::SIGKILL);
@@ -1248,6 +1377,67 @@ fn terminate(child: &mut Child) {
 
 fn request_session_stats(writer: &AgentWriter) -> Result<(), String> {
     writer.send_json(json!({"type":"get_session_stats","id":SESSION_STATS_ID}))
+}
+
+// Pi's full projection repeats the accumulated answer twice. Skip both
+// snapshots without constructing a JSON tree or copying the delta again.
+fn stream_delta(line: &str) -> Option<AgentEvent> {
+    if !line.starts_with(r#"{"type":"message_update","#) {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Update {
+        assistant_message_event: Delta,
+        parent_tool_call_id: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Delta {
+        r#type: Kind,
+        delta: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Kind {
+        TextDelta,
+        ThinkingDelta,
+    }
+    let update: Update = serde_json::from_str(line).ok()?;
+    if update.parent_tool_call_id.is_some() {
+        return None;
+    }
+    let delta = update.assistant_message_event;
+    Some(match delta.r#type {
+        Kind::TextDelta => AgentEvent::Text(delta.delta),
+        Kind::ThinkingDelta => AgentEvent::Thinking(delta.delta),
+    })
+}
+
+fn emit_delta(events: &EventQueue<AgentEvent>, trace: u64, event: AgentEvent) -> bool {
+    use crate::stream_timing::DeltaKind;
+    match &event {
+        AgentEvent::Text(text) if !text.is_empty() => {
+            crate::stream_timing::turn_delta_arrived(trace, DeltaKind::Answer);
+        }
+        AgentEvent::Thinking(text) if !text.is_empty() => {
+            crate::stream_timing::turn_delta_arrived(trace, DeltaKind::Reasoning);
+        }
+        _ => {}
+    }
+    if events.send_blocking(event).is_err() {
+        return false;
+    }
+    super::wake(Some(trace));
+    true
+}
+
+fn drain_stream(events: &EventQueue<AgentEvent>) -> Vec<AgentEvent> {
+    let (batch, more) =
+        events.drain_while(|event| matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_)));
+    if more {
+        super::signal_wake();
+    }
+    coalesce_events(batch)
 }
 
 fn emit(events: &EventQueue<AgentEvent>, event: AgentEvent) -> bool {
@@ -1327,7 +1517,41 @@ pub(crate) fn decode_usage_with_model(
 
 #[cfg(test)]
 pub(super) fn decode_event(record: &Value) -> Vec<AgentEvent> {
-    decode_event_with_model(record, None)
+    PiRun::default().decode(record, None)
+}
+
+fn shell_result(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
+    let AgentEvent::ToolEnd {
+        id: Some(id),
+        name,
+        output,
+        failed,
+    } = event
+    else {
+        return None;
+    };
+    if !matches!(name.as_str(), "bash" | "powershell") {
+        return None;
+    }
+    let data = &record["result"]["structuredContent"];
+    // Pi 1.10 returns only a diagnostic suffix on timeout and abort.
+    let last = if *failed {
+        output.trim_end().lines().next_back().unwrap_or_default()
+    } else {
+        ""
+    };
+    let outcome = super::ShellOutcome {
+        duration_ms: record["durationMs"].as_u64(),
+        exit_code: data["exit_code"].as_i64(),
+        cancelled: data["cancelled"] == true || last == "Command aborted",
+        timed_out: data["timed_out"] == true || last.starts_with("Command timed out after "),
+        truncated: data["truncated"] == true
+            || record["result"]["details"]["truncation"]["truncated"] == true,
+    };
+    (outcome != super::ShellOutcome::default()).then(|| AgentEvent::ShellResult {
+        tool_id: id.clone(),
+        outcome,
+    })
 }
 
 fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> Vec<AgentEvent> {
@@ -1337,9 +1561,12 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             let command = record["command"].as_str().unwrap_or("command");
             if record["success"] == false {
                 let error = record["error"].as_str().unwrap_or("unknown error");
-                events.push(AgentEvent::Error(format!("Pi {command}: {error}")));
+                let message = format!("Pi {command}: {error}");
                 if command == "prompt" {
+                    events.push(AgentEvent::Error(message));
                     events.push(AgentEvent::Done);
+                } else {
+                    events.push(AgentEvent::Status(message));
                 }
             } else if command == "prompt" && record["data"]["disposition"] == "handled" {
                 events.push(AgentEvent::Done);
@@ -1356,12 +1583,6 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
                 && let Some(usage) = decode_usage_with_model(message, model)
             {
                 events.push(AgentEvent::Usage(usage));
-            }
-            if message["role"] == "assistant" && message["stopReason"] == "error" {
-                let error = message["errorMessage"]
-                    .as_str()
-                    .unwrap_or("The agent encountered an error");
-                events.push(AgentEvent::Error(error.to_owned()));
             }
         }
         "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
@@ -1383,10 +1604,11 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
                 }
             }
             if let Some(event) = decode_tool_event(record) {
+                let shell = shell_result(record, &event);
                 events.push(event);
+                events.extend(shell);
             }
         }
-        "agent_settled" => events.push(AgentEvent::Done),
         "extension_error" => {
             let error = record["error"]
                 .as_str()
@@ -1401,6 +1623,30 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
 #[cfg(test)]
 mod model_control_tests {
     use super::*;
+
+    #[test]
+    fn direct_stream_preserves_nested_and_structural_boundaries() {
+        let queue = EventQueue::default();
+        let full = r#"{"type":"message_update","message":{"content":"prefix hello"},"assistantMessageEvent":{"type":"text_delta","partial":{"text":"prefix hello"},"delta":"hello\n\u2728"}}"#;
+        let thinking = r#"{"type":"message_update","assistantMessageEvent":{"delta":"why","type":"thinking_delta"}}"#;
+        let nested = r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"child"},"parentToolCallId":"nested"}"#;
+        assert!(stream_delta(nested).is_none());
+        queue
+            .send_blocking(stream_delta(thinking).unwrap())
+            .unwrap();
+        queue.send_blocking(stream_delta(full).unwrap()).unwrap();
+        queue.send_blocking(AgentEvent::Done).unwrap();
+        queue.send_blocking(stream_delta(full).unwrap()).unwrap();
+        assert!(matches!(
+            &drain_stream(&queue)[..],
+            [AgentEvent::Thinking(a), AgentEvent::Text(b)] if a == "why" && b == "hello\n\u{2728}"
+        ));
+        assert!(drain_stream(&queue).is_empty());
+        assert!(matches!(
+            &queue.drain().0[..],
+            [AgentEvent::Done, AgentEvent::Text(_)]
+        ));
+    }
 
     #[test]
     fn follow_up_is_not_delivered_until_pi_starts_its_user_message() {
@@ -1457,6 +1703,11 @@ mod model_control_tests {
         assert_eq!(queue.observe(&json!({
             "type":"response","id":FOLLOW_UP_ID,"success":true,"data":{"disposition":"queued"}
         }), &writer), None);
+        assert!(!queue.pending.as_ref().unwrap().clearing);
+        assert_eq!(
+            queue.observe(&json!({"type":"agent_settled"}), &writer),
+            None
+        );
         assert!(queue.pending.as_ref().unwrap().clearing);
         assert_eq!(
             queue.observe(
@@ -1574,20 +1825,27 @@ mod tests {
 
     #[test]
     fn usage_finalized_rpc_message_includes_failed_request_tokens() {
-        let events = decode_event(&json!({
-            "type": "message_end",
-            "message": {
-                "role": "assistant", "stopReason": "error", "errorMessage": "interrupted",
-                "usage": {
-                    "input": 10, "output": 3, "cacheRead": 20, "cacheWrite": 5,
-                    "cost": {"total": 0.001}
+        let mut run = PiRun::default();
+        let events = run.decode(
+            &json!({
+                "type": "message_end",
+                "message": {
+                    "role": "assistant", "stopReason": "error", "errorMessage": "interrupted",
+                    "usage": {
+                        "input": 10, "output": 3, "cacheRead": 20, "cacheWrite": 5,
+                        "cost": {"total": 0.001}
+                    }
                 }
-            }
-        }));
+            }),
+            None,
+        );
         assert!(matches!(&events[..], [
-            AgentEvent::Usage(usage), AgentEvent::Error(error)
+            AgentEvent::Usage(usage)
         ] if usage.input == 10 && usage.output == 3 && usage.cache_read == 20
-            && usage.cache_write == 5 && usage.cost == Some(0.001) && error == "interrupted"));
+            && usage.cache_write == 5 && usage.cost == Some(0.001)));
+        assert!(
+            matches!(&run.decode(&json!({"type":"agent_settled"}), None)[..], [AgentEvent::Error(error), AgentEvent::Done] if error == "interrupted")
+        );
         let events = decode_event(&json!({
             "type": "message_end",
             "message": {"role": "assistant", "usage": {"input": 2, "cost": {"total": 0.0}}}
@@ -1611,6 +1869,59 @@ mod tests {
         assert_eq!(usage.response.unwrap().context_limit, None);
     }
     #[test]
+    fn pi_final_text_reconciles_fast_and_normal_deltas_without_duplicates() {
+        let mut run = PiRun::default();
+        let end = json!({"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"café"}]}});
+        run.observe_delta(&AgentEvent::Text("ca".into()));
+        assert!(matches!(&run.decode(&end, None)[..], [AgentEvent::Text(s)] if s == "fé"));
+        run.decode(&json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"cafe"}}),None);
+        assert!(
+            matches!(&run.decode(&end, None)[..], [AgentEvent::CorrectText { previous_bytes:4, text }] if text == "café")
+        );
+        run.observe_delta(&AgentEvent::Text("café".into()));
+        assert!(run.decode(&end, None).is_empty());
+    }
+
+    #[test]
+    fn pi_recovery_and_cancellation_are_finalized_only_at_settlement() {
+        let mut run = PiRun::default();
+        let mut feed = |event: Value| run.decode(&event, None);
+        let failure = json!({"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"busy"}});
+        let settled = json!({"type":"agent_settled","aborted":false});
+        assert!(feed(failure.clone()).is_empty());
+        assert!(matches!(
+            &feed(json!({"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000}))[..],
+            [AgentEvent::Status(_)]
+        ));
+        feed(json!({"type":"auto_retry_end","success":true}));
+        assert!(matches!(&feed(settled.clone())[..], [AgentEvent::Done]));
+        feed(failure.clone());
+        feed(json!({"type":"compaction_end","reason":"overflow","willRetry":true,"result":{}}));
+        feed(json!({"type":"message_end","message":{"role":"assistant","stopReason":"stop"}}));
+        assert!(matches!(&feed(settled.clone())[..], [AgentEvent::Done]));
+        feed(failure);
+        feed(json!({"type":"auto_retry_end","success":false,"finalError":"exhausted"}));
+        assert!(
+            matches!(&feed(settled.clone())[..], [AgentEvent::Error(e), AgentEvent::Done] if e == "exhausted")
+        );
+        feed(json!({"type":"message_end","message":{"role":"assistant","stopReason":"length"}}));
+        feed(json!({"type":"auto_retry_end","success":true}));
+        assert!(matches!(
+            &feed(settled)[..],
+            [AgentEvent::Error(_), AgentEvent::Done]
+        ));
+        assert!(matches!(
+            &feed(json!({"type":"agent_settled","aborted":true}))[..],
+            [AgentEvent::Cancelled, AgentEvent::Done]
+        ));
+        feed(json!({"type":"auto_retry_end","success":false,"finalError":"Retry cancelled"}));
+        assert!(matches!(
+            &run.settle(true)[..],
+            [AgentEvent::Cancelled, AgentEvent::Done]
+        ));
+    }
+
+    #[test]
     fn rpc_tool_results_keep_call_details_and_error_output() {
         let output = "Invalid arguments for read. Correct the path and call the tool again.";
         let events = decode_event(&json!({
@@ -1624,6 +1935,19 @@ mod tests {
             AgentEvent::ToolEnd { id: Some(id), name, output: text, failed: true }
         ] if id == "call-1" && name == "read" && text == output));
 
+        let shell = json!({"type":"tool_execution_end","toolCallId":"shell","toolName":"bash","durationMs":255,"isError":true,"result":{"content":[{"type":"text","text":"one\ntwo"}],"structuredContent":{"exit_code":7,"truncated":true}}});
+        assert!(
+            matches!(&decode_event(&shell)[..], [AgentEvent::ToolEnd { failed:true, .. }, AgentEvent::ShellResult { outcome, .. }] if outcome.exit_code == Some(7) && outcome.truncated && outcome.duration_ms == Some(255))
+        );
+        for (suffix, cancelled) in [
+            ("Command aborted", true),
+            ("Command timed out after 1 seconds", false),
+        ] {
+            let result = json!({"type":"tool_execution_end","toolName":"bash","toolCallId":"shell","isError":true,"result":{"content":[{"type":"text","text":format!("begin\n\n\n{suffix}")}]}});
+            assert!(
+                matches!(&decode_event(&result)[..], [_, AgentEvent::ShellResult { outcome, .. }] if outcome.cancelled == cancelled && outcome.timed_out != cancelled)
+            );
+        }
         let record = json!({"type":"tool_execution_end","toolCallId":"script","toolName":"codemode","durationMs":9,"result":{"content":[{"type":"text","text":"contents"}],"details":{"calls":[{"name":"read","status":"ok","durationMs":5}]}}});
         let mut previews = crate::acp_session::NestedPreviews::default();
         assert!(
@@ -1680,7 +2004,7 @@ mod tests {
         let prompt = "x".repeat(4 * 1024 * 1024);
         let start = Instant::now();
         bridge
-            .send_turn(&prompt, None, None, None, TurnMode::Chat, Vec::new())
+            .send_turn(&prompt, None, None, None, TurnMode::Chat, Arc::default())
             .unwrap();
         let prompt_time = start.elapsed();
         let start = Instant::now();

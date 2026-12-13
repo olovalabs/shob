@@ -590,6 +590,7 @@ fn update_chat_tool(
             text: String::new(),
             plan_id: None,
             tool: Some(ChatTool {
+                shell: None,
                 workers,
                 worker_position,
                 web_sources: if state == ToolState::Completed {
@@ -1037,6 +1038,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 text: String::new(),
                 plan_id: None,
                 tool: Some(ChatTool {
+                    shell: None,
                     workers: Vec::new(),
                     worker_position: None,
                     web_sources: Vec::new(),
@@ -1164,6 +1166,35 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         agent_bridge::AgentEvent::Thinking(text) => (ChatRole::Thinking, text),
         agent_bridge::AgentEvent::Status(text) => (ChatRole::Status, text),
         agent_bridge::AgentEvent::Tool(text) => (ChatRole::Tool, text),
+        agent_bridge::AgentEvent::CorrectText { previous_bytes, text } => {
+            if let Some(last) = messages.last_mut().filter(|m| m.role == ChatRole::Assistant)
+                && let Some(start) = last.text.len().checked_sub(previous_bytes)
+                && last.text.is_char_boundary(start)
+            {
+                let message = Arc::make_mut(last);
+                message.text.replace_range(start.., &text);
+                message.stream = None;
+                message.streaming = false;
+                message.markdown.take();
+                message.literal.take();
+            }
+            return;
+        }
+        agent_bridge::AgentEvent::ShellResult { tool_id, outcome } => {
+            if let Some(index) = turn_tool_index(messages, &tool_id)
+                && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
+            {
+                tool.shell = Some(outcome);
+            }
+            return;
+        }
+        agent_bridge::AgentEvent::Cancelled => {
+            if messages.iter().rev().take_while(|m| m.role != ChatRole::User)
+                .any(|m| m.role == ChatRole::Status && m.text == STOPPED_TURN_STATUS) {
+                return;
+            }
+            (ChatRole::Status, "Run cancelled".into())
+        }
         agent_bridge::AgentEvent::Error(text) => (ChatRole::Error, text),
         // The session title is metadata, not transcript content.
         agent_bridge::AgentEvent::Title(_)

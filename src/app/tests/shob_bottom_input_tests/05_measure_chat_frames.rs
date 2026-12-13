@@ -97,10 +97,10 @@ fn measure_chat_frames(
             for _ in 0..deltas_per_frame {
                 let text = if frame % 4 == 3 { "x \n\n" } else { "x " };
                 let event = agent_bridge::AgentEvent::Text(text.into());
-                chat.observe_status(&event);
                 if frame_batched {
-                    assert!(append_chat_stream_delta(&mut chat.messages, ChatRole::Assistant, text, true));
+                    assert!(!chat.apply_stream_delta(event, turn_trace.unwrap(), false, true));
                 } else {
+                    chat.observe_status(&event);
                     push_chat_event(&mut chat.messages, event);
                 }
             }
@@ -474,7 +474,7 @@ fn loopback_provider_switch_keeps_context() {
 
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
-    agent_bridge::set_wake(Arc::new(move || {
+    agent_bridge::set_wake(Arc::new(move |_| {
         let _ = wake_tx.try_send(());
     }));
     let mut chat = PaneChat::default();
@@ -531,10 +531,10 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     use agent_bridge::{AgentBridge, AgentEvent, PermissionMode, TurnMode, TurnPrompt};
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
-    agent_bridge::set_wake(Arc::new(move || { let _ = wake_tx.try_send(()); }));
+    agent_bridge::set_wake(Arc::new(move |_| { let _ = wake_tx.try_send(()); }));
     let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full).unwrap();
     let mut run = |mode, text: &str| {
-        bridge.send_turn(TurnPrompt { text, enriched_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode, images: Vec::new() }).unwrap();
+        bridge.send_turn(TurnPrompt { text, enriched_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode, images: Default::default() }).unwrap();
         let mut events = Vec::new();
         loop {
             wake_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
@@ -606,7 +606,7 @@ fn loopback_tool_latency_benchmark() {
     ];
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
-    agent_bridge::set_wake(Arc::new(move || {
+    agent_bridge::set_wake(Arc::new(move |_| {
         let _ = wake_tx.try_send(());
     }));
     for (workload, prompt, tool, calls, expect_failure) in workloads {
@@ -727,7 +727,7 @@ fn loopback_tool_workflow_benchmark() {
     const SAMPLES: usize = 21;
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
-    agent_bridge::set_wake(Arc::new(move || {
+    agent_bridge::set_wake(Arc::new(move |_| {
         let _ = wake_tx.try_send(());
     }));
     let mut workloads = [
@@ -829,7 +829,7 @@ fn live_native_antigravity_smoke() {
 
     let cwd = std::env::current_dir().unwrap();
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
-    agent_bridge::set_wake(Arc::new(move || {
+    agent_bridge::set_wake(Arc::new(move |_| {
         let _ = wake_tx.try_send(());
     }));
     let start = Instant::now();
@@ -877,7 +877,7 @@ fn loopback_gemini_tool_round_trip() {
 
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
-    agent_bridge::set_wake(Arc::new(move || {
+    agent_bridge::set_wake(Arc::new(move |_| {
         let _ = wake_tx.try_send(());
     }));
     let mut chat = PaneChat {

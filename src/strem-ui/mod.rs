@@ -6,7 +6,45 @@ use std::sync::Arc;
 
 use gpui_component::text::{FencedBlock, TextViewStyle};
 
-pub(crate) use artifact::INSTRUCTIONS;
+const SLIDES: &str =
+    "Use a fenced `carousel` block with `<!-- slide -->` on its own line between Markdown slides.";
+
+fn requested_formats(prompt: &str) -> (bool, bool) {
+    use std::sync::LazyLock;
+    static CHART: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(shob-chart|(?:interactive|stacked)(?: bar)? charts?)\b").unwrap()
+    });
+    static CAROUSEL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(carousel|slide deck|markdown slides|multi-slide)\b").unwrap()
+    });
+    (CHART.is_match(prompt), CAROUSEL.is_match(prompt))
+}
+
+pub(crate) fn requests_format(prompt: &str) -> bool {
+    requested_formats(prompt) != (false, false)
+}
+
+pub(crate) fn prompt_suffix(prompt: &str, bot: Option<&Arc<str>>) -> Option<Arc<str>> {
+    let (chart, slides) = requested_formats(prompt);
+    if !chart && !slides {
+        return bot.cloned();
+    }
+    let mut suffix = String::new();
+    for part in [
+        bot.map(Arc::as_ref),
+        chart.then_some(artifact::INSTRUCTIONS),
+        slides.then_some(SLIDES),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !suffix.is_empty() {
+            suffix.push_str("\n\n");
+        }
+        suffix.push_str(part);
+    }
+    Some(suffix.into())
+}
 
 pub(crate) fn is_artifact_language(language: &str) -> bool {
     matches!(
@@ -55,5 +93,29 @@ pub(crate) fn parse(
         carousel::LANGUAGE => carousel::parse(source),
         mermaid::LANGUAGE => mermaid::parse(source),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_hints_are_scoped_to_the_request_and_keep_bot_instructions() {
+        let bot: Arc<str> = "Answer product questions.".into();
+        for prompt in [
+            "Fix the thread pool",
+            "Who are you?",
+            "Which agent are you?",
+        ] {
+            assert!(prompt_suffix(prompt, None).is_none());
+            assert_eq!(prompt_suffix(prompt, Some(&bot)).as_ref(), Some(&bot));
+        }
+        let chart = prompt_suffix("Show an interactive bar chart", None).unwrap();
+        assert!(chart.contains("shob-chart") && !chart.contains("carousel"));
+        let slides = prompt_suffix("Create a slide deck", None).unwrap();
+        assert!(slides.contains("carousel") && !slides.contains("shob-chart"));
+        let both = prompt_suffix("A carousel with a stacked bar chart", Some(&bot)).unwrap();
+        assert!(both.starts_with(&*bot) && both.contains(&*chart) && both.contains(&*slides));
     }
 }

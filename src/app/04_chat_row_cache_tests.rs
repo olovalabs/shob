@@ -47,6 +47,17 @@ mod chat_row_cache_tests {
     }
 
     #[test]
+    fn cancelled_pi_turn_does_not_release_work_as_successful() {
+        let mut chat = PaneChat { running: true, status: SessionStatus::Working, ..Default::default() };
+        apply(&mut chat, AgentEvent::Text("partial".into()));
+        apply(&mut chat, AgentEvent::Cancelled);
+        assert!(chat.running);
+        apply(&mut chat, AgentEvent::Done);
+        assert_eq!(chat.status, SessionStatus::Idle);
+        assert!(!chat.running && chat.follow_ups_paused && chat.turn_cancelled);
+    }
+
+    #[test]
     fn completed_turn_disclosure_hides_progress_and_keeps_final_answer() {
         let mut chat = PaneChat { running: true, ..Default::default() };
         let mut user = ChatMessage::new(ChatRole::User, "prompt".into());
@@ -607,7 +618,7 @@ fn chat_activity_label(messages: &[Arc<ChatMessage>]) -> (String, bool) {
             format!(
                 "{} · {}",
                 tool_activity_sentence(tool),
-                tool_failure_label(&tool.display.view.title, &tool.output)
+                chat_tool_failure(tool)
             ),
             true,
         );
@@ -816,6 +827,16 @@ struct AgentChecklist {
     browsing: bool,
 }
 
+// One in-memory retry only. Never persist image payloads outside Pi's session.
+#[derive(Clone)]
+struct RetryPrompt {
+    text: String,
+    images: Arc<[serde_json::Value]>,
+    model: Option<agent_auth::AgentModel>,
+    mode: agent_bridge::TurnMode,
+    resume: bool,
+}
+
 struct PaneChat {
     /// Retained render boundary: token delivery never invalidates the app shell.
     view: std::cell::RefCell<Option<Entity<AgentChatView>>>,
@@ -847,13 +868,15 @@ struct PaneChat {
     follow_ups: std::collections::VecDeque<String>,
     native_follow_up: Option<String>,
     follow_ups_paused: bool,
+    // Runtime-only disposition for delegate waiters; the transcript retains Cancelled.
+    turn_cancelled: bool,
     thread_origin: Option<crate::thread_tools::Origin>,
     thread_result_pending: bool,
     deferred_delegation: Option<DeferredDelegation>,
     thread_waiters: Vec<(smol::channel::Sender<crate::thread_tools::Reply>, bool)>,
     follow_ups_collapsed: bool,
     recovery: Option<String>,
-    retry_prompt: Option<String>,
+    retry_prompt: Option<RetryPrompt>,
     workspace_override: Option<PathBuf>,
     pull_request: Option<git_hosting::ChatPullRequest>,
     pull_request_scope: Option<git_hosting::PullRequestScope>,
@@ -929,6 +952,7 @@ impl Default for PaneChat {
             follow_ups: Default::default(),
             native_follow_up: None,
             follow_ups_paused: false,
+            turn_cancelled: false,
             thread_origin: None,
             thread_result_pending: false,
             deferred_delegation: None,

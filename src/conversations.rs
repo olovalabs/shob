@@ -371,6 +371,13 @@ fn capped(text: &str, max_bytes: usize) -> String {
 fn project_event(event: &AgentEvent) -> AgentEvent {
     match event {
         AgentEvent::Text(text) => AgentEvent::Text(capped(text, MAX_ENTRY_BYTES)),
+        AgentEvent::CorrectText {
+            previous_bytes,
+            text,
+        } => AgentEvent::CorrectText {
+            previous_bytes: *previous_bytes,
+            text: capped(text, MAX_ENTRY_BYTES),
+        },
         AgentEvent::Thinking(text) => AgentEvent::Thinking(capped(text, MAX_ENTRY_BYTES)),
         AgentEvent::Status(text) => AgentEvent::Status(capped(text, MAX_ENTRY_BYTES)),
         AgentEvent::Tool(text) => AgentEvent::Tool(capped(text, MAX_ENTRY_BYTES)),
@@ -432,6 +439,11 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::AcpEffort(effort) => AgentEvent::AcpEffort(effort.clone()),
         AgentEvent::NativePiCapabilities => AgentEvent::NativePiCapabilities,
         AgentEvent::NativeFollowUp(delivered) => AgentEvent::NativeFollowUp(*delivered),
+        AgentEvent::ShellResult { tool_id, outcome } => AgentEvent::ShellResult {
+            tool_id: capped(tool_id, MAX_ENTRY_BYTES),
+            outcome: *outcome,
+        },
+        AgentEvent::Cancelled => AgentEvent::Cancelled,
         AgentEvent::Done => AgentEvent::Done,
         AgentEvent::Closed => AgentEvent::Closed,
     }

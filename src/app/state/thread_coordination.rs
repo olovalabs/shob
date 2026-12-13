@@ -279,6 +279,8 @@ impl AppState {
             "waiting"
         } else if pane.chat.status == SessionStatus::Error || pane.chat.startup_error.is_some() {
             "error"
+        } else if pane.chat.turn_cancelled {
+            "cancelled"
         } else if pane.chat.follow_ups_paused && !pane.chat.follow_ups.is_empty() {
             "paused"
         } else {
@@ -297,7 +299,7 @@ impl AppState {
             .messages
             .iter()
             .rev()
-            .take_while(|message| message.role != ChatRole::User)
+            .take_while(|message| !matches!(message.role, ChatRole::User | ChatRole::Tool))
             .find(|message| {
                 matches!(message.role, ChatRole::Assistant | ChatRole::Plan)
                     && !message.streaming
@@ -309,7 +311,14 @@ impl AppState {
     fn thread_result(pane: &TerminalPane) -> serde_json::Value {
         let mut result = Self::thread_description(pane);
         if !pane.chat.running {
-            result["result"] = serde_json::json!(Self::thread_latest_answer(pane));
+            let key = if pane.chat.turn_cancelled || pane.chat.status == SessionStatus::Error { "partial" } else { "result" };
+            result[key] = serde_json::json!(Self::thread_latest_answer(pane));
+            if let Some(shell) = pane.chat.messages.iter().rev().take(128)
+                .take_while(|m| m.role != ChatRole::User)
+                .find_map(|m| m.tool.as_ref()?.shell)
+            {
+                result["last_shell"] = serde_json::json!(shell);
+            }
             if let Some(error) = pane
                 .chat
                 .startup_error
@@ -734,8 +743,13 @@ impl AppState {
             return;
         };
         let child_title = pane.chat.conversation_title().unwrap_or(&pane.title);
-        let status = if pane.chat.status == SessionStatus::Error {
+        let cancelled = pane.chat.turn_cancelled;
+        let status = if cancelled {
+            "was cancelled"
+        } else if pane.chat.status == SessionStatus::Error {
             "failed"
+        } else if !succeeded {
+            "stopped without a confirmed answer"
         } else {
             "finished"
         };
@@ -760,7 +774,7 @@ impl AppState {
             .visible_messages_mut()
             .push(Arc::new(ChatMessage::new(ChatRole::Status, note.clone())));
         parent.chat.notify_content(cx);
-        if !delivered && !parent.chat.follow_ups_paused {
+        if !cancelled && !delivered && !parent.chat.follow_ups_paused {
             let _ = self.thread_send(
                 parent_id,
                 format!("{note}\nRead the child result and continue the original task if needed."),

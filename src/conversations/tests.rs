@@ -126,8 +126,24 @@ fn restores_only_prs_created_by_the_conversations_successful_shell_tool() {
             output: output.into(),
             failed,
         });
+        let outcome = crate::agent_bridge::ShellOutcome {
+            duration_ms: Some(255),
+            exit_code: Some(if failed { 1 } else { 0 }),
+            ..Default::default()
+        };
+        log.append_event(&AgentEvent::ShellResult {
+            tool_id: end_id.into(),
+            outcome,
+        });
         log.flush();
-        let key = restore(log.path()).created_pull_request;
+        let restored = restore(log.path());
+        if end_id == "call" {
+            assert_eq!(
+                restored.messages[1].tool.as_ref().unwrap().shell,
+                Some(outcome)
+            );
+        }
+        let key = restored.created_pull_request;
         assert_eq!(
             key.as_ref().map(|key| key.number),
             recognized.then_some(42),
@@ -141,7 +157,11 @@ fn transcript_replays_user_and_agent_messages() {
     let mut log = temp_log("replay", MAX_FILE_BYTES);
     log.append_user("fix the bug");
     log.append_event(&AgentEvent::Text("looking".into()));
-    log.append_event(&AgentEvent::Text(" now".into()));
+    log.append_event(&AgentEvent::Text(" soon".into()));
+    log.append_event(&AgentEvent::CorrectText {
+        previous_bytes: 5,
+        text: " now".into(),
+    });
     log.append_event(&AgentEvent::ToolStart {
         id: Some("t1".into()),
         name: "read".into(),

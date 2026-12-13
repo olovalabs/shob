@@ -207,9 +207,21 @@ impl PaneChat {
                 self.record_acp_usage(update.used, Some(update.size).filter(|size| *size > 0));
                 self.context_usage.record_snapshot(update, at_ms);
             },
+            AgentEvent::ToolStart { .. } | AgentEvent::AcpToolStart { .. } => {
+                if let Some(retry) = &mut self.retry_prompt {
+                    retry.resume = true;
+                }
+            }
             AgentEvent::Error(_) => self.status = SessionStatus::Error,
+            AgentEvent::Cancelled => {
+                // Keep admission closed until Done, even if the queue drains across frames.
+                self.turn_cancelled = true;
+                self.follow_ups_paused = true;
+                self.status = SessionStatus::Idle;
+            }
             AgentEvent::Done => {
-                if self.running && self.status != SessionStatus::Error {
+                if self.status != SessionStatus::Error { self.retry_prompt = None; }
+                if self.running && !self.turn_cancelled && self.status != SessionStatus::Error {
                     self.status = SessionStatus::Done;
                 }
                 self.running = false;
@@ -403,6 +415,45 @@ impl PaneChat {
             .filter(|title| !title.is_empty())
     }
 
+    /// Returns true when a new row needs showing before the next tail refresh.
+    fn apply_stream_delta(
+        &mut self,
+        event: agent_bridge::AgentEvent,
+        trace: u64,
+        save_history: bool,
+        live: bool,
+    ) -> bool {
+        use agent_bridge::AgentEvent;
+        use crate::stream_timing::DeltaKind;
+        let start = crate::stream_timing::enabled().then(std::time::Instant::now);
+        let (role, kind, text) = match &event {
+            AgentEvent::Text(text) => (ChatRole::Assistant, DeltaKind::Answer, text),
+            AgentEvent::Thinking(text) => (ChatRole::Thinking, DeltaKind::Reasoning, text),
+            _ => unreachable!(),
+        };
+        let nonempty = !text.is_empty();
+        let at = chat_timestamp_ms();
+        self.invalidate_event_rows(&event);
+        let appended = append_chat_stream_delta(&mut self.messages, role, text, true);
+        if save_history && let Some(log) = self.conversation.as_mut() {
+            log.append_event_at(&event, at);
+        }
+        if !appended {
+            apply_chat_event(&mut self.messages, event, at, live);
+        }
+        if let Some(start) = start {
+            if nonempty {
+                crate::stream_timing::turn_delta_applied(trace, kind);
+                if let Some(last) = self.messages.last_mut() {
+                    Arc::make_mut(last).turn = crate::stream_timing::turn_started_at(trace)
+                        .map(|started| (trace, started));
+                }
+            }
+            crate::stream_timing::record_since("ui.apply", start);
+        }
+        !appended
+    }
+
     /// Lock the conversation identity to the provider of its first answer.
     fn record_first_response_provider(&mut self, event: &agent_bridge::AgentEvent) -> bool {
         if self.first_response_provider.is_some()
@@ -489,7 +540,7 @@ impl PaneChat {
         }
         let mut from = tail;
         match event {
-            AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. } => {
+            AgentEvent::ShellResult { tool_id, .. } | AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. } => {
                 if let Some(index) = self.messages.iter().rposition(|message| {
                     message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {

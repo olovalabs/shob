@@ -108,14 +108,18 @@ impl<E: QueuedEvent> EventQueue<E> {
 
     /// The host must resignal its coalesced wake if the batch leaves a backlog.
     pub fn drain(&self) -> (Vec<E>, bool) {
+        self.drain_while(|_| true)
+    }
+
+    pub(crate) fn drain_while(&self, accept: impl Fn(&E) -> bool) -> (Vec<E>, bool) {
         let mut state = self.state.lock();
         let mut events = Vec::with_capacity(state.events.len().min(POLL_RECORDS));
         let mut bytes = 0usize;
         while events.len() < POLL_RECORDS {
-            let Some(&(_, size)) = state.events.front() else {
+            let Some((event, size)) = state.events.front() else {
                 break;
             };
-            if !events.is_empty() && bytes.saturating_add(size) > POLL_BYTES {
+            if !accept(event) || (!events.is_empty() && bytes.saturating_add(*size) > POLL_BYTES) {
                 break;
             }
             bytes += size;

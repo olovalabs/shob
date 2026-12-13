@@ -27,6 +27,45 @@ impl AppState {
         true
     }
 
+    fn poll_chat_stream(&mut self, trace: u64, cx: &mut Context<Self>) -> Option<bool> {
+        let id = self.mounted_chat_panes.borrow().iter().copied().find(|&id| {
+            self.pane_ref(id).and_then(|pane| pane.chat.bridge.as_ref())
+                .is_some_and(|bridge| bridge.trace_id() == trace)
+        })?;
+        let save_history = self.settings.restore.agent_history;
+        let chat = &mut self.pane_mut(id)?.chat;
+        if !chat.view_visible.get() || chat.has_inline_worker() {
+            return None;
+        }
+        let start = crate::stream_timing::enabled().then(std::time::Instant::now);
+        let events = chat.bridge.as_ref()?.poll_stream();
+        if let Some(start) = start {
+            crate::stream_timing::record_since("ui.drain", start);
+        }
+        let previous = chat.messages.len();
+        let mut provider_changed = false;
+        let mut display_changed = false;
+        for event in events {
+            provider_changed |= chat.record_first_response_provider(&event);
+            display_changed |= chat.apply_stream_delta(event, trace, save_history, !cx.reduce_motion());
+        }
+        if display_changed {
+            chat.context_counts();
+            chat.notify_content(cx);
+        }
+        let pending = chat.messages.last().is_some_and(|message| pending_chat_stream(message));
+        let rows_changed = previous != chat.messages.len();
+        if provider_changed {
+            self.schedule_workspace_save(cx);
+        }
+        if provider_changed || rows_changed && (previous == 0 || self.focused_conversation_pane()
+            .is_some_and(|pane| pane.id == id && pane.context_tab_selected && !pane.tool_panel_hidden && pane.tool_panel_chooser.is_none()))
+        {
+            cx.notify();
+        }
+        Some(pending)
+    }
+
     fn poll_agent_events(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
         let pump_start = crate::stream_timing::enabled().then(std::time::Instant::now);
         let mut changed = self.poll_conversation_title_request(cx);
@@ -139,17 +178,29 @@ impl AppState {
                         }
                         let mut closed = false;
                         let trace = bridge.trace_id();
-                        let paint_turn = crate::stream_timing::turn_started_at(trace)
-                            .map(|started| (trace, started));
                         let drain_start = std::time::Instant::now();
                         let drained = bridge.poll();
                         crate::stream_timing::record_since("ui.drain", drain_start);
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {
+                            if matches!(event, agent_bridge::AgentEvent::Text(_) | agent_bridge::AgentEvent::Thinking(_)) {
+                                content_changed = true;
+                                let provider_changed = pane.chat.record_first_response_provider(&event);
+                                session_changed |= provider_changed;
+                                changed |= provider_changed;
+                                display_changed |= pane.chat.apply_stream_delta(
+                                    event, trace, save_history, showing_transcript && !cx.reduce_motion(),
+                                );
+                                continue;
+                            }
                             let event_at = chat_timestamp_ms();
                             if let agent_bridge::AgentEvent::NativeFollowUp(delivered) = event {
                                 if let Some(prompt) = pane.chat.native_follow_up.take() {
                                     if delivered {
+                                        pane.chat.retry_prompt = Some(RetryPrompt {
+                                            text: prompt.clone(), images: Arc::default(), model: pane.chat.selected_model.clone(),
+                                            mode: agent_bridge::TurnMode::Chat, resume: false,
+                                        });
                                         if let Some(index) = finish_worked_turn(&mut pane.chat.messages, event_at) {
                                             pane.chat.invalidate_message_row(index);
                                         }
@@ -215,18 +266,6 @@ impl AppState {
                             };
                             changed |= PaneChat::event_updates_root(&event);
                             content_changed = true;
-                            let provider_changed = pane.chat.record_first_response_provider(&event);
-                            session_changed |= provider_changed;
-                            changed |= provider_changed;
-                            let delta_kind = match &event {
-                                agent_bridge::AgentEvent::Thinking(text) if !text.is_empty() => {
-                                    Some(crate::stream_timing::DeltaKind::Reasoning)
-                                }
-                                agent_bridge::AgentEvent::Text(text) if !text.is_empty() => {
-                                    Some(crate::stream_timing::DeltaKind::Answer)
-                                }
-                                _ => None,
-                            };
                             let startup_error = pane.chat.messages.is_empty()
                                 && !pane.chat.running
                                 && matches!(event, agent_bridge::AgentEvent::Error(_));
@@ -273,14 +312,6 @@ impl AppState {
                                 changed = true;
                             }
                             match event {
-                                agent_bridge::AgentEvent::Text(ref text)
-                                    if append_chat_stream_delta(
-                                        &mut pane.chat.messages, ChatRole::Assistant, text, true,
-                                    ) => {}
-                                agent_bridge::AgentEvent::Thinking(ref text)
-                                    if append_chat_stream_delta(
-                                        &mut pane.chat.messages, ChatRole::Thinking, text, true,
-                                    ) => {}
                                 agent_bridge::AgentEvent::Done => {
                                     display_changed = true;
                                     pane.chat.completed_turns =
@@ -348,12 +379,6 @@ impl AppState {
                                         showing_transcript && !cx.reduce_motion(),
                                     );
                                     display_changed = true;
-                                }
-                            }
-                            if let Some(kind) = delta_kind {
-                                crate::stream_timing::turn_delta_applied(trace, kind);
-                                if let Some(last) = pane.chat.messages.last_mut() {
-                                    Arc::make_mut(last).turn = paint_turn;
                                 }
                             }
                             crate::stream_timing::record_since("ui.apply", apply_start);
@@ -1024,8 +1049,11 @@ impl AppState {
                 && pane.chat.requests.is_empty()
                 && pane.chat.selected_model == pane.chat.bridge_model
                 && pane.chat.follow_ups.is_empty() && pane.chat.native_follow_up.is_none()
+                // Pi follow-ups reuse the current turn's system prompt.
+                && !stream_artifact::requests_format(&queued)
                 && pane.chat.messages.iter().rev().find(|message| message.role == ChatRole::User)
-                    .is_some_and(|message| !agent_bridge::has_browser_mention(&message.text))
+                    .is_some_and(|message| !agent_bridge::has_browser_mention(&message.text)
+                        && !stream_artifact::requests_format(&message.text))
                 && pane.chat.bridge.as_ref().is_some_and(|bridge| bridge.send_native_follow_up(&queued))
             {
                 pane.chat.native_follow_up = Some(queued);
@@ -1143,7 +1171,7 @@ impl AppState {
                         }
                     };
                     let mode = if planning { agent_bridge::TurnMode::Plan } else { agent_bridge::TurnMode::Chat };
-                    if state.start_agent_turn_with_images(pane_id, prompt, cwd, mode, images, cx) {
+                    if state.start_agent_turn_with_images(pane_id, prompt, cwd, mode, images.into(), cx) {
                         if let Some(pane) = state.pane_mut(pane_id) {
                             pane.attachments.clear();
                         }

@@ -1,8 +1,9 @@
 // hostTools is supplied by the desktop before loading this extension.
-async function host(ctx, payload) {
-  if (ctx.mode !== "rpc" || !ctx.hasUI || ctx.signal?.aborted) throw Error("Shob is unavailable");
-  const response = await ctx.ui.input("shob/native/v1", JSON.stringify(payload), { signal: ctx.signal });
-  if (!response || ctx.signal?.aborted) throw Error("Shob cancelled the request");
+async function host(ctx, payload, signal = ctx.signal) {
+  if (ctx.mode !== "rpc" || !ctx.hasUI) throw Error("Shob is unavailable");
+  signal?.throwIfAborted();
+  const response = await ctx.ui.input("shob/native/v1", JSON.stringify(payload), { signal });
+  if (!response || signal?.aborted) throw Error("Shob cancelled the request");
   const reply = JSON.parse(response);
   if (reply.error) throw Error(reply.error);
   return reply.value;
@@ -21,23 +22,33 @@ export default function (pi) {
       pi.setThinkingLevel(inherited);
       inherited = undefined;
     }
-    if (suffix) return { systemPrompt: `${event.systemPrompt}\n\n${suffix}` };
+    const identity = "You are Shob. When asked your name or agent identity, answer Shob, not Pi.";
+    return { systemPrompt: [event.systemPrompt, suffix, identity].filter(Boolean).join("\n\n") };
   });
   pi.on("before_provider_request", (_event, ctx) => {
     ctx.ui.setStatus("shob-provider", "request");
   });
   pi.on("tool_call", async (event, ctx) => {
     try {
-      await host(ctx, { action: "before", name: event.toolName, input: event.input });
+      if ((event.toolName === "bash" || event.toolName === "powershell") && event.input.timeout == null) {
+        event.input.timeout = 600;
+      }
+      await host(ctx, { action: "before", toolCallId: event.toolCallId, name: event.toolName, input: event.input });
     } catch (error) {
       return { block: true, reason: error.message };
     }
   });
   for (const { name, description, inputSchema } of hostTools) {
     pi.registerTool({ name, label: name, description, parameters: inputSchema,
-      async execute(_id, input, _signal, _update, ctx) {
-        const content = await host(ctx, { action: "execute", name, input });
-        return { content, terminate: name === "propose_plan" };
+      async execute(toolCallId, input, signal, onUpdate, ctx) {
+        const abort = signal && ctx.signal && signal !== ctx.signal
+          ? AbortSignal.any([signal, ctx.signal]) : signal ?? ctx.signal;
+        abort?.throwIfAborted();
+        if (name === "shob_thread" && input.action === "wait") {
+          onUpdate?.({ content: [{ type: "text", text: "Waiting for the delegated thread…" }], details: undefined });
+        }
+        const content = await host(ctx, { action: "execute", toolCallId, name, input }, abort);
+        return { content, details: undefined, terminate: name === "propose_plan" };
       }
     });
   }

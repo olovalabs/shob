@@ -7,7 +7,7 @@ fn loopback_agent_stream_benchmark() {
 
     let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
-    agent_bridge::set_wake(Arc::new(move || {
+    agent_bridge::set_wake(Arc::new(move |_| {
         let _ = wake_tx.try_send(());
     }));
     unsafe {

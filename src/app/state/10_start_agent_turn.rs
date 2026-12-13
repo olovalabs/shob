@@ -90,7 +90,7 @@ impl AppState {
         mode: agent_bridge::TurnMode,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.start_agent_turn_with_images(pane_id, prompt, cwd, mode, Vec::new(), cx)
+        self.start_agent_turn_with_images(pane_id, prompt, cwd, mode, Arc::default(), cx)
     }
 
     fn start_agent_turn_with_images(
@@ -99,7 +99,7 @@ impl AppState {
         prompt: String,
         cwd: PathBuf,
         mode: agent_bridge::TurnMode,
-        images: Vec<serde_json::Value>,
+        images: Arc<[serde_json::Value]>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
@@ -133,9 +133,10 @@ impl AppState {
             .map(Path::to_path_buf);
         #[cfg(embedded_browser)]
         let browser_access = uses_browser.then(|| self.start_browser_access(pane_id, cx));
-        let mut suffix = self.bot_for_pane(pane_id)
-            .map(|bot| format!("{}\n\n{}", bot.system_prompt, stream_artifact::INSTRUCTIONS))
-            .unwrap_or_else(|| stream_artifact::INSTRUCTIONS.to_owned());
+        let system_prompt_suffix = stream_artifact::prompt_suffix(
+            &prompt,
+            self.bot_for_pane(pane_id).map(|bot| &bot.system_prompt),
+        );
         let Some(pane) = self.pane_mut(pane_id) else {
             return false;
         };
@@ -149,7 +150,9 @@ impl AppState {
                 format!("{context}\n{data}\n\nCurrent user request:\n{prompt}")
             }
         });
-        pane.chat.retry_prompt = (mode != agent_bridge::TurnMode::ImplementPlan).then(|| prompt.clone());
+        pane.chat.retry_prompt = (mode != agent_bridge::TurnMode::ImplementPlan).then(|| RetryPrompt {
+            text: prompt.clone(), images: images.clone(), model: pane.chat.selected_model.clone(), mode, resume: false,
+        });
         if uses_browser && !crate::browser_automation::SUPPORTED && browser.is_none() {
             pane.chat.startup_error = Some(browser::INSTALL_REQUIRED.into());
             cx.notify();
@@ -233,10 +236,6 @@ impl AppState {
                 .iter()
                 .any(|message| message.role == ChatRole::User);
         let bridge = pane.chat.bridge.as_mut().unwrap();
-        if mode == agent_bridge::TurnMode::Chat && bridge.supports_thread_tools() {
-            suffix.push_str(thread_tools::INSTRUCTIONS);
-        }
-        let system_prompt_suffix = Some(Arc::from(suffix));
         #[cfg(embedded_browser)]
         bridge.set_browser_sender(browser_sender);
         let submitted_at = chat_timestamp_ms();
@@ -269,6 +268,7 @@ impl AppState {
                 pane.chat.context_counts();
                 pane.chat.checklist = AgentChecklist::default();
                 pane.chat.running = true;
+                pane.chat.turn_cancelled = false;
                 pane.chat.status = SessionStatus::Working;
                 pane.chat.recovery = None;
                 if mode == agent_bridge::TurnMode::Chat {

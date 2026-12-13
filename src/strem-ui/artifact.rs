@@ -25,8 +25,7 @@ pub(crate) const INSTRUCTIONS: &str = concat!(
     r#"Shape: {"title":"Weekly totals","series":["A","B"],"controls":[["Count","Share"]],"views":[{"groups":[{"label":"Nov 1","values":[2,3]}]},{"scale":"percent","groups":[{"label":"Nov 1","values":[2,3]}]}]}. "#,
     "Controls are optional; use at most two groups of 2–4 choices. Views follow the Cartesian order (last selector varies fastest). ",
     r#"Each view may include a "unit" and "annotation":{"at":0,"label":"Launch"} (zero-based bar). "#,
-    "Use at most 6 series and 40 bars per view, with finite nonnegative values. Only chart actual supplied or measured data.\n",
-    "For a multi-slide Markdown card, use a fenced `carousel` block with `<!-- slide -->` on its own line between slides.",
+    "Use at most 6 series and 40 bars per view, with finite nonnegative values. Only chart actual supplied or measured data.",
 );
 
 #[derive(Debug, Deserialize)]

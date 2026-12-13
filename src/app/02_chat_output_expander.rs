@@ -1271,6 +1271,15 @@ fn shell_exit_code(output: &str) -> Option<i32> {
         .ok()
 }
 
+fn chat_tool_failure(tool: &ChatTool) -> String {
+    if let Some(shell) = tool.shell {
+        if shell.cancelled { return "Cancelled".into(); }
+        if shell.timed_out { return "Timed out".into(); }
+        if let Some(code) = shell.exit_code { return format!("Failed · exit {code}"); }
+    }
+    tool_failure_label(&tool.display.view.title, &tool.output)
+}
+
 fn tool_failure_label(title: &str, output: &str) -> String {
     if title == "Shell"
         && let Some(code) = shell_exit_code(output)
@@ -1410,7 +1419,14 @@ fn chat_tool_header(
         .when(calls.len() > 1 && failed_calls > 0, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
             .child(format!("· {failed_calls} failed"))))
         .when(failed && failed_calls == 0, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
-            .child(format!("· {}", tool_failure_label(&view.title, &tool.output)))))
+            .child(format!("· {}", chat_tool_failure(tool)))))
+        .when_some(tool.shell.and_then(|shell| shell.duration_ms), |row, ms| {
+            let duration = if ms < 1000 { format!("{ms}ms") } else { format!("{:.1}s", ms as f64 / 1000.0) };
+            row.child(div().flex_shrink_0().child(format!("· {duration}")))
+        })
+        .when(tool.shell.is_some_and(|shell| shell.truncated), |row| {
+            row.child(div().flex_shrink_0().child("· Output truncated"))
+        })
         .when(tool.state == ToolState::Unknown, |row| {
             row.child(div().flex_shrink_0().child("· No result"))
         })

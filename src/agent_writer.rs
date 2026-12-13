@@ -18,8 +18,20 @@ const MAX_QUEUED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_QUEUED_COMMANDS: usize = 4_096;
 
 enum WriteCommand {
-    Prompt { id: String, text: String },
+    Prompt {
+        id: String,
+        text: String,
+    },
+    Images {
+        id: String,
+        text: String,
+        images: Arc<[serde_json::Value]>,
+    },
     Json(serde_json::Value),
+    Cancel {
+        id: u64,
+        retry: bool,
+    },
     Shutdown,
 }
 
@@ -66,17 +78,10 @@ impl AgentWriter {
             .name("agent-stdin".into())
             .spawn(move || {
                 while let Ok(pending) = commands.recv() {
-                    let value = match pending.command {
-                        WriteCommand::Prompt { id, text } => serde_json::json!({
-                            "type": "prompt", "message": text, "id": id,
-                        }),
-                        WriteCommand::Json(value) => value,
-                        WriteCommand::Shutdown => break,
-                    };
-                    let result = match serde_json::to_writer(&mut sink, &value) {
-                        Ok(()) => sink.write_all(b"\n").and_then(|()| sink.flush()),
-                        Err(error) => Err(std::io::Error::other(error)),
-                    };
+                    if matches!(pending.command, WriteCommand::Shutdown) {
+                        break;
+                    }
+                    let result = write_command(&mut sink, pending.command);
                     {
                         let mut admission = writer_shared
                             .admission
@@ -103,6 +108,11 @@ impl AgentWriter {
         Self { shared }
     }
 
+    /// Admit the complete stop sequence as one reserved item, even at capacity.
+    pub(crate) fn cancel_run(&self, id: u64, retry: bool) -> Result<(), String> {
+        self.enqueue(WriteCommand::Cancel { id, retry }, 256, true)
+    }
+
     pub(crate) fn send_json(&self, command: serde_json::Value) -> Result<(), String> {
         let abort = command.get("type").and_then(|kind| kind.as_str()) == Some("abort");
         let bytes = json_owned_bytes(&command);
@@ -121,9 +131,8 @@ impl AgentWriter {
         &self,
         id: String,
         text: String,
-        images: Vec<serde_json::Value>,
+        images: Arc<[serde_json::Value]>,
     ) -> Result<(), String> {
-        use serde_json::Value;
         if images.is_empty() {
             return self.send_prompt(id, text);
         }
@@ -132,16 +141,12 @@ impl AgentWriter {
         if text.len() > 1024 * 1024 {
             return Err("Shorten the text before sending it with images (1 MiB limit).".into());
         }
-        self.send_json(Value::Object(
-            [
-                ("type".into(), Value::String("prompt".into())),
-                ("id".into(), Value::String(id)),
-                ("message".into(), Value::String(text)),
-                ("images".into(), Value::Array(images)),
-            ]
-            .into_iter()
-            .collect(),
-        ))
+        let bytes = images
+            .iter()
+            .fold(id.len().saturating_add(text.len()), |total, image| {
+                total.saturating_add(json_owned_bytes(image))
+            });
+        self.enqueue(WriteCommand::Images { id, text, images }, bytes, false)
     }
 
     fn enqueue(&self, command: WriteCommand, bytes: usize, abort: bool) -> Result<(), String> {
@@ -186,6 +191,14 @@ impl AgentWriter {
         self.shared.closed.store(true, Ordering::Release);
     }
 
+    pub(crate) fn request_eof(&self) {
+        self.close();
+        let _ = self.shared.sender.send(Pending {
+            command: WriteCommand::Shutdown,
+            bytes: 0,
+        });
+    }
+
     /// Close the queue, wait for the writer to notice, and join it. Call after
     /// the child has been killed so a write blocked on backpressure returns.
     pub(crate) fn shutdown(&self) {
@@ -197,13 +210,53 @@ impl AgentWriter {
             .ok()
             .and_then(|mut thread| thread.take());
         if let Some(handle) = handle {
-            let _ = self.shared.sender.send(Pending {
-                command: WriteCommand::Shutdown,
-                bytes: 0,
-            });
+            self.request_eof();
             let _ = handle.join();
         }
     }
+}
+
+fn write_command(sink: &mut impl Write, command: WriteCommand) -> std::io::Result<()> {
+    use serde_json::json;
+    let mut record = |value| -> std::io::Result<()> {
+        serde_json::to_writer(&mut *sink, &value).map_err(std::io::Error::other)?;
+        sink.write_all(b"\n")
+    };
+    match command {
+        WriteCommand::Prompt { id, text } => {
+            record(json!({"type":"prompt", "message":text, "id":id}))?
+        }
+        WriteCommand::Images { id, text, images } => {
+            #[derive(serde::Serialize)]
+            struct Prompt<'a> {
+                r#type: &'static str,
+                id: String,
+                message: String,
+                images: &'a [serde_json::Value],
+            }
+            serde_json::to_writer(
+                &mut *sink,
+                &Prompt {
+                    r#type: "prompt",
+                    id,
+                    message: text,
+                    images: &images,
+                },
+            )
+            .map_err(std::io::Error::other)?;
+            sink.write_all(b"\n")?;
+        }
+        WriteCommand::Json(value) => record(value)?,
+        WriteCommand::Cancel { id, retry } => {
+            record(json!({"type":"clear_queue", "id":format!("clear-{id}")}))?;
+            if retry {
+                record(json!({"type":"abort_retry", "id":format!("retry-{id}")}))?;
+            }
+            record(json!({"type":"abort", "id":format!("abort-{id}")}))?;
+        }
+        WriteCommand::Shutdown => unreachable!(),
+    }
+    sink.flush()
 }
 
 /// Estimate owned JSON payload bytes without serializing or copying strings.
@@ -277,10 +330,14 @@ mod tests {
             "type":"image", "mimeType":"image/png", "data":"dGVzdA==",
         });
         writer
-            .send_prompt_with_images("one".into(), "text only".into(), Vec::new())
+            .send_prompt_with_images("one".into(), "text only".into(), Arc::default())
             .unwrap();
         writer
-            .send_prompt_with_images("two".into(), "what is this?".into(), vec![image.clone()])
+            .send_prompt_with_images(
+                "two".into(),
+                "what is this?".into(),
+                Arc::from([image.clone()]),
+            )
             .unwrap();
         writer
             .send_json(serde_json::json!({"type":"abort"}))
@@ -419,9 +476,7 @@ mod tests {
                 .send_prompt("overflow".into(), String::new())
                 .is_err()
         );
-        writer
-            .send_json(serde_json::json!({"type":"abort","id":"reserved"}))
-            .unwrap();
+        writer.cancel_run(42, true).unwrap();
         for _ in 0..1000 {
             writer
                 .send_json(serde_json::json!({"type":"abort","id":"duplicate"}))
@@ -438,7 +493,11 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(records.len(), MAX_QUEUED_COMMANDS + 1);
-        assert_eq!(records.last().unwrap()["id"], "reserved");
+        assert_eq!(records.len(), MAX_QUEUED_COMMANDS + 3);
+        let control = &records[MAX_QUEUED_COMMANDS..];
+        assert_eq!(control[0]["type"], "clear_queue");
+        assert_eq!(control[1]["type"], "abort_retry");
+        assert_eq!(control[2]["type"], "abort");
+        assert_ne!(control[0]["id"], control[2]["id"]);
     }
 }

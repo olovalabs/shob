@@ -632,16 +632,15 @@ fn run_gui() -> Result<()> {
                     })
                     .detach();
 
-                    // Wake-driven agent pump. Bridges signal a capacity-1 channel
-                    // as soon as they queue an event, so an update reaches the UI
-                    // on the next frame instead of waiting for a fixed 16 ms tick.
-                    // A low-frequency ticker remains as a safety net for events
-                    // produced by backends that do not signal.
-                    let (wake_tx, wake_rx) = smol::channel::bounded::<()>(1);
+                    // Coalesce a burst from one conversation. Mixed wakes need a full drain.
+                    const WAKE_BATCH: usize = 64;
+                    let (wake_tx, wake_rx) = smol::channel::bounded(WAKE_BATCH);
                     crate::agent_bridge::set_wake({
                         let wake_tx = wake_tx.clone();
-                        std::sync::Arc::new(move || {
-                            let _ = wake_tx.try_send(());
+                        std::sync::Arc::new(move |trace| {
+                            if wake_tx.try_send(trace).is_err() {
+                                let _ = wake_tx.force_send(None);
+                            }
                         })
                     });
                     // Only warm Pi for an agent pane, not for a terminal-only startup.
@@ -665,10 +664,7 @@ fn run_gui() -> Result<()> {
                                 cx.background_executor()
                                     .timer(std::time::Duration::from_millis(interval))
                                     .await;
-                                if matches!(
-                                    tick_tx.try_send(()),
-                                    Err(smol::channel::TrySendError::Closed(()))
-                                ) {
+                                if tick_tx.force_send(None).is_err() {
                                     break;
                                 }
                             }
@@ -679,9 +675,22 @@ fn run_gui() -> Result<()> {
                     let agent_window = window.window_handle();
                     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                         let frame_queued = Rc::new(std::cell::Cell::new(false));
-                        while wake_rx.recv().await.is_ok() {
+                        while let Ok(mut trace) = wake_rx.recv().await {
+                            for _ in 1..WAKE_BATCH {
+                                let Ok(next) = wake_rx.try_recv() else { break };
+                                if trace != next {
+                                    trace = None;
+                                }
+                            }
                             let Ok((active, stream_pending)) = agent_state_weak
-                                .update(cx, |state, cx| state.poll_agent_events(cx))
+                                .update(cx, |state, cx| {
+                                    if let Some(trace) = trace
+                                        && let Some(pending) = state.poll_chat_stream(trace, cx)
+                                    {
+                                        return (true, pending);
+                                    }
+                                    state.poll_agent_events(cx)
+                                })
                             else {
                                 break;
                             };
