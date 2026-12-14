@@ -286,9 +286,6 @@ impl AppState {
                             .font_family(cx.theme().font_family.clone())
                             .child(self.render_conversation_header(pane.id, wide, info_visible, tokens, cx))
                             .when(ascii_welcome, |view| view.child(ascii_glow::render()))
-                            .when_some(pane.chat.usage_indicator(pane.id, &tokens), |view, usage| {
-                                view.child(div().w_full().flex_shrink_0().flex().justify_end().px(px(20.0)).pt(px(8.0)).child(usage))
-                            })
                             .child(div().relative().flex().flex_col().flex_1().min_h_0().w_full()
                             .child(
                                 div()

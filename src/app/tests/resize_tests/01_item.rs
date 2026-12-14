@@ -1905,7 +1905,7 @@ fn focused_chat_scrolls_from_both_side_margins() {
 }
 
 #[test]
-fn focused_layout_places_usage_above_the_composer() {
+fn focused_layout_places_usage_beside_conversation_actions() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, _, cx| {
@@ -1935,8 +1935,10 @@ fn focused_layout_places_usage_above_the_composer() {
     let row = cx.debug_bounds("agent-chat-row").unwrap();
     assert_eq!(composer.left(), row.left() + px(16.0));
     assert_eq!(composer.right(), row.right() - px(16.0));
-    assert!(usage.bottom() <= chat.top());
-    assert!(usage.bottom() < composer.top());
+    let header = cx.debug_bounds("agent-conversation-header").unwrap();
+    let actions = cx.debug_bounds("conversation-actions").unwrap();
+    assert!(header.contains(&usage.center()));
+    assert!(usage.left() > actions.right());
     assert!(chat.size.width > composer.size.width);
 }
 
@@ -2039,17 +2041,17 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         );
         cx.notify();
     });
-    cx.draw_frame().expect("render usage footer");
+    cx.draw_frame().expect("render conversation header usage");
     let known_limit = cx.debug_bounds("agent-context-usage").unwrap();
     assert!(known_limit.size.width > no_limit.size.width, "the reported limit updates the header before Done");
-    let footer = cx.debug_bounds("agent-usage").expect("agent usage visible");
+    let usage = cx.debug_bounds("agent-usage").expect("agent usage visible");
     let editor = cx.debug_bounds("agent-composer-input").unwrap();
     let bar = cx.debug_bounds("shob-input-bar").unwrap();
     assert_eq!(
         empty_bar_height, bar.size.height,
         "usage must not change input height"
     );
-    assert!(footer.bottom() < editor.top());
+    assert!(usage.bottom() < editor.top());
     if let Some(path) = std::env::var_os("SHOB_USAGE_SCREENSHOT") {
         cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
     }

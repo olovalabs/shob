@@ -187,7 +187,7 @@ impl PaneChat {
         self.usage = Some(usage);
     }
 
-    fn usage_indicator(&self, pane_id: usize, tokens: &ThemeTokens) -> Option<impl IntoElement + use<>> {
+    fn usage_indicator(&self, pane_id: usize, tokens: &ThemeTokens) -> Option<gpui::Stateful<gpui::Div>> {
         let usage = self.usage.as_ref()?;
         if usage.token_count() == 0 && usage.cost.is_none_or(|cost| cost <= 0.0) {
             return None;

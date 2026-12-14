@@ -145,6 +145,10 @@ impl AppState {
         tokens: ThemeTokens,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let usage = self
+            .pane_ref(pane_id)
+            .and_then(|pane| pane.chat.usage_indicator(pane_id, &tokens))
+            .map(|label| label.truncate().text_left());
         let row = div()
             .id("conversation-breadcrumb")
             .track_focus(&self.conversation_header_menu_focus)
@@ -167,10 +171,11 @@ impl AppState {
                             .child(self.sidebar_thread_title(session).clone())
                     },
                 )
-                .child(self.conversation_actions(pane_id, Some(session.id), tokens, cx));
+                .child(self.conversation_actions(pane_id, Some(session.id), tokens, cx))
+                .children(usage);
         }
         let Some(project) = self.active_project() else {
-            return row.child("Shob");
+            return row.child("Shob").children(usage);
         };
         let state = cx.weak_entity();
         let branch = self
@@ -284,6 +289,7 @@ impl AppState {
                     cx,
                 ))
             })
+            .children(usage)
             .when_some(branch, |row, branch| {
                 row.child("·").child(
                     div()
