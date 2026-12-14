@@ -267,6 +267,11 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
     messages = Fixture.last_request["messages"]
     assert len(messages) == 2 and messages[-1]["role"] == "user", messages
     assert messages[0]["content"] == "Return the test marker.", messages
+    title = run("complete", "--model", "fixture/fixture", "--title",
+                data="Fix the missing sidebar titles after restarting the application.")
+    assert title.strip() == "shob-runtime-ok", title
+    assert Fixture.requests == 3 and not Fixture.last_request.get("tools")
+    assert "missing sidebar titles" in json.dumps(Fixture.last_request["messages"])
     assert not Fixture.unexpected_paths, Fixture.unexpected_paths
 
 

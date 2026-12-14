@@ -262,9 +262,6 @@ impl AppState {
         let sent_now = dispatch.is_ok();
         let sent = match dispatch {
             Ok(_) => {
-                if needs_title && let Some(title) = agent_title_from_prompt(&prompt) {
-                    pane.chat.set_prompt_title(title);
-                }
                 pane.chat.bridge_needs_context = false;
                 let consumed_thread_context = pane.chat.thread_origin.as_mut()
                     .and_then(|origin| origin.seed.take()).is_some();
@@ -305,6 +302,9 @@ impl AppState {
                 false
             }
         };
+        if sent && needs_title {
+            self.start_conversation_title(pane_id, cx);
+        }
         if sent && mode != agent_bridge::TurnMode::Plan
             && let Some(since) = submitted_at
         {
@@ -318,6 +318,33 @@ impl AppState {
         }
         cx.notify();
         sent
+    }
+
+    fn start_conversation_title(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        let (project, session, index) = self.pane_index[&pane_id];
+        let session = &self.projects[project].sessions[session];
+        let pane = &session.panes[index];
+        let prompt = &pane.chat.messages.last().unwrap().text;
+        let Some(title) = agent_title_from_prompt(prompt) else {
+            return;
+        };
+        let request = pane.chat.selected_model.as_ref()
+            .filter(|model| !model.is_acp()
+                && !self.bots.contains_key(&session.uid)
+                && self.sidebar_thread_state(&session.uid).title.is_none()
+                && !self.sidebar_thread_rename.as_ref().is_some_and(|rename| rename.session_id == session.id))
+            .and_then(|model| crate::pi_tasks::SessionTitleRequest::spawn(
+                self.agent_working_directory_ref(pane),
+                &agent_model_selector(model),
+                prompt,
+                crate::pi_tasks::TitleMode::Automatic,
+                agent_bridge::signal_wake,
+            ).ok());
+        let chat = &mut self.pane_mut(pane_id).unwrap().chat;
+        chat.set_prompt_title(title);
+        chat.automatic_title = request;
+        self.sync_session_title(pane_id);
+        self.schedule_workspace_save(cx);
     }
 
     fn send_queued_follow_up(&mut self, pane_id: usize, cx: &mut Context<Self>) {

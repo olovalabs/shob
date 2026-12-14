@@ -92,6 +92,17 @@ impl AppState {
         for project in &mut self.projects {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
+                    if let Some(request) = &mut pane.chat.automatic_title
+                        && let std::task::Poll::Ready(result) = request.poll()
+                    {
+                        pane.chat.automatic_title = None;
+                        if let Some(title) = result {
+                            pane.chat.set_agent_title(title);
+                            titled_panes.push(pane.id);
+                            session_changed = true;
+                            changed = true;
+                        }
+                    }
                     let mut display_changed = false;
                     let showing_transcript = pane.chat.view_visible.get() && !pane.chat.has_inline_worker();
                     if let Some(auth) = pane.chat.auth.as_mut() {

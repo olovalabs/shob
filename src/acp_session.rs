@@ -1384,7 +1384,10 @@ impl Session {
             emit(events, AgentEvent::AcpEffort(self.effort.clone())).await;
         } else if message["method"] == "session/update"
             && params["sessionId"] == self.id
-            && params["update"]["sessionUpdate"] == "usage_update"
+            && matches!(
+                params["update"]["sessionUpdate"].as_str(),
+                Some("usage_update" | "session_info_update")
+            )
         {
             if let Some(event) = update_event(&params["update"]) {
                 emit(events, event).await;
@@ -1567,6 +1570,9 @@ pub(crate) fn update_event(update: &Value) -> Option<AgentEvent> {
     match update["sessionUpdate"].as_str()? {
         "agent_message_chunk" => text().map(AgentEvent::Text),
         "agent_thought_chunk" => text().map(AgentEvent::Thinking),
+        "session_info_update" => {
+            crate::pi_tasks::title_line(update["title"].as_str()?).map(AgentEvent::Title)
+        }
         "usage_update" => Some(AgentEvent::ContextUpdate(ContextUpdate {
             used: update["used"].as_u64()?,
             size: update["size"].as_u64()?,
@@ -1796,6 +1802,17 @@ mod tests {
         assert_eq!(
             format_prompt_error(opencode, "Invalid ACP response.".into()),
             "OpenCode: Invalid ACP response."
+        );
+    }
+
+    #[test]
+    fn acp_session_title_ignores_timestamp_only_updates() {
+        let mut update =
+            json!({"sessionUpdate": "session_info_update", "updatedAt": "2026-01-01T00:00:00Z"});
+        assert!(update_event(&update).is_none());
+        update["title"] = json!(" Fix sidebar titles ");
+        assert!(
+            matches!(update_event(&update), Some(AgentEvent::Title(title)) if title == "Fix sidebar titles")
         );
     }
 

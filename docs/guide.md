@@ -252,7 +252,7 @@ A separate pointer shows where the agent is working and labels the action withou
 
 On platforms without the Browser pane, **Settings → Browser → Install browser** offers the separate `agent-browser` helper where supported. It downloads Chrome for Testing; removing the helper leaves the shared Chrome installation intact.
 
-Shob derives the initial sidebar title from the prompt without sending a second model request. You can rename the thread later.
+Shob shows the first prompt as the thread title right away. For unnamed native chats, it sends up to 2,000 characters of that prompt to the same provider in the background for a shorter title. This can incur model charges. If generation fails, the prompt title stays. ACP chats use the agent’s title when available. Rename a thread to keep your own title, or choose **⋯ → Regenerate title** in a native chat.
 
 While reasoning streams, chat shows a fixed-height preview of the newest text. Expand the Thinking row to read more; after streaming, Thought folds back down and can be reopened. If an unfinished Markdown block exceeds 8 KiB, chat temporarily shows its latest 8 KiB as plain text; copying keeps the full message, and full Markdown returns when the message finishes.
 

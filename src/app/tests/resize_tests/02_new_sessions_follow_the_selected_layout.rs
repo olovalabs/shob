@@ -1202,6 +1202,59 @@ fn agent_title_labels_the_sidebar_session() {
 }
 
 #[test]
+fn automatic_title_updates_header_sidebar_and_saved_chat_but_never_a_rename() {
+    use crate::pi_tasks::SessionTitleRequest;
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let prompt = "Please fix the broken authentication flow after refreshing the page";
+    let generated = "Fix authentication after refresh";
+    let (session_id, chat_id) = cx.update_window_entity(&state, |s, window, cx| {
+        let session = &mut s.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        let session_id = session.id;
+        let pane_id = session.panes[0].id;
+        s.focus_one_chat(pane_id, window, cx);
+        let chat_id = s.focused_pane_id.unwrap();
+        let chat = &mut s.pane_mut(chat_id).unwrap().chat;
+        chat.selected_model = None;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, prompt.into())));
+        s.start_conversation_title(chat_id, cx);
+        let fallback = agent_title_from_prompt(prompt).unwrap();
+        assert_eq!(s.sidebar_thread_title(&s.projects[0].sessions[0]).as_str(), fallback);
+        s.pane_mut(chat_id).unwrap().chat.automatic_title = Some(SessionTitleRequest::completed(None));
+        s.poll_agent_events(cx);
+        assert_eq!(s.conversation_header_title(&s.projects[0].sessions[0]).as_str(), fallback);
+        (session_id, chat_id)
+    });
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.pane_mut(chat_id).unwrap().chat.automatic_title =
+            Some(SessionTitleRequest::completed(Some(generated.into())));
+        s.poll_agent_events(cx);
+        let session = &s.projects[0].sessions[0];
+        assert_eq!(s.sidebar_thread_title(session).as_str(), generated);
+        assert_eq!(s.conversation_header_title(session).as_str(), generated);
+        let saved = s.saved_workspace(cx);
+        assert!(saved.projects[0].sessions[0].panes.iter()
+            .any(|pane| pane.chat.agent_title.as_deref() == Some(generated)));
+
+        s.pane_mut(chat_id).unwrap().chat.automatic_title =
+            Some(SessionTitleRequest::completed(Some("Late reply".into())));
+        s.start_sidebar_thread_rename(session_id, window, cx);
+        let input = s.sidebar_thread_rename.as_ref().unwrap().input.clone();
+        set_input_text(&input, "Keep this name".into(), window, cx);
+        s.finish_sidebar_thread_rename(true, window, cx);
+        s.poll_agent_events(cx);
+        let session = &s.projects[0].sessions[0];
+        assert_eq!(s.sidebar_thread_title(session).as_str(), "Keep this name");
+        assert_eq!(s.conversation_header_title(session).as_str(), "Keep this name");
+        assert_eq!(session.title.as_str(), generated);
+    });
+    cx.draw_frame().unwrap();
+}
+
+#[test]
 fn agent_reported_title_wins_over_the_prompt_title() {
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);

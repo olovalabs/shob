@@ -501,6 +501,7 @@ impl PaneChat {
     }
 
     fn set_agent_title(&mut self, title: String) {
+        self.automatic_title = None;
         self.agent_title = Some(title);
     }
 

@@ -15,11 +15,17 @@ pub(crate) struct SessionTitleRequest {
     _task: smol::Task<()>,
 }
 
+pub(crate) enum TitleMode {
+    Automatic,
+    Regenerate,
+}
+
 impl SessionTitleRequest {
     pub(crate) fn spawn(
         cwd: &Path,
         selector: &str,
         first_prompt: &str,
+        mode: TitleMode,
         wake: fn(),
     ) -> Result<Self, String> {
         selector
@@ -30,20 +36,28 @@ impl SessionTitleRequest {
             .char_indices()
             .nth(2_000)
             .map_or(first_prompt.len(), |(index, _)| index);
-        let prompt = format!(
-            "Name the conversation that starts with this message:\n<message>\n{}\n</message>",
-            &first_prompt[..end],
-        );
+        let first_prompt = &first_prompt[..end];
+        let (instructions, prompt) = match mode {
+            TitleMode::Automatic => (None, first_prompt.to_owned()),
+            TitleMode::Regenerate => (
+                Some(TITLE_INSTRUCTIONS),
+                format!(
+                    "Name the conversation that starts with this message:\n<message>\n{first_prompt}\n</message>"
+                ),
+            ),
+        };
         let cwd = cwd.to_owned();
         let selector = selector.to_owned();
         let (send, result) = smol::channel::bounded(1);
         let task = smol::spawn(async move {
+            static SLOTS: smol::lock::Semaphore = smol::lock::Semaphore::new(2);
+            let _slot = SLOTS.acquire().await;
             let title = complete(
                 cwd,
                 selector,
-                TITLE_INSTRUCTIONS,
+                instructions,
                 &prompt,
-                Duration::from_secs(5),
+                Duration::from_secs(20),
             )
             .await
             .as_deref()
@@ -58,6 +72,16 @@ impl SessionTitleRequest {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn completed(title: Option<String>) -> Self {
+        let (send, result) = smol::channel::bounded(1);
+        send.try_send(title).unwrap();
+        Self {
+            result,
+            _task: smol::spawn(async {}),
+        }
+    }
+
     pub(crate) fn poll(&mut self) -> Poll<Option<String>> {
         match self.result.try_recv() {
             Ok(title) => Poll::Ready(title),
@@ -67,7 +91,7 @@ impl SessionTitleRequest {
     }
 }
 
-fn title_line(reply: &str) -> Option<String> {
+pub(crate) fn title_line(reply: &str) -> Option<String> {
     let line = reply.lines().map(str::trim).find(|line| !line.is_empty())?;
     let line = line.trim_matches(['"', '\'', '`']).trim();
     if line.is_empty() || line.chars().any(char::is_control) {
@@ -98,7 +122,7 @@ pub(crate) async fn clean_up_dictation(
     complete(
         cwd,
         format!("{provider}/{model}"),
-        DICTATION_CLEANUP_INSTRUCTIONS,
+        Some(DICTATION_CLEANUP_INSTRUCTIONS),
         &prompt,
         Duration::from_secs(10),
     )
@@ -108,7 +132,7 @@ pub(crate) async fn clean_up_dictation(
 async fn complete(
     cwd: PathBuf,
     selector: String,
-    instructions: &'static str,
+    instructions: Option<&'static str>,
     prompt: &str,
     timeout: Duration,
 ) -> Option<String> {
@@ -121,14 +145,13 @@ async fn complete(
                 use std::os::windows::process::CommandExt as _;
                 command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
             }
+            command.args(["complete", "--model", &selector]);
+            if let Some(instructions) = instructions {
+                command.args(["--system-prompt", instructions]);
+            } else {
+                command.arg("--title");
+            }
             async_process::Command::from(command)
-                .args([
-                    "complete",
-                    "--model",
-                    &selector,
-                    "--system-prompt",
-                    instructions,
-                ])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())

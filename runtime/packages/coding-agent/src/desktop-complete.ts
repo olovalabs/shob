@@ -8,15 +8,19 @@ import { cfgDisabledProviders } from "./config/model-settings";
 import { Settings } from "./config/settings";
 import { discoverSessionAuthStorage } from "./session/auth-broker-config";
 import { registerLocalInferenceApi } from "./tiny/local-inference-api";
+import { generateSessionTitle } from "./utils/title-generator";
 
-/** A single model call, without an agent, workspace context, extensions, tools or history. */
+/** Isolated completions without an agent, workspace context, extensions, tools or history. */
 export async function complete(args: string[]): Promise<void> {
-	const { values } = parseArgs({ args, options: { model: { type: "string" }, "system-prompt": { type: "string" } } });
+	const { values } = parseArgs({
+		args,
+		options: { model: { type: "string" }, "system-prompt": { type: "string" }, title: { type: "boolean" } },
+	});
 	const selector = values.model;
 	const systemPrompt = values["system-prompt"];
 	const slash = selector?.indexOf("/") ?? -1;
-	if (!selector || slash <= 0 || slash === selector.length - 1 || !systemPrompt) {
-		throw new Error("Expected a provider/model and system prompt");
+	if (!selector || slash <= 0 || slash === selector.length - 1 || Boolean(values.title) === Boolean(systemPrompt)) {
+		throw new Error("Expected a provider/model and a system prompt or --title");
 	}
 	const provider = selector.slice(0, slash);
 	const input = await Bun.stdin.text();
@@ -31,6 +35,11 @@ export async function complete(args: string[]): Promise<void> {
 		await registry.createStartupModelCacheHydrator()(new Set([provider]));
 		const model = registry.find(provider, selector.slice(slash + 1));
 		if (!model) throw new Error("Unknown completion model");
+		if (!systemPrompt) {
+			const title = await generateSessionTitle(input, registry, settings, undefined, model);
+			if (title) process.stdout.write(`${sanitizeText(title)}\n`);
+			return;
+		}
 		const result = await completeSimple(
 			model,
 			{ systemPrompt: [systemPrompt], messages: [{ role: "user", content: input, timestamp: Date.now() }] },

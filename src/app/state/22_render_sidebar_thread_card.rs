@@ -63,10 +63,10 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(&(project, session)) = self.session_index.get(&session_id) else {
+        let Some(&(project, session_index)) = self.session_index.get(&session_id) else {
             return;
         };
-        let session = &self.projects[project].sessions[session];
+        let session = &self.projects[project].sessions[session_index];
         let title = if in_header {
             self.conversation_header_title(session)
         } else {
@@ -74,6 +74,9 @@ impl AppState {
         };
         if self.conversation_title_request.as_ref().is_some_and(|request| request.session_id == session_id) {
             self.conversation_title_request = None;
+        }
+        for pane in &mut self.projects[project].sessions[session_index].panes {
+            pane.chat.automatic_title = None;
         }
         let previous_focus = window.focused(cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));

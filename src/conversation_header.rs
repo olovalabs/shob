@@ -488,6 +488,7 @@ impl AppState {
             self.agent_working_directory_ref(pane),
             &agent_model_selector(model),
             prompt,
+            crate::pi_tasks::TitleMode::Regenerate,
             agent_bridge::signal_wake,
         );
         let handle = window.window_handle();
@@ -500,6 +501,7 @@ impl AppState {
                     window: handle,
                     request,
                 });
+                self.pane_mut(pane_id).unwrap().chat.automatic_title = None;
                 cx.notify();
             }
             Err(error) => Self::notify_title_error(handle, error, cx),
