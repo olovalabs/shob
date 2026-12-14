@@ -1217,8 +1217,7 @@ impl AppState {
             self.open_settings(window, cx);
             return;
         }
-        if self.settings.send_native_image_attachments
-            && let Some(pane) = self.pane_ref(pane_id)
+        if let Some(pane) = self.pane_ref(pane_id)
             && pane.chat.selected_model.as_ref().is_some_and(|model| !model.is_acp())
             && pane.attachments.iter().any(|attachment| attachment.rpc_mime.is_some())
         {
@@ -1336,10 +1335,9 @@ impl AppState {
             ).await;
             let _ = window.update(cx, |_, window, cx| {
                 let _ = target.update(cx, |state, cx| {
-                    let opt_in = state.settings.send_native_image_attachments;
                     let Some(pane) = state.pane_ref(pane_id).filter(|pane| pane.generation == generation)
                     else { return; };
-                    let unchanged = opt_in && pane.chat.active &&
+                    let unchanged = pane.chat.active &&
                         !pane.chat.visible_running() && pane.chat.follow_ups.is_empty() &&
                         !pane.clipboard_image_pending && pane.chat.selected_model == model &&
                         pane.chat.plan_mode == planning && pane.chat.conversation_key == conversation &&

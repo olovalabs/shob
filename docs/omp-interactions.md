@@ -164,7 +164,7 @@ Sources: I and C above; `autocomplete/prompt-actions.ts:484–530`, `autocomplet
 | Busy submit, steer, send now and follow-up ordering | Partial | Q:1054–1110, `src/agent_composer.rs:580–795,897–952`: local FIFO, reorder, edit, remove, send now via steer, pause on errors; one native follow-up slot is not an editable local row. |
 | Pending model-switch compaction atom: click or backward delete at offset zero | Missing | E no removable compaction marker. Q /compact is an explicit operation. |
 | Restore pending compaction input and distinguish steer/follow-up groups on switch | Missing | Q queue is pane-local, not I:2956–2984 reconciliation. |
-| Paste/drop images, remove, preview, send | Partial | E plus `src/app/state/12_render_quick_action_item.rs:196–470`; Q:960–966,1040–1048,1129–1192 appends paths or opt-in encoded images. Busy queue disallows native images. |
+| Paste/drop images, remove, preview, send | Partial | E plus `src/app/state/12_render_quick_action_item.rs:196–470`; Q sends encoded PNG/JPEG attachments in native chat and paths otherwise. Busy queue disallows native images. |
 | File attachment/reference | Partial | Q appends attachment paths, not inline atomic file links with range/hover metadata. |
 | Collapsed large pastes; rich HTML/Markdown, URL and mixed media clipboard conversion | Missing | E intercepts image paste then uses ordinary input. No reversible paste blocks (`utils/{enhanced-paste,html-paste}.ts`). |
 | Chip-aware selection, delete, copy, paste, undo and history | Missing | E plain widget plus separate attachment strip, not atom document. |

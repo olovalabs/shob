@@ -20,7 +20,7 @@ The Files surface restores open files, unsaved drafts, expanded folders, and the
 
 In the desktop composer, press `Ctrl+V` (`Cmd+V` on macOS) to attach a copied image or screenshot without changing your draft.
 
-To send the actual image to a vision-capable native model, turn on **Settings → Appearance → Send images in native chat**. This is off by default. Sending a turn with this enabled passes up to four attached PNG or JPEG files (8 MiB total) to the Shob runtime and the selected model provider. Shob may keep the image in its session history. Other attachments, terminal sessions and ACP agents still use paths. Image turns aren't automatically queued behind a running turn; wait, then send the staged draft.
+Sending a native chat message passes up to four attached PNG or JPEG files (8 MiB total) to the Shob runtime and the selected model provider. Choose a vision-capable model. Shob may keep the image in its session history. Other attachments, terminal sessions and ACP agents still use paths. Image turns aren't automatically queued behind a running turn; wait, then send the staged draft.
 
 The chat's right-side menu shows the branch, current commit, and working-tree changes for that chat's directory. Chats sharing a worktree share its changes. Open **Commit** to review and stage files, commit, fetch or push to `origin`, or pull from the tracked branch (fast-forward only).
 
@@ -281,7 +281,7 @@ While reasoning streams, chat shows a fixed-height preview of the newest text. E
 
 For an OpenAI-compatible Chat Completions service, choose **OpenAI-compatible API** in `/auth`. Enter a unique provider ID, display name, base URL (including `/v1` if required), API key, and comma-separated model IDs. The provider and models are saved for future sessions; keys use the same credential store as other providers.
 
-Enable **Reasoning levels** for models that accept effort controls. Select only the supported levels and enter the API value for each, such as mapping Max to a gateway-specific value. OpenAI is the default request format; use the gateway's reasoning format if its request uses a different structure. Enable **Image** for vision models, and turn on **Send images in native chat** in **Settings → Appearance** to send PNG/JPEG data. For an existing provider, use **Edit model capabilities** in its authentication page. These settings update the named models without changing the API key or endpoint.
+Enable **Reasoning levels** for models that accept effort controls. Select only the supported levels and enter the API value for each, such as mapping Max to a gateway-specific value. OpenAI is the default request format; use the gateway's reasoning format if its request uses a different structure. Enable **Image** for vision models. For an existing provider, use **Edit model capabilities** in its authentication page. These settings update the named models without changing the API key or endpoint.
 
 The editor shortcut opens the last editor you chose. If you haven’t chosen one, Shob uses the first supported editor it finds on your PATH.
 
@@ -305,9 +305,9 @@ Use `/pin` or `/unpin` for sidebar pins, `/rename` to edit a thread title, `/ret
 
 Use `/tools`, `/session`, `/jobs`, `/usage`, `/todo`, `/plugins`, and `/mcp help` for native session controls. `/reload-plugins` refreshes skills and commands; start a new chat to reload extension hooks and tools.
 
-On Linux x86-64, open **Settings → Appearance → Prepare new chats** from a trusted chat folder to start extensions and MCP servers before submitting the first message. This opt-in applies only to that folder. Shob prepares one focused chat at a time and discards the unused worker after two minutes without input. Saved sessions still open only on submission.
+Shob automatically prepares the focused new native chat in every project. Extensions and MCP servers can start before you send a message, so open chats only in projects you trust. Shob discards the unused worker after two minutes without input. On Linux x86-64, Shob also loads the runtime for saved chats without opening the session until you send a message.
 
-In native chat, Bash and PowerShell tool calls default to a 10-minute timeout unless the call specifies one. Use a terminal pane for persistent servers. **Stop** also cancels a pending provider retry. After a failure, **Retry** resends the request; once a tool has started, **Resume** asks the agent to inspect prior work before continuing. Neither action runs automatically. Image retries are kept in memory for the failed turn only and require the same model and image opt-in.
+In native chat, Bash and PowerShell tool calls default to a 10-minute timeout unless the call specifies one. Use a terminal pane for persistent servers. **Stop** also cancels a pending provider retry. After a failure, **Retry** resends the request; once a tool has started, **Resume** asks the agent to inspect prior work before continuing. Neither action runs automatically. Image retries are kept in memory for the failed turn only and require the same model.
 
 While Shob is working in native chat, use `/follow-up your message` to queue one plain-text message after the current work. Shob keeps its normal editable queue for other messages. A native follow-up that cannot be confirmed returns as a paused draft rather than being resent automatically.
 
@@ -356,7 +356,7 @@ SHOB_DISABLE_RESTORE=1
 
 Settings are stored in your platform's configuration directory.
 
-In **Settings → Appearance**, turn on **Conversation minimap** to preview and jump between prompts in desktop agent chat. It is off by default.
+Use the minimap on the left edge of desktop agent chat to preview and jump between prompts.
 
 For status diagnostics, `SHOB_STATUS_TRACE=1` logs state transitions and their
 evidence. `SHOB_STATUS_DEBUG=1` logs every detection pass, including excerpts

@@ -455,8 +455,6 @@ impl AppState {
                             Some(true) => "✓ Image", Some(false) if editing => "Image: Off",
                             Some(false) => "Image", None => "Image: Keep current",
                         }, form.images == Some(true)).on_click(images)))
-                    .when(form.images == Some(true), |element| element.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                        .child("To send image data, also enable Send images in native chat under Settings → Appearance.")))
                     .child(toggle("compatible-reasoning", match form.reasoning {
                         Some(true) => "✓ Reasoning levels", Some(false) if editing => "Reasoning: Off",
                         Some(false) => "Reasoning levels", None => "Reasoning: Keep current",

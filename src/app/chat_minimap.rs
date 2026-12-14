@@ -904,25 +904,6 @@ mod tests {
             cx.notify();
         });
         cx.draw_frame().unwrap();
-        assert!(cx.debug_bounds("chat-minimap-rail").is_none());
-        capture(&mut cx, captures.as_deref(), "before.png");
-
-        let toggle = |cx: &mut gpui::VisualTestContext| {
-            cx.update_window_entity(&state, |state, _, cx| {
-                state.active_view = ActiveView::Settings;
-                state.settings_section = SettingsSection::Appearance;
-                cx.notify();
-            });
-            cx.draw_commands();
-            let bounds = cx.debug_bounds("settings-chat-minimap").unwrap();
-            cx.simulate_click(bounds.center(), Modifiers::none());
-            cx.draw_commands();
-            let back = cx.debug_bounds("settings-close-btn").unwrap();
-            cx.simulate_click(back.center(), Modifiers::none());
-            cx.draw_commands();
-            cx.draw_commands();
-        };
-        toggle(&mut cx);
         let rail = cx.debug_bounds("chat-minimap-rail").unwrap();
         let row = cx.debug_bounds("agent-chat-row").unwrap();
         assert!(rail.right() < row.left() + agent_appearance::GUTTER);
@@ -1020,7 +1001,18 @@ mod tests {
         let narrow = cx.debug_bounds("chat-minimap-rail").unwrap();
         let row = cx.debug_bounds("agent-chat-row").unwrap();
         assert!(narrow.right() < row.left() + agent_appearance::GUTTER);
-        toggle(&mut cx);
-        assert!(cx.debug_bounds("chat-minimap-rail").is_none());
+        cx.simulate_resize(size(px(1280.), px(700.)));
+        cx.update_window_entity(&state, |state, _, cx| {
+            state.active_view = ActiveView::Settings;
+            state.settings_section = SettingsSection::Appearance;
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        capture(&mut cx, captures.as_deref(), "appearance.png");
+        let back = cx.debug_bounds("settings-close-btn").unwrap();
+        cx.simulate_click(back.center(), Modifiers::none());
+        cx.draw_commands();
+        cx.draw_commands();
+        assert!(cx.debug_bounds("chat-minimap-rail").is_some());
     }
 }

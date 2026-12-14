@@ -1883,7 +1883,8 @@ fn focused_chat_scrolls_from_both_side_margins() {
     );
 
     let viewport = cx.debug_bounds("agent-chat").unwrap();
-    cx.simulate_click(point(viewport.left() + px(8.), viewport.center().y), Modifiers::none());
+    // The left margin now focuses the minimap rather than the transcript.
+    cx.simulate_click(point(viewport.right() - px(30.), viewport.center().y), Modifiers::none());
     cx.draw_commands();
     cx.update_window_entity(&state, |s, window, _| {
         let pane = &s.projects[0].sessions[0].panes[0];

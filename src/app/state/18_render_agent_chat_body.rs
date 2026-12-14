@@ -63,16 +63,13 @@ impl AppState {
         }
 
         let running = pane.chat.visible_running();
-        if !self.settings.chat_minimap {
-            minimap.take();
-        }
         self.render_chat_transcript(
             pane_id,
             pane.chat.list_source(running),
             ("agent-chat", pane_id),
             "agent-chat",
             false,
-            self.settings.chat_minimap.then_some(minimap),
+            Some(minimap),
             window,
             cx,
         )

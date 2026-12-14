@@ -1101,9 +1101,7 @@ impl AppState {
         !pane.chat.running
             && pane.chat.retry_prompt.as_ref().is_some_and(|retry| {
                 (retry.mode == agent_bridge::TurnMode::Plan) == pane.chat.plan_mode
-                    && (retry.images.is_empty()
-                        || (self.settings.send_native_image_attachments
-                            && retry.model == pane.chat.selected_model))
+                    && (retry.images.is_empty() || retry.model == pane.chat.selected_model)
             })
     }
 

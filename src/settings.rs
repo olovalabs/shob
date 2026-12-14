@@ -214,12 +214,7 @@ pub struct AppSettings {
     pub theme_colors: ThemeColors,
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
-    pub chat_minimap: bool,
     pub app_volume: u8,
-    /// Off until explicitly enabled: native OMP and its selected provider receive image bytes.
-    pub send_native_image_attachments: bool,
-    /// Explicit permission to initialize extensions and MCP before the first prompt.
-    pub prewarm_chat_folders: Vec<PathBuf>,
     pub default_voice_model: Option<String>,
     pub voice_input_device: Option<String>,
     pub dictation_cleanup_model: Option<AgentModel>,
@@ -267,10 +262,7 @@ impl Default for AppSettings {
             theme_colors: ThemeColors::default(),
             default_agent_model: None,
             acp_agents_enabled: false,
-            chat_minimap: false,
             app_volume: 100,
-            send_native_image_attachments: false,
-            prewarm_chat_folders: Vec::new(),
             default_voice_model: None,
             voice_input_device: None,
             dictation_cleanup_model: None,
@@ -659,11 +651,6 @@ mod tests {
     }
 
     #[test]
-    fn native_image_attachments_default_to_path_only() {
-        assert!(!parse_settings("{}").unwrap().send_native_image_attachments);
-    }
-
-    #[test]
     fn settings_roundtrip() {
         let settings = AppSettings {
             preferred_editor: Some("Zed".into()),
@@ -671,9 +658,7 @@ mod tests {
             desktop_dictation_shortcut: Some("Ctrl+Alt+D".into()),
             desktop_dictation_terminal_paste: true,
             close_to_background: false,
-            chat_minimap: true,
             app_volume: 35,
-            send_native_image_attachments: true,
             keybinds: [
                 ("prompt.submit".into(), "mod+enter, f8 enter".into()),
                 ("terminal.copy".into(), "none".into()),
@@ -691,7 +676,6 @@ mod tests {
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
-            prewarm_chat_folders: vec![PathBuf::from("/tmp/prepared")],
             sidebar: SavedSidebar {
                 visible: false,
                 width: 300.0,
@@ -990,11 +974,13 @@ mod memory_settings_tests {
 
     #[test]
     fn an_older_settings_file_gains_defaults() {
-        let settings: AppSettings =
-            serde_json::from_str(r#"{"version":1,"agent_layout":false}"#).unwrap();
+        let settings = parse_settings(
+            r#"{"version":1,"agent_layout":false,"chat_minimap":false,
+                "send_native_image_attachments":false,"prewarm_chat_folders":["/old"]}"#,
+        )
+        .unwrap();
         assert_eq!(settings.memory, MemorySettings::default());
         assert!(settings.restore.sessions);
-        assert!(!settings.chat_minimap);
     }
 
     #[test]

@@ -55,22 +55,14 @@ impl PaneChat {
 impl AppState {
     /// Use the existing agent pump. Never warm the restored workspace en masse,
     /// a hidden tab, an ACP CLI or a terminal-only window.
-    fn update_native_warmup(&mut self) {
-        // The private worker's synchronous one-byte pipe gate has only been
-        // exercised on Linux x64. Other targets still reuse active sessions.
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            return;
-        }
-        let mut previous = self.native_warmup.take();
+    fn native_warmup_target(&self) -> Option<(&TerminalPane, &agent_auth::AgentModel, &Path)> {
         if !self.startup_loaded
             || self.clear_data_running
             || self.active_view != ActiveView::Workspace
         {
-            return;
+            return None;
         }
-        let Some(session) = self.active_session() else {
-            return;
-        };
+        let session = self.active_session()?;
         // A new agent chat has a visible composer and welcome screen but
         // no mounted transcript yet. Only terminal splits need that check.
         let pane = if session.kind == SessionKind::Agent {
@@ -80,10 +72,7 @@ impl AppState {
             self.one_mode_pane(session).filter(|pane| {
                 self.focused_pane_id == Some(pane.id) && pane.chat.view_visible.get()
             })
-        };
-        let Some(pane) = pane else {
-            return;
-        };
+        }?;
         let chat = &pane.chat;
         if !chat.active
             || chat.running
@@ -92,13 +81,23 @@ impl AppState {
             || chat.auth.is_some()
             || chat.has_inline_worker()
         {
-            return;
+            return None;
         }
-        let Some(model) = chat.selected_model.as_ref().filter(|model| !model.is_acp()) else {
+        let model = chat.selected_model.as_ref().filter(|model| !model.is_acp())?;
+        let cwd = self.agent_working_directory_ref(pane);
+        cwd.is_absolute().then_some((pane, model, cwd))
+    }
+
+    fn update_native_warmup(&mut self) {
+        let mut previous = self.native_warmup.take();
+        let Some((pane, model, cwd)) = self.native_warmup_target() else {
             return;
         };
-        let cwd = self.agent_working_directory_ref(pane);
-        if !cwd.is_absolute() {
+        let chat = &pane.chat;
+        // Only the parked worker uses the Linux x64 activation pipe. Never
+        // open a saved session speculatively: another worker may hold its lease.
+        let fresh = chat.shob_session_id.is_none() && chat.messages.is_empty();
+        if !fresh && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             return;
         }
         let now = std::time::Instant::now();
@@ -112,10 +111,7 @@ impl AppState {
         }
         drop(previous);
         let selector = agent_model_selector(model);
-        // Never open a saved session speculatively: it may be leased by another worker.
-        let bridge = if chat.shob_session_id.is_none() && chat.messages.is_empty()
-            && self.settings.prewarm_chat_folders.iter().any(|path| path == cwd)
-        {
+        let bridge = if fresh {
             ModelBridge::spawn_with_permissions(cwd, None, Some(&selector), agent_bridge::PermissionMode::Ask)
         } else {
             ModelBridge::park_native(cwd, chat.shob_session_id.as_deref(), &selector)
@@ -168,6 +164,35 @@ impl AppState {
 #[cfg(test)]
 mod native_warmup_tests {
     use super::*;
+
+    #[test]
+    fn warmup_follows_the_focused_native_chat_across_projects() {
+        use crate::resize_tests::{TestAppContext, open_app};
+        use gpui::VisualContext as _;
+
+        let mut app = TestAppContext::new();
+        let (mut cx, state) = open_app(&mut app);
+        cx.update_window_entity(&state, |state, _, _| {
+            state.projects[0].sessions[0].kind = SessionKind::Agent;
+            let chat = &mut state.pane_mut(1).unwrap().chat;
+            chat.active = true;
+            chat.selected_model = Some(agent_auth::AgentModel {
+                provider: "bench".into(),
+                id: "fixture".into(),
+                backend: agent_auth::ModelBackend::Shob,
+            });
+            for project in ["first", "second"] {
+                let cwd = std::env::temp_dir().join(project);
+                state.pane_mut(1).unwrap().chat.workspace_override = Some(cwd.clone());
+                assert_eq!(state.native_warmup_target().unwrap().2, cwd);
+            }
+            state.pane_mut(1).unwrap().chat.shob_session_id = Some("saved".into());
+            assert!(state.native_warmup_target().is_some());
+            state.pane_mut(1).unwrap().chat.selected_model.as_mut().unwrap().backend =
+                agent_auth::ModelBackend::Acp;
+            assert!(state.native_warmup_target().is_none());
+        });
+    }
 
     #[test]
     fn warmup_matches_only_the_original_native_target_and_credential_epoch() {
