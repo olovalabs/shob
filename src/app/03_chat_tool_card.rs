@@ -1198,6 +1198,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         agent_bridge::AgentEvent::Error(text) => (ChatRole::Error, text),
         // The session title is metadata, not transcript content.
         agent_bridge::AgentEvent::Title(_)
+        | agent_bridge::AgentEvent::LiveUsage(_)
         | agent_bridge::AgentEvent::Usage(_)
         | agent_bridge::AgentEvent::PiSessionStats(_)
         | agent_bridge::AgentEvent::ContextUpdate(_)

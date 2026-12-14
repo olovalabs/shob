@@ -146,6 +146,9 @@ pub enum AgentEvent {
     Thinking(String),
     Status(String),
     Plan(agent_plan::Proposal),
+    /// Replaces the in-flight response counters; never persisted or added to the ledger.
+    #[serde(skip)]
+    LiveUsage(crate::agent_protocol::AgentUsage),
     /// Usage delta for one finalized assistant message, retained in JSONL.
     Usage(crate::agent_protocol::AgentUsage),
     /// A CLI session snapshot, not a billable per-response delta.
@@ -261,7 +264,7 @@ impl QueuedEvent for AgentEvent {
                 id, name, output, ..
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
             Self::Plan(plan) => plan.id.len() + plan.markdown.len(),
-            Self::Usage(usage) => usage.retained_bytes(),
+            Self::Usage(usage) | Self::LiveUsage(usage) => usage.retained_bytes(),
             Self::PiSessionStats(stats) => stats.usage.retained_bytes(),
             Self::ContextUpdate(update) => {
                 update.cost.as_ref().map_or(0, |cost| cost.currency.len())

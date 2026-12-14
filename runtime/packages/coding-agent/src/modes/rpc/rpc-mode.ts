@@ -1700,6 +1700,8 @@ export function registerRpcPersistenceSurface(
 
 /** Startup options for {@link runRpcMode}. */
 export interface RpcModeOptions {
+	/** Desktop delta streams omit message snapshots, including provider token counts. */
+	liveUsage?: boolean;
 	/** `--mode rpc-ui`: route tool UI (e.g. ask) over the protocol, independently of headless extensions. */
 	setToolUIContext?: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
 	/** `--no-ui`: extensions run with `hasUI=false` and no UI frames; tool UI and host-issued login are unaffected. */
@@ -2154,6 +2156,31 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		// Headless hosts get the extension runner's no-op UI: hasUI=false, dialogs resolve to defaults.
 		uiContext: headless ? undefined : rpcUiContext,
 	});
+
+	if (options.liveUsage) {
+		let nextUsageAt = 0;
+		let last: { input: number; output: number; read: number; write: number; reasoning: number; cost: number } | undefined;
+		session.subscribe(event => {
+			if (event.type === "message_start" && event.message.role === "assistant") {
+				nextUsageAt = 0;
+				last = undefined;
+			}
+			if (event.type !== "message_update" || event.message.role !== "assistant") return;
+			const usage = event.message.usage;
+			if (!usage || !(usage.input || usage.output || usage.cacheRead || usage.cacheWrite)) return;
+			const now = performance.now();
+			if (now < nextUsageAt) return;
+			nextUsageAt = now + 250;
+			const { input, output: generated, cacheRead: read, cacheWrite: write, reasoningTokens: reasoning = 0 } = usage;
+			const cost = usage.cost.total;
+			if (
+				last && last.input === input && last.output === generated && last.read === read &&
+				last.write === write && last.reasoning === reasoning && last.cost === cost
+			) return;
+			last = { input, output: generated, read, write, reasoning, cost };
+			output({ type: "usage_update", usage });
+		});
+	}
 
 	// Output all agent events as JSON; prompt results follow the frame that settled them.
 	session.subscribe(event => {

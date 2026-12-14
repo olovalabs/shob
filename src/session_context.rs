@@ -30,8 +30,15 @@ impl ContextUsage {
                 .and_then(|response| response.created_at)
                 .or(at);
         }
+        self.total = Some(self.including_response(usage));
+    }
+
+    pub(super) fn including_response(
+        &self,
+        usage: &crate::agent_protocol::AgentUsage,
+    ) -> crate::agent_protocol::AgentUsage {
         let first = self.total.is_none();
-        let total = self.total.get_or_insert_with(Default::default);
+        let mut total = self.total.clone().unwrap_or_default();
         total.input = total.input.saturating_add(usage.input);
         total.output = total.output.saturating_add(usage.output);
         total.cache_read = total.cache_read.saturating_add(usage.cache_read);
@@ -49,6 +56,7 @@ impl ContextUsage {
         } else {
             total.cost.zip(usage.cost).map(|(a, b)| a + b)
         };
+        total
     }
 
     pub fn record_pi_stats(&mut self, stats: &PiSessionStats, at: Option<u64>) {
@@ -234,7 +242,7 @@ pub(super) struct ContextView {
     exporting: bool,
 }
 
-fn number<T: ToString>(n: Option<T>) -> String {
+pub(super) fn number<T: ToString>(n: Option<T>) -> String {
     let Some(n) = n else { return MISSING.into() };
     let digits = n.to_string();
     let (sign, digits) = digits

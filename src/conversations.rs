@@ -433,6 +433,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::Error(text) => AgentEvent::Error(capped(text, MAX_ENTRY_BYTES)),
         AgentEvent::Plan(plan) => AgentEvent::Plan(plan.clone()),
         AgentEvent::Title(text) => AgentEvent::Title(capped(text, 200)),
+        AgentEvent::LiveUsage(usage) => AgentEvent::LiveUsage(usage.clone()),
         AgentEvent::Usage(usage) => AgentEvent::Usage(usage.clone()),
         AgentEvent::PiSessionStats(stats) => AgentEvent::PiSessionStats(stats.clone()),
         AgentEvent::ContextUpdate(update) => AgentEvent::ContextUpdate(update.clone()),

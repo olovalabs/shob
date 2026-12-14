@@ -256,14 +256,6 @@ impl AppState {
                         && pane.diff_preview.is_none()
                         && pane.markdown_preview.is_none()
                     {
-                        let usage = pane.chat.usage.as_ref().filter(|usage| {
-                            usage.input != 0
-                                || usage.output != 0
-                                || usage.cache_read != 0
-                                || usage.cache_write != 0
-                                || usage.cost.is_some_and(|cost| cost > 0.0)
-                        });
-                        let usage_detail = pane.chat.usage_detail.clone();
                         let workspace_width = _window.viewport_size().width
                             - if sidebar_docked {
                                 sidebar_width
@@ -283,7 +275,7 @@ impl AppState {
                             && tokens.is_dark
                             && !self.bots.contains_key(&session.uid)
                             && empty_chat;
-                        let render_chat = |cx: &mut Context<Self>| div()
+                        let mut render_chat = |cx: &mut Context<Self>| div()
                             .relative()
                             .size_full()
                             .overflow_hidden()
@@ -294,30 +286,10 @@ impl AppState {
                             .font_family(cx.theme().font_family.clone())
                             .child(self.render_conversation_header(pane.id, wide, info_visible, tokens, cx))
                             .when(ascii_welcome, |view| view.child(ascii_glow::render()))
-                            .when(usage.is_some(), |view| {
-                                view.child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .justify_end()
-                                        .px(px(20.0))
-                                        .pt(px(8.0))
-                                        .child(
-                                            div()
-                                                .id(("agent-usage", pane.id))
-                                                .debug_selector(|| "agent-usage".into())
-                                                .text_size(px(10.0))
-                                                .text_color(tokens.text_muted)
-                                                .child(pane.chat.usage_label.clone())
-                                                .tooltip(move |window, cx| {
-                                                    gpui_component::tooltip::Tooltip::new(
-                                                        usage_detail.clone(),
-                                                    )
-                                                    .build(window, cx)
-                                                }),
-                                        ),
-                                )
+                            .when_some(pane.chat.usage_indicator(pane.id, &tokens), |view, usage| {
+                                view.child(div().w_full().flex_shrink_0().flex().justify_end().px(px(20.0)).pt(px(8.0)).child(usage))
                             })
+                            .child(div().relative().flex().flex_col().flex_1().min_h_0().w_full()
                             .child(
                                 div()
                                     .w_full()
@@ -362,14 +334,9 @@ impl AppState {
                                         || pane.chat.info_open == Some(true)
                                         || pane.chat.info_open_compact),
                                 |view| {
-                                    view.child(self.render_focused_agent_info(
-                                        pane,
-                                        usage.is_some(),
-                                        _window,
-                                        cx,
-                                    ))
+                                    view.child(self.render_focused_agent_info(pane, _window, cx))
                                 },
-                            )
+                            ))
                             .when(
                                 !pane.chat.has_inline_worker()
                                     && !pane.chat.visible_messages().is_empty(),

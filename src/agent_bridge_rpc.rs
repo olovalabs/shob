@@ -1647,7 +1647,7 @@ pub(crate) fn decode_usage_with_model(
     model: Option<&RpcResponseModel>,
 ) -> Option<crate::agent_protocol::AgentUsage> {
     let usage = message["usage"].as_object()?;
-    let count = |key: &str| usage.get(key).and_then(Value::as_i64);
+    let count = |key: &str| usage.get(key).and_then(Value::as_i64).filter(|n| *n >= 0);
     let identity = message["provider"].as_str().zip(message["model"].as_str());
     let model =
         model.filter(|active| identity == Some((active.provider.as_str(), active.id.as_str())));
@@ -1668,7 +1668,7 @@ pub(crate) fn decode_usage_with_model(
         output: count("output").unwrap_or_default(),
         cache_read: count("cacheRead").unwrap_or_default(),
         cache_write: count("cacheWrite").unwrap_or_default(),
-        reasoning: count("reasoning"),
+        reasoning: count("reasoningTokens").or_else(|| count("reasoning")),
         response,
         cost: usage
             .get("cost")
@@ -1748,6 +1748,11 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
                 }
             } else if command == "prompt" && record["data"]["disposition"] == "handled" {
                 events.push(AgentEvent::Done);
+            }
+        }
+        "usage_update" => {
+            if let Some(usage) = decode_usage_with_model(record, model) {
+                events.push(AgentEvent::LiveUsage(usage));
             }
         }
         "message_update" => {
@@ -2012,6 +2017,12 @@ mod tests {
     #[test]
     fn usage_finalized_rpc_message_includes_failed_request_tokens() {
         let mut run = PiRun::default();
+        let live = run.decode(
+            &json!({"type":"usage_update", "usage":{"input":10, "output":2, "reasoningTokens":1}}),
+            None,
+        );
+        assert!(matches!(&live[..], [AgentEvent::LiveUsage(usage)]
+            if usage.output == 2 && usage.reasoning == Some(1)));
         let events = run.decode(
             &json!({
                 "type": "message_end",

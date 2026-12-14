@@ -133,47 +133,80 @@ impl PaneChat {
                 })
     }
 
+    fn preview_usage(&mut self, usage: &crate::agent_protocol::AgentUsage) {
+        self.set_usage(self.context_usage.including_response(usage));
+    }
+
     fn set_usage(&mut self, usage: crate::agent_protocol::AgentUsage) {
-        fn compact(count: i64) -> String {
-            if count >= 1_000_000 {
-                format!("{:.1}m", count as f64 / 1_000_000.0)
-            } else if count >= 1_000 {
-                format!("{:.1}k", count as f64 / 1_000.0)
-            } else {
-                count.to_string()
+        use session_context::number;
+        use std::fmt::Write as _;
+
+        fn compact(n: i64) -> String {
+            match n {
+                ..1_000 => n.to_string(),
+                1_000..10_000 => format!("{:.1}k", n as f64 / 1_000.0),
+                10_000..1_000_000 => format!("{}k", (n + 500) / 1_000),
+                _ => format!("{:.1}M", n as f64 / 1_000_000.0),
             }
         }
-        let cost = usage
-            .cost
-            .map(|cost| format!("~${cost:.4}"))
-            .unwrap_or_else(|| "Cost —".into());
-        self.usage_label = format!(
-            "In {} · Out {} · Cache R {} / W {} · {cost}",
-            compact(usage.input),
-            compact(usage.output),
-            compact(usage.cache_read),
-            compact(usage.cache_write),
-        )
-        .into();
-        let total = usage.input.saturating_add(usage.cache_read).saturating_add(usage.cache_write);
-        let reuse = if total > 0 {
-            format!("Cache served {:.1}% of input. ", 100.0 * usage.cache_read as f64 / total as f64)
+
+        let read = usage.cache_read as f64;
+        let prompt = usage.input as f64 + read + usage.cache_write as f64;
+        let hit = if prompt == 0.0 {
+            "—".to_owned()
         } else {
-            String::new()
+            let percent = 100.0 * read / prompt;
+            if percent == 0.0 || percent == 100.0 {
+                format!("{percent:.0}%")
+            } else {
+                format!("{percent:.1}%")
+            }
         };
+        let mut label = format!("↑{} ↓{}", compact(usage.input), compact(usage.output));
+        if usage.cache_read > 0 {
+            write!(label, " R{}", compact(usage.cache_read)).unwrap();
+        }
+        if usage.cache_write > 0 {
+            write!(label, " W{}", compact(usage.cache_write)).unwrap();
+        }
+        write!(label, " CH{hit}").unwrap();
+        if let Some(cost) = usage.cost {
+            write!(label, " ${cost:.3}").unwrap();
+        }
+        self.usage_label = label.into();
         let reasoning = usage.reasoning.map_or_else(String::new, |tokens| {
-            format!("Output includes {tokens} reasoning tokens. ")
+            format!(" Output includes {} reasoning tokens.", number(Some(tokens)))
         });
         self.usage_detail = format!(
-            "Conversation totals from completed model responses: {} uncached input tokens, {} output tokens, {} cache-read tokens, {} cache-write tokens. {reuse}{reasoning}{}",
-            usage.input, usage.output, usage.cache_read, usage.cache_write,
-            if usage.cost.is_some() {
-                "Estimated USD cost from model rates; not an account balance or invoice."
-            } else {
-                "Cost unavailable for one or more responses; not assumed free."
-            },
+            "{} total tokens. ↑ {} uncached input · ↓ {} output · R {} cache reads · W {} cache writes · CH {hit} cache hit rate.{reasoning} {}",
+            number(Some(usage.token_count())), number(Some(usage.input)), number(Some(usage.output)),
+            number(Some(usage.cache_read)), number(Some(usage.cache_write)),
+            usage.cost.map_or_else(|| "Pricing unavailable for one or more responses.".into(),
+                |cost| format!("Estimated cost: ${cost:.4} USD.")),
         ).into();
         self.usage = Some(usage);
+    }
+
+    fn usage_indicator(&self, pane_id: usize, tokens: &ThemeTokens) -> Option<impl IntoElement + use<>> {
+        let usage = self.usage.as_ref()?;
+        if usage.token_count() == 0 && usage.cost.is_none_or(|cost| cost <= 0.0) {
+            return None;
+        }
+        let detail = self.usage_detail.clone();
+        Some(div()
+            .id(("agent-usage", pane_id))
+            .debug_selector(|| "agent-usage".into())
+            .min_w_0()
+            .font_family(MONO_FONT)
+            .text_size(px(12.0))
+            .line_height(px(17.0))
+            .text_color(tokens.text_secondary)
+            .text_right()
+            .whitespace_normal()
+            .child(self.usage_label.clone())
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+            }))
     }
 
     #[cfg(test)]
@@ -200,6 +233,15 @@ impl PaneChat {
     fn observe_status_at(&mut self, event: &agent_bridge::AgentEvent, at_ms: Option<u64>) {
         use agent_bridge::AgentEvent;
         self.invalidate_event_rows(event);
+        if matches!(event, AgentEvent::Done | AgentEvent::Closed | AgentEvent::Cancelled)
+            && self.usage != self.context_usage.total
+        {
+            if let Some(total) = self.context_usage.total.clone() {
+                self.set_usage(total);
+            } else {
+                self.usage = None;
+            }
+        }
         match event {
             AgentEvent::Usage(usage) => {
                 let count = usage.token_count() as u64;

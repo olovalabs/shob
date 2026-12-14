@@ -1080,35 +1080,15 @@ impl AppState {
             .child(self.render_workspace_selector(pane, active_dir, snapshot, tokens, window, cx))
             .children(self.render_branch_selector(pane, active_dir, snapshot, tokens, window, cx));
 
-        let show_usage = in_pill_footer
-            && !pane.chat.has_inline_worker()
-            && pane.chat.usage.as_ref().is_some_and(|usage| {
-                usage.input != 0
-                    || usage.output != 0
-                    || usage.cache_read != 0
-                    || usage.cache_write != 0
-                    || usage.cost.is_some_and(|cost| cost > 0.0)
-            });
-
-        let mut right_group = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
-
-        if show_usage {
-            let detail = pane.chat.usage_detail.clone();
-            right_group = right_group.child(
-                div()
-                    .id(("agent-usage", pane_id))
-                    .debug_selector(|| "agent-usage".into())
-                    .text_size(px(10.0))
-                    .text_color(tokens.text_muted)
-                    .truncate()
-                    .child(pane.chat.usage_label.clone())
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
-                    }),
-            );
-        }
-
-        right_group = right_group.child(self.render_project_selector(pane, tokens, window, cx));
+        let right_group = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .min_w_0()
+            .when(in_pill_footer && !pane.chat.has_inline_worker(), |group| {
+                group.children(pane.chat.usage_indicator(pane_id, tokens))
+            })
+            .child(self.render_project_selector(pane, tokens, window, cx));
 
         div()
             .id(("composer-context-strip", pane_id))

@@ -210,6 +210,11 @@ impl AppState {
                                 );
                                 continue;
                             }
+                            if let agent_bridge::AgentEvent::LiveUsage(usage) = event {
+                                pane.chat.preview_usage(&usage);
+                                changed = true;
+                                continue;
+                            }
                             let event_at = chat_timestamp_ms();
                             if let agent_bridge::AgentEvent::NativeFollowUp(delivered) = event {
                                 if let Some(prompt) = pane.chat.native_follow_up.take() {

@@ -140,5 +140,5 @@ export async function rpc(args: string[]): Promise<void> {
 	settings.startWatching();
 	postmortem.register("settings-file-watcher", () => settings.stopWatching(), { exitOnly: true });
 	logger.endTiming();
-	return runRpcMode(session, { input, setToolUIContext, subagentEventBus, mcpManager });
+	return runRpcMode(session, { input, setToolUIContext, subagentEventBus, mcpManager, liveUsage: true });
 }

@@ -1974,6 +1974,13 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
         chat.usage = None;
         chat.context_usage = Default::default();
         chat.running = true;
+        for (input, read, rate) in [(0, 0, "—"), (1200, 0, "0%"), (0, 8000, "100%")] {
+            chat.preview_usage(&crate::agent_protocol::AgentUsage {
+                input, output: 12, cache_read: read, ..Default::default()
+            });
+            assert!(chat.usage_label.contains(&format!("CH{rate}")));
+            assert!(chat.context_usage.total.is_none());
+        }
         chat.observe_status(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
             input: 1200,
             output: 80,
@@ -1988,6 +1995,22 @@ fn usage_composer_accumulates_finalized_responses_and_preserves_unknown_cost() {
     let no_limit = cx.debug_bounds("agent-context-usage").expect("context shown before Done");
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
+        for output in [5, 12] {
+            chat.preview_usage(&crate::agent_protocol::AgentUsage {
+                input: 300, output, cache_read: 1000, ..Default::default()
+            });
+            let preview = chat.usage.as_ref().unwrap();
+            assert_eq!((preview.input, preview.output, preview.cache_read), (1500, 80 + output, 9000));
+            assert!(chat.usage_label.contains("81.8%"));
+        }
+        chat.observe_status(&AgentEvent::Cancelled);
+        assert_eq!(chat.usage.as_ref().unwrap().output, 80);
+        assert_eq!(chat.usage_label.as_str(), "↑1.2k ↓80 R8.0k W500 CH82.5% $0.012");
+        assert!(chat.usage_detail.contains("1,200"));
+        chat.turn_cancelled = false;
+        chat.preview_usage(&crate::agent_protocol::AgentUsage {
+            input: 300, output: 18, ..Default::default()
+        });
         chat.observe_status(&AgentEvent::Usage(crate::agent_protocol::AgentUsage {
             input: 300,
             output: 20,

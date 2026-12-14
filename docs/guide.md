@@ -240,6 +240,8 @@ When an agent exposes adjustable reasoning effort for the selected model, choose
 
 The Context panel shows usage reported by the CLI; fields the CLI doesn’t report stay blank. ACP cost, when reported, covers the CLI session, not earlier sessions in the saved transcript. Shob saves the transcript and selected model; after a restart it gives a new ACP session recent context from the saved transcript rather than reopening the CLI’s session.
 
+The usage line shows conversation totals as the provider reports them: **↑** uncached input, **↓** output, **R** cache reads, **W** cache writes, **CH** cache hit rate, and estimated USD cost. Cache hit rate is reads divided by all prompt tokens (input + reads + writes). Hover for exact counts and reasoning tokens when available. Some providers only send counts when a response finishes.
+
 The context ring and **Context** surface appear when a model first reports tokens used, even before the turn ends. Click the ring to inspect token usage, the context limit, and the percentage full. Cost covers the recorded conversation, and unavailable values show as `—`. You can inspect Shob's raw transcript records and export the conversation as JSON. **Subagents** appears in the surface picker once the conversation has workers.
 
 Ask naturally in Agent chat, for example `Open http://localhost:3000 and check that the sign-in form renders`. The agent can use the built-in Browser when needed outside Plan Mode. `@browser` is optional. **Browser actions, including clicks and form submissions, run without Shob confirmation** even in **Ask for approval** mode. Other tools, including the shell, still follow the chat's approval mode. External adapters may enforce their own permissions.

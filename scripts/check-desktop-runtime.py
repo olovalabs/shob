@@ -17,6 +17,7 @@ class Fixture(BaseHTTPRequestHandler):
     requests = 0
     last_request = {}
     unexpected_paths: list[str] = []
+    usage_received = threading.Event()
 
     def log_message(self, *_):
         pass
@@ -31,17 +32,23 @@ class Fixture(BaseHTTPRequestHandler):
         type(self).last_request = json.loads(body)
         chunks = [
             {"id": "fixture", "object": "chat.completion.chunk", "created": 1, "model": "fixture",
+             "usage": {"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42},
              "choices": [{"index": 0, "delta": {"role": "assistant", "content": "shob-runtime-ok"}, "finish_reason": None}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
              "usage": {"prompt_tokens": 40, "completion_tokens": 4, "total_tokens": 44}},
         ]
-        wire = ("".join("data: " + json.dumps(chunk) + "\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode()
+        first, last = [("data: " + json.dumps(chunk) + "\n\n").encode() for chunk in chunks]
+        last += b"data: [DONE]\n\n"
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Content-Length", str(len(wire)))
+            self.send_header("Content-Length", str(len(first) + len(last)))
             self.end_headers()
-            self.wfile.write(wire)
+            self.wfile.write(first)
+            self.wfile.flush()
+            if type(self).requests == 1 and not self.usage_received.wait(timeout=10):
+                return
+            self.wfile.write(last)
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -203,8 +210,17 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
             send({"id": "turn", "type": "prompt", "message": "Return the test marker."})
             streamed = ""
             started = False
+            live_usage = None
+            final_usage = None
             for _ in range(300):
                 event = receive()
+                if event.get("type") == "usage_update":
+                    assert final_usage is None
+                    if live_usage is None:
+                        live_usage = event["usage"]
+                    Fixture.usage_received.set()
+                if event.get("type") == "message_end" and event["message"]["role"] == "assistant":
+                    final_usage = event["message"]["usage"]
                 if event.get("type") == "message_update":
                     update = event["assistantMessageEvent"]
                     if update["type"] == "text_delta":
@@ -217,10 +233,13 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                           "value": json.dumps({"value": {"thinkingRpc": True}})})
                 if event.get("type") == "prompt_result":
                     assert started and streamed == "shob-runtime-ok" and event["status"] == "completed", event
+                    assert live_usage and live_usage["input"] == 40 and live_usage["output"] == 2, live_usage
+                    assert final_usage and final_usage["output"] == 4, final_usage
                     break
             else:
                 raise AssertionError("No terminal prompt event")
         finally:
+            Fixture.usage_received.set()
             if child.poll() is None:
                 child.terminate()
             try:

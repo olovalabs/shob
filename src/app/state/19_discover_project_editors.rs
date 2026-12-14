@@ -235,7 +235,6 @@ impl AppState {
     fn render_focused_agent_info(
         &self,
         pane: &TerminalPane,
-        has_usage: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -268,7 +267,7 @@ impl AppState {
             .id(("focused-agent-info", pane_id))
             .debug_selector(|| "focused-agent-info".into())
             .absolute()
-            .top(if has_usage { px(70.0) } else { px(46.0) })
+            .top(px(6.0))
             .right(px(16.0))
             .w(px(280.0))
             .max_w(relative(0.9))
