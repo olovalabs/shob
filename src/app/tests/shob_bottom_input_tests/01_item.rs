@@ -795,6 +795,25 @@ fn streamed_markdown_preserves_content_and_block_boundaries_across_chunkings() {
 }
 
 #[test]
+fn streaming_gallery_publishes_pairs_before_the_live_tail_limit() {
+    let mut message = ChatMessage::new(ChatRole::Assistant, String::new());
+    for index in 0..600 {
+        message.text.push_str(&format!("![Frame {index}](frames/{index}.png)\n"));
+        refresh_stream_view(&mut message, true);
+        let view = message.stream.as_ref().unwrap();
+        assert!(!view.plain_tail);
+        assert_eq!(view.tail.lines().count(), (index + 1) % 2);
+        assert_eq!(view.settled.len() + view.tail.len(), message.text.len());
+    }
+    let view = message.stream.as_ref().unwrap();
+    let settled: String = (0..)
+        .map_while(|index| view.settled.chunk(index))
+        .map(|chunk| chunk.to_string())
+        .collect();
+    assert_eq!(settled, message.text);
+}
+
+#[test]
 fn streaming_settled_chunks_are_append_only_across_thousands_of_paragraphs() {
     let mut message = ChatMessage::new(ChatRole::Assistant, String::new());
     message.streaming = true;

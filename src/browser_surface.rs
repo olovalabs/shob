@@ -281,6 +281,7 @@ impl Page {
 }
 
 pub(crate) struct BrowserSurface {
+    player: bool,
     window: AnyWindowHandle,
     input: Entity<InputState>,
     focus: FocusHandle,
@@ -369,6 +370,7 @@ impl BrowserSurface {
             }
         });
         Self {
+            player: false,
             window: window.window_handle(),
             input,
             focus: cx.focus_handle(),
@@ -390,6 +392,20 @@ impl BrowserSurface {
             _window_visibility: window_visibility,
             _release: release,
         }
+    }
+
+    pub(crate) fn player(url: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut surface = Self::new(
+            SavedBrowser {
+                tabs: vec![url],
+                active: 0,
+            },
+            window,
+            cx,
+        );
+        surface.player = true;
+        surface.set_mounted(true, window, cx);
+        surface
     }
 
     pub(crate) fn snapshot(&self) -> SavedBrowser {
@@ -549,7 +565,7 @@ impl BrowserSurface {
         let msg = json!({"type":"open_tab", "tab_id":id, "url":page.url,
             "width_pt":width, "height_pt":height, "scale":scale,
             "focused":false, "file_roots":[], "agent_driven":ephemeral,
-            "context":{"kind":if ephemeral { "private" } else { "default" }}});
+            "context":{"kind":if ephemeral || self.player { "private" } else { "default" }}});
         if let Some(guard) = guard {
             engine.send_agent(msg, guard)?;
         } else {
@@ -852,7 +868,7 @@ impl BrowserSurface {
                     }
                 }
             }
-            "popup_open" if active && page.owner.is_manual() => {
+            "popup_open" if active && page.owner.is_manual() && !self.player => {
                 if let Some(url) = data["url"].as_str().and_then(explicit_web_url) {
                     self.add(url.to_owned(), window, cx);
                 }
@@ -978,6 +994,9 @@ impl BrowserSurface {
     }
 
     fn key(&mut self, key: &Keystroke, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.player && key.key == "escape" {
+            return;
+        }
         let shortcut = if cfg!(target_os = "macos") {
             key.modifiers.platform
         } else {
@@ -1495,6 +1514,9 @@ impl Render for BrowserViewport {
                 if !hovered { this.mouse_move(window.mouse_position(), window.modifiers(), true); }
             }))
             .on_scroll(window.listener_for(&surface, |this, event: &ScrollEvent, _, cx| {
+                if this.player {
+                    return;
+                }
                 if this.send_motion(|id| {
                     let (x, y) = this.coordinates(event.position);
                     let delta = event.delta.pixel_delta(px(40.0));
@@ -1561,8 +1583,10 @@ impl Render for BrowserSurface {
             .flex_col()
             .bg(bg)
             .text_color(foreground)
-            .child(self.render_page_tabs(cx))
-            .child(self.render_toolbar(cx))
+            .when(!self.player, |view| {
+                view.child(self.render_page_tabs(cx))
+                    .child(self.render_toolbar(cx))
+            })
             .child(
                 self.viewport
                     .clone()

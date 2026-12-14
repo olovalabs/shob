@@ -153,6 +153,7 @@ impl From<Span> for ElementId {
 pub struct ImageNode {
     pub url: SharedUri,
     pub(crate) local_path: Option<Arc<std::path::Path>>,
+    pub(crate) media: Option<Arc<dyn super::FencedBlock>>,
     pub link: Option<LinkMark>,
     pub title: Option<SharedString>,
     pub alt: Option<SharedString>,
@@ -738,6 +739,7 @@ pub(crate) struct NodeContext {
     pub(crate) style: TextViewStyle,
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
     pub(crate) inside_details: bool,
+    pub(crate) next_media: usize,
 }
 
 impl NodeContext {
@@ -976,10 +978,10 @@ impl Paragraph {
     fn render(
         &self,
         node_cx: &NodeContext,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> impl IntoElement {
-        let span = self.span;
+         window: &mut Window,
+         cx: &mut App,
+     ) -> impl IntoElement {
+         let span = self.span;
         let children = &self.children;
         let agent_context = node_cx.style.agent_context.as_ref();
         let agent_pane = agent_context.map(|context| context.pane_id);
@@ -1019,6 +1021,12 @@ impl Paragraph {
                         )
                         .into_any_element(),
                     );
+                }
+                if let Some(media) = &image.media {
+                    child_nodes.push(media.render(&node_cx.style, window, cx));
+                    offset = 0;
+                    ix += 1;
+                    continue;
                 }
                 let target = image
                     .link
@@ -1141,7 +1149,32 @@ impl Paragraph {
             );
         }
 
-        div().id(span.unwrap_or_default()).children(child_nodes)
+        let container = div().id(span.unwrap_or_default());
+        if self.is_gallery() {
+            let mut cells = child_nodes.into_iter();
+            let mut grid = container.flex().flex_col().gap(px(8.));
+            while let Some(cell) = cells.next() {
+                grid = grid.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap(px(8.))
+                        .child(cell)
+                        .children(cells.next()),
+                );
+            }
+            grid
+        } else {
+            container.children(child_nodes)
+        }
+    }
+
+    fn is_gallery(&self) -> bool {
+        !self.children.is_empty()
+            && self
+                .children
+                .iter()
+                .all(|c| c.image.as_ref().is_some_and(|i| i.media.is_some()))
     }
 }
 

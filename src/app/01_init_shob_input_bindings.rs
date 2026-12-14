@@ -637,6 +637,7 @@ fn chat_markdown_view(
         .agent_context(markdown);
     if artifacts {
         style.fenced_block = Some(stream_artifact::parse);
+        style.media = Some(stream_artifact::media::parse);
     }
     let mut view = match text.into() {
         ChatMarkdown::Text(text) => TextView::markdown(id, text, window, cx),

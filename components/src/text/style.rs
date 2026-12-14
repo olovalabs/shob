@@ -11,6 +11,7 @@ pub trait FencedBlock: std::fmt::Debug + Send + Sync {
 }
 
 type FencedBlockParser = fn(&str, &str, &TextViewStyle) -> Option<Arc<dyn FencedBlock>>;
+type MediaParser = fn(usize, &str, &str, bool, Option<&str>) -> Arc<dyn FencedBlock>;
 type FileIconResolver = fn(&str, &Path) -> Option<&'static str>;
 
 #[derive(Clone)]
@@ -30,6 +31,7 @@ pub struct TextViewStyle {
     /// The style refinement for code blocks.
     pub code_block: StyleRefinement,
     pub fenced_block: Option<FencedBlockParser>,
+    pub media: Option<MediaParser>,
     pub is_dark: bool,
 }
 
@@ -60,6 +62,11 @@ impl PartialEq for TextViewStyle {
             && self.colors == other.colors
             && self.heading_base_font_size == other.heading_base_font_size
             && self.highlight_theme == other.highlight_theme
+            && match (self.media, other.media) {
+                (None, None) => true,
+                (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
+                _ => false,
+            }
             && match (self.fenced_block, other.fenced_block) {
                 (None, None) => true,
                 (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
@@ -81,6 +88,7 @@ impl Default for TextViewStyle {
             highlight_theme: HighlightTheme::default_light().clone(),
             code_block: StyleRefinement::default(),
             fenced_block: None,
+            media: None,
             is_dark: false,
         }
     }

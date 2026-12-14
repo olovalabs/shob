@@ -445,6 +445,8 @@ fn same_style(left: &TextViewStyle, right: &TextViewStyle) -> bool {
 #[derive(Default)]
 struct BlockParseState {
     chunks: usize,
+    // An extending tail and its eventual settled block must mount the same media.
+    next_media: usize,
     flow: Arc<Mutex<Flow>>,
     has_definitions: bool,
     tail: Option<(SharedString, ParsedContent)>,
@@ -469,8 +471,9 @@ impl BlockParseState {
                     let content = match previous_tail {
                         Some((source, content)) if source.trim_end_matches(['\r', '\n'])
                             == chunk.trim_end_matches(['\r', '\n']) => content,
-                        _ => parse_content(request.type_, &chunk, request.style.clone(), &request.highlight_theme, &None)?,
+                        _ => parse_content(request.type_, &chunk, request.style.clone(), &request.highlight_theme, self.next_media)?,
                     };
+                    self.next_media = content.node_cx.next_media;
                     self.has_definitions |= !content.node_cx.link_refs.is_empty() || chunk.contains("[^");
                     Flow::append_shared(&self.flow, content);
                 }
@@ -492,8 +495,8 @@ impl BlockParseState {
             return Ok(content.clone());
         }
         let text = blocks.complete().expect("final source cannot be unset");
-        let parse = |text: &str| {
-            parse_content(request.type_, text, request.style.clone(), &request.highlight_theme, &None)
+        let parse = |text: &str, next_media| {
+            parse_content(request.type_, text, request.style.clone(), &request.highlight_theme, next_media)
         };
         let incremental = if let Some((count, bytes)) = blocks.reusable_prefix()
             && let Some(tail) = text.get(bytes..)
@@ -503,7 +506,7 @@ impl BlockParseState {
         {
             let mut content = match self.tail.take() {
                 Some((source, content)) if source.as_str() == tail => content,
-                _ => parse(tail)?,
+                _ => parse(tail, self.next_media)?,
             };
             if content.node_cx.link_refs.is_empty() {
                 content.flow = Some(FlowSnapshot::new(&self.flow, false));
@@ -518,7 +521,7 @@ impl BlockParseState {
             content
         } else {
             let mut flow = Flow::for_completed_document(blocks);
-            flow.append(parse(&text)?);
+            flow.append(parse(&text, 0)?);
             let mut content = empty_content(request);
             content.flow = Some(FlowSnapshot::new(&Arc::new(Mutex::new(flow)), text.len() <= 8 * 1024));
             content
@@ -594,9 +597,20 @@ async fn parse_updates(
                     } else {
                         let mut style = request.style.clone();
                         style.fenced_block = None;
-                        match parse_content(request.type_, &source.tail, style, &request.highlight_theme, &None) {
+                        let reusable = !source.tail.contains("```") && !source.tail.contains("~~~");
+                        let mut tail = source.tail.as_str();
+                        if reusable && style.media.is_some() {
+                            let last = tail.rsplit_once('\n').map_or(tail, |(_, line)| line);
+                            let line = last.trim();
+                            if (line == "!" || line.starts_with("!["))
+                                && !line.contains(')') && !line.ends_with(']')
+                            {
+                                tail = &tail[..tail.len() - last.len()];
+                            }
+                        }
+                        match parse_content(request.type_, tail, style, &request.highlight_theme, state.next_media) {
                             Ok(content) => {
-                                if !source.tail.contains("```") && !source.tail.contains("~~~") {
+                                if reusable && tail.len() == source.tail.len() {
                                     state.tail = Some((source.tail.clone(), content.clone()));
                                 }
                                 content
@@ -616,7 +630,7 @@ async fn parse_updates(
                 &request.text,
                 request.style.clone(),
                 &request.highlight_theme,
-                &None,
+                0,
             )
         };
         record_parse(
@@ -1160,6 +1174,7 @@ impl Element for TextView {
                     // without running Markdown or syntax highlighting on GPUI.
                     // HTML waits for its parser rather than flashing raw tags.
                     state.parsed_result = (type_ == TextViewType::Markdown
+                        && !(style.media.is_some() && text.starts_with("!["))
                         && self
                             .blocks
                             .as_ref()
@@ -1448,11 +1463,11 @@ fn parse_content(
     text: &str,
     style: TextViewStyle,
     highlight_theme: &HighlightTheme,
-    code_block_actions: &Option<Arc<CodeBlockActionsFn>>,
+    next_media: usize,
 ) -> Result<ParsedContent, SharedString> {
     let mut node_cx = NodeContext {
         style: style.clone(),
-        code_block_actions: code_block_actions.clone(),
+        next_media,
         ..NodeContext::default()
     };
 
@@ -1802,7 +1817,7 @@ mod tests {
             "```json\n{}\n```",
             TextViewStyle::default(),
             &theme,
-            &None,
+            0,
         )
         .unwrap();
         let parse_start = Instant::now();
@@ -1811,7 +1826,7 @@ mod tests {
             &source,
             TextViewStyle::default(),
             &theme,
-            &None,
+            0,
         )
         .unwrap();
         let parse_us = parse_start.elapsed().as_micros();

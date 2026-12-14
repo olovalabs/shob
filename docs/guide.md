@@ -36,6 +36,21 @@ On Linux, Browser audio plays through PulseAudio or PipeWire’s PulseAudio comp
 
 To install the shared Chromium engine without opening the panel, run `shob browser install` (or `cargo run --locked -- browser install` from source). To see Chromium’s terminal logs, start Shob with `SHOB_DIAGNOSTICS=1`.
 
+### Images and videos in agent chat
+
+Ask the agent to show a picture, compare screenshots, or embed a clip. A single Markdown image gets its own card. Put images on consecutive lines for a two-column grid, or leave a blank line between them for separate cards. Use the same syntax for videos:
+
+```markdown
+![Before](screens/before.png)
+![After](screens/after.png)
+
+![Walkthrough](demo.webm "poster:screens/cover.jpg")
+```
+
+Images appear while the reply streams. Paths resolve from the pane’s working directory. Remote images and video thumbnails load when displayed. YouTube, Vimeo and Dailymotion links get automatic thumbnails. For local files and direct HTTP(S) videos, use the optional `poster:` title above to supply a still.
+
+Click an image or video to open a larger preview that fits the window. **Esc**, the close button, or a click outside the preview closes it and stops playback. Videos use the shared Chromium engine, which may download on first use. Use the external-link button in the preview if the host blocks embedding or Chromium lacks the codec. Replies save the source links, not copies of the media or playback position.
+
 ### Charts and diagrams
 
 Desktop agent chat renders supported `shob-chart` blocks as interactive charts and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and slide selections are temporary. Simple Mermaid flowcharts and sequence diagrams open as expandable previews rendered locally without JavaScript. Unsupported diagrams remain readable as source.

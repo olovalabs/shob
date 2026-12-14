@@ -8,7 +8,7 @@ use gpui::{
 };
 use image::ImageDecoder as _;
 use std::{
-    io::{Cursor, Read as _},
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -128,16 +128,32 @@ impl Render for PreviewState {
     }
 }
 
-fn decode(path: &Path, side: u32) -> Option<Arc<RenderImage>> {
+pub(crate) fn decode(path: &Path, side: u32) -> Option<Arc<RenderImage>> {
     let (file, metadata) = super::open_image_file(path).ok()?;
-    if metadata.len() > MAX_FILE_BYTES {
+    decode_reader(file, Some(metadata.len()), side)
+}
+
+/// Apply the same byte and pixel limits to files and HTTP bodies. A reported
+/// length can rule out large inputs early, but never replaces the read limit.
+pub(crate) fn decode_reader(
+    mut input: impl Read,
+    length: Option<u64>,
+    side: u32,
+) -> Option<Arc<RenderImage>> {
+    if length.is_some_and(|length| length > MAX_FILE_BYTES) {
         return None;
     }
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
+    input
+        .by_ref()
+        .take(MAX_FILE_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    // Probe separately so a full-sized buffer need not double for one byte.
+    if bytes.len() as u64 == MAX_FILE_BYTES && input.read(&mut [0]).ok()? != 0 {
         return None;
     }
+    drop(input);
     let mut reader = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
         .ok()?;

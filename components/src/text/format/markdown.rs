@@ -280,6 +280,11 @@ fn take_alert_marker(children: &mut [Node]) -> Option<node::AlertKind> {
     Some(kind)
 }
 
+fn gallery_item(node: &Node) -> bool {
+    matches!(node, Node::Image(_) | Node::ImageReference(_) | Node::Break(_))
+        || matches!(node, Node::Text(text) if text.value.trim().is_empty())
+}
+
 fn ast_to_node(
     value: mdast::Node,
     style: &TextViewStyle,
@@ -288,11 +293,29 @@ fn ast_to_node(
 ) -> node::Node {
     match value {
         Node::Root(val) => {
-            let children = val
-                .children
-                .into_iter()
-                .map(|c| ast_to_node(c, style, cx, highlight_theme))
-                .collect();
+            let mut children = Vec::with_capacity(val.children.len());
+            for child in val.children {
+                if style.media.is_some()
+                    && let Node::Paragraph(p) = &child
+                    && p.children.iter().any(|c| matches!(c, Node::Image(_) | Node::ImageReference(_)))
+                    && p.children.iter().any(|c| !gallery_item(c))
+                {
+                    // Keep completed image runs together when prose follows without a blank line.
+                    let Node::Paragraph(p) = child else { unreachable!() };
+                    let mut items = p.children.into_iter().peekable();
+                    while let Some(first) = items.next() {
+                        let gallery = gallery_item(&first);
+                        let mut run = vec![first];
+                        while let Some(next) = items.next_if(|c| gallery_item(c) == gallery) {
+                            run.push(next);
+                        }
+                        let part = Node::Paragraph(mdast::Paragraph { children: run, position: None });
+                        children.push(ast_to_node(part, style, cx, highlight_theme));
+                    }
+                } else {
+                    children.push(ast_to_node(child, style, cx, highlight_theme));
+                }
+            }
             node::Node::Root { children }
         }
         Node::Paragraph(val) => {
@@ -301,6 +324,41 @@ fn ast_to_node(
                 parse_paragraph(&mut paragraph, c, cx);
             });
 
+            if let Some(parse) = style.media
+                && paragraph.children.iter().any(|c| c.image.is_some())
+            {
+                let gallery = paragraph.children.iter().all(|c| match &c.image {
+                    Some(image) => image.link.is_none(),
+                    None => c.text.trim().is_empty(),
+                });
+                if gallery {
+                    paragraph.children.retain(|c| c.image.is_some());
+                }
+                let paired = if gallery { paragraph.children.len() / 2 * 2 } else { 0 };
+                for (index, child) in paragraph.children.iter_mut().enumerate() {
+                    if let Some(image) = &mut child.image
+                        && image.link.is_none()
+                    {
+                        let local = image.local_path.as_ref().and_then(|path| {
+                            if image.url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
+                                None
+                            } else {
+                                url::Url::from_file_path(path).ok()
+                            }
+                        });
+                        let poster = image.title.as_deref().and_then(|title| title.strip_prefix("poster:"));
+                        let local_poster = poster.and_then(|target| local_url(target, cx));
+                        image.media = Some(parse(
+                            cx.next_media,
+                            local.as_ref().map_or(image.url.as_ref(), |u| u.as_str()),
+                            image.alt.as_deref().unwrap_or_default(),
+                            index < paired,
+                            local_poster.as_ref().map(url::Url::as_str).or(poster),
+                        ));
+                        cx.next_media += 1;
+                    }
+                }
+            }
             node::Node::Paragraph(paragraph)
         }
         Node::Blockquote(mut val) => {
@@ -352,6 +410,7 @@ fn ast_to_node(
                 nested_context.inside_details = true;
                 if let Ok(body) = super::agent_markdown::parse(body, style, &mut nested_context, highlight_theme) {
                     cx.link_refs = nested_context.link_refs;
+                    cx.next_media = nested_context.next_media;
                     static NEXT_DETAILS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
                     return node::Node::Details {
                         id: NEXT_DETAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

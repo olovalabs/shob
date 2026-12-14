@@ -103,6 +103,14 @@ impl FlowFragment {
     }
 
     fn estimate_prose_height(&self, paragraph: &Paragraph) -> f32 {
+        if paragraph.is_gallery() {
+            return paragraph
+                .children
+                .iter()
+                .filter_map(|c| c.image.as_ref()?.media.as_ref())
+                .map(|media| media.estimated_height())
+                .fold(0., f32::max);
+        }
         let lines = estimate_wrapped_lines(paragraph, PROSE_CHARS_PER_LINE);
         if lines <= 1 {
             return 32.0;
@@ -264,6 +272,17 @@ fn split_marks<T: Clone>(
 
 impl Paragraph {
     fn flow_parts(self) -> Vec<Paragraph> {
+        if self.is_gallery() {
+            let mut rows = Vec::with_capacity(self.children.len().div_ceil(2));
+            let mut images = self.children.into_iter();
+            while let Some(first) = images.next() {
+                let mut row = Paragraph::default();
+                row.children.push(first);
+                row.children.extend(images.next());
+                rows.push(row);
+            }
+            return rows;
+        }
         let mut parts = Vec::new();
         let mut current = Paragraph::default();
         let mut bytes = 0;

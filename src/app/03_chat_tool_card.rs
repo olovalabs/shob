@@ -808,6 +808,25 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
                     break;
                 }
                 let probe = &remaining[..remaining.floor_char_boundary(STREAM_LIVE_BYTES)];
+                if artifacts && probe.starts_with("![") {
+                    // Publish complete rows without waiting for the gallery's final blank line.
+                    let mut lines = probe.split_inclusive('\n');
+                    let mut row_end = 0;
+                    while let (Some(left), Some(right)) = (lines.next(), lines.next()) {
+                        if ![left, right].iter().all(|line| {
+                            line.ends_with('\n') && line.starts_with("![")
+                                && line.contains("](") && line.trim_end().ends_with(')')
+                        }) {
+                            break;
+                        }
+                        row_end += left.len() + right.len();
+                    }
+                    if row_end > 0 {
+                        view.settled.push(probe[..row_end].into());
+                        at += row_end;
+                        continue;
+                    }
+                }
                 let (prefix, opener) = scan_streaming_markdown(probe, true);
                 if let Some((opener_len, fence)) = opener {
                     if prefix > 0 {

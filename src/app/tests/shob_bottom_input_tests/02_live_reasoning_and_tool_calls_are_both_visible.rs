@@ -1286,6 +1286,116 @@ fn streamed_rich_markdown_renders_carousel_math_tasks_and_disclosure() {
 }
 
 #[test]
+fn chat_media_pairs_images_and_keeps_video_players_lazy() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(920.), px(1100.)));
+    let pane = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let assets = url::Url::from_directory_path(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let missing = url::Url::from_file_path(empty.path().join("demo.webm")).unwrap();
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(pane, true, window, cx);
+        let chat = &mut s.pane_mut(pane).unwrap().chat;
+        push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text(format!(
+            "![Workspace]({assets}assets/shob-wordmark.png)\n\n![Claude]({assets}assets/logos/claude.png)\n![Codex]({assets}assets/logos/codex.png)"
+        )));
+        chat.notify_content(cx);
+    });
+    for _ in 0..5 {
+        cx.run_until_parked();
+        cx.draw_frame().unwrap();
+    }
+    let full = cx.debug_bounds("chat-image-single").expect("single image");
+    let tile = cx.debug_bounds("chat-image-tile").expect("grid cell");
+    assert!(tile.size.width > px(100.) && tile.size.width <= full.size.width / 2.);
+    assert!(cx.debug_bounds("chat-image-loaded").is_some());
+    capture_chat_test(&mut cx, "chat-media-streaming.png");
+    for delta in [
+        "\n![Walkthrough](https://youtu.be/dQw".to_string(),
+        format!("4w9WgXcQ \"poster:{assets}assets/logos/agy.png\")\n![Recording]({missing} \"poster:{assets}assets/icons/browser-color.png\")"),
+        String::new(),
+    ] {
+        cx.update_window_entity(&state, |s, _, cx| {
+            let chat = &mut s.pane_mut(pane).unwrap().chat;
+            if delta.is_empty() {
+                finish_chat_streaming(&mut chat.messages);
+            } else {
+                push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text(delta));
+                publish_chat_stream(chat.messages.last_mut().unwrap());
+            }
+            chat.notify_content(cx);
+        });
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.draw_frame().unwrap();
+        }
+        assert_eq!(cx.debug_bounds("chat-image-tile").unwrap().size, tile.size);
+        assert!(cx.debug_bounds("chat-image-loaded").is_some());
+    }
+    let video = cx.debug_bounds("chat-video").expect("video card");
+    assert!(video.origin.y > tile.origin.y);
+    assert!(cx.debug_bounds("browser-page").is_none());
+    capture_chat_test(&mut cx, "chat-media.png");
+    cx.simulate_click(tile.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    cx.background_executor.advance_clock(std::time::Duration::from_millis(300));
+    cx.draw_frame().unwrap();
+    let expanded = cx.debug_bounds("chat-media-preview").expect("image dialog");
+    assert!(expanded.size.height > tile.size.height && expanded.size.width < px(920.));
+    capture_chat_test(&mut cx, "chat-image-modal.png");
+    cx.simulate_resize(gpui::size(px(460.), px(420.)));
+    cx.draw_frame().unwrap();
+    let small = cx.debug_bounds("chat-media-preview").unwrap();
+    assert!(small.size.height < expanded.size.height);
+    assert!(small.left() >= px(0.) && small.right() <= px(460.) && small.bottom() <= px(420.));
+    capture_chat_test(&mut cx, "chat-image-modal-small.png");
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-media-preview").is_none());
+    cx.simulate_resize(gpui::size(px(920.), px(1100.)));
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    #[cfg(embedded_browser)]
+    {
+        assert!(cx.debug_bounds("chat-video-poster").is_some());
+        let local = cx.debug_bounds("chat-video-local").unwrap();
+        let remote = cx.debug_bounds("chat-video-remote").unwrap();
+        assert!(local.origin.x > remote.origin.x);
+        cx.simulate_click(local.center(), Modifiers::none());
+        cx.run_until_parked();
+        cx.draw_frame().unwrap();
+        cx.background_executor.advance_clock(std::time::Duration::from_millis(300));
+        cx.draw_frame().unwrap();
+        let player = cx.debug_bounds("chat-media-preview").expect("video dialog");
+        assert!(player.size.width > local.size.width);
+        assert!(cx.debug_bounds("chat-video-error").is_some());
+        assert!(cx.debug_bounds("chat-video-remote").is_some());
+        capture_chat_test(&mut cx, "chat-media-controls-light.png");
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        });
+        cx.draw_frame().unwrap();
+        capture_chat_test(&mut cx, "chat-media-controls-dark.png");
+        let open = cx.debug_bounds("chat-media-open").unwrap();
+        let close = cx.debug_bounds("chat-media-close").unwrap();
+        assert_eq!(open.center().y, close.center().y);
+        assert!(open.right() < close.left());
+        cx.simulate_click(close.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("chat-media-preview").is_none());
+        let single = cx.debug_bounds("chat-image-single").unwrap();
+        cx.simulate_click(single.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("chat-media-preview").is_some());
+        cx.simulate_click(point(px(35.), px(100.)), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("chat-media-preview").is_none());
+    }
+}
+
+#[test]
 fn mermaid_reply_opens_a_larger_diagram_from_the_transcript() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);

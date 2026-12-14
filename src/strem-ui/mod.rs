@@ -1,5 +1,6 @@
 mod artifact;
 mod carousel;
+pub(crate) mod media;
 mod mermaid;
 
 use std::sync::Arc;
@@ -26,12 +27,15 @@ pub(crate) fn requests_format(prompt: &str) -> bool {
 
 pub(crate) fn prompt_suffix(prompt: &str, bot: Option<&Arc<str>>) -> Option<Arc<str>> {
     let (chart, slides) = requested_formats(prompt);
-    if !chart && !slides {
-        return bot.cloned();
+    if !chart && !slides && bot.is_none() {
+        static MEDIA: std::sync::LazyLock<Arc<str>> =
+            std::sync::LazyLock::new(|| media::INSTRUCTIONS.into());
+        return Some(MEDIA.clone());
     }
     let mut suffix = String::new();
     for part in [
         bot.map(Arc::as_ref),
+        Some(media::INSTRUCTIONS),
         chart.then_some(artifact::INSTRUCTIONS),
         slides.then_some(SLIDES),
     ]
@@ -108,14 +112,21 @@ mod tests {
             "Who are you?",
             "Which agent are you?",
         ] {
-            assert!(prompt_suffix(prompt, None).is_none());
-            assert_eq!(prompt_suffix(prompt, Some(&bot)).as_ref(), Some(&bot));
+            let plain = prompt_suffix(prompt, None).unwrap();
+            assert!(!plain.contains("carousel") && !plain.contains("shob-chart"));
+            assert!(
+                prompt_suffix(prompt, Some(&bot))
+                    .unwrap()
+                    .starts_with(&*bot)
+            );
         }
         let chart = prompt_suffix("Show an interactive bar chart", None).unwrap();
         assert!(chart.contains("shob-chart") && !chart.contains("carousel"));
         let slides = prompt_suffix("Create a slide deck", None).unwrap();
         assert!(slides.contains("carousel") && !slides.contains("shob-chart"));
         let both = prompt_suffix("A carousel with a stacked bar chart", Some(&bot)).unwrap();
-        assert!(both.starts_with(&*bot) && both.contains(&*chart) && both.contains(&*slides));
+        assert!(
+            both.starts_with(&*bot) && both.contains("shob-chart") && both.contains("carousel")
+        );
     }
 }
