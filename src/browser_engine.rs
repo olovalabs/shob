@@ -143,6 +143,7 @@ pub(crate) struct LatestFrames {
 struct FrameTabs {
     generation: u64,
     slots: HashMap<u64, FrameSlot>,
+    spare: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -150,7 +151,6 @@ struct FrameSlot {
     generation: u64,
     pending: Option<PendingFrame>,
     phase: FramePhase,
-    spare: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -218,16 +218,38 @@ impl LatestFrames {
         }
         let visible =
             (removed.is_some() || inserted.is_some()).then(|| tabs.slots.keys().copied().collect());
+        let spare = tabs
+            .slots
+            .is_empty()
+            .then(|| std::mem::take(&mut tabs.spare));
         drop(tabs);
-        drop(removed);
+        drop((removed, spare));
         visible
     }
 
     pub(crate) fn clear(&self) {
-        let slots = std::mem::take(&mut self.tabs.lock().slots);
+        let mut tabs = self.tabs.lock();
+        let slots = std::mem::take(&mut tabs.slots);
+        let spare = std::mem::take(&mut tabs.spare);
+        drop(tabs);
         self.wake.close();
         self.decode_wake.close();
-        drop(slots);
+        drop((slots, spare));
+    }
+
+    fn take_spare(&self) -> Vec<u8> {
+        std::mem::take(&mut self.tabs.lock().spare)
+    }
+
+    fn recycle(&self, buffer: Vec<u8>) {
+        // One wire reader serves every viewport. Don’t retain pre-resize allocations.
+        if buffer.capacity() > buffer.len().saturating_mul(2).max(64 * 1024) {
+            return;
+        }
+        let mut tabs = self.tabs.lock();
+        if !tabs.slots.is_empty() && tabs.spare.capacity() == 0 {
+            tabs.spare = buffer;
+        }
     }
 
     fn replace(&self, tab_id: u64, paint: Result<Paint>, buffer: &mut Vec<u8>) -> Result<()> {
@@ -245,8 +267,10 @@ impl LatestFrames {
                 .into(),
             );
             let wake = previous.is_none() && matches!(slot.phase, FramePhase::Idle);
-            *buffer =
-                previous.map_or_else(|| std::mem::take(&mut slot.spare), PendingFrame::recycle);
+            drop(tabs);
+            if let Some(previous) = previous {
+                self.recycle(previous.recycle());
+            }
             wake
         };
         if wake {
@@ -344,10 +368,8 @@ impl LatestFrames {
             return;
         };
         slot.phase = FramePhase::Ready(image);
-        if buffer.capacity() > slot.spare.capacity() {
-            slot.spare = buffer;
-        }
         drop(tabs);
+        self.recycle(buffer);
         let _ = self.wake.try_send(());
     }
 
@@ -367,10 +389,7 @@ pub(crate) fn start(
 ) -> (Sender<Outbound>, Receiver<Event>) {
     let (commands, incoming) = bounded(INPUT_QUEUE);
     let (outgoing, events) = bounded(EVENT_QUEUE);
-    let decoder = frames.clone();
-    cx.background_executor()
-        .spawn(async move { decoder.decode().await })
-        .detach();
+    start_decoder(cx, &frames);
     cx.background_executor()
         .spawn(async move {
             let result = run(&incoming, &outgoing, &frames).await;
@@ -384,6 +403,27 @@ pub(crate) fn start(
         })
         .detach();
     (commands, events)
+}
+
+fn start_decoder(cx: &gpui::App, frames: &Arc<LatestFrames>) {
+    // Linux GPUI can resume a task on any worker. Keep multi-MiB pixel allocations
+    // on one arena instead of leaving a frame in each worker's allocator cache.
+    // This is one decoder per shared engine, not per tab. clear() wakes it to exit.
+    #[cfg(target_os = "linux")]
+    {
+        let decoder = frames.clone();
+        if std::thread::Builder::new()
+            .name("browser-decode".into())
+            .spawn(move || smol::block_on(decoder.decode()))
+            .is_ok()
+        {
+            return;
+        }
+    }
+    let decoder = frames.clone();
+    cx.background_executor()
+        .spawn(async move { decoder.decode().await })
+        .detach();
 }
 
 async fn run(
@@ -779,7 +819,9 @@ struct Incoming<'a> {
     method: Option<&'a str>,
     width: Option<u32>,
     height: Option<u32>,
-    bgra_b64: Option<&'a str>,
+    // SIMD base64 decoding validates the alphabet; no UTF-8 pass over the full paint.
+    #[serde(borrow)]
+    bgra_b64: Option<&'a [u8]>,
 }
 
 struct Paint {
@@ -887,6 +929,21 @@ async fn read_events(
     frames: &LatestFrames,
 ) -> Result<()> {
     loop {
+        if buffer.capacity() > MAX_MESSAGE {
+            buffer = Vec::new();
+        }
+        // Wait for input before borrowing a large buffer, so hiding the final tab can free it.
+        // Fragmented or reordered headers fall back to normal growth.
+        if reader
+            .fill_buf()
+            .await?
+            .starts_with(br#"{"type":"cpu_frame""#)
+        {
+            let spare = frames.take_spare();
+            if spare.capacity() > buffer.capacity() {
+                buffer = spare;
+            }
+        }
         let line = read_line(&mut reader, &mut buffer, MAX_LINE).await?;
         let incoming: Incoming<'_> =
             serde_json::from_slice(line).context("invalid browser engine message")?;
@@ -1139,6 +1196,70 @@ mod tests {
     }
 
     #[test]
+    fn reads_fragmented_frames_and_control_messages_in_order() {
+        let wire = br#"{"type":"tab_update","tab_id":1}
+{"type":"cpu_frame","tab_id":2,"width":1,"height":1,"bgra_b64":"AAAA/w=="}
+{"bgra_b64":"AQID/w==","height":1,"type":"cpu_frame","width":1,"tab_id":1}
+{"type":"tab_update","tab_id":3}
+"#;
+        for capacity in [3, wire.len()] {
+            let frames = LatestFrames::default();
+            frames.show(None, Some(1));
+            let (sender, events) = bounded(EVENT_QUEUE);
+            let reader = BufReader::with_capacity(capacity, &wire[..]);
+            let error =
+                smol::block_on(read_events(reader, Vec::new(), &sender, &frames)).unwrap_err();
+            assert_eq!(error.to_string(), "browser engine disconnected");
+            for id in [1, 3] {
+                let Event::Message(message) = events.try_recv().unwrap() else {
+                    panic!("expected a control message");
+                };
+                assert_eq!(message, json!({"type":"tab_update", "tab_id":id}));
+            }
+            assert!(events.is_empty());
+            let mut updates = Vec::new();
+            assert_eq!(frames.ready.len(), 1);
+            assert!(smol::block_on(frames.wait(&mut updates)));
+            assert_eq!(updates.len(), 1);
+            frames.request_decode(updates[0].request);
+            let (request, frame) = frames.take().unwrap();
+            assert_eq!(request.tab_id, 1);
+            let image = frame.decode().0.unwrap();
+            assert_eq!(image.as_bytes(0), Some([1, 2, 3, 255].as_slice()));
+        }
+    }
+
+    #[test]
+    fn byte_payloads_still_reject_non_base64_and_invalid_utf8() {
+        for invalid in [b'!', 0xff] {
+            let mut line =
+                br#"{"type":"cpu_frame","width":1,"height":1,"bgra_b64":"AQID/w=="}"#.to_vec();
+            let index = line.iter().position(|&c| c == b'Q').unwrap();
+            line[index] = invalid;
+            let message: Incoming<'_> = serde_json::from_slice(&line).unwrap();
+            assert!(message.paint(&line).unwrap().decode(&line).is_err());
+        }
+    }
+
+    #[test]
+    fn shares_one_wire_buffer_and_releases_it_on_resize_or_last_hide() {
+        let frames = LatestFrames::default();
+        frames.show(None, Some(1));
+        frames.show(None, Some(2));
+        frames.recycle(vec![0; 128 * 1024]);
+        frames.show(Some(1), None);
+        let mut large = frames.take_spare();
+        assert_eq!(large.len(), 128 * 1024);
+        large.truncate(64);
+        frames.recycle(large);
+        assert_eq!(frames.take_spare().capacity(), 0);
+        frames.recycle(vec![0; 1024]);
+        frames.show(Some(2), None);
+        frames.recycle(vec![0; 1024]);
+        assert_eq!(frames.take_spare().capacity(), 0);
+    }
+
+    #[test]
     fn rejects_oversized_or_invalid_frames() {
         for (width, height, bgra_b64) in [
             (0, 1, ""),
@@ -1154,7 +1275,7 @@ mod tests {
                 method: None,
                 width: Some(width),
                 height: Some(height),
-                bgra_b64: Some(bgra_b64),
+                bgra_b64: Some(bgra_b64.as_bytes()),
             };
             let line = bgra_b64.as_bytes();
             assert!(
