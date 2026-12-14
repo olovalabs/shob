@@ -4,7 +4,8 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _,
-    input::{Input, InputEvent, InputState},
+    highlighter::SyntaxHighlighter,
+    input::{Input, InputEvent, InputState, TabSize},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -86,8 +87,45 @@ impl Repository {
     }
 }
 
+fn editor_indent(language: &str, text: &str) -> TabSize {
+    let mut tabs = 0;
+    let mut spaces = 0;
+    let mut width = 8;
+    for line in text.lines().take(256) {
+        let content = line.trim_start_matches([' ', '\t']);
+        if content.is_empty() {
+            continue;
+        }
+        if line.starts_with('\t') {
+            tabs += 1;
+        } else {
+            let indent = line.len() - content.len();
+            if indent >= 2 {
+                spaces += 1;
+                if indent.is_multiple_of(2) {
+                    width = width.min(indent);
+                }
+            }
+        }
+    }
+    let hard_tabs = tabs > spaces || (tabs == spaces && matches!(language, "go" | "make"));
+    let tab_size = if hard_tabs
+        || width == 4
+        || (spaces == 0 && matches!(language, "rust" | "python" | "java"))
+    {
+        4
+    } else {
+        2
+    };
+    TabSize {
+        tab_size,
+        hard_tabs,
+    }
+}
+
 struct Editor {
     path: PathBuf,
+    mode_label: gpui::SharedString,
     input: Entity<InputState>,
     baseline: String,
     saving: bool,
@@ -598,29 +636,42 @@ impl FilesSurface {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    if let (Some(draft), Some(baseline)) = (saved.draft, saved.baseline) {
-                        if draft.len() <= MAX_FILE_BYTES && baseline.len() <= MAX_FILE_BYTES {
-                            return Ok((baseline, draft));
+                    let (baseline, draft) = match (saved.draft, saved.baseline) {
+                        (Some(draft), Some(baseline)) => {
+                            if draft.len() > MAX_FILE_BYTES || baseline.len() > MAX_FILE_BYTES {
+                                return Err("Restored draft exceeds the editor limit.".to_owned());
+                            }
+                            (baseline, Some(draft))
                         }
-                        return Err("Restored draft exceeds the editor limit.".into());
-                    }
-                    read_text(&root, &saved.path).map(|text| (text.clone(), text))
+                        _ => (read_text(&root, &saved.path)?, None),
+                    };
+                    let text = draft.as_deref().unwrap_or(&baseline);
+                    let language = crate::file_preview::language(&saved.path.to_string_lossy());
+                    let indent = editor_indent(&language, text);
+                    let mut syntax = SyntaxHighlighter::new(&language);
+                    syntax.update(None, &gpui_component::Rope::from_str(text));
+                    let dirty = text != baseline;
+                    Ok((baseline, dirty, syntax, indent))
                 })
                 .await;
             let _ = target.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.loading = None;
                     match result {
-                        Ok((baseline, text)) => {
-                            let dirty = text != baseline;
-                            let language = crate::file_preview::language(&path.to_string_lossy());
+                        Ok((baseline, dirty, syntax, indent)) => {
+                            let mode_label = format!(
+                                "{} · {}: {}",
+                                syntax.language_name(),
+                                if indent.hard_tabs { "Tabs" } else { "Spaces" },
+                                indent.tab_size
+                            )
+                            .into();
                             let input = cx.new(|cx| {
                                 InputState::new(window, cx)
-                                    .code_editor(language)
-                                    .line_number(true)
+                                    .highlighted_editor(syntax)
+                                    .tab_size(indent)
                                     .soft_wrap(false)
                                     .max_bytes(MAX_FILE_BYTES)
-                                    .default_value(text)
                             });
                             let prior_focus = window.focused(cx);
                             input.update(cx, |input, cx| {
@@ -672,6 +723,7 @@ impl FilesSurface {
                             }
                             this.editors.push(Editor {
                                 path,
+                                mode_label,
                                 input,
                                 baseline,
                                 saving: false,

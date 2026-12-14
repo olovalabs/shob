@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::{cell::RefCell, ops::Range};
 
-use gpui::{App, SharedString};
+use gpui::SharedString;
 use ropey::Rope;
 use tree_sitter::InputEdit;
 
@@ -192,7 +192,6 @@ impl InputMode {
         text: &Rope,
         new_text: &str,
         force: bool,
-        cx: &mut App,
     ) {
         let (language, highlighter) = match &self {
             InputMode::CodeEditor {
@@ -222,26 +221,18 @@ impl InputMode {
             return;
         };
 
-        let mut selected_range = selected_range.clone();
-        selected_range.end = selected_range.end.min(text.len());
-
-        let changed_len = new_text.len() as isize - selected_range.len() as isize;
-        let new_end = (selected_range.end as isize + changed_len) as usize;
-
-        let start_pos = text.offset_to_point(selected_range.start);
-        let old_end_pos = text.offset_to_point(selected_range.end);
-        let new_end_pos = text.offset_to_point(new_end);
-
-        let edit = InputEdit {
-            start_byte: selected_range.start,
-            old_end_byte: selected_range.end,
-            new_end_byte: new_end,
-            start_position: start_pos,
-            old_end_position: old_end_pos,
-            new_end_position: new_end_pos,
-        };
-
-        highlighter.update(Some(edit), text);
+        let edit = force.then(|| {
+            let new_end = selected_range.start + new_text.len();
+            InputEdit {
+                start_byte: selected_range.start,
+                old_end_byte: selected_range.end,
+                new_end_byte: new_end,
+                start_position: highlighter.text().offset_to_point(selected_range.start),
+                old_end_position: highlighter.text().offset_to_point(selected_range.end),
+                new_end_position: text.offset_to_point(new_end),
+            }
+        });
+        highlighter.update(edit, text);
     }
 
     #[allow(unused)]

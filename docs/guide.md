@@ -16,7 +16,7 @@ An empty right panel in Agent mode opens a surface picker for Terminal, Files, D
 
 Drag the divider between chat and the surface to resize them. Drag it far left to hide chat completely, then drag right from the surface’s left edge to bring chat back.
 
-The Files surface restores open files, unsaved drafts, expanded folders, and the commit message. Use Refresh to pick up external changes. Editing supports UTF-8 files up to 1 MiB and eight open tabs; saves refuse to overwrite a file changed on disk. Read-only diff snapshots and scroll positions are transient.
+The Files surface restores open files, unsaved drafts, expanded folders, and the commit message. Use Refresh to pick up external changes. Editing supports UTF-8 files up to 1 MiB and eight open tabs; saves refuse to overwrite a file changed on disk. When you open a file, Tab follows the indentation detected in the file or restored draft. The status bar shows the syntax language and indentation. Read-only diff snapshots and scroll positions are transient.
 
 In the desktop composer, press `Ctrl+V` (`Cmd+V` on macOS) to attach a copied image or screenshot without changing your draft.
 

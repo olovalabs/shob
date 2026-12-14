@@ -4,7 +4,7 @@ use crate::input::RopeExt;
 use anyhow::{anyhow, Context, Result};
 use gpui::{HighlightStyle, SharedString};
 
-use ropey::{ChunkCursor, Rope};
+use ropey::Rope;
 use std::{
     cell::RefCell,
     collections::{BinaryHeap, HashMap},
@@ -13,7 +13,7 @@ use std::{
 };
 use sum_tree::Bias;
 use tree_sitter::{
-    InputEdit, Node, Parser, Point, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
+    InputEdit, Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
 };
 
 #[derive(Clone)]
@@ -39,19 +39,16 @@ pub struct SyntaxHighlighter {
 
 struct TextProvider<'a>(&'a Rope);
 struct ByteChunks<'a> {
-    cursor: ChunkCursor<'a>,
-    end: usize,
+    text: &'a Rope,
+    range: Range<usize>,
 }
 impl<'a> tree_sitter::TextProvider<&'a [u8]> for TextProvider<'a> {
     type I = ByteChunks<'a>;
 
     fn text(&mut self, node: tree_sitter::Node) -> Self::I {
-        let range = node.byte_range();
-        let cursor = self.0.chunk_cursor_at(range.start);
-
         ByteChunks {
-            cursor,
-            end: range.end,
+            text: self.0,
+            range: node.byte_range(),
         }
     }
 }
@@ -60,14 +57,14 @@ impl<'a> Iterator for ByteChunks<'a> {
     type Item = &'a [u8];
 
     fn next(&mut self) -> Option<Self::Item> {
-        let cursor = &mut self.cursor;
-        let end = self.end;
-
-        if cursor.next() && cursor.byte_offset() < end {
-            Some(cursor.chunk().as_bytes())
-        } else {
-            None
+        if self.range.is_empty() {
+            return None;
         }
+        let (chunk, base) = self.text.chunk(self.range.start);
+        let start = self.range.start - base;
+        let end = (self.range.end - base).min(chunk.len());
+        self.range.start = base + end;
+        Some(&chunk.as_bytes()[start..end])
     }
 }
 
@@ -198,8 +195,7 @@ impl SyntaxHighlighter {
         static CACHE: LazyLock<Mutex<HashMap<SharedString, Arc<CompiledLanguageQuery>>>> =
             LazyLock::new(|| Mutex::new(HashMap::new()));
 
-        let mut cache = CACHE.lock().unwrap();
-        if let Some(compiled) = cache.get(&config.name) {
+        if let Some(compiled) = CACHE.lock().unwrap().get(&config.name) {
             return Ok(Arc::clone(compiled));
         }
 
@@ -253,8 +249,16 @@ impl SyntaxHighlighter {
             capture_names,
         });
 
-        cache.insert(config.name.clone(), Arc::clone(&compiled));
-        Ok(compiled)
+        let mut cache = CACHE.lock().unwrap();
+        Ok(cache.entry(config.name.clone()).or_insert(compiled).clone())
+    }
+
+    pub fn language_name(&self) -> &SharedString {
+        &self.language
+    }
+
+    pub(crate) fn text(&self) -> &Rope {
+        &self.text
     }
 
     pub fn is_empty(&self) -> bool {
@@ -265,24 +269,15 @@ impl SyntaxHighlighter {
     ///
     /// Uses incremental parsing by `edit` to efficiently update the highlighter's state.
     pub fn update(&mut self, edit: Option<InputEdit>, text: &Rope) {
-        if self.text.eq(text) {
+        self.text = text.clone();
+        if self.compiled.as_ref().is_none_or(|c| c.query.pattern_count() == 0) {
             return;
         }
 
-        let edit = edit.unwrap_or(InputEdit {
-            start_byte: 0,
-            old_end_byte: 0,
-            new_end_byte: text.len(),
-            start_position: Point::new(0, 0),
-            old_end_position: Point::new(0, 0),
-            new_end_position: Point::new(0, 0),
+        let old_tree = self.tree.take().zip(edit).map(|(mut tree, edit)| {
+            tree.edit(&edit);
+            tree
         });
-
-        let mut old_tree = self
-            .tree
-            .take()
-            .unwrap_or(self.parser.parse("", None).unwrap());
-        old_tree.edit(&edit);
 
         let new_tree = self.parser.parse_with_options(
             &mut move |offset, _| {
@@ -293,16 +288,11 @@ impl SyntaxHighlighter {
                     &chunk[offset - chunk_byte_ix..]
                 }
             },
-            Some(&old_tree),
+            old_tree.as_ref(),
             None,
         );
 
-        let Some(new_tree) = new_tree else {
-            return;
-        };
-
-        self.tree = Some(new_tree);
-        self.text = text.clone();
+        self.tree = new_tree;
     }
 
     fn match_styles(&self, range: Range<usize>) -> Vec<HighlightItem> {
@@ -343,29 +333,16 @@ impl SyntaxHighlighter {
                     continue;
                 };
 
-                let node_range: Range<usize> = node.start_byte()..node.end_byte();
-                let highlight_name = highlight_name.clone();
-
-                let last_item = highlights.last();
-                let last_range = last_item.map(|item| &item.range).unwrap_or(&(0..0));
-                let last_highlight_name = last_item.map(|item| item.name.clone());
-
-                if last_range.end <= node_range.start
-                    && last_highlight_name.as_ref() == Some(&highlight_name)
+                // A parent pattern can identify a tag, attribute or function before the
+                // generic identifier pattern visits the same bytes.
+                let range = node.byte_range();
+                if highlight_name.starts_with("local.")
+                    || (matches!(highlight_name.as_ref(), "variable" | "property")
+                        && highlights.last().is_some_and(|last| last.range == range))
                 {
-                    highlights.push(HighlightItem::new(
-                        last_range.start..node_range.end,
-                        highlight_name.clone(),
-                    ));
-                } else if last_range == &node_range {
-
-                    highlights.push(HighlightItem::new(
-                        node_range,
-                        last_highlight_name.unwrap_or(highlight_name),
-                    ));
-                } else {
-                    highlights.push(HighlightItem::new(node_range, highlight_name.clone()));
+                    continue;
                 }
+                highlights.push(HighlightItem::new(range, highlight_name.clone()));
             }
         }
 

@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn indentation_follows_the_draft_before_language_defaults() {
+    for (language, text, hard_tabs, width) in [
+        ("rust", "fn main() {}", false, 4),
+        ("rust", "fn main() {\n  run();\n}", false, 2),
+        ("javascript", "if (ok) {\n    run();\n        \n}", false, 4),
+        ("make", "all:\n", true, 4),
+        ("json", "{\n\t\"key\": true\n}", true, 4),
+    ] {
+        let indent = editor_indent(language, text);
+        assert_eq!((indent.hard_tabs, indent.tab_size), (hard_tabs, width));
+    }
+}
+
+#[test]
 fn tree_sorts_directories_first_and_expands_only_requested_directories() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();

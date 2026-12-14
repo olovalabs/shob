@@ -458,6 +458,19 @@ impl InputState {
         self
     }
 
+    /// Install a document parsed on a background executor without parsing it again on first paint.
+    pub fn highlighted_editor(mut self, syntax: crate::highlighter::SyntaxHighlighter) -> Self {
+        self = self.code_editor(syntax.language_name().clone());
+        self.text = syntax.text().clone();
+        if let InputMode::CodeEditor { highlighter, diagnostics, .. } = &mut self.mode {
+            highlighter.replace(Some(syntax));
+            diagnostics.reset(&self.text);
+        }
+        self.text_wrapper.set_default_text(&self.text);
+        self._pending_update = true;
+        self
+    }
+
     pub fn searchable(mut self, searchable: bool) -> Self {
         debug_assert!(self.mode.is_multi_line());
         self.searchable = searchable;
@@ -1978,7 +1991,7 @@ impl EntityInputHandler for InputState {
         self.text_wrapper
             .update(&self.text, &range, new_text.len(), cx);
         self.mode
-            .update_highlighter(&range, &self.text, &new_text, true, cx);
+            .update_highlighter(&range, &self.text, new_text, true);
         self.lsp.update(&self.text, window, cx);
         self.selected_range = (new_offset..new_offset).into();
         self.ime_marked_range.take();
@@ -2042,7 +2055,7 @@ impl EntityInputHandler for InputState {
         self.text_wrapper
             .update(&self.text, &range, new_text.len(), cx);
         self.mode
-            .update_highlighter(&range, &self.text, &new_text, true, cx);
+            .update_highlighter(&range, &self.text, new_text, true);
         self.lsp.update(&self.text, window, cx);
         if new_text.is_empty() {
             // Cancel selection, when cancel IME input.
@@ -2150,7 +2163,7 @@ impl Render for InputState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._pending_update {
             self.mode
-                .update_highlighter(&(0..0), &self.text, "", false, cx);
+                .update_highlighter(&(0..0), &self.text, "", false);
             self.lsp.update(&self.text, window, cx);
             self._pending_update = false;
         }

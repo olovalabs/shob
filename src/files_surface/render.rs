@@ -415,16 +415,15 @@ impl Render for FilesSurface {
                     ),
             );
         }
+        let editor = self
+            .editors
+            .iter()
+            .find(|e| self.diff.is_none() && Some(&e.path) == self.selected.as_ref());
         let input = self
             .diff
             .as_ref()
             .map(|diff| diff.input.clone())
-            .or_else(|| {
-                self.editors
-                    .iter()
-                    .find(|e| Some(&e.path) == self.selected.as_ref())
-                    .map(|e| e.input.clone())
-            });
+            .or_else(|| editor.map(|e| e.input.clone()));
         let body = if let Some(input) = input {
             div()
                 .flex_1()
@@ -546,8 +545,19 @@ impl Render for FilesSurface {
                     .px(px(10.0))
                     .text_size(px(11.0))
                     .text_color(tokens.text_secondary)
-                    .truncate()
-                    .child(self.message.clone()),
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.message.clone()),
+                    )
+                    .when_some(editor, |bar, editor| {
+                        bar.child(div().flex_shrink_0().child(editor.mode_label.clone()))
+                    }),
             )
             .into_any_element()
     }

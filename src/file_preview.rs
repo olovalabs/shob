@@ -335,11 +335,43 @@ mod tests {
             let mut highlighter = SyntaxHighlighter::new(&language(path));
             highlighter.update(None, &text);
             assert!(
-                !highlighter
+                highlighter
                     .styles(&(0..source.len()), &HighlightTheme::default_dark())
-                    .is_empty(),
+                    .iter()
+                    .any(|(_, style)| style.color.is_some()),
                 "{path} produced no styles"
             );
+        }
+    }
+
+    #[test]
+    fn jsx_and_tsx_highlight_code_and_markup_together() {
+        use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
+        let source = "const page = <section title=\"Hello\">{render(42)}</section>;";
+        for path in ["page.jsx", "page.tsx"] {
+            let mut syntax = SyntaxHighlighter::new(&language(path));
+            syntax.update(None, &gpui_component::Rope::from_str(source));
+            let theme = HighlightTheme::default_dark();
+            let styles = syntax.styles(&(0..source.len()), &theme);
+            for (token, capture) in [
+                ("const", "keyword"),
+                ("section", "tag"),
+                ("title", "attribute"),
+                ("Hello", "string"),
+                ("render", "function"),
+                ("42", "number"),
+            ] {
+                let offset = source.find(token).unwrap();
+                let color = styles
+                    .iter()
+                    .find(|(range, _)| range.contains(&offset))
+                    .and_then(|(_, style)| style.color);
+                assert_eq!(
+                    color,
+                    theme.style(capture).unwrap().color,
+                    "{path}: {token}"
+                );
+            }
         }
     }
 
