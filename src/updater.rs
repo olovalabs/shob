@@ -7,6 +7,7 @@ use gpui_updater_core::{
     Asset, DeltaAsset, EngineConfig, OwnershipHints, Release, UpdateEngine, UpdateSource,
     Verification, Version, current_install_root, install,
 };
+use reqwest::{StatusCode, blocking::Client};
 use serde::Deserialize;
 
 pub const RELEASES: &str = "https://github.com/olovalabs/shob/releases";
@@ -204,10 +205,19 @@ pub fn check() -> Result<State> {
     if can_install {
         remove_leftovers();
     }
-    let Some(published) = Published::latest()? else {
+    let client = Client::builder()
+        .user_agent(concat!("shob/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(15))
+        .https_only(true)
+        .build()?;
+    let Some(published) = Published::latest(&client, API, RELEASES)? else {
         return Ok(State::Current);
     };
-    published.update_for(Version::parse(env!("CARGO_PKG_VERSION"))?, can_install)
+    published.update_for(
+        Version::parse(env!("CARGO_PKG_VERSION"))?,
+        can_install,
+        &client,
+    )
 }
 
 #[derive(Deserialize)]
@@ -224,7 +234,7 @@ struct PublishedAsset {
 }
 
 impl Published {
-    fn update_for(&self, current: Version, can_install: bool) -> Result<State> {
+    fn update_for(&self, current: Version, can_install: bool, client: &Client) -> Result<State> {
         let version = gpui_updater_core::parse_tag(&self.tag_name)?;
         if !version.pre.is_empty() || !version.cmp_precedence(&current).is_gt() {
             return Ok(State::Current);
@@ -252,7 +262,12 @@ impl Published {
             )));
         };
         let name = format.asset(&version, arch);
-        let Some(release) = self.select(&name, current, version.clone()) else {
+        let release = if self.assets.is_empty() {
+            self.release_from_checksum(client, RELEASES, &name, version.clone())?
+        } else {
+            self.select(&name, current, version.clone())
+        };
+        let Some(release) = release else {
             return Ok(State::External(format!(
                 "Shob {version} is available. The verified update for this package is not published yet."
             )));
@@ -269,16 +284,28 @@ impl Published {
         })))
     }
 
-    fn latest() -> Result<Option<Self>> {
-        let response = reqwest::blocking::Client::builder()
-            .user_agent(concat!("shob/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(15))
-            .https_only(true)
-            .build()?
-            .get(API)
-            .send()?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
+    fn latest(client: &Client, api: &str, releases: &str) -> Result<Option<Self>> {
+        let response = client.get(api).send()?;
+        match response.status() {
+            StatusCode::NOT_FOUND => return Ok(None),
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+                // GitHub's public latest redirect does not consume the REST API quota.
+                let page = client
+                    .head(format!("{releases}/latest"))
+                    .send()?
+                    .error_for_status()?;
+                let tag = page
+                    .url()
+                    .as_str()
+                    .strip_prefix(&format!("{releases}/tag/"))
+                    .context("GitHub did not redirect to a Shob release")?;
+                gpui_updater_core::parse_tag(tag)?;
+                return Ok(Some(Self {
+                    tag_name: tag.into(),
+                    assets: Vec::new(),
+                }));
+            }
+            _ => {}
         }
         let mut body = Vec::new();
         response
@@ -290,6 +317,51 @@ impl Published {
             "release metadata is too large"
         );
         Ok(Some(serde_json::from_slice(&body)?))
+    }
+
+    fn release_from_checksum(
+        &self,
+        client: &Client,
+        releases: &str,
+        name: &str,
+        version: Version,
+    ) -> Result<Option<Release>> {
+        let url = format!("{releases}/download/{}/{name}", self.tag_name);
+        let checksum = client.get(format!("{url}.sha256")).send()?;
+        if checksum.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let mut text = String::new();
+        checksum
+            .error_for_status()?
+            .take(1025)
+            .read_to_string(&mut text)?;
+        let mut fields = text.split_ascii_whitespace();
+        let digest = fields.next().unwrap_or_default();
+        anyhow::ensure!(
+            text.len() <= 1024
+                && valid_digest(digest)
+                && fields.next() == Some(name)
+                && fields.next().is_none(),
+            "Invalid SHA-256 checksum for {name}"
+        );
+        let response = client.head(&url).send()?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let size = response
+            .error_for_status()?
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|length| length.to_str().ok()?.parse::<u64>().ok())
+            .context("Missing release download size")?;
+        anyhow::ensure!(
+            (1..=MAX_PAYLOAD).contains(&size),
+            "Invalid release download size"
+        );
+        Ok(Some(
+            Release::new(version, Asset::new(name, url, size)).with_sha256(digest),
+        ))
     }
 
     fn select(&self, name: &str, current: Version, version: Version) -> Option<Release> {
@@ -307,11 +379,7 @@ impl Published {
     fn asset(&self, name: &str) -> Option<(Asset, &str)> {
         let asset = self.assets.iter().find(|asset| asset.name == name)?;
         let digest = asset.digest.as_deref()?.strip_prefix("sha256:")?;
-        if asset.size == 0
-            || asset.size > MAX_PAYLOAD
-            || digest.len() != 64
-            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if !(1..=MAX_PAYLOAD).contains(&asset.size) || !valid_digest(digest) {
             return None;
         }
         let mut url = url::Url::parse(RELEASES).expect("GitHub releases URL");
@@ -320,6 +388,10 @@ impl Published {
             .extend(["download", &self.tag_name, name]);
         Some((Asset::new(name, url.to_string(), asset.size), digest))
     }
+}
+
+fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 // Install the exact release selected by the check, even if GitHub publishes another.
@@ -475,21 +547,100 @@ mod tests {
 
     #[test]
     fn source_build_reports_newer_stable_versions_without_offering_installation() {
+        let client = Client::new();
         let current = Version::new(1, 9, 0);
         let mut published = Published {
             tag_name: "v1.10.0".into(),
             assets: Vec::new(),
         };
         assert!(matches!(
-            published.update_for(current.clone(), false).unwrap(),
+            published.update_for(current.clone(), false, &client).unwrap(),
             State::External(message) if message.contains("1.10.0")
         ));
         for tag in ["v1.8.0", "v1.9.0", "v1.10.0-beta.1"] {
             published.tag_name = tag.into();
             assert!(matches!(
-                published.update_for(current.clone(), false).unwrap(),
+                published
+                    .update_for(current.clone(), false, &client)
+                    .unwrap(),
                 State::Current
             ));
+        }
+    }
+
+    #[test]
+    fn rate_limited_checks_use_the_tagged_download_and_its_checksum() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        for status in [403, 429] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let checksum = format!("{}  shob.exe\n", "a".repeat(64));
+                for (request, response) in [
+                    (
+                        "GET /api",
+                        format!("{status} Limited\r\nContent-Length: 0\r\n\r\n"),
+                    ),
+                    (
+                        "HEAD /latest",
+                        "302 Found\r\nLocation: /tag/v2.0.0\r\n\r\n".into(),
+                    ),
+                    ("HEAD /tag/v2.0.0", "200 OK\r\n\r\n".into()),
+                    (
+                        "GET /download/v2.0.0/shob.exe.sha256",
+                        format!(
+                            "200 OK\r\nContent-Length: {}\r\n\r\n{checksum}",
+                            checksum.len()
+                        ),
+                    ),
+                    (
+                        "HEAD /download/v2.0.0/shob.exe",
+                        "200 OK\r\nContent-Length: 1234\r\n\r\n".into(),
+                    ),
+                    (
+                        "GET /download/v2.0.0/other.exe.sha256",
+                        format!(
+                            "200 OK\r\nContent-Length: {}\r\n\r\n{checksum}",
+                            checksum.len()
+                        ),
+                    ),
+                ] {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut lines = BufReader::new(&stream).lines();
+                    assert_eq!(
+                        lines.next().unwrap().unwrap(),
+                        format!("{request} HTTP/1.1")
+                    );
+                    for line in lines {
+                        if line.unwrap().is_empty() {
+                            break;
+                        }
+                    }
+                    write!(stream, "HTTP/1.0 {response}").unwrap();
+                }
+            });
+            let published = Published::latest(&client, &format!("{base}/api"), &base)
+                .unwrap()
+                .unwrap();
+            let version = gpui_updater_core::parse_tag(&published.tag_name).unwrap();
+            let release = published
+                .release_from_checksum(&client, &base, "shob.exe", version.clone())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                release.asset.url,
+                format!("{base}/download/v2.0.0/shob.exe")
+            );
+            assert_eq!(release.sha256, Some("a".repeat(64)));
+            assert!(
+                published
+                    .release_from_checksum(&client, &base, "other.exe", version)
+                    .is_err()
+            );
+            server.join().unwrap();
         }
     }
 
