@@ -215,6 +215,7 @@ pub struct AppSettings {
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
     pub chat_minimap: bool,
+    pub app_volume: u8,
     /// Off until explicitly enabled: native OMP and its selected provider receive image bytes.
     pub send_native_image_attachments: bool,
     /// Explicit permission to initialize extensions and MCP before the first prompt.
@@ -267,6 +268,7 @@ impl Default for AppSettings {
             default_agent_model: None,
             acp_agents_enabled: false,
             chat_minimap: false,
+            app_volume: 100,
             send_native_image_attachments: false,
             prewarm_chat_folders: Vec::new(),
             default_voice_model: None,
@@ -596,6 +598,7 @@ fn update_settings_in(
 
 fn parse_settings(text: &str) -> Result<AppSettings, String> {
     let mut settings: AppSettings = parse_jsonc(text)?;
+    settings.app_volume = settings.app_volume.min(100);
     settings
         .theme_colors
         .migrate_generated_colors(settings.palette_scheme);
@@ -669,6 +672,7 @@ mod tests {
             desktop_dictation_terminal_paste: true,
             close_to_background: false,
             chat_minimap: true,
+            app_volume: 35,
             send_native_image_attachments: true,
             keybinds: [
                 ("prompt.submit".into(), "mod+enter, f8 enter".into()),

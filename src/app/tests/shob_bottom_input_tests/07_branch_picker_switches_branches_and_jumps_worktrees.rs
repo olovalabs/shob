@@ -156,6 +156,17 @@ fn system_monitor_button_toggles_live_panel() {
     cx.draw_frame().unwrap();
     assert!(state.read_with(&cx, |state, _| state.system_monitor_open));
     assert!(cx.debug_bounds("system-monitor-panel").is_some());
+    #[cfg(target_os = "linux")]
+    {
+        let down = cx.debug_bounds("volume-down").unwrap();
+        let up = cx.debug_bounds("volume-up").unwrap();
+        cx.simulate_click(down.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert_eq!(state.read_with(&cx, |state, _| state.saved_settings().app_volume), 95);
+        cx.simulate_click(up.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert_eq!(state.read_with(&cx, |state, cx| state.volume_slider.read(cx).value().end()), 100.);
+    }
     cx.simulate_click(button.center(), Modifiers::none());
     assert!(!state.read_with(&cx, |state, _| state.system_monitor_open));
 }

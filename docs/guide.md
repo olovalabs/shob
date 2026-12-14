@@ -32,7 +32,13 @@ If several chats share a branch, use **Link pull request** in the chat menu or t
 
 Browser runs on x64 and ARM64 Linux, macOS, and Windows. The address bar opens HTTP and HTTPS URLs, including local development servers, and sends keywords to Google Search. The first page downloads and verifies the OpenCode Rune Chromium engine. On Linux, install `bubblewrap` and enable unprivileged user namespaces: Shob isolates this engine from your home directory and desktop session because the upstream Linux bundle disables Chromium's sandbox. Windows may require the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Shob caps Browser frames at roughly two megapixels; pages can look softer in large panes. Your tabs and site data restore; back/forward history does not.
 
+Use **Browser menu → Unload background tabs** to free memory. Shob keeps the URLs and reloads each tab when selected. Unsaved edits, playback position and page history are lost. The current tab, tabs playing audio, loading pages and shared agent tabs stay open.
+
+If YouTube stops with “Something went wrong” or another site rejects embedded playback, use **Open in default browser** beside the address bar. This opens the page URL, not your Shob sign-in or playback position.
+
 On Linux, Browser audio plays through PulseAudio or PipeWire’s PulseAudio compatibility service. The Linux sandbox can play sound but cannot record from your microphone or system audio.
+
+On Linux, open **System monitor** at the bottom of the sidebar to adjust **Shob volume**. Drag the slider or use **−** and **+** for 5% steps. The level is saved and applies to playing Browser tabs and video previews, and to new alerts and Read aloud sessions. For Browser audio, 75% plays at the original level and 100% (the default) boosts quieter audio by up to 6 dB while limiting peaks. At 0% Shob is muted. Other apps, terminal commands and the desktop mixer are unchanged.
 
 To install the shared Chromium engine without opening the panel, run `shob browser install` (or `cargo run --locked -- browser install` from source). To see Chromium’s terminal logs, start Shob with `SHOB_DIAGNOSTICS=1`.
 

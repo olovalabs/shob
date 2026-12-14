@@ -5,6 +5,19 @@
 
 use crate::attention::AlertKind;
 
+#[cfg(target_os = "linux")]
+static VOLUME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+
+#[cfg(target_os = "linux")]
+pub(crate) fn set_volume(volume: u8) {
+    VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn volume() -> u8 {
+    VOLUME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn play(kind: AlertKind) {
     if cfg!(test)
         || std::env::var_os("SHOB_NO_SOUND").is_some()
@@ -31,6 +44,11 @@ fn spawn(kind: AlertKind) -> std::io::Result<()> {
 #[cfg(target_os = "linux")]
 fn spawn(kind: AlertKind) -> std::io::Result<()> {
     use std::process::Command;
+    let volume = volume();
+    if volume == 0 {
+        return Ok(());
+    }
+    let gain = f32::from(volume) / 100.0;
     // Preferred: the freedesktop event-sound theme.
     let event = match kind {
         AlertKind::Blocked => "dialog-error",
@@ -38,6 +56,7 @@ fn spawn(kind: AlertKind) -> std::io::Result<()> {
     };
     if Command::new("canberra-gtk-play")
         .env("NO_AT_BRIDGE", "1")
+        .arg(format!("--volume={}", 20.0 * gain.log10()))
         .args(["-i", event])
         .spawn()
         .is_ok()
@@ -57,10 +76,19 @@ fn spawn(kind: AlertKind) -> std::io::Result<()> {
     };
     for file in files {
         if std::path::Path::new(file).is_file() {
-            if Command::new("paplay").arg(file).spawn().is_ok() {
+            // PulseAudio's software volume scale is cubic.
+            if Command::new("paplay")
+                .arg(format!(
+                    "--volume={}",
+                    (gain.cbrt() * 65536.0).round() as u32
+                ))
+                .arg(file)
+                .spawn()
+                .is_ok()
+            {
                 return Ok(());
             }
-            if Command::new("aplay").arg(file).spawn().is_ok() {
+            if volume == 100 && Command::new("aplay").arg(file).spawn().is_ok() {
                 return Ok(());
             }
         }

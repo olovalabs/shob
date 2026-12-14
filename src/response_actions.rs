@@ -33,7 +33,9 @@ async fn speak(message: Arc<ChatMessage>) -> anyhow::Result<()> {
 
     let text = chat_minimap::preview_text(&message.text);
     #[cfg(target_os = "linux")]
-    let (program, args) = ("espeak-ng", &["--stdin"][..]);
+    let amplitude = crate::sound::volume().to_string();
+    #[cfg(target_os = "linux")]
+    let (program, args) = ("espeak-ng", &["-a", amplitude.as_str(), "--stdin"][..]);
     #[cfg(target_os = "macos")]
     let (program, args) = ("/usr/bin/say", &[] as &[&str]);
     #[cfg(windows)]

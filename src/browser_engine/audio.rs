@@ -152,12 +152,40 @@ fn authorize(command: u32, args: &mut [u8]) -> io::Result<bool> {
     Ok(true)
 }
 
+// Chromium's PulseAudio output is interleaved native-endian float32 PCM.
+// Scale in place so changing Shob's gain never grants access to host mixer commands.
+fn apply_volume(pcm: &mut [u8], volume: u8, ceiling: &mut f32) {
+    if volume == 0 {
+        pcm.fill(0);
+        return;
+    }
+    if volume == 75 {
+        return;
+    }
+    let samples = pcm.as_chunks_mut::<4>().0;
+    let gain = if volume < 75 {
+        f32::from(volume) / 75.0
+    } else {
+        // Limit the entire packet together to preserve stereo balance. Reduce gain
+        // before a peak and recover slowly (one gain unit per 48k samples).
+        let peak = samples.iter().fold(0.5_f32, |peak, sample| {
+            peak.max(f32::from_ne_bytes(*sample).abs())
+        });
+        *ceiling = (*ceiling + samples.len() as f32 / 48_000.).min(peak.recip());
+        (1. + f32::from(volume - 75) / 25.).min(*ceiling)
+    };
+    for sample in samples {
+        *sample = (f32::from_ne_bytes(*sample) * gain).to_ne_bytes();
+    }
+}
+
 async fn browser_to_host(
     mut browser: UnixStream,
     mut host: UnixStream,
     browser_write: &Mutex<UnixStream>,
 ) -> io::Result<()> {
     let mut packet = Packet::new();
+    let mut ceiling = 2.0;
     loop {
         packet.read(&mut browser).await?;
         if packet.channel() == CONTROL {
@@ -179,6 +207,12 @@ async fn browser_to_host(
         } else if word(&packet.bytes[16..HEADER]) > 3 {
             // Raw PCM allows only the four seek modes, not any SHM flags.
             return Err(invalid());
+        } else {
+            apply_volume(
+                &mut packet.bytes[HEADER..packet.end],
+                crate::sound::volume(),
+                &mut ceiling,
+            );
         }
         host.write_all(packet.bytes()).await?;
     }
@@ -226,6 +260,28 @@ mod tests {
         }
         bytes.extend_from_slice(args);
         bytes
+    }
+
+    #[test]
+    fn browser_volume_scales_both_channels_without_clipping_or_reversing_phase() {
+        let stereo = |left: f32, right: f32| [left.to_ne_bytes(), right.to_ne_bytes()].concat();
+        let mut ceiling = 2.;
+        let mut pcm = stereo(0.25, -0.125);
+        apply_volume(&mut pcm, 100, &mut ceiling);
+        assert_eq!(pcm, stereo(0.5, -0.25));
+        let mut pcm = stereo(1., -0.5);
+        apply_volume(&mut pcm, 100, &mut ceiling);
+        assert_eq!(pcm, stereo(1., -0.5));
+        let mut pcm = stereo(0.25, -0.125);
+        apply_volume(&mut pcm, 100, &mut ceiling);
+        assert!(ceiling > 1. && ceiling < 1.01);
+        let mut pcm = stereo(0.75, -0.375);
+        apply_volume(&mut pcm, 75, &mut ceiling);
+        assert_eq!(pcm, stereo(0.75, -0.375));
+        apply_volume(&mut pcm, 50, &mut ceiling);
+        assert_eq!(pcm, stereo(0.5, -0.25));
+        apply_volume(&mut pcm, 0, &mut ceiling);
+        assert_eq!(pcm, [0; 8]);
     }
 
     #[test]

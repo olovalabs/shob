@@ -157,16 +157,13 @@ struct FrameSlot {
 enum FramePhase {
     #[default]
     Idle,
-    Scheduled,
-    Requested,
     Decoding,
     Ready(Result<Arc<gpui::RenderImage>>),
 }
 
 pub(crate) struct FrameUpdate {
     pub(crate) request: FrameRequest,
-    pub(crate) schedule: bool,
-    pub(crate) image: Option<Result<Arc<gpui::RenderImage>>>,
+    pub(crate) image: Result<Arc<gpui::RenderImage>>,
 }
 
 #[derive(Clone, Copy)]
@@ -274,8 +271,7 @@ impl LatestFrames {
             wake
         };
         if wake {
-            // A single signal covers every ready viewport; paints never block control reads.
-            let _ = self.wake.try_send(());
+            let _ = self.decode_wake.try_send(());
         }
         Ok(())
     }
@@ -291,7 +287,7 @@ impl LatestFrames {
         drop(tabs);
         drop(previous);
         if wake {
-            let _ = self.wake.try_send(());
+            let _ = self.decode_wake.try_send(());
         }
     }
 
@@ -299,29 +295,27 @@ impl LatestFrames {
         if self.ready.recv().await.is_err() {
             return false;
         }
+        // A ready image holds back further decoding, not incoming paints.
+        let mut resume = false;
         for (&tab_id, slot) in &mut self.tabs.lock().slots {
             let image = match std::mem::take(&mut slot.phase) {
-                FramePhase::Ready(image) => Some(image),
+                FramePhase::Ready(image) => image,
                 phase => {
                     slot.phase = phase;
-                    None
+                    continue;
                 }
             };
-            let schedule = slot.pending.is_some() && matches!(slot.phase, FramePhase::Idle);
-            if schedule {
-                slot.phase = FramePhase::Scheduled;
-            }
-            if schedule || image.is_some() {
-                let request = FrameRequest {
+            resume |= slot.pending.is_some();
+            updates.push(FrameUpdate {
+                request: FrameRequest {
                     tab_id,
                     generation: slot.generation,
-                };
-                updates.push(FrameUpdate {
-                    request,
-                    schedule,
-                    image,
-                });
-            }
+                },
+                image,
+            });
+        }
+        if resume {
+            let _ = self.decode_wake.try_send(());
         }
         true
     }
@@ -330,24 +324,12 @@ impl LatestFrames {
         self.tabs.lock().slot(request).is_some()
     }
 
-    pub(crate) fn request_decode(&self, request: FrameRequest) {
-        let mut tabs = self.tabs.lock();
-        let Some(slot) = tabs.slot(request) else {
-            return;
-        };
-        if matches!(slot.phase, FramePhase::Scheduled) {
-            slot.phase = FramePhase::Requested;
-            drop(tabs);
-            let _ = self.decode_wake.try_send(());
-        }
-    }
-
     fn take(&self) -> Option<(FrameRequest, PendingFrame)> {
         let mut tabs = self.tabs.lock();
         let (&tab_id, slot) = tabs
             .slots
             .iter_mut()
-            .find(|(_, slot)| matches!(slot.phase, FramePhase::Requested))?;
+            .find(|(_, slot)| slot.pending.is_some() && matches!(slot.phase, FramePhase::Idle))?;
         let pending = slot.pending.take()?;
         slot.phase = FramePhase::Decoding;
         let request = FrameRequest {
@@ -922,6 +904,17 @@ impl Paint {
     }
 }
 
+// Rune sends dimensions before the payload. A fragmented or reordered header
+// just misses this allocation hint; Incoming still validates the complete line.
+fn frame_capacity(prefix: &[u8]) -> Option<usize> {
+    let prefix = std::str::from_utf8(&prefix[..prefix.len().min(256)]).ok()?;
+    let (header, _) = prefix.split_once(r#","bgra_b64":""#)?;
+    let (_, dimensions) = header.split_once(r#","width":"#)?;
+    let (width, height) = dimensions.split_once(r#","height":"#)?;
+    let bytes = frame_len(width.parse().ok()?, height.parse().ok()?).ok()?;
+    Some(bytes.div_ceil(3) * 4 + 256)
+}
+
 async fn read_events(
     mut reader: BufReader<impl AsyncRead + Unpin>,
     mut buffer: Vec<u8>,
@@ -933,15 +926,16 @@ async fn read_events(
             buffer = Vec::new();
         }
         // Wait for input before borrowing a large buffer, so hiding the final tab can free it.
-        // Fragmented or reordered headers fall back to normal growth.
-        if reader
-            .fill_buf()
-            .await?
-            .starts_with(br#"{"type":"cpu_frame""#)
-        {
+        let prefix = reader.fill_buf().await?;
+        if prefix.starts_with(br#"{"type":"cpu_frame""#) {
             let spare = frames.take_spare();
             if spare.capacity() > buffer.capacity() {
                 buffer = spare;
+            }
+            if let Some(capacity) = frame_capacity(prefix)
+                && buffer.capacity() < capacity
+            {
+                buffer = Vec::with_capacity(capacity);
             }
         }
         let line = read_line(&mut reader, &mut buffer, MAX_LINE).await?;
@@ -1189,6 +1183,13 @@ mod tests {
     #[test]
     fn decodes_bgra_without_swapping_channels() {
         let line = br#"{"type":"cpu_frame","tab_id":5,"frame_id":7,"width":1,"height":1,"bgra_b64":"AQID/w=="}"#;
+        let capacity = frame_capacity(line).unwrap();
+        assert!(capacity > line.len());
+        assert_eq!(frame_capacity(&line[..50]), None);
+        assert_eq!(
+            frame_capacity(br#"{"type":"cpu_frame","width":99999,"height":1,"bgra_b64":""}"#),
+            None
+        );
         let msg: Incoming<'_> = serde_json::from_slice(line).unwrap();
         assert_eq!(msg.tab_id, Some(5));
         let image = msg.paint(line).unwrap().decode(line).unwrap();
@@ -1217,11 +1218,7 @@ mod tests {
                 assert_eq!(message, json!({"type":"tab_update", "tab_id":id}));
             }
             assert!(events.is_empty());
-            let mut updates = Vec::new();
-            assert_eq!(frames.ready.len(), 1);
-            assert!(smol::block_on(frames.wait(&mut updates)));
-            assert_eq!(updates.len(), 1);
-            frames.request_decode(updates[0].request);
+            assert_eq!(frames.decode_ready.try_recv(), Ok(()));
             let (request, frame) = frames.take().unwrap();
             assert_eq!(request.tab_id, 1);
             let image = frame.decode().0.unwrap();
@@ -1299,53 +1296,46 @@ mod tests {
             };
             frames.replace(id, Ok(paint), &mut buffer).unwrap();
         };
-        let queued = || {
-            let mut updates = Vec::new();
-            assert_eq!(frames.ready.len(), 1);
-            assert!(smol::block_on(frames.wait(&mut updates)));
-            updates
-        };
         publish(1, "AQID/w==");
-        assert!(frames.ready.is_empty());
+        assert!(frames.decode_ready.is_empty());
         frames.show(None, Some(1));
-        frames.show(None, Some(2));
         publish(1, "invalid!");
-        publish(2, "AQID/w==");
-        let mut updates = queued();
-        assert_eq!(updates.len(), 2);
-        updates.sort_by_key(|update| update.request.tab_id);
-        let first = updates[0].request;
-        let other = updates[1].request;
         publish(1, "AQID/w==");
+        assert_eq!(frames.decode_ready.try_recv(), Ok(()));
         assert!(frames.ready.is_empty());
-        frames.request_decode(first);
-        let (request, raw) = frames.take().unwrap();
-        assert_eq!(request.tab_id, first.tab_id);
+        let (first, raw) = frames.take().unwrap();
         let (image, buffer) = raw.decode();
-        publish(1, "AAAA/w==");
-        assert!(frames.ready.is_empty());
+        publish(1, "invalid!");
         frames.finish(first, buffer, image);
-        let update = queued().pop().unwrap();
-        assert!(update.schedule);
+        publish(1, "AAAA/w==");
+        assert!(frames.take().is_none());
+        assert!(frames.decode_ready.is_empty());
+
+        frames.show(None, Some(2));
+        publish(2, "AQID/w==");
+        assert_eq!(frames.decode_ready.try_recv(), Ok(()));
+        assert_eq!(frames.take().unwrap().0.tab_id, 2);
+
+        let mut updates = Vec::new();
+        assert_eq!(frames.ready.len(), 1);
+        assert!(smol::block_on(frames.wait(&mut updates)));
         assert_eq!(
-            update.image.unwrap().unwrap().as_bytes(0),
+            updates.pop().unwrap().image.unwrap().as_bytes(0),
             Some([1, 2, 3, 255].as_slice())
         );
-
-        frames.request_decode(first);
+        assert_eq!(frames.decode_ready.try_recv(), Ok(()));
         let (_, old) = frames.take().unwrap();
+        let (old_image, buffer) = old.decode();
+        assert_eq!(
+            old_image.as_ref().unwrap().as_bytes(0),
+            Some([0, 0, 0, 255].as_slice())
+        );
         frames.show(Some(1), None);
         frames.show(None, Some(1));
-        publish(1, "AAAA/w==");
-        let new = queued()[0].request;
-        frames.request_decode(first);
-        assert!(frames.take().is_none());
-        let (old_image, buffer) = old.decode();
+        publish(1, "AQID/w==");
         frames.finish(first, buffer, old_image);
         assert!(frames.ready.is_empty());
-        frames.request_decode(new);
-        assert_eq!(frames.take().unwrap().1.recycle().as_slice(), b"AAAA/w==");
-        frames.request_decode(other);
-        assert_eq!(frames.take().unwrap().0.tab_id, 2);
+        assert!(!frames.is_current(first));
+        assert_eq!(frames.take().unwrap().1.recycle().as_slice(), b"AQID/w==");
     }
 }

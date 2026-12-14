@@ -831,6 +831,67 @@ impl AppState {
             }))
     }
 
+    #[cfg(target_os = "linux")]
+    fn volume_slider(volume: u8, cx: &mut Context<Self>) -> Entity<gpui_component::slider::SliderState> {
+        use gpui_component::slider::{SliderEvent, SliderState};
+        let slider = cx.new(|_| SliderState::new().default_value(f32::from(volume)));
+        cx.subscribe(&slider, |this, _, event, cx| {
+            let SliderEvent::Change(value) = event;
+            this.set_app_volume(value.end() as u8, cx);
+        }).detach();
+        slider
+    }
+
+    #[cfg(target_os = "linux")]
+    fn set_app_volume(&mut self, volume: u8, cx: &mut Context<Self>) {
+        if self.settings.app_volume != volume {
+            self.settings.app_volume = volume;
+            sound::set_volume(volume);
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn render_volume_controls(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> Div {
+        let step = |id: &'static str, label: &'static str, symbol: &'static str, delta: i8| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .size(px(24.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.0))
+                .text_color(tokens.text_primary)
+                .text_size(px(16.0))
+                .cursor_pointer()
+                .hover(move |button| button.bg(tokens.sidebar_item_hover))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let volume = this.settings.app_volume.saturating_add_signed(delta).min(100);
+                    this.volume_slider.update(cx, |slider, cx| {
+                        slider.set_value(f32::from(volume), window, cx);
+                    });
+                    this.set_app_volume(volume, cx);
+                }))
+                .child(symbol)
+        };
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(8.0))
+            .child(step("volume-down", "Decrease Shob volume", "−", -5))
+            .child(gpui_component::slider::Slider::new(&self.volume_slider)
+                .dimensions(px(4.0), px(12.0))
+                .bg(tokens.primary_btn_bg)
+                .text_color(tokens.control_thumb))
+            .child(step("volume-up", "Increase Shob volume", "+", 5))
+    }
+
     fn render_system_monitor(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let tokens = self.tokens(cx);
         let stats = self.system_snapshot;
@@ -882,7 +943,7 @@ impl AppState {
                     )
                 })
         };
-        div()
+        let panel = div()
             .id("system-monitor-panel")
             .debug_selector(|| "system-monitor-panel".into())
             .absolute()
@@ -933,7 +994,15 @@ impl AppState {
                     .gpu
                     .is_none()
                     .then(|| "Utilization is not exposed by this driver".into()),
-            ))
+            ));
+        #[cfg(target_os = "linux")]
+        let panel = panel.child(
+            div().w_full().flex().flex_col().gap(px(4.0))
+                .border_t_1().border_color(tokens.border).pt(px(10.0))
+                .child(row("Shob volume", percent(Some(self.settings.app_volume)), None))
+                .child(self.render_volume_controls(tokens, cx)),
+        );
+        panel
     }
 
     fn render_sidebar_footer(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {

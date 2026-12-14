@@ -182,6 +182,8 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         sidebar_thread_rename: None,
         system_snapshot: system_detection::Snapshot::default(),
         system_monitor_open: false,
+        #[cfg(target_os = "linux")]
+        volume_slider: AppState::volume_slider(100, cx),
         sidebar_threads: HashMap::new(),
         bots: Default::default(),
         bot_form: None,

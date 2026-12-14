@@ -536,6 +536,8 @@ struct AppState {
     sidebar_thread_rename: Option<SidebarThreadRename>,
     system_snapshot: system_detection::Snapshot,
     system_monitor_open: bool,
+    #[cfg(target_os = "linux")]
+    volume_slider: Entity<gpui_component::slider::SliderState>,
     /// Sidebar-only thread state, keyed by the durable session uid.
     sidebar_threads: HashMap<String, SidebarThreadState>,
     settled_visible_count: usize,

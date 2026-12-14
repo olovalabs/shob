@@ -306,6 +306,8 @@ fn run_gui() -> Result<()> {
                 }
             }
             let app_settings = settings::load();
+            #[cfg(target_os = "linux")]
+            sound::set_volume(app_settings.app_volume);
             startup_mark("settings loaded");
             let restore_disabled = std::env::var_os("SHOB_DISABLE_RESTORE").is_some();
             let restore_enabled = app_settings.restore.sessions && !restore_disabled;
@@ -393,6 +395,8 @@ fn run_gui() -> Result<()> {
                         sidebar_thread_rename: None,
                         system_snapshot: system_detection::Snapshot::default(),
                         system_monitor_open: false,
+                        #[cfg(target_os = "linux")]
+                        volume_slider: AppState::volume_slider(app_settings.app_volume, cx),
                         sidebar_threads: HashMap::new(),
                         bots: Default::default(),
                         bot_form: None,

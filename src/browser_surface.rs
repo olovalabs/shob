@@ -143,26 +143,13 @@ impl Engine {
                     let active = route.is_some_and(|route| {
                         route
                             .window
-                            .update(cx, |_, window, cx| {
-                                if let Some(image) = update.image {
-                                    match image {
-                                        Ok(image) => {
-                                            let _ = route.viewport.update(cx, |viewport, cx| {
-                                                viewport.present(image, window, cx);
-                                            });
-                                        }
-                                        Err(error) => {
-                                            engine.fail(&format!("{error:#}"), cx);
-                                            return;
-                                        }
-                                    }
+                            .update(cx, |_, window, cx| match update.image {
+                                Ok(image) => {
+                                    let _ = route.viewport.update(cx, |viewport, cx| {
+                                        viewport.present(image, window, cx);
+                                    });
                                 }
-                                if update.schedule {
-                                    let frames = frames.clone();
-                                    let request = update.request;
-                                    window
-                                        .on_next_frame(move |_, _| frames.request_decode(request));
-                                }
+                                Err(error) => engine.fail(&format!("{error:#}"), cx),
                             })
                             .is_ok()
                     });
@@ -253,6 +240,7 @@ struct Page {
     document: u64,
     revision: u64,
     web_document: bool,
+    audible: bool,
 }
 
 impl Page {
@@ -272,7 +260,16 @@ impl Page {
             document: 0,
             revision: 0,
             web_document: false,
+            audible: false,
         }
+    }
+
+    fn can_unload(&self) -> bool {
+        self.owner.is_manual()
+            && self.interactive()
+            && self.web_document
+            && !self.loading
+            && !self.audible
     }
 
     fn interactive(&self) -> bool {
@@ -299,6 +296,7 @@ pub(crate) struct BrowserSurface {
     address_baseline: (u64, SharedString),
     address_error: Option<SharedString>,
     pressed: [bool; 3],
+    wheel_remainder: [f32; 2],
     _input_subscription: gpui::Subscription,
     _window_visibility: gpui::Subscription,
     _release: gpui::Subscription,
@@ -388,6 +386,7 @@ impl BrowserSurface {
             address_baseline,
             address_error: None,
             pressed: [false; 3],
+            wheel_remainder: [0.; 2],
             _input_subscription: input_subscription,
             _window_visibility: window_visibility,
             _release: release,
@@ -442,6 +441,7 @@ impl BrowserSurface {
         if !visible {
             self.metrics = None;
             self.pressed = [false; 3];
+            self.wheel_remainder = [0.; 2];
             self.clear_frame(cx, None);
         }
         self.sync_frames(previous, cx);
@@ -455,7 +455,11 @@ impl BrowserSurface {
 
     fn sync_frames(&self, previous: Option<u64>, cx: &mut App) {
         if let Some(engine) = &self.engine {
-            engine.show(previous, self.subscribed_tab(), cx);
+            let next = self.subscribed_tab();
+            engine.show(previous, next, cx);
+            if let Some(id) = previous.filter(|id| Some(*id) != next) {
+                engine.send(json!({"type":"drop_hidden_frame", "tab_id":id}), cx);
+            }
         }
     }
 
@@ -696,6 +700,7 @@ impl BrowserSurface {
             self.saved_active = self.pages[index].id;
         }
         self.pressed = [false; 3];
+        self.wheel_remainder = [0.; 2];
         if self.address_baseline.0 != self.pages[index].id {
             self.address_error = None;
             self.sync_address(window, cx);
@@ -732,6 +737,59 @@ impl BrowserSurface {
             self.pages.push(Page::new(url));
             self.select(self.pages.len() - 1, window, cx);
         }
+    }
+
+    fn confirm_unload(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets: Vec<_> = self
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(i, page)| *i != self.selected && page.can_unload())
+            .map(|(_, page)| (page.id, page.revision))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Unload background tabs?",
+            Some("Tabs reload when selected. Unsaved edits and page history will be lost. Tabs playing audio, loading pages and agent tabs stay open."),
+            &[
+                gpui::PromptButton::Cancel("Cancel".into()),
+                gpui::PromptButton::Ok("Unload".into()),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(1) {
+                let _ = this.update(cx, |this, cx| this.unload_background(&targets, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn unload_background(&mut self, targets: &[(u64, u64)], cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else { return };
+        for (index, page) in self.pages.iter_mut().enumerate() {
+            if index == self.selected
+                || !page.can_unload()
+                || !targets.contains(&(page.id, page.revision))
+            {
+                continue;
+            }
+            engine.close_tab(page.id, cx);
+            // Never route late updates from the discarded document to its replacement.
+            let mut saved = Page::new(std::mem::take(&mut page.url));
+            saved.title = page.title.clone();
+            if self.saved_active == page.id {
+                self.saved_active = saved.id;
+            }
+            *page = saved;
+        }
+        if self.pages.iter().all(|page| !page.open) {
+            self.engine = None;
+        }
+        cx.notify();
     }
 
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -843,6 +901,7 @@ impl BrowserSurface {
                 page.back = data["can_go_back"].as_bool().unwrap_or(false);
                 page.forward = data["can_go_forward"].as_bool().unwrap_or(false);
                 page.loading = data["loading"].as_bool().unwrap_or(false);
+                page.audible = data["audible"].as_bool().unwrap_or(false);
                 page.error = data["load_error"]
                     .as_str()
                     .filter(|s| !s.is_empty())
@@ -1090,6 +1149,11 @@ impl BrowserSurface {
         let loading = page.loading;
         let hover = cx.theme().muted.opacity(0.40);
         let browser = cx.weak_entity();
+        let can_unload = self
+            .pages
+            .iter()
+            .enumerate()
+            .any(|(i, page)| i != self.selected && page.can_unload());
         let reload = if loading {
             Icon::new(IconName::Close)
         } else {
@@ -1146,12 +1210,27 @@ impl BrowserSurface {
                             .text_size(px(14.0)),
                     ),
             )
+            .when(page.owner.is_manual() && !page.url.is_empty(), |bar| {
+                bar.child(
+                    browser_button("browser-external", IconName::ExternalLink)
+                        .tooltip("Open in default browser")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let page = &this.pages[this.selected];
+                            if page.owner.is_manual()
+                                && let Some(url) = explicit_web_url(&page.url)
+                            {
+                                cx.open_url(url);
+                            }
+                        })),
+                )
+            })
             .child(
                 browser_button("browser-menu", IconName::EllipsisVertical)
                     .tooltip("Browser menu")
                     .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                         let focus = browser.clone();
                         let close = browser.clone();
+                        let unload = browser.clone();
                         menu.item(
                             PopupMenuItem::new("Focus address")
                                 .icon(IconName::Search)
@@ -1159,6 +1238,14 @@ impl BrowserSurface {
                                     let _ = focus.update(cx, |view, cx| {
                                         view.focus_address(window, cx);
                                     });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Unload background tabs")
+                                .disabled(!can_unload)
+                                .on_click(move |_, window, cx| {
+                                    let _ = unload
+                                        .update(cx, |view, cx| view.confirm_unload(window, cx));
                                 }),
                         )
                         .item(
@@ -1484,54 +1571,100 @@ impl Render for BrowserViewport {
             });
         let weak = self.parent.clone();
         let frame = self.frame.clone();
-        let mut viewport = div().id("browser-page").debug_selector(|| "browser-page".into())
+        let mut viewport = div()
+            .id("browser-page")
+            .debug_selector(|| "browser-page".into())
             .key_context(PAGE_KEYS)
-            .on_action(window.listener_for(&surface, |this, _: &NextField, _, cx| this.tab_key(false, cx)))
-            .on_action(window.listener_for(&surface, |this, _: &PreviousField, _, cx| this.tab_key(true, cx)))
-            .relative().size_full().overflow_hidden().track_focus(&focus)
+            .on_action(window.listener_for(&surface, |this, _: &NextField, _, cx| {
+                this.tab_key(false, cx)
+            }))
+            .on_action(
+                window.listener_for(&surface, |this, _: &PreviousField, _, cx| {
+                    this.tab_key(true, cx)
+                }),
+            )
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .track_focus(&focus)
             .cursor(cursor)
-            .child(canvas(move |bounds, window, cx| {
-                let has_area = has_viewport_area(bounds);
-                if let Some(surface) = weak.upgrade() {
-                    let browser = surface.read(cx);
-                    if browser.bounds != bounds
-                        || (browser.visible && has_area
-                            && (browser.metrics.is_none() || browser.view_scale != window.scale_factor()))
-                    {
-                        surface.update(cx, |browser, cx| browser.viewport(bounds, window, cx));
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let has_area = has_viewport_area(bounds);
+                        if let Some(surface) = weak.upgrade() {
+                            let browser = surface.read(cx);
+                            if browser.bounds != bounds
+                                || (browser.visible
+                                    && has_area
+                                    && (browser.metrics.is_none()
+                                        || browser.view_scale != window.scale_factor()))
+                            {
+                                surface
+                                    .update(cx, |browser, cx| browser.viewport(bounds, window, cx));
+                            }
+                        }
+                        if has_area { frame } else { None }
+                    },
+                    |bounds, image, window, _| {
+                        if let Some(image) = image {
+                            let _ = window.paint_image(
+                                bounds,
+                                bounds,
+                                Default::default(),
+                                image,
+                                0,
+                                false,
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_move(
+                window.listener_for(&surface, |this, event: &MouseMoveEvent, _, _| {
+                    this.mouse_move(event.position, event.modifiers, false);
+                }),
+            )
+            .on_hover(
+                window.listener_for(&surface, |this, hovered: &bool, window, _| {
+                    if !hovered {
+                        this.mouse_move(window.mouse_position(), window.modifiers(), true);
                     }
-                }
-                if has_area { frame } else { None }
-            }, |bounds, image, window, _| {
-                if let Some(image) = image {
-                    let _ = window.paint_image(bounds, bounds, Default::default(), image, 0, false);
-                }
-            }).absolute().size_full())
-            .on_mouse_move(window.listener_for(&surface, |this, event: &MouseMoveEvent, _, _| {
-                this.mouse_move(event.position, event.modifiers, false);
-            }))
-            .on_hover(window.listener_for(&surface, |this, hovered: &bool, window, _| {
-                if !hovered { this.mouse_move(window.mouse_position(), window.modifiers(), true); }
-            }))
-            .on_scroll(window.listener_for(&surface, |this, event: &ScrollEvent, _, cx| {
-                if this.player {
-                    return;
-                }
-                if this.send_motion(|id| {
-                    let (x, y) = this.coordinates(event.position);
-                    let delta = event.delta.pixel_delta(px(40.0));
-                    json!({"type":"wheel", "tab_id":id, "x":x, "y":y,
-                        "dx":f32::from(delta.x), "dy":f32::from(delta.y), "mods":mods(event.modifiers)})
-                }) {
+                }),
+            )
+            .on_scroll(
+                window.listener_for(&surface, |this, event: &ScrollEvent, _, cx| {
+                    if this.player {
+                        return;
+                    }
+                    if !this.pages[this.selected].interactive() {
+                        return;
+                    }
                     cx.stop_propagation();
-                }
-            }))
-            .on_key_down(window.listener_for(&surface, |this, event: &KeyDownEvent, window, cx| {
-                this.key(&event.keystroke, true, window, cx);
-            }))
-            .on_key_up(window.listener_for(&surface, |this, event: &KeyUpEvent, window, cx| {
-                this.key(&event.keystroke, false, window, cx);
-            }));
+                    let delta = event.delta.pixel_delta(px(40.0));
+                    let dx = wheel_pixels(&mut this.wheel_remainder[0], delta.x.into());
+                    let dy = wheel_pixels(&mut this.wheel_remainder[1], delta.y.into());
+                    if dx != 0. || dy != 0. {
+                        this.send_motion(|id| {
+                            let (x, y) = this.coordinates(event.position);
+                            json!({"type":"wheel", "tab_id":id, "x":x, "y":y,
+                            "dx":dx, "dy":dy, "mods":mods(event.modifiers)})
+                        });
+                    }
+                }),
+            )
+            .on_key_down(
+                window.listener_for(&surface, |this, event: &KeyDownEvent, window, cx| {
+                    this.key(&event.keystroke, true, window, cx);
+                }),
+            )
+            .on_key_up(
+                window.listener_for(&surface, |this, event: &KeyUpEvent, window, cx| {
+                    this.key(&event.keystroke, false, window, cx);
+                }),
+            );
         for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
             viewport = viewport
                 .on_mouse_down(
@@ -1593,6 +1726,14 @@ impl Render for BrowserSurface {
                     .cached(StyleRefinement::default().flex_1().min_h_0()),
             )
     }
+}
+
+// Rune rounds wheel events to whole pixels. Carry subpixel trackpad motion across events.
+fn wheel_pixels(remainder: &mut f32, delta: f32) -> f32 {
+    let total = *remainder + delta;
+    let pixels = total.trunc();
+    *remainder = total - pixels;
+    pixels
 }
 
 fn pointer_button(button: MouseButton) -> Option<(usize, &'static str)> {
@@ -1689,6 +1830,20 @@ fn resolve_address(input: &str) -> Result<String, &'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fractional_wheel_motion_preserves_distance_and_reverses() {
+        let mut remainder = 0.;
+        assert_eq!(super::wheel_pixels(&mut remainder, 0.5), 0.);
+        assert_eq!(super::wheel_pixels(&mut remainder, 0.), 0.);
+        assert_eq!(super::wheel_pixels(&mut remainder, -0.5), 0.);
+        for delta in [0.25, -0.25] {
+            let distance = (0..16)
+                .map(|_| super::wheel_pixels(&mut remainder, delta))
+                .sum::<f32>();
+            assert_eq!(distance, 16. * delta);
+        }
+    }
+
     #[test]
     fn browser_viewport_keeps_normal_layout_and_caps_large_paints() {
         use super::*;
@@ -1864,6 +2019,7 @@ mod tests {
 
                 view.viewport(bounds(0.), window, cx);
                 assert_eq!(recv()["tab_ids"], json!([]));
+                assert_eq!(recv()["type"], "drop_hidden_frame");
                 view.viewport(bounds(0.), window, cx);
                 assert!(commands.is_empty());
                 view.viewport(bounds(360.), window, cx);
@@ -1872,11 +2028,40 @@ mod tests {
 
                 view.update_visibility(false, cx);
                 assert_eq!(recv()["tab_ids"], json!([]));
+                assert_eq!(recv()["type"], "drop_hidden_frame");
                 view.update_visibility(true, cx);
                 assert!(commands.is_empty());
                 view.viewport(bounds(360.), window, cx);
                 assert_eq!(recv()["width_pt"], 360);
                 assert_eq!(recv()["tab_ids"], json!([open["tab_id"]]));
+
+                let original = view.pages[0].id;
+                let update = |audible| {
+                    json!({"type":"tab_update","tab":{
+                        "tab_id":original, "url":open["url"], "audible":audible
+                    }})
+                };
+                view.receive(&update(false), window, cx);
+                let targets = [(original, view.pages[0].revision)];
+                view.unload_background(&targets, cx);
+                assert!(commands.is_empty());
+                view.add(String::new(), window, cx);
+                assert_eq!(recv()["tab_ids"], json!([]));
+                assert_eq!(recv()["type"], "drop_hidden_frame");
+                let saved = view.snapshot();
+                view.receive(&update(true), window, cx);
+                view.unload_background(&targets, cx);
+                assert!(commands.is_empty());
+                view.receive(&update(false), window, cx);
+                view.unload_background(&targets, cx);
+                assert_eq!(recv(), json!({"type":"close_tab","tab_id":original}));
+                assert_eq!(view.snapshot(), saved);
+                assert!(view.engine.is_none());
+                view.select(0, window, cx);
+                let reopened = recv();
+                assert_eq!(reopened["type"], "open_tab");
+                assert_eq!(reopened["url"], open["url"]);
+                assert_ne!(reopened["tab_id"], original);
             });
         });
     }
