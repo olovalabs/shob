@@ -317,7 +317,8 @@ impl AppState {
             return None;
         }
         let terminal = pane.terminal.read(cx);
-        if terminal.is_alt_screen() {
+        // Leave an untouched disk snapshot in place until replay has committed.
+        if terminal.has_pending_scrollback() || terminal.is_alt_screen() {
             return None;
         }
         let text = terminal.buffer_text(workspace_state::max_scrollback_lines());

@@ -6,7 +6,7 @@ use smol::channel::{Receiver, Sender, bounded};
 use smol::future::race;
 
 use super::*;
-use crate::browser_automation::{Call, Command, Reply, Target};
+use crate::browser_automation::{Call, Command, Reply, Target, WaitState};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(165);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(20);
@@ -28,7 +28,6 @@ pub(super) struct ExecutionContext {
 pub(super) enum PageOwner {
     Manual,
     Agent(ExecutionContext),
-    Reclaimed,
 }
 
 impl PageOwner {
@@ -154,12 +153,7 @@ impl BrowserSurface {
         }
         let command = match command {
             Command::Open { url, new_tab } => {
-                if tab_id.is_some()
-                    || (!new_tab
-                        && self.pages[self.selected].owner.is_agent()
-                        && self.pages[self.selected].open)
-                {
-                    self.selected_agent_index(tab_id)?;
+                if !new_tab && self.reuse_agent_tab(tab_id)? {
                     Some(Command::Navigate { url })
                 } else {
                     if self.pages.len() >= MAX_TABS {
@@ -185,7 +179,7 @@ impl BrowserSurface {
             None => (OPEN_TIMEOUT, "The browser action timed out."),
             Some(Command::Wait { timeout_ms, .. }) => (
                 Duration::from_millis(*timeout_ms),
-                "Timed out waiting for a visible selector.",
+                "Timed out waiting for the requested selector state.",
             ),
             _ => (ACTION_TIMEOUT, "The browser action timed out."),
         };
@@ -262,6 +256,16 @@ impl BrowserSurface {
         Ok(())
     }
 
+    fn reuse_agent_tab(&self, tab_id: Option<u64>) -> Result<bool, String> {
+        let selected = &self.pages[self.selected];
+        // The first open can carry a provider-generated ID before any agent tab exists.
+        if tab_id.is_some() && self.pages.iter().any(|page| page.owner.is_agent()) {
+            self.selected_agent_index(tab_id)?;
+            return Ok(true);
+        }
+        Ok(selected.owner.is_agent() && selected.open)
+    }
+
     fn agent_index(&self, tab_id: Option<u64>) -> Result<usize, String> {
         let index = if let Some(id) = tab_id {
             self.pages.iter().position(|page| page.id == id)
@@ -270,7 +274,9 @@ impl BrowserSurface {
         };
         index
             .filter(|&index| self.pages[index].owner.is_agent())
-            .ok_or_else(|| "No such agent-owned tab. Use list or open a new private tab.".into())
+            .ok_or_else(|| {
+                "That tab isn't shared. Use list to find a shared tab or open a new one.".into()
+            })
     }
 
     fn selected_agent_index(&self, tab_id: Option<u64>) -> Result<usize, String> {
@@ -296,32 +302,6 @@ impl BrowserSurface {
             "can_go_back": page.back, "can_go_forward": page.forward, "viewport": viewport,
             "load_failed": page.error.is_some(),
         })
-    }
-
-    pub(super) fn reclaim(&mut self, index: usize, cx: &mut Context<Self>) {
-        let page = &mut self.pages[index];
-        if !page.owner.is_agent() {
-            return;
-        }
-        self.automation.cancel_tab(
-            page.id,
-            "The user took control of this private tab. Open a new agent tab.",
-        );
-        page.owner = PageOwner::Reclaimed;
-        if !page.interactive() {
-            // A queued agent open may have been discarded. A manual retry needs a fresh route.
-            if page.open
-                && let Some(engine) = &self.engine
-            {
-                engine.close_tab(page.id, cx);
-            }
-            page.id = NEXT_TAB.fetch_add(1, Ordering::Relaxed);
-            page.open = false;
-            page.opening_viewport = None;
-            page.loading = false;
-            page.error = Some("Browser startup interrupted. Reload to continue manually.".into());
-        }
-        cx.notify();
     }
 
     pub(super) fn browser_tool_message(&mut self, message: &mut Value) -> bool {
@@ -465,58 +445,56 @@ impl Scope {
             scope: self,
             revision,
         };
-        let click = matches!(command, Command::Click { .. });
         match command {
             Command::Snapshot { screenshot } => work.snapshot(cx, screenshot).await,
-            Command::Click { target } | Command::Hover { target } => {
-                let (x, y) = work.point(cx, &target).await?;
-                work.mouse(cx, "mouseMoved", x, y).await?;
-                if click {
-                    work.mouse(cx, "mousePressed", x, y).await?;
-                    work.mouse(cx, "mouseReleased", x, y).await?;
-                }
-                Ok(text_reply(if click {
-                    "Clicked the target."
-                } else {
-                    "Hovered over the target."
-                }))
+            Command::Click { target } => work.click(cx, &target, "left", 1).await,
+            Command::DoubleClick { target } => work.click(cx, &target, "left", 2).await,
+            Command::RightClick { target } => work.click(cx, &target, "right", 1).await,
+            Command::Hover { target } => {
+                let point = work.point(cx, &target, false).await?;
+                work.indicate(cx, point, "Hover")?;
+                work.mouse(cx, "mouseMoved", point, "none", 0).await?;
+                Ok(text_reply("Hovered over the target."))
             }
-            Command::Type { text, target } => {
-                let target = match target {
-                    Some(Target::Selector { selector }) => json!(selector),
-                    Some(Target::Point { x, y }) => {
-                        let (x, y) = work.viewport_point(cx, x, y)?;
-                        json!([x, y])
-                    }
-                    None => Value::Null,
-                };
-                work.probe(cx, "editable", &target).await?;
-                work.cdp(cx, "Input.insertText", json!({"text": text}))
-                    .await?;
-                Ok(text_reply("Inserted text into the focused field."))
+            Command::Drag { target, to } => work.drag(cx, &target, &to).await,
+            Command::Choose { target, text } => {
+                let query = work.query(cx, Some(target))?;
+                let result = work.probe(cx, "choose", &query, Some(&text)).await?;
+                work.indicate(cx, result_point(&result)?, "Select")?;
+                Ok(text_reply("Selected the option."))
             }
-            Command::Press { key } => {
+            Command::Type { text, target } => work.input(cx, target, text, false).await,
+            Command::Fill { text, target } => work.input(cx, Some(target), text, true).await,
+            Command::Press { key, modifiers } => {
+                let point = work.probe(cx, "focus-point", &Value::Null, None).await?;
+                work.indicate(cx, result_point(&point)?, "Key")?;
                 let (key, code, vk, text) = key_spec(&key);
+                let text = if modifiers & 7 == 0 { text } else { "" };
                 work.cdp(cx, "Input.dispatchKeyEvent", json!({
-                    "type": "keyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk, "text": text,
+                    "type": "keyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk, "text": text, "modifiers": modifiers,
                 })).await?;
                 work.cdp(
                     cx,
                     "Input.dispatchKeyEvent",
                     json!({
-                        "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk,
+                        "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": modifiers,
                     }),
                 )
                 .await?;
                 Ok(text_reply("Sent the key to the page."))
             }
-            Command::Scroll { dx, dy } => {
-                let (x, y) = work.scope.with(cx, |view, _| {
-                    let (w, h, _) = view
-                        .metrics
-                        .ok_or("The browser viewport is not available.")?;
-                    Ok((w / 2, h / 2))
-                })?;
+            Command::Scroll { dx, dy, target } => {
+                let (x, y) = if let Some(target) = target {
+                    work.point(cx, &target, false).await?
+                } else {
+                    work.scope.with(cx, |view, _| {
+                        let (w, h, _) = view
+                            .metrics
+                            .ok_or("The browser viewport is not available.")?;
+                        Ok((f64::from(w / 2), f64::from(h / 2)))
+                    })?
+                };
+                work.indicate(cx, (x, y), "Scroll")?;
                 work.cdp(
                     cx,
                     "Input.dispatchMouseEvent",
@@ -527,11 +505,18 @@ impl Scope {
                 .await?;
                 Ok(text_reply("Scrolled the page."))
             }
-            Command::Wait { selector, .. } => {
-                let selector = json!(selector);
+            Command::Wait {
+                selector, state, ..
+            } => {
+                let selector = Value::String(selector);
+                let mode = match state {
+                    WaitState::Visible => "visible",
+                    WaitState::Hidden => "hidden",
+                    WaitState::Enabled => "enabled",
+                };
                 loop {
-                    if work.probe(cx, "wait", &selector).await? == true {
-                        return Ok(text_reply("The selector is visible."));
+                    if work.probe(cx, mode, &selector, None).await? == true {
+                        return Ok(text_reply(format!("The selector is {mode}.")));
                     }
                     cx.background_executor().timer(WAIT_INTERVAL).await;
                 }
@@ -723,12 +708,25 @@ impl Document<'_> {
         cx: &mut AsyncApp,
         mode: &'static str,
         target: &Value,
+        option: Option<&str>,
     ) -> BrowserResult<Value> {
+        let resolver = if target.is_object() { SNAPSHOT } else { "null" };
         let value = self
-            .eval(cx, &format!("({PROBE})({mode:?}, {target})"))
+            .eval(
+                cx,
+                &format!(
+                    "({PROBE})({mode:?}, {target}, {resolver}, {})",
+                    json!(option)
+                ),
+            )
             .await?;
         match value["error"].as_str() {
             Some("invalid-selector") => Err("Invalid CSS selector.".into()),
+            Some("not-select") => Err("Choose requires a native single-select dropdown.".into()),
+            Some("ambiguous-option") => Err("More than one option matches. Use a unique value.".into()),
+            Some("no-option") => Err("No enabled option matches that label or value.".into()),
+            Some("ambiguous") => Err("Multiple visible controls match. Use a unique CSS selector or point from snapshot.".into()),
+            Some("disabled") => Err("The control is disabled. Wait for state enabled.".into()),
             Some("not-editable") => Err("The target is not an editable text field.".into()),
             Some("unavailable") => Err("The selector has no visible, unobstructed target in the viewport. Scroll or inspect the page again.".into()),
             Some(_) => Err("The browser could not locate that target.".into()),
@@ -746,31 +744,168 @@ impl Document<'_> {
         })
     }
 
-    async fn point(&self, cx: &mut AsyncApp, target: &Target) -> BrowserResult<(f64, f64)> {
+    fn query(&self, cx: &mut AsyncApp, target: Option<Target>) -> BrowserResult<Value> {
+        Ok(match target {
+            Some(Target::Point { x, y }) => {
+                let (x, y) = self.viewport_point(cx, x, y)?;
+                json!([x, y])
+            }
+            Some(target) => element_query(&target),
+            None => Value::Null,
+        })
+    }
+
+    async fn input(
+        &self,
+        cx: &mut AsyncApp,
+        target: Option<Target>,
+        text: String,
+        replace: bool,
+    ) -> BrowserResult<Reply> {
+        let target = self.query(cx, target)?;
+        let point = self
+            .probe(cx, if replace { "fill" } else { "editable" }, &target, None)
+            .await?;
+        self.indicate(
+            cx,
+            result_point(&point)?,
+            if replace { "Fill" } else { "Type" },
+        )?;
+        self.cdp(cx, "Input.insertText", json!({"text": text}))
+            .await?;
+        Ok(text_reply(if replace {
+            "Replaced the field contents."
+        } else {
+            "Inserted text into the focused field."
+        }))
+    }
+
+    async fn point(
+        &self,
+        cx: &mut AsyncApp,
+        target: &Target,
+        click: bool,
+    ) -> BrowserResult<(f64, f64)> {
         match target {
             Target::Point { x, y } => self.viewport_point(cx, *x, *y),
-            Target::Selector { selector } => {
-                let result = self.probe(cx, "point", &json!(selector)).await?;
-                let (Some(x), Some(y)) = (result[0].as_f64(), result[1].as_f64()) else {
-                    return Err("The browser did not return a target point.".into());
-                };
+            _ => {
+                let result = self
+                    .probe(
+                        cx,
+                        if click { "point" } else { "hover" },
+                        &element_query(target),
+                        None,
+                    )
+                    .await?;
+                let (x, y) = result_point(&result)?;
                 self.viewport_point(cx, x, y)
             }
         }
     }
 
-    async fn mouse(&self, cx: &mut AsyncApp, kind: &str, x: f64, y: f64) -> BrowserResult<()> {
-        self.viewport_point(cx, x, y)?;
-        let button = if kind == "mouseMoved" { "none" } else { "left" };
-        self.cdp(cx, "Input.dispatchMouseEvent", json!({
-            "type": kind, "x": x, "y": y, "button": button,
-            "buttons": u8::from(kind == "mousePressed"), "clickCount": u8::from(button == "left"),
-        })).await?;
+    fn indicate(
+        &self,
+        cx: &mut AsyncApp,
+        (x, y): (f64, f64),
+        action: &'static str,
+    ) -> BrowserResult<()> {
+        self.scope.with(cx, |view, cx| {
+            self.check(view)?;
+            let (w, h, _) = view
+                .metrics
+                .ok_or("The browser viewport is not available.")?;
+            let pointer = AgentPointer {
+                x: x as f32 / w as f32,
+                y: y as f32 / h as f32,
+                action,
+            };
+            view.viewport
+                .update(cx, |viewport, cx| viewport.show_pointer(pointer, cx));
+            Ok(())
+        })
+    }
+
+    async fn click(
+        &self,
+        cx: &mut AsyncApp,
+        target: &Target,
+        button: &'static str,
+        count: u8,
+    ) -> BrowserResult<Reply> {
+        let point = self.point(cx, target, true).await?;
+        let label = if count == 2 {
+            "Double click"
+        } else if button == "right" {
+            "Right click"
+        } else {
+            "Click"
+        };
+        self.indicate(cx, point, label)?;
+        self.mouse(cx, "mouseMoved", point, "none", 0).await?;
+        for n in 1..=count {
+            self.mouse(cx, "mousePressed", point, button, n).await?;
+            self.mouse(cx, "mouseReleased", point, button, n).await?;
+        }
+        Ok(text_reply(format!("{label} sent to the target.")))
+    }
+
+    async fn drag(&self, cx: &mut AsyncApp, from: &Target, to: &Target) -> BrowserResult<Reply> {
+        let start = self.point(cx, from, true).await?;
+        let end = self.point(cx, to, false).await?;
+        self.indicate(cx, start, "Drag")?;
+        self.mouse(cx, "mouseMoved", start, "none", 0).await?;
+        self.mouse(cx, "mousePressed", start, "left", 1).await?;
+        let mut point = start;
+        let movement = async {
+            for step in 1..=12 {
+                let t = f64::from(step) / 12.;
+                point = (
+                    start.0 + (end.0 - start.0) * t,
+                    start.1 + (end.1 - start.1) * t,
+                );
+                self.indicate(cx, point, "Drag")?;
+                self.mouse(cx, "mouseMoved", point, "left", 0).await?;
+            }
+            Ok::<_, String>(())
+        }
+        .await;
+        let release = self.mouse(cx, "mouseReleased", point, "left", 1).await;
+        movement?;
+        release?;
+        Ok(text_reply("Dragged to the destination."))
+    }
+
+    async fn mouse(
+        &self,
+        cx: &mut AsyncApp,
+        kind: &str,
+        (x, y): (f64, f64),
+        button: &'static str,
+        count: u8,
+    ) -> BrowserResult<()> {
+        let (x, y) = self.viewport_point(cx, x, y)?;
+        let buttons = match (kind, button) {
+            ("mouseReleased", _) => 0,
+            (_, "left") => 1,
+            (_, "right") => 2,
+            _ => 0,
+        };
+        self.cdp(
+            cx,
+            "Input.dispatchMouseEvent",
+            json!({
+                "type": kind, "x": x, "y": y, "button": button,
+                "buttons": buttons, "clickCount": count,
+            }),
+        )
+        .await?;
         Ok(())
     }
 
     async fn snapshot(&self, cx: &mut AsyncApp, screenshot: bool) -> BrowserResult<Reply> {
-        let contents = self.eval(cx, SNAPSHOT).await?;
+        let contents = self
+            .eval(cx, concat!(include_str!("snapshot.js"), "()"))
+            .await?;
         let status = self
             .scope
             .with(cx, |view, _| Ok(view.agent_status(view.selected)))?;
@@ -811,6 +946,21 @@ impl Document<'_> {
             }
             _ => Err("The browser did not return a bounded JPEG screenshot.".into()),
         }
+    }
+}
+
+fn result_point(result: &Value) -> BrowserResult<(f64, f64)> {
+    match (result[0].as_f64(), result[1].as_f64()) {
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Ok((x, y)),
+        _ => Err("The browser did not return a target point.".into()),
+    }
+}
+
+fn element_query(target: &Target) -> Value {
+    match target {
+        Target::Selector { selector } => json!(selector),
+        Target::Named { role, name } => json!({"role":role, "name":name}),
+        Target::Point { .. } => unreachable!("coordinates require viewport validation"),
     }
 }
 
@@ -878,7 +1028,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agent_tabs_exclude_manual_reclaimed_and_hidden_pages() {
+    fn shared_tabs_keep_agent_access_after_user_input_but_not_when_hidden() {
         let mut app = gpui::TestAppContext::single();
         app.add_empty_window().update(|window, cx| {
             let saved = SavedBrowser {
@@ -889,6 +1039,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.set_mounted(true, window, cx);
                 let manual = view.pages[0].id;
+                assert_eq!(view.reuse_agent_tab(Some(manual)), Ok(false));
                 let mut page = Page::new("https://private.example/".into());
                 let agent = page.id;
                 page.owner = PageOwner::Agent(ExecutionContext::default());
@@ -896,6 +1047,7 @@ mod tests {
 
                 assert!(view.agent_index(Some(manual)).is_err());
                 assert!(view.selected_agent_index(Some(agent)).is_err());
+                assert!(view.reuse_agent_tab(Some(agent)).is_err());
                 let (reply, result) = bounded(1);
                 view.run_browser_tool(
                     Call {
@@ -908,6 +1060,8 @@ mod tests {
                 );
                 assert!(result.try_recv().unwrap().is_ok());
                 assert_eq!(view.selected_agent_index(Some(agent)), Ok(1));
+                assert_eq!(view.reuse_agent_tab(Some(agent)), Ok(true));
+                assert!(view.reuse_agent_tab(Some(manual)).is_err());
                 assert_eq!(view.snapshot(), saved);
 
                 let (reply, result) = bounded(1);
@@ -922,14 +1076,39 @@ mod tests {
                     wake,
                     pending: None,
                 });
+                view.pages[1].open = true;
+                view.select(1, window, cx);
+                view.focus_address(window, cx);
+                view.mouse_down(&MouseDownEvent::default(), window, cx);
+                view.mouse_up(&MouseUpEvent::default(), window, cx);
+                let key = Keystroke::parse("a").unwrap();
+                view.key(&key, true, window, cx);
+                view.key(&key, false, window, cx);
+                assert!(guard.is_live());
+                assert!(cancelled.is_empty());
+                assert_eq!(view.selected_agent_index(Some(agent)), Ok(1));
                 view.update_visibility(false, cx);
                 assert!(!guard.is_live());
                 assert_eq!(cancelled.try_recv().unwrap(), HIDDEN);
                 drop(result);
 
                 view.update_visibility(true, cx);
-                view.reclaim(1, cx);
+                view.automation.active = None;
+                view.select(0, window, cx);
                 assert!(view.agent_index(None).is_err());
+                view.select(1, window, cx);
+                let (reply, result) = bounded(1);
+                view.run_browser_tool(
+                    Call {
+                        tab_id: Some(agent),
+                        command: Command::Status,
+                        reply,
+                    },
+                    window,
+                    cx,
+                );
+                assert!(result.try_recv().unwrap().is_ok());
+                assert_eq!(view.selected_agent_index(None), Ok(1));
                 assert_eq!(view.snapshot(), saved);
             });
         });

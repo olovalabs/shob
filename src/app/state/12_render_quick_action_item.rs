@@ -214,7 +214,7 @@ impl AppState {
             .enumerate()
             .map(|(index, attachment)| {
                 let image_path = attachment.path.clone();
-                let is_image = attachment.is_image;
+                let preview = attachment.is_image && index < attachments::preview::MAX_THUMBNAILS;
                 let name = attachment.name.clone();
                 let icon = file_icons::icon_for_path(&image_path.to_string_lossy());
                 let attachment = attachment.clone();
@@ -241,10 +241,10 @@ impl AppState {
                             }
                         }),
                     )
-                    .when(is_image, |this| {
-                        this.child(img(image_path).size_full().object_fit(ObjectFit::Cover))
+                    .when(preview, |this| {
+                        this.child(attachments::preview::Preview::thumbnail(image_path))
                     })
-                    .when(!is_image, |this| {
+                    .when(!preview, |this| {
                         this.flex()
                             .flex_col()
                             .items_center()
@@ -458,9 +458,7 @@ impl AppState {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .child(
-                                            img(path).size_full().object_fit(ObjectFit::Contain),
-                                        ),
+                                        .child(attachments::preview::Preview::viewer(path)),
                                 ),
                         ),
                 ),

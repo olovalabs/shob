@@ -557,6 +557,11 @@ impl PaneChat {
         );
         if !same_stream {
             cache.activity = None;
+        } else if matches!(event, AgentEvent::Thinking(_))
+            && self.messages[tail].streaming
+            && cache.invalidate_group_tail(tail)
+        {
+            return;
         }
         let mut from = tail;
         match event {
@@ -595,6 +600,12 @@ impl PaneChat {
             }
             AgentEvent::ToolUpdate { id, name, .. } | AgentEvent::ToolEnd { id, name, .. } => {
                 if let Some(index) = running_chat_tool_index(&self.messages, id.as_deref(), name) {
+                    if index == tail && matches!(event, AgentEvent::ToolUpdate { .. })
+                        && name != crate::agent_protocol::subagent_tool::NAME
+                        && cache.invalidate_group_tail(index)
+                    {
+                        return;
+                    }
                     from = from.min(index);
                 }
                 if matches!(event, AgentEvent::ToolEnd { .. })

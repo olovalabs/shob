@@ -9,6 +9,7 @@ fn image_attachments_stage_send_and_open_viewer() {
         .save(&path)
         .expect("write test image");
     let attachment = attachments::from_path(&path).expect("test image is valid");
+    let source = gpui::ImageSource::from(attachment.path.clone());
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
     cx.update_window_entity(&app_state, |state, window, cx| {
@@ -16,7 +17,8 @@ fn image_attachments_stage_send_and_open_viewer() {
     });
     cx.draw_frame().expect("frame with attachment strip");
 
-    app_state.read_with(&cx, |state, _| {
+    app_state.read_with(&cx, |state, cx| {
+        assert!(!source.is_asset_cached(cx), "thumbnail must not pin original");
         let pane = &state.projects[0].sessions[0].panes[0];
         assert_eq!(pane.attachments.len(), 1);
     });
@@ -42,7 +44,8 @@ fn image_attachments_stage_send_and_open_viewer() {
         state.open_image_viewer(&attachment, cx);
     });
     cx.draw_frame().expect("frame with image viewer");
-    app_state.read_with(&cx, |state, _| {
+    app_state.read_with(&cx, |state, cx| {
+        assert!(!source.is_asset_cached(cx), "viewer must own its image");
         assert_eq!(
             state.image_viewer.as_ref().map(|viewer| viewer.dimensions),
             Some(Some((4, 3)))

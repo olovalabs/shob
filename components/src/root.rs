@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui::{
     AnyView, App, AppContext, Context, DefiniteLength, Entity, FocusHandle, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement as _, Render, Styled, Window, actions, canvas, div,
+    IntoElement, KeyBinding, ParentElement as _, Render, Styled, WeakEntity, Window, actions, canvas, div,
     prelude::FluentBuilder as _,
 };
 use std::{any::TypeId, rc::Rc};
@@ -192,11 +192,11 @@ impl WindowExt for Window {
     }
 
     fn has_focused_input(&mut self, cx: &mut App) -> bool {
-        Root::read(self, cx).focused_input.is_some()
+        self.focused_input(cx).is_some()
     }
 
     fn focused_input(&mut self, cx: &mut App) -> Option<Entity<InputState>> {
-        Root::read(self, cx).focused_input.clone()
+        Root::read(self, cx).focused_input.as_ref().and_then(WeakEntity::upgrade)
     }
 }
 
@@ -205,7 +205,8 @@ pub struct Root {
     previous_focus_handle: Option<FocusHandle>,
     active_sheet: Option<ActiveSheet>,
     pub(crate) active_dialogs: Vec<ActiveDialog>,
-    pub(super) focused_input: Option<Entity<InputState>>,
+    // An editor can leave the tree while still focused, without another blur or paint.
+    pub(super) focused_input: Option<WeakEntity<InputState>>,
     pub notification: Entity<NotificationList>,
     sheet_size: Option<DefiniteLength>,
     view: AnyView,

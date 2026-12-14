@@ -5,7 +5,7 @@ use std::{ops::Range, rc::Rc};
 use gpui::{
     App, AppContext as _, Context, Empty, Entity, FocusHandle, Focusable, Half,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render, Styled,
-    Subscription, Window, actions, canvas, div, prelude::FluentBuilder as _,
+    Subscription, WeakEntity, Window, actions, canvas, div, prelude::FluentBuilder as _,
 };
 use ropey::Rope;
 
@@ -165,7 +165,7 @@ impl DoubleEndedIterator for SearchMatcher {
 }
 
 pub(super) struct SearchPanel {
-    editor: Entity<InputState>,
+    editor: WeakEntity<InputState>,
     search_input: Entity<InputState>,
     replace_input: Entity<InputState>,
     case_insensitive: bool,
@@ -184,10 +184,9 @@ impl InputState {
             return;
         };
 
-        let text = self.text.clone();
-        search_panel.update(cx, |this, _| {
-            this.matcher.update(&text);
-        });
+        if search_panel.read(cx).open {
+            search_panel.update(cx, |this, _| this.matcher.update(&self.text));
+        }
     }
 
     pub(super) fn on_action_search(
@@ -206,10 +205,8 @@ impl InputState {
         };
 
         let text = self.text.clone();
-        let editor = cx.entity();
         let selected_text = Rope::from(self.selected_text());
         search_panel.update(cx, |this, cx| {
-            this.editor = editor;
             this.matcher.update(&text);
             this.show(&selected_text, window, cx);
         });
@@ -238,7 +235,7 @@ impl SearchPanel {
                 ];
 
             Self {
-                editor,
+                editor: editor.downgrade(),
                 search_input,
                 replace_input,
                 case_insensitive: true,
@@ -270,9 +267,9 @@ impl SearchPanel {
     }
 
     fn update_search_query(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.upgrade() else { return };
         let query = self.search_input.read(cx).value();
-        let visible_range_offset = self
-            .editor
+        let visible_range_offset = editor
             .read(cx)
             .last_layout
             .as_ref()
@@ -290,7 +287,14 @@ impl SearchPanel {
 
     pub(super) fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
-        self.editor.read(cx).focus_handle.clone().focus(window, cx);
+        // Keep the query for reopen, not the old document or the match list.
+        self.matcher = SearchMatcher {
+            query: self.matcher.query.take(),
+            ..SearchMatcher::new()
+        };
+        if let Some(editor) = self.editor.upgrade() {
+            editor.focus_handle(cx).focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -307,12 +311,14 @@ impl SearchPanel {
     }
 
     fn on_action_tab(&mut self, _: &IndentInline, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.focus_handle(cx).focus(window, cx);
+        if let Some(editor) = self.editor.upgrade() {
+            editor.focus_handle(cx).focus(window, cx);
+        }
     }
 
     fn prev(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(range) = self.matcher.next_back() {
-            self.editor.update(cx, |state, cx| {
+            let _ = self.editor.update(cx, |state, cx| {
                 state.scroll_to(range.start, Some(MoveDirection::Up), cx);
             });
         }
@@ -320,7 +326,7 @@ impl SearchPanel {
 
     fn next(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(range) = self.matcher.next() {
-            self.editor.update(cx, |state, cx| {
+            let _ = self.editor.update(cx, |state, cx| {
                 state.scroll_to(range.end, Some(MoveDirection::Down), cx);
             });
         }
@@ -348,7 +354,7 @@ impl SearchPanel {
             let next_range = self.matcher.peek().unwrap_or(range.clone());
             cx.spawn_in(window, async move |_, cx| {
                 cx.update(|window, cx| {
-                    text_state.update(cx, |state, cx| {
+                    let _ = text_state.update(cx, |state, cx| {
                         let range_utf16 = state.range_to_utf16(&range);
                         state.scroll_to(next_range.end, Some(MoveDirection::Down), cx);
                         state.replace_text_in_range_silent(
@@ -375,7 +381,7 @@ impl SearchPanel {
         let editor = self.editor.clone();
         cx.spawn_in(window, async move |_, cx| {
             cx.update(|window, cx| {
-                editor.update(cx, |state, cx| {
+                let _ = editor.update(cx, |state, cx| {
                     // Replace from the end to avoid messing up the ranges.
                     let mut rope = state.text.clone();
                     for range in ranges.iter().rev() {

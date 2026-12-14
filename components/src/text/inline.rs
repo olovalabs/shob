@@ -31,8 +31,6 @@ pub(super) struct Inline {
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct InlineState {
-    hovered_index: Option<usize>,
-
     pub(super) text: SharedString,
     pub(super) selection: Option<Selection>,
 }
@@ -143,15 +141,15 @@ impl Inline {
         self
     }
 
-    fn link_for_position(
+    fn link_for_position<'a>(
         layout: &TextLayout,
-        links: &Vec<(Range<usize>, LinkMark)>,
+        links: &'a [(Range<usize>, LinkMark)],
         position: Point<Pixels>,
-    ) -> Option<LinkMark> {
+    ) -> Option<&'a LinkMark> {
         let offset = layout.index_for_position(position).ok()?;
         for (range, link) in links.iter() {
             if range.contains(&offset) {
-                return Some(link.clone());
+                return Some(link);
             }
         }
 
@@ -188,6 +186,17 @@ impl Inline {
 
         let line_height = window.line_height();
         let selection_bounds = text_view_state.selection_bounds();
+        if let Some(line) = text_layout.line_layout_for_index(0)
+            && let Ok(selection) = simple_selection(
+                &self.text,
+                &line,
+                text_layout.bounds().origin,
+                &selection_bounds,
+                line_height,
+            )
+        {
+            return (true, true, selection);
+        }
 
         let mut selection: Option<Selection> = None;
         let mut offset = 0;
@@ -474,9 +483,7 @@ impl Element for Inline {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let current_view = window.current_view();
         let hitbox = prepaint;
-        let mut state = self.state.lock().unwrap();
 
         let text_layout = self.styled_text.layout().clone();
         self.paint_code_backgrounds(&text_layout, window);
@@ -506,36 +513,38 @@ impl Element for Inline {
             }
         }
 
-        state.selection = selection
+        self.state.lock().unwrap().selection = selection
             .map(|span| (self.source_offset(span.start)..self.source_offset(span.end)).into());
 
         if is_selection || is_selectable {
             window.set_cursor_style(CursorStyle::IBeam, &hitbox);
         }
 
-        let mouse_position = window.mouse_position();
-        if let Some(_) = Self::link_for_position(&text_layout, &self.links, mouse_position) {
-            window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
-        }
-
         if let Some(selection) = &selection {
             Self::paint_selection(selection, &text_layout, &bounds, window, cx);
         }
+        if self.links.is_empty() {
+            return;
+        }
 
+        let current_view = window.current_view();
+        let mut over_link =
+            Self::link_for_position(&text_layout, &self.links, window.mouse_position()).is_some();
+        if over_link {
+            window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
+        }
         window.on_mouse_event({
             let hitbox = hitbox.clone();
             let text_layout = text_layout.clone();
-            let mut hovered_index = state.hovered_index;
+            let links = self.links.clone();
             move |event: &MouseMoveEvent, phase, window, cx| {
                 if !phase.bubble() || !hitbox.is_hovered(window) {
                     return;
                 }
-
-                let current = hovered_index;
-                let updated = text_layout.index_for_position(event.position).ok();
-
-                if current != updated {
-                    hovered_index = updated;
+                let updated =
+                    Self::link_for_position(&text_layout, &links, event.position).is_some();
+                if over_link != updated {
+                    over_link = updated;
                     cx.notify(current_view);
                 }
             }
@@ -562,6 +571,42 @@ impl Element for Inline {
             });
         }
     }
+}
+
+// Only the single-row, one-glyph-per-ASCII-byte case has trivial source
+// offsets. Reject other shaping (including ligatures) for GPUI's general path.
+fn simple_selection(
+    text: &str,
+    line: &gpui::WrappedLineLayout,
+    origin: Point<Pixels>,
+    bounds: &Bounds<Pixels>,
+    line_height: Pixels,
+) -> Result<Option<Selection>, ()> {
+    if !line.wrap_boundaries.is_empty() || line.len() != text.len() || !text.is_ascii() {
+        return Err(());
+    }
+    let layout = &line.unwrapped_layout;
+    let mut glyphs = layout.runs.iter().flat_map(|run| &run.glyphs).peekable();
+    let first_x = glyphs.peek().ok_or(())?.position.x;
+    let mut selected: Option<Selection> = None;
+    let mut x = origin.x;
+    for offset in 0..text.len() {
+        if glyphs.next().ok_or(())?.index != offset {
+            return Err(());
+        }
+        // Same origin adjustment as WrappedLineLayout::position_for_index,
+        // advancing one glyph rather than rescanning from the first run.
+        let next = glyphs.peek().map_or(layout.width, |glyph| glyph.position.x);
+        let next_x = origin.x + (next - first_x);
+        if point_in_text_selection(point(x, origin.y), next_x - x, bounds, line_height) {
+            selected.get_or_insert(Selection::new(offset, offset)).end = offset + 1;
+        }
+        x = next_x;
+    }
+    if glyphs.next().is_some() {
+        return Err(());
+    }
+    Ok(selected)
 }
 
 fn point_in_text_selection(
@@ -600,6 +645,111 @@ fn point_in_text_selection(
 mod tests {
     use super::point_in_text_selection;
     use gpui::{Bounds, point, px, size};
+
+    fn ascii_line(len: usize) -> gpui::WrappedLineLayout {
+        let glyphs = (0..len).map(|index| gpui::ShapedGlyph {
+            id: gpui::GlyphId(1),
+            position: point(px(1.25 + (index * 6 + index % 3) as f32), px(0.)),
+            index,
+            is_emoji: false,
+        });
+        let run = |glyphs| gpui::ShapedRun {
+            font_id: gpui::FontId(0),
+            glyphs,
+        };
+        gpui::WrappedLineLayout {
+            unwrapped_layout: std::sync::Arc::new(gpui::LineLayout {
+                width: px(6. * len as f32 + 1.25),
+                len,
+                runs: vec![
+                    run(glyphs.clone().take(len / 2).collect()),
+                    run(glyphs.skip(len / 2).collect()),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn reference_selection(
+        line: &gpui::WrappedLineLayout,
+        origin: gpui::Point<gpui::Pixels>,
+        bounds: &Bounds<gpui::Pixels>,
+    ) -> Option<super::Selection> {
+        let height = px(20.);
+        let mut selected = None;
+        for offset in 0..line.len() {
+            let pos = origin + line.position_for_index(offset, height).unwrap();
+            let end = origin + line.position_for_index(offset + 1, height).unwrap();
+            if point_in_text_selection(pos, end.x - pos.x, bounds, height) {
+                selected
+                    .get_or_insert(super::Selection::new(offset, offset))
+                    .end = offset + 1;
+            }
+        }
+        selected
+    }
+
+    #[test]
+    fn simple_selection_matches_gpui_and_rejects_complex_shaping() {
+        let text = "explicitly split across shaped runs";
+        let mut line = ascii_line(text.len());
+        let origin = point(px(17.25), px(13.));
+        for y in [-25., 0., 13., 25., 40.] {
+            for x in 0..250 {
+                for height in [20., 50.] {
+                    let bounds = Bounds::new(point(px(x as f32), px(y)), size(px(45.), px(height)));
+                    let actual = super::simple_selection(text, &line, origin, &bounds, px(20.));
+                    assert_eq!(actual, Ok(reference_selection(&line, origin, &bounds)));
+                }
+            }
+        }
+        let bounds = Bounds::new(origin, size(px(20.), px(20.)));
+        let rejected = |text: &str, line: &gpui::WrappedLineLayout| {
+            super::simple_selection(text, line, origin, &bounds, px(20.)).is_err()
+        };
+        assert!(rejected("é", &ascii_line(2)));
+        assert!(rejected("aa\nbb", &ascii_line(2)));
+        line.wrap_boundaries.push(gpui::WrapBoundary {
+            run_ix: 1,
+            glyph_ix: 0,
+        });
+        assert!(rejected(text, &line));
+        line.wrap_boundaries.clear();
+        std::sync::Arc::get_mut(&mut line.unwrapped_layout)
+            .unwrap()
+            .runs[0]
+            .glyphs
+            .remove(1);
+        assert!(rejected(text, &line));
+    }
+
+    #[test]
+    #[ignore = "manual selection hit-testing benchmark"]
+    fn benchmark_ascii_selection() {
+        let text = "x".repeat(8192);
+        let line = ascii_line(text.len());
+        let origin = point(px(17.25), px(13.));
+        let bounds = Bounds::new(origin, size(px(40_000.), px(20.)));
+        let start = std::time::Instant::now();
+        let expected = reference_selection(&line, origin, &bounds);
+        let reference = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..100 {
+            let actual = super::simple_selection(
+                &text,
+                std::hint::black_box(&line),
+                origin,
+                &bounds,
+                px(20.),
+            );
+            assert_eq!(actual, Ok(expected));
+        }
+        eprintln!(
+            "8192 B selection: reference={reference:?}, fast per call={:?}",
+            start.elapsed() / 100
+        );
+    }
 
     #[test]
     fn test_point_in_text_selection() {

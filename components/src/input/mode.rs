@@ -135,7 +135,7 @@ impl InputMode {
             return;
         }
 
-        let line_count = (text.chars().filter(|c| *c == '\n').count() + 1).max(text_wrapper.len());
+        let line_count = text.lines_len().max(text_wrapper.len());
         self.set_rows(line_count);
     }
 

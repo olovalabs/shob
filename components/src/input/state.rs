@@ -29,7 +29,7 @@ use crate::input::{
 };
 use crate::input::{InlineCompletion, RopeExt as _, Selection};
 use crate::{Root, history::History};
-use crate::{highlighter::DiagnosticSet, input::text_wrapper::LineItem};
+use crate::highlighter::DiagnosticSet;
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = kinput, no_json)]
@@ -1416,19 +1416,9 @@ impl InputState {
 
         let row = point.row;
 
-        let mut row_offset_y = px(0.);
-        for (ix, wrap_line) in self.text_wrapper.lines.iter().enumerate() {
-            if ix == row {
-                break;
-            }
+        let mut row_offset_y = self.text_wrapper.display_row_start(row) * line_height;
 
-            row_offset_y += wrap_line.height(line_height);
-        }
-
-        if let Some(line) = last_layout
-            .lines
-            .get(row.saturating_sub(last_layout.visible_range.start))
-        {
+        if let Some(line) = last_layout.line(row) {
             if let Some(pos) = line.position_for_index(point.column, line_height) {
                 let bounds_width = bounds.size.width - last_layout.line_number_width;
                 let col_offset_x = pos.x;
@@ -1577,23 +1567,9 @@ impl InputState {
 
         let mut index = last_layout.visible_range_offset.start;
         let mut y_offset = last_layout.visible_top;
-        for (ix, line) in self
-            .text_wrapper
-            .lines
-            .iter()
-            .skip(last_layout.visible_range.start)
-            .enumerate()
-        {
-            let line_origin = self.line_origin_with_y_offset(&mut y_offset, line, line_height);
-            let pos = inner_position - line_origin;
-
-            let Some(line_layout) = last_layout.lines.get(ix) else {
-                if pos.y < line_origin.y + line_height {
-                    break;
-                }
-
-                continue;
-            };
+        for line_layout in last_layout.lines.iter() {
+            let pos = inner_position - point(px(0.), y_offset);
+            y_offset += line_layout.size(line_height).height;
 
             if self.mode.is_single_line() {
                 index = line_layout.closest_index_for_x(pos.x);
@@ -1620,21 +1596,6 @@ impl InputState {
             self.text.char_index_to_offset(index)
         } else {
             index
-        }
-    }
-
-    fn line_origin_with_y_offset(
-        &self,
-        y_offset: &mut Pixels,
-        line: &LineItem,
-        line_height: Pixels,
-    ) -> Point<Pixels> {
-        if self.mode.is_multi_line() {
-            let p = point(px(0.), *y_offset);
-            *y_offset += line.height(line_height);
-            p
-        } else {
-            point(px(0.), px(0.))
         }
     }
 
@@ -2015,7 +1976,7 @@ impl EntityInputHandler for InputState {
             diagnostics.reset(&self.text)
         }
         self.text_wrapper
-            .update(&self.text, &range, &Rope::from(new_text), cx);
+            .update(&self.text, &range, new_text.len(), cx);
         self.mode
             .update_highlighter(&range, &self.text, &new_text, true, cx);
         self.lsp.update(&self.text, window, cx);
@@ -2079,7 +2040,7 @@ impl EntityInputHandler for InputState {
             diagnostics.reset(&self.text)
         }
         self.text_wrapper
-            .update(&self.text, &range, &Rope::from(new_text), cx);
+            .update(&self.text, &range, new_text.len(), cx);
         self.mode
             .update_highlighter(&range, &self.text, &new_text, true, cx);
         self.lsp.update(&self.text, window, cx);

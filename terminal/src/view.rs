@@ -248,6 +248,32 @@ fn update_selection_endpoint(
     *selection != previous
 }
 
+/// Normalize LF and CRLF to one carriage return outside bracketed mode.
+/// Keep exactly one owned frame in the FIFO, including both paste markers.
+fn paste_payload(text: &str, bracketed: bool) -> Vec<u8> {
+    if bracketed {
+        return [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat();
+    }
+
+    if !text.contains('\n') {
+        return text.as_bytes().to_vec();
+    }
+    let mut bytes = if text.contains('\r') {
+        let normalized = text.replace("\r\n", "\r");
+        if normalized.contains('\n') {
+            normalized.replace('\n', "\r")
+        } else {
+            normalized
+        }
+    } else {
+        text.replace('\n', "\r")
+    }
+    .into_bytes();
+    // The queue accounts by length. Don't retain excess CRLF capacity.
+    bytes.shrink_to_fit();
+    bytes
+}
+
 fn scroll_lines_if_changed(state: &TerminalState, lines: i32) -> bool {
     if lines == 0 {
         return false;
@@ -274,8 +300,10 @@ pub struct TerminalView {
     config: TerminalConfig,
 
     #[allow(dead_code)]
-    _reader_task: Task<()>,
-    start_reader: Option<Box<dyn FnOnce() + Send>>,
+    _reader_task: Option<Task<()>>,
+    start_reader: Option<Box<dyn FnOnce() -> Task<()>>>,
+    // Authoritative until every replay slice has committed, even across saves.
+    pending_scrollback: Option<String>,
     start_writer: InputStarter,
     start_callback: Option<Box<dyn Fn() + Send + Sync>>,
     started: bool,
@@ -372,6 +400,7 @@ const HIBERNATED_GRID_HISTORY: usize = 0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TerminalViewMemory {
     pub grid: crate::terminal::TerminalMemory,
+    /// Compact text held while dormant or hibernated, never both.
     pub hibernated_text_bytes: usize,
     pub backlog_bytes: usize,
     pub renderer_bytes: usize,
@@ -394,6 +423,8 @@ const SEARCH_VISIBLE_WINDOW: Duration = Duration::from_secs(1);
 /// batch is ~4 ms, comfortably inside a 60 fps frame. The remainder stays
 /// queued and is picked up by the next loop iteration.
 const MAX_COALESCE_BYTES: usize = 128 * 1024;
+/// Let a small prompt be visible and selectable on its very first frame.
+const INLINE_RESTORE_BYTES: usize = 1024;
 const PTY_READ_BYTES: usize = 32 * 1024;
 const PTY_RECYCLED_BUFFERS: usize = 8;
 
@@ -448,6 +479,21 @@ fn append_bounded(backlog: &mut Vec<u8>, bytes: &[u8]) {
     }
 }
 
+/// Preserve per-chunk line trimming and FIFO order, but never drain a hot
+/// producer indefinitely in one GPUI poll (even with one-byte writes).
+fn buffer_hibernated_chunks(
+    backlog: &mut Vec<u8>,
+    first: OutputChunk,
+    queue: &flume::Receiver<OutputChunk>,
+    recycle: &flume::Sender<Vec<u8>>,
+) {
+    let chunks = std::iter::once(first).chain(queue.try_iter());
+    for chunk in chunks.take((MAX_COALESCE_BYTES / PTY_READ_BYTES).max(1)) {
+        append_bounded(backlog, chunk.bytes());
+        let _ = recycle.try_send(chunk.buffer);
+    }
+}
+
 /// Keep the newest `cap` bytes, at a UTF-8 boundary.
 fn trim_front_to_bytes(text: &mut String, cap: usize) {
     if text.len() <= cap {
@@ -496,9 +542,8 @@ impl TerminalView {
         Self::new_with_scrollback(stdin_writer, stdout_reader, config, None, cx)
     }
 
-    /// Like [`Self::new`], but seeds the emulator with previously captured
-    /// output in bounded, yielding batches before parsing live stdout, so a
-    /// restored pane shows its old buffer above the fresh shell prompt.
+    /// Keep saved text compact until the first render or explicit input. The
+    /// same task then replays it in bounded slices before consuming live stdout.
     pub fn new_with_scrollback<W, R>(
         stdin_writer: W,
         stdout_reader: R,
@@ -572,41 +617,37 @@ impl TerminalView {
         let (bytes_tx, bytes_rx) = flume::bounded::<OutputChunk>(256);
         let (recycle_tx, recycle_rx) = flume::bounded(PTY_RECYCLED_BUFFERS);
 
-        let start_reader: Box<dyn FnOnce() + Send> = Box::new(move || {
-            thread::spawn(move || Self::read_stdout_blocking(stdout_reader, bytes_tx, recycle_rx));
-        });
-
         let hibernated = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let hibernated_backlog: Arc<parking_lot::Mutex<Vec<u8>>> =
             Arc::new(parking_lot::Mutex::new(Vec::new()));
         let reader_hibernated = Arc::clone(&hibernated);
         let reader_backlog = Arc::clone(&hibernated_backlog);
 
-        let reader_task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Some(scrollback) = scrollback.filter(|text| !text.is_empty()) {
-                for bytes in scrollback.as_bytes().chunks(MAX_COALESCE_BYTES) {
-                    if this
-                        .update(cx, |view, cx| {
-                            // Raw restoration deliberately bypasses shell markers,
-                            // agent OSC extraction and capture, like the old seed path.
-                            view.state.feed_raw(bytes);
-                            view.screen_revision.fetch_add(1, Ordering::Relaxed);
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                    yield_to_ui().await;
-                }
-                if this
-                    .update(cx, |view, cx| {
+        let pending_scrollback = scrollback.filter(|text| !text.is_empty());
+        let restore_len = pending_scrollback.as_ref().map_or(0, String::len);
+        let this = cx.weak_entity();
+        let pump_output = async move |cx: &mut AsyncApp| {
+            for start in (0..restore_len).step_by(MAX_COALESCE_BYTES) {
+                let end = (start + MAX_COALESCE_BYTES).min(restore_len);
+                let replayed = this.update(cx, |view, cx| {
+                    // Clear cancels even a partially replayed seed. Never mix
+                    // historical markers, agent status or replies into live I/O.
+                    let Some(text) = &view.pending_scrollback else {
+                        return false;
+                    };
+                    view.state.feed_raw(&text.as_bytes()[start..end]);
+                    view.screen_revision.fetch_add(1, Ordering::Relaxed);
+                    if end == restore_len {
+                        view.pending_scrollback = None;
                         view.state.scroll_to_bottom();
                         cx.notify();
-                    })
-                    .is_err()
-                {
-                    return;
+                    }
+                    true
+                });
+                match replayed {
+                    Ok(true) => yield_to_ui().await,
+                    Ok(false) => break,
+                    Err(_) => return,
                 }
             }
             *notifier_slot.lock() = Some(notifier);
@@ -619,15 +660,6 @@ impl TerminalView {
                 };
                 match next {
                     Ok(chunk) => {
-                        // A hibernated pane has no grid to parse into. Buffer
-                        // the newest bounded window for the wake replay and do
-                        // not touch the UI: no parse, no notify, no paint.
-                        if reader_hibernated.load(Ordering::Acquire) {
-                            batch = Vec::new();
-                            append_bounded(&mut reader_backlog.lock(), chunk.bytes());
-                            let _ = recycle_tx.try_send(chunk.buffer);
-                            continue;
-                        }
                         // Coalesce what already arrived so a firehose of output
                         // costs one parse + one repaint, not hundreds — but stop
                         // at a budget so the parse, which runs on the UI thread,
@@ -639,8 +671,21 @@ impl TerminalView {
                         // so parsing immediately keeps bulk throughput intact;
                         // the pause is only there to batch the trickle a fast
                         // producer writes between wakeups.
-                        if bytes_rx.is_empty() {
+                        if !reader_hibernated.load(Ordering::Acquire) && bytes_rx.is_empty() {
                             cx.background_executor().timer(COALESCE_DELAY).await;
+                        }
+                        // Hibernation can begin during the timer. Never parse
+                        // output into the stub grid, or lose it on the next wake.
+                        if reader_hibernated.load(Ordering::Acquire) {
+                            batch = Vec::new();
+                            buffer_hibernated_chunks(
+                                &mut reader_backlog.lock(),
+                                chunk,
+                                &bytes_rx,
+                                &recycle_tx,
+                            );
+                            yield_to_ui().await;
+                            continue;
                         }
                         batch.clear();
                         while batch.len().max(chunk.len) < MAX_COALESCE_BYTES {
@@ -702,7 +747,12 @@ impl TerminalView {
                     }
                 }
             }
-        });
+        };
+        let app = cx.to_async();
+        let start_reader = move || {
+            thread::spawn(move || Self::read_stdout_blocking(stdout_reader, bytes_tx, recycle_rx));
+            app.spawn(pump_output)
+        };
 
         let read_only = config.read_only;
         Self {
@@ -714,8 +764,9 @@ impl TerminalView {
             io_error: None,
             event_rx,
             config,
-            _reader_task: reader_task,
-            start_reader: Some(start_reader),
+            _reader_task: None,
+            start_reader: Some(Box::new(start_reader)),
+            pending_scrollback,
             start_writer,
             start_callback: None,
             started: false,
@@ -785,7 +836,7 @@ impl TerminalView {
         }
         self.start_writer.start();
         if let Some(start_reader) = self.start_reader.take() {
-            start_reader();
+            self._reader_task = Some(start_reader());
         }
     }
 
@@ -811,13 +862,13 @@ impl TerminalView {
     /// Hibernate: replace the grid with an empty one and keep only bounded
     /// history text, leaving the PTY (and whatever it is running) untouched.
     /// Returns the text the caller should persist for crash safety, or `None`
-    /// when the pane is already hibernated.
+    /// when already hibernated or still holding an uncommitted restore.
     ///
     /// Ownership of the process never changes here: the shell keeps running,
     /// its output is buffered in a bounded backlog, and waking replays that
     /// backlog into a rebuilt grid.
     pub fn hibernate(&mut self) -> Option<String> {
-        if self.hibernated.load(Ordering::Acquire) {
+        if self.has_pending_scrollback() || self.hibernated.load(Ordering::Acquire) {
             return None;
         }
         let mut text = self.state.buffer_text(MAX_HIBERNATED_TEXT_LINES);
@@ -837,6 +888,11 @@ impl TerminalView {
 
     pub fn is_hibernated(&self) -> bool {
         self.hibernated.load(Ordering::Acquire)
+    }
+
+    /// The saved seed, not the empty or partially restored grid, is authoritative.
+    pub fn has_pending_scrollback(&self) -> bool {
+        self.pending_scrollback.is_some()
     }
 
     /// `true` once the PTY reader and input worker have been started.
@@ -884,7 +940,8 @@ impl TerminalView {
     pub fn memory_usage(&self) -> TerminalViewMemory {
         TerminalViewMemory {
             grid: self.state.memory_usage(),
-            hibernated_text_bytes: self.hibernated_text.len(),
+            hibernated_text_bytes: self.hibernated_text.len()
+                + self.pending_scrollback.as_ref().map_or(0, String::len),
             backlog_bytes: self.hibernated_backlog.lock().len(),
             renderer_bytes: self.renderer.memory_usage(),
         }
@@ -1249,17 +1306,6 @@ impl TerminalView {
         }
     }
 
-    /// Wrap `text` in bracketed-paste markers when the application asked for
-    /// them, and normalise newlines so pasting a multi-line snippet does not
-    /// execute every line.
-    fn paste_payload(&self, text: &str) -> Vec<u8> {
-        if self.state.mode().contains(TermMode::BRACKETED_PASTE) {
-            format!("\x1b[200~{text}\x1b[201~").into_bytes()
-        } else {
-            text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
-        }
-    }
-
     pub fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
         if self.read_only {
             return;
@@ -1267,9 +1313,7 @@ impl TerminalView {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        self.scroll_to_bottom_on_input(cx);
-        let payload = self.paste_payload(&text);
-        self.write_to_pty(&payload);
+        self.paste_text_from_app(&text, cx);
     }
 
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -1284,9 +1328,8 @@ impl TerminalView {
     /// need bracketed-paste framing to recognize pasted image paths and attach
     /// them instead of showing the raw path.
     pub fn paste_text_from_app(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.scroll_to_bottom_on_input(cx);
-        let payload = self.paste_payload(text);
-        self.write_to_pty(&payload);
+        let payload = self.prepare_paste(text, cx);
+        let _ = self.stdin_writer.send_owned(payload);
     }
 
     /// Paste framing is one atomic frame; the receipt covers its closing marker.
@@ -1295,10 +1338,15 @@ impl TerminalView {
         text: &str,
         cx: &mut Context<Self>,
     ) -> Result<WriteCompletion, String> {
+        let payload = self.prepare_paste(text, cx);
+        self.stdin_writer.send_owned_with_completion(payload)
+    }
+
+    fn prepare_paste(&mut self, text: &str, cx: &mut Context<Self>) -> Vec<u8> {
+        self.wake(cx);
         self.scroll_to_bottom_on_input(cx);
-        let payload = self.paste_payload(text);
         self.ensure_started();
-        self.stdin_writer.send_with_completion(&payload)
+        paste_payload(text, self.state.mode().contains(TermMode::BRACKETED_PASTE))
     }
 
     // -----------------------------------------------------------------------
@@ -2393,6 +2441,9 @@ impl TerminalView {
     /// output *is* its history; reporting the empty grid here would lose it on
     /// quit.
     pub fn buffer_text(&self, max_lines: usize) -> String {
+        if let Some(text) = &self.pending_scrollback {
+            return tail_lines(text, max_lines);
+        }
         if self.hibernated.load(Ordering::Acquire) {
             let mut text = self.hibernated_text.clone();
             {
@@ -2422,6 +2473,7 @@ impl TerminalView {
 
     /// Clear the screen *and* the scrollback.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.pending_scrollback = None;
         self.state.clear_screen_and_scrollback();
         self.screen_revision.fetch_add(1, Ordering::Relaxed);
         self.reset_search();
@@ -2499,6 +2551,16 @@ impl Render for TerminalView {
         // not notify: this frame is already being built.
         if self.hibernated.load(Ordering::Acquire) {
             self.wake_inner();
+        }
+        // A short seed can be selected before the foreground reader first runs.
+        // Take it once, before PTY startup; the reader skips a consumed seed.
+        if !self.started
+            && let Some(seed) = self.pending_scrollback.take_if(|text| {
+                text.len() <= INLINE_RESTORE_BYTES && text.lines().count() < self.config.rows
+            })
+        {
+            self.state.feed_raw(seed.as_bytes());
+            self.screen_revision.fetch_add(1, Ordering::Relaxed);
         }
         self.ensure_started();
         self.process_events(window, cx);
@@ -2682,6 +2744,28 @@ mod hibernation_tests {
     use super::{MAX_HIBERNATED_BACKLOG_BYTES, append_bounded, tail_lines, trim_front_to_bytes};
 
     #[test]
+    fn hibernated_bursts_keep_order_and_leave_the_next_batch_queued() {
+        let limit = super::MAX_COALESCE_BYTES / super::PTY_READ_BYTES;
+        let (tx, rx) = flume::bounded(limit + 1);
+        let (recycle, recycled) = flume::bounded(limit);
+        for index in 0..=limit {
+            let chunk = super::OutputChunk {
+                buffer: vec![index as u8, 0xff],
+                len: 1,
+                read_at: None,
+            };
+            assert!(tx.try_send(chunk).is_ok());
+        }
+        let first = rx.try_recv().unwrap();
+        let mut backlog = Vec::new();
+        super::buffer_hibernated_chunks(&mut backlog, first, &rx, &recycle);
+        assert_eq!(backlog, (0..limit as u8).collect::<Vec<_>>());
+        assert_eq!(rx.len(), 1);
+        assert_eq!(rx.try_recv().unwrap().bytes(), &[limit as u8]);
+        assert_eq!(recycled.len(), limit);
+    }
+
+    #[test]
     fn backlog_keeps_small_writes_verbatim() {
         let mut backlog = Vec::new();
         append_bounded(&mut backlog, b"one\ntwo\n");
@@ -2746,6 +2830,16 @@ mod terminal_interaction_tests {
         GridSelectionType, GridSide, MAX_DEFERRED_WINDOW_EVENTS, MAX_DEFERRED_WINDOW_TEXT_BYTES,
         TerminalEvent, TerminalState, mpsc, scroll_lines_if_changed, update_selection_endpoint,
     };
+
+    #[test]
+    fn paste_frames_keep_brackets_and_normalize_mixed_line_endings() {
+        for text in ["", "path", "\n", "\r\n", "a\r\r\nb\n\nc\rd", "中\né\r\n"] {
+            let plain = text.replace("\r\n", "\r").replace('\n', "\r");
+            assert_eq!(super::paste_payload(text, false), plain.as_bytes());
+            let framed = format!("\x1b[200~{text}\x1b[201~");
+            assert_eq!(super::paste_payload(text, true), framed.as_bytes());
+        }
+    }
 
     #[test]
     fn deferred_fifo_evicts_oldest_without_losing_exit() {

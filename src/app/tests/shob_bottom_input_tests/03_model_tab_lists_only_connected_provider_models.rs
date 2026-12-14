@@ -9,7 +9,21 @@ fn terminal_only_startup_does_not_prefetch_pi() {
         assert!(s.should_prefetch_agent_catalog(true), "a running agent still needs model data");
 
         s.pane_mut(id).unwrap().chat.active = true;
-        assert!(s.should_prefetch_agent_catalog(false), "a visible agent pane warms Pi");
+        s.pane_mut(id).unwrap().chat.selected_model = None;
+        assert!(!s.should_prefetch_agent_catalog(false), "welcome needs no worker");
+
+        let mut model = agent_auth::AgentModel {
+            provider: "acp-fixture".into(),
+            id: "fixture".into(),
+            backend: agent_auth::ModelBackend::Acp,
+        };
+        s.pane_mut(id).unwrap().chat.selected_model = Some(model.clone());
+        assert!(!s.should_prefetch_agent_catalog(false), "idle ACP uses its own discovery");
+
+        model.provider = "legacy-fixture".into();
+        model.backend = agent_auth::ModelBackend::Shob;
+        s.pane_mut(id).unwrap().chat.selected_model = Some(model);
+        assert!(s.should_prefetch_agent_catalog(false), "restored native selector starts discovery before Models");
 
         let (_sender, receiver) = std::sync::mpsc::sync_channel(1);
         s.agent_catalog.pending = Some(receiver);
@@ -48,6 +62,7 @@ fn model_tab_lists_only_connected_provider_models() {
         let input = s.pane_ref(id).unwrap().input_state.clone().unwrap();
         input.update(cx, |input, cx| input.set_value("/model", window, cx));
         s.execute_pane_input(id, window, cx);
+        assert!(s.agent_catalog.pending.is_some(), "explicit /model starts discovery");
         let providers = vec![
             agent_auth::Provider {
                 name: None,
@@ -654,9 +669,15 @@ fn terminal_shortcuts_replace_native_bindings() {
         terminal
     });
     cx.draw_frame().expect("draw focused terminal");
+    assert!(terminal.read_with(&cx, |term, _| {
+        term.bottom_lines(usize::MAX)
+            .iter()
+            .any(|line| line == "selection fixture")
+    }));
 
     cx.simulate_keystrokes("ctrl-shift-a");
-    assert!(terminal.read_with(&cx, |term, _| term.has_selection()));
+    let selected = terminal.read_with(&cx, |term, _| term.selected_text());
+    assert_eq!(selected.as_deref().map(str::trim), Some("selection fixture"));
     cx.update_window_entity(&app_state, |state, _, cx| {
         state.edit_shortcut(Shortcut::SelectAll, Some("f8".into()), cx);
         terminal.update(cx, |term, cx| term.clear_selection(cx));

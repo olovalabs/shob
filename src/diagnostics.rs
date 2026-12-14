@@ -1,4 +1,4 @@
-//! Opt-in runtime diagnostics for frame timing, UI-thread work, process CPU,
+//! Opt-in runtime diagnostics for root builds, UI-thread work, process CPU,
 //! memory and wakeups.
 //!
 //! Enabled with `SHOB_DIAGNOSTICS=1`. Disabled by default, and when disabled
@@ -7,7 +7,8 @@
 //! `/proc/self`, which is coarse enough not to perturb what it measures.
 //!
 //! The point is to answer "where did the time go" without a profiler:
-//! `render` is the per-frame cost of the root view, `paint` is the terminal
+//! `root_builds` counts AppState element builds, not draws or presentation.
+//! A gap can include idle time or child-only updates. `paint` is the terminal
 //! renderer's CPU cost, `poll` is the status tick, and `fg` is the `/proc`
 //! inspection that tick used to do inline.
 
@@ -42,7 +43,7 @@ macro_rules! counters {
 }
 
 counters!(
-    FRAMES,
+    ROOT_BUILDS,
     RENDER_NANOS,
     RENDER_MAX_NANOS,
     POLL_TICKS,
@@ -54,8 +55,8 @@ counters!(
     FG_MAX_NANOS,
     SCRAPE_NANOS,
     DETECT_NANOS,
-    LAST_FRAME_AT,
-    MAX_FRAME_GAP_NANOS,
+    LAST_ROOT_BUILD_AT,
+    MAX_ROOT_BUILD_GAP_NANOS,
 );
 
 #[inline]
@@ -74,18 +75,18 @@ pub fn render_start() -> Option<Instant> {
     enabled().then(Instant::now)
 }
 
-/// Record one root-view render. Also derives the inter-frame gap.
+/// Record one root-view render. Measure time between completed builds, including idle time.
 #[inline]
 pub fn render_end(start: Option<Instant>) {
     let Some(start) = start else { return };
     let elapsed = start.elapsed();
     let now = now_nanos();
-    add(&FRAMES, 1);
+    add(&ROOT_BUILDS, 1);
     add(&RENDER_NANOS, elapsed.as_nanos() as u64);
     bump_max(&RENDER_MAX_NANOS, elapsed.as_nanos() as u64);
-    let previous = LAST_FRAME_AT.swap(now, Ordering::Relaxed);
+    let previous = LAST_ROOT_BUILD_AT.swap(now, Ordering::Relaxed);
     if previous != 0 {
-        bump_max(&MAX_FRAME_GAP_NANOS, now.saturating_sub(previous));
+        bump_max(&MAX_ROOT_BUILD_GAP_NANOS, now.saturating_sub(previous));
     }
 }
 
@@ -187,7 +188,7 @@ impl Sampler {
         let elapsed = now.duration_since(self.last).as_secs_f64();
         self.last = now;
 
-        let frames = take(&FRAMES);
+        let root_builds = take(&ROOT_BUILDS);
         let render_nanos = take(&RENDER_NANOS);
         let render_max = take(&RENDER_MAX_NANOS);
         let paint_stats = terminal::diagnostics::take_paint_stats();
@@ -210,7 +211,7 @@ impl Sampler {
         let fg_max = take(&FG_MAX_NANOS);
         let scrape_nanos = take(&SCRAPE_NANOS);
         let detect_nanos = take(&DETECT_NANOS);
-        let gap_max = take(&MAX_FRAME_GAP_NANOS);
+        let gap_max = take(&MAX_ROOT_BUILD_GAP_NANOS);
 
         let cpu_ticks = read_cpu_ticks()
             .map(|(utime, stime)| utime + stime)
@@ -241,8 +242,8 @@ impl Sampler {
         };
 
         format!(
-            "[diag] {elapsed:.2}s frames={frames} ({fps:.1} fps, max gap {gap:.1}ms) \
-             render avg={render_avg:.2}ms max={render_max:.2}ms | \
+            "[diag] {elapsed:.2}s root_builds={root_builds} ({build_rate:.1}/s, max build gap {gap:.1}ms) \
+             root build avg={render_avg:.2}ms max={render_max:.2}ms | \
              paint avg={paint_avg:.2}ms max={paint_max:.2}ms | \
              parse batches={parse_batches} avg={parse_avg:.2}ms max={parse_max:.2}ms \
              max batch={parse_max_kb:.0}KB ({parse_mbs:.0}MB/s) | \
@@ -254,9 +255,9 @@ impl Sampler {
              fg {fg_ticks} avg={fg_avg:.3}ms max={fg_max:.3}ms | \
              cpu={cpu_percent:.1}% rss={rss:.1}MB threads={threads} fds={fds} sockets={sockets} \
              ctxt={ctxt_delta}/s",
-            fps = frames as f64 / elapsed.max(f64::EPSILON),
+            build_rate = root_builds as f64 / elapsed.max(f64::EPSILON),
             gap = gap_max as f64 / 1_000_000.0,
-            render_avg = avg(render_nanos, frames),
+            render_avg = avg(render_nanos, root_builds),
             render_max = render_max as f64 / 1_000_000.0,
             paint_avg = avg(paint_nanos, paints),
             paint_max = paint_max as f64 / 1_000_000.0,
@@ -439,6 +440,8 @@ mod tests {
         let mut sampler = Sampler::new();
         let report = sampler.report();
         assert!(report.starts_with("[diag]"));
+        assert!(report.contains("root_builds="));
+        assert!(!report.contains(" fps"));
         assert!(report.contains("rss="));
         assert!(report.contains("cpu="));
     }

@@ -415,7 +415,7 @@ fn chat_thinking_row(
 
     if expanded {
         let body_id = SharedString::from(format!("{prefix}thinking-body-{pane_id}-{index}"));
-        let stream = message.stream.as_ref();
+        let stream = message.stream.as_deref().filter(|_| message.streaming);
         let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
         let body = div().w_full().min_w_0().flex().flex_col().gap(px(6.0))
             .child(chat_markdown(
@@ -589,7 +589,7 @@ fn update_chat_tool(
             role: ChatRole::Tool,
             text: String::new(),
             plan_id: None,
-            tool: Some(ChatTool {
+            tool: Some(Box::new(ChatTool {
                 shell: None,
                 workers,
                 worker_position,
@@ -612,7 +612,7 @@ fn update_chat_tool(
                 expanded_output: false,
                 display,
                 show_full: false,
-            }),
+            })),
             expanded: false,
             streaming: false,
             stream: None,
@@ -754,7 +754,7 @@ fn finish_chat_streaming(messages: &mut [Arc<ChatMessage>]) {
                     view.fence = None;
                 }
             }
-            let text = SharedString::from(message.text.clone());
+            let text = SharedString::from(message.text.as_str());
             if view.plain_tail || view.fence.is_some() {
                 view.settled.finish(text);
             } else {
@@ -775,7 +775,7 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
         let _ = message.markdown.take();
     }
     let artifacts = message.role == ChatRole::Assistant;
-    let view = message.stream.get_or_insert_with(|| StreamView {
+    let view = message.stream.get_or_insert_with(|| Box::new(StreamView {
         settled: MarkdownBlocks::default(),
         tail: SharedString::default(),
         plain_tail: false,
@@ -783,7 +783,7 @@ fn refresh_stream_view(message: &mut ChatMessage, scan: bool) {
         fence: None,
         code_tail: None,
         shown: 0,
-    });
+    }));
     let text = message.text.as_str();
     let mut at = view.settled.len();
     if scan && !view.plain_tail && text.len() - at <= STREAM_CODE_BATCH_BYTES {
@@ -1037,7 +1037,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 role: ChatRole::Tool,
                 text: String::new(),
                 plan_id: None,
-                tool: Some(ChatTool {
+                tool: Some(Box::new(ChatTool {
                     shell: None,
                     workers: Vec::new(),
                     worker_position: None,
@@ -1056,7 +1056,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                     expanded_output: false,
                     display,
                     show_full: false,
-                }),
+                })),
                 expanded: false,
                 streaming: false,
                 stream: None,
@@ -1664,6 +1664,21 @@ struct ChatActivity {
     failed: bool,
 }
 
+// Only a collapsed group with paint timing enabled needs the individual calls.
+enum ToolGroupMembers {
+    Count(usize),
+    Timed(Arc<[Arc<ChatMessage>]>),
+}
+
+impl ToolGroupMembers {
+    fn len(&self) -> usize {
+        match self {
+            Self::Count(count) => *count,
+            Self::Timed(messages) => messages.len(),
+        }
+    }
+}
+
 struct ToolGroupSummary {
     icon: gpui_component::IconName,
     label: SharedString,
@@ -1687,7 +1702,7 @@ enum ChatRow {
     },
     ToolGroup {
         start: usize,
-        messages: Arc<[Arc<ChatMessage>]>,
+        messages: ToolGroupMembers,
         summary: ToolGroupSummary,
         live: bool,
         open: bool,
@@ -1764,6 +1779,7 @@ struct ChatRowCache {
     running: bool,
     tail: usize,
     dirty: bool,
+    refresh_group_tail: bool,
     workers_dirty: bool,
     workers: Vec<WorkerRowSnapshot>,
     activity: Option<ChatActivity>,
@@ -1779,10 +1795,31 @@ impl ChatRowCache {
             )
     }
 
+    // Only content changed. Detach the last call and activity before Arc::make_mut;
+    // keep the header and earlier calls until a structural event rewinds the group.
+    fn invalidate_group_tail(&mut self, index: usize) -> bool {
+        if !self.running || self.message_count != index + 1 {
+            return false;
+        }
+        if self.dirty {
+            return self.refresh_group_tail;
+        }
+        let row = self.rows.len().saturating_sub(2);
+        if !matches!(self.rows.get(row), Some(ChatRow::ToolCall { index: i, live: true, .. }) if *i == index) {
+            return false;
+        }
+        self.rows.truncate(row);
+        self.checkpoints.truncate(row);
+        self.refresh_group_tail = true;
+        self.dirty = true;
+        true
+    }
+
     fn invalidate_from(&mut self, index: usize) {
         if self.dirty && index >= self.state.cursor {
             return;
         }
+        self.refresh_group_tail = false;
         let mut row = self
             .checkpoints
             .partition_point(|checkpoint| checkpoint.cursor <= index)

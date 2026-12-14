@@ -427,7 +427,9 @@ impl AppState {
         let tail = visible
             .last()
             .map_or(0, |message| Arc::as_ptr(message) as usize);
-        if !cache.dirty && (visible.len() != cache.message_count || tail != cache.tail) {
+        if (!cache.dirty || cache.refresh_group_tail)
+            && (visible.len() != cache.message_count || tail != cache.tail)
+        {
             let from = visible.len().min(cache.message_count).saturating_sub(1);
             cache.invalidate_from(from);
             cache.activity = None;
@@ -468,6 +470,7 @@ impl AppState {
             state,
             workers,
             activity,
+            refresh_group_tail,
             ..
         } = &mut *cache;
         #[cfg(test)]
@@ -478,6 +481,15 @@ impl AppState {
             mut last_assistant_row,
             mut worked,
         } = *state;
+        if std::mem::take(refresh_group_tail) {
+            // All open calls share the group's checkpoint and keep their scroll keys.
+            checkpoints.push(*checkpoints.last().expect("an open group has a header"));
+            rows.push(ChatRow::ToolCall {
+                index: cursor - 1,
+                message: Arc::clone(&visible[cursor - 1]),
+                live: true,
+            });
+        }
         let mut worker_index = workers.partition_point(|worker| worker.index < cursor);
         while cursor < visible.len() {
             let checkpoint = ChatRowCheckpoint {
@@ -618,7 +630,11 @@ impl AppState {
                     };
                     rows.push(ChatRow::ToolGroup {
                         start,
-                        messages: Arc::from(messages),
+                        messages: if !open && crate::stream_timing::enabled() {
+                            ToolGroupMembers::Timed(Arc::from(messages))
+                        } else {
+                            ToolGroupMembers::Count(messages.len())
+                        },
                         summary: ToolGroupSummary {
                             icon,
                             label: label.into(),
@@ -845,7 +861,7 @@ impl AppState {
                         row.child(format!("· {} running", summary.running))
                     })
                     .child(tool_activity_chevron(*open, tokens));
-                if !*open {
+                if let ToolGroupMembers::Timed(messages) = messages {
                     for message in messages.iter() {
                         if let Some(marker) = tool_paint_marker(message.tool.as_ref().and_then(|tool| tool.id.as_deref()), false) {
                             group = group.relative().child(marker);

@@ -839,18 +839,33 @@ fn browser_agent_without_native_pane_opens_helper_setup() {
 #[cfg(embedded_browser)]
 #[test]
 fn browser_agent_routes_to_the_visible_thread_without_taking_focus() {
-    use crate::browser_automation::Command;
+    use crate::agent_bridge::TurnMode;
+    use crate::browser_automation::{Call, Command};
 
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.draw_frame().unwrap();
-    cx.update_window_entity(&state, |s, window, cx| {
+    let (owner, generation) = cx.update_window_entity(&state, |s, window, cx| {
         let owner = s.projects[0].sessions[0].panes[0].id;
         s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.set_chat_mode(owner, true, window, cx);
         let pane = s.pane_mut(owner).unwrap();
         pane.chat.running = true;
         let generation = pane.generation.clone();
+        assert!(s.start_browser_access(owner, TurnMode::Plan, cx).unwrap().is_none());
+        (owner, generation)
+    });
+    for mode in [TurnMode::Chat, TurnMode::ImplementPlan] {
+        let sender = state.update(&mut cx, |s, cx| {
+            s.start_browser_access(owner, mode, cx).unwrap().unwrap()
+        });
+        let (reply, response) = smol::channel::bounded(1);
+        sender.try_send(Call { tab_id: None, command: Command::List, reply }).unwrap();
+        cx.run_until_parked();
+        assert!(response.try_recv().unwrap().is_ok());
+        assert!(state.read_with(&cx, |s, _| s.active_browser_pane().is_none()));
+    }
+    cx.update_window_entity(&state, |s, window, cx| {
         let focused = s.focused_pane_id;
         let mut opened = false;
         let open = Command::Open {

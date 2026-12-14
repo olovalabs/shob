@@ -1405,7 +1405,6 @@ impl RpcAgentBridge {
     pub(super) fn send_follow_up(&self, text: &str) -> bool {
         if self.binary.is_some()
             || !self.host.active.load(Ordering::Acquire)
-            || super::browser_authorized(&self.browser)
             || self.is_compacting()
         {
             return false;

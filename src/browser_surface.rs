@@ -340,7 +340,6 @@ impl BrowserSurface {
         });
         let input_subscription =
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-                InputEvent::Focus => this.reclaim(this.selected, cx),
                 InputEvent::Blur => this.reconcile_address(window, cx),
                 InputEvent::PressEnter { .. } => this.submit(window, cx),
                 _ => {}
@@ -350,6 +349,8 @@ impl BrowserSurface {
         let viewport = cx.new(|_| BrowserViewport {
             parent,
             frame: None,
+            pointer: None,
+            pointer_task: None,
         });
         let window_visibility = window.observe_window_visibility(move |visibility, _, cx| {
             let _ = view.update(cx, |this, cx| {
@@ -445,7 +446,8 @@ impl BrowserSurface {
     fn clear_frame(&self, cx: &mut App, window: Option<&mut Window>) {
         let image = self.viewport.update(cx, |viewport, cx| {
             let image = viewport.frame.take();
-            if image.is_some() {
+            viewport.pointer_task = None;
+            if viewport.pointer.take().is_some() || image.is_some() {
                 cx.notify();
             }
             image
@@ -467,6 +469,9 @@ impl BrowserSurface {
         for page in self.pages.iter_mut().filter(|page| page.open) {
             page.open = false;
             page.opening_viewport = None;
+            if let PageOwner::Agent(context) = &mut page.owner {
+                *context = Default::default();
+            }
             page.loading = false;
             page.back = false;
             page.forward = false;
@@ -540,7 +545,7 @@ impl BrowserSurface {
         }
         let engine = self.engine.get_or_insert_with(|| Engine::get(cx));
         let id = page.id;
-        let ephemeral = !page.owner.is_manual();
+        let ephemeral = page.owner.is_agent();
         let msg = json!({"type":"open_tab", "tab_id":id, "url":page.url,
             "width_pt":width, "height_pt":height, "scale":scale,
             "focused":false, "file_roots":[], "agent_driven":ephemeral,
@@ -581,12 +586,11 @@ impl BrowserSurface {
             self.send(json!({"type":kind, "tab_id":id}), cx);
         } else if kind == "reload" {
             page.error = None;
-            self.open(cx);
+            let _ = self.open_page(None, cx);
         }
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reclaim(self.selected, cx);
         let value = self.input.read(cx).value();
         let url = match resolve_address(&value) {
             Ok(url) => url,
@@ -610,7 +614,7 @@ impl BrowserSurface {
                 cx,
             );
         } else {
-            self.open(cx);
+            let _ = self.open_page(None, cx);
         }
         self.focus.focus(window, cx);
         if self.pages[self.selected].interactive() {
@@ -652,8 +656,9 @@ impl BrowserSurface {
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.automation.cancel("The user switched Browser tabs.");
-        self.reclaim(index, cx);
+        if self.selected != index {
+            self.automation.cancel("The user switched Browser tabs.");
+        }
         self.select_page(index, true, window, cx);
     }
 
@@ -681,7 +686,6 @@ impl BrowserSurface {
         }
         self.sync_frames(previous, cx);
         let page = &self.pages[index];
-        let focus = focus && !page.owner.is_agent();
         if page.url.is_empty() {
             if focus {
                 self.focus_address(window, cx);
@@ -816,7 +820,9 @@ impl BrowserSurface {
                     .map_or(title.len(), |(index, _)| index);
                 let title = &title[..end];
                 if page.title.as_str() != title {
-                    page.title = title.to_owned().into();
+                    page.title = title
+                        .replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ")
+                        .into();
                 }
                 page.back = data["can_go_back"].as_bool().unwrap_or(false);
                 page.forward = data["can_go_forward"].as_bool().unwrap_or(false);
@@ -841,7 +847,7 @@ impl BrowserSurface {
                     if let Some(geometry) = self.metrics.filter(|&geometry| geometry != opened_at) {
                         self.resize(id, geometry, cx);
                     }
-                    if !self.pages[index].owner.is_agent() && self.focus.is_focused(window) {
+                    if self.focus.is_focused(window) {
                         self.action("focus_tab", cx);
                     }
                 }
@@ -860,12 +866,7 @@ impl BrowserSurface {
                 self.close_page(index, is_manual, window, cx);
                 return;
             }
-            "copied_text"
-                if active
-                    && self.visible
-                    && !page.owner.is_agent()
-                    && self.focus.is_focused(window) =>
-            {
+            "copied_text" if active && self.visible && self.focus.is_focused(window) => {
                 if let Some(text) = data["text"].as_str() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 }
@@ -920,10 +921,6 @@ impl BrowserSurface {
     }
 
     fn mouse_move(&self, point: Point<Pixels>, modifiers: Modifiers, leave: bool) {
-        // Passive pointer motion over an agent-owned page must not compete with the agent.
-        if self.pages[self.selected].owner.is_agent() {
-            return;
-        }
         self.send_motion(|id| {
             let (x, y) = self.coordinates(point);
             json!({"type":"mouse_move", "tab_id":id,
@@ -935,7 +932,6 @@ impl BrowserSurface {
         let Some((index, name)) = pointer_button(event.button) else {
             return;
         };
-        self.reclaim(self.selected, cx);
         cx.stop_propagation();
         window.prevent_default();
         self.focus.focus(window, cx);
@@ -971,7 +967,6 @@ impl BrowserSurface {
 
     fn tab_key(&mut self, shift: bool, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.reclaim(self.selected, cx);
         let page = &self.pages[self.selected];
         if page.interactive() {
             self.send(
@@ -983,11 +978,6 @@ impl BrowserSurface {
     }
 
     fn key(&mut self, key: &Keystroke, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if down {
-            self.reclaim(self.selected, cx);
-        } else if self.pages[self.selected].owner.is_agent() {
-            return;
-        }
         let shortcut = if cfg!(target_os = "macos") {
             key.modifiers.platform
         } else {
@@ -1099,7 +1089,6 @@ impl BrowserSurface {
                     .tooltip("Back")
                     .disabled(!page.back)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.reclaim(this.selected, cx);
                         this.action("back", cx);
                     })),
             )
@@ -1108,7 +1097,6 @@ impl BrowserSurface {
                     .tooltip("Forward")
                     .disabled(!page.forward)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.reclaim(this.selected, cx);
                         this.action("forward", cx);
                     })),
             )
@@ -1117,7 +1105,6 @@ impl BrowserSurface {
                     .tooltip(if loading { "Stop loading" } else { "Reload" })
                     .disabled(page.url.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.reclaim(this.selected, cx);
                         let loading = this.pages[this.selected].loading;
                         this.action(if loading { "stop" } else { "reload" }, cx);
                     })),
@@ -1129,7 +1116,8 @@ impl BrowserSurface {
                     .flex_1()
                     .min_w_0()
                     .mx(px(4.0))
-                    .rounded(px(6.0))
+                    .rounded_full()
+                    .bg(cx.theme().secondary)
                     .hover(move |address| address.bg(hover))
                     .child(
                         Input::new(&self.input)
@@ -1137,14 +1125,6 @@ impl BrowserSurface {
                             .appearance(false)
                             .px(px(6.0))
                             .text_size(px(14.0)),
-                    ),
-            )
-            .child(
-                browser_button("browser-new-page", IconName::Plus)
-                    .tooltip("New page")
-                    .disabled(self.pages.len() >= MAX_TABS)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.add(String::new(), window, cx)),
                     ),
             )
             .child(
@@ -1177,44 +1157,66 @@ impl BrowserSurface {
 
     fn render_page_tabs(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let theme = cx.theme();
-        let (selected, hover, foreground, muted) = (
-            theme.secondary,
-            theme.muted.opacity(0.40),
-            theme.foreground,
-            theme.muted_foreground,
-        );
+        let (strip, selected, hover) = (theme.secondary, theme.background, theme.muted);
+        let (foreground, muted) = (theme.foreground, theme.muted_foreground);
         div()
             .id("browser-tabs")
             .flex()
             .flex_shrink_0()
             .min_w_0()
-            .gap(px(3.0))
-            .px(px(8.0))
-            .pt(px(4.0))
+            .h(px(38.0))
+            .bg(strip)
+            .items_center()
+            .gap(px(2.0))
+            .px(px(6.0))
+            .pt(px(6.0))
             .overflow_x_scroll()
             .children(self.pages.iter().enumerate().map(|(index, page)| {
                 let active = index == self.selected;
                 let id = page.id;
                 div()
+                    .id(("browser-tab", id))
                     .flex()
-                    .flex_shrink_0()
+                    .flex_1()
+                    .min_w(px(96.0))
+                    .max_w(px(240.0))
+                    .h_full()
                     .items_center()
-                    .max_w(px(168.0))
-                    .rounded(px(6.0))
+                    .pr(px(4.0))
+                    .rounded_tl(px(10.0))
+                    .rounded_tr(px(10.0))
                     .text_size(px(12.0))
                     .text_color(if active { foreground } else { muted })
                     .when(active, |tab| tab.bg(selected))
+                    .when(!active, |tab| tab.hover(move |tab| tab.bg(hover)))
                     .child(
                         div()
                             .id(("browser-select-tab", page.id))
+                            .flex()
+                            .flex_1()
                             .min_w_0()
-                            .pl(px(8.0))
-                            .pr(px(3.0))
-                            .truncate()
+                            .h_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .pl(px(10.0))
+                            .pr(px(4.0))
                             .cursor_pointer()
-                            .hover(move |title| title.bg(hover))
-                            .when(page.owner.is_agent(), |title| title.child("Agent · "))
-                            .child(page.title.clone())
+                            .child(
+                                Icon::new(if page.owner.is_agent() {
+                                    IconName::Bot
+                                } else {
+                                    IconName::Globe
+                                })
+                                .with_size(px(15.0))
+                                .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(page.title.clone()),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(index) =
                                     this.pages.iter().position(|page| page.id == id)
@@ -1235,6 +1237,14 @@ impl BrowserSurface {
                             })),
                     )
             }))
+            .child(
+                browser_button("browser-new-page", IconName::Plus)
+                    .tooltip("New tab")
+                    .disabled(self.pages.len() >= MAX_TABS)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.add(String::new(), window, cx)),
+                    ),
+            )
     }
 }
 
@@ -1316,9 +1326,110 @@ fn has_viewport_area(bounds: Bounds<Pixels>) -> bool {
 struct BrowserViewport {
     parent: WeakEntity<BrowserSurface>,
     frame: Option<Arc<RenderImage>>,
+    pointer: Option<AgentPointer>,
+    pointer_task: Option<gpui::Task<()>>,
+}
+
+#[derive(Clone, Copy)]
+struct AgentPointer {
+    x: f32,
+    y: f32,
+    action: &'static str,
+}
+
+impl AgentPointer {
+    fn render(self, cx: &App) -> impl gpui::IntoElement {
+        let color = cx.theme().primary;
+        let ink = cx.theme().primary_foreground;
+        div()
+            .absolute()
+            .left(gpui::relative(self.x))
+            .top(gpui::relative(self.y))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let at = |x, y| bounds.origin + gpui::point(px(x), px(y));
+                        for (mut path, paint) in [
+                            (gpui::PathBuilder::stroke(px(3.0)), ink),
+                            (gpui::PathBuilder::fill(), color),
+                        ] {
+                            path.move_to(at(2., 2.));
+                            for (x, y) in [(19., 10.), (11., 12.), (7., 20.), (2., 2.)] {
+                                path.line_to(at(x, y));
+                            }
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, paint);
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .size(px(22.))
+                .left(px(-2.))
+                .top(px(-2.)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .when_else(self.x > 0.65, |el| el.right(px(8.)), |el| el.left(px(13.)))
+                    .when_else(self.y > 0.8, |el| el.bottom(px(7.)), |el| el.top(px(16.)))
+                    .px(px(7.))
+                    .h(px(21.))
+                    .rounded_full()
+                    .shadow_sm()
+                    .bg(color)
+                    .text_color(ink)
+                    .text_size(px(11.))
+                    .whitespace_nowrap()
+                    .child(Icon::new(IconName::Bot).with_size(px(13.)))
+                    .child(self.action),
+            )
+    }
 }
 
 impl BrowserViewport {
+    fn show_pointer(&mut self, next: AgentPointer, cx: &mut Context<Self>) {
+        let start = self.pointer.unwrap_or(next);
+        let glide = next.action != "Drag" && (start.x != next.x || start.y != next.y);
+        self.pointer = Some(if glide { start } else { next });
+        cx.notify();
+        self.pointer_task = Some(cx.spawn(async move |view, cx| {
+            if glide {
+                for step in 1..=6 {
+                    let t = step as f32 / 6.;
+                    let t = t * (2. - t);
+                    if view
+                        .update(cx, |view, cx| {
+                            view.pointer = Some(AgentPointer {
+                                x: start.x + (next.x - start.x) * t,
+                                y: start.y + (next.y - start.y) * t,
+                                ..next
+                            });
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(16))
+                        .await;
+                }
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1800))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.pointer = None;
+                cx.notify();
+            });
+        }));
+    }
+
     fn present(&mut self, image: Arc<RenderImage>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous) = self.frame.replace(image) {
             let _ = window.drop_image(previous);
@@ -1384,7 +1495,6 @@ impl Render for BrowserViewport {
                 if !hovered { this.mouse_move(window.mouse_position(), window.modifiers(), true); }
             }))
             .on_scroll(window.listener_for(&surface, |this, event: &ScrollEvent, _, cx| {
-                this.reclaim(this.selected, cx);
                 if this.send_motion(|id| {
                     let (x, y) = this.coordinates(event.position);
                     let delta = event.delta.pixel_delta(px(40.0));
@@ -1433,7 +1543,9 @@ impl Render for BrowserViewport {
                 .child(notice)
         }));
 
-        viewport.into_any_element()
+        viewport
+            .children(self.pointer.map(|pointer| pointer.render(cx)))
+            .into_any_element()
     }
 }
 
@@ -1441,9 +1553,6 @@ impl Render for BrowserSurface {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.theme();
         let (bg, foreground) = (theme.background, theme.foreground);
-        let page = &self.pages[self.selected];
-        let tabs =
-            (self.pages.len() > 1 || page.owner.is_agent()).then(|| self.render_page_tabs(cx));
         div()
             .id("browser-surface")
             .debug_selector(|| "browser-surface".into())
@@ -1452,7 +1561,7 @@ impl Render for BrowserSurface {
             .flex_col()
             .bg(bg)
             .text_color(foreground)
-            .children(tabs)
+            .child(self.render_page_tabs(cx))
             .child(self.render_toolbar(cx))
             .child(
                 self.viewport

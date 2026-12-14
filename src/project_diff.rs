@@ -1,9 +1,10 @@
 use gpui::{HighlightStyle, SharedString};
 use gpui_component::Rope;
 use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
+use std::io::{BufRead, BufReader};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use unicode_width::UnicodeWidthChar as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,11 +195,16 @@ pub fn summary(directory: PathBuf) -> Result<ChangeSummary, String> {
     })
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
-        .current_dir(root)
+fn git_command(root: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(root)
         .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    cmd
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    git_command(root, args)
         .output()
         .map_err(|e| format!("Could not run Git: {e}"))
 }
@@ -210,6 +216,73 @@ fn checked(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
     }
+}
+
+const TRACKED_PATCH: &[&str] = &[
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--no-color",
+    "--unified=3",
+    "HEAD",
+    "--",
+];
+
+fn tracked_patch(root: &Path, path: &str) -> Result<SharedString, String> {
+    let mut args = TRACKED_PATCH.to_vec();
+    args.push(path);
+    let output = checked(root, &args)?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned().into())
+}
+
+// Trust the NUL-delimited numstat paths, not a parser for Git's quoted filenames.
+// Require an exact header for every file in order. A config override, submodule
+// log, type change or concurrent edit can invalidate the batch; discard it whole.
+fn read_tracked_patches(mut reader: impl BufRead, files: &[DiffFile]) -> Option<Vec<SharedString>> {
+    let mut patches = Vec::with_capacity(files.len());
+    let mut patch = Vec::new();
+    reader.read_until(b'\n', &mut patch).ok()?;
+    for file in files {
+        if patch != format!("diff --git a/{0} b/{0}\n", file.path).as_bytes() {
+            return None;
+        }
+        loop {
+            let start = patch.len();
+            let count = reader.read_until(b'\n', &mut patch).ok()?;
+            let line = &patch[start..];
+            if line.starts_with(b"Submodule ") {
+                return None;
+            }
+            if count == 0 || line.starts_with(b"diff ") {
+                let next = patch.split_off(start);
+                let text = String::from_utf8(patch)
+                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+                patches.push(text.into());
+                patch = next;
+                break;
+            }
+        }
+    }
+    patch.is_empty().then_some(patches)
+}
+
+fn batched_tracked_patches(root: &Path, files: &[DiffFile]) -> Option<Vec<SharedString>> {
+    let mut child = git_command(root, TRACKED_PATCH)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let patches = child
+        .stdout
+        .take()
+        .and_then(|out| read_tracked_patches(BufReader::new(out), files));
+    // Reap even on malformed output; the per-path fallback reports Git errors.
+    if !child.wait().ok()?.success() {
+        return None;
+    }
+    patches
 }
 
 fn no_index(root: &Path, path: &str, numstat: bool) -> Result<std::process::Output, String> {
@@ -271,32 +344,26 @@ fn load_impl(directory: PathBuf, with_patches: bool) -> Result<ProjectDiff, Stri
         )?;
         for record in stats.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
             if let Some((additions, deletions, path)) = counts(record) {
-                let patch = if with_patches {
-                    let output = checked(
-                        &root,
-                        &[
-                            "diff",
-                            "--no-ext-diff",
-                            "--no-textconv",
-                            "--no-renames",
-                            "--no-color",
-                            "--unified=3",
-                            "HEAD",
-                            "--",
-                            &path,
-                        ],
-                    )?;
-                    SharedString::from(String::from_utf8_lossy(&output.stdout).into_owned())
-                } else {
-                    SharedString::default()
-                };
                 files.push(DiffFile {
                     group: FileGroup::Tracked,
                     path,
                     additions,
                     deletions,
-                    patch,
+                    patch: SharedString::default(),
                 });
+            }
+        }
+        if with_patches {
+            if files.len() > 1
+                && let Some(patches) = batched_tracked_patches(&root, &files)
+            {
+                for (file, patch) in files.iter_mut().zip(patches) {
+                    file.patch = patch;
+                }
+            } else {
+                for file in &mut files {
+                    file.patch = tracked_patch(&root, &file.path)?;
+                }
             }
         }
     }
@@ -442,6 +509,48 @@ mod tests {
             (diff.files[1].additions, diff.files[1].deletions),
             (Some(2), Some(0))
         );
+    }
+
+    #[test]
+    fn batched_patches_match_git_for_each_tracked_file_and_fall_back_on_custom_headers() {
+        let repo = Repo::new();
+        repo.run(&["config", "diff.noprefix", "false"]);
+        repo.run(&["config", "diff.mnemonicPrefix", "false"]);
+        repo.run(&["config", "core.filemode", "false"]);
+        repo.write("a file", b"old\n");
+        repo.write("binary", b"\0old");
+        repo.write("deleted", b"deleted\n");
+        repo.write("mode", b"unchanged\n");
+        repo.run(&["add", "."]);
+        repo.run(&["commit", "-qm", "base"]);
+        repo.write("a file", b"staged\n");
+        repo.write("added", b"new\n");
+        repo.run(&["add", "."]);
+        repo.run(&["update-index", "--chmod=+x", "mode"]);
+        repo.write("a file", b"staged\ndiff --git a/binary b/binary\nworktree");
+        repo.write("binary", b"\0new");
+        std::fs::remove_file(repo.0.join("deleted")).unwrap();
+        repo.write("untracked", b"untracked\n");
+
+        let diff = load(repo.0.clone()).unwrap();
+        assert_eq!(diff.files.len(), 6);
+        let tracked = &diff.files[..5];
+        let patches = batched_tracked_patches(&repo.0, tracked).expect("ordinary Git headers");
+        for (file, patch) in tracked.iter().zip(patches) {
+            assert_eq!(file.group, FileGroup::Tracked);
+            assert_eq!(patch, tracked_patch(&repo.0, &file.path).unwrap());
+            assert_eq!(file.patch, patch);
+        }
+        assert!(tracked[0].patch.contains("+diff --git a/binary b/binary"));
+        assert!(tracked[4].patch.contains("new mode 100755"));
+        assert_eq!(diff.files[5].group, FileGroup::Untracked);
+
+        repo.run(&["config", "diff.noprefix", "true"]);
+        assert!(batched_tracked_patches(&repo.0, tracked).is_none());
+        let fallback = load(repo.0.clone()).unwrap();
+        for file in &fallback.files[..5] {
+            assert_eq!(file.patch, tracked_patch(&repo.0, &file.path).unwrap());
+        }
     }
 
     #[test]

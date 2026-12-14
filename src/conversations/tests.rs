@@ -611,6 +611,82 @@ fn history_byte_budget_and_disk_errors_are_observable() {
 }
 
 #[test]
+#[ignore = "manual warmed-file transcript restore benchmark"]
+fn transcript_replay_benchmark() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("history.jsonl");
+    eprintln!(
+        "inline bytes: message={} tool={} stream={} pointer={}",
+        size_of::<ChatMessage>(),
+        size_of::<crate::ChatTool>(),
+        size_of::<crate::StreamView>(),
+        size_of::<Arc<ChatMessage>>(),
+    );
+    for (name, deltas) in [("rows", 0), ("answers", 1), ("fragmented", 32)] {
+        let mut data = Vec::new();
+        let mut append = |entry: Entry| {
+            serde_json::to_writer(&mut data, &entry).unwrap();
+            data.push(b'\n');
+        };
+        if deltas == 0 {
+            for _ in 0..8192 {
+                append(Entry::Local {
+                    role: ChatRole::Status,
+                    text: "x".repeat(128),
+                });
+            }
+        } else {
+            for _ in 0..256 {
+                append(Entry::User {
+                    text: "prompt".into(),
+                    at_ms: Some(1),
+                });
+                for _ in 0..deltas {
+                    append(Entry::Event {
+                        event: AgentEvent::Text("x".repeat(4096 / deltas)),
+                        at_ms: Some(2),
+                    });
+                }
+                append(Entry::Event {
+                    event: AgentEvent::Done,
+                    at_ms: Some(3),
+                });
+            }
+        }
+        assert!(data.len() as u64 <= MAX_FILE_BYTES);
+        fs::write(&path, &data).unwrap();
+        let messages = load(&path);
+        assert_eq!(messages.len(), if deltas == 0 { 8192 } else { 512 });
+        let tails: usize = messages
+            .iter()
+            .filter_map(|m| m.stream.as_ref())
+            .map(|v| v.tail.len())
+            .sum();
+        let canonical: usize = messages.iter().map(|m| m.text.len()).sum();
+        assert_eq!(
+            canonical,
+            1024 * 1024 + if deltas == 0 { 0 } else { 256 * 6 }
+        );
+        drop(messages);
+
+        let mut samples = [0; 21];
+        for sample in &mut samples {
+            let start = std::time::Instant::now();
+            let result = std::hint::black_box(restore(&path));
+            *sample = start.elapsed().as_micros();
+            drop(result);
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "{name} file={} text={canonical} retained_tail={tails} bytes; restore n=21 p50={}us p95={}us",
+            data.len(),
+            samples[10],
+            samples[19],
+        );
+    }
+}
+
+#[test]
 #[ignore = "manual transcript projection cost comparison"]
 fn transcript_projection_benchmark() {
     let event = AgentEvent::ToolUpdate {
@@ -638,6 +714,7 @@ fn worked_duration_covers_submission_through_completion_and_survives_replay() {
     let mut log = temp_log("worked-duration", MAX_FILE_BYTES);
     log.append_user_at("with tools", Some(1_000));
     log.append_event_at(&AgentEvent::Thinking("checking".into()), Some(1_100));
+    log.append_event_at(&AgentEvent::Thinking(" λ".into()), Some(1_200));
     log.append_event_at(
         &AgentEvent::ToolStart {
             id: Some("read".into()),
@@ -666,6 +743,13 @@ fn worked_duration_covers_submission_through_completion_and_survives_replay() {
     log.append_event_at(&AgentEvent::Done, None);
     log.flush();
     let messages = load(log.path());
+    assert!(
+        messages
+            .iter()
+            .all(|m| !m.streaming && m.stream.is_none() && m.markdown.get().is_none())
+    );
+    assert_eq!(messages[1].text, "checking λ");
+    assert_eq!(messages[1].source_timestamp, Some(1_100));
     assert_eq!(messages[1].worked_ms, Some(60_500));
     assert_eq!(messages[1].worked_end, 4);
     assert_eq!(messages[1].worked_answer, Some(3));
@@ -684,6 +768,10 @@ fn worked_duration_covers_submission_through_completion_and_survives_replay() {
     let mut live = vec![Arc::new(ChatMessage::new(ChatRole::User, "prompt".into()))];
     Arc::make_mut(&mut live[0]).source_timestamp = Some(1_000);
     crate::push_chat_event_at(&mut live, AgentEvent::Text("answer".into()), Some(5_000));
+    assert!(
+        live[1].stream.is_some(),
+        "immediate events still publish a preview"
+    );
     assert_eq!(live[1].worked_ms, None);
     let mut skewed = live.clone();
     assert_eq!(crate::finish_worked_turn(&mut skewed, Some(900)), Some(1));

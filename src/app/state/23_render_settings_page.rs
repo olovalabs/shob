@@ -354,7 +354,7 @@ impl AppState {
                     div()
                         .text_size(px(13.0))
                         .text_color(tokens.text_secondary)
-                        .child("Start an Agent chat request with @browser to control a private tab in the right-hand Browser pane. The browser engine downloads on first use."),
+                        .child("Agents can use the Browser pane automatically outside Plan Mode. @browser is optional. Shared tabs allow actions without confirmation. The browser engine downloads on first use."),
                 )
             })
             .when(!native || matches!(self.browser_install, Installed(..) | Removing), |page| {

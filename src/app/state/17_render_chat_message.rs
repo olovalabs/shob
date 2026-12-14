@@ -74,7 +74,7 @@ impl AppState {
             ChatRole::User => {
                 let text = message
                     .literal
-                    .get_or_init(|| SharedString::from(message.text.clone()))
+                    .get_or_init(|| SharedString::from(message.text.as_str()))
                     .clone();
                 let can_fold = text.len() > 600
                     || text.bytes().filter(|byte| *byte == b'\n').take(12).count() == 12;
@@ -238,7 +238,7 @@ impl AppState {
                     .line_height(agent_appearance::LINE_HEIGHT)
                     .text_color(markdown_text_color);
 
-                let stream = message.stream.as_ref().filter(|_| message.streaming);
+                let stream = message.stream.as_deref().filter(|_| message.streaming);
                 let markdown_source = stream.map_or_else(|| message.markdown().into(), ChatMarkdown::from);
                 body = body.child(chat_markdown_view(
                     id,
@@ -309,7 +309,7 @@ impl AppState {
                 .text_color(tokens.text_primary)
                 .text_size(px(12.0))
                 .whitespace_normal()
-                .child(message.literal.get_or_init(|| SharedString::from(message.text.clone())).clone())
+                .child(message.literal.get_or_init(|| SharedString::from(message.text.as_str())).clone())
                 .into_any_element(),
             ChatRole::Status => div()
                 .w_full()
@@ -826,7 +826,7 @@ impl AppState {
             .chat
             .visible_messages()
             .get(row.index)
-            .and_then(|message| message.tool.as_ref())
+            .and_then(|message| message.tool.as_deref())
             .filter(|tool| {
                 running && tool.name == crate::agent_protocol::subagent_tool::NAME && tool.state == ToolState::Running
             })

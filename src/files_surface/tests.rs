@@ -129,6 +129,122 @@ fn remote_sync_targets_the_selected_branch_and_refuses_divergence() {
     assert_eq!(sha(&directory.join("remote")), sha(&other));
 }
 
+#[cfg(target_os = "linux")]
+fn measure_files_editor(rows: usize) {
+    use crate::SessionKind;
+    use crate::resize_tests::{DrawFrame as _, TestAppContext, open_app};
+
+    fn sample() -> [u64; 4] {
+        let stats = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap();
+        let kib = |name: &str| {
+            stats
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix(name)?
+                        .split_whitespace()
+                        .next()?
+                        .parse::<u64>()
+                        .ok()
+                })
+                .unwrap()
+        };
+        [
+            kib("Pss:"),
+            kib("Pss_Anon:"),
+            kib("Pss_File:"),
+            kib("Private_Clean:") + kib("Private_Dirty:"),
+        ]
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().to_path_buf();
+    let mut source = (" ".repeat(131_072 / rows - 1) + "\n").repeat(rows);
+    source.pop();
+    assert_eq!(source.len(), 131_071);
+    std::fs::write(root.join("fixture.txt"), source).unwrap();
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.projects[0].path = root.clone();
+        state.projects[0].sessions[0].kind = SessionKind::Agent;
+        let chat = &mut state.pane_mut(1).unwrap().chat;
+        chat.active = true;
+        chat.workspace_override = Some(root);
+        state.open_tool_panel(1, window, cx);
+    });
+    cx.draw_commands();
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.open_files_surface(state.focused_pane_id.unwrap(), window, cx);
+    });
+    cx.run_until_parked();
+    cx.draw_commands();
+    assert!(cx.debug_bounds("files-workspace").is_some());
+    let view = state.read_with(&cx, |state, _| {
+        state
+            .pane_ref(state.focused_pane_id.unwrap())
+            .unwrap()
+            .files_surface
+            .as_ref()
+            .unwrap()
+            .0
+            .clone()
+    });
+    let before = sample();
+    let start = std::time::Instant::now();
+    cx.update_window_entity(&view, |view, window, cx| {
+        view.open(
+            SavedFile {
+                path: "fixture.txt".into(),
+                ..Default::default()
+            },
+            true,
+            window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.draw_commands();
+    let open_us = start.elapsed().as_micros();
+    let input = view.read_with(&cx, |view, cx| {
+        let input = view.editors[0].input.clone();
+        assert_eq!(input.read(cx).text().len(), 131_071);
+        input
+    });
+    let mut samples = Vec::new();
+    for step in 0..33 {
+        let start = std::time::Instant::now();
+        cx.update_window_entity(&input, |input, window, cx| {
+            let row = (rows - 1 - (step % 2)) as u32;
+            input.set_cursor_position(gpui_component::input::Position::new(row, 0), window, cx);
+            assert_eq!(input.cursor_position().line, row);
+        });
+        cx.draw_commands();
+        if step > 0 {
+            samples.push(start.elapsed().as_micros());
+        }
+    }
+    samples.sort_unstable();
+    let after = sample();
+    eprintln!(
+        "files_editor rows={rows} before_kib={before:?} after_kib={after:?} open_us={open_us} eof_cursor_draw_p50_us={} p95_us={} samples=32 [pss,anon,file,private]",
+        samples[15], samples[30]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run each editor benchmark alone in a fresh process"]
+fn files_editor_memory_1024_rows() {
+    measure_files_editor(1024);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run each editor benchmark alone in a fresh process"]
+fn files_editor_memory_65536_rows() {
+    measure_files_editor(65_536);
+}
+
 #[test]
 fn files_workspace_restores_drafts_and_renders_both_themes() {
     use crate::SessionKind;
@@ -365,4 +481,56 @@ fn files_workspace_restores_drafts_and_renders_both_themes() {
         assert_eq!(view.selected.as_deref(), Some(Path::new("src/main.rs")));
         assert!(view.diff.is_none());
     });
+
+    // Find must not keep the editor (and its buffer and syntax tree) alive after closing the tab.
+    let editor = restored.read_with(&cx, |view, _| view.editors[0].input.downgrade());
+    cx.draw_commands();
+    cx.update(|window, cx| {
+        assert!(
+            editor
+                .upgrade()
+                .unwrap()
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        );
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    });
+    cx.run_until_parked();
+    cx.draw_commands();
+    cx.update(|window, cx| {
+        assert!(
+            !editor
+                .upgrade()
+                .unwrap()
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        );
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(
+            editor
+                .upgrade()
+                .unwrap()
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        );
+    });
+    cx.update_window_entity(&restored, |view, _, cx| {
+        view.editors.clear();
+        view.selected = None;
+        cx.notify();
+    });
+    cx.draw_commands();
+    cx.draw_commands();
+    cx.run_until_parked();
+    editor.assert_released();
 }

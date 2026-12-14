@@ -150,11 +150,16 @@ pub(crate) struct Probe {
     pub(crate) effort: Effort,
 }
 
+pub(crate) struct BrowserRequest {
+    pub(crate) turn: Turn,
+    pub(crate) required: bool,
+}
+
 struct Prompt {
     text: String,
     effort: Option<String>,
     planning: bool,
-    browser: Option<Turn>,
+    browser: Option<BrowserRequest>,
 }
 
 pub(crate) struct Bridge {
@@ -316,7 +321,7 @@ impl Bridge {
         &self,
         text: String,
         planning: bool,
-        browser: Option<Turn>,
+        browser: Option<BrowserRequest>,
     ) -> Result<(), String> {
         self.prompts
             .try_send(Prompt {
@@ -1300,10 +1305,15 @@ impl Session {
         approvals: &Approvals,
         stop: &Receiver<()>,
     ) -> Result<(), String> {
-        let _browser = if let Some(turn) = prompt.browser {
-            Some(self.browser.as_ref().ok_or("This ACP agent does not advertise HTTP MCP support for Shob's Browser pane.")?.grant(turn))
-        } else {
-            None
+        let _browser = match (&self.browser, prompt.browser) {
+            (Some(server), Some(request)) if !prompt.planning => Some(server.grant(request.turn)),
+            (None, Some(request)) if request.required => {
+                return Err(
+                    "This ACP agent does not advertise HTTP MCP support for Shob's Browser pane."
+                        .into(),
+                );
+            }
+            _ => None,
         };
         if prompt.planning {
             with_timeout(SETUP_TIMEOUT, self.set_plan_mode(true)).await?;
@@ -2121,7 +2131,13 @@ printf '%s\n' '{"jsonrpc":"2.0","id":14,"result":{"configOptions":[{"id":"mode",
             let (request_sender, requests) = smol::channel::bounded(1);
             let (approvals, _changes) = Approvals::new(request_sender, PermissionMode::Ask);
             let (cancel, stop) = smol::channel::bounded(1);
-            let prompt = |text: &str, planning| Prompt { text: text.into(), planning, effort: None, browser: None };
+            let prompt = |text: &str, planning| Prompt {
+                text: text.into(), planning, effort: None,
+                browser: (!planning).then(|| BrowserRequest { turn: Turn::default(), required: false }),
+            };
+            let mut explicit = prompt("@browser open example.com", false);
+            explicit.browser.as_mut().unwrap().required = true;
+            assert!(session.run_turn(explicit, &events, &approvals, &stop).await.unwrap_err().contains("HTTP MCP"));
             let (result, ()) = smol::future::zip(
                 session.run_turn(prompt("Hello", false), &events, &approvals, &stop),
                 async {

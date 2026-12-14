@@ -2,8 +2,9 @@
 //!
 //! Attachments are kept as files on disk (dropped files keep their original
 //! path, clipboard images are written to a session temp directory) so the
-//! GPU image element can load them lazily and the agent CLI can receive a
-//! plain path in the prompt.
+//! app can create bounded previews and still send the original paths or bytes.
+
+pub(crate) mod preview;
 
 use base64::Engine as _;
 use std::io::Read as _;
@@ -139,12 +140,37 @@ fn attachment_from_token(token: &str) -> Option<AttachedFile> {
     from_path(Path::new(&percent_decode(&token)))
 }
 
-fn read_header(path: &Path) -> Option<Vec<u8>> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut header = vec![0u8; 1024];
-    let read = file.read(&mut header).ok()?;
-    header.truncate(read);
-    Some(header)
+/// The initial selection resolves legitimate symlinks. Reject replacements
+/// (including FIFOs) on the actual handle used to probe, preview or send.
+fn open_image_file(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), &'static str> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // A staged path may have been replaced since it was selected.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|_| "could not open image")?;
+    let metadata = file.metadata().map_err(|_| "could not inspect image")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("image was replaced by a link");
+        }
+    }
+    if !metadata.is_file() {
+        return Err("not a regular image file");
+    }
+    Ok((file, metadata))
 }
 
 fn has_svg_tag(header: &[u8]) -> bool {
@@ -182,15 +208,19 @@ fn extension_for(format: ImageFormat) -> &'static str {
 type ImageProbe = (Option<(u32, u32)>, Option<&'static str>);
 
 fn probe_dimensions(path: &Path) -> Option<ImageProbe> {
-    // SVGs are rendered by GPUI's SVG path and are not decoded by `image`.
-    if is_svg(path) {
+    use std::io::BufRead as _;
+
+    let (file, _) = open_image_file(path).ok()?;
+    let mut buffer = std::io::BufReader::new(file);
+    let header = buffer.fill_buf().ok()?;
+    if has_svg_extension(path) || has_svg_tag(&header[..header.len().min(1024)]) {
         return Some((None, None));
     }
-
-    let reader = image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?;
+    let mut reader = image::ImageReader::new(buffer);
+    if let Ok(format) = image::ImageFormat::from_path(path) {
+        reader.set_format(format);
+    }
+    let reader = reader.with_guessed_format().ok()?;
     let mime = reader.format().and_then(rpc_mime);
     Some((Some(reader.into_dimensions().ok()?), mime))
 }
@@ -218,37 +248,7 @@ pub(crate) fn encode_rpc_images(
     let mut images = Vec::with_capacity(attachments.len());
     for attachment in attachments {
         let error = |why| format!("{}: {why}", attachment.name);
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            // A staged path may have been replaced since it was selected.
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt as _;
-            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        }
-        let file = options
-            .open(&attachment.path)
-            .map_err(|_| error("could not open image"))?;
-        let metadata = file
-            .metadata()
-            .map_err(|_| error("could not inspect image"))?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt as _;
-            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                return Err(error("image was replaced by a link"));
-            }
-        }
-        if !metadata.is_file() {
-            return Err(error("not a regular image file"));
-        }
+        let (file, metadata) = open_image_file(&attachment.path).map_err(error)?;
         if metadata.len() > remaining as u64 {
             return Err(error("images exceed 8 MiB total"));
         }
@@ -273,12 +273,10 @@ pub(crate) fn encode_rpc_images(
     Ok(images)
 }
 
-fn is_svg(path: &Path) -> bool {
-    let has_svg_extension = path
-        .extension()
+fn has_svg_extension(path: &Path) -> bool {
+    path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
-    has_svg_extension || read_header(path).is_some_and(|header| has_svg_tag(&header))
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
 fn quote_path(path: &Path) -> String {

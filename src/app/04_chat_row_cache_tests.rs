@@ -150,6 +150,73 @@ mod chat_row_cache_tests {
             ChatRow::Message { message, .. } if message.text.ends_with("more more more more more more more more ")));
     }
 
+    fn grouped_reasoning(calls: usize) -> PaneChat {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        for _ in 0..calls {
+            apply(&mut chat, AgentEvent::ToolEnd {
+                id: None, name: "read".into(), output: "contents".into(), failed: false,
+            });
+        }
+        apply(&mut chat, AgentEvent::Thinking("Checking".into()));
+        build(&chat);
+        chat
+    }
+
+    #[test]
+    fn grouped_reasoning_refreshes_only_the_tail_until_a_role_change() {
+        let mut chat = grouped_reasoning(64);
+        let snapshot = build(&chat);
+        let built = snapshot.borrow().built_rows;
+        for _ in 0..3 {
+            apply(&mut chat, AgentEvent::Thinking(" λ".into()));
+            assert_eq!(Arc::strong_count(&chat.messages[64]), 1);
+        }
+        build(&chat);
+        assert_eq!(snapshot.borrow().built_rows - built, 2);
+        assert!(matches!(&snapshot.borrow().rows[65],
+            ChatRow::ToolCall { index: 64, message, live: true } if message.text == "Checking λ λ λ"));
+        // A structural event before the next frame must discard the fast path.
+        apply(&mut chat, AgentEvent::Thinking(" done".into()));
+        apply(&mut chat, AgentEvent::Text("Answer".into()));
+        build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[..], [
+            ChatRow::ToolGroup { open: false, live: false, .. },
+            ChatRow::Message { index: 65, message, .. }, ChatRow::Running(_),
+        ] if message.text == "Answer"));
+        assert_eq!(chat.messages[64].text, "Checking λ λ λ done");
+    }
+
+    #[test]
+    #[ignore = "manual grouped reasoning row-cache comparison"]
+    fn grouped_reasoning_row_benchmark() {
+        for calls in [16, 512] {
+            for rewind in [true, false] {
+                let mut samples = [0; 11];
+                let mut rebuilt = 0;
+                for sample in &mut samples {
+                    let mut chat = grouped_reasoning(calls);
+                    let cache = build(&chat);
+                    let before = cache.borrow().built_rows;
+                    let start = std::time::Instant::now();
+                    for _ in 0..128 {
+                        if rewind {
+                            chat.invalidate_message_row(calls);
+                        }
+                        chat.apply_stream_delta(AgentEvent::Thinking(" λ".into()), 0, false, false);
+                        publish_chat_stream(&mut chat.messages[calls]);
+                        std::hint::black_box(build(&chat));
+                    }
+                    *sample = start.elapsed().as_micros();
+                    rebuilt = cache.borrow().built_rows - before;
+                    assert_eq!(chat.messages[calls].text, format!("Checking{}", " λ".repeat(128)));
+                    assert_eq!(cache.borrow().rows.len(), calls + 3);
+                }
+                samples.sort_unstable();
+                eprintln!("grouped reasoning calls={calls} force_rewind={rewind} updates=128 rows={rebuilt} n=11 p50={}us", samples[5]);
+            }
+        }
+    }
+
     #[test]
     fn activity_stays_open_between_requests_until_the_group_ends() {
         let mut chat = PaneChat { running: true, ..Default::default() };
@@ -205,8 +272,21 @@ mod chat_row_cache_tests {
                 chat.list_state.scroll_to(gpui::ListOffset { item_ix: 2, offset_in_item: px(7.0) });
             }
         }
-        apply(&mut chat, AgentEvent::Text("answer".into()));
         let snapshot = build(&chat);
+        let built = snapshot.borrow().built_rows;
+        let address = Arc::as_ptr(&chat.messages[3]);
+        apply(&mut chat, AgentEvent::ToolUpdate {
+            id: Some("two".into()), name: "read".into(), output: "in progress".into(),
+        });
+        assert_eq!(Arc::as_ptr(&chat.messages[3]), address);
+        assert_eq!(Arc::strong_count(&chat.messages[3]), 1);
+        build(&chat);
+        assert_eq!(snapshot.borrow().built_rows - built, 2);
+        assert!(matches!(&snapshot.borrow().rows[4], ChatRow::ToolCall { message, .. }
+            if message.tool.as_ref().unwrap().output == "in progress"));
+        assert!(snapshot.borrow().activity.as_ref().unwrap().tooltip.contains("in progress"));
+        apply(&mut chat, AgentEvent::Text("answer".into()));
+        build(&chat);
         snapshot.borrow_mut().sync_scroll_rows(&chat.list_state, 6, false);
         assert_eq!(chat.list_state.logical_scroll_top(), gpui::ListOffset { item_ix: 3, offset_in_item: px(7.0) },
             "the first call remains the reader's anchor when a summary is inserted above it");
@@ -221,10 +301,12 @@ mod chat_row_cache_tests {
             },
         );
         build(&chat);
-        assert!(matches!(&snapshot.borrow().rows[2],
-            ChatRow::ToolGroup { messages, live: true, open: true, .. }
-                if messages[0].tool.as_ref().unwrap().output.as_ref() == "contents"
-                    && messages[1].tool.as_ref().unwrap().state == ToolState::Running));
+        assert!(matches!(&snapshot.borrow().rows[2..5], [
+            ChatRow::ToolGroup { live: true, open: true, .. },
+            ChatRow::ToolCall { message: first, .. },
+            ChatRow::ToolCall { message: second, .. },
+        ] if first.tool.as_ref().unwrap().output.as_ref() == "contents"
+            && second.tool.as_ref().unwrap().state == ToolState::Running));
         apply(&mut chat, AgentEvent::ToolEnd {
             id: Some("two".into()),
             name: "read".into(),
@@ -284,8 +366,8 @@ mod chat_row_cache_tests {
         chat.invalidate_message_row(2);
         build(&chat);
         assert!(
-            matches!(&snapshot.borrow().rows[2], ChatRow::ToolGroup { messages, .. }
-            if messages[0].tool.as_ref().unwrap().expanded)
+            matches!(&snapshot.borrow().rows[3], ChatRow::ToolCall { message, .. }
+            if message.tool.as_ref().unwrap().expanded)
         );
         chat.running = true;
         build(&chat);
@@ -528,12 +610,16 @@ mod chat_row_cache_tests {
     #[test]
     fn releasing_row_cache_preserves_list_count_and_scroll_anchor() {
         let mut chat = PaneChat::default();
-        for i in 0..4 {
-            chat.messages.push(Arc::new(ChatMessage::new(
-                ChatRole::Status,
-                format!("Status {i}"),
-            )));
-        }
+        let fixture = tempfile::tempdir().unwrap();
+        let mut log = conversations::Log::at_path(fixture.path().join("anchor.jsonl"), u64::MAX);
+        log.append_user("prompt");
+        log.append_event(&AgentEvent::Text("first".into()));
+        let thought = "λ".repeat(STREAM_LIVE_BYTES);
+        log.append_event(&AgentEvent::Thinking(thought.clone()));
+        log.append_event(&AgentEvent::Thinking(" done".into()));
+        log.append_event(&AgentEvent::Text("interrupted".into()));
+        log.flush();
+        chat.messages = conversations::restore(log.path()).messages;
         let key = 42;
         build(&chat);
         chat.list_source(false).sync_rows(4, key);
@@ -545,9 +631,17 @@ mod chat_row_cache_tests {
 
         let dropped = chat.row_cache.borrow_mut().release_cached();
         assert_eq!(dropped.rows.len(), 4);
+        drop(dropped);
         assert!(chat.row_cache.borrow().rows.is_empty());
 
-        build(&chat);
+        let rows = build(&chat);
+        let anchored = &chat.messages[anchor.item_ix];
+        assert!(matches!(&rows.borrow().rows[anchor.item_ix], ChatRow::Message { message, .. }
+            if Arc::ptr_eq(message, anchored) && message.role == ChatRole::Thinking));
+        assert_eq!(anchored.text, format!("{thought} done"));
+        assert!(anchored.stream.is_none() && !anchored.expanded);
+        assert_eq!(anchored.markdown().len(), anchored.text.len());
+        assert!(chat.messages[3].stream.is_none());
         chat.list_source(false).sync_rows(4, key);
         assert_eq!(chat.list_state.item_count(), 4);
         assert_eq!(chat.list_state.logical_scroll_top(), anchor);

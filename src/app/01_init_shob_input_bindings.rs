@@ -156,14 +156,15 @@ enum ChatRole {
 struct ChatMessage {
     role: ChatRole,
     text: String,
-    tool: Option<ChatTool>,
+    // Most history rows have neither a tool nor a live stream.
+    tool: Option<Box<ChatTool>>,
     plan_id: Option<String>,
     expanded: bool,
     /// Settled blocks retain their render cache as the unfinished tail changes.
     streaming: bool,
     /// Cached split refreshed when a delta arrives, never during rendering.
     /// Only the unfinished suffix needs boundary scanning.
-    stream: Option<StreamView>,
+    stream: Option<Box<StreamView>>,
     /// Shared, immutable completed document (also used by replayed messages).
     markdown: std::sync::OnceLock<MarkdownBlocks>,
     literal: std::sync::OnceLock<SharedString>,
@@ -351,7 +352,7 @@ impl ChatMessage {
         self.markdown
             .get_or_init(|| {
                 let document = MarkdownBlocks::default();
-                document.finish(SharedString::from(self.text.clone()));
+                document.finish(SharedString::from(self.text.as_str()));
                 document
             })
             .clone()

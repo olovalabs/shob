@@ -340,6 +340,14 @@ impl QueuedWriter {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) fn send_owned_with_completion(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<WriteCompletion, String> {
+        self.enqueue(Cow::Owned(bytes), true)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn send_with_completion(&self, bytes: &[u8]) -> Result<WriteCompletion, String> {
         self.enqueue(Cow::Borrowed(bytes), true)
             .map_err(|error| error.to_string())
@@ -522,7 +530,9 @@ mod tests {
             entering.recv_timeout(Duration::from_secs(2)).unwrap(),
             b"key"
         );
-        let second = writer.send_with_completion(b"query").unwrap();
+        let second = writer
+            .send_owned_with_completion(b"query".to_vec())
+            .unwrap();
         assert!(writer.send(b"third").is_err());
         let mut first_wait = std::pin::pin!(first.wait());
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());

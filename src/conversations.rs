@@ -2,9 +2,9 @@
 //!
 //! Each pane (and each selected model within it) owns a JSONL file under
 //! `<data>/conversations/<pane-uid>/`. Appending raw events rather than a
-//! rendered transcript keeps writes cheap during streaming, and replaying the
-//! events through the same reducer (`push_chat_event`) rebuilds exactly what
-//! the UI showed before the restart.
+//! rendered transcript keeps writes cheap during streaming. Replay coalesces
+//! text without constructing live previews, and reuses the chat reducer for
+//! tool and control events.
 
 use crate::agent_auth::{AgentModel, ModelBackend};
 use crate::agent_bridge::AgentEvent;
@@ -539,6 +539,12 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
                 messages.push(std::sync::Arc::new(ChatMessage::new(role, text)))
             }
             Entry::Event { event, at_ms } => match event {
+                AgentEvent::Text(text) => {
+                    replay_delta(messages, ChatRole::Assistant, text, at_ms);
+                }
+                AgentEvent::Thinking(text) => {
+                    replay_delta(messages, ChatRole::Thinking, text, at_ms);
+                }
                 AgentEvent::Usage(usage) => restored.usage.record(&usage, at_ms),
                 AgentEvent::PiSessionStats(stats) => restored.usage.record_pi_stats(&stats, at_ms),
                 AgentEvent::ContextUpdate(update) => restored.usage.record_snapshot(&update, at_ms),
@@ -561,6 +567,23 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
     normalize_replay(messages);
     restored.counts.update(messages);
     restored
+}
+
+// Replay has no live reader. Keep only the canonical text and let the first
+// visible render initialize Markdown, including interrupted reasoning.
+fn replay_delta(
+    messages: &mut Vec<Arc<ChatMessage>>,
+    role: ChatRole,
+    text: String,
+    at_ms: Option<u64>,
+) {
+    if let Some(last) = messages.last_mut().filter(|message| message.role == role) {
+        Arc::make_mut(last).text.push_str(&text);
+    } else {
+        let mut message = ChatMessage::new(role, text);
+        message.source_timestamp = at_ms;
+        messages.push(Arc::new(message));
+    }
 }
 
 #[cfg(test)]
@@ -870,12 +893,14 @@ fn read_snapshot(file: &mut File, len: u64, max_bytes: u64) -> io::Result<String
 
 /// State that was mid-flight when the app quit must not look live after a
 /// restart: no streaming message and no spinning tool calls.
-fn normalize_replay(messages: &mut [std::sync::Arc<ChatMessage>]) {
+fn normalize_replay(messages: &mut [Arc<ChatMessage>]) {
     for message in messages {
-        let message = std::sync::Arc::make_mut(message);
-        message.streaming = false;
-        if let Some(tool) = message.tool.as_mut()
-            && tool.state == ToolState::Running
+        debug_assert!(!message.streaming && message.stream.is_none());
+        if message
+            .tool
+            .as_ref()
+            .is_some_and(|tool| tool.state == ToolState::Running)
+            && let Some(tool) = Arc::make_mut(message).tool.as_mut()
         {
             tool.state = ToolState::Unknown;
             tool.expanded = false;

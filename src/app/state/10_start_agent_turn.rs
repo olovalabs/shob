@@ -3,9 +3,14 @@ impl AppState {
     fn start_browser_access(
         &self,
         pane_id: usize,
+        mode: agent_bridge::TurnMode,
         cx: &mut Context<Self>,
-    ) -> Result<smol::channel::Sender<crate::browser_automation::Call>, &'static str> {
+    ) -> Result<Option<smol::channel::Sender<crate::browser_automation::Call>>, &'static str> {
         use crate::browser_automation::{self, Reply};
+
+        if mode == agent_bridge::TurnMode::Plan {
+            return Ok(None);
+        }
 
         let generation = self
             .pane_ref(pane_id)
@@ -64,7 +69,7 @@ impl AppState {
             }
         })
         .detach();
-        Ok(sender)
+        Ok(Some(sender))
     }
 
     fn start_agent_turn(
@@ -126,14 +131,12 @@ impl AppState {
         }
         let sent_at = crate::stream_timing::enabled().then(std::time::Instant::now);
         let save_history = self.settings.restore.agent_history;
-        let uses_browser = mode == agent_bridge::TurnMode::Chat && agent_bridge::has_browser_mention(&prompt);
-        let browser = self
-            .browser_install
-            .path()
-            .filter(|_| uses_browser && !crate::browser_automation::SUPPORTED)
-            .map(Path::to_path_buf);
+        let needs_helper = !crate::browser_automation::SUPPORTED
+            && mode == agent_bridge::TurnMode::Chat
+            && agent_bridge::has_browser_mention(&prompt);
+        let browser = self.browser_install.path().filter(|_| needs_helper).map(Path::to_path_buf);
         #[cfg(embedded_browser)]
-        let browser_access = uses_browser.then(|| self.start_browser_access(pane_id, cx));
+        let browser_access = self.start_browser_access(pane_id, mode, cx);
         let system_prompt_suffix = stream_artifact::prompt_suffix(
             &prompt,
             self.bot_for_pane(pane_id).map(|bot| &bot.system_prompt),
@@ -155,13 +158,13 @@ impl AppState {
         pane.chat.retry_prompt = (mode != agent_bridge::TurnMode::ImplementPlan).then(|| RetryPrompt {
             text: prompt.clone(), images: images.clone(), model: pane.chat.selected_model.clone(), mode, resume: false,
         });
-        if uses_browser && !crate::browser_automation::SUPPORTED && browser.is_none() {
+        if needs_helper && browser.is_none() {
             pane.chat.startup_error = Some(browser::INSTALL_REQUIRED.into());
             cx.notify();
             return false;
         }
         #[cfg(embedded_browser)]
-        let browser_sender = match browser_access.transpose() {
+        let browser_sender = match browser_access {
             Ok(sender) => sender,
             Err(error) => {
                 pane.chat.startup_error = Some(error.into());

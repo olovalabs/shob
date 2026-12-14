@@ -1,22 +1,28 @@
 impl AppState {
     fn should_prefetch_agent_catalog(&self, agent_running: bool) -> bool {
         let catalog = &self.agent_catalog;
-        let active_picker_uses_live = self.open_agent_auth_pane()
+        if catalog.loaded || catalog.pending.is_some() || catalog.error.is_some() {
+            return false;
+        }
+        // An empty welcome pane cannot send until the picker loads its models.
+        // Restored native selectors still need capabilities and legacy Pi import
+        // before the user opens Models. ACP has its own discovery path.
+        if !agent_running && !self.active_session().is_some_and(|session| {
+            session.panes.iter().any(|pane| {
+                !pane.tool_panel && pane.chat.active
+                    && pane.chat.selected_model.as_ref().is_some_and(|model| !model.is_acp())
+            })
+        }) {
+            return false;
+        }
+        !self.open_agent_auth_pane()
             .and_then(|id| self.pane_ref(id))
             .and_then(|pane| pane.chat.auth.as_ref().map(|auth| (pane, auth)))
             .is_some_and(|(pane, auth)| {
                 auth.page == AgentDialogPage::Models
                     && (auth.live_models_pending.is_some()
                         || self.valid_live_model_catalog(pane, auth).is_some())
-            });
-        !active_picker_uses_live
-            && !catalog.loaded
-            && catalog.pending.is_none()
-            && catalog.error.is_none()
-            && (agent_running
-                || self.active_session().is_some_and(|session| {
-                    session.panes.iter().any(|pane| !pane.tool_panel && pane.chat.active)
-                }))
+            })
     }
 
     fn prefetch_agent_catalog(&mut self, agent_running: bool) -> bool {
@@ -665,9 +671,12 @@ impl AppState {
             for session in &mut project.sessions {
                 for pane in &mut session.panes {
                     let visible = Some(session.id) == selected;
-                    let (terminal_hibernated, alt_screen) = {
+                    let (terminal_dormant, alt_screen) = {
                         let terminal = pane.terminal.read(cx);
-                        (terminal.is_hibernated(), terminal.is_alt_screen())
+                        (
+                            terminal.is_hibernated() || terminal.has_pending_scrollback(),
+                            terminal.is_alt_screen(),
+                        )
                     };
                     if visible || pane.has_live_work() {
                         pane.idle_resources_released = false;
@@ -688,7 +697,7 @@ impl AppState {
                     // schedule, so an emptied grid would not come back by
                     // itself, and no process is ever stalled or killed behind
                     // the person's back.
-                    let quiescent = !terminal_hibernated
+                    let quiescent = !terminal_dormant
                         && !pane.command_running
                         && pane.preview_owner.is_none()
                         && !pane.tool_panel

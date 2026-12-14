@@ -9,16 +9,14 @@ use crate::input::RopeExt;
 #[derive(Debug, Clone)]
 pub(super) struct LineItem {
 
-    line: Rope,
-
-    pub(super) wrapped_lines: Vec<Range<usize>>,
+    pub(super) wrapped_lines: SmallVec<[Range<usize>; 1]>,
 }
 
 impl LineItem {
 
     #[inline]
     pub(super) fn len(&self) -> usize {
-        self.line.len()
+        self.wrapped_lines.last().map_or(0, |range| range.end)
     }
 
     #[inline]
@@ -39,6 +37,29 @@ pub(super) struct LongestRow {
     pub len: usize,
 }
 
+impl LongestRow {
+    // A long line can span multiple rope leaves. Count bytes without flattening them.
+    fn scan(text: ropey::RopeSlice<'_>, mut row: usize) -> Self {
+        let mut longest = Self { row, len: 0 };
+        let mut len = 0;
+        for chunk in text.chunks() {
+            let mut parts = chunk.split('\n');
+            len += parts.next().unwrap().len();
+            for part in parts {
+                if len > longest.len {
+                    longest = Self { row, len };
+                }
+                row += 1;
+                len = part.len();
+            }
+        }
+        if len > longest.len {
+            longest = Self { row, len };
+        }
+        longest
+    }
+}
+
 pub(super) struct TextWrapper {
     text: Rope,
 
@@ -50,6 +71,7 @@ pub(super) struct TextWrapper {
 
     pub(super) longest_row: LongestRow,
 
+    // Only soft-wrapped text needs per-line geometry. The rope already indexes LF rows.
     pub(super) lines: Vec<LineItem>,
 
     _initialized: bool,
@@ -82,7 +104,7 @@ impl TextWrapper {
 
     #[inline]
     pub(super) fn line(&self, row: usize) -> Option<&LineItem> {
-        self.lines.iter().skip(row).next()
+        self.lines.get(row)
     }
 
     pub(super) fn set_wrap_width(&mut self, wrap_width: Option<Pixels>, cx: &mut App) {
@@ -101,14 +123,15 @@ impl TextWrapper {
 
         self.font = font;
         self.font_size = font_size;
-        self.update_all(&self.text.clone(), cx);
+        if self._initialized && self.wrap_width.is_some() {
+            self.update_all(&self.text.clone(), cx);
+        }
     }
 
     pub(super) fn prepare_if_need(&mut self, text: &Rope, cx: &mut App) {
         if self._initialized {
             return;
         }
-        self._initialized = true;
         self.update_all(text, cx);
     }
 
@@ -116,16 +139,21 @@ impl TextWrapper {
         &mut self,
         changed_text: &Rope,
         range: &Range<usize>,
-        new_text: &Rope,
+        inserted_len: usize,
         cx: &mut App,
     ) {
+        if self.wrap_width.is_none() {
+            self.update_unwrapped(changed_text, range, inserted_len);
+            return;
+        }
+
         let mut line_wrapper = cx
             .text_system()
             .line_wrapper(self.font.clone(), self.font_size);
         self._update(
             changed_text,
             range,
-            new_text,
+            inserted_len,
             &mut |line_str, wrap_width| {
                 line_wrapper
                     .wrap_line(&[LineFragment::text(line_str)], wrap_width, gpui::IndentAdjustment::NoIndent)
@@ -134,11 +162,51 @@ impl TextWrapper {
         );
     }
 
+    fn update_unwrapped(&mut self, text: &Rope, range: &Range<usize>, inserted_len: usize) {
+        if !self._initialized || (range.start == 0 && range.end == self.text.len()) {
+            self.longest_row = LongestRow::scan(text.slice(..), 0);
+        } else {
+            let first = self.text.offset_to_point(range.start).row;
+            let old_end = self.text.offset_to_point(range.end).row;
+            let new_end = text.offset_to_point(range.start + inserted_len).row;
+            let start = text.line_start_offset(first);
+            let end = text.line_end_offset(new_end);
+            let changed = LongestRow::scan(text.slice(start..end), first);
+            if (first..=old_end).contains(&self.longest_row.row) {
+                self.longest_row = if changed.len < self.longest_row.len {
+                    LongestRow::scan(text.slice(..), 0)
+                } else {
+                    changed
+                };
+            } else if changed.len > self.longest_row.len {
+                self.longest_row = changed;
+            } else if self.longest_row.row > old_end {
+                self.longest_row.row = self.longest_row.row - old_end + new_end;
+            }
+        }
+        self.lines = Vec::new();
+        self.soft_lines = text.lines_len();
+        self.text = text.clone();
+        self._initialized = true;
+    }
+
+    pub(super) fn is_unwrapped(&self) -> bool {
+        self.wrap_width.is_none()
+    }
+
+    pub(super) fn display_row_start(&self, row: usize) -> usize {
+        if self.is_unwrapped() {
+            row
+        } else {
+            self.lines.iter().take(row).map(LineItem::lines_len).sum()
+        }
+    }
+
     fn _update<F>(
         &mut self,
         changed_text: &Rope,
         range: &Range<usize>,
-        new_text: &Rope,
+        inserted_len: usize,
         wrap_line: &mut F,
     ) where
         F: FnMut(&str, Pixels) -> Vec<gpui::Boundary>,
@@ -149,24 +217,19 @@ impl TextWrapper {
         let end_row = self.text.offset_to_point(range.end).row;
         let end_row = end_row.min(self.lines.len().saturating_sub(1));
         let new_start_row = changed_text.offset_to_point(range.start).row;
-        let new_start_offset = changed_text.line_start_offset(new_start_row);
         let new_end_row = changed_text
-            .offset_to_point(range.start + new_text.len())
+            .offset_to_point(range.start + inserted_len)
             .row;
-        let new_end_offset = changed_text.line_end_offset(new_end_row);
-        let new_range = new_start_offset..new_end_offset;
-
-        let mut new_lines = vec![];
+        let mut new_lines = Vec::with_capacity(new_end_row - new_start_row + 1);
         let mut longest_row = LongestRow { row: start_row, len: 0 };
         let mut added_soft_lines = 0;
         let wrap_width = self.wrap_width;
 
-        for (ix, line) in Rope::from(changed_text.slice(new_range))
-            .iter_lines()
-            .enumerate()
-        {
-            let line_str = line.to_string();
-            let mut wrapped_lines = vec![];
+        for row in new_start_row..=new_end_row {
+            let ix = row - new_start_row;
+            let line = changed_text.slice_line(row);
+            let line_str: std::borrow::Cow<'_, str> = line.into();
+            let mut wrapped_lines = SmallVec::new();
             let mut prev_boundary_ix = 0;
 
             if line.len() > longest_row.len {
@@ -186,13 +249,11 @@ impl TextWrapper {
             }
 
             added_soft_lines += wrapped_lines.len();
-            new_lines.push(LineItem {
-                line: Rope::from(line),
-                wrapped_lines,
-            });
+            new_lines.push(LineItem { wrapped_lines });
         }
 
         if self.lines.is_empty() {
+            self.soft_lines = 0;
             self.lines = new_lines;
         } else {
             let old_rows_end = end_row + 1;
@@ -226,26 +287,25 @@ impl TextWrapper {
             }
         }
 
+        self._initialized = true;
         self.text = changed_text.clone();
         self.soft_lines += added_soft_lines;
         self.longest_row = longest_row;
     }
 
     fn update_all(&mut self, text: &Rope, cx: &mut App) {
-        self.update(text, &(0..text.len()), &text, cx);
+        self.update(text, &(0..text.len()), text.len(), cx);
     }
 
     pub(crate) fn offset_to_display_point(&self, offset: usize) -> DisplayPoint {
-        let row = self.text.offset_to_point(offset).row;
+        let point = self.text.offset_to_point(offset);
+        let row = point.row;
+        if self.is_unwrapped() {
+            return DisplayPoint::new(row, 0, point.column);
+        }
         let start = self.text.line_start_offset(row);
         let line = &self.lines[row];
-
-        let mut wrapped_row = self
-            .lines
-            .iter()
-            .take(row)
-            .map(|l| l.lines_len())
-            .sum::<usize>();
+        let wrapped_row = self.display_row_start(row);
 
         let local_offset = offset.saturating_sub(start);
         for (ix, range) in line.wrapped_lines.iter().enumerate() {
@@ -264,6 +324,10 @@ impl TextWrapper {
     }
 
     pub(crate) fn display_point_to_offset(&self, point: DisplayPoint) -> usize {
+        if self.is_unwrapped() {
+            return self.text.line_start_offset(point.row)
+                + point.column.min(self.text.line_len(point.row));
+        }
         let mut wrapped_row = 0;
         for (row, line) in self.lines.iter().enumerate() {
             if wrapped_row + line.lines_len() > point.row {
@@ -483,7 +547,7 @@ mod tests {
             fallbacks: None,
         };
 
-        let mut wrapper = TextWrapper::new(font, px(14.), None);
+        let mut wrapper = TextWrapper::new(font, px(14.), Some(px(100.)));
         let mut text = Rope::from(
             "Hello, 世界!\r\nThis is second line.\nThis is third line.\n这里是第 4 行。",
         );
@@ -509,7 +573,7 @@ mod tests {
             assert_eq!(actual_lines, expected_lines);
         }
 
-        wrapper._update(&text, &(0..text.len()), &text, &mut fake_wrap_line);
+        wrapper._update(&text, &(0..text.len()), text.len(), &mut fake_wrap_line);
         assert_eq!(wrapper.lines.len(), 4);
         assert_wrapper_lines(
             &text,
@@ -525,7 +589,7 @@ mod tests {
         let range = text.len()..text.len();
         let new_text = "New text";
         text.replace(range.clone(), new_text);
-        wrapper._update(&text, &range, &Rope::from(new_text), &mut fake_wrap_line);
+        wrapper._update(&text, &range, new_text.len(), &mut fake_wrap_line);
         assert_eq!(
             text.to_string(),
             "Hello, 世界!\r\nThis is second line.\nThis is third line.\n这里是第 4 行。New text"
@@ -546,7 +610,7 @@ mod tests {
         let range = 0..5;
         let new_text = "AAA";
         text.replace(range.clone(), new_text);
-        wrapper._update(&text, &range, &Rope::from(new_text), &mut fake_wrap_line);
+        wrapper._update(&text, &range, new_text.len(), &mut fake_wrap_line);
         assert_eq!(
             text.to_string(),
             "AAA, 世界!\r\nThis is second line.\nThis is third line.\n这里是第 4 行。New text"
@@ -567,7 +631,7 @@ mod tests {
         let end_offset = text.line_end_offset(1);
         let range = start_offset..end_offset + 1;
         text.replace(range.clone(), "");
-        wrapper._update(&text, &range, &Rope::from(""), &mut fake_wrap_line);
+        wrapper._update(&text, &range, 0, &mut fake_wrap_line);
         assert_eq!(
             text.to_string(),
             "AAA, 世界!\r\nThis is third line.\n这里是第 4 行。New text"
@@ -586,7 +650,7 @@ mod tests {
         let range = text.line_start_offset(0)..text.line_end_offset(1) + 1;
         let new_text = "This is a new line.\nThis is new line 2.\n";
         text.replace(range.clone(), new_text);
-        wrapper._update(&text, &range, &Rope::from(new_text), &mut fake_wrap_line);
+        wrapper._update(&text, &range, new_text.len(), &mut fake_wrap_line);
         assert_eq!(
             text.to_string(),
             "This is a new line.\nThis is new line 2.\n这里是第 4 行。New text"
@@ -605,7 +669,7 @@ mod tests {
         let range = text.len()..text.len();
         let new_text = "\nThis is a new line at the end.";
         text.replace(range.clone(), new_text);
-        wrapper._update(&text, &range, &Rope::from(new_text), &mut fake_wrap_line);
+        wrapper._update(&text, &range, new_text.len(), &mut fake_wrap_line);
         assert_eq!(
             text.to_string(),
             "This is a new line.\nThis is new line 2.\n这里是第 4 行。New text\nThis is a new line at the end."
@@ -625,7 +689,7 @@ mod tests {
         let range = 0..0;
         let new_text = "This is a new line at the beginning.\n";
         text.replace(range.clone(), new_text);
-        wrapper._update(&text, &range, &Rope::from(new_text), &mut fake_wrap_line);
+        wrapper._update(&text, &range, new_text.len(), &mut fake_wrap_line);
         assert_eq!(
             text.to_string(),
             "This is a new line at the beginning.\nThis is a new line.\nThis is new line 2.\n这里是第 4 行。New text\nThis is a new line at the end."
@@ -646,20 +710,76 @@ mod tests {
         let range = 0..text.len();
         let new_text = "";
         text.replace(range.clone(), new_text);
-        wrapper._update(&text, &range, &Rope::from(new_text), &mut fake_wrap_line);
+        wrapper._update(&text, &range, new_text.len(), &mut fake_wrap_line);
         assert_eq!(text.to_string(), "");
         assert_eq!(wrapper.lines.len(), 1);
-        assert_eq!(wrapper.lines[0].wrapped_lines, vec![0..0]);
+        assert_eq!(wrapper.lines[0].wrapped_lines.as_slice(), &[0..0]);
 
         let range = 0..text.len();
         let new_text = "This is a full text.\nThis is a second line.";
         text.replace(range.clone(), new_text);
-        wrapper._update(&text, &range, &text, &mut fake_wrap_line);
+        wrapper._update(&text, &range, text.len(), &mut fake_wrap_line);
         assert_eq!(
             text.to_string(),
             "This is a full text.\nThis is a second line."
         );
         assert_eq!(wrapper.lines.len(), 2);
+    }
+
+    #[test]
+    fn unwrapped_rows_share_the_source_across_edits_and_wrap_changes() {
+        let mut wrapper = TextWrapper::new(gpui::font("Arial"), px(14.), None);
+        let mut text = Rope::from(format!("a\r\n\n{}\n終\n", "é".repeat(1200)));
+        wrapper.update_unwrapped(&text, &(0..0), text.len());
+        assert_eq!(wrapper.lines.capacity(), 0);
+        assert_eq!(wrapper.len(), 5);
+        assert_eq!((wrapper.longest_row.row, wrapper.longest_row.len), (2, 2400));
+
+        for offset in [0, 1, 2, 3, 4, 6, text.len() - 1, text.len()] {
+            let point = wrapper.offset_to_display_point(offset);
+            assert_eq!(wrapper.display_point_to_offset(point), offset);
+            assert_eq!(point.local_row, 0);
+        }
+        text.replace(0..0, "before\n");
+        wrapper.update_unwrapped(&text, &(0..0), 7);
+        assert_eq!(wrapper.longest_row.row, 3);
+        let range = text.line_start_offset(3)..text.line_end_offset(3);
+        text.replace(range.clone(), "b");
+        wrapper.update_unwrapped(&text, &range, 1);
+        assert_eq!((wrapper.longest_row.row, wrapper.longest_row.len), (0, 6));
+
+        wrapper.wrap_width = Some(px(90.));
+        wrapper._update(&text, &(0..text.len()), text.len(), &mut |_, _| vec![]);
+        assert_eq!(wrapper.len(), text.lines_len());
+        assert!(wrapper.lines.iter().all(|line| !line.wrapped_lines.spilled()));
+        wrapper.wrap_width = None;
+        wrapper.update_unwrapped(&text, &(0..text.len()), text.len());
+        assert_eq!(wrapper.lines.capacity(), 0);
+        assert_eq!(wrapper.len(), text.lines_len());
+    }
+
+    #[test]
+    #[ignore = "manual editor row-index benchmark"]
+    fn unwrapped_editor_row_benchmark() {
+        for rows in [1024, 65_536] {
+            let source = (" ".repeat(131_072 / rows - 1) + "\n").repeat(rows);
+            let text = Rope::from(&source[..source.len() - 1]);
+            let mut wrapper = TextWrapper::new(gpui::font("Arial"), px(14.), None);
+            let start = std::time::Instant::now();
+            wrapper.update_unwrapped(&text, &(0..0), text.len());
+            let prepare = start.elapsed();
+            assert_eq!(wrapper.lines.capacity(), 0);
+            assert_eq!(wrapper.len(), rows);
+            let start = std::time::Instant::now();
+            for _ in 0..1000 {
+                let p = wrapper.offset_to_display_point(std::hint::black_box(text.len()));
+                assert_eq!(wrapper.display_point_to_offset(p), text.len());
+            }
+            eprintln!(
+                "rows={rows} bytes={} row_slots={} prepare={prepare:?} eof_roundtrips_1000={:?}",
+                text.len(), wrapper.lines.capacity(), start.elapsed()
+            );
+        }
     }
 
     #[test]
@@ -675,7 +795,7 @@ mod tests {
         };
         let mut replace = |range: Range<usize>, replacement: &str, expected| {
             text.replace(range.clone(), replacement);
-            wrapper._update(&text, &range, &Rope::from(replacement), &mut wrap);
+            wrapper._update(&text, &range, replacement.len(), &mut wrap);
             let actual = (wrapper.longest_row.row, wrapper.longest_row.len, wrapper.len());
             assert_eq!(actual, expected);
         };
@@ -713,30 +833,26 @@ mod tests {
             fallbacks: None,
         };
 
-        let mut wrapper = TextWrapper::new(font, px(14.), None);
+        let mut wrapper = TextWrapper::new(font, px(14.), Some(px(100.)));
         wrapper.text = Rope::from(
             "Hello, 世界!\r\nThis is second line.\nThis is third line.\n这里是第 4 行。",
         );
         wrapper.lines = vec![
 
             LineItem {
-                line: Rope::from("Hello, 世界!\r"),
-                wrapped_lines: vec![0..15],
+                wrapped_lines: smallvec::smallvec![0..15],
             },
 
             LineItem {
-                line: Rope::from("This is second line."),
-                wrapped_lines: vec![0..10, 10..20],
+                wrapped_lines: smallvec::smallvec![0..10, 10..20],
             },
 
             LineItem {
-                line: Rope::from("This is third line."),
-                wrapped_lines: vec![0..9, 9..15, 15..20],
+                wrapped_lines: smallvec::smallvec![0..9, 9..15, 15..20],
             },
 
             LineItem {
-                line: Rope::from("这里是第 4 行。"),
-                wrapped_lines: vec![0..22],
+                wrapped_lines: smallvec::smallvec![0..22],
             },
         ];
 

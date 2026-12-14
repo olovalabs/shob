@@ -64,7 +64,6 @@ impl TextElement {
 
         let line_height = last_layout.line_height;
         let visible_range = &last_layout.visible_range;
-        let lines = &last_layout.lines;
         let text_wrapper = &state.text_wrapper;
         let line_number_width = last_layout.line_number_width;
 
@@ -82,7 +81,6 @@ impl TextElement {
             cursor = state.text.offset_to_char_index(cursor);
         }
 
-        let mut current_row = None;
         let mut scroll_offset = state.scroll_handle.offset();
         let mut cursor_bounds = None;
 
@@ -94,65 +92,24 @@ impl TextElement {
             BOTTOM_MARGIN_ROWS * line_height
         };
 
-        let mut cursor_pos = None;
-        let mut cursor_start = None;
-        let mut cursor_end = None;
-
-        let mut prev_lines_offset = 0;
-        let mut offset_y = px(0.);
-        for (ix, wrap_line) in text_wrapper.lines.iter().enumerate() {
-            let row = ix;
-            let line_origin = point(px(0.), offset_y);
-
-            if cursor_pos.is_some() && cursor_start.is_some() && cursor_end.is_some() {
-                break;
-            }
-
-            let in_visible_range = ix >= visible_range.start;
-            if let Some(line) = in_visible_range
-                .then(|| lines.get(ix.saturating_sub(visible_range.start)))
-                .flatten()
-            {
-                if cursor_pos.is_none() {
-                    let offset = cursor.saturating_sub(prev_lines_offset);
-                    if let Some(pos) = line.position_for_index(offset, line_height) {
-                        current_row = Some(row);
-                        cursor_pos = Some(line_origin + pos);
-                    }
-                }
-                if cursor_start.is_none() {
-                    let offset = selected_range.start.saturating_sub(prev_lines_offset);
-                    if let Some(pos) = line.position_for_index(offset, line_height) {
-                        cursor_start = Some(line_origin + pos);
-                    }
-                }
-                if cursor_end.is_none() {
-                    let offset = selected_range.end.saturating_sub(prev_lines_offset);
-                    if let Some(pos) = line.position_for_index(offset, line_height) {
-                        cursor_end = Some(line_origin + pos);
-                    }
-                }
-
-                offset_y += line.size(line_height).height;
-
-                prev_lines_offset += line.len() + 1;
+        let position = |offset: usize| {
+            let (row, column) = if state.mode.is_single_line() {
+                (0, offset)
             } else {
-                if prev_lines_offset >= cursor && cursor_pos.is_none() {
-                    current_row = Some(row);
-                    cursor_pos = Some(line_origin);
-                }
-                if prev_lines_offset >= selected_range.start && cursor_start.is_none() {
-                    cursor_start = Some(line_origin);
-                }
-                if prev_lines_offset >= selected_range.end && cursor_end.is_none() {
-                    cursor_end = Some(line_origin);
-                }
-
-                offset_y += wrap_line.height(line_height);
-
-                prev_lines_offset += wrap_line.len() + 1;
-            }
-        }
+                let location = state.text.offset_to_point(offset);
+                (location.row, location.column)
+            };
+            let origin = point(px(0.), text_wrapper.display_row_start(row) * line_height);
+            let pos = match last_layout.line(row) {
+                Some(line) => line.position_for_index(column, line_height).map(|pos| origin + pos),
+                None => Some(origin),
+            };
+            (Some(row), pos)
+        };
+        let (current_row, cursor_pos) = position(cursor);
+        let endpoint = |offset| if offset == cursor { cursor_pos } else { position(offset).1 };
+        let cursor_start = endpoint(selected_range.start);
+        let cursor_end = endpoint(selected_range.end);
 
         if let (Some(cursor_pos), Some(cursor_start), Some(cursor_end)) =
             (cursor_pos, cursor_start, cursor_end)
@@ -364,9 +321,14 @@ impl TextElement {
         };
 
         let mut paths = Vec::new();
-        for (index, range) in ranges.as_ref().iter().enumerate() {
+        let visible = &last_layout.visible_range_offset;
+        let first = ranges.partition_point(|range| range.start < visible.start);
+        for (index, range) in ranges[first..].iter().enumerate() {
+            if range.start >= visible.end {
+                break;
+            }
             if let Some(path) = Self::layout_match_range(range.clone(), last_layout, bounds) {
-                paths.push((path, current_match_ix == index));
+                paths.push((path, current_match_ix == first + index));
             }
         }
 
@@ -456,6 +418,16 @@ impl TextElement {
         } else {
             state.scroll_handle.offset().y
         };
+
+        if state.text_wrapper.is_unwrapped() && total_lines > 0 && line_height > px(0.) {
+            let top = (-scroll_top).max(px(0.));
+            let start = ((top / line_height).ceil() as usize)
+                .saturating_sub(2)
+                .min(total_lines - 1);
+            let end = (((input_height + top) / line_height).ceil() as usize)
+                .clamp(start + 1, total_lines);
+            return (start..end, start * line_height);
+        }
 
         let mut visible_range = 0..total_lines;
         let mut line_bottom = px(0.);
@@ -636,17 +608,19 @@ impl TextElement {
         let mut lines = vec![];
         let mut offset = 0;
         for (ix, line) in visible_text.split("\n").enumerate() {
-            let line_item = text_wrapper
-                .lines
-                .get(visible_range.start + ix)
-                .expect("line should exists in text_wrapper");
-
-            debug_assert_eq!(line_item.len(), line.len());
+            let unwrapped = [0..line.len()];
+            let ranges = match text_wrapper.line(visible_range.start + ix) {
+                Some(item) => {
+                    debug_assert_eq!(item.len(), line.len());
+                    item.wrapped_lines.as_slice()
+                }
+                None => &unwrapped[..],
+            };
 
             let mut line_layout = LineLayout::new();
             let mut wrapped_lines = SmallVec::with_capacity(1);
 
-            for range in &line_item.wrapped_lines {
+            for range in ranges {
                 let line_runs = runs_for_range(runs, offset, &range);
                 let line_runs = if bg_segments.is_empty() {
                     line_runs
@@ -1154,18 +1128,15 @@ impl Element for TextElement {
             cx,
         );
 
+        let state = self.state.downgrade();
         if focused {
-            let state = self.state.clone();
             if Root::read(window, cx).focused_input.as_ref() != Some(&state) {
                 Root::update(window, cx, |root, _, cx| {
                     root.focused_input = Some(state);
                     cx.notify();
                 });
             }
-        }
-
-        if !focused && Root::read(window, cx).focused_input.as_ref() == Some(&self.state) {
-            let state = self.state.clone();
+        } else if Root::read(window, cx).focused_input.as_ref() == Some(&state) {
             window.on_next_frame(move |window, cx| {
                 if !focus_handle.is_focused(window)
                     && Root::read(window, cx).focused_input.as_ref() == Some(&state)

@@ -341,15 +341,26 @@ mod chat_render_isolation_tests {
         });
     }
 
+    struct QueuedTerminalOutput {
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+        queued: std::sync::mpsc::SyncSender<()>,
+    }
+
+    impl std::io::Read for QueuedTerminalOutput {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                let data = b"live output\r\n";
+                buf[..data.len()].copy_from_slice(data);
+                return Ok(data.len());
+            }
+            // The reader enqueues each chunk before asking for the next.
+            self.queued.send(()).unwrap();
+            Ok(0)
+        }
+    }
+
     #[test]
     fn dormant_terminal_input_starts_io_and_completes_without_render() {
-        struct Output(Arc<std::sync::atomic::AtomicUsize>);
-        impl std::io::Read for Output {
-            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                Ok(0)
-            }
-        }
         struct Input(Arc<parking_lot::Mutex<Vec<u8>>>);
         impl std::io::Write for Input {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -360,17 +371,24 @@ mod chat_render_isolation_tests {
                 Ok(())
             }
         }
-        let mut app = TestAppContext::new();
-        let (mut cx, _) = open_app(&mut app);
+        let cx = gpui::TestAppContext::single();
         let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writes = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let terminal = cx.update(|_, cx| {
+        let (queued, received) = std::sync::mpsc::sync_channel(1);
+        // Cross the 128 KiB replay boundary and leave a recognizable tail.
+        let line = format!("{}\r\n", "x".repeat(70));
+        let seed = format!("saved start\r\n{}saved end\r\n", line.repeat(1_900));
+        let terminal = cx.update(|cx| {
             cx.new(|cx| {
-                TerminalView::new(
+                TerminalView::new_with_scrollback(
                     Input(writes.clone()),
-                    Output(reads.clone()),
+                    QueuedTerminalOutput {
+                        reads: reads.clone(),
+                        queued,
+                    },
                     TerminalConfig::default(),
+                    Some(seed.clone()),
                     cx,
                 )
                 .with_start_callback({
@@ -384,18 +402,136 @@ mod chat_render_isolation_tests {
         cx.run_until_parked();
         assert_eq!(reads.load(Ordering::SeqCst), 0);
         assert_eq!(starts.load(Ordering::SeqCst), 0);
+        terminal.read_with(&cx, |term, _| {
+            assert_eq!(term.memory_usage().grid.history_lines, 0);
+            assert!(term.buffer_text(2_000) == seed);
+            assert_eq!(term.buffer_text(1), "saved end\r\n");
+        });
         for text in ["first command\r", "second command\r"] {
-            let completion = cx.update(|_, cx| {
+            let completion = cx.update(|cx| {
                 terminal.update(cx, |terminal, cx| {
                     terminal.release_idle_resources();
                     terminal.send_text_with_completion(text, cx).unwrap()
                 })
             });
+            if text == "first command\r" {
+                // The pending snapshot must survive a save before replay runs.
+                assert!(terminal.read_with(&cx, |term, _| term.buffer_text(2_000)) == seed);
+                received.recv().unwrap();
+            }
+            cx.run_until_parked();
+            cx.background_executor
+                .advance_clock(std::time::Duration::from_millis(16));
             cx.run_until_parked();
             smol::block_on(completion.wait()).unwrap();
         }
+        terminal.read_with(&cx, |term, _| {
+            assert!(term.memory_usage().grid.history_lines > 0);
+            assert!(term.buffer_text(2_000) == format!("{seed}live output\r\n"));
+        });
         assert_eq!(starts.load(Ordering::SeqCst), 1);
         assert_eq!(&*writes.lock(), b"first command\rsecond command\r");
+    }
+
+    #[test]
+    fn terminal_hibernating_during_coalescing_replays_queued_output_once() {
+        let cx = gpui::TestAppContext::single();
+        let (queued, received) = std::sync::mpsc::sync_channel(1);
+        let terminal = cx.update(|cx| {
+            cx.new(|cx| {
+                TerminalView::new_with_scrollback(
+                    std::io::sink(),
+                    QueuedTerminalOutput {
+                        reads: Default::default(),
+                        queued,
+                    },
+                    TerminalConfig::default(),
+                    Some("old snapshot\r\n".into()),
+                    cx,
+                )
+            })
+        });
+        cx.update(|cx| {
+            terminal.update(cx, |term, cx| {
+                assert!(term.hibernate().is_none());
+                term.ensure_started();
+                term.clear(cx);
+            });
+        });
+        received.recv().unwrap();
+        // Drain the queued chunk up to its coalescing timer, without advancing
+        // the test clock. Clear must also have cancelled the scheduled replay.
+        cx.run_until_parked();
+        cx.update(|cx| {
+            terminal.update(cx, |term, _| {
+                assert_eq!(term.hibernate().as_deref(), Some(""));
+            });
+        });
+        assert!(cx.dispatcher.advance_clock_to_next_timer());
+        cx.run_until_parked();
+        cx.update(|cx| {
+            terminal.update(cx, |term, cx| {
+                assert_eq!(term.memory_usage().backlog_bytes, b"live output\r\n".len());
+                assert_eq!(term.buffer_text(2_000), "live output\r\n");
+                term.wake(cx);
+                // The fresh grid cursor is near the top; include all visible rows.
+                assert_eq!(term.buffer_text(2_000), "live output\r\n");
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "headless restored-pane memory and activation cost; no user shell"]
+    fn terminal_dormant_restore_benchmark() {
+        let line = format!("{}\r\n", "x".repeat(70));
+        let seed = line.repeat(2_000);
+        for count in [1, 5, 10] {
+            let cx = gpui::TestAppContext::single();
+            let started = std::time::Instant::now();
+            let panes = cx.update(|cx| {
+                (0..count)
+                    .map(|_| {
+                        cx.new(|cx| {
+                            TerminalView::new_with_scrollback(
+                                std::io::sink(),
+                                std::io::empty(),
+                                TerminalConfig::default(),
+                                Some(seed.clone()),
+                                cx,
+                            )
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            cx.run_until_parked();
+            let creation_us = started.elapsed().as_micros();
+            let sample = || {
+                cx.read(|cx| {
+                    let mut grid = 0;
+                    let mut compact = 0;
+                    let mut rows = 0;
+                    for pane in &panes {
+                        let mem = pane.read(cx).memory_usage();
+                        grid += mem.grid.grid_bytes;
+                        compact += mem.hibernated_text_bytes;
+                        rows += mem.grid.history_lines;
+                    }
+                    (grid, compact, rows)
+                })
+            };
+            let dormant = sample();
+            let activation = std::time::Instant::now();
+            cx.update(|cx| panes[0].update(cx, |term, _| term.ensure_started()));
+            cx.run_until_parked();
+            let activate_us = activation.elapsed().as_micros();
+            let first = sample();
+            assert!(panes[0].read_with(&cx, |term, _| term.buffer_text(2_001)) == seed);
+            println!(
+                "panes={count} seed_bytes={} create_us={creation_us} first_start_us={activate_us} \
+                 (grid_bytes,compact_bytes,history_rows) dormant={dormant:?} first={first:?}",
+                seed.len()
+            );
+        }
     }
 }
 

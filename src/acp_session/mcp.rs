@@ -177,7 +177,7 @@ async fn dispatch(request: Value, active: &Active) -> Option<Value> {
             let reply = if let Some(turn) = turn {
                 browser_automation::execute(&turn, request["params"]["arguments"].clone()).await
             } else {
-                Err("Include @browser in the current Agent chat request to use Shob's Browser pane.".into())
+                Err(browser_automation::BROWSER_TURN_REQUIRED.into())
             };
             match reply {
                 Ok(reply) => {

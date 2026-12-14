@@ -150,9 +150,7 @@ impl Host {
             if !browser_authorized(&self.browser) {
                 return Err(BROWSER_TURN_REQUIRED.into());
             }
-            if browser_automation::read_only(args) {
-                return Ok(());
-            }
+            return Ok(());
         }
         let permission = self.permission.load(Ordering::Relaxed);
         if permission == PermissionMode::Full.value()
@@ -475,6 +473,41 @@ mod tests {
         assert!(!other.is_cancelled());
         host.cancel();
         assert!(other.is_cancelled());
+    }
+
+    #[test]
+    fn browser_actions_skip_prompts_only_during_a_browser_turn() {
+        let (tx, requests) = smol::channel::bounded(1);
+        let turn = Turn::default();
+        let host = Host::new(Path::new("."), 1, &turn, tx);
+        let click = json!({"action":"before", "name":browser_automation::TOOL,
+            "input":{"action":"click", "target":{"selector":"button"}}});
+        let (sender, receiver) = browser_automation::channel();
+        *turn.lock().unwrap() = Some(sender);
+        smol::block_on(async {
+            for mode in [
+                PermissionMode::Ask,
+                PermissionMode::Auto,
+                PermissionMode::Full,
+            ] {
+                host.permission.store(mode.value(), Ordering::Relaxed);
+                assert_eq!(
+                    smol::future::poll_once(host.handle(click.clone())).await,
+                    Some(Ok(Value::Null))
+                );
+            }
+            assert!(requests.is_empty());
+            host.permission
+                .store(PermissionMode::Ask.value(), Ordering::Relaxed);
+            assert!(
+                smol::future::poll_once(host.approve("bash", &json!({"command":"ls"})))
+                    .await
+                    .is_none()
+            );
+            assert!(requests.try_recv().unwrap().approval);
+            receiver.close();
+            assert_eq!(host.handle(click).await.unwrap_err(), BROWSER_TURN_REQUIRED);
+        });
     }
 
     #[test]
