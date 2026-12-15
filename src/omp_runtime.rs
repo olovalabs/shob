@@ -291,7 +291,26 @@ mod tests {
         let home = scratch.path();
         let cache = home.join("omp");
         let binary = install(&cache).unwrap();
-        let mut command = Command::new(&binary);
+        let root = cache.join(RELEASE);
+        let size = binary.metadata().unwrap().len();
+        let extra = root.join("bin/unexpected.dll");
+        fs::write(&extra, []).unwrap();
+        assert!(verify(&root, size).is_err());
+        fs::remove_file(extra).unwrap();
+
+        // Tamper before execution: the OS may still hold the image after the worker exits.
+        let mut first = [0];
+        File::open(&binary).unwrap().read_exact(&mut first).unwrap();
+        File::options()
+            .write(true)
+            .open(&binary)
+            .unwrap()
+            .write_all(&[!first[0]])
+            .unwrap();
+        assert!(verify(&root, size).is_err());
+
+        let repaired = install(&cache).unwrap();
+        let mut command = Command::new(repaired);
         command.env_clear();
         #[cfg(windows)]
         command.env("SYSTEMROOT", std::env::var_os("SYSTEMROOT").unwrap());
@@ -311,23 +330,6 @@ mod tests {
             String::from_utf8_lossy(&output.stdout).trim(),
             concat!("shob/", env!("SHOB_OMP_VERSION"))
         );
-
-        let root = cache.join(RELEASE);
-        let size = binary.metadata().unwrap().len();
-        let extra = root.join("bin/unexpected.dll");
-        fs::write(&extra, []).unwrap();
-        assert!(verify(&root, size).is_err());
-        fs::remove_file(extra).unwrap();
-        // Keep the length and mode intact: only a digest check catches this.
-        let mut first = [0];
-        File::open(&binary).unwrap().read_exact(&mut first).unwrap();
-        File::options()
-            .write(true)
-            .open(binary)
-            .unwrap()
-            .write_all(&[!first[0]])
-            .unwrap();
-        assert!(verify(&root, size).is_err());
     }
 
     #[cfg(unix)]

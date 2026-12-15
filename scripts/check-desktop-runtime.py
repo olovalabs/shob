@@ -107,13 +107,15 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                              text=True, capture_output=True, timeout=30)
     assert invalid.returncode and "Invalid desktop RPC activation byte" in invalid.stderr
     assert not parked_dir.exists() and not Fixture.requests
-    with subprocess.Popen([binary, *parked_args], cwd=project, env=parked_env, text=True,
+    with subprocess.Popen([binary, *parked_args], cwd=project, env=parked_env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as parked:
         markers = queue.Queue()
+        startup_log = deque(maxlen=12)
 
         def read_markers():
             for line in parked.stderr:
-                if "[startup] desktop.rpc:waiting-for-activation" in line:
+                startup_log.append(line.decode("utf-8", errors="replace").rstrip())
+                if b"[startup] desktop.rpc:waiting-for-activation" in line:
                     markers.put(True)
             markers.put(False)
 
@@ -122,8 +124,8 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
         try:
             assert markers.get(timeout=30), "Worker did not reach its activation gate"
             assert not parked_dir.exists() and not Fixture.requests
-            # Pipe both at once: the raw gate must not swallow any of the following JSON.
-            parked.stdin.write('\n{"id":"prewarmed","type":"get_state"}\n')
+            # Match the host's single LF even on Windows, with JSON in the same write.
+            parked.stdin.write(b'\n{"id":"prewarmed","type":"get_state"}\n')
             parked.stdin.flush()
             parked_events = queue.Queue()
 
@@ -135,7 +137,9 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
             threading.Thread(target=read_parked_events, daemon=True).start()
             for _ in range(100):
                 state = parked_events.get(timeout=30)
-                assert state is not None
+                if state is None:
+                    marker_thread.join(timeout=5)
+                    raise AssertionError(("Worker closed before get_state", list(startup_log)))
                 if state.get("id") == "prewarmed":
                     assert state["success"] and state["data"]["model"]["id"] == "fixture", state
                     assert state["data"]["autoCompactionEnabled"] is True, state
