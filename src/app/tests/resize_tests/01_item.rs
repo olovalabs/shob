@@ -119,6 +119,8 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
     pane.shell_history = Arc::new(Vec::new());
 
     AppState {
+        desktop: None,
+        composer_drop_bounds: Default::default(),
         projects: vec![Project {
             id: 1,
             name: SharedString::from("shob"),
@@ -253,6 +255,13 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
 
 /// Open the app the way `main` does and return a context that can draw it.
 pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+    open_app_with(cx, |state, _, _| state.into())
+}
+
+pub(crate) fn open_app_with(
+    cx: &mut TestAppContext,
+    mount: impl FnOnce(Entity<AppState>, &mut Window, &mut App) -> gpui::AnyView + 'static,
+) -> (VisualTestContext, Entity<AppState>) {
     load_provider_icons();
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -266,7 +275,8 @@ pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Ap
     });
 
     let state = cx.new(build_app_state);
-    let handle = cx
+    let mounted = state.clone();
+    let opening = cx
         .update(|cx: &mut App| {
             let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
             cx.open_window(
@@ -279,18 +289,19 @@ pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Ap
                         .map(|image| Arc::new(image.into_rgba8())),
                     ..window_chrome::window_options()
                 },
-                |window, cx| {
-                    state.update(cx, |state, cx| {
+                move |window, cx| {
+                    mounted.update(cx, |state, cx| {
                         state.install_shortcuts(window, cx);
                         state.ensure_sidebar_search(window, cx);
                         state.observe_appearance(window, cx);
                     });
                     confirmation_prompt::install(cx);
-                    cx.new(|cx| Root::new(state.clone(), window, cx))
+                    let view = mount(mounted, window, cx);
+                    cx.new(|cx| Root::new(view, window, cx))
                 },
             )
-        })
-        .expect("open window");
+        });
+    let handle = cx.foreground_executor().block_test(opening).expect("open window");
 
     let cx = VisualTestContext::from_window(*handle.deref(), cx);
     cx.run_until_parked();
@@ -1194,8 +1205,9 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
                     copy: None,
                     abort: None,
                 })
-            }).unwrap()
+            })
         });
+        let hud = cx.foreground_executor().block_test(hud).unwrap();
         let waveform = hud.update(&mut cx, |pill, window, _| {
             assert_eq!(window.viewport_size(), size(px(132.0), px(46.0)));
             assert!(pill.notice.is_none());
@@ -1239,10 +1251,11 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
         }
         hud_cx.update(|window, _| window.remove_window());
 
-        let notice = cx.update_window_entity(&state, |s, _, cx| {
+        cx.update_window_entity(&state, |s, _, cx| {
             s.desktop_dictation_notice(DesktopNotice::NoSpeech, None, cx);
-            s.voice_dictation.desktop.notice.unwrap()
         });
+        cx.run_until_parked();
+        let notice = state.read_with(&cx, |s, _| s.voice_dictation.desktop.notice.unwrap());
         let mut notice_cx = VisualTestContext::from_window(*notice, &app);
         notice_cx.draw_frame().unwrap();
         notice_cx.update(|window, _| {
@@ -1716,8 +1729,10 @@ fn focused_environment_panel_opens_on_narrow_windows() {
             let scale = window.scale_factor();
             let bounds = loader.scale(scale);
             window.painted_quads().into_iter()
+                // Sample the center, not the separate strips painting rounded edges.
                 .filter(|quad| quad.bounds.size.width == px(4.0).scale(scale)
-                    && bounds.contains(&quad.bounds.center()))
+                    && bounds.contains(&quad.bounds.center())
+                    && quad.content_mask.bounds.contains(&quad.bounds.center()))
                 .map(|quad| quad.background)
                 .collect::<Vec<_>>()
         })

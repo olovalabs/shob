@@ -820,6 +820,7 @@ type PaneInputContext = (String, usize, PathBuf, Vec<String>, Entity<InputState>
 struct DiffPreview {
     directory: PathBuf,
     result: Option<Result<project_diff::ProjectDiff, String>>,
+    line_totals: (usize, usize),
     expanded: HashSet<String>,
     tracked_collapsed: bool,
     untracked_collapsed: bool,
@@ -926,7 +927,7 @@ pub struct TerminalPane {
     pub native_acknowledged: bool,
     pub osc_report_active: bool,
     pub terminal: Entity<TerminalView>,
-    markdown_preview: Option<(PathBuf, SharedString)>,
+    markdown_preview: Option<(PathBuf, nsh_core::element::SharedString)>,
     diff_preview: Option<DiffPreview>,
     files_surface: Option<(Entity<files_surface::FilesSurface>, gpui::Subscription)>,
     files_active: bool,
@@ -1004,6 +1005,7 @@ pub struct TerminalPane {
     /// Prevent duplicate submissions while physical PTY writes are outstanding.
     input_submitting: bool,
     input_cancel: Option<smol::channel::Sender<()>>,
+    desktop_roster: crate::omp_runtime::local_desktop::Roster,
     /// Open completion menu (Shob-style suggestions above the input).
     pub completion_menu: Option<CompletionMenuState>,
     pub bottom_input_visible: bool,
@@ -1129,7 +1131,7 @@ fn agent_slash_completions(
         } else {
             "Use agent-browser for this request"
         };
-        return [("@browser", browser)]
+        return [("@browser", browser), ("@desktop", "List, inspect or focus windows locally. No model or screenshots.")]
             .into_iter()
             .filter(|(mention, _)| mention.starts_with(&query))
             .map(|(mention, detail)| completion::CompletionItem {
@@ -1272,6 +1274,7 @@ impl TerminalPane {
             pending_draft: String::new(),
             input_submitting: false,
             input_cancel: None,
+            desktop_roster: Default::default(),
             completion_menu: None,
             bottom_input_visible: true,
             plus_menu_open: false,

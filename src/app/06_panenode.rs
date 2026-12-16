@@ -478,7 +478,11 @@ impl Render for FocusedChatScrollbar {
     }
 }
 
+type ComposerDropBounds = Rc<std::cell::RefCell<Vec<(usize, Bounds<Pixels>)>>>;
+
 struct AppState {
+    desktop: Option<crate::native_shell::DesktopSurface>,
+    composer_drop_bounds: ComposerDropBounds,
     projects: Vec<Project>,
     bots: std::collections::BTreeMap<String, custom_bots::Bot>,
     bot_form: Option<BotForm>,

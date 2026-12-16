@@ -306,6 +306,9 @@ async function start(selector: string | undefined, args: string[]): Promise<void
 		const { runShellProcess } = await import("./exec/shell-process-worker");
 		return runShellProcess(args);
 	}
+	if (selector === "local-desktop" && !args.length) {
+		return (await import("./desktop-local")).localDesktop();
+	}
 	setProfile(resolveProfileEnv(process.env.OMP_PROFILE, process.env.PI_PROFILE));
 	if (isWorkerHostSelector(selector)) {
 		if (!Bun.isMainThread) listenForPerfWindows(selector);

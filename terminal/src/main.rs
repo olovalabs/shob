@@ -123,7 +123,7 @@ fn main() -> Result<()> {
                     }),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     let terminal = cx.new(|cx| {
                         let mut view = TerminalView::new(writer, reader, config, cx)
                             .with_resize_callback(resize_callback)
@@ -155,7 +155,8 @@ fn main() -> Result<()> {
 
                     cx.new(|_cx| TerminalApp::new(terminal))
                 },
-            )?;
+            )
+            .await?;
 
             Ok::<_, anyhow::Error>(())
         })

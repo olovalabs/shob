@@ -304,6 +304,7 @@ impl AppState {
         };
         let attachment_strip = self.render_attachment_strip(pane, &tokens, cx);
         let drop_hover_bg = focused_bar_bg.blend(tokens.ring.opacity(0.08));
+        let drop_bounds = self.composer_drop_bounds.clone();
         div()
             .id(("shob-composer-stack", pane_id))
             .w_full()
@@ -350,21 +351,28 @@ impl AppState {
             .when(!pane.chat.active, |bar| bar.border_t_1())
             .border_color(tokens.editor_bar_border)
             .bg(focused_bar_bg)
-            .can_drop(|value, _, _| {
-                value.downcast_ref::<ExternalPaths>().is_some_and(|paths| {
-                    paths
-                        .paths()
-                        .iter()
-                        .any(|path| path.is_file())
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let bounds: Bounds<Pixels> = bounds.intersect(&window.content_mask().bounds);
+                        if bounds.size.width > px(0.0) && bounds.size.height > px(0.0) {
+                            // The single drop listener above NSH routes using the
+                            // clipped GPUI composer boxes from this frame.
+                            let mut boxes = drop_bounds.borrow_mut();
+                            if let Some((_, previous)) = boxes.iter_mut().find(|(id, _)| *id == pane_id) {
+                                *previous = bounds;
+                            } else {
+                                boxes.push((pane_id, bounds));
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                ).absolute().inset_0(),
+            )
+            .when(self.workspace_accepts_drop(window, cx), |bar| {
+                bar.drag_over::<ExternalPaths>(move |style, _, _, _| {
+                    style.bg(drop_hover_bg).border_color(tokens.ring)
                 })
-            })
-            .on_drop::<ExternalPaths>(cx.listener(
-                move |this, paths: &ExternalPaths, window, cx| {
-                    this.drop_external_files_on_pane(pane_id, paths, window, cx);
-                },
-            ))
-            .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                style.bg(drop_hover_bg).border_color(tokens.ring)
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -384,11 +392,11 @@ impl AppState {
                     this.open_terminal_context_menu(pane_id, event.position, window, cx);
                 }),
             )
-            .children(plus_menu)
+            .children(plus_menu.map(gpui::deferred))
             .children(plan_decision.map(|revision| self.render_plan_decision(pane_id, revision, tokens, cx)))
             .child(
                 div().relative().w_full().h(px(0.0)).children(completion_menu.map(|menu| {
-                    div().absolute().bottom(px(6.0)).left_0().w_full().child(menu)
+                    gpui::deferred(div().absolute().bottom(px(6.0)).left_0().w_full().child(menu))
                 })),
             )
             // Keep the same controls in both layouts, with the prompt first in agent layout.

@@ -17,7 +17,7 @@ All contributors and participants must adhere to our [Code of Conduct](CODE_OF_C
 Ensure your machine has the required toolchains and dependencies installed:
 
 1. **Rust Toolchain**:
-   - Rust 1.94.1+ (required by the native cloud credential SDKs).
+   - Rust 1.97+ (required by Native Shell).
    - Install via [rustup](https://rustup.rs/):
      ```bash
      rustup update stable
@@ -35,8 +35,8 @@ Ensure your machine has the required toolchains and dependencies installed:
        pkg-config
    ```
 
-3. **JavaScript / TypeScript Runtime (for integration tests)**:
-   - [Bun](https://bun.sh/) is used to run integration tests for TUI hooks:
+3. **Bun**:
+   - [Bun](https://bun.sh/) builds the bundled desktop worker and runs integration tests:
      ```bash
      curl -fsSL https://bun.sh/install | bash
      ```
@@ -58,12 +58,13 @@ Ensure your machine has the required toolchains and dependencies installed:
 
 3. **Build the Project**:
    ```bash
-   cargo build
+   bun scripts/build-desktop-runtime.ts
+   cargo build --locked
    ```
 
 4. **Run the Desktop App**:
    ```bash
-   cargo run
+   cargo run --locked
    ```
 
    To try the agent TUI, run `cargo run -- tui`.

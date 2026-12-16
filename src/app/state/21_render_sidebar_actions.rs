@@ -134,87 +134,150 @@ impl AppState {
         self.sidebar_tooltip(button, id, tooltip, tooltip_side, tokens, cx)
     }
 
+    fn render_sidebar_project_filter(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        let picker_mode = self
+            .sidebar_project_picker
+            .as_ref()
+            .map(|picker| picker.mode);
+        let scoped = self.sidebar_scope_indices();
+        let scope_open = picker_mode == Some(SidebarProjectPickerMode::Scope);
+        let label: SharedString = if scoped.is_empty() {
+            "Projects".into()
+        } else {
+            let mut names = String::from("Projects: ");
+            for (i, &index) in scoped.iter().enumerate() {
+                if i > 0 {
+                    names.push_str(", ");
+                }
+                names.push_str(self.projects[index].name.as_str());
+            }
+            names.into()
+        };
+        let button = sidebar_icon_action(
+            "sidebar-project-filter",
+            "icons/folder-plus.svg",
+            "Projects",
+            scope_open,
+            tokens,
+        )
+        .group("sidebar-project-filter")
+        .when(!scoped.is_empty(), |button| {
+            let icon_size = px(if scoped.len() == 1 { 16.0 } else { 14.0 });
+            button.relative().child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(5.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(if scope_open { tokens.sidebar_item_active } else { tokens.sidebar_bg })
+                    .group_hover("sidebar-project-filter", move |style| style.bg(tokens.sidebar_icon_btn_hover))
+                    .children(scoped.iter().take(2).enumerate().map(|(slot, &index)| {
+                        div()
+                            .when(slot > 0, |icon| icon.ml(px(-4.0)))
+                            .child(project_favicon(&self.projects[index], tokens, icon_size))
+                    })),
+            )
+        })
+        .aria_label(label.clone())
+        .aria_expanded(scope_open)
+        .on_click(cx.listener(|this, _, window, cx| {
+            if this.sidebar_project_picker.as_ref().is_some_and(|picker| {
+                picker.mode == SidebarProjectPickerMode::Scope
+            }) {
+                this.close_sidebar_project_picker(window, cx);
+            } else {
+                this.open_sidebar_project_picker(SidebarProjectPickerMode::Scope, window, cx);
+            }
+        }));
+        self.sidebar_tooltip(button, "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx)
+    }
+
+    fn render_sidebar_search(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        div()
+            .id("sidebar-search")
+            .role(gpui::Role::Group)
+            .aria_label("Search threads")
+            .debug_selector(|| "sidebar-search".into())
+            .h(px(32.0))
+            .min_w_0()
+            .gap(px(8.0))
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .hover(move |style| style.bg(tokens.sidebar_item_hover))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .cursor(CursorStyle::IBeam)
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        this.open_sidebar_search(window, cx);
+                    }))
+                    .child(svg().path("ui_icons/search.svg").size(px(16.0)).text_color(tokens.sidebar_icon)),
+            )
+            .child(
+                div()
+                    .id("sidebar-search-field")
+                    .debug_selector(|| "sidebar-search-field".into())
+                    .flex_1()
+                    .min_w_0()
+                    .when_some(self.sidebar_search.as_ref(), |parent, search| {
+                        parent.child(
+                            sidebar_input(&search.input, tokens)
+                                .appearance(false)
+                                .px(px(0.0))
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .cleanable(true),
+                        )
+                    }),
+            )
+    }
+
+    fn render_sidebar_thread_list(
+        &self,
+        tokens: ThemeTokens,
+        accessible: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let search_query = self.sidebar_search_query(cx);
+        self.sidebar_navigation_begin(!search_query.is_empty(), accessible);
+        let list = div()
+            .id("sidebar-thread-list")
+            .debug_selector(|| "sidebar-thread-list".into())
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .px(px(8.0));
+        let list = if search_query.is_empty() {
+            list.overflow_y_scroll().track_scroll(&self.sidebar_inbox_scroll)
+                .child(self.render_sidebar_inbox(tokens, cx))
+        } else {
+            self.reset_sidebar_motion();
+            list.child(self.render_sidebar_search_results(&search_query, tokens, cx))
+        };
+        self.sidebar_navigation_finish();
+        div().relative().flex().flex_col().min_h_0().w_full().child(list)
+            .when(self.sidebar_thread_menu.is_some(), |this| {
+                this.child(deferred(self.render_sidebar_thread_menu_overlay(tokens, cx)).priority(100))
+            })
+            .when(self.sidebar_folder_menu.is_some(), |this| {
+                this.child(deferred(self.render_sidebar_folder_menu(tokens, cx)).priority(100))
+            })
+    }
+
+    #[cfg(test)]
     fn render_sidebar_actions(
         &self,
         tokens: ThemeTokens,
         accessible: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let picker_mode = self
-            .sidebar_project_picker
-            .as_ref()
-            .map(|picker| picker.mode);
-        let scoped = self.sidebar_scope_indices();
-        let search_query = self.sidebar_search_query(cx);
-        self.sidebar_navigation_begin(!search_query.is_empty(), accessible);
-        if !search_query.is_empty() {
-            self.reset_sidebar_motion();
-        }
-        let scope_open = picker_mode == Some(SidebarProjectPickerMode::Scope);
-        let mut controls = div().flex().flex_shrink_0().items_center();
-        if !self.projects.is_empty() {
-            let label: SharedString = if scoped.is_empty() {
-                "Projects".into()
-            } else {
-                format!(
-                    "Projects: {}",
-                    scoped
-                        .iter()
-                        .map(|&index| self.projects[index].name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-                .into()
-            };
-            let button = sidebar_icon_action(
-                "sidebar-project-filter",
-                "icons/folder-plus.svg",
-                "Projects",
-                scope_open,
-                tokens,
-            )
-            .group("sidebar-project-filter")
-            .when(!scoped.is_empty(), |button| {
-                let icon_size = px(if scoped.len() == 1 { 16.0 } else { 14.0 });
-                button.relative().child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if scope_open { tokens.sidebar_item_active } else { tokens.sidebar_bg })
-                        .group_hover("sidebar-project-filter", move |style| style.bg(tokens.sidebar_icon_btn_hover))
-                        .children(scoped.iter().take(2).enumerate().map(|(slot, &index)| {
-                            div()
-                                .when(slot > 0, |icon| icon.ml(px(-4.0)))
-                                .child(project_favicon(&self.projects[index], tokens, icon_size))
-                        })),
-                )
-            })
-            .aria_label(label.clone())
-            .aria_expanded(scope_open)
-            .on_click(cx.listener(|this, _, window, cx| {
-                if this.sidebar_project_picker.as_ref().is_some_and(|picker| {
-                    picker.mode == SidebarProjectPickerMode::Scope
-                }) {
-                    this.close_sidebar_project_picker(window, cx);
-                } else {
-                    this.open_sidebar_project_picker(SidebarProjectPickerMode::Scope, window, cx);
-                }
-            }));
-            controls = controls.child(self.sidebar_tooltip(
-                button, "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx,
-            ));
-        }
-        controls = controls.child(self.render_new_thread_button(
-            "sidebar-new-thread",
-            SidebarTooltipSide::Top,
-            tokens,
-            cx,
-        ));
-        let mut sidebar = div()
+        div()
             .id("sidebar-actions")
             .debug_selector(|| "sidebar-actions".into())
             .relative()
@@ -251,86 +314,16 @@ impl AppState {
                     .px(px(8.0))
                     .py(px(8.0))
                     .flex_shrink_0()
-                    .child(
-                        div()
-                            .id("sidebar-search")
-                            .role(gpui::Role::Group)
-                            .aria_label("Search threads")
-                            .debug_selector(|| "sidebar-search".into())
-                            .flex_1()
-                            .h(px(32.0))
-                            .min_w_0()
-                            .gap(px(8.0))
-                            .flex()
-                            .items_center()
-                            .px(px(8.0))
-                            .rounded(px(6.0))
-                            .hover(move |style| style.bg(tokens.sidebar_item_hover))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .cursor(CursorStyle::IBeam)
-                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                                        this.open_sidebar_search(window, cx);
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("ui_icons/search.svg")
-                                            .size(px(16.0))
-                                            .text_color(tokens.sidebar_icon),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("sidebar-search-field")
-                                    .debug_selector(|| "sidebar-search-field".into())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .when_some(self.sidebar_search.as_ref(), |parent, search| {
-                                        parent.child(
-                                            sidebar_input(&search.input, tokens)
-                                                .appearance(false)
-                                                .px(px(0.0))
-                                                .text_sm()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .cleanable(true),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .child(controls),
-            );
-
-        sidebar = sidebar.child(
-            div()
-                .id("sidebar-thread-list")
-                .debug_selector(|| "sidebar-thread-list".into())
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .flex()
-                .flex_col()
-                .px(px(8.0))
-                .when(search_query.is_empty(), |list| {
-                    list.overflow_y_scroll().track_scroll(&self.sidebar_inbox_scroll)
-                        .child(self.render_sidebar_inbox(tokens, cx))
-                })
-                .when(!search_query.is_empty(), |list| {
-                    list.child(self.render_sidebar_search_results(&search_query, tokens, cx))
-                }),
-        );
-        sidebar = sidebar.child(self.render_sidebar_footer(tokens, cx));
-        if self.system_monitor_open {
-            sidebar = sidebar.child(deferred(self.render_system_monitor(cx)).priority(101));
-        }
-        sidebar = sidebar.when(self.sidebar_thread_menu.is_some(), |this| {
-            this.child(deferred(self.render_sidebar_thread_menu_overlay(tokens, cx)).priority(100))
-        });
-        sidebar = sidebar.when(self.sidebar_folder_menu.is_some(), |this| {
-            this.child(deferred(self.render_sidebar_folder_menu(tokens, cx)).priority(100))
-        });
-        self.sidebar_navigation_finish();
-        sidebar
+                    .child(self.render_sidebar_search(tokens, cx).flex_1())
+                    .child(div().flex().flex_shrink_0().items_center()
+                        .when(!self.projects.is_empty(), |row| row.child(self.render_sidebar_project_filter(tokens, cx)))
+                        .child(self.render_new_thread_button("sidebar-new-thread", SidebarTooltipSide::Top, tokens, cx))),
+            )
+            .child(self.render_sidebar_thread_list(tokens, accessible, cx).flex_1())
+            .child(self.render_sidebar_footer(tokens, cx))
+            .when(self.system_monitor_open, |sidebar| {
+                sidebar.child(deferred(self.render_system_monitor(cx)).priority(101))
+            })
     }
 
     fn render_project_picker_modal(

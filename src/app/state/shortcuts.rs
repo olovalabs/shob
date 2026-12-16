@@ -167,7 +167,7 @@ impl AppState {
             .context_stack
             .iter()
             .any(|context| context.contains("Popover") || context.contains("PopupMenu"));
-        let sidebar = self.sidebar_focus.contains_focused(window, cx);
+        let sidebar = self.sidebar_contains_focus(window, cx);
         let editable = event
             .context_stack
             .iter()
@@ -299,7 +299,7 @@ impl AppState {
                 self.open_sidebar_project_picker(SidebarProjectPickerMode::Scope, window, cx)
             }
             FocusSidebar => {
-                if self.sidebar_focus.contains_focused(window, cx) {
+                if self.sidebar_contains_focus(window, cx) {
                     if let Some(pane) = self.focused_pane_id {
                         self.focus_workspace_pane(pane, window, cx);
                     }

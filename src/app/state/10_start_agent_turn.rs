@@ -107,6 +107,9 @@ impl AppState {
         images: Arc<[serde_json::Value]>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if crate::omp_runtime::local_desktop::command(&prompt).is_some() {
+            return false;
+        }
         if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
             pane.chat.running || pane.chat.deferred_delegation.is_some() || pane.chat.native_follow_up.is_some()
                 || pane.chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting)
@@ -675,7 +678,7 @@ impl AppState {
             && !self.conversation_header_menu_focus.contains_focused(window, cx)
             && self.history_search.is_none()
             && self.bot_form.is_none()
-            && !self.sidebar_focus.contains_focused(window, cx)
+            && !self.sidebar_contains_focus(window, cx)
             && !self.sidebar_menu_focus.is_focused(window)
             && self.sidebar_thread_menu.is_none()
             && self.sidebar_custom_snooze.is_none()

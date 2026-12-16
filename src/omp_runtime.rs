@@ -7,6 +7,8 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+pub(crate) mod local_desktop;
+
 static ARCHIVE: &[u8] = include_bytes!(env!("SHOB_OMP_ARCHIVE"));
 const RELEASE: &str = concat!(env!("SHOB_OMP_VERSION"), "-", env!("SHOB_OMP_DIGEST"));
 const BINARY: &str = if cfg!(windows) {
@@ -31,8 +33,6 @@ pub(crate) fn command() -> Result<Command, String> {
 
 /// Provider discovery must not inherit project settings.
 pub(crate) fn start_providers() -> Result<(async_process::Child, tempfile::TempDir), String> {
-    use std::process::Stdio;
-
     let mut command = command()?;
     if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR").filter(|d| !d.is_empty()) {
         let dir = std::path::absolute(dir).map_err(|error| error.to_string())?;
@@ -40,6 +40,15 @@ pub(crate) fn start_providers() -> Result<(async_process::Child, tempfile::TempD
     } else if cfg!(test) {
         return Err("Set PI_CODING_AGENT_DIR to a scratch directory for tests.".into());
     }
+    start_isolated(command, "providers")
+}
+
+fn start_isolated(
+    mut command: Command,
+    selector: &'static str,
+) -> Result<(async_process::Child, tempfile::TempDir), String> {
+    use std::process::Stdio;
+
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -47,7 +56,12 @@ pub(crate) fn start_providers() -> Result<(async_process::Child, tempfile::TempD
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
     let dir = builder.tempdir().map_err(|error| error.to_string())?;
-    command.current_dir(dir.path()).arg("providers");
+    if selector == "local-desktop" {
+        command
+            .env("PI_CODING_AGENT_DIR", dir.path())
+            .env("PI_OFFLINE", "1");
+    }
+    command.current_dir(dir.path()).arg(selector);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -59,7 +73,7 @@ pub(crate) fn start_providers() -> Result<(async_process::Child, tempfile::TempD
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("Cannot start Shob providers: {error}"))?;
+        .map_err(|error| format!("Cannot start Shob {selector}: {error}"))?;
     Ok((child, dir))
 }
 

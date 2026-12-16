@@ -66,6 +66,7 @@ impl AppState {
         self.refresh_skills(cx);
     }
 
+    #[cfg(test)]
     fn render_skills_section(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let tokens = self.tokens(cx);
         let query = self.skills.search.as_ref()

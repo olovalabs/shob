@@ -2,19 +2,37 @@ impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.stop_hidden_dictation(window);
         let announcement = self.drain_attention_alerts(window, cx);
-        let inset = window_chrome::titlebar_inset(window);
-        let content = self.render_app(window, cx);
-        let content = if inset > px(0.0) {
-            div()
-                .size_full()
-                .pt(inset)
-                .bg(self.tokens(cx).titlebar_bg)
-                .child(content)
-                .into_any_element()
+        self.prepare_desktop_frame(window, cx);
+        let layout = self.desktop_layout(window, cx);
+        let diag_render = diagnostics::render_start();
+        let content = if let Some(desktop) = &self.desktop {
+            if desktop.failed {
+                self.render_desktop_shell_error(cx)
+            } else {
+                let page = layout.page;
+                desktop.update(layout);
+                let surface = desktop.view.clone().cached(gpui::StyleRefinement::default().size_full());
+                if page == crate::native_shell::Page::Workspace {
+                    self.desktop_event_area(div().size_full().child(surface), window, cx)
+                } else if page == crate::native_shell::Page::Settings {
+                    div().size_full().track_focus(&self.settings_focus).tab_group().child(surface).into_any_element()
+                } else {
+                    surface.into_any_element()
+                }
+            }
         } else {
-            content
+            #[cfg(test)]
+            {
+                self.test_only_desktop_layout(layout, window, cx)
+            }
+            #[cfg(not(test))]
+            {
+                unreachable!("NSH is mounted before the window renders");
+            }
         };
-        let toast = self.render_dictation_toast(window, cx);
+        diagnostics::render_end(diag_render);
+        #[cfg(test)]
+        let toast = self.desktop.is_none().then(|| self.render_dictation_toast(window, cx)).flatten();
         let dialogs = Root::render_dialog_layer(window, cx);
         let accessible = window.is_a11y_active();
         div()
@@ -32,7 +50,11 @@ impl Render for AppState {
             .relative()
             .size_full()
             .child(content)
-            .children(toast)
+            .map(|root| {
+                #[cfg(test)]
+                let root = root.children(toast);
+                root
+            })
             .children(dialogs.map(|dialogs| gpui::deferred(dialogs).with_priority(1)))
             .into_any_element()
     }
@@ -124,16 +146,37 @@ impl AppState {
         announcement
     }
 
-    fn render_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_desktop_shell_error(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let tokens = self.tokens(cx);
+        let state = cx.weak_entity();
+        div().size_full().flex().items_center().justify_center().bg(tokens.window_bg)
+            .child(div().flex().flex_col().items_center().gap_3().text_color(tokens.text_primary)
+                .child("Shob could not load its desktop interface.")
+                .child(Button::new("reload-desktop-shell")
+                    .debug_selector(|| "native-shell-reload".into())
+                    .label("Reload interface")
+                    .on_click(move |_, window, cx| {
+                        let state = state.clone();
+                        window.defer(cx, move |window, cx| {
+                            if let Some(state) = state.upgrade() {
+                                native_shell::mount(&state, window, cx);
+                            }
+                        });
+                    })))
+            .into_any_element()
+    }
+
+    fn prepare_desktop_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(test)]
         APP_ROOT_RENDERS.with(|count| count.set(count.get() + 1));
-        let mut mounted = std::mem::take(self.mounted_chat_panes.get_mut());
-        for id in mounted.drain(..) {
-            if let Some(pane) = self.pane_ref(id) {
-                pane.chat.view_visible.set(false);
-            }
+        static FIRST_RENDER: std::sync::Once = std::sync::Once::new();
+        FIRST_RENDER.call_once(|| startup_mark("first root render started"));
+        if !self.startup_loaded || self.desktop.as_ref().is_some_and(|shell| shell.failed) {
+            self.mark_mounted_chats_hidden();
+            #[cfg(embedded_browser)]
+            self.sync_browser_visibility(window, cx);
+            return;
         }
-        *self.mounted_chat_panes.get_mut() = mounted;
         let workspace = self.active_view == ActiveView::Workspace;
         if workspace
             && let Some(project) = self.projects.get_mut(self.active_project_idx)
@@ -144,21 +187,6 @@ impl AppState {
                 pane.idle_resources_released = false;
                 pane.lifecycle.mark_seen(seen_at);
             }
-        }
-        static FIRST_RENDER: std::sync::Once = std::sync::Once::new();
-        FIRST_RENDER.call_once(|| startup_mark("first root render started"));
-        if !self.startup_loaded {
-            #[cfg(embedded_browser)]
-            self.sync_browser_visibility(_window, cx);
-            return div()
-                .id("startup-splash")
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(self.tokens(cx).window_bg)
-                .child(gpui::img("shob.png").w(px(96.0)).h(px(96.0)))
-                .into_any_element();
         }
         if let Some(id) = self.active_session().map(|session| session.id)
             && self.navigation_history.get(self.navigation_position) != Some(&id)
@@ -171,48 +199,42 @@ impl AppState {
             self.navigation_history.push(id);
             self.navigation_position = self.navigation_history.len() - 1;
         }
-        let diag_render = diagnostics::render_start();
         // "Looking" needs an active window: a visible but backgrounded window
         // has not been seen, so a finish there must still become Done.
-        let window_active = _window.is_window_active();
+        let window_active = window.is_window_active();
         if self.window_active && !window_active {
             self.voice_dictation.desktop.shortcut_capture = None;
         }
         self.window_active = window_active;
-        let compact = _window.viewport_size().width < COMPACT_WINDOW_WIDTH;
+        let compact = window.viewport_size().width < COMPACT_WINDOW_WIDTH;
         if !compact {
             self.compact_sidebar_open = false;
         }
-        let sidebar_docked = !self.sidebar_resize_collapse
-            && Self::sidebar_docked(self.sidebar_visible, _window.viewport_size().width);
-        let sidebar_width = self
-            .sidebar_width
-            .min(Self::sidebar_max_width(_window.viewport_size().width));
+        let sidebar_docked = self.docked_sidebar_width(window) > px(0.0);
         if workspace {
             if !sidebar_docked && !self.compact_sidebar_open {
-                self.close_sidebar_search(_window, cx);
+                self.close_sidebar_search(window, cx);
                 self.reset_sidebar_motion();
             }
             #[cfg(embedded_browser)]
-            if let Some(id) = self.focused_browser_pane(_window, cx) {
+            if let Some(id) = self.focused_browser_pane(window, cx) {
                 self.focused_pane_id = Some(id);
             }
-            self.ensure_panes_input_state(_window, cx);
+            self.ensure_panes_input_state(window, cx);
         }
 
-        let tokens = self.tokens(cx);
         // Track which pane owns keyboard focus each frame; the poller uses
         // this for Active-state resolution and for clearing sticky Done/Error.
         let mut focused_pane = None;
         if workspace && let Some(session) = self.active_session() {
             for pane in &session.panes {
                 let is_term_focused =
-                    !pane.chat.active && pane.terminal.read(cx).focus_handle().is_focused(_window);
+                    !pane.chat.active && pane.terminal.read(cx).focus_handle().is_focused(window);
                 let is_input_focused = pane
                     .input_state
                     .as_ref()
-                    .is_some_and(|input| input.read(cx).focus_handle().is_focused(_window));
-                if is_term_focused || is_input_focused || pane.chat.transcript_focused(_window, cx) {
+                    .is_some_and(|input| input.read(cx).focus_handle().is_focused(window));
+                if is_term_focused || is_input_focused || pane.chat.transcript_focused(window, cx) {
                     focused_pane = Some(pane.id);
                     break;
                 }
@@ -227,7 +249,7 @@ impl AppState {
                 .map(|p| p.id);
         }
         #[cfg(embedded_browser)]
-        self.sync_browser_visibility(_window, cx);
+        self.sync_browser_visibility(window, cx);
 
         if let Some((owner, _)) = self.tool_panel_chat_drag
             && (!workspace
@@ -241,12 +263,235 @@ impl AppState {
         if !workspace {
             self.reset_sidebar_motion();
             self.reset_sidebar_tooltip();
-            let settings = self.render_settings_page(_window, cx);
-            diagnostics::render_end(diag_render);
-            return settings.into_any_element();
+            self.mark_mounted_chats_hidden();
         }
+    }
 
-        let terminal_area = if let Some(session) = self.active_session() {
+    fn mark_mounted_chats_hidden(&self) {
+        let mut mounted = self.mounted_chat_panes.borrow_mut();
+        for id in mounted.drain(..) {
+            if let Some(pane) = self.pane_ref(id) {
+                pane.chat.view_visible.set(false);
+            }
+        }
+    }
+
+    fn docked_sidebar_width(&self, window: &Window) -> Pixels {
+        let width = window.viewport_size().width;
+        if !self.sidebar_resize_collapse && Self::sidebar_docked(self.sidebar_visible, width) {
+            self.sidebar_width.min(Self::sidebar_max_width(width))
+        } else {
+            px(0.0)
+        }
+    }
+
+    fn desktop_layout(&self, window: &Window, cx: &App) -> crate::native_shell::Layout {
+        use crate::native_shell::{Layout, Page};
+        let page = if !self.startup_loaded {
+            Page::Splash
+        } else if self.active_view == ActiveView::Workspace {
+            Page::Workspace
+        } else {
+            Page::Settings
+        };
+        let tokens = self.tokens(cx);
+        Layout {
+            page,
+            sidebar_width: f32::from(self.docked_sidebar_width(window)),
+            drawer_width: f32::from(self.compact_sidebar_width(window)),
+            scrim: tokens.scrim.opacity(128.0 / 255.0),
+            title_inset: f32::from(window_chrome::titlebar_inset(window)),
+            background: tokens.window_bg,
+            title_background: tokens.titlebar_bg,
+            sidebar: self.sidebar_presentation_layout(tokens),
+            settings: (page == Page::Settings).then(|| crate::native_shell::settings::Snapshot::new(self, window, cx, tokens)),
+            workspace: crate::native_shell::workspace::layout(self, window, cx),
+            toast: crate::native_shell::Toast::new(self, window, tokens),
+            overlays: crate::native_shell::Overlays::new(self, page),
+            title: (page == Page::Workspace && self.focused_conversation_pane().is_none()).then(|| (
+                self.active_project().map_or_else(|| "No project".into(), |p| p.name.clone()),
+                self.active_session().map_or_else(|| "No session".into(), |s| s.title.clone()),
+                tokens.titlebar_fg,
+            )),
+        }
+    }
+
+    fn compact_sidebar_width(&self, window: &Window) -> Pixels {
+        let width = window.viewport_size().width;
+        if width < COMPACT_WINDOW_WIDTH && self.compact_sidebar_open {
+            (width - px(12.0)).max(px(0.0))
+        } else {
+            px(0.0)
+        }
+    }
+
+    #[cfg(test)]
+    fn render_collapsed_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let tokens = self.tokens(cx);
+        div().h(SIDEBAR_CHROME_HEIGHT).pl(px(9.0)).flex().items_center().gap(px(4.0))
+            .child(self.render_sidebar_toggle(false, tokens, cx))
+            .child(self.render_new_thread_button("titlebar-new-thread", SidebarTooltipSide::Bottom, tokens, cx))
+    }
+
+    fn render_sidebar_drawer_dismiss(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div().size_full().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.toggle_sidebar(window, cx);
+            }),
+        )
+    }
+
+    #[cfg(test)]
+    fn render_docked_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let tokens = self.tokens(cx);
+        div()
+            .size_full()
+            .relative()
+            .child(self.render_sidebar(tokens, window.is_a11y_active(), cx))
+            .child(self.render_sidebar_resize_handle(tokens, cx))
+            .into_any_element()
+    }
+
+    fn conversation_layout(
+        &self,
+        pane: &TerminalPane,
+        window: &Window,
+        cx: &App,
+    ) -> ConversationLayout {
+        let workspace_width = window.viewport_size().width - self.docked_sidebar_width(window);
+        let width = (workspace_width - px(8.0)).max(px(1.0));
+        let panel_open = self.tool_panel_is_open(pane);
+        let wide = workspace_width >= px(1360.0) && !panel_open;
+        let worker = pane.chat.has_inline_worker();
+        let empty = pane.chat.visible_messages().is_empty() && !worker;
+        let info_visible = if wide {
+            pane.chat.info_open.unwrap_or(!empty)
+        } else {
+            pane.chat.info_open_compact
+        };
+        let ascii = empty && self.palette_scheme == PaletteScheme::MidnightGarden
+            && self.tokens(cx).is_dark
+            && !self.active_session().is_some_and(|session| self.bots.contains_key(&session.uid));
+        let chat_width = if panel_open {
+            let ratio = self.tool_panel_chat_ratio(pane);
+            let (min, max) = Self::tool_panel_chat_width_range(width);
+            if ratio == 0.0 { px(0.0) } else { (width * ratio).clamp(min, max) }
+        } else {
+            width
+        };
+        let surface = if !panel_open {
+            None
+        } else if pane.tool_panel_chooser.is_some() {
+            Some(PanelSurface::Chooser)
+        } else if pane.chat.plan_tab_selected {
+            Some(PanelSurface::Plan)
+        } else if let Some(tab) = self.active_tool_panel(pane) {
+            Some(PanelSurface::Pane(tab.id))
+        } else if pane.subagents_tab_open && (pane.subagents_tab_selected || !pane.context_tab_open) {
+            Some(PanelSurface::Subagents)
+        } else if pane.context_tab_open {
+            Some(PanelSurface::Context)
+        } else {
+            Some(PanelSurface::Empty)
+        };
+        ConversationLayout {
+            wide, info_visible, empty, worker, ascii, width, chat_width, surface,
+        }
+    }
+
+    fn render_panel_tabs(
+        &self,
+        pane: &TerminalPane,
+        surface: PanelSurface,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = if let PanelSurface::Pane(id) = surface { Some(id) } else { None };
+        self.render_tool_panel_tabs(
+            pane, active, surface == PanelSurface::Context, surface == PanelSurface::Subagents, cx,
+        ).into_any_element()
+    }
+
+    fn render_conversation_surface(
+        &self,
+        pane: &TerminalPane,
+        layout: ConversationLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        Some(match layout.surface? {
+            PanelSurface::Chooser => self
+                .render_tool_panel_chooser(pane, pane.tool_panel_chooser.as_ref()?, cx)
+                .into_any_element(),
+            PanelSurface::Plan => self.render_plan_surface(pane, window, cx),
+            PanelSurface::Subagents => self.render_subagents_surface(pane, window, cx),
+            PanelSurface::Context => self.render_context_surface(
+                pane,
+                self.conversation_header_title(self.active_session()?),
+                layout.width - layout.chat_width >= px(512.0),
+                window,
+                cx,
+            ),
+            #[cfg(test)]
+            PanelSurface::Pane(id) => self.render_tool_panel_surface(self.pane_ref(id)?, window, cx),
+            #[cfg(not(test))]
+            PanelSurface::Pane(_) => return None,
+            PanelSurface::Empty => return None,
+        })
+    }
+
+    fn focused_scrollbar(
+        &self,
+        pane: &TerminalPane,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let view = pane.chat.view.borrow();
+        let transcript_view = view.as_ref()?.entity_id();
+        let mut scrollbar = pane.chat.focused_scrollbar.borrow_mut();
+        let scrollbar = scrollbar.get_or_insert_with(|| {
+            cx.new(|_| FocusedChatScrollbar {
+                pane_id: pane.id,
+                transcript_view,
+                list: pane.chat.list_state.clone(),
+                height: Rc::new(std::cell::Cell::new(px(0.0))),
+            })
+        });
+        Some(scrollbar.clone().cached(
+            StyleRefinement::default().absolute().size_full(),
+        ).into_any_element())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PanelSurface {
+    Chooser,
+    Plan,
+    Subagents,
+    Context,
+    Pane(usize),
+    Empty,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct ConversationLayout {
+    wide: bool,
+    info_visible: bool,
+    empty: bool,
+    worker: bool,
+    ascii: bool,
+    width: Pixels,
+    chat_width: Pixels,
+    surface: Option<PanelSurface>,
+}
+
+impl AppState {
+    #[cfg(test)]
+    fn render_workspace_panes(&self, _window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.mark_mounted_chats_hidden();
+        self.composer_drop_bounds.borrow_mut().clear();
+        let tokens = self.tokens(cx);
+        if let Some(session) = self.active_session() {
             // Each session is its own screen: its pane tree (and maximized
             // pane) is rendered exclusively; other sessions' panes keep
             // running in the background.
@@ -256,25 +501,11 @@ impl AppState {
                         && pane.diff_preview.is_none()
                         && pane.markdown_preview.is_none()
                     {
-                        let workspace_width = _window.viewport_size().width
-                            - if sidebar_docked {
-                                sidebar_width
-                            } else {
-                                px(0.0)
-                            };
-                        let panel_open = self.tool_panel_is_open(pane);
-                        let wide = workspace_width >= px(1360.0) && !panel_open;
-                        let info_visible = if wide {
-                            pane.chat.info_open.unwrap_or(!pane.chat.visible_messages().is_empty() || pane.chat.has_inline_worker())
-                        } else {
-                            pane.chat.info_open_compact
-                        };
-                        let empty_chat = pane.chat.visible_messages().is_empty()
-                            && !pane.chat.has_inline_worker();
-                        let ascii_welcome = self.palette_scheme == PaletteScheme::MidnightGarden
-                            && tokens.is_dark
-                            && !self.bots.contains_key(&session.uid)
-                            && empty_chat;
+                        let layout = self.conversation_layout(pane, _window, cx);
+                        let ConversationLayout {
+                            wide, info_visible, empty: empty_chat, ascii: ascii_welcome,
+                            width, chat_width, surface, worker,
+                        } = layout;
                         let mut render_chat = |cx: &mut Context<Self>| div()
                             .relative()
                             .size_full()
@@ -324,84 +555,14 @@ impl AppState {
                                         )
                                     }),
                             )
-                            .when(
-                                info_visible
-                                    && (!pane.chat.visible_messages().is_empty()
-                                        || pane.chat.has_inline_worker()
-                                        || pane.chat.info_open == Some(true)
-                                        || pane.chat.info_open_compact),
-                                |view| {
-                                    view.child(self.render_focused_agent_info(pane, _window, cx))
-                                },
-                            ))
-                            .when(
-                                !pane.chat.has_inline_worker()
-                                    && !pane.chat.visible_messages().is_empty(),
-                                |view| {
-                                    let transcript = pane.chat.view.borrow();
-                                    let Some(transcript) = transcript.as_ref() else {
-                                        return view;
-                                    };
-                                    let mut scrollbar = pane.chat.focused_scrollbar.borrow_mut();
-                                    let scrollbar = scrollbar.get_or_insert_with(|| {
-                                        cx.new(|_| FocusedChatScrollbar {
-                                            pane_id: pane.id,
-                                            transcript_view: transcript.entity_id(),
-                                            list: pane.chat.list_state.clone(),
-                                            height: Rc::new(std::cell::Cell::new(px(0.0))),
-                                        })
-                                    });
-                                    view.child(
-                                        scrollbar.clone().cached(
-                                            StyleRefinement::default().absolute().size_full(),
-                                        ),
-                                    )
-                                },
-                            )
+                            .when(info_visible, |view| {
+                                view.child(self.render_focused_agent_info(pane, _window, cx))
+                            }))
+                            .children((!worker && !empty_chat).then(|| self.focused_scrollbar(pane, cx)).flatten())
                             .into_any_element();
-                        if panel_open {
-                            let panel = self.active_tool_panel(pane);
-                            let plan_selected = pane.chat.plan_tab_selected && pane.tool_panel_chooser.is_none();
-                            let subagents_selected = pane.subagents_tab_open
-                                && !plan_selected
-                                && pane.tool_panel_chooser.is_none()
-                                && panel.is_none()
-                                && (pane.subagents_tab_selected || !pane.context_tab_open);
-                            let context_selected = pane.context_tab_open
-                                && !plan_selected
-                                && !subagents_selected
-                                && pane.tool_panel_chooser.is_none()
-                                && panel.is_none();
-                            let panel_owner = pane.id;
-                            let width = (workspace_width - px(8.0)).max(px(1.0));
-                            let ratio = self.tool_panel_chat_ratio(pane);
-                            let (min, max) = Self::tool_panel_chat_width_range(width);
-                            let chat_width = if ratio == 0.0 {
-                                px(0.0)
-                            } else {
-                                (width * ratio).clamp(min, max)
-                            };
+                        if let Some(selected) = surface {
                             let chat = (chat_width > px(0.0)).then(|| render_chat(cx));
-                            let surface = if let Some(focus) = &pane.tool_panel_chooser {
-                                Some(
-                                    self.render_tool_panel_chooser(pane, focus, cx)
-                                        .into_any_element(),
-                                )
-                            } else if plan_selected {
-                                Some(self.render_plan_surface(pane, _window, cx))
-                            } else if subagents_selected {
-                                Some(self.render_subagents_surface(pane, _window, cx))
-                            } else if context_selected {
-                                Some(self.render_context_surface(
-                                    pane,
-                                    self.conversation_header_title(session),
-                                    width - chat_width >= px(512.0),
-                                    _window,
-                                    cx,
-                                ))
-                            } else {
-                                panel.map(|tab| self.render_tool_panel_surface(tab, _window, cx))
-                            };
+                            let surface = self.render_conversation_surface(pane, layout, _window, cx);
                             div()
                                 .relative()
                                 .size_full()
@@ -418,13 +579,7 @@ impl AppState {
                                         .flex()
                                         .flex_col()
                                         .overflow_hidden()
-                                        .child(self.render_tool_panel_tabs(
-                                            pane,
-                                            panel.map(|tab| tab.id),
-                                            context_selected,
-                                            subagents_selected,
-                                            cx,
-                                        ))
+                                        .child(self.render_panel_tabs(pane, selected, cx))
                                         .child(
                                             div()
                                                 .flex_1()
@@ -434,7 +589,7 @@ impl AppState {
                                         ),
                                 )
                                 .child(self.render_tool_panel_chat_divider(
-                                    panel_owner, width, chat_width, tokens, cx,
+                                    pane.id, width, chat_width, tokens, cx,
                                 ))
                                 .into_any_element()
                         } else {
@@ -474,19 +629,18 @@ impl AppState {
             }
         } else {
             self.render_empty_terminal(cx).into_any_element()
-        };
+        }
+    }
+
+    fn render_workspace_titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let tokens = self.tokens(cx);
+        let sidebar_docked = self.docked_sidebar_width(window) > px(0.0);
         let agent_pane = self.focused_conversation_pane();
         let panel_source = agent_pane
             .filter(|pane| !self.tool_panel_is_open(pane))
             .map(|pane| pane.id);
 
-        let terminal_content = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(tokens.window_bg)
-            .child(
-                self.desktop_titlebar(cx)
+        self.desktop_titlebar(cx)
                     .h(px(38.0))
                     .bg(tokens.titlebar_bg)
                     .border_color(tokens.titlebar_border)
@@ -515,7 +669,11 @@ impl AppState {
                                         .flex_shrink_0()
                                         .child(session_logo_icon(s.logo.clone(), tokens.titlebar_fg))
                                 }))
-                                .child(div().min_w_0().truncate().child(format!("{project} — {title}")))
+                                .child(if let Some(desktop) = &self.desktop {
+                                    desktop.title_anchor()
+                                } else {
+                                    div().min_w_0().truncate().child(format!("{project} — {title}")).into_any_element()
+                                })
                             }),
                     )
                     .children(self.render_titlebar_update(tokens, cx))
@@ -547,20 +705,19 @@ impl AppState {
                                     }),
                                 ),
                         )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .size_full()
-                    .bg(tokens.window_bg)
-                    .overflow_hidden()
-                    .p(px(4.0))
-                    .child(div().flex().flex_col().size_full().child(terminal_area)),
-            );
+                    })
+            .into_any_element()
+    }
 
+    /// A GPUI event ancestor for the native islands, plus app-owned overlays
+    /// above the NSH surface. The layout beneath them belongs to NSH.
+    fn desktop_event_area(
+        &self,
+        content: impl IntoElement,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let tokens = self.tokens(cx);
         let root = div()
             .id("app-root")
             .relative()
@@ -568,11 +725,7 @@ impl AppState {
             .size_full()
             .bg(tokens.window_bg)
             .text_color(tokens.text_primary)
-            .on_mouse_move(cx.listener(Self::on_sidebar_resize_move))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.finish_sidebar_resize(cx)),
-            )
+            .child(self.sidebar_resize_events(cx))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.shortcuts_ui.consumed {
                     return;
@@ -602,7 +755,7 @@ impl AppState {
                 };
                 if keystroke.key == "z" && !keystroke.modifiers.shift && undo_modifier
                     && this.sidebar_snooze_undo.is_some()
-                    && this.sidebar_focus.contains_focused(window, cx)
+                    && this.sidebar_contains_focus(window, cx)
                     && !this.sidebar_search_focused(window, cx)
                 {
                     this.undo_sidebar_snooze(cx);
@@ -646,7 +799,7 @@ impl AppState {
                     cx.stop_propagation();
                     return;
                 }
-                if keystroke.key == "escape" && this.sidebar_focus.contains_focused(window, cx)
+                if keystroke.key == "escape" && this.sidebar_contains_focus(window, cx)
                     && !this.sidebar_selection.members.is_empty()
                 {
                     this.sidebar_selection = SidebarSelection::default();
@@ -716,9 +869,8 @@ impl AppState {
                 }
 
                 if this.compact_sidebar_open && keystroke.key == "escape" {
-                    this.compact_sidebar_open = false;
+                    this.toggle_sidebar(window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                     return;
                 }
                 if this.image_viewer.is_some() {
@@ -776,101 +928,126 @@ impl AppState {
                     cx.stop_propagation();
                 }
             }))
-            .can_drop(|value, _, _| {
-                value
-                    .downcast_ref::<ExternalPaths>()
-                    .is_some_and(|paths| paths.paths().iter().any(|path| path.is_file()))
-            })
-            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.drop_external_files(paths, window, cx);
-            }))
-            .when(sidebar_docked, |this| {
-                this.child(
-                    div()
-                        .w(sidebar_width)
-                        .h_full()
-                        .flex_shrink_0()
-                        .relative()
-                        .child(self.render_sidebar(tokens, _window.is_a11y_active(), cx))
-                        .child(self.render_sidebar_resize_handle(tokens, cx)),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(terminal_content),
-            )
-            .when(!sidebar_docked && !self.compact_sidebar_open, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .h(SIDEBAR_CHROME_HEIGHT)
-                        .pl(px(9.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(self.render_sidebar_toggle(false, tokens, cx))
-                        .child(self.render_new_thread_button(
-                            "titlebar-new-thread",
-                            SidebarTooltipSide::Bottom,
-                            tokens,
-                            cx,
-                        )),
-                )
-            })
-            .when(compact && self.compact_sidebar_open, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bg(tokens.scrim.opacity(128.0 / 255.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.toggle_sidebar(window, cx);
-                            }),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .h_full()
-                                .w((_window.viewport_size().width - px(12.0)).max(px(0.0)))
-                                .occlude()
-                                .child(self.render_sidebar(tokens, _window.is_a11y_active(), cx)),
-                        ),
-                )
-            })
-            .when_some(self.sidebar_project_picker.as_ref(), |this, picker| {
-                this.child(self.render_project_picker_modal(picker, _window, cx))
-            })
-            .when_some(self.sidebar_custom_snooze.as_ref(), |this, dialog| {
-                this.child(self.render_sidebar_custom_snooze(dialog, tokens, cx))
-            })
-            .when_some(self.bot_form.as_ref(), |this, form| {
-                this.child(self.render_bot_form(form, cx))
-            })
-            .when(self.terminal_context_menu.is_some(), |this| {
-                this.child(self.render_terminal_context_menu_layer(cx))
-            })
-            .when(self.history_search.is_some(), |this| {
-                this.child(self.render_history_search_layer(cx))
-            })
-            .when(self.image_viewer.is_some(), |this| {
-                this.child(self.render_image_viewer_layer(cx))
-            })
-            .when(self.open_agent_auth_pane().is_some(), |this| {
-                this.child(self.render_agent_auth_layer(_window, cx))
+            .child(content)
+            .when(self.workspace_accepts_drop(_window, cx), |root| {
+                root.child(Self::desktop_file_drop_target(cx).absolute().inset_0())
             });
-        diagnostics::render_end(diag_render);
+        #[cfg(test)]
+        let root = if self.desktop.is_none() {
+            root.children(crate::native_shell::Overlays::new(self, crate::native_shell::Page::Workspace)
+                .visible().map(|slot| slot.render(self, _window, cx)))
+        } else { root };
         self.sidebar_tooltip_area(root)
     }
+
+    fn sidebar_resize_events(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let move_state = cx.weak_entity();
+        let release_state = move_state.clone();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                // Native islands occlude the parent hitbox, so drag capture
+                // must stay at window scope until the pointer is released.
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() && move_state.read_with(cx, |s, _| s.sidebar_resizing).unwrap_or(false) {
+                        let _ = move_state.update(cx, |s, cx| s.on_sidebar_resize_move(event, window, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase.capture() && event.button == MouseButton::Left
+                        && release_state.read_with(cx, |s, _| s.sidebar_resizing).unwrap_or(false)
+                    {
+                        let _ = release_state.update(cx, |s, cx| s.finish_sidebar_resize(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    fn workspace_accepts_drop(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.active_view == ActiveView::Workspace
+            && self.compact_sidebar_width(window) <= px(0.0)
+            && self.sidebar_project_picker.is_none()
+            && self.sidebar_custom_snooze.is_none()
+            && self.bot_form.is_none()
+            && self.terminal_context_menu.is_none()
+            && self.history_search.is_none()
+            && self.image_viewer.is_none()
+            && self.open_agent_auth_pane().is_none()
+            && !window.has_active_dialog(cx)
+    }
+
+    fn desktop_file_drop_target(cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("shob-external-file-drop")
+            .debug_selector(|| "shob-window-file-drop".into())
+            .can_drop(|value, _, _| {
+                value.downcast_ref::<ExternalPaths>()
+                    .is_some_and(|paths| paths.paths().iter().any(|path| path.is_file()))
+            })
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths, window, cx| {
+                if !this.workspace_accepts_drop(window, cx) {
+                    return;
+                }
+                let position = window.mouse_position();
+                let pane = this.composer_drop_bounds.borrow().iter().rev()
+                    .find_map(|(pane, bounds)| bounds.contains(&position).then_some(*pane));
+                if let Some(pane) = pane {
+                    this.drop_external_files_on_pane(pane, paths, window, cx);
+                } else {
+                    this.drop_external_files(paths, window, cx);
+                }
+            }))
+    }
+
+    // Widget tests use a synchronous harness; native_shell.rs tests the real host.
+    #[cfg(test)]
+    fn test_only_desktop_layout(
+        &mut self,
+        layout: crate::native_shell::Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        use crate::native_shell::Page;
+        let content = match layout.page {
+            Page::Splash => div().id("startup-splash").size_full().flex().items_center().justify_center()
+                .bg(layout.background)
+                .child(gpui::img("shob.png").w(px(96.0)).h(px(96.0))).into_any_element(),
+            Page::Settings => self.render_settings_page(window, cx).into_any_element(),
+            Page::Workspace => {
+                let tokens = self.tokens(cx);
+                let sidebar = (layout.sidebar_width > 0.0).then(|| div()
+                    .w(px(layout.sidebar_width)).h_full().flex_shrink_0()
+                    .child(self.render_docked_sidebar(window, cx)));
+                let titlebar = self.render_workspace_titlebar(window, cx);
+                let panes = self.render_workspace_panes(window, cx);
+                let content = div().flex().size_full().children(sidebar).child(
+                    div().flex().flex_col().flex_1().h_full().min_w_0().overflow_hidden()
+                        .child(titlebar)
+                        .child(div().flex().flex_col().flex_1().size_full().bg(layout.background)
+                            .overflow_hidden().p(px(4.0))
+                            .child(div().flex().flex_col().size_full().child(panes))),
+                );
+                let content = content
+                    .relative()
+                    .when(layout.sidebar_width <= 0.0 && layout.drawer_width <= 0.0, |root| {
+                        root.child(self.render_collapsed_toolbar(cx).absolute().top_0().left_0())
+                    })
+                    .when(layout.drawer_width > 0.0, |root| {
+                        root.child(div().absolute().inset_0().flex().bg(layout.scrim)
+                            .child(div().h_full().w(px(layout.drawer_width)).flex_shrink_0()
+                                .occlude().child(self.render_sidebar(tokens, window.is_a11y_active(), cx)))
+                            .child(div().flex_1().h_full().child(self.render_sidebar_drawer_dismiss(cx))))
+                    });
+                self.desktop_event_area(content, window, cx)
+            }
+        };
+        div().size_full().pt(px(layout.title_inset)).bg(layout.title_background)
+            .child(content).into_any_element()
+    }
+
 }
 
 /// How many non-empty screen lines `SHOB_STATUS_DEBUG` prints per terminal.

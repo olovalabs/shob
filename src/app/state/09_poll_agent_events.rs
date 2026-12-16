@@ -839,6 +839,70 @@ impl AppState {
         session.display_title = truncate_title(&session.title);
     }
 
+    fn submit_local_desktop(
+        &mut self,
+        pane_id: usize,
+        args: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::omp_runtime::local_desktop::Roster;
+
+        if self.clear_data_running {
+            return;
+        }
+        let Some(pane) = self.pane_mut(pane_id) else { return; };
+        let Some(input) = pane.input_state.clone() else { return; };
+        if !pane.chat.active || pane.chat.visible_running() || !pane.chat.follow_ups.is_empty()
+            || pane.chat.native_follow_up.is_some() || !pane.attachments.is_empty()
+        {
+            window.push_notification(Notification::warning("Use @desktop separately in an idle chat without attachments."), cx);
+            return;
+        }
+        let request = match pane.desktop_roster.prepare(args, pane.chat.plan_mode) {
+            Ok(request) => request,
+            Err(message) => {
+                window.push_notification(Notification::info(message).id::<Roster>(), cx);
+                return;
+            }
+        };
+        let generation = pane.generation.clone();
+        let target = cx.entity().downgrade();
+        let handle = window.window_handle();
+        let (cancel, cancelled) = smol::channel::bounded(1);
+        pane.input_submitting = true;
+        pane.input_cancel = Some(cancel);
+        set_input_text(&input, String::new(), window, cx);
+        cx.notify();
+
+        // Never store window labels in a conversation, queued prompt or provider context.
+        App::spawn(cx, async move |cx: &mut gpui::AsyncApp| {
+            let result = smol::future::race(request.run(), async {
+                let _ = cancelled.recv().await;
+                Err("Desktop request stopped. Check the window before trying again.")
+            }).await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = target.update(cx, |state, cx| {
+                    let current = state.focused_pane_id == Some(pane_id)
+                        && state.active_view == ActiveView::Workspace;
+                    let Some(pane) = state.pane_mut(pane_id).filter(|p| p.generation == generation)
+                    else { return; };
+                    pane.input_submitting = false;
+                    let cancelled = pane.input_cancel.take().is_some_and(|c| !c.is_empty());
+                    cx.notify();
+                    if !current || !pane.chat.active || cancelled {
+                        return;
+                    }
+                    let note = match result.and_then(|reply| pane.desktop_roster.display(reply)) {
+                        Ok(message) => Notification::new().title("Local desktop").message(message).autohide(false),
+                        Err(error) => Notification::warning(error),
+                    };
+                    window.push_notification(note.id::<Roster>(), cx);
+                });
+            });
+        }).detach();
+    }
+
     fn submit_agent_prompt(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.abort_dictation(pane_id);
         let browser_available =
@@ -885,6 +949,10 @@ impl AppState {
             return;
         };
         let command = input.read(cx).value().trim().to_owned();
+        if let Some(args) = crate::omp_runtime::local_desktop::command(&command) {
+            self.submit_local_desktop(pane_id, args, window, cx);
+            return;
+        }
         if command == "@browser" {
             set_input_text(&input, "@browser ".into(), window, cx);
             return;
@@ -959,7 +1027,8 @@ impl AppState {
                 if pending + items.len() > 16 {
                     Err("Not enough space in the 16-message queue. Nothing was sent.")
                 } else if pane.chat.plan_mode || !pane.attachments.is_empty()
-                    || items.iter().any(|item| item.starts_with('/') || agent_bridge::has_browser_mention(item))
+                    || items.iter().any(|item| item.starts_with('/') || agent_bridge::has_browser_mention(item)
+                        || crate::omp_runtime::local_desktop::command(item).is_some())
                 {
                     Err("Queue plain text in chat mode without attachments, browser mentions or commands.")
                 } else {
@@ -994,7 +1063,9 @@ impl AppState {
             }
             let result = if !pane.chat.running || pane.chat.native_follow_up.is_some() {
                 Err("Steering needs a running turn without a pending native follow-up.")
-            } else if !pane.attachments.is_empty() || text.starts_with('/') || text.len() > 64 * 1024 {
+            } else if !pane.attachments.is_empty() || text.starts_with('/') || text.len() > 64 * 1024
+                || crate::omp_runtime::local_desktop::command(text).is_some()
+            {
                 Err("Steer with plain text up to 64 KiB, without attachments.")
             } else {
                 Ok(())
@@ -1233,6 +1304,7 @@ impl AppState {
         if let Some(queued) = trimmed.strip_prefix("/follow-up ").map(str::trim) {
             if queued.is_empty() || queued.starts_with('/') || !pane.attachments.is_empty()
                 || queued.len() > 64 * 1024 || agent_bridge::has_browser_mention(queued)
+                || crate::omp_runtime::local_desktop::command(queued).is_some()
             {
                 return;
             }

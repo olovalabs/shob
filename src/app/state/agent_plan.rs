@@ -552,6 +552,7 @@ impl AppState {
             )
     }
 
+    #[cfg(test)]
     fn render_regular_pane(
         &self,
         pane: &TerminalPane,

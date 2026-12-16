@@ -570,6 +570,7 @@ impl AppState {
                         .map(|ratio| ratio.clamp(0.0, 1.0));
                     if pane.tool_panel && saved_pane.tool_panel_changes {
                         pane.diff_preview = Some(DiffPreview {
+                            line_totals: (0, 0),
                             directory: session_dir.clone(),
                             result: None,
                             expanded: HashSet::new(),

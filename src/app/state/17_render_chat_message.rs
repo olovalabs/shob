@@ -1312,8 +1312,9 @@ impl AppState {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        pane.chat.view_visible.set(true);
-        self.mounted_chat_panes.borrow_mut().push(pane.id);
+        if !pane.chat.view_visible.replace(true) {
+            self.mounted_chat_panes.borrow_mut().push(pane.id);
+        }
         let mut view = pane.chat.view.borrow_mut();
         let view = view.get_or_insert_with(|| {
             let app = cx.weak_entity();

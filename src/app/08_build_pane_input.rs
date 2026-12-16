@@ -316,7 +316,7 @@ fn run_gui() -> Result<()> {
             let window_icon = image::load_from_memory(APP_ICON_PNG).ok().map(|image| Arc::new(image.into_rgba8()));
             gpui_component::init(cx);
             // Shob uses two gpui-component generations: its own 0.5.1 fork
-            // and the 0.9 stack behind gpui-kit. Their action names collide, so
+            // and the stack behind gpui-kit. Their action names collide, so
             // initialize only gpui-kit's theme layer (globals + TextView
             // defaults) and leave its action-registering inits alone.
             gpui_kit::component::theme::init(cx);
@@ -337,7 +337,7 @@ fn run_gui() -> Result<()> {
                 .map(|display| display.visible_bounds())
                 .collect();
             let bounds = settings::window_bounds(app_settings.window, &displays);
-            let window = match cx.open_window(
+            let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
                     window_min_size: Some(settings::minimum_window_size()),
@@ -346,13 +346,15 @@ fn run_gui() -> Result<()> {
                     icon: window_icon,
                     ..window_chrome::window_options()
                 },
-                |window, cx| {
+                move |window, cx| {
                     startup_mark("window created");
                     let mode = app_settings.theme.resolve_mode(window.appearance());
                     let (tokens, palette) = app_settings.theme_colors.resolve(mode, app_settings.palette_scheme);
                     theme::apply_component_theme(mode, tokens, Some(window), cx);
                     sync_component_fonts(cx);
                     let app_state = cx.new(|cx| AppState {
+                        desktop: None,
+                        composer_drop_bounds: Default::default(),
                         projects: Vec::new(),
                         scratch_dir: paths::scratch_dir(),
                         projectless_agent_draft_pending: false,
@@ -909,36 +911,41 @@ fn run_gui() -> Result<()> {
                         },
                     )));
                     confirmation_prompt::install(cx);
+                    native_shell::mount(&app_state, window, cx);
                     cx.new(|cx| Root::new(app_state, window, cx))
                 },
-            ) {
-                Ok(window) => window,
-                Err(error) => {
-                    report_error.set(Some(error.context("Could not open the Shob window")));
-                    cx.quit();
-                    return;
-                }
-            };
-
-            if !restore_disabled {
-                analytics::register_install();
-            }
-            let window: gpui::AnyWindowHandle = window.into();
-            cx.on_window_closed(move |cx, id| {
-                if id == window.window_id() {
-                    cx.quit();
-                }
-            })
-            .detach();
-            crate::background_tray::install(
-                window,
-                cx,
-                #[cfg(target_os = "linux")]
-                platform.clone(),
-                #[cfg(target_os = "linux")]
-                instance,
             );
-            cx.activate(true);
+            cx.spawn(async move |cx| {
+                let opened = opening.await;
+                cx.update(move |cx| {
+                    let window = match opened {
+                        Ok(window) => window,
+                        Err(error) => {
+                            report_error.set(Some(error.context("Could not open the Shob window")));
+                            cx.quit();
+                            return;
+                        }
+                    };
+                    if !restore_disabled {
+                        analytics::register_install();
+                    }
+                    let window: gpui::AnyWindowHandle = window.into();
+                    cx.on_window_closed(move |cx, id| {
+                        if id == window.window_id() {
+                            cx.quit();
+                        }
+                    }).detach();
+                    crate::background_tray::install(
+                        window,
+                        cx,
+                        #[cfg(target_os = "linux")]
+                        platform,
+                        #[cfg(target_os = "linux")]
+                        instance,
+                    );
+                    cx.activate(true);
+                });
+            }).detach();
         });
 
     startup_error.take().map_or(Ok(()), Err)

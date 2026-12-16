@@ -4,7 +4,41 @@ struct SettingsPage {
     id: &'static str,
     title: &'static str,
     description: &'static str,
-    icon: &'static str,
+    icon: SettingsIcon,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct SettingsIcon {
+    #[cfg(test)]
+    path: &'static str,
+    markup: &'static str,
+}
+
+macro_rules! settings_icon {
+    ($path:literal) => {
+        SettingsIcon {
+            #[cfg(test)]
+            path: $path,
+            markup: include_str!(concat!("../../../assets/", $path)),
+        }
+    };
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct SettingsSize {
+    compact: bool,
+    narrow: bool,
+}
+
+impl SettingsSize {
+    fn new(window: &Window) -> Self {
+        let width = window.viewport_size().width;
+        let compact = width < px(720.0);
+        Self {
+            compact,
+            narrow: width < if compact { px(540.0) } else { SETTINGS_NAV_WIDTH + px(636.0) },
+        }
+    }
 }
 
 impl SettingsSection {
@@ -34,43 +68,53 @@ impl SettingsSection {
         })
     }
 
+    fn label(self, compact: bool) -> &'static str {
+        match (compact, self) {
+            (true, Self::Shortcuts) => "Shortcuts",
+            (true, Self::Restore) => "Restore",
+            (true, Self::Archive) => "Archive",
+            (true, Self::Storage) => "Storage",
+            _ => self.page().title,
+        }
+    }
+
     fn page(self) -> SettingsPage {
         let (id, title, description, icon) = match self {
             Self::Appearance => (
                 "settings-nav-appearance",
                 "Appearance",
                 "Choose light, dark, or system appearance.",
-                "icons/sun.svg",
+                settings_icon!("icons/sun.svg"),
             ),
             Self::Themes => (
                 "settings-nav-themes",
                 "Themes",
                 "Choose a palette for Shob and the terminal.",
-                "icons/palette.svg",
+                settings_icon!("icons/palette.svg"),
             ),
             Self::Shortcuts => (
                 "settings-nav-shortcuts",
                 "Keyboard shortcuts",
                 "Customize keyboard shortcuts for Shob, the agent, and the terminal.",
-                "icons/keyboard.svg",
+                settings_icon!("icons/keyboard.svg"),
             ),
             Self::Restore => (
                 "settings-nav-restore",
                 "Session restore",
                 "Choose what Shob brings back when you reopen it.",
-                "icons/history.svg",
+                settings_icon!("icons/history.svg"),
             ),
             Self::Archive => (
                 "settings-nav-archive",
                 "Archived threads",
                 "Restore archived threads to your workspace sidebar.",
-                "icons/archive.svg",
+                settings_icon!("icons/archive.svg"),
             ),
             Self::Storage => (
                 "settings-nav-storage",
                 "Local storage",
                 "See what takes up space and remove selected local files.",
-                "icons/database.svg",
+                settings_icon!("icons/database.svg"),
             ),
             Self::Browser => (
                 "settings-nav-browser",
@@ -80,31 +124,31 @@ impl SettingsSection {
                 } else {
                     "Install optional browser support for @browser in Agent chat."
                 },
-                "icons/globe.svg",
+                settings_icon!("icons/globe.svg"),
             ),
             Self::Skills => (
                 "settings-nav-skills",
                 "Skills",
                 "Extend Agent chat with reusable instructions for specific tasks.",
-                "ui_icons/blocks.svg",
+                settings_icon!("ui_icons/blocks.svg"),
             ),
             Self::Acp => (
                 "settings-nav-acp",
                 "ACP Agents",
                 "",
-                "icons/terminal.svg",
+                settings_icon!("icons/terminal.svg"),
             ),
             Self::Voice => (
                 "settings-nav-voice",
                 "Voice",
                 "",
-                "icons/mic.svg",
+                settings_icon!("icons/mic.svg"),
             ),
             Self::Updates => (
                 "settings-nav-updates",
                 "Updates",
                 "Check for new stable releases of Shob.",
-                "icons/download.svg",
+                settings_icon!("icons/download.svg"),
             ),
         };
         SettingsPage {
@@ -119,7 +163,7 @@ impl SettingsSection {
 const ACP_INSTALLED: usize = 0;
 const ACP_AVAILABLE: usize = 1;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum AcpTab {
     #[default]
     Agents,
@@ -599,6 +643,7 @@ impl AppState {
             .when_some(pace, |row, pace| row.child(captions().child(pace.amount).child(pace.eta)))
     }
 
+    #[cfg(test)]
     fn render_acp_tabs(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let tokens = self.tokens(cx);
         div()
@@ -931,55 +976,101 @@ impl AppState {
         cx.notify();
     }
 
-    fn render_settings_page(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    fn settings_query(&self, cx: &App) -> SharedString {
+        self.settings_navigation_search
+            .as_ref()
+            .and_then(|(input, _)| {
+                let input = input.read(cx);
+                (input.text().len() != 0).then(|| input.value())
+            })
+            .unwrap_or_default()
+    }
+
+    fn settings_matches(&self, cx: &App) -> u16 {
+        let query = self.settings_query(cx);
+        if query.is_empty() {
+            return u16::MAX;
+        }
+        SettingsSection::GROUPS.into_iter()
+            .flat_map(|(group, sections)| SettingsSection::matching(group, sections, &query))
+            .fold(0, |mask, section| mask | (1 << section as u8))
+    }
+
+    fn render_settings_search(&self, cx: &App) -> gpui::Div {
         let tokens = self.tokens(cx);
-        let width = window.viewport_size().width;
-        let compact = width < px(720.0);
-        let narrow_content = width < if compact { px(540.0) } else { SETTINGS_NAV_WIDTH + px(636.0) };
-        let section = self.settings_section;
-        let is_acp = section == SettingsSection::Acp;
-        let page = section.page();
-        let padding_x = px(if compact { 16.0 } else { 28.0 });
-        let padding_y = px(if compact { 20.0 } else { 30.0 });
-        let page_header = || {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .child(
+        div().flex().flex_col().when_some(self.settings_navigation_search.as_ref(), |header, (input, _)| {
+            header.child(
+                div()
+                    .id("settings-nav-search")
+                    .debug_selector(|| "settings-nav-search".into())
+                    .h(px(32.0))
+                    .flex_shrink_0()
+                    .child(
+                        sidebar_input(input, tokens)
+                            .small()
+                            .size_full()
+                            .px(px(10.0))
+                            .rounded_full()
+                            .bg(tokens.sidebar_bg)
+                            .cleanable(true)
+                            .prefix(
+                                svg()
+                                    .path("ui_icons/search.svg")
+                                    .size(px(15.0))
+                                    .mr(px(4.0))
+                                    .flex_none()
+                                    .text_color(tokens.text_secondary),
+                            ),
+                    ),
+            )
+        })
+    }
+
+    fn render_settings_empty(&self, cx: &App) -> gpui::Div {
+        div()
+            .debug_selector(|| "settings-nav-no-results".into())
+            .px(px(9.0))
+            .py(px(6.0))
+            .text_size(px(13.0))
+            .text_color(self.tokens(cx).text_secondary)
+            .child("No matching settings")
+    }
+
+    fn render_settings_widget(&self, size: SettingsSize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let tokens = self.tokens(cx);
+        let (key, content) = match self.settings_section {
+            SettingsSection::Acp => (("acp-tab-scroll", self.acp_tab as usize), self.render_acp_settings(size.narrow, cx)),
+            SettingsSection::Voice => (("voice-scroll", 0), self.render_voice_models(size.narrow, cx)),
+            _ => return div().into_any_element(),
+        };
+        div()
+            .id(key)
+            .size_full()
+            .text_color(tokens.text_primary)
+            .child(
+                div().size_full().overflow_y_scrollbar().child(
                     div()
-                        .text_size(px(25.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(page.title),
-                )
-                .when(!page.description.is_empty(), |header| {
-                    header.child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(tokens.text_secondary)
-                            .child(page.description),
-                    )
-                })
+                        .w_full()
+                        .pt(px(16.0))
+                        .pb(px(if size.compact { 20.0 } else { 30.0 }))
+                        .child(content),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_filter(&self) -> gpui::AnyElement {
+        let input = match self.settings_section {
+            SettingsSection::Skills => self.skills.search.as_ref().map(|(input, _)| input),
+            SettingsSection::Shortcuts => self.shortcuts_ui.search.as_ref(),
+            _ => None,
         };
-        let content = match section {
-            SettingsSection::Appearance => self.render_appearance_section(narrow_content, cx),
-            SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
-            SettingsSection::Themes => self.render_themes_section(narrow_content, cx),
-            SettingsSection::Restore => self.render_restore_section(cx),
-            SettingsSection::Archive => self.render_archive_section(cx),
-            SettingsSection::Storage => self.render_storage_section(cx),
-            SettingsSection::Browser => self.render_browser_section(cx),
-            SettingsSection::Skills => self.render_skills_section(narrow_content, cx),
-            SettingsSection::Acp => self.render_acp_settings(narrow_content, cx),
-            SettingsSection::Voice => self.render_voice_models(narrow_content, cx),
-            SettingsSection::Updates => self.render_updates(cx),
-        };
-        let titlebar = self
-            .desktop_titlebar(cx)
+        div().size_full().children(input.map(|input| Input::new(input).small().size_full())).into_any_element()
+    }
+
+    fn render_settings_titlebar(&self, compact: bool, cx: &mut Context<Self>) -> TitleBar {
+        let tokens = self.tokens(cx);
+        self.desktop_titlebar(cx)
             .h(px(42.0))
             .bg(tokens.titlebar_bg)
             .border_color(tokens.titlebar_border)
@@ -1032,7 +1123,56 @@ impl AppState {
                                 .child("Settings"),
                         )
                     }),
-            );
+            )
+    }
+
+    #[cfg(test)]
+    fn render_settings_page(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let tokens = self.tokens(cx);
+        let SettingsSize { compact, narrow: narrow_content } = SettingsSize::new(window);
+        let section = self.settings_section;
+        let is_acp = section == SettingsSection::Acp;
+        let page = section.page();
+        let padding_x = px(if compact { 16.0 } else { 28.0 });
+        let padding_y = px(if compact { 20.0 } else { 30.0 });
+        let page_header = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .text_size(px(25.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(page.title),
+                )
+                .when(!page.description.is_empty(), |header| {
+                    header.child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(tokens.text_secondary)
+                            .child(page.description),
+                    )
+                })
+        };
+        let content = match section {
+            SettingsSection::Appearance => self.render_appearance_section(narrow_content, cx),
+            SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
+            SettingsSection::Themes => self.render_themes_section(narrow_content, cx),
+            SettingsSection::Restore => self.render_restore_section(cx),
+            SettingsSection::Archive => self.render_archive_section(cx),
+            SettingsSection::Storage => self.render_storage_section(cx),
+            SettingsSection::Browser => self.render_browser_section(cx),
+            SettingsSection::Skills => self.render_skills_section(narrow_content, cx),
+            SettingsSection::Acp => self.render_acp_settings(narrow_content, cx),
+            SettingsSection::Voice => self.render_voice_models(narrow_content, cx),
+            SettingsSection::Updates => self.render_updates(cx),
+        };
+        let titlebar = self.render_settings_titlebar(compact, cx);
         div()
             .id("settings-root")
             .track_focus(&self.settings_focus)
@@ -1106,20 +1246,14 @@ impl AppState {
             )
     }
 
+    #[cfg(test)]
     fn render_settings_navigation(
         &self,
         compact: bool,
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let query = self
-            .settings_navigation_search
-            .as_ref()
-            .and_then(|(input, _)| {
-                let input = input.read(cx);
-                (input.text().len() != 0).then(|| input.value())
-            })
-            .unwrap_or_default();
+        let query = self.settings_query(cx);
         let mut groups = SettingsSection::GROUPS
             .into_iter()
             .filter_map(|(label, sections)| {
@@ -1155,46 +1289,14 @@ impl AppState {
                                 .child("Settings"),
                         )
                     })
-                    .when_some(self.settings_navigation_search.as_ref(), |header, (input, _)| {
-                        header.child(
-                            div()
-                                .id("settings-nav-search")
-                                .debug_selector(|| "settings-nav-search".into())
-                                .h(px(32.0))
-                                .child(
-                                    sidebar_input(input, tokens)
-                                        .small()
-                                        .size_full()
-                                        .px(px(10.0))
-                                        .rounded_full()
-                                        .bg(tokens.sidebar_bg)
-                                        .cleanable(true)
-                                        .prefix(
-                                            svg()
-                                                .path("ui_icons/search.svg")
-                                                .size(px(15.0))
-                                                .mr(px(4.0))
-                                                .flex_none()
-                                                .text_color(tokens.text_secondary),
-                                        ),
-                                ),
-                        )
-                    }),
+                    .child(self.render_settings_search(cx)),
             );
-        let no_results = || {
-            div()
-                .debug_selector(|| "settings-nav-no-results".into())
-                .px(px(9.0))
-                .py(px(6.0))
-                .text_size(px(13.0))
-                .text_color(tokens.text_secondary)
-                .child("No matching settings")
-        };
+        let no_results = empty.then(|| self.render_settings_empty(cx));
         if compact {
             rail.w_full().border_b_1().child(
                 div().px(px(10.0)).pb(px(8.0)).when_else(
                     empty,
-                    |list| list.child(no_results()),
+                    |list| list.children(no_results),
                     |list| {
                         list.grid().grid_cols(3).gap(px(3.0)).children(
                             groups
@@ -1213,7 +1315,7 @@ impl AppState {
                         .gap(px(16.0))
                         .px(px(10.0))
                         .pb(px(14.0))
-                        .when(empty, |list| list.child(no_results()))
+                        .children(no_results)
                         .children(groups.map(|(label, sections)| {
                             div()
                                 .flex()
@@ -1238,6 +1340,7 @@ impl AppState {
         }
     }
 
+    #[cfg(test)]
     fn render_settings_link(
         &self,
         section: SettingsSection,
@@ -1247,13 +1350,7 @@ impl AppState {
     ) -> gpui::Stateful<gpui::Div> {
         let page = section.page();
         let selected = self.settings_section == section;
-        let label = match (compact, section) {
-            (true, SettingsSection::Shortcuts) => "Shortcuts",
-            (true, SettingsSection::Restore) => "Restore",
-            (true, SettingsSection::Archive) => "Archive",
-            (true, SettingsSection::Storage) => "Storage",
-            _ => page.title,
-        };
+        let label = section.label(compact);
         let icon_color = if selected {
             tokens.sidebar_item_active_fg
         } else {
@@ -1287,7 +1384,7 @@ impl AppState {
             .focus_visible(move |item| item.border_color(tokens.ring))
             .child(
                 svg()
-                    .path(page.icon)
+                    .path(page.icon.path)
                     .size(px(16.0))
                     .flex_shrink_0()
                     .text_color(icon_color),

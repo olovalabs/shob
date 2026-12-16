@@ -9,6 +9,7 @@ struct DesktopDictationUi {
     last_issue: Option<String>,
     session: Option<DesktopDictation>,
     notice: Option<gpui::WindowHandle<DesktopDictationPill>>,
+    notice_generation: u64,
     shortcut_capture: Option<DesktopShortcutCapture>,
 }
 
@@ -38,7 +39,7 @@ fn desktop_shortcut_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String
 struct DesktopDictation {
     stop: smol::channel::Sender<()>,
     abort: smol::channel::Sender<()>,
-    window: gpui::WindowHandle<DesktopDictationPill>,
+    window: Option<gpui::WindowHandle<DesktopDictationPill>>,
     waveform: Entity<DesktopDotScope>,
 }
 
@@ -250,8 +251,9 @@ impl AppState {
 
     fn cancel_desktop_dictation(&mut self, cx: &mut Context<Self>) {
         let desktop = &mut self.voice_dictation.desktop;
+        desktop.notice_generation += 1;
         for overlay in [
-            desktop.session.take().map(|session| session.window),
+            desktop.session.take().and_then(|session| session.window),
             desktop.notice.take(),
         ]
         .into_iter()
@@ -267,24 +269,38 @@ impl AppState {
         copy: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.voice_dictation.desktop.notice_generation += 1;
         if let Some(old) = self.voice_dictation.desktop.notice.take() {
             let _ = old.update(cx, |_, window, _| window.remove_window());
         }
         let brief = notice == DesktopNotice::NoSpeech;
         let options = desktop_dictation_window_options(cx, !brief);
-        self.voice_dictation.desktop.notice = cx
-            .open_window(options, |_, cx| {
-                cx.new(|_| DesktopDictationPill {
-                    waveform: None,
-                    notice: Some(notice),
-                    copy,
-                    abort: None,
-                })
+        let generation = self.voice_dictation.desktop.notice_generation;
+        let opening = cx.open_window(options, move |_, cx| {
+            cx.new(|_| DesktopDictationPill {
+                waveform: None,
+                notice: Some(notice),
+                copy,
+                abort: None,
             })
-            .ok();
-        if brief && let Some(window) = self.voice_dictation.desktop.notice {
-            Self::expire_desktop_notice(window, DotDuration::from_secs(2), cx);
-        }
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(window) = opening.await else { return };
+            let installed = this.update(cx, |this, cx| {
+                if this.voice_dictation.desktop.notice_generation != generation {
+                    return false;
+                }
+                this.voice_dictation.desktop.notice = Some(window);
+                if brief {
+                    Self::expire_desktop_notice(window, DotDuration::from_secs(2), cx);
+                }
+                true
+            });
+            if !installed.unwrap_or(false) {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
     }
 
     fn expire_desktop_notice(
@@ -315,6 +331,7 @@ impl AppState {
             }
             return;
         }
+        self.voice_dictation.desktop.notice_generation += 1;
         if let Some(old) = self.voice_dictation.desktop.notice.take() {
             let _ = old.update(cx, |_, window, _| window.remove_window());
         }
@@ -347,29 +364,25 @@ impl AppState {
         let (abort, aborted) = smol::channel::bounded(1);
         let waveform = cx.new(|_| DesktopDotScope::default());
         let options = desktop_dictation_window_options(cx, false);
-        let overlay = cx.open_window(options, |window, cx| {
+        self.voice_dictation.desktop.session = Some(DesktopDictation {
+            stop,
+            abort: abort.clone(),
+            window: None,
+            waveform: waveform.clone(),
+        });
+        let scope = waveform.clone();
+        let overlay = cx.open_window(options, move |window, cx| {
             let removed = abort.clone();
             window.on_window_should_close(cx, move |_, _| {
                 removed.close();
                 true
             });
             cx.new(|_| DesktopDictationPill {
-                waveform: Some(waveform.clone()),
+                waveform: Some(scope),
                 notice: None,
                 copy: None,
                 abort: Some(abort.clone()),
             })
-        });
-        let Ok(window) = overlay else {
-            self.voice_dictation.desktop.last_issue =
-                Some("Could not open the dictation overlay.".into());
-            return;
-        };
-        self.voice_dictation.desktop.session = Some(DesktopDictation {
-            stop,
-            abort,
-            window,
-            waveform: waveform.clone(),
         });
         let executor = cx.background_executor().clone();
         let (sender, updates) = smol::channel::bounded(4);
@@ -386,15 +399,34 @@ impl AppState {
             root
         });
         let cancelled = aborted.clone();
-        let worker = executor.spawn(smol::future::race(
-            async move {
-                let _ = cancelled.recv().await;
-                Ok(())
-            },
-            crate::voice_dictation::run_desktop(model, device, stopped, sender),
-        ));
         cx.spawn(async move |this, cx| {
             use crate::voice_dictation::Event;
+            let window = overlay.await.ok();
+            let installed = this.update(cx, |this, _| {
+                let desktop = &mut this.voice_dictation.desktop;
+                let Some(session) = desktop.session.as_mut().filter(|s| s.waveform == waveform)
+                else {
+                    return false;
+                };
+                session.window = window;
+                if window.is_none() {
+                    desktop.last_issue = Some("Could not open the dictation overlay.".into());
+                    desktop.session.take();
+                }
+                true
+            });
+            let Some(window) = window else { return };
+            if !installed.unwrap_or(false) {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                return;
+            }
+            let worker = executor.spawn(smol::future::race(
+                async move {
+                    let _ = cancelled.recv().await;
+                    Ok(())
+                },
+                crate::voice_dictation::run_desktop(model, device, stopped, sender),
+            ));
             let mut buffer = BufferedDictation::default();
             while let Ok(event) = updates.recv().await {
                 match event {
@@ -470,7 +502,7 @@ impl AppState {
                     .desktop
                     .session
                     .as_ref()
-                    .is_none_or(|s| s.window != window)
+                    .is_none_or(|s| s.window != Some(window))
                 {
                     return;
                 }

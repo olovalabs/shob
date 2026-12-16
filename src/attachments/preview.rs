@@ -332,10 +332,13 @@ mod tests {
             size(gpui::px(52.), gpui::px(52.)),
             |_, _| img(image.clone()).size_full(),
         );
+        // Present the thumbnail, then retire its frame after releasing the attachment.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.update(|window, _| window.has_image_atlas_entry(&image)));
         drop(state);
         cx.update(|_, _| {});
         cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(!cx.update(|window, _| window.has_image_atlas_entry(&image)));
     }
 }

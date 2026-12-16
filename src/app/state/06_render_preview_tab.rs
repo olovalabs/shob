@@ -284,21 +284,25 @@ impl AppState {
             .flex_col()
             .p(px(16.0))
             .gap(px(8.0));
+        #[cfg(test)]
         let mut summary = "Loading project changes…".to_string();
+        #[cfg(test)]
         let mut totals = None;
         let added_color = tokens.block_success;
         let removed_color = tokens.block_failure;
         match &view.result {
             Some(Err(error)) => {
-                summary = "Could not load changes".to_owned();
+                #[cfg(test)]
+                { summary = "Could not load changes".to_owned(); }
                 content =
                     content.child(div().text_color(tokens.text_secondary).child(error.clone()));
             }
             Some(Ok(diff)) => {
-                let additions: usize = diff.files.iter().filter_map(|f| f.additions).sum();
-                let deletions: usize = diff.files.iter().filter_map(|f| f.deletions).sum();
-                summary = format!("{} files changed", diff.files.len());
-                totals = Some((additions, deletions));
+                #[cfg(test)]
+                {
+                    summary = format!("{} files changed", diff.files.len());
+                    totals = Some(view.line_totals);
+                }
                 if diff.files.is_empty() {
                     content = content.child(
                         div()
@@ -466,11 +470,9 @@ impl AppState {
             }
             None => {}
         }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
+        let root = div().size_full().flex().flex_col();
+        #[cfg(test)]
+        let root = root.when(self.desktop.is_none(), |root| root.child(
                 div()
                     .flex()
                     .items_center()
@@ -512,9 +514,8 @@ impl AppState {
                                 }),
                             ),
                     ),
-            )
-            .child(content)
-            .into_any_element()
+            ));
+        root.child(content).into_any_element()
     }
 
     fn toggle_maximize_pane(&mut self, pane_id: usize, cx: &mut Context<Self>) {

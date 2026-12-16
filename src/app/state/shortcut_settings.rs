@@ -129,6 +129,7 @@ impl AppState {
         cx.notify();
     }
 
+    #[cfg(test)]
     fn render_shortcuts_section(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let tokens = self.tokens(cx);
         let search = self.shortcuts_ui.search.as_ref();
@@ -201,6 +202,7 @@ impl AppState {
             .children(sections)
     }
 
+    #[cfg(test)]
     fn render_shortcut_row(
         &self,
         command: Shortcut,

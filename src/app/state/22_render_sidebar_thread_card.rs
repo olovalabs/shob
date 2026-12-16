@@ -14,6 +14,28 @@ fn sidebar_bot_icon(avatar: impl IntoElement) -> Div {
 
 const SIDEBAR_THREAD_SLIM_GROUP: &str = "sidebar-thread-slim";
 
+fn sidebar_monitor_percent(value: Option<u8>) -> String {
+    value.map_or_else(|| "Unavailable".into(), |value| format!("{value}%"))
+}
+
+fn sidebar_monitor_rows(stats: system_detection::Snapshot) -> [(&'static str, String, Option<String>); 3] {
+    let memory = if stats.memory_total == 0 {
+        "Unavailable".to_string()
+    } else {
+        format!(
+            "{:.1} / {:.1} GiB",
+            stats.memory_used as f64 / 1_073_741_824.0,
+            stats.memory_total as f64 / 1_073_741_824.0
+        )
+    };
+    [
+        ("CPU", sidebar_monitor_percent(stats.cpu), None),
+        ("Memory", memory, stats.memory.map(|value| format!("{value}% in use"))),
+        ("GPU", sidebar_monitor_percent(stats.gpu),
+            stats.gpu.is_none().then(|| "Utilization is not exposed by this driver".into())),
+    ]
+}
+
 fn settled_icon(monochrome: impl IntoElement, color: impl IntoElement) -> Div {
     div()
         .relative()
@@ -368,7 +390,6 @@ impl AppState {
         let project = &self.projects[row.project_idx];
         let active = row.revealed_active
             || self.sidebar_thread_is(row, active_key.unwrap_or((usize::MAX, usize::MAX)));
-        let status = self.sidebar_thread_status(session, now_ms, tokens);
         let git = self.sidebar_session_git(project, session);
         let branch = git.and_then(|snapshot| snapshot.current_branch.as_deref());
         let pr_badge = self.sidebar_pr_badge(session, tokens);
@@ -418,13 +439,7 @@ impl AppState {
                                 .text_color(tokens.sidebar_icon),
                         )
                     })
-                    .child(self.sidebar_thread_status_menu(
-                        row,
-                        status,
-                        now_ms,
-                        tokens,
-                        cx,
-                    )),
+                    .child(self.sidebar_thread_status_menu(row, now_ms, tokens, cx)),
             )
             .child(
                 div().w_full().flex().items_center().mt(px(3.0)).child(
@@ -491,7 +506,6 @@ impl AppState {
         };
         let active = row.revealed_active
             || self.sidebar_thread_is(row, active_key.unwrap_or((usize::MAX, usize::MAX)));
-        let status = self.sidebar_thread_status(session, now_ms, tokens);
         let bot = self.bots.get(&session.uid);
         let settled = row.section == SidebarSection::Settled;
         let row_id = format!("session-row-{}", session.id);
@@ -558,13 +572,7 @@ impl AppState {
                     logo.debug_selector(|| "sidebar-thread-logo".into()),
                 )
             })
-            .child(self.sidebar_thread_status_menu(
-                row,
-                status,
-                now_ms,
-                tokens,
-                cx,
-            ));
+            .child(self.sidebar_thread_status_menu(row, now_ms, tokens, cx));
         self.sidebar_row_interactions(element, row, session, tokens, None, cx)
     }
 
@@ -671,7 +679,6 @@ impl AppState {
     fn sidebar_thread_status_menu(
         &self,
         row: SidebarThreadRef,
-        (status, status_color): (String, Hsla),
         now_ms: u64,
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
@@ -684,12 +691,13 @@ impl AppState {
         let container = div().flex_none().min_w(px(24.)).h(px(24.)).flex().items_center().justify_end();
         if menu_kind.is_none() && self.sidebar_hovered_session != Some(session.id) {
             let snoozed = row.section == SidebarSection::Snoozed;
-            let color = if snoozed { tokens.pane_border_focused } else { status_color };
-            let label = if snoozed {
-                self.sidebar_thread_state(&session.uid).snoozed_until_ms
-                    .map_or(status, |until| sidebar_snooze_wake_label(until, now_ms))
+            let (label, color) = if snoozed {
+                let label = self.sidebar_thread_state(&session.uid).snoozed_until_ms
+                    .map_or_else(|| self.sidebar_thread_status(session, now_ms, tokens).0,
+                        |until| sidebar_snooze_wake_label(until, now_ms));
+                (label, tokens.pane_border_focused)
             } else {
-                status
+                self.sidebar_thread_status(session, now_ms, tokens)
             };
             return container.child(
                 div().debug_selector(|| "sidebar-thread-status".into())
@@ -892,23 +900,9 @@ impl AppState {
             .child(step("volume-up", "Increase Shob volume", "+", 5))
     }
 
+    #[cfg(test)]
     fn render_system_monitor(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let tokens = self.tokens(cx);
-        let stats = self.system_snapshot;
-        let percent = |value: Option<u8>| {
-            value
-                .map(|value| format!("{value}%"))
-                .unwrap_or_else(|| "Unavailable".into())
-        };
-        let memory = if stats.memory_total == 0 {
-            "Unavailable".to_string()
-        } else {
-            format!(
-                "{:.1} / {:.1} GiB",
-                stats.memory_used as f64 / 1_073_741_824.0,
-                stats.memory_total as f64 / 1_073_741_824.0
-            )
-        };
         let row = |label: &'static str, value: String, detail: Option<String>| {
             div()
                 .w_full()
@@ -981,30 +975,38 @@ impl AppState {
                             .child("LIVE"),
                     ),
             )
-            .child(row("CPU", percent(stats.cpu), None))
-            .child(row(
-                "Memory",
-                memory,
-                stats.memory.map(|value| format!("{value}% in use")),
-            ))
-            .child(row(
-                "GPU",
-                percent(stats.gpu),
-                stats
-                    .gpu
-                    .is_none()
-                    .then(|| "Utilization is not exposed by this driver".into()),
-            ));
+            .children(sidebar_monitor_rows(self.system_snapshot).map(|(label, value, detail)| row(label, value, detail)));
         #[cfg(target_os = "linux")]
         let panel = panel.child(
             div().w_full().flex().flex_col().gap(px(4.0))
                 .border_t_1().border_color(tokens.border).pt(px(10.0))
-                .child(row("Shob volume", percent(Some(self.settings.app_volume)), None))
+                .child(row("Shob volume", sidebar_monitor_percent(Some(self.settings.app_volume)), None))
                 .child(self.render_volume_controls(tokens, cx)),
         );
         panel
     }
 
+    fn render_sidebar_settings_button(&self, active: bool, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        let button = sidebar_icon_action(
+            "sidebar-settings", "icons/settings.svg", "Settings", active, tokens,
+        )
+        .debug_selector(|| "sidebar-settings-entry".into())
+        .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
+        self.sidebar_tooltip(button, "sidebar-settings", "Settings", SidebarTooltipSide::Top, tokens, cx)
+    }
+
+    fn render_sidebar_monitor_button(&self, active: bool, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        let button = sidebar_icon_action(
+            "system-monitor", "icons/monitor.svg", "System monitor", active, tokens,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.system_monitor_open = !this.system_monitor_open;
+            cx.notify();
+        }));
+        self.sidebar_tooltip(button, "system-monitor", "System monitor", SidebarTooltipSide::Top, tokens, cx)
+    }
+
+    #[cfg(test)]
     fn render_sidebar_footer(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
             .id("sidebar-footer")
@@ -1015,43 +1017,15 @@ impl AppState {
             .items_center()
             .gap(px(4.0))
             .px(px(8.0))
-            .child(
-                self.sidebar_tooltip(
-                sidebar_icon_action(
-                    "sidebar-settings",
-                    "icons/settings.svg",
-                    "Settings",
-                    self.update_state.needs_attention(),
-                    tokens,
-                )
-                .debug_selector(|| "sidebar-settings-entry".into())
-                .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
-                    "sidebar-settings", "Settings", SidebarTooltipSide::Top, tokens, cx,
-                ),
-            )
+            .child(self.render_sidebar_settings_button(self.update_state.needs_attention(), tokens, cx))
             .child(div().flex_1())
             .when_some(self.sidebar_snooze_undo.as_ref(), |footer, undo| {
                 footer.child(self.render_sidebar_snooze_undo(undo, tokens, cx))
             })
-            .child(
-                self.sidebar_tooltip(
-                sidebar_icon_action(
-                    "system-monitor",
-                    "icons/monitor.svg",
-                    "System monitor",
-                    self.system_monitor_open,
-                    tokens,
-                )
-                .debug_selector(|| "system-monitor".into())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.system_monitor_open = !this.system_monitor_open;
-                    cx.notify();
-                })),
-                    "system-monitor", "System monitor", SidebarTooltipSide::Top, tokens, cx,
-                ),
-            )
+            .child(self.render_sidebar_monitor_button(self.system_monitor_open, tokens, cx))
     }
 
+    #[cfg(test)]
     fn render_sidebar(&self, tokens: ThemeTokens, accessible: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
             .id("sidebar-root")

@@ -257,7 +257,7 @@ impl AppState {
                 || matches!(item.value.as_str(), "/thinking" | "/effort" | "/steer" | "/force"
                     | "/add-dir" | "/remove-dir" | "/commit" | "/handoff" | "/shake" | "/browser"
                     | "/ratchet" | "/prewalk" | "/computer" | "/ssh")
-                || item.value == "@browser"
+                || matches!(item.value.as_str(), "@browser" | "@desktop")
             {
                 set_input_text(&input, format!("{} ", item.value), window, cx);
             } else {
