@@ -10,6 +10,12 @@ use crate::highlighter::DiagnosticSet;
 use crate::highlighter::SyntaxHighlighter;
 use crate::input::{RopeExt as _, TabSize};
 
+#[derive(Default)]
+pub(crate) struct EditorSyntax {
+    pub(super) parsed: Option<SyntaxHighlighter>,
+    pub(super) pending: Option<gpui::Task<()>>,
+}
+
 #[derive(Clone)]
 pub(crate) enum InputMode {
     PlainText {
@@ -34,7 +40,7 @@ pub(crate) enum InputMode {
         line_number: bool,
         language: SharedString,
         indent_guides: bool,
-        highlighter: Rc<RefCell<Option<SyntaxHighlighter>>>,
+        highlighter: std::rc::Weak<RefCell<EditorSyntax>>,
         diagnostics: DiagnosticSet,
     },
 }
@@ -61,7 +67,7 @@ impl InputMode {
             multi_line: true,
             tab: TabSize::default(),
             language: language.into(),
-            highlighter: Rc::new(RefCell::new(None)),
+            highlighter: Default::default(),
             line_number: true,
             indent_guides: true,
             diagnostics: DiagnosticSet::new(&Rope::new()),
@@ -193,29 +199,34 @@ impl InputMode {
         new_text: &str,
         force: bool,
     ) {
-        let (language, highlighter) = match &self {
-            InputMode::CodeEditor {
-                language,
-                highlighter,
-                ..
-            } => (language, highlighter),
-            InputMode::AutoGrow {
-                language: Some(language),
-                highlighter,
-                ..
-            } => (language, highlighter),
+        let editor;
+        let mut highlighter = match self {
+            InputMode::CodeEditor { highlighter, .. } => {
+                if !force {
+                    return;
+                }
+                let Some(active) = highlighter.upgrade() else {
+                    return;
+                };
+                editor = active;
+                let mut syntax = editor.borrow_mut();
+                syntax.pending = None;
+                if text.len() > SyntaxHighlighter::MAX_BYTES {
+                    syntax.parsed = None;
+                    return;
+                }
+                std::cell::RefMut::map(syntax, |s| &mut s.parsed)
+            }
+            InputMode::AutoGrow { language: Some(language), highlighter, .. } => {
+                let mut syntax = highlighter.borrow_mut();
+                if !force && syntax.is_some() {
+                    return;
+                }
+                syntax.get_or_insert_with(|| SyntaxHighlighter::new(language));
+                syntax
+            }
             _ => return,
         };
-
-        if !force && highlighter.borrow().is_some() {
-            return;
-        }
-
-        let mut highlighter = highlighter.borrow_mut();
-        if highlighter.is_none() {
-            let new_highlighter = SyntaxHighlighter::new(language);
-            highlighter.replace(new_highlighter);
-        }
 
         let Some(highlighter) = highlighter.as_mut() else {
             return;

@@ -144,7 +144,7 @@ fn remote_sync_targets_the_selected_branch_and_refuses_divergence() {
 }
 
 #[cfg(target_os = "linux")]
-fn measure_files_editor(rows: usize) {
+fn measure_files_editor(rows: usize, rust_tabs: bool) {
     use crate::SessionKind;
     use crate::resize_tests::{DrawFrame as _, TestAppContext, open_app};
 
@@ -172,10 +172,22 @@ fn measure_files_editor(rows: usize) {
 
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().to_path_buf();
-    let mut source = (" ".repeat(131_072 / rows - 1) + "\n").repeat(rows);
+    let (line, extension, tabs) = if rust_tabs {
+        (
+            "fn example() { let n = 1234; }\n".to_owned(),
+            "rs",
+            MAX_TABS,
+        )
+    } else {
+        (" ".repeat(131_072 / rows - 1) + "\n", "txt", 1)
+    };
+    let mut source = line.repeat(rows);
     source.pop();
-    assert_eq!(source.len(), 131_071);
-    std::fs::write(root.join("fixture.txt"), source).unwrap();
+    for tab in 0..tabs {
+        std::fs::write(root.join(format!("fixture{tab}.{extension}")), &source).unwrap();
+    }
+    let bytes = source.len();
+    drop(source);
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |state, window, cx| {
@@ -206,22 +218,34 @@ fn measure_files_editor(rows: usize) {
     let before = sample();
     let start = std::time::Instant::now();
     cx.update_window_entity(&view, |view, window, cx| {
-        view.open(
-            SavedFile {
-                path: "fixture.txt".into(),
+        view.pending = (0..tabs)
+            .map(|tab| SavedFile {
+                path: format!("fixture{tab}.{extension}").into(),
                 ..Default::default()
-            },
-            true,
-            window,
-            cx,
-        );
+            })
+            .collect();
+        view.restore_next(window, cx);
     });
+    cx.run_until_parked();
+    cx.draw_commands();
     cx.run_until_parked();
     cx.draw_commands();
     let open_us = start.elapsed().as_micros();
     let input = view.read_with(&cx, |view, cx| {
+        assert_eq!(view.editors.len(), tabs);
+        if rust_tabs {
+            assert_eq!(
+                view.editors[0].input.read(cx).syntax_language().as_deref(),
+                Some("rust")
+            );
+            assert!(
+                view.editors[1..]
+                    .iter()
+                    .all(|e| e.input.read(cx).syntax_language().is_none())
+            );
+        }
         let input = view.editors[0].input.clone();
-        assert_eq!(input.read(cx).text().len(), 131_071);
+        assert_eq!(input.read(cx).text().len(), bytes);
         input
     });
     let mut samples = Vec::new();
@@ -249,14 +273,21 @@ fn measure_files_editor(rows: usize) {
 #[test]
 #[ignore = "run each editor benchmark alone in a fresh process"]
 fn files_editor_memory_1024_rows() {
-    measure_files_editor(1024);
+    measure_files_editor(1024, false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run each editor benchmark alone in a fresh process"]
+fn files_editor_memory_rust_tabs() {
+    measure_files_editor(2048, true);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "run each editor benchmark alone in a fresh process"]
 fn files_editor_memory_65536_rows() {
-    measure_files_editor(65_536);
+    measure_files_editor(65_536, false);
 }
 
 #[test]
@@ -438,6 +469,10 @@ fn files_workspace_restores_drafts_and_renders_both_themes() {
     cx.update_window_entity(&restored, |view, window, cx| {
         assert!(!view.editors[0].dirty);
         assert!(view.prepare_close(cx));
+        assert_eq!(
+            view.editors[0].input.read(cx).syntax_language().as_deref(),
+            Some("rust")
+        );
         let change = view.repository.as_ref().unwrap().changes[0].clone();
         view.show_diff(change, window, cx);
     });
@@ -460,6 +495,21 @@ fn files_workspace_restores_drafts_and_renders_both_themes() {
             .unwrap()
             .save(captures.path().join("git.png"))
             .unwrap()
+    });
+    cx.run_until_parked();
+    cx.draw_commands();
+    restored.read_with(&cx, |view, cx| {
+        assert!(view.editors[0].input.read(cx).syntax_language().is_none());
+        assert_eq!(
+            view.diff
+                .as_ref()
+                .unwrap()
+                .input
+                .read(cx)
+                .syntax_language()
+                .as_deref(),
+            Some("diff")
+        );
     });
 
     cx.update_window_entity(&restored, |view, window, cx| {
@@ -499,6 +549,12 @@ fn files_workspace_restores_drafts_and_renders_both_themes() {
     // Find must not keep the editor (and its buffer and syntax tree) alive after closing the tab.
     let editor = restored.read_with(&cx, |view, _| view.editors[0].input.downgrade());
     cx.draw_commands();
+    cx.run_until_parked();
+    restored.read_with(&cx, |view, cx| {
+        let input = view.editors[0].input.read(cx);
+        assert_eq!(input.syntax_language().as_deref(), Some("rust"));
+        assert!(input.value().contains("draft"));
+    });
     cx.update(|window, cx| {
         assert!(
             editor
@@ -538,6 +594,19 @@ fn files_workspace_restores_drafts_and_renders_both_themes() {
                 .is_focused(window)
         );
     });
+    let limit = gpui_component::highlighter::SyntaxHighlighter::MAX_BYTES;
+    for bytes in [limit, limit + 1, limit - 1] {
+        let input = editor.upgrade().unwrap();
+        cx.update_window_entity(&input, |input, window, cx| {
+            input.set_value(format!("//{}", "a".repeat(bytes - 2)), window, cx);
+        });
+        cx.draw_commands();
+        cx.run_until_parked();
+        input.read_with(&cx, |input, _| {
+            assert_eq!(input.text().len(), bytes);
+            assert_eq!(input.syntax_language().is_some(), bytes <= limit);
+        });
+    }
     cx.update_window_entity(&restored, |view, _, cx| {
         view.editors.clear();
         view.selected = None;

@@ -92,11 +92,14 @@ impl InlineDiff {
 
         diff.hunks.retain(|hunk| !hunk.is_empty());
         if !diff.hunks.is_empty() {
-            let language = crate::file_preview::language(path);
+            let language = (patch.len() <= SyntaxHighlighter::MAX_BYTES)
+                .then(|| crate::file_preview::language(path));
             for hunk in &mut diff.hunks {
-                // Parse each side separately so deleted code cannot disrupt the new syntax tree.
-                highlight_hunk(hunk, DiffLineKind::Added, &language, theme);
-                highlight_hunk(hunk, DiffLineKind::Removed, &language, theme);
+                if let Some(language) = &language {
+                    // Parse each side separately so deleted code cannot disrupt the new syntax tree.
+                    highlight_hunk(hunk, DiffLineKind::Added, language, theme);
+                    highlight_hunk(hunk, DiffLineKind::Removed, language, theme);
+                }
                 for line in hunk {
                     expand_tabs(line);
                 }
@@ -569,6 +572,16 @@ mod tests {
             }));
         }
         assert_eq!(diff.hunks[1][1].text, "/// New comment");
+
+        let large = format!("{patch}+{}", "x".repeat(SyntaxHighlighter::MAX_BYTES));
+        let diff = InlineDiff::from_patch("example.rs", &large, &HighlightTheme::default_light());
+        assert!(diff.hunks[0][1].text.starts_with("    let value"));
+        assert!(
+            diff.hunks
+                .iter()
+                .flatten()
+                .all(|line| line.highlights.is_empty())
+        );
     }
 
     #[test]

@@ -29,7 +29,7 @@ use crate::input::{
 };
 use crate::input::{InlineCompletion, RopeExt as _, Selection};
 use crate::{Root, history::History};
-use crate::highlighter::DiagnosticSet;
+use crate::highlighter::{DiagnosticSet, SyntaxHighlighter};
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = kinput, no_json)]
@@ -458,17 +458,48 @@ impl InputState {
         self
     }
 
-    /// Install a document parsed on a background executor without parsing it again on first paint.
-    pub fn highlighted_editor(mut self, syntax: crate::highlighter::SyntaxHighlighter) -> Self {
-        self = self.code_editor(syntax.language_name().clone());
-        self.text = syntax.text().clone();
-        if let InputMode::CodeEditor { highlighter, diagnostics, .. } = &mut self.mode {
-            highlighter.replace(Some(syntax));
-            diagnostics.reset(&self.text);
+    pub fn syntax_language(&self) -> Option<SharedString> {
+        let InputMode::CodeEditor { highlighter, .. } = &self.mode else {
+            return None;
+        };
+        let active = highlighter.upgrade()?;
+        let syntax = active.borrow();
+        syntax.parsed.as_ref().map(|parsed| parsed.language_name().clone())
+    }
+
+    fn mount_editor_syntax(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let InputMode::CodeEditor { language, highlighter, .. } = &mut self.mode else {
+            return;
+        };
+        if self.text.len() > SyntaxHighlighter::MAX_BYTES || language.as_ref() == "text" {
+            return;
         }
-        self.text_wrapper.set_default_text(&self.text);
-        self._pending_update = true;
-        self
+        // The rendered element owns the tree and the pending parse, not the saved draft.
+        let key = ("editor-syntax", cx.entity_id());
+        let slot = window.use_keyed_state(key, cx, |_, _| {
+            Rc::new(std::cell::RefCell::new(super::mode::EditorSyntax::default()))
+        });
+        let active = slot.read(cx);
+        *highlighter = Rc::downgrade(active);
+        let mut syntax = active.borrow_mut();
+        if syntax.parsed.is_some() || syntax.pending.is_some() {
+            return;
+        }
+        let language = language.clone();
+        let text = self.text.clone();
+        let target = highlighter.clone();
+        let parse = cx.background_executor().spawn(async move {
+            let mut parsed = SyntaxHighlighter::new(&language);
+            parsed.update(None, &text);
+            parsed
+        });
+        syntax.pending = Some(cx.spawn(async move |input, cx| {
+            let parsed = parse.await;
+            if let Some(active) = target.upgrade() {
+                active.borrow_mut().parsed = Some(parsed);
+                let _ = input.update(cx, |_, cx| cx.notify());
+            }
+        }));
     }
 
     pub fn searchable(mut self, searchable: bool) -> Self {
@@ -537,7 +568,9 @@ impl InputState {
                 ..
             } => {
                 *language = new_language.into();
-                *highlighter.borrow_mut() = None;
+                if let Some(active) = highlighter.upgrade() {
+                    *active.borrow_mut() = Default::default();
+                }
             }
             InputMode::AutoGrow {
                 language,
@@ -564,7 +597,9 @@ impl InputState {
     fn reset_highlighter(&mut self, cx: &mut Context<Self>) {
         match &mut self.mode {
             InputMode::CodeEditor { highlighter, .. } => {
-                *highlighter.borrow_mut() = None;
+                if let Some(active) = highlighter.upgrade() {
+                    *active.borrow_mut() = Default::default();
+                }
             }
             InputMode::AutoGrow { highlighter, .. } => {
                 *highlighter.borrow_mut() = None;
@@ -834,9 +869,13 @@ impl InputState {
     }
 
     /// Set the default value of the input field.
-    pub fn default_value(mut self, value: impl Into<SharedString>) -> Self {
+    pub fn default_value(self, value: impl Into<SharedString>) -> Self {
         let text: SharedString = value.into();
-        self.text = Rope::from(text.as_str());
+        self.default_rope(Rope::from(text.as_str()))
+    }
+
+    pub fn default_rope(mut self, text: Rope) -> Self {
+        self.text = text;
         if let Some(diagnostics) = self.mode.diagnostics_mut() {
             diagnostics.reset(&self.text)
         }
@@ -2161,6 +2200,7 @@ impl Focusable for InputState {
 
 impl Render for InputState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mount_editor_syntax(window, cx);
         if self._pending_update {
             self.mode
                 .update_highlighter(&(0..0), &self.text, "", false);

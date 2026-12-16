@@ -659,12 +659,16 @@ impl TextElement {
         let state = self.state.read(cx);
         let text = &state.text;
 
+        let editor;
         let (highlighter, diagnostics) = match &state.mode {
             InputMode::CodeEditor {
                 highlighter,
                 diagnostics,
                 ..
-            } => (highlighter.borrow(), Some(diagnostics)),
+            } => {
+                editor = highlighter.upgrade()?;
+                (std::cell::Ref::map(editor.borrow(), |s| &s.parsed), Some(diagnostics))
+            }
             InputMode::AutoGrow { highlighter, .. } => (highlighter.borrow(), None),
             _ => return None,
         };

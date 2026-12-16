@@ -149,6 +149,8 @@ impl<'a> sum_tree::Dimension<'a, HighlightSummary> for Range<usize> {
 }
 
 impl SyntaxHighlighter {
+    pub const MAX_BYTES: usize = 256 * 1024;
+
     /// Create a new SyntaxHighlighter for HTML.
     pub fn new(lang: &str) -> Self {
         match Self::build_combined_injections_query(&lang) {
@@ -270,6 +272,10 @@ impl SyntaxHighlighter {
     /// Uses incremental parsing by `edit` to efficiently update the highlighter's state.
     pub fn update(&mut self, edit: Option<InputEdit>, text: &Rope) {
         self.text = text.clone();
+        if text.len() > Self::MAX_BYTES {
+            self.tree = None;
+            return;
+        }
         if self.compiled.as_ref().is_none_or(|c| c.query.pattern_count() == 0) {
             return;
         }

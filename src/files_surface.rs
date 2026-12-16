@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _,
-    highlighter::SyntaxHighlighter,
+    highlighter::Language,
     input::{Input, InputEvent, InputState, TabSize},
 };
 use serde::{Deserialize, Serialize};
@@ -648,27 +648,28 @@ impl FilesSurface {
                     let text = draft.as_deref().unwrap_or(&baseline);
                     let language = crate::file_preview::language(&saved.path.to_string_lossy());
                     let indent = editor_indent(&language, text);
-                    let mut syntax = SyntaxHighlighter::new(&language);
-                    syntax.update(None, &gpui_component::Rope::from_str(text));
+                    let language = Language::from_str(&language).name();
                     let dirty = text != baseline;
-                    Ok((baseline, dirty, syntax, indent))
+                    let buffer = gpui_component::Rope::from_str(text);
+                    Ok((baseline, dirty, language, buffer, indent))
                 })
                 .await;
             let _ = target.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.loading = None;
                     match result {
-                        Ok((baseline, dirty, syntax, indent)) => {
+                        Ok((baseline, dirty, language, buffer, indent)) => {
                             let mode_label = format!(
                                 "{} · {}: {}",
-                                syntax.language_name(),
+                                language,
                                 if indent.hard_tabs { "Tabs" } else { "Spaces" },
                                 indent.tab_size
                             )
                             .into();
                             let input = cx.new(|cx| {
                                 InputState::new(window, cx)
-                                    .highlighted_editor(syntax)
+                                    .code_editor(language)
+                                    .default_rope(buffer)
                                     .tab_size(indent)
                                     .soft_wrap(false)
                                     .max_bytes(MAX_FILE_BYTES)

@@ -5461,8 +5461,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-gpui"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5062f416a6d3434058bfaeec98ee8b9d7d90e4fe6de132e7d0ff58a0997939ba"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

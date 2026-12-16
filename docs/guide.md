@@ -210,7 +210,9 @@ For an optimized release build:
 cargo build --release
 ```
 
-For a smaller executable, use `cargo build --release --no-default-features`. C++, C#, Scala, SQL, and Swift display as plain text in file previews, diffs, and chat code blocks. The default build includes all five highlighters.
+The default build includes common syntax highlighters. For C++, C#, Scala, SQL, and Swift highlighting in files, diffs, and chat code blocks, build with `cargo build --release --features full-highlighting`. Without those grammars, code displays as plain text.
+
+Files and diffs larger than 256 KiB skip syntax highlighting. You can still edit files up to 1 MiB. Switching away from an editor frees its syntax tree, not its draft or cursor position. Highlighting resumes in the background when you return.
 
 To install the command from source, run `cargo install --path . --locked` and make sure Cargo’s `bin` directory is on your `PATH`. For a portable download, put the `shob` executable or AppImage (named `shob`) in a directory on your `PATH`.
 

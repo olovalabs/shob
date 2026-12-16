@@ -834,6 +834,25 @@ mod tests {
         });
         let sidebar = frame_where(&mut cx, &shell, |cx| cx.debug_bounds("sidebar"));
         assert!(cx.debug_bounds("native-shell-splash").is_none());
+        let scale = cx.update(|window, _| window.scale_factor());
+        let title = point(sidebar.right() + px(140.), px(18.));
+        for target in [1.25, 2., 1., scale] {
+            cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::none());
+            cx.simulate_scale_factor_change(target);
+            cx.draw_commands();
+            cx.simulate_mouse_up(title, MouseButton::Left, Modifiers::none());
+            cx.update_window_entity(&state, |state, _, cx| {
+                state
+                    .pane_ref(1)
+                    .unwrap()
+                    .terminal
+                    .update(cx, |_, cx| cx.notify());
+            });
+            cx.draw_commands();
+            assert_eq!(cx.update(|window, _| window.scale_factor()), target);
+            let width = cx.debug_bounds("sidebar").unwrap().size.width;
+            assert!((width - sidebar.size.width).abs() <= px(1.0 / target));
+        }
         let grip = cx.debug_bounds("sidebar-resize-handle").unwrap().center();
         let drag = point(grip.x + px(70.0), grip.y);
         cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
@@ -863,6 +882,22 @@ mod tests {
         frame_where(&mut cx, &shell, |cx| {
             cx.debug_bounds("system-monitor-panel")
         });
+        // The new sidebar controls were mounted after the workspace but paint before it.
+        cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::none());
+        cx.simulate_scale_factor_change(1.5);
+        cx.draw_commands();
+        cx.update_window_entity(&state, |state, _, cx| {
+            state
+                .pane_ref(1)
+                .unwrap()
+                .terminal
+                .update(cx, |_, cx| cx.notify());
+        });
+        cx.draw_commands();
+        assert!(cx.debug_bounds("system-monitor-panel").is_some());
+        cx.simulate_mouse_up(title, MouseButton::Left, Modifiers::none());
+        cx.simulate_scale_factor_change(scale);
+        cx.draw_commands();
         cx.simulate_click(monitor, Modifiers::none());
         frame_where(&mut cx, &shell, |cx| {
             cx.debug_bounds("system-monitor-panel")
