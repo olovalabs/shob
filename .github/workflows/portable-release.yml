@@ -55,6 +55,12 @@ jobs:
           SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
         run: cargo build --locked --release --timings -p shob
 
+      # These targets do not have a separate tagged Platform CI job. Gate
+      # publishing on their host RPC replay tests as well as the worker above.
+      - name: Test ARM64 desktop RPC replay
+        if: startsWith(github.ref, 'refs/tags/v') && runner.arch == 'ARM64' && runner.os != 'macOS'
+        run: "cargo test --locked --release --bin shob -- agent_bridge_rpc::"
+
       - name: Sign macOS build
         if: runner.os == 'macOS'
         run: |

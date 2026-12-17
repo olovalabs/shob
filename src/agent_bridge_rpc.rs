@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::agent_protocol::EventQueue;
 
@@ -30,6 +31,11 @@ use crate::agent_protocol::AgentUsage;
 const SESSION_STATS_ID: &str = "shob-stats";
 const FOLLOW_UP_ID: &str = "shob-follow-up";
 const FOLLOW_CLEAR_ID: &str = "shob-follow-clear";
+const HEALTH_ID: &str = "shob-health-";
+const HEALTH_COMMAND: &str = "get_available_thinking_levels";
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
+const HEALTH_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct LiveFollowUp {
@@ -48,11 +54,8 @@ struct PendingFollowUp {
 
 impl LiveFollowUp {
     fn observe(&mut self, record: &Value, writer: &AgentWriter) -> Option<bool> {
-        match record["type"].as_str() {
-            Some("agent_start") => self.streaming = true,
-            Some("session_settled") => self.streaming = false,
-            Some("prompt_result") if record["sessionSettled"] == true => self.streaming = false,
-            _ => {}
+        if record["type"] == "agent_start" {
+            self.streaming = true;
         }
         let pending = self.pending.as_mut()?;
         match record["type"].as_str() {
@@ -93,7 +96,17 @@ impl LiveFollowUp {
             }
             _ => {}
         }
-        if pending.acknowledged
+        self.withdraw_if_idle(writer)
+    }
+
+    fn finish_turn(&mut self, writer: &AgentWriter) -> Option<bool> {
+        self.streaming = false;
+        self.withdraw_if_idle(writer)
+    }
+
+    fn withdraw_if_idle(&mut self, writer: &AgentWriter) -> Option<bool> {
+        if let Some(pending) = &mut self.pending
+            && pending.acknowledged
             && (!self.streaming || pending.cancelled)
             && !pending.clearing
             && !pending.withdraw(writer)
@@ -404,6 +417,50 @@ enum Lifecycle {
     Ready,
     Cancel,
     Stop,
+    WriteFailed(String),
+}
+
+#[derive(Default)]
+struct HealthProbe {
+    id: u64,
+    state: ProbeState,
+}
+
+#[derive(Default)]
+enum ProbeState {
+    #[default]
+    Idle,
+    Waiting,
+    Warned,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HealthAction {
+    Probe(u64),
+    Warn,
+}
+
+impl HealthProbe {
+    fn tick(&mut self, active: bool, reply: u64) -> Option<HealthAction> {
+        if reply == self.id {
+            self.state = ProbeState::Idle;
+        }
+        if !active {
+            return None;
+        }
+        match self.state {
+            ProbeState::Idle => {
+                self.id = self.id.wrapping_add(1).max(1);
+                self.state = ProbeState::Waiting;
+                Some(HealthAction::Probe(self.id))
+            }
+            ProbeState::Waiting => {
+                self.state = ProbeState::Warned;
+                Some(HealthAction::Warn)
+            }
+            ProbeState::Warned => None,
+        }
+    }
 }
 
 impl RpcAgentBridge {
@@ -681,7 +738,8 @@ impl RpcAgentBridge {
         let (request_tx, requests) = smol::channel::bounded(16);
         let host = Arc::new(Host::new(cwd, trace_id, &browser, request_tx));
         let worker_host = host.clone();
-        let error_events = Arc::clone(&events);
+        let (stop, stopped) = mpsc::sync_channel(4);
+        let writer_stop = stop.clone();
         let (stdin_tx, stdin_rx) = mpsc::sync_channel(1);
         let writer = AgentWriter::spawn(
             DeferredStdin {
@@ -689,7 +747,7 @@ impl RpcAgentBridge {
                 sink: None,
             },
             move |error| {
-                emit(&error_events, AgentEvent::Error(error));
+                let _ = writer_stop.try_send(Lifecycle::WriteFailed(error));
             },
         );
         writer.send_json(json!({"type":"get_state","id":"shob-session"}))?;
@@ -697,7 +755,6 @@ impl RpcAgentBridge {
         let model_id = Arc::new(Mutex::new(model.map(str::to_owned)));
         let model_control = Arc::new(Mutex::new(ModelControl::default()));
         let worker_control = Arc::clone(&model_control);
-        let (stop, stopped) = mpsc::sync_channel(4);
         let cleanup = Arc::new(Cleanup::default());
         let cleaned = Arc::clone(&cleanup);
         let installed = binary.is_some();
@@ -776,7 +833,7 @@ impl RpcAgentBridge {
                 if worker_writer.is_closed() {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
-                let child = command.spawn()?;
+                let child = WorkerProcess::spawn(&mut command)?;
                 crate::stream_timing::record_since("engine.rpc.spawn", start);
                 Ok((child, dir, saved))
             };
@@ -787,8 +844,8 @@ impl RpcAgentBridge {
                 // settings, extensions, MCP, credentials or a session. No startup
                 // timeout, handshake or writes to stdin until prompt admission.
                 if !matches!(stopped.recv(), Ok(Lifecycle::Activate)) {
-                    if let Ok((mut child, _, _)) = spawned {
-                        terminate(&mut child, false);
+                    if let Ok((child, _, _)) = spawned {
+                        child.terminate(false);
                     }
                     worker_writer.close();
                     drop(stdin_tx);
@@ -798,19 +855,18 @@ impl RpcAgentBridge {
                 // A speculative failure is not a chat error. If the worker died
                 // or its transcript disappeared, use the ordinary startup path
                 // before handing any commands (let alone prompts) to the child.
-                if let Ok((child, _, saved)) = &mut spawned
-                    && !matches!(child.try_wait(), Ok(Some(_)))
-                {
+                if let Ok((child, _, saved)) = &mut spawned {
                     activated = saved.as_ref().is_none_or(|path| path.is_file())
                         && child
+                            .child
                             .stdin
                             .as_mut()
                             .is_some_and(|pipe| pipe.write_all(b"\n").is_ok());
-                    if !activated {
-                        terminate(child, false);
-                    }
                 }
                 if !activated {
+                    if let Ok((child, _, _)) = spawned {
+                        child.terminate(false);
+                    }
                     spawned = spawn(false);
                 }
             }
@@ -827,7 +883,6 @@ impl RpcAgentBridge {
                             worker_cwd.display()
                         )),
                     );
-                    emit(&worker_events, AgentEvent::Done);
                     emit(&worker_events, AgentEvent::Closed);
                     worker_writer.shutdown();
                     return;
@@ -835,31 +890,13 @@ impl RpcAgentBridge {
             };
             // Startup dialogs may outlive discovery. Only the handshake and extension
             // replies may write directly until the approval hook releases the pipe.
-            let mut stdin = Some(Arc::new(parking_lot::Mutex::new(child.stdin.take())));
-            let stdout = child.stdout.take().expect("piped stdout");
-            let stderr_pipe = child.stderr.take().expect("piped stderr");
-            let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let stderr_sink = Arc::clone(&stderr);
-            let stderr_thread = thread::spawn(move || {
-                let mut reader = BufReader::new(stderr_pipe);
-                // Bound diagnostics even if the child never writes a newline.
-                let mut bytes = [0u8; 4096];
-                use std::io::Read;
-                while let Ok(count) = reader.read(&mut bytes) {
-                    if count == 0 {
-                        break;
-                    }
-                    let mut sink = stderr_sink.lock().unwrap_or_else(|e| e.into_inner());
-                    sink.extend_from_slice(&bytes[..count]);
-                    if sink.len() > 16_384 {
-                        let mut start = sink.len() - 16_384;
-                        while start < sink.len() && sink[start] & 0xc0 == 0x80 {
-                            start += 1;
-                        }
-                        sink.drain(..start);
-                    }
-                }
-            });
+            let mut stdin = Some(Arc::new(parking_lot::Mutex::new(child.child.stdin.take())));
+            let stdout = child.child.stdout.take().expect("piped stdout");
+            let mut stderr = child.child.stderr.take().expect("piped stderr");
+            // Extensions may write credentials or project data to stderr.
+            let stderr_thread = thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+            let health_reply = Arc::new(AtomicU64::new(0));
+            let reader_health = Arc::clone(&health_reply);
             let reader_events = Arc::clone(&worker_events);
             let reply_writer = worker_writer.clone();
             let reader_host = worker_host.clone();
@@ -883,8 +920,13 @@ impl RpcAgentBridge {
                 let mut chunks = omp_rpc::Chunks::default();
                 let mut stats_pending = !installed;
                 let mut refresh_stats = false;
+                let mut protocol_confirmed = false;
+                let mut streaming_confirmed = false;
+                let mut handshake_pending = true;
                 let failure = loop {
-                    if first_record && let Some(startup) = &stdin {
+                    if std::mem::take(&mut handshake_pending)
+                        && let Some(startup) = &stdin
+                    {
                         let mut startup = startup.lock();
                         let pipe = startup.as_mut().expect("piped stdin");
                         let result = if installed {
@@ -902,6 +944,9 @@ impl RpcAgentBridge {
                         .take(LIMIT)
                         .read_line(&mut line)
                     {
+                        Ok(0) if chunks.in_progress() => {
+                            break Some("Shob RPC stream ended in the middle of a record".into());
+                        }
                         Ok(0) => break None,
                         Ok(_) if !line.ends_with('\n') => {
                             break Some("Agent RPC record exceeds 32 MiB or is incomplete".into());
@@ -912,7 +957,10 @@ impl RpcAgentBridge {
                         _ => {}
                     }
                     let parse_start = crate::stream_timing::enabled().then(std::time::Instant::now);
-                    if !first_record && let Some(event) = stream_delta(&line) {
+                    if !first_record
+                        && !chunks.in_progress()
+                        && let Some(event) = stream_delta(&line)
+                    {
                         if let Some(start) = parse_start {
                             crate::stream_timing::record_since("bridge.rpc.decode", start);
                         }
@@ -934,6 +982,9 @@ impl RpcAgentBridge {
                     if let Some(start) = parse_start {
                         crate::stream_timing::record_since("bridge.rpc.decode", start);
                     }
+                    if !record["type"].is_string() {
+                        break Some("Invalid agent RPC record: missing message type".into());
+                    }
                     if first_record {
                         first_record = false;
                         crate::stream_timing::record_for_trace(
@@ -942,14 +993,39 @@ impl RpcAgentBridge {
                             started.elapsed(),
                         );
                     }
-                    if !installed
-                        && record["type"] == "response"
-                        && matches!(record["id"].as_str(), Some("shob-protocol" | "shob-stream"))
-                    {
-                        if record["success"] != true {
-                            break Some("Shob rejected RPC stream configuration".into());
+                    if !installed && record["type"] == "response" {
+                        match record["id"].as_str() {
+                            Some("shob-protocol") => {
+                                if record["command"] != "negotiate_protocol"
+                                    || record["success"] != true
+                                    || record["data"]["protocolVersion"] != 2
+                                {
+                                    break Some("The agent does not support Shob RPC v2. No prompt was sent.".into());
+                                }
+                                protocol_confirmed = true;
+                                continue;
+                            }
+                            Some("shob-stream") => {
+                                if record["command"] != "set_event_filter"
+                                    || record["success"] != true
+                                    || record["data"]["messageUpdates"] != "delta"
+                                {
+                                    break Some("The agent rejected Shob delta streaming. No prompt was sent.".into());
+                                }
+                                streaming_confirmed = true;
+                                continue;
+                            }
+                            Some(id) if record["command"] == HEALTH_COMMAND => {
+                                if let Some(probe) = id
+                                    .strip_prefix(HEALTH_ID)
+                                    .and_then(|id| id.parse::<u64>().ok())
+                                {
+                                    reader_health.fetch_max(probe, Ordering::Release);
+                                    continue;
+                                }
+                            }
+                            _ => {}
                         }
-                        continue;
                     }
                     if !installed && record["type"] == "available_commands_update" {
                         // Initial discovery is authoritative only after the approval handshake.
@@ -962,6 +1038,9 @@ impl RpcAgentBridge {
                         continue;
                     }
                     if record["id"] == "shob-hook" && record["type"] == "response" {
+                        if !installed && !(protocol_confirmed && streaming_confirmed) {
+                            break Some("The agent did not confirm Shob RPC v2 and delta streaming. No prompt was sent.".into());
+                        }
                         if record["success"] != true
                             || !record["data"]["commands"]
                                 .as_array()
@@ -1040,13 +1119,7 @@ impl RpcAgentBridge {
                     if follow_response
                         || matches!(
                             record["type"].as_str(),
-                            Some(
-                                "agent_start"
-                                    | "prompt_result"
-                                    | "session_settled"
-                                    | "queue_update"
-                                    | "message_start"
-                            )
+                            Some("agent_start" | "queue_update" | "message_start")
                         )
                     {
                         let follow_up = worker_follow_up
@@ -1208,16 +1281,19 @@ impl RpcAgentBridge {
                         let was_retrying = run.retrying;
                         let cancelled = worker_host.cancelling.load(Ordering::Acquire) != 0;
                         let decoded = if !installed {
-                            omp_rpc::tools(&record, session_file.as_deref())
-                                .or_else(|| {
-                                    completion.observe(
-                                        &record,
-                                        worker_host.prompt_id.load(Ordering::Acquire),
-                                        &mut run,
-                                        cancelled,
-                                    )
-                                })
-                                .unwrap_or_else(|| run.decode(&record, response_model.as_ref()))
+                            match completion.observe(
+                                &record,
+                                worker_host.prompt_id.load(Ordering::Acquire),
+                                &mut run,
+                                cancelled,
+                            ) {
+                                Ok(Some(events)) => events,
+                                Ok(None) => omp_rpc::tools(&record, session_file.as_deref())
+                                    .unwrap_or_else(|| {
+                                        run.decode(&record, response_model.as_ref())
+                                    }),
+                                Err(error) => break Some(error.into()),
+                            }
                         } else if record["type"] == "agent_settled" && cancelled {
                             run.settle(true)
                         } else {
@@ -1241,8 +1317,17 @@ impl RpcAgentBridge {
                                         turns_since_stats = 0;
                                     }
                                 }
-                                worker_host.active.store(false, Ordering::Release);
+                                if !installed {
+                                    let delivered = worker_follow_up
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .finish_turn(&reply_writer);
+                                    if let Some(delivered) = delivered {
+                                        emit(&reader_events, AgentEvent::NativeFollowUp(delivered));
+                                    }
+                                }
                                 worker_host.cancelling.store(0, Ordering::Release);
+                                worker_host.active.store(false, Ordering::Release);
                             }
                             if !installed && let AgentEvent::Usage(usage) = &event {
                                 accounting.observe(usage);
@@ -1298,51 +1383,83 @@ impl RpcAgentBridge {
                 worker_host.cancel();
                 failure
             });
+            let startup_deadline = Instant::now() + STARTUP_TIMEOUT;
             let mut ready = false;
-            let timeout = loop {
+            let mut cancel_deadline = None;
+            let mut next_health = startup_deadline;
+            let mut health = HealthProbe::default();
+            let failure = loop {
+                let now = Instant::now();
                 let cancelling = worker_host.cancelling.load(Ordering::Acquire);
-                let signal = if cancelling != 0 {
-                    stopped.recv_timeout(std::time::Duration::from_secs(10))
-                } else if !ready {
-                    stopped.recv_timeout(std::time::Duration::from_secs(30))
-                } else {
-                    stopped
-                        .recv()
-                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-                };
-                match signal {
-                    Ok(Lifecycle::Ready) => ready = true,
-                    Ok(Lifecycle::Cancel | Lifecycle::Activate) => continue,
-                    Ok(Lifecycle::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break None,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if worker_host.cancelling.load(Ordering::Acquire) != cancelling {
-                            continue;
-                        }
-                        break Some(if cancelling == 0 {
-                            "Agent startup timed out"
-                        } else {
-                            "Agent did not respond to cancellation. The session was stopped."
-                        });
+                if cancelling == 0 {
+                    cancel_deadline = None;
+                } else if cancel_deadline.is_none_or(|(id, _)| id != cancelling) {
+                    cancel_deadline = Some((cancelling, now + CANCEL_TIMEOUT));
+                }
+                if let Some((_, deadline)) = cancel_deadline
+                    && now >= deadline
+                {
+                    break Some("The agent did not respond to Stop and was terminated. Check the results of any running tools before continuing.".into());
+                }
+                if !ready && now >= startup_deadline {
+                    break Some("The agent did not complete the startup handshake.".into());
+                }
+                if ready && now >= next_health {
+                    if worker_writer.is_closed() {
+                        break None;
                     }
+                    let active =
+                        !installed && cancelling == 0 && worker_host.active.load(Ordering::Acquire);
+                    match health.tick(active, health_reply.load(Ordering::Acquire)) {
+                        Some(HealthAction::Probe(id)) => {
+                            if worker_writer.send_json(json!({
+                                "type": HEALTH_COMMAND, "id": format!("{HEALTH_ID}{id}")
+                            })).is_err() {
+                                health.state = ProbeState::Idle;
+                            }
+                        }
+                        Some(HealthAction::Warn)
+                            if worker_events.try_send(AgentEvent::Status(
+                                "The agent has not answered a health check. It may still be working; use Stop to interrupt it.".into(),
+                            )) =>
+                        {
+                            super::signal_wake();
+                        }
+                        _ => {}
+                    }
+                    next_health = now + HEALTH_INTERVAL;
+                }
+                let mut deadline = if ready { next_health } else { startup_deadline };
+                if let Some((_, cancel_at)) = cancel_deadline {
+                    deadline = deadline.min(cancel_at);
+                }
+                match stopped.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(Lifecycle::Ready) => {
+                        ready = true;
+                        next_health = Instant::now() + HEALTH_INTERVAL;
+                    }
+                    Ok(Lifecycle::Cancel | Lifecycle::Activate)
+                    | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Ok(Lifecycle::WriteFailed(error)) => break Some(error),
+                    Ok(Lifecycle::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break None,
                 }
             };
+            let interrupted = worker_host.active.swap(false, Ordering::AcqRel);
             worker_host.cancel();
             worker_writer.request_eof();
-            terminate(&mut child, ready && timeout.is_none());
+            let status = child.terminate(ready && worker_events.is_closed());
             worker_writer.shutdown();
-            let failure = reader.join().ok().flatten();
+            let reader_failure = reader.join().ok().flatten();
             let _ = stderr_thread.join();
-            let diagnostic =
-                String::from_utf8_lossy(&stderr.lock().unwrap_or_else(|e| e.into_inner()))
-                    .trim()
-                    .to_owned();
-            let mut error =
-                failure.unwrap_or_else(|| timeout.unwrap_or("Agent process exited").into());
-            if !diagnostic.is_empty() {
-                error.push_str(&format!(": {diagnostic}"));
-            }
+            let error = failure.or(reader_failure).unwrap_or_else(|| {
+                let message = if interrupted {
+                    "The agent process exited before the turn settled. Check the results of any running tools before continuing."
+                } else {
+                    "The agent process exited."
+                };
+                status.map_or_else(|| message.to_owned(), |status| format!("{message} ({status})"))
+            });
             emit(&worker_events, AgentEvent::Error(error));
-            emit(&worker_events, AgentEvent::Done);
             emit(&worker_events, AgentEvent::Closed);
         };
         if let Err(error) = thread::Builder::new()
@@ -1601,22 +1718,88 @@ impl Drop for RpcAgentBridge {
     }
 }
 
-fn terminate(child: &mut Child, graceful: bool) {
-    if graceful {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while std::time::Instant::now() < deadline {
-            if let Ok(Some(_)) = child.try_wait() {
-                return;
+struct WorkerProcess {
+    child: Child,
+    #[cfg(windows)]
+    job: std::os::windows::io::OwnedHandle,
+}
+
+impl WorkerProcess {
+    fn spawn(command: &mut Command) -> io::Result<Self> {
+        #[cfg(windows)]
+        let job = kill_on_close_job()?;
+        let child = command.spawn()?;
+        #[cfg(windows)]
+        let child = {
+            use std::os::windows::io::AsRawHandle as _;
+            use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+
+            let mut child = child;
+            // The worker has not received startup or user commands yet.
+            if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
+            {
+                let error = io::Error::last_os_error();
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
             }
-            thread::sleep(std::time::Duration::from_millis(20));
+            child
+        };
+        Ok(Self {
+            child,
+            #[cfg(windows)]
+            job,
+        })
+    }
+
+    fn terminate(mut self, graceful: bool) -> Option<std::process::ExitStatus> {
+        if graceful {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if let Ok(Some(status)) = self.child.try_wait() {
+                    return Some(status);
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
         }
+        #[cfg(windows)]
+        drop(self.job);
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
+        let _ = self.child.kill();
+        self.child.wait().ok()
     }
-    #[cfg(unix)]
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
+}
+
+#[cfg(windows)]
+fn kill_on_close_job() -> io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+    if unsafe {
+        SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
 }
 
 fn request_session_stats(writer: &AgentWriter) -> Result<(), String> {
@@ -1984,10 +2167,7 @@ mod model_control_tests {
             None
         );
         assert!(!queue.pending.as_ref().unwrap().clearing);
-        assert_eq!(
-            queue.observe(&json!({"type":"session_settled"}), &writer),
-            None
-        );
+        assert_eq!(queue.finish_turn(&writer), None);
         assert!(queue.pending.as_ref().unwrap().clearing);
         assert_eq!(
             queue.observe(
@@ -2180,6 +2360,10 @@ mod tests {
             [AgentEvent::Status(_)]
         ));
         feed(json!({"type":"auto_retry_end","success":true}));
+        assert!(matches!(
+            &feed(json!({"type":"retry_fallback_succeeded","model":"provider/model"}))[..],
+            [AgentEvent::Status(text)] if text.contains("provider/model")
+        ));
         assert!(matches!(&feed(settled.clone())[..], [AgentEvent::Done]));
         feed(failure.clone());
         feed(json!({"type":"compaction_end","reason":"overflow","willRetry":true,"result":{}}));
@@ -2345,7 +2529,83 @@ mod tests {
     }
 
     #[test]
-    fn asynchronous_start_failure_delivers_error_done_closed_in_order() {
+    fn health_probe_bounds_outstanding_work_and_ignores_old_replies() {
+        let mut health = HealthProbe::default();
+        assert_eq!(health.tick(false, 0), None);
+        assert_eq!(health.tick(true, 0), Some(HealthAction::Probe(1)));
+        assert_eq!(health.tick(false, 0), None);
+        assert_eq!(health.tick(true, 0), Some(HealthAction::Warn));
+        assert_eq!(health.tick(true, 0), None);
+        assert_eq!(health.tick(true, 1), Some(HealthAction::Probe(2)));
+        assert_eq!(health.tick(true, 1), Some(HealthAction::Warn));
+        assert_eq!(health.tick(false, 2), None);
+        assert_eq!(health.tick(true, 2), Some(HealthAction::Probe(3)));
+    }
+
+    fn wait_for_worker_cleanup(bridge: &RpcAgentBridge) {
+        let (done, _) = bridge
+            .cleanup
+            .ready
+            .wait_timeout_while(
+                bridge.cleanup.done.lock().unwrap(),
+                Duration::from_secs(3),
+                |done| !*done,
+            )
+            .unwrap();
+        assert!(*done, "RPC worker did not exit");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_eof_preserves_partial_output_without_reporting_completion() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("pi");
+        std::fs::write(&script, r#"#!/bin/sh
+IFS= read -r hook || exit 1
+printf '%s\n' '{"type":"response","id":"shob-hook","success":true,"data":{"commands":[{"name":"shob-native-v1","source":"extension"}]}}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"prompt"'*)
+            printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"partial reply"}}'
+            printf '%s\n' 'secret diagnostic' >&2
+            exit 17 ;;
+    esac
+done
+"#).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut bridge = RpcAgentBridge::spawn_session_with(
+            Some(&script),
+            dir.path(),
+            None,
+            None,
+            2,
+            Startup::Normal,
+            Turn::default(),
+        )
+        .unwrap();
+        bridge
+            .send_turn(
+                "one prompt",
+                None,
+                None,
+                None,
+                TurnMode::Chat,
+                Arc::default(),
+            )
+            .unwrap();
+        wait_for_worker_cleanup(&bridge);
+        assert!(matches!(
+            &bridge.poll()[..],
+            [AgentEvent::Text(text), AgentEvent::Error(error), AgentEvent::Closed]
+                if text == "partial reply" && error.contains("before the turn settled")
+                    && !error.contains("secret diagnostic")
+        ));
+    }
+
+    #[test]
+    fn asynchronous_start_failure_closes_without_reporting_completion() {
         let mut bridge = RpcAgentBridge::spawn_session_with(
             Some(Path::new("/definitely-missing-shob-binary")),
             &std::env::temp_dir(),
@@ -2356,21 +2616,10 @@ mod tests {
             Turn::default(),
         )
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let mut events = Vec::new();
-        while Instant::now() < deadline {
-            events.extend(bridge.poll());
-            if events
-                .iter()
-                .any(|event| matches!(event, AgentEvent::Closed))
-            {
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_worker_cleanup(&bridge);
         assert!(matches!(
-            &events[..],
-            [AgentEvent::Error(_), AgentEvent::Done, AgentEvent::Closed]
+            &bridge.poll()[..],
+            [AgentEvent::Error(_), AgentEvent::Closed]
         ));
     }
 }

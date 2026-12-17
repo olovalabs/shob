@@ -931,16 +931,6 @@ struct AgentChecklist {
     browsing: bool,
 }
 
-// One in-memory retry only. Never persist image payloads outside OMP's session.
-#[derive(Clone)]
-struct RetryPrompt {
-    text: String,
-    images: Arc<[serde_json::Value]>,
-    model: Option<agent_auth::AgentModel>,
-    mode: agent_bridge::TurnMode,
-    resume: bool,
-}
-
 struct PaneChat {
     /// Retained render boundary: token delivery never invalidates the app shell.
     view: std::cell::RefCell<Option<Entity<AgentChatView>>>,
@@ -984,7 +974,9 @@ struct PaneChat {
     thread_waiters: Vec<(smol::channel::Sender<crate::thread_tools::Reply>, bool)>,
     follow_ups_collapsed: bool,
     recovery: Option<String>,
-    retry_prompt: Option<RetryPrompt>,
+    recovery_prompts: conversations::RecoveryPrompts,
+    staged_turn: Option<gpui::Task<()>>,
+    staged_follow_up: Option<gpui::Task<()>>,
     workspace_override: Option<PathBuf>,
     pull_request: Option<git_hosting::ChatPullRequest>,
     pull_request_scope: Option<git_hosting::PullRequestScope>,
@@ -1072,7 +1064,9 @@ impl Default for PaneChat {
             thread_waiters: Vec::new(),
             follow_ups_collapsed: false,
             recovery: None,
-            retry_prompt: None,
+            recovery_prompts: Default::default(),
+            staged_turn: None,
+            staged_follow_up: None,
             workspace_override: None,
             pull_request: None,
             pull_request_scope: None,

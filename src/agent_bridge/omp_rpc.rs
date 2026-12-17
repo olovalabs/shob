@@ -7,7 +7,7 @@ pub(super) const RECORD_LIMIT: u64 = 32 * 1024 * 1024;
 pub(super) fn handshake(pipe: &mut impl Write) -> io::Result<()> {
     pipe.write_all(concat!(
         "{\"type\":\"negotiate_protocol\",\"protocolVersion\":2,\"id\":\"shob-protocol\"}\n",
-        r#"{"type":"set_event_filter","id":"shob-stream","messageUpdates":"delta","events":["agent_start","message_start","message_update","message_end","queue_update","tool_execution_start","tool_execution_update","tool_execution_end","auto_retry_start","auto_retry_end","compaction_start","compaction_end","extension_error"]}"#,
+        r#"{"type":"set_event_filter","id":"shob-stream","messageUpdates":"delta","events":["agent_start","message_start","message_update","message_end","queue_update","tool_execution_start","tool_execution_update","tool_execution_end","auto_retry_start","auto_retry_end","retry_fallback_succeeded","compaction_start","compaction_end","extension_error"]}"#,
         "\n{\"type\":\"get_available_commands\",\"id\":\"shob-hook\"}\n",
     ).as_bytes())
 }
@@ -24,6 +24,10 @@ pub(super) struct Chunks {
 }
 
 impl Chunks {
+    pub(super) fn in_progress(&self) -> bool {
+        self.next != 0
+    }
+
     pub(super) fn accept(&mut self, frame: Value) -> Result<Option<Value>, &'static str> {
         const INVALID: &str = "Invalid Shob RPC chunk sequence";
         if frame["type"] != "rpc_chunk" {
@@ -144,61 +148,105 @@ pub(super) fn tools(record: &Value, session: Option<&std::path::Path>) -> Option
 
 #[derive(Default)]
 pub(super) struct Completion {
-    waiting: bool,
-    error: Option<String>,
-    aborted: bool,
+    prompt: u64,
+    state: TurnState,
+}
+
+#[derive(Default)]
+enum TurnState {
+    #[default]
+    AwaitingResult,
+    AwaitingSettlement(Outcome),
+    Finished,
+}
+
+enum Outcome {
+    Completed,
+    Aborted,
+    Failed(String),
 }
 
 impl Completion {
-    // A prompt can yield while background tasks still own the session. Conversely,
-    // a late session_settled from the previous prompt must not finish the new one.
+    // session_settled is unkeyed. Only honor it after the current prompt's
+    // correlated result says that the session still has background work.
     pub(super) fn observe(
         &mut self,
         record: &Value,
         prompt: u64,
         run: &mut PiRun,
         cancelled: bool,
-    ) -> Option<Vec<AgentEvent>> {
-        match record["type"].as_str()? {
-            "prompt_result" => {
-                if record["id"]
-                    .as_str()
-                    .and_then(|id| id.strip_prefix("shob-"))
-                    .and_then(|id| id.parse::<u64>().ok())
-                    != Some(prompt)
-                {
-                    return Some(Vec::new());
-                }
-                self.aborted = record["status"] == "aborted";
-                if record["status"] == "error" {
-                    self.error = Some(
-                        record["error"]["message"]
-                            .as_str()
-                            .unwrap_or("Shob request failed")
-                            .to_owned(),
-                    );
-                }
-                self.waiting = record["sessionSettled"] == false;
-                if self.waiting {
-                    return Some(Vec::new());
+    ) -> Result<Option<Vec<AgentEvent>>, &'static str> {
+        let kind = match record["type"].as_str() {
+            Some("response") if record["command"] == "prompt" => "response",
+            Some(kind @ ("prompt_result" | "session_settled" | "agent_settled")) => kind,
+            _ => return Ok(None),
+        };
+        if self.prompt != prompt {
+            self.prompt = prompt;
+            self.state = TurnState::AwaitingResult;
+        }
+        let request_id = record["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("shob-"))
+            .and_then(|id| id.parse::<u64>().ok());
+        let outcome = match kind {
+            "session_settled" if matches!(self.state, TurnState::AwaitingSettlement(_)) => {
+                let TurnState::AwaitingSettlement(outcome) =
+                    std::mem::replace(&mut self.state, TurnState::Finished)
+                else {
+                    unreachable!()
+                };
+                outcome
+            }
+            "prompt_result" | "response"
+                if prompt != 0
+                    && request_id == Some(prompt)
+                    && matches!(self.state, TurnState::AwaitingResult) =>
+            {
+                if kind == "response" {
+                    match record["success"].as_bool() {
+                        Some(true) if record["data"]["agentInvoked"] == false => Outcome::Completed,
+                        Some(true) => return Ok(Some(Vec::new())),
+                        Some(false) => Outcome::Failed(
+                            record["error"]
+                                .as_str()
+                                .unwrap_or("Shob rejected the prompt")
+                                .into(),
+                        ),
+                        None => return Err("Invalid Shob prompt acknowledgement"),
+                    }
+                } else {
+                    let outcome = match record["status"].as_str() {
+                        Some("completed") => Outcome::Completed,
+                        Some("aborted") => Outcome::Aborted,
+                        Some("error") => Outcome::Failed(
+                            record["error"]["message"]
+                                .as_str()
+                                .unwrap_or("Shob request failed")
+                                .into(),
+                        ),
+                        _ => return Err("Invalid Shob prompt result status"),
+                    };
+                    match record["sessionSettled"].as_bool() {
+                        Some(true) => outcome,
+                        Some(false) => {
+                            self.state = TurnState::AwaitingSettlement(outcome);
+                            return Ok(Some(Vec::new()));
+                        }
+                        None => return Err("Shob prompt result is missing its settlement flag"),
+                    }
                 }
             }
-            "session_settled" if !self.waiting => return Some(Vec::new()),
-            "session_settled" => {}
-            "response"
-                if record["command"] == "prompt"
-                    && record["success"] == true
-                    && record["data"]["agentInvoked"] == false => {}
-            _ => return None,
-        }
-        let outcome = std::mem::take(self);
-        let events = run.settle(cancelled || outcome.aborted);
-        if let Some(error) = outcome.error
+            _ => return Ok(Some(Vec::new())),
+        };
+        self.state = TurnState::Finished;
+        let events = run.settle(cancelled || matches!(outcome, Outcome::Aborted));
+        if let Outcome::Failed(error) = outcome
             && !cancelled
         {
-            return Some(vec![AgentEvent::Error(error), AgentEvent::Done]);
+            return Ok(Some(vec![AgentEvent::Error(error), AgentEvent::Done]));
         }
-        Some(events)
+        Ok(Some(events))
     }
 }
 
@@ -211,23 +259,57 @@ mod tests {
     fn prompt_result_waits_for_background_work_and_ignores_stale_settlement() {
         let mut state = Completion::default();
         let mut run = PiRun::default();
-        let mut feed = |frame: Value| state.observe(&frame, 2, &mut run, false).unwrap();
+        let mut feed = |prompt, frame: Value, cancelled| {
+            state
+                .observe(&frame, prompt, &mut run, cancelled)
+                .map(Option::unwrap)
+        };
         let settled = json!({"type":"session_settled"});
+        let ack = |id, invoked| json!({"type":"response","command":"prompt","id":id,"success":true,"data":{"agentInvoked":invoked}});
+        let result = |id, status, settled| json!({"type":"prompt_result","id":id,"status":status,"error":{"message":"busy"},"sessionSettled":settled});
+        assert!(feed(2, ack("shob-1", false), false).unwrap().is_empty());
+        assert!(feed(2, ack("shob-2", true), false).unwrap().is_empty());
+        assert!(feed(2, settled.clone(), false).unwrap().is_empty());
         assert!(
-            feed(json!({"type":"prompt_result","id":"shob-1","status":"completed"})).is_empty()
+            feed(2, result("shob-2", "error", false), false)
+                .unwrap()
+                .is_empty()
         );
-        assert!(feed(settled.clone()).is_empty());
-        assert!(feed(json!({"type":"prompt_result","id":"shob-2","status":"error","error":{"message":"busy"},"sessionSettled":false})).is_empty());
         assert!(
-            matches!(&feed(settled.clone())[..], [AgentEvent::Error(e), AgentEvent::Done] if e == "busy")
+            feed(2, result("shob-2", "completed", true), false)
+                .unwrap()
+                .is_empty()
         );
-        assert!(feed(settled).is_empty());
         assert!(matches!(
-            &feed(
-                json!({"type":"prompt_result","id":"shob-2","status":"aborted","sessionSettled":true})
-            )[..],
+            &feed(2, settled.clone(), false).unwrap()[..],
+            [AgentEvent::Error(e), AgentEvent::Done] if e == "busy"
+        ));
+        assert!(
+            feed(2, result("shob-2", "completed", true), false)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(feed(3, settled, false).unwrap().is_empty());
+        assert!(matches!(
+            &feed(3, result("shob-3", "completed", true), true).unwrap()[..],
             [AgentEvent::Cancelled, AgentEvent::Done]
         ));
+        assert!(matches!(
+            &feed(4, ack("shob-4", false), false).unwrap()[..],
+            [AgentEvent::Done]
+        ));
+        assert!(matches!(
+            &feed(5, json!({"type":"response","command":"prompt","id":"shob-5","success":false,"error":"admission rejected"}), false).unwrap()[..],
+            [AgentEvent::Error(error), AgentEvent::Done] if error == "admission rejected"
+        ));
+        assert!(
+            feed(
+                6,
+                json!({"type":"prompt_result","id":"shob-6","status":"completed"}),
+                false
+            )
+            .is_err()
+        );
     }
 
     #[test]

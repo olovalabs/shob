@@ -146,7 +146,9 @@ Local and release builds compile the same private worker and Rust native addon f
   stdin writer holds prompts until the approval extension handshake succeeds.
   RPC v2 sends incremental message deltas and chunks large records. A prompt
   acknowledgement is not completion: match `prompt_result` to the request and
-  wait for `session_settled` if background work remains. Explicitly selected
+  wait for `session_settled` if background work remains. EOF interrupts the turn
+  rather than completing it. A missed native worker health probe only warns; the
+  Stop deadline is separate and can force termination. Explicitly selected
   external Pi retains its own protocol and session directory. Older engine logs
   remain untouched; the desktop supplies recent transcript context instead.
 - **Permissions.** The Shob extension routes tool calls through host policy.
@@ -166,7 +168,10 @@ Local and release builds compile the same private worker and Rust native addon f
   exit code.
 - **Persistence and RPC.** Conversation fields are capped before copying into a
   256-entry / 8 MiB writer queue; overload/disk failures surface in chat.
-  Session files and rendered conversation logs have separate lifetimes.
+  Session files and rendered conversation logs have separate lifetimes. With chat
+  history enabled, the desktop records a reviewable draft before native prompt
+  admission. Recovery does not imply that the worker failed to execute it: only
+  the user can send it again.
 
 ### 2.7 Provider catalog and authentication
 

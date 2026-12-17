@@ -24,6 +24,28 @@ const MAX_QUEUED_ENTRIES: usize = 256;
 const MAX_QUEUED_BYTES: usize = 8 * 1024 * 1024;
 const MAX_OPEN_FILES: usize = 64;
 
+// JSON may escape each input byte as six bytes.
+const MAX_RECOVERY_BYTES: u64 = (12 * (MAX_ENTRY_BYTES + 32) + 128) as u64;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct RecoveryPrompts {
+    pub turn: Option<String>,
+    pub follow_up: Option<String>,
+}
+
+impl RecoveryPrompts {
+    pub(crate) fn text(prompt: &str) -> String {
+        capped(prompt, MAX_ENTRY_BYTES)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.turn.is_none() && self.follow_up.is_none()
+    }
+}
+
+pub(crate) type RecoveryWrite = smol::channel::Receiver<Result<(), String>>;
+
 struct QueueCharge {
     bytes: usize,
     total: Arc<AtomicUsize>,
@@ -54,6 +76,13 @@ enum WriteJob {
         /// Already capped before ownership crosses the UI boundary.
         entry: Entry,
         charge: QueueCharge,
+        error: Arc<Mutex<Option<String>>>,
+    },
+    Recovery {
+        path: PathBuf,
+        prompts: RecoveryPrompts,
+        charge: QueueCharge,
+        ack: Option<smol::channel::Sender<Result<(), String>>>,
         error: Arc<Mutex<Option<String>>>,
     },
     Flush {
@@ -120,6 +149,22 @@ fn writer_loop(receiver: mpsc::Receiver<WriteJob>) {
                 if let Err(error) = result {
                     *error_sink.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(format!("Failed to append conversation history: {error}"));
+                    crate::agent_bridge::signal_wake();
+                }
+            }
+            WriteJob::Recovery {
+                path,
+                prompts,
+                charge: _charge,
+                ack,
+                error,
+            } => {
+                let result = write_recovery(&path, &prompts)
+                    .map_err(|error| format!("Could not save turn recovery: {error}"));
+                if let Some(ack) = ack {
+                    let _ = ack.try_send(result);
+                } else if let Err(message) = result {
+                    *error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message);
                     crate::agent_bridge::signal_wake();
                 }
             }
@@ -196,6 +241,33 @@ fn write_line(
     }
     open.written += line.len() as u64;
     Ok(())
+}
+
+fn recovery_path(path: &Path) -> PathBuf {
+    path.with_extension("recovery")
+}
+
+fn write_recovery(path: &Path, prompts: &RecoveryPrompts) -> io::Result<()> {
+    let parent = path.parent().expect("recovery path has a parent");
+    fs::create_dir_all(parent)?;
+    let temp = path.with_extension("recovery.tmp");
+    let mut file = io::BufWriter::new(File::create(&temp)?);
+    serde_json::to_writer(&mut file, prompts)?;
+    file.flush()?;
+    file.get_ref().sync_all()?;
+    drop(file);
+    paths::atomic_replace(&temp, path)?;
+    #[cfg(unix)]
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn read_recovery(path: &Path) -> Option<RecoveryPrompts> {
+    let file = File::open(recovery_path(path)).ok()?;
+    if file.metadata().ok()?.len() > MAX_RECOVERY_BYTES {
+        return None;
+    }
+    serde_json::from_reader(file.take(MAX_RECOVERY_BYTES)).ok()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -320,6 +392,54 @@ impl Log {
             });
         }
         crate::stream_timing::record_since("transcript.enqueue", enqueue_start);
+    }
+
+    /// A prompt must not enter the runtime until this write-ahead record is acknowledged.
+    pub(crate) fn save_recovery(&self, prompts: &RecoveryPrompts) -> Result<RecoveryWrite, String> {
+        let (ack, reply) = smol::channel::bounded(1);
+        self.enqueue_recovery(prompts, Some(ack))?;
+        Ok(reply)
+    }
+
+    fn enqueue_recovery(
+        &self,
+        prompts: &RecoveryPrompts,
+        ack: Option<smol::channel::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        let path = recovery_path(&self.path);
+        let bytes = path.as_os_str().len()
+            + prompts.turn.as_ref().map_or(0, String::len)
+            + prompts.follow_up.as_ref().map_or(0, String::len);
+        let previous = self.writer.bytes.fetch_add(bytes, Ordering::Relaxed);
+        let charge = QueueCharge {
+            bytes,
+            total: Arc::clone(&self.writer.bytes),
+        };
+        if previous.saturating_add(bytes) > MAX_QUEUED_BYTES {
+            return Err("Conversation history queue is full.".into());
+        }
+        self.writer
+            .sender
+            .try_send(WriteJob::Recovery {
+                path,
+                prompts: prompts.clone(),
+                charge,
+                ack,
+                error: Arc::clone(&self.error),
+            })
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => "Conversation history queue is full.".to_owned(),
+                mpsc::TrySendError::Disconnected(_) => {
+                    "Conversation history writer stopped.".to_owned()
+                }
+            })
+    }
+
+    pub(crate) fn checkpoint_recovery(&self, prompts: &RecoveryPrompts) {
+        if let Err(error) = self.enqueue_recovery(prompts, None) {
+            *self.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
+            crate::agent_bridge::signal_wake();
+        }
     }
 
     /// UI callers must surface this diagnostic without recursively logging it.
@@ -520,6 +640,7 @@ pub(crate) struct RestoredConversation {
     pub usage: crate::session_context::ContextUsage,
     pub counts: crate::session_context::MessageCounts,
     pub created_pull_request: Option<crate::git_hosting::PullRequestKey>,
+    pub recovery: RecoveryPrompts,
 }
 
 #[cfg(test)]
@@ -529,11 +650,15 @@ fn load(path: &Path) -> Vec<Arc<ChatMessage>> {
 
 /// Replay the transcript and the latest checklist for the current turn.
 pub(crate) fn restore(path: &Path) -> RestoredConversation {
+    let journal = read_recovery(path);
     let mut restored = RestoredConversation::default();
     let Some(text) = read_bounded(path) else {
+        restored.recovery = journal.unwrap_or_default();
         return restored;
     };
     let messages = &mut restored.messages;
+    let mut pending = None;
+    let mut failed = false;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -545,6 +670,8 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
         match entry {
             Entry::User { text, at_ms } => {
                 restored.checklist = None;
+                pending = Some(messages.len());
+                failed = false;
                 let mut message = ChatMessage::new(ChatRole::User, text);
                 message.source_timestamp = at_ms;
                 messages.push(Arc::new(message));
@@ -566,9 +693,17 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
                 AgentEvent::PiSessionStats(stats) => restored.usage.record_pi_stats(&stats, at_ms),
                 AgentEvent::ContextUpdate(update) => restored.usage.record_snapshot(&update, at_ms),
                 AgentEvent::Done | AgentEvent::Closed => {
+                    if matches!(event, AgentEvent::Done) && !failed {
+                        pending = None;
+                    }
                     crate::finish_worked_turn(messages, at_ms);
                 }
                 event => {
+                    match &event {
+                        AgentEvent::Error(_) => failed = true,
+                        AgentEvent::Cancelled => pending = None,
+                        _ => {}
+                    }
                     if let Some(list) = task_list_update(&event) {
                         restored.checklist = Some(list);
                     } else {
@@ -581,6 +716,10 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
             },
         }
     }
+    restored.recovery = journal.unwrap_or_else(|| RecoveryPrompts {
+        turn: pending.map(|index| RecoveryPrompts::text(&messages[index].text)),
+        follow_up: None,
+    });
     normalize_replay(messages);
     restored.counts.update(messages);
     restored

@@ -1048,89 +1048,115 @@ impl AppState {
         if pane.chat.running || !pane.chat.requests.is_empty() {
             return None;
         }
+        let prompts = &pane.chat.recovery_prompts;
         let error = pane
             .chat
             .recovery
-            .as_ref()
-            .or(pane.chat.startup_error.as_ref())?;
-        let short = clip_tool_text(error, 240).0;
+            .as_deref()
+            .or(pane.chat.startup_error.as_deref());
+        if error.is_none() && prompts.is_empty() {
+            return None;
+        }
         let id = pane.id;
         let missing_folder = self
             .pane_path_sample(pane)
             .is_some_and(|sample| !sample.working_dir_exists);
+        let restore_button = |follow_up, id_str: &'static str, label: &'static str| {
+            div()
+                .id((id_str, id))
+                .debug_selector(|| id_str.to_owned())
+                .child(
+                    Button::new(id_str)
+                        .small()
+                        .outline()
+                        .label(label)
+                        .disabled(!Self::can_restore_interrupted_prompt(pane, follow_up))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.restore_interrupted_prompt(id, follow_up, window, cx);
+                        })),
+                )
+        };
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(5.0))
+            .when(prompts.turn.is_some(), |actions| {
+                actions.child(restore_button(
+                    false,
+                    "agent-recover-prompt",
+                    "Restore prompt as draft",
+                ))
+            })
+            .when(prompts.follow_up.is_some(), |actions| {
+                actions.child(restore_button(
+                    true,
+                    "agent-recover-follow-up",
+                    "Restore follow-up as draft",
+                ))
+            })
+            .when(missing_folder, |actions| {
+                actions.child(
+                    Button::new("agent-recovery-folder")
+                        .small()
+                        .outline()
+                        .label("Choose folder")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_agent_folder(id, cx);
+                        })),
+                )
+            })
+            .child(
+                Button::new("agent-recovery-model")
+                    .small()
+                    .ghost()
+                    .label("Choose model")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_agent_auth(id, AgentDialogPage::Models, window, cx)
+                    })),
+            )
+            .child(
+                Button::new("agent-recovery-connect")
+                    .small()
+                    .ghost()
+                    .label("Providers")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_agent_auth(id, AgentDialogPage::Auth, window, cx)
+                    })),
+            )
+            .child(
+                Button::new("agent-recovery-dismiss")
+                    .small()
+                    .ghost()
+                    .label("Dismiss")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let save_history = this.settings.restore.agent_history;
+                        if let Some(pane) = this.pane_mut(id)
+                            && !pane.chat.running
+                            && pane.chat.native_follow_up.is_none()
+                        {
+                            let had_prompts = !pane.chat.recovery_prompts.is_empty();
+                            pane.chat.recovery_prompts = Default::default();
+                            pane.chat.recovery = None;
+                            pane.chat.startup_error = None;
+                            if had_prompts {
+                                pane.chat.checkpoint_turn_recovery(save_history);
+                            }
+                            cx.notify();
+                        }
+                    })),
+            );
         Some(
             div().pb(px(8.0)).child(
-                panel(tokens).child(short).child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(5.0))
-                        .child(
-                            Button::new("agent-retry")
-                                .small()
-                                .outline()
-                                .label(
-                                    if pane
-                                        .chat
-                                        .retry_prompt
-                                        .as_ref()
-                                        .is_some_and(|retry| retry.resume)
-                                    {
-                                        "Resume"
-                                    } else {
-                                        "Retry"
-                                    },
-                                )
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.retry_agent_turn(id, cx)
-                                    }),
-                                )
-                                .disabled(missing_folder || !self.can_retry_agent_turn(pane)),
+                panel(tokens)
+                    .when_some(error, |card, error| {
+                        card.child(clip_tool_text(error, 240).0)
+                    })
+                    .when(!prompts.is_empty(), |card| {
+                        card.child(
+                            "The request may have run. Review any changes before sending it again.",
                         )
-                        .when(missing_folder, |actions| {
-                            actions.child(
-                                Button::new("agent-recovery-folder")
-                                    .small()
-                                    .outline()
-                                    .label("Choose folder")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.choose_agent_folder(id, cx);
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("agent-recovery-model")
-                                .small()
-                                .ghost()
-                                .label("Choose model")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_agent_auth(id, AgentDialogPage::Models, window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("agent-recovery-connect")
-                                .small()
-                                .ghost()
-                                .label("Providers")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_agent_auth(id, AgentDialogPage::Auth, window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("agent-recovery-dismiss")
-                                .small()
-                                .ghost()
-                                .label("Dismiss")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(pane) = this.pane_mut(id) {
-                                        pane.chat.recovery = None;
-                                        pane.chat.startup_error = None;
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                ),
+                    })
+                    .child(actions),
             ),
         )
     }
@@ -1182,30 +1208,71 @@ impl AppState {
         .detach();
     }
 
-    pub(super) fn can_retry_agent_turn(&self, pane: &TerminalPane) -> bool {
+    pub(super) fn can_restore_interrupted_prompt(pane: &TerminalPane, follow_up: bool) -> bool {
+        let prompts = &pane.chat.recovery_prompts;
         !pane.chat.running
-            && pane.chat.retry_prompt.as_ref().is_some_and(|retry| {
-                (retry.mode == agent_bridge::TurnMode::Plan) == pane.chat.plan_mode
-                    && (retry.images.is_empty() || retry.model == pane.chat.selected_model)
-            })
+            && pane.chat.active
+            && pane.chat.native_follow_up.is_none()
+            && pane.chat.requests.is_empty()
+            && !pane.chat.has_inline_worker()
+            && !pane.input_submitting
+            && pane.chat.auth.is_none()
+            && pane.input_state.is_some()
+            && if follow_up {
+                prompts.follow_up.is_some()
+            } else {
+                prompts.turn.is_some()
+            }
     }
 
-    pub(super) fn retry_agent_turn(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+    pub(super) fn restore_interrupted_prompt(
+        &mut self,
+        pane_id: usize,
+        follow_up: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(pane) = self
-            .pane_ref(pane_id)
-            .filter(|pane| self.can_retry_agent_turn(pane))
+            .pane_mut(pane_id)
+            .filter(|pane| Self::can_restore_interrupted_prompt(pane, follow_up))
         else {
-            return;
+            return false;
         };
-        let Some(retry) = pane.chat.retry_prompt.clone() else {
-            return;
-        };
-        let cwd = self.agent_working_directory(pane);
-        let prompt = if retry.resume {
-            "Resume the interrupted task. Inspect the current state and prior tool results first. Do not repeat completed or irreversible actions. Verify the remaining work.".to_owned()
+        let prompts = &mut pane.chat.recovery_prompts;
+        let source = if follow_up {
+            &mut prompts.follow_up
         } else {
-            retry.text
+            &mut prompts.turn
         };
-        self.start_agent_turn_with_images(pane_id, prompt, cwd, retry.mode, retry.images, cx);
+        let mut text = source.take().unwrap();
+        let end = text.len();
+        let input = pane.input_state.as_ref().unwrap();
+        let inserted = input.update(cx, |input, cx| {
+            let draft_len = input.text().len();
+            if draft_len != 0 {
+                text.push_str("\n\n");
+            }
+            gpui::EntityInputHandler::replace_text_in_range(input, Some(0..0), &text, window, cx);
+            if input.text().len() == draft_len {
+                return false;
+            }
+            let position = input.text().offset_to_position(end);
+            input.set_cursor_position(position, window, cx);
+            true
+        });
+        if !inserted {
+            text.truncate(end);
+            *source = Some(text);
+            return false;
+        }
+        // Keep the on-disk copy until the next checkpoint: the workspace draft saves asynchronously.
+        if pane.chat.recovery_prompts.is_empty() {
+            pane.chat.recovery = None;
+            pane.chat.startup_error = None;
+        }
+        self.focus_pane_input(pane_id, window, cx);
+        self.schedule_workspace_save(cx);
+        cx.notify();
+        true
     }
 }

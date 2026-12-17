@@ -57,7 +57,6 @@ impl AppState {
                                     plan_mode: pane.chat.plan_mode,
                                     pending_plan: if self.settings.restore.agent_history { pane.chat.pending_plan.clone() } else { None },
                                     queued_messages: pane.chat.deferred_delegation.iter().map(|waiting| waiting.prompt.clone())
-                                        .chain(pane.chat.native_follow_up.iter().cloned())
                                         .chain(pane.chat.follow_ups.iter().cloned()).take(16).collect(),
                                     command_history: pane
                                         .command_history
@@ -672,6 +671,18 @@ impl AppState {
                                 pane.chat.pull_request = Some(git_hosting::ChatPullRequest::Linked(pr.clone()));
                             }
                             pane.chat.messages = restored.messages.clone();
+                            pane.chat.recovery_prompts = restored.recovery.clone();
+                            for prompt in [
+                                &mut pane.chat.recovery_prompts.turn,
+                                &mut pane.chat.recovery_prompts.follow_up,
+                            ] {
+                                if prompt.as_deref().is_some_and(|text| {
+                                    pane.chat.agent_draft.strip_prefix(text)
+                                        .is_some_and(|rest| rest.is_empty() || rest.starts_with("\n\n"))
+                                }) {
+                                    *prompt = None;
+                                }
+                            }
                             pane.chat.checklist.list = restored.checklist.clone();
                             pane.chat.context_counts.set(restored.counts);
                             pane.chat.context_usage = restored.usage.clone();
@@ -697,6 +708,7 @@ impl AppState {
                     if !pane.one_mode && !pane.tool_panel {
                         pane.legacy_chat |= !pane.chat.agent_draft.is_empty()
                             || !pane.chat.messages.is_empty()
+                            || !pane.chat.recovery_prompts.is_empty()
                             || pane.chat.shob_session_id.is_some();
                     }
                     pane.context_tab_open = saved_pane.context_tab_open;

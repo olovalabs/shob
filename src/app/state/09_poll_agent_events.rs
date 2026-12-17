@@ -256,10 +256,8 @@ impl AppState {
                             if let agent_bridge::AgentEvent::NativeFollowUp(delivered) = event {
                                 if let Some(prompt) = pane.chat.native_follow_up.take() {
                                     if delivered {
-                                        pane.chat.retry_prompt = Some(RetryPrompt {
-                                            text: prompt.clone(), images: Arc::default(), model: pane.chat.selected_model.clone(),
-                                            mode: agent_bridge::TurnMode::Chat, resume: false,
-                                        });
+                                        pane.chat.recovery_prompts.turn = pane.chat.recovery_prompts.follow_up.take();
+                                        pane.chat.checkpoint_turn_recovery(save_history);
                                         if let Some(index) = finish_worked_turn(&mut pane.chat.messages, event_at) {
                                             pane.chat.invalidate_message_row(index);
                                         }
@@ -274,7 +272,6 @@ impl AppState {
                                         pane.chat.notify_content(cx);
                                         content_changed = true;
                                     } else {
-                                        pane.chat.follow_ups.push_front(prompt);
                                         pane.chat.follow_ups_paused = true;
                                     }
                                     session_changed = true;
@@ -377,6 +374,11 @@ impl AppState {
                             }
                             match event {
                                 agent_bridge::AgentEvent::Done => {
+                                    if (pane.chat.status != SessionStatus::Error || pane.chat.turn_cancelled)
+                                        && pane.chat.recovery_prompts.turn.take().is_some()
+                                    {
+                                        pane.chat.checkpoint_turn_recovery(save_history);
+                                    }
                                     display_changed = true;
                                     pane.chat.completed_turns =
                                         pane.chat.completed_turns.saturating_add(1);
@@ -401,10 +403,9 @@ impl AppState {
                                     done_panes.push((pane.id, since));
                                 }
                                 agent_bridge::AgentEvent::Closed => {
-                                    if let Some(prompt) = pane.chat.native_follow_up.take() {
-                                        pane.chat.follow_ups.push_front(prompt);
-                                        session_changed = true;
-                                    }
+                                    pane.chat.staged_turn = None;
+                                    pane.chat.staged_follow_up = None;
+                                    session_changed |= pane.chat.native_follow_up.take().is_some();
                                     display_changed = true;
                                     pane.chat.follow_ups_paused = true;
                                     if pane.chat.status == SessionStatus::Error
@@ -1029,11 +1030,12 @@ impl AppState {
             return;
         }
         if command == "/retry" {
-            set_input_text(&input, String::new(), window, cx);
-            if self.pane_ref(pane_id).is_some_and(|pane| self.can_retry_agent_turn(pane)) {
-                self.retry_agent_turn(pane_id, cx);
+            let follow_up = pane.chat.recovery_prompts.turn.is_none();
+            if Self::can_restore_interrupted_prompt(pane, follow_up) {
+                set_input_text(&input, String::new(), window, cx);
+                self.restore_interrupted_prompt(pane_id, follow_up, window, cx);
             } else {
-                window.push_notification(Notification::new().message("No interrupted turn to retry in this mode."), cx);
+                window.push_notification(Notification::new().message("No interrupted prompt to restore."), cx);
             }
             return;
         }
@@ -1344,6 +1346,7 @@ impl AppState {
             self.submit_native_image_prompt(pane_id, draft, prompt, cwd, window, cx);
             return;
         }
+        let save_history = self.settings.restore.agent_history;
         let Some(pane) = self.pane_mut(pane_id) else { return; };
         if trimmed == "/follow-up" {
             set_input_text(&input, "/follow-up ".into(), window, cx);
@@ -1358,23 +1361,37 @@ impl AppState {
             }
             let queued = queued.to_owned();
             if pane.chat.running && !pane.chat.plan_mode
+                && pane.chat.staged_turn.is_none() && !pane.chat.stop_requested
+                && !pane.chat.turn_cancelled
                 && !pane.chat.auth_refresh_pending && pane.chat.cwd.as_ref() == Some(&cwd)
                 && pane.chat.thread_origin.is_none() && pane.chat.thread_waiters.is_empty()
                 && pane.chat.requests.is_empty()
                 && pane.chat.selected_model == pane.chat.bridge_model
                 && pane.chat.follow_ups.is_empty() && pane.chat.native_follow_up.is_none()
+                && pane.chat.recovery_prompts.follow_up.is_none()
                 // OMP follow-ups reuse the current turn's system prompt.
                 && !stream_artifact::requests_format(&queued)
                 && pane.chat.messages.iter().rev().find(|message| message.role == ChatRole::User)
                     .is_some_and(|message| !agent_bridge::has_browser_mention(&message.text)
                         && !stream_artifact::requests_format(&message.text))
-                && pane.chat.bridge.as_ref().is_some_and(|bridge| bridge.send_native_follow_up(&queued))
+                && pane.chat.bridge.is_some()
             {
-                pane.chat.native_follow_up = Some(queued);
-                input.update(cx, |state, cx| state.set_value("", window, cx));
-                self.schedule_workspace_save(cx);
-                cx.notify();
-                return;
+                if save_history {
+                    if Self::stage_native_follow_up(pane, queued, cx) {
+                        input.update(cx, |state, cx| state.set_value("", window, cx));
+                        self.schedule_workspace_save(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                if pane.chat.bridge.as_ref().unwrap().send_native_follow_up(&queued) {
+                    pane.chat.recovery_prompts.follow_up = Some(conversations::RecoveryPrompts::text(&queued));
+                    pane.chat.native_follow_up = Some(queued);
+                    input.update(cx, |state, cx| state.set_value("", window, cx));
+                    self.schedule_workspace_save(cx);
+                    cx.notify();
+                    return;
+                }
             }
             if !pane.chat.visible_running() && !pane.chat.plan_mode && pane.chat.native_follow_up.is_none() {
                 if self.start_agent_turn(pane_id, queued, cwd, cx) {
@@ -1414,6 +1431,54 @@ impl AppState {
             }
             input.update(cx, |state, cx| state.set_value("", window, cx));
         }
+    }
+
+    fn stage_native_follow_up(pane: &mut TerminalPane, prompt: String, cx: &mut Context<Self>) -> bool {
+        let log = pane
+            .chat
+            .conversation
+            .get_or_insert_with(|| conversations::Log::open(&pane.uid, &pane.chat.conversation_key));
+        pane.chat.recovery_prompts.follow_up = Some(conversations::RecoveryPrompts::text(&prompt));
+        let write = match log.save_recovery(&pane.chat.recovery_prompts) {
+            Ok(write) => write,
+            Err(error) => {
+                pane.chat.recovery_prompts.follow_up = None;
+                pane.chat.recovery = Some(format!("Follow-up not sent: {error}"));
+                return false;
+            }
+        };
+        let id = pane.id;
+        let generation = pane.generation.clone();
+        let trace = pane.chat.bridge.as_ref().unwrap().trace_id();
+        pane.chat.native_follow_up = Some(prompt);
+        pane.chat.staged_follow_up = Some(cx.spawn(async move |this, cx| {
+            let result = wait_for_turn_recovery(write).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(pane) = this.pane_mut(id).filter(|pane| {
+                    pane.generation == generation && pane.chat.staged_follow_up.is_some()
+                }) else {
+                    return;
+                };
+                pane.chat.staged_follow_up = None;
+                if result.is_ok() && pane.chat.running && !pane.chat.stop_requested
+                    && !pane.chat.turn_cancelled && !pane.chat.auth_refresh_pending
+                    && pane.chat.requests.is_empty()
+                    && let Some(prompt) = pane.chat.native_follow_up.as_deref()
+                    && pane.chat.bridge.as_ref().is_some_and(|bridge| {
+                        bridge.trace_id() == trace && bridge.send_native_follow_up(prompt)
+                    })
+                {
+                    return;
+                }
+                pane.chat.native_follow_up = None;
+                pane.chat.follow_ups_paused = true;
+                if let Err(error) = result {
+                    pane.chat.recovery = Some(format!("Follow-up not sent: {error}"));
+                }
+                cx.notify();
+            });
+        }));
+        true
     }
 
     fn submit_native_image_prompt(

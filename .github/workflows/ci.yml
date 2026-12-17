@@ -65,6 +65,11 @@ jobs:
       - name: Check
         run: cargo check --workspace --all-targets --locked
 
+      - name: Test desktop RPC replay
+        # Full CI already runs this filter on every platform.
+        if: ${{ !inputs.headless_ui }}
+        run: "cargo test --locked --bin shob -- agent_bridge_rpc::"
+
       - name: Run headless workspace UI regressions
         if: inputs.headless_ui
         env:
@@ -79,6 +84,8 @@ jobs:
           cargo test --locked --bin shob -- --include-ignored \
             native_shell::tests:: \
             legacy_workspace_restores_terminal_splits_and_native_agent_draft \
+            interrupted_worker_prompts_restore_as_draft_without_sending \
+            stopped_staged_turn_does_not_dispatch_after_ack \
             native_agent_sidebar_lifecycle_ignores_hidden_shell \
             new_sidebar_thread_search_filters_projects_from_keyboard_input \
             desktop_accessibility_tree

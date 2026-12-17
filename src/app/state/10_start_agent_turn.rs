@@ -1,3 +1,23 @@
+struct PreparedAgentTurn {
+    prompt: String,
+    enriched_input: Option<String>,
+    context: Option<String>,
+    browser: Option<PathBuf>,
+    system_prompt_suffix: Option<Arc<str>>,
+    mode: agent_bridge::TurnMode,
+    images: Arc<[serde_json::Value]>,
+    claimed_warmup: bool,
+    #[cfg(embedded_browser)]
+    browser_sender: Option<smol::channel::Sender<crate::browser_automation::Call>>,
+}
+
+async fn wait_for_turn_recovery(write: conversations::RecoveryWrite) -> Result<(), String> {
+    write
+        .recv()
+        .await
+        .unwrap_or_else(|_| Err("Conversation history writer stopped.".into()))
+}
+
 impl AppState {
     #[cfg(embedded_browser)]
     fn start_browser_access(
@@ -158,9 +178,6 @@ impl AppState {
                 format!("{context}\n{data}\n\nCurrent user request:\n{prompt}")
             }
         });
-        pane.chat.retry_prompt = (mode != agent_bridge::TurnMode::ImplementPlan).then(|| RetryPrompt {
-            text: prompt.clone(), images: images.clone(), model: pane.chat.selected_model.clone(), mode, resume: false,
-        });
         if needs_helper && browser.is_none() {
             pane.chat.startup_error = Some(browser::INSTALL_REQUIRED.into());
             cx.notify();
@@ -229,9 +246,9 @@ impl AppState {
             cx.notify();
             return false;
         }
-        let trace = pane.chat.bridge.as_ref().map(|bridge| bridge.trace_id());
+        let trace = pane.chat.bridge.as_ref().unwrap().trace_id();
         let warm = pane.chat.completed_turns > 0 && !pane.chat.bridge_needs_context;
-        if let (Some(trace), Some(sent_at)) = (trace, sent_at) {
+        if let Some(sent_at) = sent_at {
             crate::stream_timing::turn_sent_at(trace, warm, sent_at);
         }
         let context = if pane.chat.bridge_needs_context {
@@ -239,6 +256,109 @@ impl AppState {
         } else {
             None
         };
+        let prepared = PreparedAgentTurn {
+            prompt,
+            enriched_input,
+            context,
+            browser,
+            system_prompt_suffix,
+            mode,
+            images,
+            claimed_warmup,
+            #[cfg(embedded_browser)]
+            browser_sender,
+        };
+        let prior_prompt = pane
+            .chat
+            .recovery_prompts
+            .turn
+            .replace(conversations::RecoveryPrompts::text(&prepared.prompt));
+        if save_history {
+            let log = pane.chat.conversation.as_ref().unwrap();
+            let write = match log.save_recovery(&pane.chat.recovery_prompts) {
+                Ok(write) => write,
+                Err(error) => {
+                    pane.chat.recovery_prompts.turn = prior_prompt;
+                    pane.chat.recovery = Some(format!("Prompt not sent: {error}"));
+                    cx.notify();
+                    return false;
+                }
+            };
+            Self::stage_agent_turn(pane, trace, prepared, write, cx);
+            cx.notify();
+            true
+        } else {
+            self.dispatch_prepared_agent_turn(pane_id, prepared, cx)
+        }
+    }
+
+    fn stage_agent_turn(
+        pane: &mut TerminalPane,
+        trace: u64,
+        prepared: PreparedAgentTurn,
+        write: conversations::RecoveryWrite,
+        cx: &mut Context<Self>,
+    ) {
+        let id = pane.id;
+        let generation = pane.generation.clone();
+        pane.chat.running = true;
+        pane.chat.turn_cancelled = false;
+        pane.chat.stop_requested = false;
+        pane.chat.status = SessionStatus::Working;
+        pane.chat.staged_turn = Some(cx.spawn(async move |this, cx| {
+            let result = wait_for_turn_recovery(write).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(pane) = this.pane_mut(id).filter(|pane| {
+                    pane.generation == generation && pane.chat.staged_turn.is_some()
+                }) else {
+                    return;
+                };
+                pane.chat.staged_turn = None;
+                pane.chat.running = false;
+                let result = result.and_then(|()| {
+                    if pane.chat.bridge.as_ref().map(ModelBridge::trace_id) == Some(trace) {
+                        Ok(())
+                    } else {
+                        Err("The agent session closed before dispatch.".into())
+                    }
+                });
+                let sent = match result {
+                    Ok(()) => this.dispatch_prepared_agent_turn(id, prepared, cx),
+                    Err(error) => {
+                        pane.chat.recovery = Some(format!("Prompt not sent: {error}"));
+                        pane.chat.status = SessionStatus::Error;
+                        pane.chat.follow_ups_paused = true;
+                        cx.notify();
+                        false
+                    }
+                };
+                if !sent {
+                    this.finish_thread_coordination(id, cx);
+                }
+            });
+        }));
+    }
+
+    fn dispatch_prepared_agent_turn(
+        &mut self,
+        pane_id: usize,
+        prepared: PreparedAgentTurn,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let PreparedAgentTurn {
+            prompt,
+            enriched_input,
+            context,
+            browser,
+            system_prompt_suffix,
+            mode,
+            images,
+            claimed_warmup,
+            #[cfg(embedded_browser)]
+            browser_sender,
+        } = prepared;
+        let save_history = self.settings.restore.agent_history;
+        let pane = self.pane_mut(pane_id).unwrap();
         let resume = pane.chat.bridge_resume.as_deref();
         let needs_title = pane.chat.conversation_title().is_none()
             && pane.chat.first_response_provider.is_none()
@@ -262,13 +382,12 @@ impl AppState {
             images,
         };
         let dispatch = bridge.send_turn(turn);
-        let sent_now = dispatch.is_ok();
         let sent = match dispatch {
             Ok(_) => {
                 pane.chat.bridge_needs_context = false;
                 let consumed_thread_context = pane.chat.thread_origin.as_mut()
                     .and_then(|origin| origin.seed.take()).is_some();
-                if let Some(log) = pane.chat.conversation.as_mut() {
+                if save_history && let Some(log) = pane.chat.conversation.as_mut() {
                     log.append_user_at(&prompt, submitted_at);
                 }
                 let mut message = ChatMessage::new(ChatRole::User, prompt);
@@ -281,7 +400,7 @@ impl AppState {
                 pane.chat.stop_requested = false;
                 pane.chat.status = SessionStatus::Working;
                 pane.chat.recovery = None;
-                if mode == agent_bridge::TurnMode::Chat {
+                if mode == agent_bridge::TurnMode::Chat && pane.chat.follow_ups.is_empty() {
                     pane.chat.follow_ups_paused = false;
                 }
                 if pane.chat.pending_plan.take().is_some() {
@@ -299,6 +418,7 @@ impl AppState {
                 }
                 pane.chat.recovery = Some(error.clone());
                 pane.chat.status = SessionStatus::Error;
+                pane.chat.follow_ups_paused = true;
                 pane.chat
                     .messages
                     .push(Arc::new(ChatMessage::new(ChatRole::Error, error)));
@@ -313,7 +433,7 @@ impl AppState {
         {
             self.record_working_pr_branch(pane_id, since, cx);
         }
-        if sent_now
+        if sent
             && mode != agent_bridge::TurnMode::ImplementPlan
             && self.clear_sidebar_thread_snooze_for_pane(pane_id)
         {

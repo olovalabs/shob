@@ -26,10 +26,21 @@ impl AppState {
         if !pane.chat.running {
             return Ok(false);
         }
+        if pane.chat.staged_turn.take().is_some() {
+            pane.chat.running = false;
+            pane.chat.turn_cancelled = true;
+            pane.chat.status = SessionStatus::Idle;
+            self.finish_thread_coordination(id, cx);
+            cx.notify();
+            return Ok(true);
+        }
         let Some(bridge) = pane.chat.bridge.as_mut() else {
             return Ok(false);
         };
         bridge.cancel()?;
+        if pane.chat.staged_follow_up.take().is_some() {
+            pane.chat.native_follow_up = None;
+        }
         crate::stream_timing::turn_cancelled(bridge.trace_id());
         pane.chat.requests.clear();
         // Deltas already in the pipe still belong above the stop marker.

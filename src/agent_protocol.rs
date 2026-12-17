@@ -93,6 +93,12 @@ impl<E: QueuedEvent> EventQueue<E> {
         }
     }
 
+    pub(crate) fn try_send(&self, event: E) -> bool {
+        let size = event.queued_bytes();
+        let mut state = self.state.lock();
+        !state.closed && state.insert(event, size).is_ok()
+    }
+
     pub fn send_blocking(&self, mut event: E) -> Result<(), ()> {
         let size = event.queued_bytes();
         let mut state = self.state.lock();
@@ -132,6 +138,10 @@ impl<E: QueuedEvent> EventQueue<E> {
             self.wake_producers();
         }
         (events, more)
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.state.lock().closed
     }
 
     pub fn close(&self) {
@@ -373,6 +383,7 @@ mod tests {
         assert!(large.as_mut().poll(&mut cx).is_pending());
         assert!(!queue.drain().1);
         assert_eq!(large.poll(&mut cx), Poll::Ready(Ok(())));
+        assert!(!queue.try_send(AgentEvent::Status("health warning".into())));
         let mut done = pin!(queue.send(AgentEvent::Done));
         assert!(done.as_mut().poll(&mut cx).is_pending());
         queue.close();

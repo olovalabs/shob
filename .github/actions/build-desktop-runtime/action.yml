@@ -3,7 +3,7 @@ description: Prepare the native toolchain and compile the vendored worker before
 
 inputs:
   check-worker:
-    description: Exercise the worker against the local provider fixture
+    description: Gate the compiled worker's desktop RPC and provider behavior against a loopback fixture
     default: 'true'
 
 runs:
@@ -65,7 +65,9 @@ runs:
         }
         bun scripts/build-desktop-runtime.ts
 
-    - name: Check desktop RPC, sessions, providers and skills
+    # Run this gate after any runtime/UPSTREAM update, with the frozen Bun and
+    # native Cargo inputs used to build the exact worker being checked.
+    - name: Check offline desktop RPC compatibility and reliability
       if: inputs.check-worker == 'true'
       shell: pwsh
       run: |

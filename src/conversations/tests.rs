@@ -27,6 +27,117 @@ fn temp_log(name: &str, max_bytes: u64) -> Log {
 }
 
 #[test]
+fn recovery_survives_before_transcript_and_after_rotation() {
+    let root = tempfile::tempdir().unwrap();
+    let mut log = Log::at_path(root.path().join("turn.jsonl"), 120);
+    let prompts = RecoveryPrompts {
+        turn: Some("Update the checkout".into()),
+        follow_up: Some("Check the result".into()),
+    };
+    log.save_recovery(&prompts)
+        .unwrap()
+        .recv_blocking()
+        .unwrap()
+        .unwrap();
+    let restored = restore(log.path());
+    assert!(restored.messages.is_empty());
+    assert_eq!(
+        restored.recovery.turn.as_deref(),
+        Some("Update the checkout")
+    );
+    assert_eq!(
+        restored.recovery.follow_up.as_deref(),
+        Some("Check the result")
+    );
+
+    log.append_user("Update the checkout");
+    for _ in 0..4 {
+        log.append_event(&AgentEvent::Text("x".repeat(85)));
+    }
+    log.flush();
+    assert!(
+        restore(log.path())
+            .messages
+            .iter()
+            .all(|message| message.role != ChatRole::User)
+    );
+    assert_eq!(
+        restore(log.path()).recovery.turn.as_deref(),
+        Some("Update the checkout")
+    );
+
+    log.checkpoint_recovery(&RecoveryPrompts {
+        turn: None,
+        follow_up: prompts.follow_up,
+    });
+    log.flush();
+    let restored = restore(log.path());
+    assert!(restored.recovery.turn.is_none());
+    assert_eq!(
+        restored.recovery.follow_up.as_deref(),
+        Some("Check the result")
+    );
+
+    let blocked = root.path().join("not-a-directory");
+    std::fs::write(&blocked, "block recovery writes").unwrap();
+    let blocked = Log::at_path(blocked.join("turn.jsonl"), MAX_FILE_BYTES);
+    let ack = blocked
+        .save_recovery(&RecoveryPrompts {
+            turn: Some("Do not send without a checkpoint".into()),
+            follow_up: None,
+        })
+        .unwrap();
+    assert!(ack.recv_blocking().unwrap().is_err());
+}
+
+#[test]
+fn legacy_recovery_needs_no_observed_tool_start_but_excludes_settled_turns() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, terminal, recover) in [
+        ("missing", vec![], true),
+        ("closed", vec![AgentEvent::Closed], true),
+        (
+            "worker-loss",
+            vec![
+                AgentEvent::Error("worker stopped".into()),
+                AgentEvent::Closed,
+            ],
+            true,
+        ),
+        (
+            "failed",
+            vec![
+                AgentEvent::Error("provider failed".into()),
+                AgentEvent::Done,
+            ],
+            true,
+        ),
+        (
+            "complete",
+            vec![AgentEvent::Done, AgentEvent::Closed],
+            false,
+        ),
+        (
+            "cancelled",
+            vec![AgentEvent::Cancelled, AgentEvent::Closed],
+            false,
+        ),
+    ] {
+        let mut log = Log::at_path(root.path().join(format!("{name}.jsonl")), MAX_FILE_BYTES);
+        log.append_user("Review the changes");
+        for event in terminal {
+            log.append_event(&event);
+        }
+        log.flush();
+        assert_eq!(
+            restore(log.path()).recovery.turn.as_deref(),
+            recover.then_some("Review the changes"),
+            "{name}",
+        );
+    }
+}
+
+#[test]
 fn entries_roundtrip_as_json() {
     let Entry::Event { at_ms, .. } = serde_json::from_value::<Entry>(
         serde_json::json!({"t": "event", "event": AgentEvent::Text("legacy".into())}),

@@ -818,6 +818,35 @@ impl AppState {
         let cli_model = chat.selected_model.as_ref().filter(|model| model.is_acp());
         let fields = [
             ("Session", title.to_string()),
+            ("Turn status", chat.status.label().into()),
+            (
+                "Connection",
+                if chat.bridge.is_some() {
+                    "Session attached"
+                } else {
+                    "Disconnected"
+                }
+                .into(),
+            ),
+            (
+                "Follow-up queue",
+                if chat.follow_ups_paused {
+                    format!("{} paused", chat.follow_ups.len())
+                } else {
+                    number(Some(chat.follow_ups.len()))
+                },
+            ),
+            (
+                "Recovery drafts",
+                if chat.running {
+                    MISSING.into()
+                } else {
+                    number(Some(
+                        usize::from(chat.recovery_prompts.turn.is_some())
+                            + usize::from(chat.recovery_prompts.follow_up.is_some()),
+                    ))
+                },
+            ),
             ("Messages", number(Some(counts.all))),
             (
                 "Provider",

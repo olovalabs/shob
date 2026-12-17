@@ -151,6 +151,10 @@ fn restored_panes_use_the_global_model() {
                 ChatRole::User,
                 "Legacy history".into(),
             ))],
+            recovery: conversations::RecoveryPrompts {
+                turn: Some("Original request".into()),
+                follow_up: Some("Unconfirmed follow-up".into()),
+            },
             ..Default::default()
         },
     )]);
@@ -189,6 +193,12 @@ fn restored_panes_use_the_global_model() {
         assert_eq!(pane.chat.conversation_key, legacy_key);
         assert_eq!(pane.chat.conversation_title(), Some("Existing chat"));
         assert_eq!(pane.chat.visible_messages()[0].text, "Legacy history");
+        assert_eq!(pane.chat.recovery_prompts.turn.as_deref(), Some("Original request"));
+        assert_eq!(
+            pane.chat.recovery_prompts.follow_up.as_deref(),
+            Some("Unconfirmed follow-up"),
+        );
+        assert!(!pane.chat.running && pane.chat.bridge.is_none() && pane.chat.follow_ups.is_empty());
         assert_eq!(
             s.saved_workspace(cx).projects[0].sessions[0].panes[0]
                 .chat

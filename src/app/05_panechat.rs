@@ -215,6 +215,12 @@ impl PaneChat {
         self.observe_status_at(event, None);
     }
 
+    fn checkpoint_turn_recovery(&self, save_history: bool) {
+        if save_history && let Some(log) = &self.conversation {
+            log.checkpoint_recovery(&self.recovery_prompts);
+        }
+    }
+
     fn finish_requested_stop(&mut self, save_history: bool) {
         if !std::mem::take(&mut self.stop_requested) {
             return;
@@ -273,11 +279,6 @@ impl PaneChat {
                 self.record_acp_usage(update.used, Some(update.size).filter(|size| *size > 0));
                 self.context_usage.record_snapshot(update, at_ms);
             },
-            AgentEvent::ToolStart { .. } | AgentEvent::AcpToolStart { .. } => {
-                if let Some(retry) = &mut self.retry_prompt {
-                    retry.resume = true;
-                }
-            }
             AgentEvent::Error(_) => self.status = SessionStatus::Error,
             AgentEvent::Cancelled => {
                 // Keep admission closed until Done, even if the queue drains across frames.
@@ -286,7 +287,6 @@ impl PaneChat {
                 self.status = SessionStatus::Idle;
             }
             AgentEvent::Done => {
-                if self.status != SessionStatus::Error { self.retry_prompt = None; }
                 if self.running && !self.turn_cancelled && self.status != SessionStatus::Error {
                     self.status = SessionStatus::Done;
                 }
@@ -1061,7 +1061,7 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/rename", "Rename this thread"),
     ("/pin", "Pin or unpin this thread in the sidebar"),
     ("/unpin", "Remove this thread from pinned threads"),
-    ("/retry", "Retry or resume the last interrupted turn"),
+    ("/retry", "Restore an interrupted prompt to the composer without sending"),
     ("/thinking", "Set reasoning effort"),
     ("/compact", "Summarize context, optionally with focus instructions"),
     ("/follow-up", "Send a message after the current turn"),

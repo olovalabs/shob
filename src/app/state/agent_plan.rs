@@ -14,7 +14,6 @@ impl AppState {
         };
         pane.chat.plan_mode = !pane.chat.plan_mode;
         pane.chat.pending_plan = None;
-        pane.chat.retry_prompt = None;
         if pane.chat.plan_mode && !pane.chat.follow_ups.is_empty() {
             pane.chat.follow_ups_paused = true;
         }

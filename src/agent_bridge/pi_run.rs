@@ -152,6 +152,13 @@ impl PiRun {
                     );
                 }
             }
+            "retry_fallback_succeeded" => {
+                if let Some(model) = record["model"].as_str() {
+                    events.push(AgentEvent::Status(format!(
+                        "Provider fallback responded: {model}."
+                    )));
+                }
+            }
             "summarization_retry_attempt_start" | "summarization_retry_finished" => {
                 self.retrying = false
             }

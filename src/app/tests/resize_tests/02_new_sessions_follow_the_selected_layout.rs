@@ -457,7 +457,7 @@ fn agent_queue_shortcuts_restore_last_local_message_before_the_draft() {
         let saved = s.saved_workspace(cx);
         let pane = &saved.projects[0].sessions[0].panes[0];
         assert_eq!(pane.agent_draft, "Second\ncafé!\n\n  Unsent\nnotes  ");
-        assert_eq!(pane.queued_messages, ["Already accepted", "First"]);
+        assert_eq!(pane.queued_messages, ["First"]);
     });
     cx.simulate_keystrokes("shift-up alt-up");
     state.read_with(&cx, |s, cx| {
@@ -477,6 +477,95 @@ fn agent_queue_shortcuts_restore_last_local_message_before_the_draft() {
     cx.draw_commands();
     assert!(cx.debug_bounds("agent-follow-up-panel").is_none());
     assert!(cx.debug_bounds("agent-native-follow-up").is_some());
+}
+
+#[test]
+fn interrupted_worker_prompts_restore_as_draft_without_sending() {
+    use agent_bridge::AgentEvent;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.settings.restore.agent_history = false;
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
+        let pane = &mut s.projects[0].sessions[0].panes[0];
+        let id = pane.id;
+        pane.chat.active = true;
+        pane.chat.running = true;
+        pane.chat.recovery_prompts.turn = Some("Review the checkout".into());
+        pane.chat.recovery_prompts.follow_up = Some("Check the generated file".into());
+        pane.chat.native_follow_up = Some("Check the generated file".into());
+        pane.chat.follow_ups.push_back("Never sent".into());
+        let mut bridge = agent_bridge::AgentBridge::spawn_model(scratch.path(), None).unwrap();
+        bridge.queue_replay(vec![
+            AgentEvent::Error("Worker exited".into()),
+            AgentEvent::Closed,
+        ]);
+        pane.chat.bridge = Some(bridge);
+        set_input_text(pane.input_state.as_ref().unwrap(), "Existing draft".into(), window, cx);
+        s.focus_pane_input(id, window, cx);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    let action = cx.debug_bounds("agent-recover-follow-up").unwrap().center();
+    cx.simulate_click(action, Modifiers::none());
+    state.read_with(&cx, |s, cx| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        assert_eq!(
+            pane.input_state.as_ref().unwrap().read(cx).value().as_ref(),
+            "Check the generated file\n\nExisting draft",
+        );
+        assert!(!pane.chat.running && pane.chat.bridge.is_none());
+        assert_eq!(pane.chat.status, SessionStatus::Error);
+        assert!(pane.chat.follow_ups_paused);
+        assert_eq!(pane.chat.follow_ups, ["Never sent"]);
+        assert_eq!(pane.chat.recovery_prompts.turn.as_deref(), Some("Review the checkout"));
+    });
+}
+
+#[test]
+fn stopped_staged_turn_does_not_dispatch_after_ack() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let (ack, write) = smol::channel::bounded(1);
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.settings.restore.agent_history = false;
+        let pane = &mut s.projects[0].sessions[0].panes[0];
+        let id = pane.id;
+        let bridge = agent_bridge::AgentBridge::spawn_model(scratch.path(), None).unwrap();
+        let trace = bridge.trace_id();
+        pane.chat.bridge = Some(bridge);
+        let prompt = "Review local changes".to_owned();
+        pane.chat.recovery_prompts.turn = Some(prompt.clone());
+        AppState::stage_agent_turn(
+            pane,
+            trace,
+            PreparedAgentTurn {
+                prompt,
+                enriched_input: None,
+                context: None,
+                browser: None,
+                system_prompt_suffix: None,
+                mode: agent_bridge::TurnMode::Chat,
+                images: Arc::default(),
+                claimed_warmup: false,
+                #[cfg(embedded_browser)]
+                browser_sender: None,
+            },
+            write,
+            cx,
+        );
+        assert!(s.stop_chat_turn(id, cx).unwrap());
+    });
+    let _ = ack.try_send(Ok(()));
+    cx.run_until_parked();
+    state.read_with(&cx, |s, _| {
+        let chat = &s.projects[0].sessions[0].panes[0].chat;
+        assert!(!chat.running && chat.messages.is_empty());
+        assert_eq!(chat.recovery_prompts.turn.as_deref(), Some("Review local changes"));
+    });
 }
 
 #[test]

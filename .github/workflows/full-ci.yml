@@ -10,6 +10,29 @@ on:
   workflow_call:
 
 jobs:
+  runtime-drift:
+    name: Check for OMP updates
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v6
+      - name: Report updates to the pinned runtime
+        shell: bash
+        run: |
+          mapfile -t pin < runtime/UPSTREAM
+          upstream=https://github.com/can1357/oh-my-pi
+          [[ ${#pin[@]} == 2 && ${pin[0]} == "$upstream" && ${pin[1]} =~ ^[0-9a-f]{40}$ ]]
+          remote=$(git ls-remote --exit-code "$upstream" HEAD)
+          read -r head _ <<< "$remote"
+          [[ $head =~ ^[0-9a-f]{40}$ ]]
+          if [[ $head == "${pin[1]}" ]]; then
+            echo "Shob is pinned to OMP's current HEAD (\`$head\`)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'OMP update available: [%s…%s](%s/compare/%s...%s)\n' \
+              "${pin[1]:0:12}" "${head:0:12}" "$upstream" "${pin[1]}" "$head" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   checks:
     name: Core checks
     uses: ./.github/workflows/ci.yml

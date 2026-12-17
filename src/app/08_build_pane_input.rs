@@ -548,7 +548,9 @@ fn run_gui() -> Result<()> {
                                                         .join(&pane.uid)
                                                         .join(format!("{key}.jsonl"));
                                                     let restored = conversations::restore(&conversation_path);
-                                                    if !restored.messages.is_empty() || restored.checklist.is_some() || restored.usage.total.is_some() {
+                                                    if !restored.messages.is_empty() || !restored.recovery.is_empty()
+                                                        || restored.checklist.is_some() || restored.usage.total.is_some()
+                                                    {
                                                         transcripts.insert(
                                                             transcript_key(&pane.uid, &key),
                                                             restored,

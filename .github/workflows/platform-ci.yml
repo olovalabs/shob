@@ -21,8 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/build-desktop-runtime
-      - name: Test desktop runtime${{ inputs.browser && ' and browser' || '' }}
+      - name: Test desktop runtime and RPC replay${{ inputs.browser && ' and browser' || '' }}
         run: >-
           cargo test --locked --bin shob --
-          omp_runtime:: agent_bridge:: agent_auth:: skills:: acp_session::pi::
+          omp_runtime:: agent_bridge:: agent_bridge_rpc:: agent_auth:: skills:: acp_session::pi::
+          recovery_survives_before_transcript_and_after_rotation
+          legacy_recovery_needs_no_observed_tool_start_but_excludes_settled_turns
+          oversized_result_waits_for_exclusive_delivery_and_close_releases_sender
           ${{ inputs.browser && 'browser_engine:: browser_surface:: browser_automation::' || '' }}
