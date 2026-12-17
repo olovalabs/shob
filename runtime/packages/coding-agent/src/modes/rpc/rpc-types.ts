@@ -21,7 +21,7 @@ import type { ContextUsage } from "../../extensibility/extensions/types";
 import type { AgentSessionEvent, SessionStats } from "../../session/agent-session";
 import type { WireSessionEvent } from "../../session/loop-end-wire";
 import type { SessionLeaseReport } from "../../session/session-storage";
-import type { RestoredQueuedMessage } from "../../session/agent-session-types";
+import type { ContextUsageBreakdown, RestoredQueuedMessage } from "../../session/agent-session-types";
 import type { CacheWarmingMode } from "../../session/cache-warmer";
 import type { FileEntry, SessionEntry, SessionTreeNode } from "../../session/session-entries";
 import type { UsageLimitState } from "../../session/usage-limit";
@@ -36,6 +36,7 @@ import type { LivePhase } from "../view-model/apps/live-visualizer";
 import type { RpcMessagesPage } from "./rpc-messages";
 import type { GoalModeState } from "../../goals/state";
 import type { RpcGoalOp, RpcGoalResult } from "./rpc-goal";
+import type { RpcJobsSnapshot } from "./rpc-jobs";
 import type { BtwHistoryRecord } from "../../session/btw-history";
 
 // ============================================================================
@@ -76,6 +77,10 @@ export type RpcCommand =
 
 	// State
 	| { id?: string; type: "get_state" }
+	| { id?: string; type: "get_context_breakdown" }
+	| { id?: string; type: "get_jobs"; key?: string; offset?: number }
+	| { id?: string; type: "stop_job"; key: string }
+	| { id?: string; type: "shob_manage"; action: string; params?: Record<string, string> }
 	| { id?: string; type: "set_fast_mode"; enabled: boolean }
 	| { id?: string; type: "set_slow_mode"; enabled: boolean }
 	| {
@@ -502,6 +507,10 @@ export type RpcResponse =
 
 	// State
 	| { id?: string; type: "response"; command: "get_state"; success: true; data: RpcSessionState }
+	| { id?: string; type: "response"; command: "get_context_breakdown"; success: true; data: ContextUsageBreakdown | null }
+	| { id?: string; type: "response"; command: "get_jobs"; success: true; data: RpcJobsSnapshot }
+	| { id?: string; type: "response"; command: "stop_job"; success: true; data: { cancelled: boolean } }
+	| { id?: string; type: "response"; command: "shob_manage"; success: true; data: Record<string, unknown> }
 	| {
 			id?: string;
 			type: "response";

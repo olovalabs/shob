@@ -424,10 +424,7 @@ fn replay_shell_feedback(samples: usize, history: usize) {
         assert!(cx.debug_bounds("shell-output-preview").is_none());
         if let Some(row) = row.filter(|_| history == 0) {
             let output_selector = "tool-output-1";
-            assert!(cx.debug_bounds(output_selector).is_none());
             let header = cx.debug_bounds(row).unwrap();
-            cx.simulate_click(header.center(), Modifiers::none());
-            cx.draw_frame().unwrap();
             assert!(cx.debug_bounds(output_selector).is_some());
             assert!(!timing::tool_paint_due(&id, true), "expanded output was painted");
             cx.simulate_click(header.center(), Modifiers::none());
@@ -605,6 +602,9 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
         assert_eq!(card.name, tool);
         assert_eq!(card.state, if denied { ToolState::Failed } else { ToolState::Completed });
         assert_eq!(card.output.as_ref(), output.as_str());
+        if denied {
+            assert!(!card.expanded);
+        }
     }
     let mut plans = plan_events.iter().filter_map(|event| match event {
         AgentEvent::Plan(plan) => Some(plan),
@@ -618,7 +618,36 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     }).collect();
     assert_eq!(answer, "Ready for approval.");
     let implementation = run(TurnMode::ImplementPlan, &plan.implementation_prompt());
+    for request in [
+        serde_json::json!({"type":"get_jobs"}),
+        serde_json::json!({"type":"get_context_breakdown"}),
+        serde_json::json!({"type":"shob_manage","action":"skills"}),
+    ] {
+        let reply = bridge.agent_query(request.clone()).unwrap();
+        let result = smol::block_on(smol::future::race(
+            async { reply.recv().await.unwrap().unwrap() },
+            async {
+                smol::Timer::after(std::time::Duration::from_secs(10)).await;
+                panic!("no response for {request}");
+            },
+        ));
+        assert!(result["fault"].is_null() && !result.is_null(), "{request}: {result}");
+    }
     assert_eq!(implementation.iter().filter(|event| matches!(event, AgentEvent::ToolEnd { name, failed: false, .. } if name == "write")).count(), 2);
+    for event in &implementation {
+        log.append_event(event);
+    }
+    log.flush();
+    let replay = conversations::restore(&transcript);
+    for (path, text) in [("direct-marker.txt", "approved"), ("plan-marker.txt", "written")] {
+        assert!(replay.messages.iter().filter_map(|message| message.tool.as_ref()).any(|tool| {
+            tool.state == ToolState::Completed && !tool.expanded
+                && tool.display.diff.as_ref().is_some_and(|diff| diff.files.iter().any(|file| {
+                    Path::new(&file.path).ends_with(path) && file.counts == Some((1, 0))
+                        && file.rows.iter().any(|row| row.number == Some(1) && row.text.as_ref() == text)
+                }))
+        }), "missing restored applied diff for {path}");
+    }
     assert_eq!(std::fs::read_to_string(cwd.join("direct-marker.txt")).unwrap(), "approved");
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "written");
 }

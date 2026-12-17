@@ -177,6 +177,16 @@ pub enum AgentEvent {
         name: String,
         output: String,
     },
+    ToolDiff {
+        tool_id: String,
+        files: Vec<(String, String)>,
+    },
+    ToolDetails {
+        tool_id: String,
+        diagnostics: Vec<crate::tool_rich::Diagnostics>,
+        #[serde(skip)]
+        image: Option<Arc<String>>,
+    },
     ToolEnd {
         id: Option<String>,
         name: String,
@@ -269,6 +279,27 @@ impl QueuedEvent for AgentEvent {
             Self::ContextUpdate(update) => {
                 update.cost.as_ref().map_or(0, |cost| cost.currency.len())
             }
+            Self::ToolDiff { tool_id, files } => {
+                tool_id.len()
+                    + files.capacity() * std::mem::size_of::<(String, String)>()
+                    + files
+                        .iter()
+                        .map(|(path, diff)| path.capacity() + diff.capacity())
+                        .sum::<usize>()
+            }
+            Self::ToolDetails {
+                tool_id,
+                diagnostics,
+                image,
+            } => {
+                tool_id.len()
+                    + image.as_ref().map_or(0, |data| data.capacity())
+                    + diagnostics.capacity() * size_of::<crate::tool_rich::Diagnostics>()
+                    + diagnostics
+                        .iter()
+                        .map(crate::tool_rich::Diagnostics::bytes)
+                        .sum::<usize>()
+            }
             Self::ShellResult { tool_id, .. } => tool_id.len(),
             Self::Codemode { tool_id, report } => tool_id.len() + report.retained_bytes(),
             Self::WorkerProgress {
@@ -282,6 +313,7 @@ impl QueuedEvent for AgentEvent {
                             worker.id.len()
                                 + worker.title.len()
                                 + worker.status.len()
+                                + worker.activity.as_ref().map_or(0, String::len)
                                 + worker.result.as_ref().map_or(0, String::len)
                                 + worker
                                     .transcript
@@ -374,6 +406,8 @@ pub(crate) struct TurnPrompt<'a> {
 }
 
 pub(crate) use agent_bridge_rpc::{LiveModelQuery, LiveModels};
+
+pub(crate) type QueryReply = smol::channel::Receiver<Result<Value, String>>;
 
 enum Backend {
     Rpc(agent_bridge_rpc::RpcAgentBridge),
@@ -563,6 +597,13 @@ impl AgentBridge {
         match &self.backend {
             Backend::Rpc(bridge) => bridge.live_skills(cwd),
             Backend::Acp(_) => None,
+        }
+    }
+
+    pub(crate) fn agent_query(&self, request: Value) -> Result<QueryReply, String> {
+        match &self.backend {
+            Backend::Rpc(bridge) => bridge.agent_query(request),
+            Backend::Acp(_) => Err("This panel requires the bundled agent.".into()),
         }
     }
 
@@ -912,15 +953,101 @@ fn readable_value(value: &Value) -> String {
     }
 }
 
-fn tool_output(result: &Value) -> String {
+pub(crate) fn is_diff_tool(name: &str) -> bool {
+    [
+        "edit",
+        "multiedit",
+        "multi_edit",
+        "str_replace",
+        "str_replace_editor",
+        "write",
+        "write_file",
+        "create_file",
+        "patch",
+        "apply_patch",
+    ]
+    .iter()
+    .any(|tool| name.eq_ignore_ascii_case(tool))
+}
+
+fn tool_output(result: &Value, name: &str) -> String {
     match result.get("content").and_then(Value::as_array) {
         Some(blocks) => blocks
             .iter()
             .filter_map(|block| block["text"].as_str())
             .collect::<Vec<_>>()
             .join("\n"),
+        // Edit details can contain whole before/after snapshots, not user-facing output.
+        None if result["details"].is_object() && is_diff_tool(name) => {
+            readable_value(&result["text"])
+        }
         None => readable_value(result),
     }
+}
+
+fn tool_diff(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
+    use crate::chat_diff::{MAX_BYTES, MAX_FILES, MAX_PATH};
+
+    let AgentEvent::ToolEnd {
+        id: Some(id),
+        name,
+        failed: false,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if !is_diff_tool(name) || id.len() > 512 {
+        return None;
+    }
+    let details = &record["result"]["details"];
+    // OMP concatenates per-file diffs without headers in the aggregate `diff`.
+    let entries = details["perFileResults"]
+        .as_array()
+        .filter(|files| !files.is_empty())
+        .map_or(std::slice::from_ref(details), Vec::as_slice);
+    const CUT: &str = "\n… (truncated)";
+    let mut remaining = MAX_BYTES - CUT.len();
+    let mut truncated = entries.len() > MAX_FILES;
+    let mut files = Vec::new();
+    for entry in entries.iter().take(MAX_FILES) {
+        let Some(diff) = entry["diff"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if entry["isError"] == true {
+            continue;
+        }
+        // Pi supplies the path only in the start arguments, which the card already has.
+        let path = entry["path"]
+            .as_str()
+            .or_else(|| entry["resolvedPath"].as_str())
+            .unwrap_or_default();
+        if path.len() > MAX_PATH || path.len() >= remaining {
+            truncated = true;
+            break;
+        }
+        remaining -= path.len();
+        let end = diff.floor_char_boundary(remaining.min(diff.len()));
+        if end < diff.len() {
+            truncated = true;
+            if end > 0 {
+                let mut prefix = String::with_capacity(end + CUT.len());
+                prefix.push_str(&diff[..end]);
+                files.push((path.to_owned(), prefix));
+            }
+            break;
+        }
+        files.push((path.to_owned(), diff.to_owned()));
+        remaining -= end;
+    }
+    let (_, last) = files.last_mut()?;
+    if truncated && !last.ends_with(CUT) {
+        last.push_str(CUT);
+    }
+    Some(AgentEvent::ToolDiff {
+        tool_id: id.clone(),
+        files,
+    })
 }
 
 /// OMP's built-in shell tools report cumulative snapshots, not RPC `bash` deltas.
@@ -942,7 +1069,7 @@ pub(crate) fn decode_tool_event(record: &Value) -> Option<AgentEvent> {
             })
         }
         "tool_execution_update" => {
-            let mut output = tool_output(&record["partialResult"]);
+            let mut output = tool_output(&record["partialResult"], &name);
             if matches!(name.as_str(), "bash" | "powershell") {
                 if output.is_empty() {
                     return None;
@@ -976,7 +1103,7 @@ pub(crate) fn decode_tool_event(record: &Value) -> Option<AgentEvent> {
             Some(AgentEvent::ToolUpdate { id, name, output })
         }
         "tool_execution_end" => {
-            let output = tool_output(&record["result"]);
+            let output = tool_output(&record["result"], &name);
             if !output.is_empty()
                 && let Some(id) = id.as_deref()
             {

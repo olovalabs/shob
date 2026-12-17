@@ -134,6 +134,7 @@ impl PaneChat {
     }
 
     fn preview_usage(&mut self, usage: &crate::agent_protocol::AgentUsage) {
+        self.context_view.observe_usage(usage);
         self.set_usage(self.context_usage.including_response(usage));
     }
 
@@ -232,7 +233,14 @@ impl PaneChat {
 
     fn observe_status_at(&mut self, event: &agent_bridge::AgentEvent, at_ms: Option<u64>) {
         use agent_bridge::AgentEvent;
+        self.context_view.observe_event(event);
         self.invalidate_event_rows(event);
+        if let AgentEvent::ToolDetails { image: Some(image), .. } = event {
+            if self.tool_images.len() == 4 {
+                self.tool_images.pop_front();
+            }
+            self.tool_images.push_back(image.clone());
+        }
         if matches!(event, AgentEvent::Done | AgentEvent::Closed | AgentEvent::Cancelled)
             && self.usage != self.context_usage.total
         {
@@ -493,6 +501,7 @@ impl PaneChat {
             AgentEvent::Thinking(text) => (ChatRole::Thinking, DeltaKind::Reasoning, text),
             _ => unreachable!(),
         };
+        self.context_view.observe_event(&event);
         let nonempty = !text.is_empty();
         let at = chat_timestamp_ms();
         self.invalidate_event_rows(&event);
@@ -608,7 +617,9 @@ impl PaneChat {
         }
         let mut from = tail;
         match event {
-            AgentEvent::ShellResult { tool_id, .. } | AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. } => {
+            AgentEvent::ToolDetails { tool_id, .. } |
+            AgentEvent::ToolDiff { tool_id, .. } | AgentEvent::ShellResult { tool_id, .. }
+            | AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. } => {
                 if let Some(index) = self.messages.iter().rposition(|message| {
                     message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {
@@ -1055,7 +1066,7 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/compact", "Summarize context, optionally with focus instructions"),
     ("/follow-up", "Send a message after the current turn"),
     ("/context", "Inspect context, usage and transcript"),
-    ("/export", "Save the transcript as JSON"),
+    ("/export", "Save the transcript as JSON or HTML"),
     ("/resume", "Find and reopen a thread"),
     ("/subagents", "Open the subagent panel"),
     ("/settings", "Open Shob settings"),

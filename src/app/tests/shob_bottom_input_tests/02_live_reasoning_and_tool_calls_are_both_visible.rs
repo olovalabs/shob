@@ -149,6 +149,236 @@ fn live_reasoning_and_tool_calls_are_both_visible() {
 }
 
 #[test]
+fn agent_tools_switches_panels_and_preserves_the_active_chat() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
+        let pane = &mut s.projects[0].sessions[0].panes[0];
+        pane.chat.active = true;
+        pane.one_mode = true;
+        pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Check the renderer".into())));
+        push_chat_event(&mut pane.chat.messages, agent_bridge::AgentEvent::ToolStart {
+            id: Some("read".into()), name: "read".into(), input: r#"{"path":"src/main.rs"}"#.into(),
+        });
+        push_chat_event(&mut pane.chat.messages, agent_bridge::AgentEvent::ToolEnd {
+            id: Some("read".into()), name: "read".into(), output: "fn main() {}".into(), failed: false,
+        });
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let button = cx.debug_bounds("agent-tools-button").unwrap();
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    cx.background_executor.advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    for tab in ["tools-progress", "tools-jobs", "tools-history", "tools-dev", "tools-compare", "tools-manage"] {
+        let bounds = cx.debug_bounds(tab).expect(tab);
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        let body = cx.debug_bounds("agent-tools-content").unwrap();
+        assert!(body.size.width > px(450.) && body.size.height > px(300.), "{tab}: {body:?}");
+        capture_chat_test(&mut cx, &format!("{tab}.png"));
+    }
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-tools-content").is_none());
+    assert_eq!(state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].chat.messages[0].text.clone()), "Check the renderer");
+}
+
+#[test]
+fn rich_tool_result_disclosure_preserves_original_output() {
+    use agent_bridge::AgentEvent;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| s.set_chat_mode(pane_id, true, window, cx));
+    for (name, input, output, capture) in [
+        ("read", r#"{"path":"src/main.rs"}"#, "[src/main.rs#ACDF]\n9:impl App {\n10:    fn render() {}\n11:}", "read"),
+        ("grep", r#"{"pattern":"render"}"#, "# src/\n## main.rs#ACDF\n 9:impl App {\n*10:    fn render() {}\n## ui.rs#4EFA\n*8:fn render_text() {}", "grep"),
+        ("glob", r#"{"pattern":"*.rs"}"#, "Cargo.toml\n# src/\nmain.rs\nui.rs\n## app/\nstate.rs", "glob"),
+        ("web_search", r#"{"query":"Rust"}"#, "[1] Rust documentation (3d ago)\n    https://doc.rust-lang.org/book/\n    Learn Rust with the official book.\n[2] Rust by Example\n    https://doc.rust-lang.org/rust-by-example/\n    Runnable examples of Rust concepts.", "web"),
+        ("bash", r#"{"command":"cargo test"}"#, "test result: ok. 34 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out", "tests"),
+        ("bash", r#"{"command":"git status --short"}"#, " M src/main.rs\n?? src/tool_rich.rs", "git"),
+        ("eval", r#"{"language":"py","code":"print([2,4,3,6])"}"#, "[2,4,3,6]", "eval"),
+        ("mcp__docs__search", r#"{"query":"Rust"}"#, "Found 3 pages", "mcp"),
+    ] {
+        cx.update_window_entity(&state, |s, _, cx| {
+            let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+            chat.messages.clear();
+            push_chat_event(&mut chat.messages, AgentEvent::ToolStart {
+                id: Some("call".into()), name: name.into(), input: input.into(),
+            });
+            push_chat_event(&mut chat.messages, AgentEvent::ToolEnd {
+                id: Some("call".into()), name: name.into(), output: output.into(), failed: false,
+            });
+            chat.mark_active_dirty();
+            chat.notify_content(cx);
+            cx.notify();
+        });
+        cx.draw_frame().unwrap();
+        let row = cx.debug_bounds("tool-row-0").expect(name);
+        cx.simulate_click(row.origin + point(px(8.), px(12.)), Modifiers::none());
+        cx.draw_frame().unwrap();
+        cx.run_until_parked();
+        cx.draw_frame().unwrap();
+        capture_chat_test(&mut cx, &format!("agent-{capture}.png"));
+        let disclosure = cx.debug_bounds("script-output-0").expect(name);
+        cx.simulate_click(disclosure.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("tool-output-0").is_some(), "{name}");
+        state.read_with(&cx, |s, _| {
+            let chat = &s.pane_ref(pane_id).unwrap().chat;
+            let tool = chat.messages[0].tool.as_ref().unwrap();
+            assert!(tool.expanded_output);
+            assert_eq!(tool.output.as_str(), output);
+        });
+    }
+}
+
+#[test]
+fn chat_diff_fast_write_shows_applied_code_then_joins_read_rows() {
+    use agent_bridge::{AgentBridge, AgentEvent};
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.running = true;
+        chat.bridge = Some(AgentBridge::spawn_model(Path::new("."), None).unwrap());
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.bridge.as_mut().unwrap().queue_replay(vec![
+            AgentEvent::ToolStart { id: Some("read".into()), name: "read".into(), input: r#"{"path":"src/main.rs"}"#.into() },
+            AgentEvent::ToolEnd { id: Some("read".into()), name: "read".into(), output: "fn main() {}".into(), failed: false },
+            AgentEvent::ToolStart { id: Some("write".into()), name: "write".into(), input: r#"{"path":"/project/src/app.rs","content":"pub fn start() {}"}"#.into() },
+            AgentEvent::ToolDiff { tool_id: "write".into(), files: vec![("/project/src/app.rs".into(), "-1|fn start() {}\n+1|pub fn start() {}".into())] },
+            AgentEvent::ToolEnd { id: Some("write".into()), name: "write".into(), output: "Saved".into(), failed: false },
+        ]);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-1").is_some());
+    capture_chat_test(&mut cx, "write-preview.png");
+    cx.background_executor.advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-1").is_none());
+    let read = cx.debug_bounds("tool-row-0").unwrap();
+    let wrote = cx.debug_bounds("tool-row-1").unwrap();
+    assert_eq!(wrote.origin.x, read.origin.x);
+    assert_eq!(wrote.size.height, read.size.height);
+    assert!(cx.debug_bounds("tool-file-1-1").unwrap().size.width < px(70.));
+    assert!(cx.debug_bounds("tool-edit-stat").is_some());
+    capture_chat_test(&mut cx, "write-inline.png");
+    cx.simulate_click(wrote.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-1").is_some());
+}
+
+#[test]
+fn chat_diff_applied_changes_replace_input_and_copy_without_folding() {
+    use agent_bridge::AgentEvent;
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(1120.0), px(800.0)));
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let patch = " 128|pub fn render(frame: Frame) {\n\n 148|\tlet image = Image {\n-149|\t\tdata: frame.bytes(),\n+149|\t\tdata: frame\n+150|\t\t\t.buffer()\n+151|\t\t\t.to_vec(),\n 150|\t};\n\n-155|\tif session.locked() {\n+157|\tif session.locked() || session.secure() {\n 156|\t\treturn;\n 157|\t}\n 158|}";
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        state.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        chat.messages.clear();
+        push_chat_event(&mut chat.messages, AgentEvent::ToolStart {
+            id: Some("edit".into()), name: "edit".into(),
+            input: r#"{"path":"src/render/frame.rs","old_text":"before","new_text":"after"}"#.into(),
+        });
+        chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-0").is_some());
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        for event in [
+            AgentEvent::ToolDiff { tool_id: "edit".into(), files: vec![(String::new(), patch.into())] },
+            AgentEvent::ToolEnd { id: Some("edit".into()), name: "edit".into(), output: "Applied".into(), failed: false },
+        ] {
+            push_chat_event(&mut chat.messages, event);
+        }
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-0").is_none());
+    assert!(cx.debug_bounds("tool-edit-stat").is_some());
+    capture_chat_test(&mut cx, "chat-diff-collapsed.png");
+    let header = cx.debug_bounds("tool-row-0").unwrap();
+    cx.simulate_click(header.origin + point(px(8.0), px(15.0)), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let copy = cx.debug_bounds("diff-copy-1-0").unwrap();
+    cx.simulate_mouse_move(copy.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    capture_chat_test(&mut cx, "chat-diff.png");
+    cx.simulate_click(copy.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())).as_deref(), Some(patch));
+    assert!(cx.debug_bounds("diff-code-1-0").is_some());
+    assert!(cx.debug_bounds("tool-file-1-0").is_some());
+    let output = cx.debug_bounds("script-output-0").unwrap();
+    cx.simulate_click(output.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-output-0").is_some());
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_theme_preference(ThemePreference::Light, Some(window), cx);
+    });
+    cx.draw_frame().unwrap();
+    capture_chat_test(&mut cx, "chat-diff-light.png");
+    let header = cx.debug_bounds("tool-row-0").unwrap();
+    cx.simulate_click(header.origin + point(px(8.0), px(15.0)), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-0").is_none());
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        for event in [
+            AgentEvent::ToolStart { id: Some("patch".into()), name: "apply_patch".into(), input: String::new() },
+            AgentEvent::ToolDiff {
+                tool_id: "patch".into(),
+                files: vec![("first.rs".into(), "+1|first".into()), ("second.rs".into(), "+1|second".into())],
+            },
+            AgentEvent::ToolEnd { id: Some("patch".into()), name: "apply_patch".into(), output: "Applied".into(), failed: false },
+        ] {
+            push_chat_event(&mut chat.messages, event);
+        }
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-0").is_none());
+    assert!(cx.debug_bounds("diff-code-1-1").is_none());
+    let group = cx.debug_bounds("tool-group-0").unwrap();
+    cx.simulate_click(group.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let patch = cx.debug_bounds("tool-row-1").unwrap();
+    cx.simulate_click(patch.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("diff-code-1-1").is_some());
+    assert!(cx.debug_bounds("diff-code-1-1-1").is_some());
+}
+
+#[test]
 fn long_tool_activity_uses_the_transcripts_scroll_position() {
     use agent_bridge::AgentEvent;
 

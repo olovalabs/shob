@@ -22,6 +22,18 @@ In the desktop composer, press `Ctrl+V` (`Cmd+V` on macOS) to attach a copied im
 
 Sending a native chat message passes up to four attached PNG or JPEG files (8 MiB total) to the Shob runtime and the selected model provider. Choose a vision-capable model. Shob may keep the image in its session history. Other attachments, terminal sessions and ACP agents still use paths. Image turns aren't automatically queued behind a running turn; wait, then send the staged draft.
 
+In agent chat, writes and edits show a diff while the tool works. On success the preview folds into an **Edited** or **Wrote** row alongside other tool calls. Click the row to reopen the diff, the filename to open the file, or **Tool output** to inspect the original result. Hover over an expanded header to copy its diff. Switch between unified and side-by-side views, including on proposed edits in approval requests. When an agent supplies only replacement text, Shob shows the snippet without guessing file line numbers.
+
+Expand a tool call to inspect source lines, grouped matches, directories, web results, test failures, Git changes, notebook results or MCP arguments. **Raw output** shows the underlying text. Shell commands open while running. The **Worked** line summarizes reported changes, tests and costs. Diagnostics appear when the tool supplies them. Click an image to enlarge it. For privacy, Shob keeps only the four most recent tool image previews per pane in memory, not in its conversation log. The agent’s own session may retain images.
+
+Open **Tools** in the chat header:
+
+- **Activity** shows the timeline, task progress, parallel agents, their relationships and summaries of visible reasoning.
+- **Jobs** inspects and stops background work in the connected bundled agent. **Manage** uses that same connection for memory, skill discovery and installation, and MCP servers. Review publishers and commands before installing or enabling anything.
+- **Changes** lets you review edits and undo eligible journaled writes. Save a checkpoint before a risky change. Checkpoints store project files locally, not the conversation or running processes. In Git projects they cover tracked and non-ignored untracked files. Limits: eight checkpoints, 8,192 files and 64 MiB per snapshot. Review differences before restoring; extra files are kept by default.
+- **Developer tools** lists problems, finds symbols and references, and launches a debugger with breakpoints, stepping, stack frames and variables. Language servers and debug adapters must be available for the project. Launch only programs you trust.
+- **Compare** sends a prompt to two models independently and can incur charges for both. **Conversation branches** lets you fork from earlier messages without replacing the original thread.
+
 The chat's right-side menu shows the branch, current commit, and working-tree changes for that chat's directory. Chats sharing a worktree share its changes. Open **Commit** to review and stage files, commit, fetch or push to `origin`, or pull from the tracked branch (fast-forward only).
 
 To see GitHub pull request status in Shob, install [GitHub CLI](https://cli.github.com/) and run `gh auth login`. Shob automatically links a new PR to its chat when you create it from the chat menu or when the chat's shell tool successfully runs `gh pr create`. It also discovers PRs created elsewhere when only one chat is associated with the PR's branch or worktree. Shob looks up the pushed branch on `origin`, using `upstream` as the base repository for a configured fork.
@@ -267,7 +279,7 @@ The Context panel shows usage reported by the CLI; fields the CLI doesn’t repo
 
 The usage line shows conversation totals as the provider reports them: **↑** uncached input, **↓** output, **R** cache reads, **W** cache writes, **CH** cache hit rate, and estimated USD cost. Cache hit rate is reads divided by all prompt tokens (input + reads + writes). Hover for exact counts and reasoning tokens when available. Some providers only send counts when a response finishes.
 
-The context ring and **Context** surface appear when a model first reports tokens used, even before the turn ends. Click the ring to inspect token usage, the context limit, and the percentage full. Cost covers the recorded conversation, and unavailable values show as `—`. You can inspect Shob's raw transcript records and export the conversation as JSON. **Subagents** appears in the surface picker once the conversation has workers.
+The context ring and **Context** surface appear when a model first reports tokens used, even before the turn ends. Click the ring to inspect usage, context categories, estimated transcript sizes, output rate, cache hits and per-model costs. Unavailable values show as `—`. Inspect raw transcript records or export the conversation as JSON or offline HTML. Exports may contain private prompts and tool output. **Subagents** appears in the surface picker once the conversation has workers.
 
 Ask naturally in Agent chat, for example `Open http://localhost:3000 and check that the sign-in form renders`. The agent can use the built-in Browser when needed outside Plan Mode. `@browser` is optional. **Browser actions, including clicks and form submissions, run without Shob confirmation** even in **Ask for approval** mode. Other tools, including the shell, still follow the chat's approval mode. External adapters may enforce their own permissions.
 
@@ -311,7 +323,7 @@ Only load extensions you trust. Shob checks tool calls and handles confirm, sele
 
 Use `/thinking inherit` for the runtime’s default reasoning effort or select an explicit level. Shob no longer adds a separate coding toolkit, project-memory lookup, automatic effort classifier or token cache. Existing saved project notes remain on disk.
 
-Type `/` in chat to browse commands. Use `/model` or `/login` with an optional search term, `/hotkeys` to edit shortcuts, `/resume` to search threads, and `/context` or `/subagents` to open the corresponding panel. `/export` saves the transcript as JSON. During a native turn, `/steer message` guides the current run, `/follow-up message` waits for it to finish, and `/stop` cancels it and pauses the queue.
+Type `/` in chat to browse commands. Use `/model` or `/login` with an optional search term, `/hotkeys` to edit shortcuts, `/resume` to search threads, and `/context` or `/subagents` to open the corresponding panel. `/export` offers JSON or offline HTML. During a native turn, `/steer message` guides the current run, `/follow-up message` waits for it to finish, and `/stop` cancels it and pauses the queue.
 
 Use `/compact` between turns in an active native conversation to summarize older model context without removing the visible transcript. Add instructions such as `/compact keep file paths and test failures`. This can incur model usage and is unavailable for ACP agents.
 

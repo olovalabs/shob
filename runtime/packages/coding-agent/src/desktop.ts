@@ -319,6 +319,13 @@ async function start(selector: string | undefined, args: string[]): Promise<void
 		process.stdout.write(`shob/${version}\n`);
 		return;
 	}
+	if (selector === "devtools" && !args.length) {
+		materializeDatalessFiles();
+		installSqliteLockShim();
+		Bun.env.PI_NO_TITLE = "1";
+		// The debugger and LSP clients must see the selected profile and SQLite shim on first import.
+		return (await import("./desktop-devtools")).devtools();
+	}
 	if (selector !== "rpc" && selector !== "skills" && selector !== "complete" && selector !== "providers") {
 		throw new Error("Unknown desktop worker request");
 	}

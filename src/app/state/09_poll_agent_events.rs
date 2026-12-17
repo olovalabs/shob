@@ -1,3 +1,38 @@
+impl PaneChat {
+    // A quick write can start and finish in the same drain. Keep its diff visible
+    // briefly without delaying the actual result or replaying previews on restore.
+    fn show_quick_edit(&mut self, pane_id: usize, index: usize, cx: &mut Context<AppState>) {
+        let Some(tool) = self.messages[index].tool.as_ref() else { return };
+        let Some(stamp) = tool.feedback_at else { return };
+        if tool.state != ToolState::Completed || tool.visible_diff().is_none()
+            || self.edit_previews.len() >= chat_diff::MAX_FILES
+        {
+            return;
+        }
+        Arc::make_mut(&mut self.messages[index]).tool.as_mut().unwrap().expanded = true;
+        self.edit_previews.push((index, stamp));
+        if self.edit_fold.is_some() { return; }
+        let timer = cx.background_executor().timer(std::time::Duration::from_millis(850));
+        self.edit_fold = Some(cx.spawn(async move |app, cx| {
+            timer.await;
+            let _ = app.update(cx, |app, cx| {
+                let Some(pane) = app.pane_mut(pane_id) else { return };
+                let chat = &mut pane.chat;
+                chat.edit_fold = None;
+                while let Some((index, stamp)) = chat.edit_previews.pop() {
+                    if let Some(message) = chat.messages.get_mut(index)
+                        && message.tool.as_ref().is_some_and(|tool| tool.feedback_at == Some(stamp))
+                    {
+                        Arc::make_mut(message).tool.as_mut().unwrap().expanded = false;
+                        chat.invalidate_message_row(index);
+                    }
+                }
+                chat.notify_content(cx);
+            });
+        }));
+    }
+}
+
 impl AppState {
     fn should_prefetch_agent_catalog(&self, agent_running: bool) -> bool {
         let catalog = &self.agent_catalog;
@@ -49,6 +84,7 @@ impl AppState {
             crate::stream_timing::record_since("ui.drain", start);
         }
         let previous = chat.messages.len();
+        let received = !events.is_empty();
         let mut provider_changed = false;
         let mut display_changed = false;
         for event in events {
@@ -64,8 +100,9 @@ impl AppState {
         if provider_changed {
             self.schedule_workspace_save(cx);
         }
-        if provider_changed || rows_changed && (previous == 0 || self.focused_conversation_pane()
-            .is_some_and(|pane| pane.id == id && pane.context_tab_selected && !pane.tool_panel_hidden && pane.tool_panel_chooser.is_none()))
+        if provider_changed || (rows_changed && previous == 0) || (received && self.focused_conversation_pane()
+            .is_some_and(|pane| pane.id == id && pane.context_tab_selected && !pane.tool_panel_hidden
+                && pane.tool_panel_chooser.is_none() && (rows_changed || pane.chat.context_view.refresh_due())))
         {
             cx.notify();
         }
@@ -204,7 +241,7 @@ impl AppState {
                                 content_changed = true;
                                 let provider_changed = pane.chat.record_first_response_provider(&event);
                                 session_changed |= provider_changed;
-                                changed |= provider_changed;
+                                changed |= provider_changed || (context_owner == Some(pane.id) && pane.chat.context_view.refresh_due());
                                 display_changed |= pane.chat.apply_stream_delta(
                                     event, trace, save_history, showing_transcript && !cx.reduce_motion(),
                                 );
@@ -399,12 +436,23 @@ impl AppState {
                                     display_changed = true;
                                 }
                                 other => {
-                                    apply_chat_event(
-                                        &mut pane.chat.messages,
-                                        other,
-                                        event_at,
-                                        showing_transcript && !cx.reduce_motion(),
-                                    );
+                                    let live = showing_transcript && !cx.reduce_motion();
+                                    let preview = if live
+                                        && let agent_bridge::AgentEvent::ToolEnd { id, name, failed: false, .. } = &other
+                                        && agent_bridge::is_diff_tool(name)
+                                        && let Some(index) = running_chat_tool_index(&pane.chat.messages, id.as_deref(), name)
+                                        && let Some(tool) = pane.chat.messages[index].tool.as_ref()
+                                        && tool.expanded && tool.visible_diff().is_some()
+                                        && tool.feedback_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500))
+                                    {
+                                        Some(index)
+                                    } else {
+                                        None
+                                    };
+                                    apply_chat_event(&mut pane.chat.messages, other, event_at, live);
+                                    if let Some(index) = preview {
+                                        pane.chat.show_quick_edit(pane.id, index, cx);
+                                    }
                                     display_changed = true;
                                 }
                             }

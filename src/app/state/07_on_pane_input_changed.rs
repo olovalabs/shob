@@ -609,6 +609,7 @@ impl AppState {
                 cx.notify();
                 return;
             }
+            pane.chat.edit_previews.retain(|&(row, _)| row != index);
             let messages = pane.chat.visible_messages_mut();
             if let Some(msg) = messages.get_mut(index)
                 && (msg.tool.is_some() || matches!(msg.role, ChatRole::Thinking | ChatRole::User))

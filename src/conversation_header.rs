@@ -80,6 +80,7 @@ impl AppState {
                     .is_some_and(|pane| pane.chat.context_usage.has_usage()),
                 |header| header.child(self.context_button(pane_id, tokens, cx)),
             )
+            .child(self.agent_tools_button(pane_id, tokens, cx))
             .child(self.conversation_info_button(pane_id, wide, info_visible, tokens, cx))
     }
 

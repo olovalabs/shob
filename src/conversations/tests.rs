@@ -210,6 +210,39 @@ fn transcript_replays_user_and_agent_messages() {
 }
 
 #[test]
+fn applied_tool_diff_survives_replay_instead_of_the_requested_edit() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut log = Log::at_path(fixture.path().join("diff.jsonl"), MAX_FILE_BYTES);
+    log.append_event(&AgentEvent::ToolStart {
+        id: Some("save".into()),
+        name: "write".into(),
+        input: r#"{"path":"a.rs","content":"unformatted"}"#.into(),
+    });
+    log.append_event(&AgentEvent::ToolDiff {
+        tool_id: "save".into(),
+        files: vec![("a.rs".into(), "-8|before\n+8|formatted".into())],
+    });
+    log.append_event(&AgentEvent::ToolEnd {
+        id: Some("save".into()),
+        name: "write".into(),
+        output: "saved".into(),
+        failed: false,
+    });
+    log.flush();
+    let messages = load(log.path());
+    let tool = messages[0].tool.as_ref().unwrap();
+    let file = &tool.display.diff.as_ref().unwrap().files[0];
+    assert_eq!(tool.state, ToolState::Completed);
+    assert_eq!(file.path, "a.rs");
+    assert_eq!(file.counts, Some((1, 1)));
+    assert!(
+        file.rows
+            .iter()
+            .any(|row| row.number == Some(8) && row.text.as_ref() == "formatted")
+    );
+}
+
+#[test]
 fn usage_replays_multiple_finalized_messages() {
     let mut log = temp_log("usage-messages", MAX_FILE_BYTES);
     log.append_user("first");
@@ -455,6 +488,7 @@ fn running_tools_are_not_left_spinning() {
             id: "child".into(),
             title: "Explorer".into(),
             status: "running".into(),
+            activity: None,
             transcript: Some(PathBuf::from("child.jsonl")),
             result: None,
         }],

@@ -102,27 +102,39 @@ pub(super) fn tools(record: &Value, session: Option<&std::path::Path>) -> Option
         }
         "todo" if key == "partialResult" => Some(Vec::new()),
         "todo" if record["isError"] != true => {
-            use crate::agent_protocol::task_list::{NAME, Task, TaskList, TaskStatus};
-            let tasks = details["phases"]
-                .as_array()?
-                .iter()
-                .flat_map(|phase| phase["tasks"].as_array().into_iter().flatten())
-                .filter_map(|task| {
-                    Some(Task {
-                        text: task["content"].as_str()?.into(),
-                        status: match task["status"].as_str()? {
-                            "pending" => TaskStatus::Pending,
-                            "in_progress" => TaskStatus::InProgress,
-                            "completed" => TaskStatus::Completed,
-                            _ => return None,
-                        },
-                    })
-                })
-                .collect();
+            use crate::agent_protocol::task_list::{NAME, Task, TaskList, TaskPhase, TaskStatus};
+            let mut tasks = Vec::new();
+            let mut phases = Vec::new();
+            for phase in details["phases"].as_array()? {
+                let start = tasks.len();
+                for task in phase["tasks"].as_array().into_iter().flatten() {
+                    let status = match task["status"].as_str() {
+                        Some("pending") => TaskStatus::Pending,
+                        Some("in_progress") => TaskStatus::InProgress,
+                        Some("completed") => TaskStatus::Completed,
+                        _ => continue,
+                    };
+                    if let Some(text) = task["content"].as_str() {
+                        tasks.push(Task {
+                            text: text.into(),
+                            status,
+                        });
+                    }
+                }
+                if tasks.len() > start {
+                    phases.push(TaskPhase {
+                        name: phase["name"].as_str().unwrap_or_default().into(),
+                        start,
+                    });
+                }
+            }
+            if phases.iter().all(|phase| phase.name.is_empty()) {
+                phases.clear();
+            }
             Some(vec![AgentEvent::ToolEnd {
                 id: Some(id.into()),
                 name: NAME.into(),
-                output: serde_json::to_string(&TaskList { tasks }).ok()?,
+                output: serde_json::to_string(&TaskList { tasks, phases }).ok()?,
                 failed: false,
             }])
         }
@@ -222,8 +234,10 @@ mod tests {
     fn todo_snapshots_keep_active_work_and_omit_abandoned_items() {
         let frame = json!({
             "type":"tool_execution_end","toolName":"todo","toolCallId":"list",
-            "result":{"details":{"phases":[{"tasks":[{"status":"abandoned","content":"discarded"}]},
-                {"tasks":[{"status":"in_progress","content":"running"}]}]}}
+            "result":{"details":{"phases":[
+                {"name":"Plan","tasks":[{"status":"completed","content":"scoped"}]},
+                {"name":"Skip","tasks":[{"status":"abandoned","content":"discarded"}]},
+                {"name":"Build","tasks":[{"status":"in_progress","content":"running"}]}]}}
         });
         let events = tools(&frame, None).unwrap();
         let [AgentEvent::ToolEnd { name, output, .. }] = &events[..] else {
@@ -232,7 +246,10 @@ mod tests {
         assert_eq!(name, crate::agent_protocol::task_list::NAME);
         assert_eq!(
             serde_json::from_str::<Value>(output).unwrap(),
-            json!({"tasks":[{"status":"in_progress","text":"running"}]})
+            json!({
+                "tasks":[{"status":"completed","text":"scoped"},{"status":"in_progress","text":"running"}],
+                "phases":[{"name":"Plan","start":0},{"name":"Build","start":1}]
+            })
         );
     }
 

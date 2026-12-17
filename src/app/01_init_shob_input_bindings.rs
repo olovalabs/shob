@@ -173,6 +173,8 @@ struct ChatMessage {
     turn: Option<(u64, std::time::Instant)>,
     source_timestamp: Option<u64>,
     worked_ms: Option<u64>,
+    cost: Option<f64>,
+    worked_report: Option<SharedString>,
     worked_end: usize,
     worked_answer: Option<usize>,
 }
@@ -287,8 +289,26 @@ const MAX_CHAT_TOOL_DETAILS: usize = if crate::agent_protocol::MAX_BATCH_CALLS >
     crate::agent_protocol::MAX_CODEMODE_CALLS
 };
 
+impl ChatTool {
+    fn visible_diff(&self) -> Option<&Arc<chat_diff::Preview>> {
+        match self.state {
+            ToolState::Running | ToolState::Completed => self.display.diff.as_ref(),
+            ToolState::Failed | ToolState::Unknown => None,
+        }
+    }
+
+    fn groups_with_activity(&self) -> bool {
+        self.name != "codemode" && !chat_batch::is_batch(&self.name)
+            && self.image.is_none() && self.diagnostics.is_empty()
+    }
+}
+
 #[derive(Clone)]
 struct ChatTool {
+    execution: tool_execution::Cache,
+    tests: Option<(usize, usize, usize)>,
+    diagnostics: Arc<[tool_rich::Diagnostics]>,
+    image: Option<std::sync::Weak<String>>,
     shell: Option<agent_bridge::ShellOutcome>,
     workers: Vec<subagent_chat::Worker>,
     worker_position: Option<(u32, usize)>,
@@ -344,6 +364,8 @@ impl ChatMessage {
             turn: None,
             source_timestamp: None,
             worked_ms: None,
+            cost: None,
+            worked_report: None,
             worked_end: 0,
             worked_answer: None,
         }
@@ -747,7 +769,7 @@ fn tool_title(name: &str) -> String {
         "websearch" | "web_search" | "search_web" => "Web Search".into(),
         "shell" | "bash" | "powershell" | "run" | "run_command" | "exec" | "execute"
         | "terminal" | "command" => "Shell".into(),
-        "edit" | "str_replace" | "str_replace_editor" | "apply_patch" => "Edit".into(),
+        "edit" | "multiedit" | "multi_edit" | "str_replace" | "str_replace_editor" | "apply_patch" => "Edit".into(),
         "write" | "write_file" | "create_file" => "Write".into(),
         "patch" => "Patch".into(),
         "task" | "subagent" | "agent" | "delegate" | "delegate_task" | "spawn_agent"
@@ -787,14 +809,27 @@ struct ToolDisplay {
     activity_detail: Option<String>,
     shell_command: Option<SharedString>,
     input: SharedString,
-    change_counts: Option<(usize, usize)>,
+    diff: Option<Arc<chat_diff::Preview>>,
 }
 
 impl ToolDisplay {
     fn new(name: &str, input: &str) -> Self {
         let parsed = serde_json::from_str::<serde_json::Value>(input.trim()).ok();
         let mut view = tool_view(name, input, parsed.as_ref());
-        let change_counts = tool_input_change_counts(name, &view.title, parsed.as_ref(), input.len());
+        let diff = if input.len() <= 2 * chat_diff::MAX_BYTES
+            && ToolActivity::from_title(&view.title).writes_files()
+        {
+            match parsed.as_ref() {
+                Some(args) => chat_diff::Preview::input(name, args),
+                None if ["*** Begin Patch", "diff --git ", "--- ", "@@"]
+                    .iter().any(|prefix| input.trim_start().starts_with(prefix)) => {
+                    chat_diff::Preview::input(name, &serde_json::Value::String(input.into()))
+                }
+                None => None,
+            }.map(Arc::new)
+        } else {
+            None
+        };
         let shell_command = is_shell_tool(name)
             .then(|| shell_command(input, parsed.as_ref()))
             .filter(|command| !command.is_empty())
@@ -822,7 +857,7 @@ impl ToolDisplay {
             }),
             shell_command,
             input: input.into(),
-            change_counts,
+            diff,
         }
     }
 
@@ -905,6 +940,11 @@ fn tool_view(name: &str, _input: &str, parsed: Option<&serde_json::Value>) -> To
                     .map(first_line)
                     .filter(|pattern| !pattern.is_empty())
                     .map(|pattern| SharedString::from(clip(pattern, 120)));
+            }
+            "browser" | "preview_browser" => {
+                if let Some(args) = parsed {
+                    subtitle = tool_rich::browser_action(args);
+                }
             }
             "webfetch" | "web_fetch" | "fetch" => {
                 subtitle = field("url").unwrap_or_default().to_string();

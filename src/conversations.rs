@@ -279,6 +279,7 @@ impl Log {
         // Native worker previews are replaceable snapshots. The child transcript
         // and final tool result are durable, not repeated copies of the live tail.
         if matches!(event, AgentEvent::WorkerProgress { .. })
+            || matches!(event, AgentEvent::ToolDetails { diagnostics, .. } if diagnostics.is_empty())
             || matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
             || matches!(event, AgentEvent::Codemode { report, .. } if report.elapsed_ms.is_none())
         {
@@ -413,7 +414,18 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
             output: capped(output, MAX_ENTRY_BYTES),
             failed: *failed,
         },
-        AgentEvent::Codemode { .. } | AgentEvent::WorkerProgress { .. } => event.clone(),
+        AgentEvent::ToolDetails {
+            tool_id,
+            diagnostics,
+            ..
+        } => AgentEvent::ToolDetails {
+            tool_id: tool_id.clone(),
+            diagnostics: diagnostics.clone(),
+            image: None,
+        },
+        AgentEvent::ToolDiff { .. }
+        | AgentEvent::Codemode { .. }
+        | AgentEvent::WorkerProgress { .. } => event.clone(),
         AgentEvent::Subagents { tool_id, workers } => AgentEvent::Subagents {
             tool_id: tool_id.clone(),
             workers: workers
@@ -422,6 +434,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
                     id: worker.id.clone(),
                     title: worker.title.clone(),
                     status: worker.status.clone(),
+                    activity: worker.activity.clone(),
                     transcript: worker.transcript.clone(),
                     result: worker
                         .result
@@ -546,7 +559,10 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
                 AgentEvent::Thinking(text) => {
                     replay_delta(messages, ChatRole::Thinking, text, at_ms);
                 }
-                AgentEvent::Usage(usage) => restored.usage.record(&usage, at_ms),
+                AgentEvent::Usage(usage) => {
+                    crate::tool_rich::record_usage(messages, &usage);
+                    restored.usage.record(&usage, at_ms);
+                }
                 AgentEvent::PiSessionStats(stats) => restored.usage.record_pi_stats(&stats, at_ms),
                 AgentEvent::ContextUpdate(update) => restored.usage.record_snapshot(&update, at_ms),
                 AgentEvent::Done | AgentEvent::Closed => {

@@ -634,6 +634,7 @@ fn agent_checklist_scrolls_to_active_step_unless_user_is_browsing() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let report = |active| TaskList {
+        phases: Vec::new(),
         tasks: (0..12)
             .map(|index| Task {
                 text: format!("Step {}", index + 1),

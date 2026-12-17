@@ -142,6 +142,91 @@ fn subagent_rpc_keeps_parallel_workers_distinct_and_routes_positioned_updates() 
 }
 
 #[test]
+fn rpc_tool_diff_preserves_applied_files_without_echoing_snapshots() {
+    let mut record = json!({
+        "type": "tool_execution_end", "toolName": "apply_patch", "toolCallId": "call",
+        "result": {"details": {
+            "diff": "combined, without file boundaries",
+            "perFileResults": [
+                {"path": "new.rs", "sourcePath": "old.rs", "diff": "-2|old\n+2|new", "oldText": "private"},
+                {"path": "failed.rs", "isError": true, "diff": "+1|not written"},
+                {"path": "b.txt", "diff": "@@ -0,0 +1 @@\n+yes", "newText": "private"}
+            ]
+        }}
+    });
+    let events = decode_event(&record);
+    let [
+        AgentEvent::ToolDiff { tool_id, files },
+        AgentEvent::ToolEnd { output, .. },
+    ] = events.as_slice()
+    else {
+        panic!("unexpected events: {events:?}");
+    };
+    assert_eq!(tool_id, "call");
+    assert_eq!(
+        files,
+        &[
+            ("new.rs".into(), "-2|old\n+2|new".into()),
+            ("b.txt".into(), "@@ -0,0 +1 @@\n+yes".into())
+        ]
+    );
+    assert!(output.is_empty());
+
+    record["isError"] = json!(true);
+    assert!(matches!(
+        decode_event(&record).as_slice(),
+        [AgentEvent::ToolEnd { failed: true, .. }]
+    ));
+}
+
+#[test]
+fn rpc_tool_diff_bounds_multibyte_changes_and_keeps_result_text() {
+    for (name, details, path) in [
+        ("edit", json!({"diff": "+1|hello"}), ""),
+        (
+            "write",
+            json!({"resolvedPath": "/tmp/a", "diff": "+1|hello"}),
+            "/tmp/a",
+        ),
+        ("patch", json!({"path": "a", "diff": "+1|hello"}), "a"),
+    ] {
+        let mut record = json!({
+            "type": "tool_execution_end", "toolName": name, "toolCallId": "a",
+            "result": {"content": [{"text": "done"}], "details": details}
+        });
+        assert!(matches!(
+            decode_event(&record).as_slice(),
+            [AgentEvent::ToolDiff { files, .. }, AgentEvent::ToolEnd { output, .. }]
+                if files == &[(path.to_owned(), "+1|hello".to_owned())] && output == "done"
+        ));
+        record["result"]["details"]["diff"] = json!(format!("+1|{}", "界".repeat(30_000)));
+        let events = decode_event(&record);
+        let AgentEvent::ToolDiff { files, .. } = &events[0] else {
+            panic!("expected a truncated diff");
+        };
+        let diff = &files[0].1;
+        assert!(diff.len() <= 64 * 1024 && diff.ends_with("\n… (truncated)"));
+        assert!(events[0].queued_bytes() >= diff.len() + path.len());
+    }
+}
+
+#[test]
+fn rpc_tool_diff_marks_omitted_files_instead_of_claiming_a_complete_patch() {
+    let files = (0..=crate::chat_diff::MAX_FILES)
+        .map(|i| json!({"path": format!("{i}.rs"), "diff": "+1|hello"}))
+        .collect::<Vec<_>>();
+    let events = decode_event(&json!({
+        "type": "tool_execution_end", "toolName": "edit", "toolCallId": "a",
+        "result": {"details": {"perFileResults": files}}
+    }));
+    let AgentEvent::ToolDiff { files, .. } = &events[0] else {
+        panic!("expected a multi-file diff");
+    };
+    assert_eq!(files.len(), crate::chat_diff::MAX_FILES);
+    assert!(files.last().unwrap().1.ends_with("\n… (truncated)"));
+}
+
+#[test]
 fn only_settled_or_handled_prompts_complete() {
     let report = format!("{}界", "a".repeat(65535));
     assert!(

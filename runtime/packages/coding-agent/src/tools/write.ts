@@ -15,6 +15,7 @@ import {
 	isEnoent,
 	isProbablyBinaryHeader,
 	isRecord,
+	logger,
 	prompt,
 	untilAborted,
 	withFileLock,
@@ -57,6 +58,7 @@ import { recoverConflictUriPrefix } from "./conflict-detect";
 import { splitPathAndSel } from "./details/read";
 import type { WriteToolDetails } from "./details/write";
 import { docTopicsReadable } from "./doc-topics";
+import { fileChangeDiff } from "./file-changes";
 import { isReadTruncationNotice } from "./hashline-format";
 import { unwrapHashlineHeaderPath } from "./hashline-header-path";
 import { outputMeta } from "./output-meta";
@@ -770,13 +772,14 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 			emitWriteProgress(writeBytes, displayPath, absolutePath);
 
 			const before = this.session.recordFileChange ? await readSnapshot(absolutePath) : undefined;
-			const fileResult = (
+			const fileResult = async (
 				finalContent: string,
 				bytes: number,
 				madeExecutable: boolean,
 				conventionNote?: string,
 				diagnostics?: WriteToolDetails["diagnostics"],
-			): AgentToolResult<WriteToolDetails> => {
+			): Promise<AgentToolResult<WriteToolDetails>> => {
+				let diff: string | undefined;
 				if (before) {
 					this.session.recordFileChange?.({
 						path: absolutePath,
@@ -784,6 +787,14 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 						before: before.text,
 						after: finalContent,
 					});
+					if (before.text !== finalContent) {
+						try {
+							diff = (await fileChangeDiff(absolutePath, before.text ?? "", finalContent))?.diff;
+						} catch (error) {
+							// A preview failure must not turn a committed write into a failed tool call.
+							logger.warn("Write diff unavailable", { error: errorMessage(error) });
+						}
+					}
 				}
 				const lines = [
 					maybeWriteSnapshotHeader(this.session, absolutePath, finalContent, displayPath),
@@ -796,6 +807,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 					content: [{ type: "text", text: lines.filter(Boolean).join("\n") }],
 					details: {
 						resolvedPath: absolutePath,
+						diff,
 						madeExecutable: madeExecutable || undefined,
 						...(diagnostics && {
 							diagnostics,

@@ -175,6 +175,50 @@
 				"clientOmit": []
 			},
 			{
+				"name": "get_context_breakdown",
+				"doc": "Read the active model's token usage by context category.",
+				"params": null,
+				"result": "GetContextBreakdownResult",
+				"nullable": true,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "get_jobs",
+				"doc": "Page through running and recent background jobs with a read-only log tail for the selected key.",
+				"params": "GetJobsParams",
+				"result": "GetJobsResult",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "stop_job",
+				"doc": "Stop a running background job by its connection and generation specific key.",
+				"params": "StopJobParams",
+				"result": "StopJobResult",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "shob_manage",
+				"doc": "Manage skills, memory and MCP servers for the current desktop session.",
+				"params": "ShobManageParams",
+				"result": "ShobManageResult",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
 				"name": "set_fast_mode",
 				"doc": "Enable or disable fast mode for the session.",
 				"params": "SetFastModeParams",
@@ -2890,6 +2934,101 @@
 			},
 			"required": [
 				"sessionId"
+			]
+		},
+		"ShobManageResult": {
+			"type": "object",
+			"properties": {},
+			"additionalProperties": {}
+		},
+		"BackgroundJob": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"label": {
+					"type": "string"
+				},
+				"type": {
+					"enum": [
+						"bash",
+						"task",
+						"eval",
+						"extension"
+					],
+					"type": "string"
+				},
+				"status": {
+					"enum": [
+						"running",
+						"queued",
+						"stopping",
+						"completed",
+						"failed",
+						"cancelled"
+					],
+					"type": "string"
+				},
+				"elapsed": {
+					"type": "integer"
+				},
+				"owner": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"key",
+				"id",
+				"label",
+				"type",
+				"status",
+				"elapsed"
+			]
+		},
+		"BackgroundJobDetail": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string"
+				},
+				"pids": {
+					"type": "array",
+					"items": {
+						"type": "integer"
+					}
+				},
+				"source": {
+					"type": "string"
+				},
+				"log": {
+					"type": "string"
+				},
+				"truncated": {
+					"type": "boolean"
+				},
+				"command": {
+					"type": "string"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"exitCode": {
+					"type": "integer"
+				},
+				"warning": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"key",
+				"pids",
+				"source",
+				"log",
+				"truncated"
 			]
 		},
 		"PublishedShellJob": {
@@ -6792,6 +6931,129 @@
 					"type": "string"
 				}
 			}
+		},
+		"GetContextBreakdownResult": {
+			"type": "object",
+			"properties": {
+				"contextWindow": {
+					"type": "number"
+				},
+				"anchored": {
+					"type": "boolean"
+				},
+				"usedTokens": {
+					"type": "number"
+				},
+				"systemPromptTokens": {
+					"type": "number"
+				},
+				"systemToolsTokens": {
+					"type": "number"
+				},
+				"systemContextTokens": {
+					"type": "number"
+				},
+				"instructionFilesTokens": {
+					"type": "number"
+				},
+				"skillsTokens": {
+					"type": "number"
+				},
+				"messagesTokens": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"contextWindow",
+				"anchored",
+				"usedTokens",
+				"systemPromptTokens",
+				"systemToolsTokens",
+				"systemContextTokens",
+				"instructionFilesTokens",
+				"skillsTokens",
+				"messagesTokens"
+			]
+		},
+		"GetJobsParams": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string"
+				},
+				"offset": {
+					"type": "integer"
+				}
+			}
+		},
+		"GetJobsResult": {
+			"type": "object",
+			"properties": {
+				"running": {
+					"type": "integer"
+				},
+				"total": {
+					"type": "integer"
+				},
+				"offset": {
+					"type": "integer"
+				},
+				"rows": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/BackgroundJob"
+					}
+				},
+				"detail": {
+					"$ref": "#/$defs/BackgroundJobDetail"
+				}
+			},
+			"required": [
+				"running",
+				"total",
+				"offset",
+				"rows"
+			]
+		},
+		"StopJobParams": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"key"
+			]
+		},
+		"StopJobResult": {
+			"type": "object",
+			"properties": {
+				"cancelled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"cancelled"
+			]
+		},
+		"ShobManageParams": {
+			"type": "object",
+			"properties": {
+				"action": {
+					"type": "string"
+				},
+				"params": {
+					"type": "object",
+					"properties": {},
+					"additionalProperties": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"action"
+			]
 		},
 		"SetFastModeParams": {
 			"type": "object",

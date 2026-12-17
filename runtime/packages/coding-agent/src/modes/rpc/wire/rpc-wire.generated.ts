@@ -552,6 +552,30 @@ export interface SessionState {
 	goal?: GoalModeState | null;
 }
 
+export type ShobManageResult = Record<string, unknown>;
+
+export interface BackgroundJob {
+	key: string;
+	id: string;
+	label: string;
+	type: "bash" | "task" | "eval" | "extension";
+	status: "running" | "queued" | "stopping" | "completed" | "failed" | "cancelled";
+	elapsed: number;
+	owner?: string;
+}
+
+export interface BackgroundJobDetail {
+	key: string;
+	pids: number[];
+	source: string;
+	log: string;
+	truncated: boolean;
+	command?: string;
+	cwd?: string;
+	exitCode?: number;
+	warning?: string;
+}
+
 export interface PublishedShellJob {
 	id: string;
 	token: number;
@@ -1767,6 +1791,44 @@ export interface OpenSessionParams {
 	modelId?: string;
 }
 
+export interface GetContextBreakdownResult {
+	contextWindow: number;
+	anchored: boolean;
+	usedTokens: number;
+	systemPromptTokens: number;
+	systemToolsTokens: number;
+	systemContextTokens: number;
+	instructionFilesTokens: number;
+	skillsTokens: number;
+	messagesTokens: number;
+}
+
+export interface GetJobsParams {
+	key?: string;
+	offset?: number;
+}
+
+export interface GetJobsResult {
+	running: number;
+	total: number;
+	offset: number;
+	rows: BackgroundJob[];
+	detail?: BackgroundJobDetail;
+}
+
+export interface StopJobParams {
+	key: string;
+}
+
+export interface StopJobResult {
+	cancelled: boolean;
+}
+
+export interface ShobManageParams {
+	action: string;
+	params?: Record<string, string>;
+}
+
 export interface SetFastModeParams {
 	enabled: boolean;
 }
@@ -2124,6 +2186,10 @@ export interface RpcWireCommands {
 	clear_context: { params: undefined; result: ClearContextResult };
 	open_session: { params: OpenSessionParams; result: OpenSessionResult };
 	get_state: { params: undefined; result: SessionState };
+	get_context_breakdown: { params: undefined; result: GetContextBreakdownResult | null };
+	get_jobs: { params: GetJobsParams; result: GetJobsResult };
+	stop_job: { params: StopJobParams; result: StopJobResult };
+	shob_manage: { params: ShobManageParams; result: ShobManageResult };
 	set_fast_mode: { params: SetFastModeParams; result: FastModeResult };
 	set_slow_mode: { params: SetSlowModeParams; result: SetSlowModeResult };
 	goal: { params: GoalParams; result: GoalResult };

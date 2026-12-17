@@ -70,12 +70,8 @@ impl InlineDiff {
             let Some(hunk) = diff.hunks.last_mut() else {
                 continue;
             };
-            let (kind, text) = match line.as_bytes().first() {
-                Some(b' ') => (DiffLineKind::Context, &line[1..]),
-                Some(b'+') => (DiffLineKind::Added, &line[1..]),
-                Some(b'-') => (DiffLineKind::Removed, &line[1..]),
-                None => (DiffLineKind::Context, ""),
-                _ => continue, // Includes Git's missing-final-newline notice.
+            let Some((kind, text)) = split_line(line) else {
+                continue;
             };
             if lines == MAX_LINES || bytes + text.len() > MAX_BYTES {
                 diff.truncated = true;
@@ -101,7 +97,10 @@ impl InlineDiff {
                     highlight_hunk(hunk, DiffLineKind::Removed, language, theme);
                 }
                 for line in hunk {
-                    expand_tabs(line);
+                    if let Some((text, offsets)) = expand_tabs(&line.text, ' ') {
+                        offsets.apply(&mut line.highlights);
+                        line.text = text;
+                    }
                 }
             }
         }
@@ -109,47 +108,74 @@ impl InlineDiff {
     }
 }
 
-fn expand_tabs(line: &mut DiffLine) {
-    if !line.text.contains('\t') {
-        return;
+pub(crate) fn split_line(line: &str) -> Option<(DiffLineKind, &str)> {
+    match line.as_bytes().first() {
+        Some(b' ') => Some((DiffLineKind::Context, &line[1..])),
+        Some(b'+') => Some((DiffLineKind::Added, &line[1..])),
+        Some(b'-') => Some((DiffLineKind::Removed, &line[1..])),
+        None => Some((DiffLineKind::Context, "")),
+        _ => None, // Includes Git's missing-final-newline notice.
     }
-    let mut text = String::new();
+}
+
+pub(crate) struct TabOffsets(Vec<(usize, usize)>);
+
+impl TabOffsets {
+    pub(crate) fn apply(&self, highlights: &mut [(Range<usize>, HighlightStyle)]) {
+        let offset = |index: usize| {
+            let prior = self.0.partition_point(|(end, _)| *end <= index);
+            index + prior.checked_sub(1).map_or(0, |prior| self.0[prior].1)
+        };
+        for (range, _) in highlights {
+            *range = offset(range.start)..offset(range.end);
+        }
+    }
+}
+
+pub(crate) fn expand_tabs(source: &str, marker: char) -> Option<(SharedString, TabOffsets)> {
+    if !source.contains('\t') {
+        return None;
+    }
+    let mut text = String::with_capacity(source.len());
     let mut column = 0;
     let mut offsets = Vec::new();
     let mut extra_bytes = 0;
-    for (index, ch) in line.text.char_indices() {
+    for (index, ch) in source.char_indices() {
         if ch == '\t' {
             let width = 4 - column % 4;
-            text.extend(std::iter::repeat_n(' ', width));
+            text.push(marker);
+            text.extend(std::iter::repeat_n(' ', width - 1));
             column += width;
-            extra_bytes += width - 1;
+            extra_bytes += marker.len_utf8() + width - 2;
             offsets.push((index + 1, extra_bytes));
         } else {
             text.push(ch);
             column += ch.width().unwrap_or_default();
         }
     }
-    let offset = |index: usize| {
-        let prior = offsets.partition_point(|(end, _)| *end <= index);
-        index + prior.checked_sub(1).map_or(0, |prior| offsets[prior].1)
-    };
-    for (range, _) in &mut line.highlights {
-        *range = offset(range.start)..offset(range.end);
-    }
-    line.text = text.into();
+    Some((text.into(), TabOffsets(offsets)))
 }
 
-fn highlight_hunk(
+pub(crate) fn highlight_hunk(
     lines: &mut [DiffLine],
     side: DiffLineKind,
     language: &str,
     theme: &HighlightTheme,
 ) {
+    if !lines.iter().any(|line| line.kind == side) {
+        return;
+    }
+    // Chat styles only context, but needs the added lines for accurate syntax.
+    let excluded = if side == DiffLineKind::Removed {
+        DiffLineKind::Added
+    } else {
+        DiffLineKind::Removed
+    };
     let mut source = String::new();
     let ranges: Vec<_> = lines
         .iter()
         .map(|line| {
-            if line.kind != DiffLineKind::Context && line.kind != side {
+            if line.kind == excluded {
                 return None;
             }
             let start = source.len();
@@ -159,9 +185,6 @@ fn highlight_hunk(
             Some(range)
         })
         .collect();
-    if source.is_empty() || !lines.iter().any(|line| line.kind == side) {
-        return;
-    }
 
     let mut highlighter = SyntaxHighlighter::new(language);
     highlighter.update(None, &Rope::from_str(&source));
@@ -170,6 +193,7 @@ fn highlight_hunk(
         // Context has the same text on both sides. Prefer the working tree's styles.
         if range.is_empty()
             || range.len() > 4096
+            || (side == DiffLineKind::Context && line.kind != side)
             || (side == DiffLineKind::Removed && !line.highlights.is_empty())
         {
             continue;

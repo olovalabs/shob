@@ -3,6 +3,10 @@ use crate::agent_bridge::{ContextUpdate, PiContextUsage, PiSessionStats};
 use serde::Serialize;
 use std::io::{self, BufWriter, Write};
 
+mod analytics;
+mod html;
+mod inspector;
+
 const PAGE_SIZE: usize = 64;
 const MAX_PREVIEW_BYTES: usize = 12 * 1024;
 const MAX_EXPANDED: usize = 8;
@@ -17,11 +21,13 @@ pub(crate) struct ContextUsage {
     snapshot: Option<ContextUpdate>,
     pi_context: Option<PiContextUsage>,
     latest_at: Option<u64>,
+    spending: analytics::Spending,
 }
 
 impl ContextUsage {
     pub fn record(&mut self, usage: &crate::agent_protocol::AgentUsage, at: Option<u64>) {
         self.pi_context = None;
+        self.spending.record(usage);
         if usage.token_count() > 0 {
             self.latest = Some(usage.clone());
             self.latest_at = usage
@@ -240,6 +246,8 @@ pub(super) struct ContextView {
     expanded: std::collections::BTreeMap<usize, Option<SharedString>>,
     preview_pending: bool,
     exporting: bool,
+    stream: analytics::Stream,
+    inspector: inspector::Inspector,
 }
 
 pub(super) fn number<T: ToString>(n: Option<T>) -> String {
@@ -343,8 +351,15 @@ struct ExportInfo<'a> {
     totals: Option<&'a crate::agent_protocol::AgentUsage>,
 }
 
+#[derive(Clone, Copy)]
+enum ExportFormat {
+    Json,
+    Html,
+}
+
 fn write_export(
     path: &Path,
+    format: ExportFormat,
     info: ExportInfo<'_>,
     messages: &[Arc<ChatMessage>],
 ) -> io::Result<()> {
@@ -354,18 +369,29 @@ fn write_export(
         .unwrap_or_else(|| Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     let mut writer = BufWriter::new(temporary.as_file_mut());
+    match format {
+        ExportFormat::Html => html::write_report(&mut writer, &info, messages)?,
+        ExportFormat::Json => write_json(&mut writer, &info, messages)?,
+    }
+    writer.flush()?;
+    drop(writer);
+    temporary.persist(path)?;
+    Ok(())
+}
+
+fn write_json(
+    mut writer: impl Write,
+    info: &ExportInfo<'_>,
+    messages: &[Arc<ChatMessage>],
+) -> io::Result<()> {
     writer.write_all(b"{\n  \"session\": ")?;
-    serde_json::to_writer_pretty(&mut writer, &info)?;
+    serde_json::to_writer_pretty(&mut writer, info)?;
     writer.write_all(b",\n  \"messages\": [")?;
     for (index, message) in messages.iter().enumerate() {
         writer.write_all(if index == 0 { b"\n    " } else { b",\n    " })?;
         serde_json::to_writer(&mut writer, &raw_message(index, message))?;
     }
-    writer.write_all(b"\n  ]\n}\n")?;
-    writer.flush()?;
-    drop(writer);
-    temporary.persist(path)?;
-    Ok(())
+    writer.write_all(b"\n  ]\n}\n")
 }
 
 impl AppState {
@@ -424,6 +450,7 @@ impl AppState {
             pane.context_tab_open = false;
             pane.context_tab_selected = false;
             pane.chat.context_view.expanded.clear();
+            pane.chat.context_view.inspector = Default::default();
             if fallback_to_subagents {
                 self.show_subagents_tab(pane_id, window, cx);
             } else if fallback_to_plan {
@@ -613,14 +640,35 @@ impl AppState {
         }
         pane.chat.context_view.exporting = true;
         let generation = pane.generation.clone();
+        let choice = window.prompt(
+            gpui::PromptLevel::Info,
+            "Export conversation",
+            Some("Choose JSON for raw records or HTML for an offline report. Both include reasoning and tool output, which may contain sensitive information."),
+            &[
+                gpui::PromptButton::Cancel("Cancel".into()),
+                gpui::PromptButton::Ok("JSON".into()),
+                gpui::PromptButton::Ok("HTML".into()),
+            ],
+            cx,
+        );
         cx.notify();
         cx.spawn_in(window, async move |state, cx| {
-            let path = rfd::AsyncFileDialog::new()
-                .set_file_name("shob-session.json")
-                .add_filter("JSON", &["json"])
-                .save_file()
-                .await;
-            let result = if let Some(path) = path {
+            let selected = match choice.await {
+                Ok(1) => Some((ExportFormat::Json, "JSON", "json")),
+                Ok(2) => Some((ExportFormat::Html, "HTML", "html")),
+                _ => None,
+            };
+            let destination = if let Some((format, name, extension)) = selected {
+                rfd::AsyncFileDialog::new()
+                    .set_file_name(format!("shob-session.{extension}"))
+                    .add_filter(name, &[extension])
+                    .save_file()
+                    .await
+                    .map(|path| (format, path))
+            } else {
+                None
+            };
+            let result = if let Some((format, path)) = destination {
                 let snapshot = state
                     .update(cx, |this, _| {
                         let pane = this
@@ -648,6 +696,7 @@ impl AppState {
                             .spawn(async move {
                                 write_export(
                                     path.path(),
+                                    format,
                                     ExportInfo {
                                         id: &id,
                                         title: title.as_ref(),
@@ -732,26 +781,13 @@ impl AppState {
                     .unwrap_or(MISSING)
                     .into(),
             ),
-            ("Context Limit", number(ctx.limit())),
-            ("Total Tokens", number(ctx.tokens())),
-            ("Usage", ctx.percentage_label()),
-            ("Input Tokens", number(latest.map(|u| u.input))),
+            ("Context limit", number(ctx.limit())),
             (
-                "Output Tokens",
-                number(latest.map(|u| u.output.saturating_sub(u.reasoning.unwrap_or_default()))),
-            ),
-            ("Reasoning Tokens", number(latest.and_then(|u| u.reasoning))),
-            (
-                "Cache Tokens (read/write)",
-                format!(
-                    "{} / {}",
-                    number(latest.map(|u| u.cache_read)),
-                    number(latest.map(|u| u.cache_write))
-                ),
+                "Context used",
+                format!("{} · {}", number(ctx.tokens()), ctx.percentage_label()),
             ),
             ("User Messages", number(Some(counts.user))),
             ("Assistant Messages", number(Some(counts.assistant))),
-            ("Total Cost", ctx.cost_label()),
             ("Session Created", timestamp(chat.created_at)),
             ("Last Activity", timestamp(ctx.latest_at)),
         ];
@@ -780,6 +816,7 @@ impl AppState {
         let start = page * PAGE_SIZE;
         let end = (start + PAGE_SIZE).min(counts.all);
         let mono = cx.theme().mono_font_family.clone();
+        let inspector = view.inspector.render(self, pane, tokens, cx);
         let page_button = |label, target| {
             div()
                 .id(label)
@@ -797,6 +834,8 @@ impl AppState {
         div().id(("agent-context-surface", pane_id)).debug_selector(|| "agent-context-surface".into())
             .size_full().bg(tokens.pane_bg).overflow_y_scrollbar()
             .child(div().px(px(24.)).pt(px(22.)).pb(px(40.)).flex().flex_col().gap(px(40.)).text_size(px(13.))
+                .child(analytics::render(chat, tokens))
+                .child(inspector)
                 .child(div().flex().flex_col().gap(px(14.))
                     .children(fields.chunks(if wide { 2 } else { 1 }).map(|row| div().flex().gap(px(16.)).children(row.iter().map(stat)))))
                 .child(div().flex().flex_col().gap(px(8.)).text_color(tokens.text_muted)
@@ -821,7 +860,8 @@ impl AppState {
                                     .hover(|row| row.bg(tokens.card_hover))
                                     .child(div().min_w_0().truncate().text_color(tokens.text_primary).child(format!("{} • {id}", role_name(message.role))))
                                     .child(div().flex_none().flex().items_center().gap(px(12.))
-                                        .child(timestamp(message.source_timestamp))
+                                        .child(inspector::message_label(message))
+                                        .when(wide, |row| row.child(timestamp(message.source_timestamp)))
                                         .child(svg().path("icons/chevron-grabber-vertical.svg").size(px(12.)).text_color(tokens.text_muted)))
                                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_context_message(pane_id, index, cx))))
                                 .when_some(view.expanded.get(&index), |row, preview| {
@@ -1027,6 +1067,7 @@ mod tests {
         assert!(preview.ends_with("Export session for the full record."));
         write_export(
             &path,
+            ExportFormat::Json,
             ExportInfo {
                 id: "abc",
                 title: "Greeting",

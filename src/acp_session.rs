@@ -1492,14 +1492,30 @@ async fn approve_tool(params: &Value, approvals: &Approvals, planning: bool) -> 
     let title = params["toolCall"]["title"]
         .as_str()
         .unwrap_or("ACP tool permission");
-    let detail = match &params["toolCall"]["rawInput"] {
+    let call = &params["toolCall"];
+    let diff = crate::chat_diff::Preview::acp_proposal(call).map(Arc::new);
+    let detail = match &call["rawInput"] {
+        Value::Null if call["content"].is_array() => Some(call["content"].to_string()),
         Value::Null => None,
-        Value::String(text) => Some(text.chars().take(2048).collect()),
-        input => Some(input.to_string().chars().take(2048).collect()),
+        Value::String(text) => Some(text.clone()),
+        input => Some(input.to_string()),
     };
+    let detail = detail.map(|mut text| {
+        let cap = if diff.is_some() {
+            crate::chat_diff::MAX_BYTES
+        } else {
+            2048
+        };
+        if text.len() > cap {
+            text.truncate(text.floor_char_boundary(cap));
+            text.push_str("\n… (truncated)");
+        }
+        text
+    });
     let (mut request, reply) =
         agent_interaction::request(title.chars().take(200).collect(), detail, Vec::new(), true);
     request.allow_session = false;
+    request.diff = diff;
     if approvals.requests.try_send(request).is_err() {
         return cancelled();
     }
@@ -1944,6 +1960,25 @@ mod tests {
             changes.try_send(()).unwrap();
             assert_eq!(smol::future::poll_once(pending).await, Some(allowed));
             assert!(!request.alive());
+
+            approvals
+                .mode
+                .store(PermissionMode::Ask.value(), Ordering::Release);
+            let mut edit = params.clone();
+            edit["toolCall"] = json!({"kind": "edit", "content": [
+                {"type": "diff", "path": "a", "oldText": "before", "newText": "after"},
+                {"type": "diff", "path": "b", "newText": "added"}
+            ]});
+            let (outcome, ()) = smol::future::zip(approve_tool(&edit, &approvals, false), async {
+                let request = requests.recv().await.unwrap();
+                let diff = request.diff.unwrap();
+                assert_eq!(diff.files[0].counts, Some((1, 1)));
+                assert_eq!(diff.files[1].path, "b");
+                assert_eq!(diff.files[1].counts, Some((1, 0)));
+                request.reply.try_send(Response::Deny).unwrap();
+            })
+            .await;
+            assert_eq!(outcome["optionId"], "deny");
         });
     }
 

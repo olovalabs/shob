@@ -1012,7 +1012,12 @@ fn tool_headers_summarize_inputs_without_losing_session_context() {
         "edit",
         r#"{"path":"a.rs","edits":[{"oldText":"old\nline","newText":"new\nline"},{"oldText":"gone","newText":""}]}"#,
     );
-    assert_eq!(edit.change_counts, Some((2, 3)));
+    assert_eq!(edit.diff.unwrap().files[0].counts, Some((1, 2)));
+    let patch = ToolDisplay::new(
+        "apply_patch",
+        "*** Begin Patch\n*** Update File: a.rs\n@@\n-old\n+new\n*** End Patch",
+    );
+    assert_eq!(patch.diff.unwrap().files[0].path, "a.rs");
 }
 
 #[test]
@@ -1235,6 +1240,7 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
                     id: "Explorer".into(),
                     title: "Explorer".into(),
                     status: "running".into(),
+                    activity: None,
                     transcript: None,
                     result: None,
                 }],

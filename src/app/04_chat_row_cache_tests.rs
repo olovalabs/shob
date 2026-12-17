@@ -396,6 +396,7 @@ mod chat_row_cache_tests {
             id: "worker".into(),
             title: "FirstTitle".into(),
             status: "running".into(),
+            activity: None,
             transcript: Some(PathBuf::from("/sessions/worker.jsonl")),
             result: None,
         };
@@ -461,6 +462,7 @@ mod chat_row_cache_tests {
                 id: format!("child-{call}"),
                 title: "Explorer".into(),
                 status: status.into(),
+                activity: None,
                 transcript: path.then(|| PathBuf::from(format!("{call}.jsonl"))),
                 result: (status != "running").then(|| format!("report {call}")),
             }],
@@ -528,6 +530,7 @@ mod chat_row_cache_tests {
             id: "worker".into(),
             title: "Reviewer".into(),
             status: "running".into(),
+            activity: None,
             transcript: None,
             result: None,
         };
@@ -953,6 +956,9 @@ struct PaneChat {
     info_open_compact: bool,
     bridge: Option<ModelBridge>,
     bridge_model: Option<agent_auth::AgentModel>,
+    tool_images: std::collections::VecDeque<Arc<String>>,
+    edit_previews: Vec<(usize, std::time::Instant)>,
+    edit_fold: Option<gpui::Task<()>>,
 
     bridge_resume: Option<String>,
     bridge_needs_context: bool,
@@ -1040,6 +1046,9 @@ impl Default for PaneChat {
             worker_panel_focus: Default::default(),
             bridge: None,
             bridge_model: None,
+            tool_images: Default::default(),
+            edit_previews: Vec::new(),
+            edit_fold: None,
 
             bridge_resume: None,
             bridge_needs_context: false,

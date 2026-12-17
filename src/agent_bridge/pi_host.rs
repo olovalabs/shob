@@ -164,12 +164,13 @@ impl Host {
         if self.approvals.lock().contains(&scope) {
             return Ok(());
         }
-        let (request, reply) = agent_interaction::request(
+        let (mut request, reply) = agent_interaction::request(
             format!("Allow {name}?"),
             Some(format!("{args:#}")),
             Vec::new(),
             true,
         );
+        request.diff = crate::chat_diff::Preview::input(name, args).map(Arc::new);
         match self.ask(request, reply, true).await {
             Response::AllowOnce => Ok(()),
             Response::AllowSession => {

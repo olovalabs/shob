@@ -56,6 +56,25 @@ impl RenderOnce for Preview {
     }
 }
 
+#[derive(IntoElement)]
+pub(crate) struct ToolImage(pub(crate) Arc<String>);
+
+impl RenderOnce for ToolImage {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = format!("tool-snapshot-{:p}", Arc::as_ptr(&self.0));
+        let view = window.use_keyed_state(key, cx, move |_, cx| {
+            PreviewState::load_with(true, cx, move || {
+                let input = base64::read::DecoderReader::new(
+                    self.0.as_bytes(),
+                    &base64::engine::general_purpose::STANDARD,
+                );
+                decode_reader(input, None, 1536)
+            })
+        });
+        view.cached(StyleRefinement::default().size_full())
+    }
+}
+
 #[derive(Default)]
 struct DecodeGate(Arc<smol::lock::Mutex<()>>);
 impl gpui::Global for DecodeGate {}
@@ -69,13 +88,22 @@ struct PreviewState {
 
 impl PreviewState {
     fn load(request: Preview, cx: &mut Context<Self>) -> Self {
+        Self::load_with(request.side == VIEWER_SIDE, cx, move || {
+            decode(&request.path, request.side)
+        })
+    }
+
+    fn load_with(
+        viewer: bool,
+        cx: &mut Context<Self>,
+        decode: impl FnOnce() -> Option<Arc<RenderImage>> + Send + 'static,
+    ) -> Self {
         // Serialize large decodes off the UI thread. The weak completion and
         // owned task make a removed/replaced preview safe to cancel.
         let gate = cx.default_global::<DecodeGate>().0.clone();
-        let viewer = request.side == VIEWER_SIDE;
         let work = cx.background_executor().spawn(async move {
             let _permit = gate.lock().await;
-            decode(&request.path, request.side)
+            decode()
         });
         let load = cx.spawn(async move |state, cx| {
             let image = work.await;

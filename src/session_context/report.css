@@ -1,0 +1,50 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f6f9; --paper: #fff; --ink: #182232; --muted: #59687c; --edge: #dce3eb;
+  --accent: #345ac0; --user: #ecf2ff; --tool: #087367; --error: #ac3748;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10131b; --paper: #191e2a; --ink: #edf1fa; --muted: #acb9d1; --edge: #30394e;
+    --accent: #a1bfff; --user: #1d2c49; --tool: #6adac7; --error: #ff9fa4;
+  }
+}
+* { box-sizing: border-box }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 16px/1.65 system-ui,sans-serif; overflow-wrap: anywhere }
+main { max-width: 940px; padding: clamp(12px, 4vw, 42px); margin: auto }
+header { padding: 1.5rem 0 }
+.brand, dt, h4 { font-size: .73rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted) }
+.brand { color: var(--accent) }
+header h1 { font-size: clamp(1.8rem, 4vw, 3rem); letter-spacing: -.035em; line-height: 1.15; margin: .7rem 0 }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 1px; border: 1px solid var(--edge); border-radius: 14px; background: var(--edge); overflow: hidden; margin: 1.5rem 0 0 }
+dl div { background: var(--paper); padding: .85rem }
+dd { margin: .2rem 0 0; font: 600 1rem ui-monospace, monospace }
+article { border: 1px solid var(--edge); border-radius: 16px; background: var(--paper); padding: clamp(13px, 3vw, 26px); margin: 0 0 .85rem; scroll-margin-top: 1rem }
+article:target { border-color: var(--accent) }
+article > :last-child { margin-bottom: 0 }
+article h1 { font-size: 1.5rem }
+article h2 { font-size: 1.25rem }
+.meta, small, footer { font-size: .82rem; color: var(--muted) }
+.meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .7rem }
+article .meta { margin-bottom: .55rem }
+.meta b { font-size: .92rem; color: var(--accent); text-transform: capitalize }
+.meta span { margin-left: auto }
+a { color: inherit; text-underline-offset: .22em }
+.user { background: var(--user); margin-left: 5% }
+.tool b { color: var(--tool) }
+.thinking b, .status b { color: var(--muted) }
+.error b { color: var(--error) }
+summary { cursor: pointer; font-size: .92rem }
+summary::marker { color: var(--muted) }
+.plain, pre { white-space: pre-wrap; tab-size: 4 }
+code, pre { font: .9em/1.55 ui-monospace, monospace; border-radius: .35rem; background: var(--bg); padding: .14rem .35rem }
+pre { padding: 1rem; border-radius: .7rem; overflow-wrap: anywhere }
+pre code { padding: 0; font-size: inherit }
+blockquote { margin: 1rem 0; border-left: 3px solid var(--accent); padding-left: 1rem; color: var(--muted) }
+table { border-collapse: collapse; display: block; overflow-x: auto }
+th, td { text-align: left; border: 1px solid var(--edge); padding: .4rem .75rem }
+footer { text-align: center; padding: 1.2rem }
+@media print {
+  :root { color-scheme: light; --bg: white; --paper: white; --ink: black; --muted: #444; --user: white; --accent: #222; --edge: #aaa }
+  main { padding: 0 } article .meta { break-after: avoid } footer a { display: none }
+}

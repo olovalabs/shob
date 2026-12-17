@@ -20,6 +20,7 @@ import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
 import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
 import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
 import { $env, isRecord, logger, Snowflake, stringifyJsonLine, toError } from "@oh-my-pi/pi-utils";
+import { manage } from "../../desktop-manage";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import {
 	type ExtensionAskDialogQuestion,
@@ -100,6 +101,7 @@ import { claimRpcInput, readRpcInputFrames } from "./rpc-input";
 import { pageRpcMessages, RPC_MESSAGES_PAGE_BUSY_ERROR, RpcMessagesPageError } from "./rpc-messages";
 import { RpcBtwController } from "./rpc-btw";
 import { RpcGoalController } from "./rpc-goal";
+import { RpcJobs } from "./rpc-jobs";
 import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
 import { RpcLiveBridge, type RpcLiveSessionFactory } from "./rpc-live";
@@ -465,7 +467,20 @@ const BACKGROUND_COMMANDS: ReadonlySet<string> = new Set<RpcCommand["type"]>([
 	"live_connect",
 	"btw_cancel",
 	"abort_branch_summary",
+	"get_jobs",
+	"stop_job",
 ]);
+
+const MANAGEMENT_READS: Record<string, true> = {
+	skillSearch: true,
+	skillReview: true,
+	memorySearch: true,
+	memoryStats: true,
+	memoryQueue: true,
+	skills: true,
+	mcp: true,
+	memory: true,
+};
 
 /**
  * Dispatch a single parsed frame from the RPC input stream.
@@ -515,6 +530,7 @@ export function dispatchRpcInputFrame(parsed: unknown, deps: RpcInputFrameDeps):
 	// via `command.id`.
 	if (
 		BACKGROUND_COMMANDS.has(command.type) ||
+		(command.type === "shob_manage" && typeof command.action === "string" && Object.hasOwn(MANAGEMENT_READS, command.action)) ||
 		command.type === "prompt" ||
 		command.type === "steer" ||
 		command.type === "resume" ||
@@ -1790,6 +1806,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 	const extensionUserMessageTracker = new RpcExtensionUserMessageTracker();
 	const wordPredictor = new RpcWordPredictor();
+	const jobs = new RpcJobs(session);
 	const btw = new RpcBtwController(session, output);
 	// A continuation abandoned while waiting leaves nothing to end the activity stretch: re-check settlement.
 	const goalController = new RpcGoalController(session, () => void settleWatcher.check());
@@ -2722,6 +2739,29 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			// =================================================================
 			// State
 			// =================================================================
+
+			case "get_context_breakdown":
+				return success(id, command.type, session.getContextBreakdown() ?? null);
+
+			case "get_jobs":
+				return success(id, command.type, await jobs.snapshot(command.key, command.offset));
+
+			case "stop_job":
+				if (typeof command.key !== "string" || !command.key) return error(id, command.type, "Missing job key");
+				return success(id, command.type, { cancelled: jobs.stop(command.key) });
+
+			case "shob_manage": {
+				const { action, params } = command;
+				if (typeof action !== "string" || !action) return error(id, command.type, "Missing management action");
+				if (
+					params !== undefined &&
+					(!isRecord(params) || Array.isArray(params) || Object.values(params).some(value => typeof value !== "string"))
+				) {
+					return error(id, command.type, "Management parameters must be strings");
+				}
+				const result = await manage(session, options.mcpManager, action, params ?? {}, reloadPluginState);
+				return success(id, command.type, result);
+			}
 
 			case "get_state": {
 				// A goal exit triggered by the last turn restores tools asynchronously; report after it.

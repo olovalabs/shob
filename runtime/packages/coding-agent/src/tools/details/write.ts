@@ -6,6 +6,8 @@ import type { OutputMeta } from "../output-meta-format";
 
 /** Details returned by the write tool for transcript rendering. */
 export interface WriteToolDetails {
+	/** Numbered changes between the journal preimage and the content actually committed. */
+	diff?: string;
 	diagnostics?: FileDiagnosticsResult;
 	meta?: OutputMeta;
 	/** Set when the file was auto-chmod'd because content begins with a `#!` shebang. */

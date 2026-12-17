@@ -41,6 +41,48 @@ fn agent_form_preserves_prechecked_boxes_and_ignores_disabled_clicks() {
     assert_eq!(data, serde_json::json!({"os":["linux", "mac"]}));
 }
 
+#[cfg(test)]
+#[test]
+fn agent_approval_diff_review_never_answers_until_an_explicit_decision() {
+    use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
+    use gpui::{Modifiers, VisualContext};
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let args = serde_json::json!({"path": "src/f.rs", "oldText": "before", "newText": "after"});
+    let (mut request, reply) =
+        agent_interaction::request("Allow edit?".into(), Some(args.to_string()), vec![], true);
+    request.diff = crate::chat_diff::Preview::input("edit", &args).map(Arc::new);
+    cx.update_window_entity(&state, |app, _, cx| {
+        let chat = &mut app.projects[0].sessions[0].panes[0].chat;
+        chat.active = true;
+        chat.running = true;
+        chat.requests.push_back(request);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let mode = cx.debug_bounds("diff-mode-approval-0").unwrap().center();
+    cx.simulate_click(mode, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let before = cx.debug_bounds("diff-before-approval-0").unwrap();
+    let after = cx.debug_bounds("diff-after-approval-0").unwrap();
+    assert!(before.right() <= after.origin.x);
+    assert_eq!(before.origin.y, after.origin.y);
+    for visible in [false, true] {
+        let switch = cx
+            .debug_bounds("agent-request-toggle-diff")
+            .unwrap()
+            .center();
+        cx.simulate_click(switch, Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert_eq!(cx.debug_bounds("agent-request-diff").is_some(), visible);
+        assert!(reply.is_empty());
+    }
+    let deny = cx.debug_bounds("agent-request-dismiss").unwrap().center();
+    cx.simulate_click(deny, Modifiers::none());
+    assert!(matches!(reply.try_recv(), Ok(Response::Deny)));
+}
+
 fn panel(tokens: &ThemeTokens) -> gpui::Div {
     div()
         .w_full()
@@ -97,12 +139,11 @@ fn queue_icon_button(
 fn approval_text(
     element: gpui::Div,
     id: &'static str,
-    text: &str,
+    text: SharedString,
     accessible: bool,
 ) -> gpui::Stateful<gpui::Div> {
     const MAX_ACCESSIBLE_BYTES: usize = 16 * 1024;
 
-    let text: SharedString = text.to_owned().into();
     element
         .id(id)
         .when(accessible, |element| {
@@ -198,12 +239,47 @@ impl AppState {
                 error: None,
             }
         });
-        let mut content = div().flex().flex_col().gap(px(9.0));
-        if let Some(detail) = &request.detail {
+        let mut content = div().w_full().min_w_0().flex().flex_col().gap(px(9.0));
+        let mut switch = None;
+        let mut preview = request.diff.as_ref();
+        if preview.is_some() && request.detail.is_some() {
+            let raw = window.use_keyed_state(("agent-request-raw", id), cx, |_, _| accessible);
+            let label = if *raw.read(cx) {
+                preview = None;
+                "Show diff"
+            } else {
+                "Show request"
+            };
+            let toggle = move |cx: &mut App| {
+                raw.update(cx, |raw, cx| {
+                    *raw = !*raw;
+                    cx.notify();
+                });
+            };
+            switch = Some(
+                Button::new("agent-request-toggle-diff")
+                    .debug_selector(|| "agent-request-toggle-diff".into())
+                    .small()
+                    .ghost()
+                    .label(label)
+                    .role(gpui::Role::Button)
+                    .aria_label(label)
+                    .when(accessible, |button| {
+                        let toggle = toggle.clone();
+                        button.on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                            toggle(cx)
+                        })
+                    })
+                    .on_click(move |_, _, cx| toggle(cx)),
+            );
+        }
+        if let Some(diff) = preview {
+            content = content.child(crate::chat_diff_card::approval(diff, *tokens));
+        } else if let Some(detail) = &request.detail {
             content = content.child(approval_text(
                 div().text_color(tokens.text_secondary),
                 "agent-request-detail",
-                detail,
+                detail.clone(),
                 accessible,
             ));
         }
@@ -570,19 +646,28 @@ impl AppState {
                                         "Form"
                                     } else {
                                         "Question"
-                                    }),
+                                    })
+                                    .children(switch),
                             )
                             .child(close),
                     )
                     .child(approval_text(
                         div().font_weight(gpui::FontWeight::MEDIUM),
                         "agent-request-title",
-                        &heading,
+                        heading.into_owned().into(),
                         accessible,
                     ))
                     .child(
                         div()
-                            .id(("agent-request-scroll", id))
+                            .id((
+                                if preview.is_some() {
+                                    "agent-request-diff-scroll"
+                                } else {
+                                    "agent-request-scroll"
+                                },
+                                id,
+                            ))
+                            .min_w_0()
                             .max_h(px(220.0))
                             .overflow_y_scroll()
                             .child(content),

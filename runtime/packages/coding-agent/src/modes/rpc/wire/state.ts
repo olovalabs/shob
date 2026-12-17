@@ -159,6 +159,27 @@ export const stateDefs = {
 		goal: absentAs(doc("GoalModeState | null", "Current goal mode; null when the session has no goal."), null),
 	},
 
+	ShobManageResult: JSON_OBJECT,
+	BackgroundJob: {
+		key: "string",
+		id: "string",
+		label: "string",
+		"owner?": "string",
+		type: "'bash' | 'task' | 'eval' | 'extension'",
+		status: "'running' | 'queued' | 'stopping' | 'completed' | 'failed' | 'cancelled'",
+		elapsed: "number.integer",
+	},
+	BackgroundJobDetail: {
+		key: "string",
+		"command?": "string",
+		"cwd?": "string",
+		pids: "number.integer[]",
+		"exitCode?": "number.integer",
+		source: "string",
+		log: "string",
+		truncated: "boolean",
+		"warning?": "string",
+	},
 	PublishedShellJob: {
 		id: "string",
 		token: "number.integer",

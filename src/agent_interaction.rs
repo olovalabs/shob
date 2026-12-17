@@ -33,7 +33,8 @@ pub(crate) enum Response {
 pub(crate) struct Request {
     pub id: u64,
     pub title: String,
-    pub detail: Option<String>,
+    pub detail: Option<gpui::SharedString>,
+    pub diff: Option<std::sync::Arc<crate::chat_diff::Preview>>,
     pub fields: Vec<Field>,
     pub approval: bool,
     pub allow_session: bool,
@@ -92,7 +93,8 @@ pub(crate) fn request(
         Request {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             title,
-            detail,
+            detail: detail.map(Into::into),
+            diff: None,
             fields,
             approval,
             allow_session: approval,

@@ -13,6 +13,8 @@ pub struct Worker {
     pub id: String,
     pub title: String,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
     pub transcript: Option<PathBuf>,
     pub result: Option<String>,
 }
@@ -81,6 +83,7 @@ impl Worker {
             .is_some_and(|(previous, next)| previous != next);
         if new_transcript || !self.finished() || next.finished() {
             self.status.clone_from(&next.status);
+            self.activity.clone_from(&next.activity);
         }
         if next.transcript.is_some() {
             self.transcript.clone_from(&next.transcript);
@@ -124,62 +127,134 @@ fn result_body(text: &str) -> &str {
     text.trim()
 }
 
-pub fn structured(name: &str, details: &Value, session: Option<&Path>) -> Vec<Worker> {
-    let jobs = details["jobs"].as_array();
-    let entries = if is_agent_tool(name) {
-        details["progress"]
-            .as_array()
-            .or_else(|| details["results"].as_array())
-    } else if name.eq_ignore_ascii_case("wait")
-        && jobs.is_some_and(|jobs| jobs.iter().all(|job| job["type"] == "task"))
-    {
-        jobs
-    } else {
-        None
-    };
-    entries
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let id = entry["agentUrlId"]
-                .as_str()
-                .or_else(|| entry["id"].as_str())?;
-            let title = entry["label"]
+fn task_entries(details: &Value) -> &[Value] {
+    details["progress"]
+        .as_array()
+        .filter(|progress| !progress.is_empty())
+        .or_else(|| details["results"].as_array())
+        .map_or(&[], Vec::as_slice)
+}
+
+fn activity(entry: &Value) -> Option<String> {
+    let step = [
+        "currentToolIntent",
+        "stage",
+        "currentTool",
+        "lastIntent",
+        "description",
+        "task",
+    ]
+    .into_iter()
+    .find_map(|field| entry[field].as_str().filter(|text| !text.is_empty()))?;
+    let step = crate::first_line(&step[..step.floor_char_boundary(512)]);
+    let step = crate::clip_tool_text(step, 128).0;
+    match entry["completionPercent"].as_u64().filter(|n| *n <= 100) {
+        Some(percent) => Some(format!("{percent}% · {step}")),
+        None => Some(step),
+    }
+}
+
+fn collect_workers(
+    entries: &[Value],
+    session: Option<&Path>,
+    parent: Option<&str>,
+    nested_budget: &mut usize,
+    workers: &mut Vec<Worker>,
+) {
+    for entry in entries {
+        if parent.is_some() {
+            if *nested_budget == 0 {
+                break;
+            }
+            *nested_budget -= 1;
+        }
+        let Some(handle) = entry["agentUrlId"]
+            .as_str()
+            .or_else(|| entry["id"].as_str())
+        else {
+            continue;
+        };
+        let id = match parent {
+            Some(parent) if !handle.contains('.') => format!("{parent}.{handle}"),
+            _ => handle.to_owned(),
+        };
+        let status = entry["status"].as_str().unwrap_or_else(|| {
+            if entry["aborted"] == true {
+                "cancelled"
+            } else if let Some(exit) = entry["exitCode"].as_i64() {
+                if exit == 0 && entry["error"].is_null() {
+                    "completed"
+                } else {
+                    "failed"
+                }
+            } else {
+                "running"
+            }
+        });
+        let worker = Worker {
+            title: entry["label"]
                 .as_str()
                 .filter(|s| !s.is_empty())
-                .unwrap_or(id);
-            Some(Worker {
-                id: id.to_owned(),
-                title: title.to_owned(),
-                status: entry["status"]
-                    .as_str()
-                    .unwrap_or_else(|| {
-                        if entry["aborted"] == true {
-                            "cancelled"
-                        } else if let Some(exit) = entry["exitCode"].as_i64() {
-                            if exit == 0 && entry["error"].is_null() {
-                                "completed"
-                            } else {
-                                "failed"
-                            }
-                        } else {
-                            "running"
-                        }
-                    })
-                    .to_owned(),
-                transcript: entry["transcript"]
-                    .as_str()
-                    .filter(|path| !path.is_empty())
-                    .map(PathBuf::from)
-                    .or_else(|| session.and_then(|path| transcript_path(path, id))),
-                result: entry["resultText"]
-                    .as_str()
-                    .or_else(|| entry["output"].as_str())
-                    .map(result_body)
-                    .map(str::to_owned),
-            })
-        })
-        .collect()
+                .unwrap_or(&id)
+                .to_owned(),
+            status: status.to_owned(),
+            activity: if matches!(status, "running" | "pending" | "queued") {
+                activity(entry)
+            } else {
+                None
+            },
+            transcript: entry["transcript"]
+                .as_str()
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| session.and_then(|path| transcript_path(path, &id))),
+            result: entry["resultText"]
+                .as_str()
+                .or_else(|| entry["output"].as_str())
+                .map(result_body)
+                .map(str::to_owned),
+            id,
+        };
+        let index = workers.len();
+        workers.push(worker);
+        // OMP publishes live descendants separately from finished child calls.
+        let snapshots = entry["extractedToolData"]["task"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(entry.get("inflightTaskDetails"));
+        for snapshot in snapshots {
+            if *nested_budget == 0 || workers[index].id.len() > 256 {
+                break;
+            }
+            *nested_budget -= 1;
+            let parent = workers[index].id.clone();
+            collect_workers(
+                task_entries(snapshot),
+                session,
+                Some(&parent),
+                nested_budget,
+                workers,
+            );
+        }
+    }
+}
+
+pub fn structured(name: &str, details: &Value, session: Option<&Path>) -> Vec<Worker> {
+    let entries = if is_agent_tool(name) {
+        task_entries(details)
+    } else if name.eq_ignore_ascii_case("wait") {
+        details["jobs"]
+            .as_array()
+            .filter(|jobs| jobs.iter().all(|job| job["type"] == "task"))
+            .map_or(&[][..], Vec::as_slice)
+    } else {
+        return Vec::new();
+    };
+    let mut workers = Vec::new();
+    let mut nested_budget = 128;
+    collect_workers(entries, session, None, &mut nested_budget, &mut workers);
+    workers
 }
 
 pub(crate) fn rpc_workers(tool_id: &str, details: &Value) -> Vec<Worker> {
@@ -209,6 +284,7 @@ pub(crate) fn rpc_workers(tool_id: &str, details: &Value) -> Vec<Worker> {
                 id: format!("{tool_id}:{slot}"),
                 title: title.to_owned(),
                 status: status.to_owned(),
+                activity: None,
                 transcript: None,
                 result,
             })
@@ -250,6 +326,7 @@ pub fn legacy(name: &str, text: &str) -> Vec<Worker> {
                 id: id.to_owned(),
                 title: id.to_owned(),
                 status: status.to_owned(),
+                activity: None,
                 transcript: None,
                 result: None,
             });
@@ -585,6 +662,35 @@ mod tests {
             rows[1].worker.transcript.as_deref(),
             Some(Path::new("/sessions/parent/AnalyzeRoutesAndUI.jsonl"))
         );
+    }
+
+    #[test]
+    fn nested_progress_and_results_share_one_worker_and_keep_activity_out_of_the_reply() {
+        let mut workers = structured(
+            "task",
+            &json!({"progress":[{"id":"Build", "status":"running",
+                "inflightTaskDetails":{"progress":[{"id":"Build.Check", "status":"running",
+                    "stage":"Checking", "completionPercent":65}]}
+            }]}),
+            Some(Path::new("/sessions/root.jsonl")),
+        );
+        assert_eq!(workers[1].activity.as_deref(), Some("65% · Checking"));
+        assert!(workers[1].result.is_none());
+        update_workers(
+            &mut workers,
+            structured(
+                "task",
+                &json!({"progress":[], "results":[{"id":"Build","exitCode":0,
+                    "extractedToolData":{"task":[{"results":[{"id":"Build.Check","exitCode":1,
+                        "output":"Test failed"}]}]}
+                }]}),
+                Some(Path::new("/sessions/root.jsonl")),
+            ),
+        );
+        assert_eq!(workers.len(), 2);
+        assert_eq!(workers[1].status_label(), "Failed");
+        assert_eq!(workers[1].result.as_deref(), Some("Test failed"));
+        assert!(workers[1].activity.is_none());
     }
 
     #[test]

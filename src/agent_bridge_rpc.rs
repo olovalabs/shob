@@ -228,6 +228,13 @@ struct LiveDiscovery {
     skills: parking_lot::RwLock<Option<Arc<crate::skills::Catalog>>>,
     next_id: AtomicU64,
     models: Mutex<Option<PendingModels>>,
+    queries: parking_lot::Mutex<Vec<PendingQuery>>,
+}
+
+struct PendingQuery {
+    id: String,
+    command: String,
+    reply: smol::channel::Sender<Result<Value, String>>,
 }
 
 struct PendingModels {
@@ -260,6 +267,37 @@ impl LiveModelQuery {
 }
 
 impl LiveDiscovery {
+    fn query_response(&self, record: &mut Value) -> bool {
+        let Some(id) = record["id"]
+            .as_str()
+            .filter(|id| id.starts_with("shob-panel-"))
+        else {
+            return false;
+        };
+        if record["type"] != "response" {
+            return false;
+        }
+        let query = {
+            let mut pending = self.queries.lock();
+            let Some(index) = pending.iter().position(|query| query.id == id) else {
+                return true;
+            };
+            pending.swap_remove(index)
+        };
+        let result = if record["command"] != query.command {
+            Err("Unexpected agent response".into())
+        } else if record["success"] == true {
+            Ok(record["data"].take())
+        } else {
+            Err(record["error"]
+                .as_str()
+                .unwrap_or("Agent request failed")
+                .to_owned())
+        };
+        let _ = query.reply.try_send(result);
+        true
+    }
+
     fn model_response(&self, record: &Value) -> bool {
         let Some(id) = record["id"]
             .as_str()
@@ -529,6 +567,12 @@ impl RpcAgentBridge {
             && !self.host.active.load(Ordering::Acquire)
             && self.requests.is_empty()
             && self
+                .discovery
+                .queries
+                .lock()
+                .iter()
+                .all(|query| query.reply.is_closed())
+            && self
                 .follow_up
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -559,6 +603,35 @@ impl RpcAgentBridge {
         self.can_discover(cwd)
             .then(|| self.discovery.skills.read().clone())
             .flatten()
+    }
+
+    pub(super) fn agent_query(&self, mut request: Value) -> Result<super::QueryReply, String> {
+        if self.binary.is_some()
+            || !self.worker_available()
+            || self.discovery.skills.read().is_none()
+        {
+            return Err("Start a chat with the bundled agent first.".into());
+        }
+        let Some(command @ ("get_jobs" | "stop_job" | "shob_manage" | "get_context_breakdown")) =
+            request["type"].as_str()
+        else {
+            return Err("Unsupported panel command".into());
+        };
+        let mut queries = self.discovery.queries.lock();
+        queries.retain(|query| !query.reply.is_closed());
+        if queries.len() >= 8 {
+            return Err("Too many outstanding agent requests".into());
+        }
+        let command = command.to_owned();
+        let id = format!(
+            "shob-panel-{}",
+            self.discovery.next_id.fetch_add(1, Ordering::Relaxed)
+        );
+        request["id"] = Value::String(id.clone());
+        let (reply, receiver) = smol::channel::bounded(1);
+        self.writer.send_json(request)?;
+        queries.push(PendingQuery { id, command, reply });
+        Ok(receiver)
     }
 
     pub(crate) fn query_models(&self, cwd: &Path) -> Option<LiveModelQuery> {
@@ -853,7 +926,7 @@ impl RpcAgentBridge {
                         Ok(record) => record,
                         Err(error) => break Some(format!("Invalid agent RPC output: {error}")),
                     };
-                    let record = match chunks.accept(record) {
+                    let mut record = match chunks.accept(record) {
                         Ok(Some(record)) => record,
                         Ok(None) => continue,
                         Err(error) => break Some(error.into()),
@@ -987,7 +1060,9 @@ impl RpcAgentBridge {
                             continue;
                         }
                     }
-                    if worker_discovery.model_response(&record) {
+                    if worker_discovery.query_response(&mut record)
+                        || worker_discovery.model_response(&record)
+                    {
                         continue;
                     }
                     if record["type"] == "response" && record["command"] == "get_state" {
@@ -1212,6 +1287,7 @@ impl RpcAgentBridge {
                     }
                 };
                 reply_writer.close();
+                worker_discovery.queries.lock().clear();
                 worker_discovery
                     .models
                     .lock()
@@ -1708,11 +1784,22 @@ fn shell_result(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
     } else {
         ""
     };
+    let details = &record["result"]["details"];
+    let duration_ms = record["durationMs"]
+        .as_u64()
+        .or_else(|| details["wallTimeMs"].as_u64())
+        .or_else(|| details["durationMs"].as_u64());
     let outcome = super::ShellOutcome {
-        duration_ms: record["durationMs"].as_u64(),
-        exit_code: data["exit_code"].as_i64(),
-        cancelled: data["cancelled"] == true || last == "Command aborted",
-        timed_out: data["timed_out"] == true || last.starts_with("Command timed out after "),
+        duration_ms,
+        exit_code: data["exit_code"]
+            .as_i64()
+            .or_else(|| details["exitCode"].as_i64()),
+        cancelled: data["cancelled"] == true
+            || details["cancelled"] == true
+            || last == "Command aborted",
+        timed_out: data["timed_out"] == true
+            || details["timedOut"] == true
+            || last.starts_with("Command timed out after "),
         truncated: data["truncated"] == true
             || record["result"]["details"]["truncation"]["truncated"] == true,
     };
@@ -1788,6 +1875,8 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             }
             if let Some(event) = decode_tool_event(record) {
                 let shell = shell_result(record, &event);
+                events.extend(super::tool_diff(record, &event));
+                events.extend(crate::tool_rich::supplement(record, &event));
                 events.push(event);
                 events.extend(shell);
             }
@@ -2289,6 +2378,34 @@ mod tests {
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
+
+    #[test]
+    fn panel_responses_are_call_scoped_and_never_enter_the_transcript() {
+        let discovery = LiveDiscovery::default();
+        let request = |id: &str| {
+            let (reply, receiver) = smol::channel::bounded(1);
+            discovery.queries.lock().push(PendingQuery {
+                id: id.into(),
+                command: "get_jobs".into(),
+                reply,
+            });
+            receiver
+        };
+        let first = request("shob-panel-1");
+        let second = request("shob-panel-2");
+        let mut response = json!({"type":"response","id":"shob-panel-2","success":true,
+            "command":"get_jobs","data":{"running":3}});
+        assert!(discovery.query_response(&mut response));
+        assert_eq!(second.try_recv().unwrap().unwrap()["running"], 3);
+        assert!(first.is_empty());
+        assert!(discovery.query_response(&mut response));
+        response["id"] = json!("shob-panel-1");
+        response["command"] = json!("stop_job");
+        assert!(discovery.query_response(&mut response));
+        assert!(first.try_recv().unwrap().is_err());
+        response["id"] = json!("shob-session");
+        assert!(!discovery.query_response(&mut response));
+    }
 
     #[test]
     fn availability_ignores_mismatched_and_unsolicited_replies() {

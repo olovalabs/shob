@@ -319,6 +319,15 @@ pub mod task_list {
     #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
     pub struct TaskList {
         pub tasks: Vec<Task>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub phases: Vec<TaskPhase>,
+    }
+
+    #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+    pub struct TaskPhase {
+        pub name: String,
+        /// First task in the flat checklist, after removing abandoned work.
+        pub start: usize,
     }
 
     #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]

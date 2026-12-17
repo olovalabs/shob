@@ -123,6 +123,7 @@ impl AppState {
                                     .child(pane.display_title.clone()))
                                 .when(pane.chat.active && !pane.chat.has_inline_worker(), |title| {
                                     title.child(self.conversation_actions(pane_id, None, tokens, cx))
+                                        .child(self.agent_tools_button(pane_id, tokens, cx))
                                 }),
                         )
                         .child(

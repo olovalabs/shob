@@ -858,6 +858,16 @@ impl AppState {
         relation: ThreadRelation,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
+        self.create_related_thread_at(pane_id, relation, None, cx)
+    }
+
+    fn create_related_thread_at(
+        &mut self,
+        pane_id: usize,
+        relation: ThreadRelation,
+        before: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
         let source = self
             .pane_ref(pane_id)
             .filter(|pane| Self::thread_pane_is_chat(pane))
@@ -869,8 +879,15 @@ impl AppState {
             ThreadRelation::Fork => "Fork",
             ThreadRelation::SideChat => "Side chat",
         };
+        let at;
+        let prefix = if let Some(end) = before {
+            at = format!("{prefix} at #{end}");
+            at.as_str()
+        } else {
+            prefix
+        };
         let seed = if matches!(relation, ThreadRelation::Fork | ThreadRelation::SideChat) {
-            let (history, _) = thread_transcript_page(&source.chat.messages, None);
+            let (history, _) = thread_transcript_page(&source.chat.messages, before);
             (!history.is_empty()).then(|| serde_json::Value::Array(history).to_string())
         } else {
             None
@@ -994,6 +1011,17 @@ impl AppState {
     }
 }
 
+fn thread_transcript_role(message: &ChatMessage) -> Option<&'static str> {
+    if message.text.is_empty() {
+        return None;
+    }
+    match message.role {
+        ChatRole::User => Some("user"),
+        ChatRole::Assistant | ChatRole::Plan if !message.streaming => Some("assistant"),
+        _ => None,
+    }
+}
+
 fn thread_transcript_page(
     messages: &[Arc<ChatMessage>],
     before: Option<usize>,
@@ -1005,14 +1033,9 @@ fn thread_transcript_page(
     let floor = end.saturating_sub(256);
     let mut next = floor;
     for (offset, message) in messages[floor..end].iter().enumerate().rev() {
-        let role = match message.role {
-            ChatRole::User => "user",
-            ChatRole::Assistant | ChatRole::Plan if !message.streaming => "assistant",
-            _ => continue,
-        };
-        if message.text.is_empty() {
+        let Some(role) = thread_transcript_role(message) else {
             continue;
-        }
+        };
         let pos = floor + offset;
         if remaining == 0 || result.len() == 24 {
             next = pos + 1;
@@ -1063,6 +1086,37 @@ mod thread_coordination_tests {
         assert_eq!(older[0]["text"], "original task");
         assert_eq!(older[1]["position"], 1);
         assert_eq!(cursor, None);
+    }
+
+    #[test]
+    fn historical_fork_keeps_the_link_and_only_the_selected_context() {
+        let mut app = TestAppContext::new();
+        let (mut cx, state) = open_app(&mut app);
+        cx.update_window_entity(&state, |app, _, cx| {
+            app.settings.restore.agent_history = true;
+            let source = app.pane_mut(1).unwrap();
+            source.one_mode = true;
+            source.chat.active = true;
+            let uid = source.uid.clone();
+            source.chat.messages = vec![
+                Arc::new(ChatMessage::new(ChatRole::User, "earlier".into())),
+                Arc::new(ChatMessage::new(ChatRole::Assistant, "selected".into())),
+                Arc::new(ChatMessage::new(ChatRole::User, "later".into())),
+            ];
+            let fork = app.create_related_thread_at(1, ThreadRelation::Fork, Some(2), cx).unwrap();
+            let child = app.pane_ref(fork).unwrap();
+            assert!(!child.chat.running);
+            let saved = app.saved_workspace(cx);
+            let origin = saved.projects.iter().flat_map(|p| &p.sessions).flat_map(|s| &s.panes)
+                .find(|p| p.uid == child.uid).unwrap().chat.thread_origin.as_ref().unwrap();
+            assert_eq!(origin.parent, uid);
+            assert_eq!(origin.relation, ThreadRelation::Fork);
+            let history: Vec<serde_json::Value> =
+                serde_json::from_str(origin.seed.as_ref().unwrap()).unwrap();
+            assert_eq!(history.len(), 2);
+            assert_eq!(history[0]["text"], "earlier");
+            assert_eq!(history[1]["text"], "selected");
+        });
     }
 
     #[test]

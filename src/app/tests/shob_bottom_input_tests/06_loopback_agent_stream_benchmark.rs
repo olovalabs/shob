@@ -498,9 +498,9 @@ fn streaming_hot_path_microbench() {
             &big_input,
             serde_json::from_str(&big_input).ok().as_ref(),
         ));
-        black_box(tool_content_body(
+        black_box(chat_diff::Preview::input(
             "write",
-            serde_json::from_str(&big_input).ok().as_ref(),
+            &serde_json::from_str(&big_input).unwrap(),
         ));
     }
     let old_tool = start.elapsed();
@@ -510,7 +510,7 @@ fn streaming_hot_path_microbench() {
     for _ in 0..10_000 {
         black_box(&cached.view);
         black_box(cached.shell_command.as_ref());
-        black_box(cached.change_counts);
+        black_box(&cached.diff);
     }
     let new_tool = start.elapsed();
 

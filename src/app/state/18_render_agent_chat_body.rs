@@ -537,6 +537,7 @@ impl AppState {
                 rows.push(ChatRow::Worked {
                     start: cursor,
                     elapsed_ms: message.worked_ms,
+                    report: message.worked_report.clone(),
                     outcome,
                     open,
                     has_details,
@@ -583,7 +584,7 @@ impl AppState {
                 continue;
             }
             if message.role == ChatRole::Thinking || (message.role == ChatRole::Tool
-                && message.tool.as_ref().is_some_and(|tool| tool.name != "codemode" && !chat_batch::is_batch(&tool.name)))
+                && message.tool.as_ref().is_some_and(|tool| tool.groups_with_activity()))
             {
                 let start = cursor;
                 let mut has_live_reasoning = false;
@@ -594,7 +595,7 @@ impl AppState {
                     if message.role == ChatRole::Thinking {
                         has_live_reasoning |= message.streaming;
                     } else if let Some(tool) = message.tool.as_ref().filter(|tool| {
-                        message.role == ChatRole::Tool && tool.workers.is_empty() && tool.name != "codemode" && !chat_batch::is_batch(&tool.name)
+                        message.role == ChatRole::Tool && tool.workers.is_empty() && tool.groups_with_activity()
                     }) {
                         running_calls += usize::from(tool.state == ToolState::Running);
                     } else { break; }
@@ -740,6 +741,7 @@ impl AppState {
             ChatRow::Worked {
                 start,
                 elapsed_ms,
+                report,
                 outcome,
                 open,
                 has_details,
@@ -793,6 +795,9 @@ impl AppState {
                     .child(div().debug_selector(|| "worked-turn-label".into()).min_w_0().truncate()
                         .when(*outcome == Some("Failed"), |label| label.text_color(tokens.block_failure))
                         .child(label))
+                    .when_some(report.clone(), |header, report| header.child(
+                        div().debug_selector(|| "turn-report".into()).min_w_0().truncate().text_size(px(12.)).child(report)
+                    ))
                     .when(*has_details, |header| header.child(tool_activity_chevron(*open, tokens)))
                     .into_any_element()
             }

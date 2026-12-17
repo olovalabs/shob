@@ -58,8 +58,10 @@ impl SessionTitleRequest {
                 instructions,
                 &prompt,
                 Duration::from_secs(20),
+                MAX_DICTATION_BYTES,
             )
             .await
+            .ok()
             .as_deref()
             .and_then(title_line);
             if send.try_send(title).is_ok() {
@@ -125,6 +127,24 @@ pub(crate) async fn clean_up_dictation(
         Some(DICTATION_CLEANUP_INSTRUCTIONS),
         &prompt,
         Duration::from_secs(10),
+        MAX_DICTATION_BYTES,
+    )
+    .await
+    .ok()
+}
+
+pub(crate) async fn compare(selector: String, prompt: &str) -> Result<String, String> {
+    // Match global provider discovery, not a project's local configuration.
+    let directory = smol::unblock(tempfile::tempdir)
+        .await
+        .map_err(|err| format!("Could not isolate the request: {err}"))?;
+    complete(
+        directory.path().to_owned(),
+        selector,
+        Some("Answer the user's prompt directly. You have no tools or workspace access."),
+        prompt,
+        Duration::from_secs(120),
+        64 * 1024,
     )
     .await
 }
@@ -135,10 +155,11 @@ async fn complete(
     instructions: Option<&'static str>,
     prompt: &str,
     timeout: Duration,
-) -> Option<String> {
+    reply_limit: usize,
+) -> Result<String, String> {
     let work = async {
         let mut child = smol::unblock(move || {
-            let mut command = crate::omp_runtime::command().ok()?;
+            let mut command = crate::omp_runtime::command()?;
             command.current_dir(cwd);
             #[cfg(windows)]
             {
@@ -157,36 +178,46 @@ async fn complete(
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
                 .spawn()
-                .ok()
+                .map_err(|err| format!("Cannot start the model worker: {err}"))
         })
         .await?;
         // Pipe private text rather than exposing it in argv or parsing it as @file arguments.
         child
             .stdin
-            .take()?
+            .take()
+            .ok_or("Missing model worker input")?
             .write_all(prompt.as_bytes())
             .await
-            .ok()?;
-        let mut reply = String::new();
+            .map_err(|_| "Cannot send the prompt to the model worker.")?;
+        let mut reply = Vec::new();
         // Allow one trailing newline from OMP's text output.
         child
             .stdout
-            .take()?
-            .take((MAX_DICTATION_BYTES + 2) as u64)
-            .read_to_string(&mut reply)
+            .take()
+            .ok_or("Missing model worker output")?
+            .take((reply_limit + 2) as u64)
+            .read_to_end(&mut reply)
             .await
-            .ok()?;
-        if reply.len() > MAX_DICTATION_BYTES + 1 || !child.status().await.ok()?.success() {
-            return None;
+            .map_err(|_| "Cannot read the model response.")?;
+        if reply.len() > reply_limit && (reply.len() != reply_limit + 1 || !reply.ends_with(b"\n"))
+        {
+            return Err(format!("The response exceeded {} KiB.", reply_limit / 1024));
         }
+        if !child.status().await.is_ok_and(|status| status.success()) {
+            return Err("Request failed. Check the model, provider connection and quota.".into());
+        }
+        let mut reply = String::from_utf8(reply).map_err(|_| "Invalid model response.")?;
         reply.truncate(reply.trim_end().len());
         let start = reply.len() - reply.trim_start().len();
         reply.drain(..start);
-        (!reply.is_empty() && reply.len() <= MAX_DICTATION_BYTES).then_some(reply)
+        if reply.is_empty() {
+            return Err("No usable text was returned.".into());
+        }
+        Ok(reply)
     };
     smol::future::race(work, async {
         smol::Timer::after(timeout).await;
-        None
+        Err("The model request timed out.".into())
     })
     .await
 }

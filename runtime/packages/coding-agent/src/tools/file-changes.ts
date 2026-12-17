@@ -41,6 +41,15 @@ function boundCardText(text: string): string {
 	return `${text.slice(0, cut > 0 ? cut : MAX_CHANGE_CARD_CHARS)}\n… (truncated)`;
 }
 
+/** The bounded, numbered diff shared by direct writes and changes made inside other tools. */
+export async function fileChangeDiff(path: string, before: string, after: string) {
+	if (before.length + after.length > MAX_DIFF_INPUT_CHARS || before.includes("\0") || after.includes("\0")) {
+		return null;
+	}
+	const preview = await editDiffPreview(normalizeText(before), normalizeText(after), path, MAX_DIFF_LINE_EDITS);
+	return preview ? { diff: boundCardText(preview.diff), firstChangedLine: preview.firstChangedLine } : null;
+}
+
 /** One changed file's card and the length of its text (diff or written content). */
 interface ChangeCard {
 	dispatch: ToolCommandDispatch;
@@ -61,13 +70,10 @@ async function fileChangeCard({ path, before, after }: FileChange): Promise<Chan
 			chars: content.length,
 		};
 	}
-	const preview =
-		before.length + (after?.length ?? 0) <= MAX_DIFF_INPUT_CHARS
-			? await editDiffPreview(normalizeText(before), normalizeText(after ?? ""), path, MAX_DIFF_LINE_EDITS)
-			: null;
+	const preview = await fileChangeDiff(path, before, after ?? "");
 	const deleted = after === null ? ({ op: "delete" } as const) : {};
 	const inner: EditToolDetails = preview
-		? { diff: boundCardText(preview.diff), firstChangedLine: preview.firstChangedLine, path, ...deleted }
+		? { ...preview, path, ...deleted }
 		: { diff: "", diffOmitted: true, path, ...deleted };
 	return {
 		dispatch: { tool: "edit", mode: "execute", exitCode: 0, args: { path, ...deleted }, inner },

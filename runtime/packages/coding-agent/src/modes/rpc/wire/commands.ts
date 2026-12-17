@@ -100,6 +100,46 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 
 	{ name: "get_state", doc: "Snapshot the session state.", result: "SessionState" },
 	{
+		name: "get_context_breakdown",
+		doc: "Read the active model's token usage by context category.",
+		result: {
+			contextWindow: "number",
+			anchored: "boolean",
+			usedTokens: "number",
+			systemPromptTokens: "number",
+			systemToolsTokens: "number",
+			systemContextTokens: "number",
+			instructionFilesTokens: "number",
+			skillsTokens: "number",
+			messagesTokens: "number",
+		},
+		nullable: true,
+	},
+	{
+		name: "get_jobs",
+		doc: "Page through running and recent background jobs with a read-only log tail for the selected key.",
+		params: { "key?": "string", "offset?": "number.integer" },
+		result: {
+			running: "number.integer",
+			total: "number.integer",
+			offset: "number.integer",
+			rows: "BackgroundJob[]",
+			"detail?": "BackgroundJobDetail",
+		},
+	},
+	{
+		name: "stop_job",
+		doc: "Stop a running background job by its connection and generation specific key.",
+		params: { key: "string" },
+		result: { cancelled: "boolean" },
+	},
+	{
+		name: "shob_manage",
+		doc: "Manage skills, memory and MCP servers for the current desktop session.",
+		params: { action: "string", "params?": "Record<string, string>" },
+		result: "ShobManageResult",
+	},
+	{
 		name: "set_fast_mode",
 		doc: "Enable or disable fast mode for the session.",
 		params: { enabled: "boolean" },

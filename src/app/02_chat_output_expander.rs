@@ -192,80 +192,6 @@ fn shell_command(input: &str, parsed: Option<&serde_json::Value>) -> String {
         })
 }
 
-fn tool_content_body(name: &str, parsed: Option<&serde_json::Value>) -> Option<String> {
-    if name == "codemode" {
-        return parsed?.get("code")?.as_str().map(str::to_owned);
-    }
-    let lower = name.to_ascii_lowercase();
-    if !matches!(
-        lower.as_str(),
-        "write"
-            | "write_file"
-            | "create_file"
-            | "edit"
-            | "str_replace"
-            | "str_replace_editor"
-            | "patch"
-            | "apply_patch"
-    ) {
-        return None;
-    }
-    let object = parsed?.as_object()?;
-    let field = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|key| object.get(*key).and_then(serde_json::Value::as_str))
-    };
-    if let Some(content) = field(&["patch", "patchText", "patch_text", "diff"]) {
-        return Some(content.to_owned());
-    }
-    if matches!(lower.as_str(), "write" | "write_file" | "create_file") {
-        return field(&["content", "text"]).map(str::to_owned);
-    }
-    let mut diff = String::new();
-    let decoded = object
-        .get("edits")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|edits| serde_json::from_str::<serde_json::Value>(edits).ok());
-    if let Some(edits) = decoded
-        .as_ref()
-        .or_else(|| object.get("edits"))
-        .and_then(serde_json::Value::as_array)
-    {
-        for edit in edits {
-            append_tool_edit(&mut diff, edit);
-        }
-    } else {
-        append_tool_edit(&mut diff, parsed?);
-    }
-    if diff.is_empty() {
-        field(&["content", "newString", "new_string", "newText", "new_text"]).map(str::to_owned)
-    } else {
-        Some(diff)
-    }
-}
-
-fn append_tool_edit(diff: &mut String, edit: &serde_json::Value) {
-    let field = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|key| edit.get(*key).and_then(serde_json::Value::as_str))
-    };
-    let old = field(&["oldString", "old_string", "oldText", "old_text"]);
-    let new = field(&["newString", "new_string", "newText", "new_text"]);
-    let (Some(old), Some(new)) = (old, new) else {
-        return;
-    };
-    diff.push_str("@@\n");
-    for (prefix, text) in [('-', old), ('+', new)] {
-        for line in text.split_inclusive('\n') {
-            diff.push(prefix);
-            diff.push_str(line);
-            if !line.ends_with('\n') {
-                diff.push('\n');
-            }
-        }
-    }
-}
-
 fn tool_input_change_counts(
     name: &str,
     title: &str,
@@ -275,26 +201,13 @@ fn tool_input_change_counts(
     if input_bytes > TOOL_OUTPUT_PREVIEW_BYTES || !matches!(title, "Edit" | "Patch") {
         return None;
     }
-    let diff = tool_content_body(name, input)?;
-    if diff.len() > TOOL_OUTPUT_PREVIEW_BYTES {
-        return None;
-    }
-    let mut counts = (0, 0);
-    let mut in_hunk = false;
-    for line in diff.lines() {
-        if line.starts_with("@@") {
-            in_hunk = true;
-        } else if line.starts_with("diff ") || line.starts_with("*** ") {
-            in_hunk = false;
-        } else if in_hunk {
-            match line.as_bytes().first() {
-                Some(b'+') => counts.0 += 1,
-                Some(b'-') => counts.1 += 1,
-                _ => {}
-            }
-        }
-    }
-    (counts != (0, 0)).then_some(counts)
+    chat_diff::Preview::input(name, input?)?.files.iter().try_fold(
+        (0, 0),
+        |(added, removed), file| {
+            let (a, r) = file.counts?;
+            Some((added + a, removed + r))
+        },
+    )
 }
 
 fn style_auth_input(input: Input, tokens: ThemeTokens, focused: bool) -> Input {
@@ -361,7 +274,7 @@ fn codemode_call_rows(
             let mut step = div().min_w_0();
             if call.detail().is_some() {
                 let expanded = tool.expanded_calls.get(child).copied().unwrap_or(false);
-                step = step.child(codemode_detail_button(
+                step = step.child(tool_detail_button(
                     row,
                     ChatRowTarget { pane_id, worker },
                     index,
@@ -380,7 +293,7 @@ fn codemode_call_rows(
         }))
 }
 
-fn codemode_detail_button(
+fn tool_detail_button(
     row: Div,
     target: ChatRowTarget,
     index: usize,
@@ -1105,10 +1018,20 @@ fn tool_activity_file(
     {
         return None;
     }
-    let id = id();
+    Some(tool_file_link(pane_id, id(), target, false, tokens, host))
+}
+
+fn tool_file_link(
+    pane_id: usize,
+    id: SharedString,
+    target: &str,
+    full_path: bool,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> Div {
     let path = PathBuf::from(target);
     let key_path = path.clone();
-    Some(div().min_w_0().child(
+    div().min_w_0().child(
         div()
             .id(id.clone())
             .debug_selector(move || id.to_string())
@@ -1118,7 +1041,7 @@ fn tool_activity_file(
             .min_w_0()
             .truncate()
             .underline()
-            .text_color(tokens.chat().muted)
+            .text_color(if full_path { tokens.link } else { tokens.chat().muted })
             .hover(move |style| style.text_color(tokens.chat().foreground))
             .focus_visible(move |style| style.text_color(tokens.chat().foreground))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1131,8 +1054,8 @@ fn tool_activity_file(
                     open_tool_activity_file(this, pane_id, &key_path, window, cx);
                 }
             }))
-            .child(file_name(target).to_owned()),
-    ))
+            .child(if full_path { target } else { file_name(target) }.to_owned()),
+    )
 }
 
 fn open_tool_activity_file(
@@ -1360,6 +1283,9 @@ fn chat_tool_header(
         Some(_) if running => ("Running tools", ""),
         _ => (label, single.and_then(|call| call.target.as_deref()).unwrap_or(&view.subtitle)),
     };
+    let diff = tool.visible_diff();
+    let target = diff.and_then(|diff| diff.files.first())
+        .map(|file| file.path.as_str()).filter(|path| !path.is_empty()).unwrap_or(target);
     let file = tool_activity_file(pane_id, || format!("{prefix}tool-file-{pane_id}-{index}").into(),
         call_title.as_deref().unwrap_or(&view.title), target, tokens, host);
     let tip = tool_activity_label(label, query, target);
@@ -1409,12 +1335,16 @@ fn chat_tool_header(
         .child(tool_activity_icon(icon).when(failed || failed_calls > 0, |icon| icon.text_color(tokens.block_failure)))
         .child(title)
         .children(file)
+        .when_some(diff, |row, diff| {
+            let counts = diff.files.iter().try_fold((0, 0), |(a, r), file| {
+                file.counts.map(|(added, removed)| (a + added, r + removed))
+            });
+            row.when(diff.files.len() > 1, |row| row.child(format!("+{} more", diff.files.len() - 1)))
+                .when_some(counts.filter(|_| !diff.truncated), |row, counts| row.child(tool_edit_stat(counts, tokens)))
+        })
         .children(single.and_then(|call| codemode_call_status(call, tokens)))
         .when(running && (tool.display.acp_kind.is_some() || activity == ToolActivity::Other), |row| {
             row.child(div().flex_shrink_0().child("Running…"))
-        })
-        .when_some(tool.display.change_counts.filter(|_| tool.state == ToolState::Completed), |row, counts| {
-            row.child(tool_edit_stat(counts, tokens))
         })
         .when(calls.len() > 1 && failed_calls > 0, |row| row.child(div().flex_shrink_0().text_color(tokens.block_failure)
             .child(format!("· {failed_calls} failed"))))
@@ -1508,7 +1438,7 @@ fn chat_tool_header(
                         )),
                 )
         })
-        .when(expanded || summary.is_some() || batch_summary.is_some(), |row| {
+        .when(expanded || diff.is_some() || summary.is_some() || batch_summary.is_some() || !tool.output.is_empty() || tool.image.is_some(), |row| {
             row.child(tool_activity_chevron(expanded, tokens))
         });
 
