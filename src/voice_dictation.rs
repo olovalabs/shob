@@ -93,6 +93,8 @@ mod desktop {
     const TAIL_FRAMES: usize = 80 / FRAME_MS;
     const SILENCE_FRAMES: usize = 560 / FRAME_MS;
     const MAX_SEGMENT_FRAMES: usize = 10_000 / FRAME_MS;
+    const PREFER_PAUSE_AFTER: usize = 8_000 / FRAME_MS;
+    const SPLIT_PAUSE_FRAMES: usize = 192 / FRAME_MS;
     const MAX_RECORDING_FRAMES: usize = 300_000 / FRAME_MS;
     const DECODE_BACKLOG_FRAMES: usize = 4_000 / FRAME_MS;
     // 90 seconds of 16 kHz mono PCM is 2.88 MB. Keep the ordinary 4-second
@@ -367,8 +369,12 @@ mod desktop {
         }
     }
 
+    const DETECTOR_TARGET_PEAK: f32 = 1024.0;
+    const MAX_DETECTOR_GAIN: f32 = 32.0;
+
     struct SpeechDetector {
         detector: Box<earshot::Detector>,
+        peak: f32,
         voiced: bool,
     }
 
@@ -376,6 +382,7 @@ mod desktop {
         fn default() -> Self {
             Self {
                 detector: earshot::Detector::default_boxed(),
+                peak: DETECTOR_TARGET_PEAK,
                 voiced: false,
             }
         }
@@ -383,7 +390,21 @@ mod desktop {
 
     impl SpeechDetector {
         fn predict(&mut self, samples: &[i16; FRAME_SAMPLES]) -> bool {
-            let score = self.detector.predict_i16(samples);
+            // Only lift quiet input for Earshot. Keep the meter and decoder on original PCM.
+            let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+            // Start at unity even after digital silence; a sudden boost can trigger on noise.
+            self.peak = if peak == 0 {
+                DETECTOR_TARGET_PEAK
+            } else {
+                (self.peak * 0.95).max(f32::from(peak))
+            };
+            let score = if self.peak < DETECTOR_TARGET_PEAK {
+                let gain = (DETECTOR_TARGET_PEAK / self.peak).min(MAX_DETECTOR_GAIN);
+                let lifted = samples.map(|s| (f32::from(s) * gain) as i16);
+                self.detector.predict_i16(&lifted)
+            } else {
+                self.detector.predict_i16(samples)
+            };
             self.voiced = score >= if self.voiced { 0.35 } else { 0.5 };
             self.voiced
         }
@@ -430,7 +451,10 @@ mod desktop {
             self.silence = if voiced { 0 } else { self.silence + 1 };
             self.voiced_frames += usize::from(voiced);
             self.since_preview += 1;
-            if self.silence >= SILENCE_FRAMES || self.pcm.len() >= MAX_SEGMENT_FRAMES * FRAME_BYTES
+            let frames = self.pcm.len() / FRAME_BYTES;
+            if self.silence >= SILENCE_FRAMES
+                || (frames >= PREFER_PAUSE_AFTER && self.silence >= SPLIT_PAUSE_FRAMES)
+                || frames >= MAX_SEGMENT_FRAMES
             {
                 Some(true)
             } else if voiced && self.has_speech() && self.since_preview >= PREVIEW_FRAMES {
@@ -816,6 +840,35 @@ mod desktop {
             }
             assert_eq!(segment.push(voice, true), Some(true));
             assert_eq!(segment.samples().len(), voice_cpp::MAX_PCM_BYTES);
+        }
+
+        #[test]
+        fn long_dictation_splits_on_a_pause_before_the_hard_limit() {
+            let mut segment = Segment::default();
+            for _ in 0..PREFER_PAUSE_AFTER {
+                assert_ne!(segment.push([1; FRAME_BYTES], true), Some(true));
+            }
+            for _ in 1..SPLIT_PAUSE_FRAMES {
+                assert_eq!(segment.push([0; FRAME_BYTES], false), None);
+            }
+            assert_eq!(segment.push([0; FRAME_BYTES], false), Some(true));
+            assert_eq!(
+                segment.samples().len(),
+                (PREFER_PAUSE_AFTER + TAIL_FRAMES) * FRAME_BYTES
+            );
+        }
+
+        #[test]
+        fn quiet_background_noise_does_not_start_dictation() {
+            let mut detector = SpeechDetector::default();
+            let mut seed = 42u32;
+            for _ in 0..MAX_SEGMENT_FRAMES {
+                let samples = std::array::from_fn(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (seed >> 24) as i16 - 128
+                });
+                assert!(!detector.predict(&samples));
+            }
         }
 
         #[test]
