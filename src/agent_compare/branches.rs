@@ -124,7 +124,12 @@ impl Compare {
                     app.create_related_thread_at(selected, Relation::Fork, before, cx)?
                 }
             };
-            window.close_dialog(cx);
+            if !app
+                .active_session()
+                .is_some_and(|session| session.kind == crate::SessionKind::Agent)
+            {
+                window.close_dialog(cx);
+            }
             app.open_thread_pane(id, window, cx);
             if app
                 .pane_ref(id)

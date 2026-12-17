@@ -672,8 +672,13 @@ impl Progress {
         let pane_id = self.pane_id;
         let id = worker.id.clone();
         let open = move |window: &mut Window, cx: &mut App| {
-            window.close_dialog(cx);
             let _ = owner.update(cx, |app, cx| {
+                if !app
+                    .active_session()
+                    .is_some_and(|session| session.kind == crate::SessionKind::Agent)
+                {
+                    window.close_dialog(cx);
+                }
                 app.open_worker_view(pane_id, index, &id, window, cx)
             });
         };

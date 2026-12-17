@@ -826,7 +826,7 @@ impl AppState {
                 "D",
                 Self::open_project_diff,
             )),
-            pane.chat.context_usage.has_usage().then_some((
+            Some((
                 "tool-panel-choose-context",
                 "Context",
                 Some(session_context::CONTEXT_ICON),

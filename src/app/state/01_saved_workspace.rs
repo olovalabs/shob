@@ -699,7 +699,7 @@ impl AppState {
                             || !pane.chat.messages.is_empty()
                             || pane.chat.shob_session_id.is_some();
                     }
-                    pane.context_tab_open = saved_pane.context_tab_open && pane.chat.context_usage.has_usage();
+                    pane.context_tab_open = saved_pane.context_tab_open;
                     pane.context_tab_selected = pane.context_tab_open && saved_pane.context_tab_selected;
                     pane.subagents_tab_open = saved_subagents.open && pane.chat.visible_messages().iter()
                         .any(|message| message.tool.as_ref().is_some_and(|tool| !tool.workers.is_empty()));

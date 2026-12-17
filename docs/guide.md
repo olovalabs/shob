@@ -26,7 +26,7 @@ In agent chat, writes and edits show a diff while the tool works. On success the
 
 Expand a tool call to inspect source lines, grouped matches, directories, web results, test failures, Git changes, notebook results or MCP arguments. **Raw output** shows the underlying text. Shell commands open while running. The **Worked** line summarizes reported changes, tests and costs. Diagnostics appear when the tool supplies them. Click an image to enlarge it. For privacy, Shob keeps only the four most recent tool image previews per pane in memory, not in its conversation log. The agent’s own session may retain images.
 
-Open **Tools** in the chat header:
+In agent chat, open **Context → Tools** in the right panel. Activity, Jobs and Changes are always visible. Open **More** for Developer tools, Compare and Manage. Switch back to **Overview** for usage and exports. In a terminal split, choose **⋯ → Agent tools** instead.
 
 - **Activity** shows the timeline, task progress, parallel agents, their relationships and summaries of visible reasoning.
 - **Jobs** inspects and stops background work in the connected bundled agent. **Manage** uses that same connection for memory, skill discovery and installation, and MCP servers. Review publishers and commands before installing or enabling anything.
@@ -279,7 +279,7 @@ The Context panel shows usage reported by the CLI; fields the CLI doesn’t repo
 
 The usage line shows conversation totals as the provider reports them: **↑** uncached input, **↓** output, **R** cache reads, **W** cache writes, **CH** cache hit rate, and estimated USD cost. Cache hit rate is reads divided by all prompt tokens (input + reads + writes). Hover for exact counts and reasoning tokens when available. Some providers only send counts when a response finishes.
 
-The context ring and **Context** surface appear when a model first reports tokens used, even before the turn ends. Click the ring to inspect usage, context categories, estimated transcript sizes, output rate, cache hits and per-model costs. Unavailable values show as `—`. Inspect raw transcript records or export the conversation as JSON or offline HTML. Exports may contain private prompts and tool output. **Subagents** appears in the surface picker once the conversation has workers.
+The **Context** surface is available before the first reply. The context ring appears when a model first reports tokens used, even before the turn ends. Click the ring to inspect usage, context categories, estimated transcript sizes, output rate, cache hits and per-model costs. Unavailable values show as `—`. Inspect raw transcript records or export the conversation as JSON or offline HTML. Exports may contain private prompts and tool output. **Subagents** appears in the surface picker once the conversation has workers.
 
 Ask naturally in Agent chat, for example `Open http://localhost:3000 and check that the sign-in form renders`. The agent can use the built-in Browser when needed outside Plan Mode. `@browser` is optional. **Browser actions, including clicks and form submissions, run without Shob confirmation** even in **Ask for approval** mode. Other tools, including the shell, still follow the chat's approval mode. External adapters may enforce their own permissions.
 

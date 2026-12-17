@@ -132,9 +132,9 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         cx.debug_bounds("tool-panel-choose-browser").is_some(),
         cfg!(embedded_browser)
     );
-    assert!(cx.debug_bounds("tool-panel-choose-context").is_none());
+    assert!(cx.debug_bounds("tool-panel-choose-context").is_some());
     assert!(cx.debug_bounds("tool-panel-choose-subagents").is_none());
-    cx.simulate_keystrokes("c s a");
+    cx.simulate_keystrokes("s a");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-panel-chooser").is_some());
     app_state.read_with(&cx, |state, _| {

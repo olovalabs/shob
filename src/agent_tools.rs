@@ -1,51 +1,46 @@
 use super::*;
 use gpui::{AnyView, WeakEntity};
 use gpui_component::button::ButtonVariants as _;
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 type Mount = fn(WeakEntity<AppState>, usize, &mut Window, &mut App) -> AnyView;
 
 struct Page {
     id: &'static str,
     title: &'static str,
-    subtitle: &'static str,
     mount: Mount,
 }
 
+const PRIMARY: usize = 3;
 const PAGES: &[Page] = &[
     Page {
         id: "tools-progress",
         title: "Activity",
-        subtitle: "Timeline, tasks and agents",
         mount: agent_progress::panel,
     },
     Page {
         id: "tools-jobs",
         title: "Jobs",
-        subtitle: "Background processes",
         mount: agent_jobs::panel,
     },
     Page {
         id: "tools-history",
         title: "Changes",
-        subtitle: "History and checkpoints",
         mount: agent_history::panel,
     },
     Page {
         id: "tools-dev",
         title: "Developer tools",
-        subtitle: "Problems, symbols and debug",
         mount: agent_devtools::panel,
     },
     Page {
         id: "tools-compare",
         title: "Compare",
-        subtitle: "Models and branches",
         mount: agent_compare::panel,
     },
     Page {
         id: "tools-manage",
         title: "Manage",
-        subtitle: "Memory, skills and MCP",
         mount: agent_manage::panel,
     },
 ];
@@ -68,50 +63,26 @@ impl AppState {
             .ok_or_else(|| "Start a conversation with the bundled agent to connect.".to_owned())?
             .agent_query(request)
     }
-
-    pub(crate) fn agent_tools_button(
-        &self,
-        pane_id: usize,
-        tokens: ThemeTokens,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let owner = cx.weak_entity();
-        div()
-            .debug_selector(|| "agent-tools-button".into())
-            .flex_none()
-            .child(
-                Button::new(("agent-tools", pane_id))
-                    .ghost()
-                    .compact()
-                    .h(px(27.))
-                    .px(px(7.))
-                    .tooltip("Agent tools")
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .text_color(tokens.text_secondary)
-                            .child(
-                                gpui_component::Icon::new(gpui_component::IconName::SquareTerminal)
-                                    .size(px(15.)),
-                            )
-                            .child("Tools"),
-                    )
-                    .on_click(move |_, window, cx| open(owner.clone(), pane_id, window, cx)),
-            )
-    }
 }
 
-pub(super) fn open(owner: WeakEntity<AppState>, pane_id: usize, window: &mut Window, cx: &mut App) {
-    let panel = (PAGES[0].mount)(owner.clone(), pane_id, window, cx);
-    let view = cx.new(|_| AgentTools {
-        owner,
-        pane_id,
-        selected: 0,
-        panel,
-    });
+pub(super) fn dock(
+    pane_id: usize,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> impl IntoElement {
+    let owner = cx.weak_entity();
+    window.use_keyed_state(("context-tools", pane_id), cx, move |window, cx| {
+        AgentTools::new(owner, pane_id, window, cx)
+    })
+}
+
+pub(super) fn open_split(
+    owner: WeakEntity<AppState>,
+    pane_id: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = cx.new(|cx| AgentTools::new(owner, pane_id, window, cx));
     window.open_dialog(cx, move |dialog, window, _| {
         let viewport = window.viewport_size();
         let width = (viewport.width - px(32.)).clamp(px(160.), px(1090.));
@@ -125,26 +96,20 @@ pub(super) fn open(owner: WeakEntity<AppState>, pane_id: usize, window: &mut Win
 }
 
 impl Render for AgentTools {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = *theme::active_tokens(cx);
-        let compact = window.viewport_size().width < px(850.);
         let mut nav = div()
             .id("agent-tools-navigation")
             .flex()
             .flex_none()
             .gap(px(4.))
-            .when(compact, |nav| {
-                nav.w_full().overflow_x_scroll().pb(px(8.)).border_b_1()
-            })
-            .when(!compact, |nav| {
-                nav.flex_col()
-                    .w(px(202.))
-                    .overflow_y_scroll()
-                    .pr(px(12.))
-                    .border_r_1()
-            })
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .pb(px(8.))
+            .border_b_1()
             .border_color(tokens.border_subtle);
-        for (i, page) in PAGES.iter().enumerate() {
+        for (i, page) in PAGES[..PRIMARY].iter().enumerate() {
             let selected = i == self.selected;
             let row = div()
                 .id(page.id)
@@ -153,8 +118,8 @@ impl Render for AgentTools {
                 .aria_label(page.title)
                 .tab_index(0)
                 .flex_none()
-                .px(px(10.))
-                .py(px(8.))
+                .px(px(7.))
+                .py(px(5.))
                 .rounded(px(7.))
                 .cursor_pointer()
                 .hover(move |row| row.bg(tokens.sidebar_item_hover))
@@ -172,15 +137,6 @@ impl Render for AgentTools {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(page.title),
                 )
-                .when(!compact, |row| {
-                    row.child(
-                        div()
-                            .mt(px(3.))
-                            .text_size(px(11.))
-                            .text_color(tokens.text_muted)
-                            .child(page.subtitle),
-                    )
-                })
                 .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     if matches!(event.keystroke.key.as_str(), "enter" | "space") {
@@ -190,12 +146,52 @@ impl Render for AgentTools {
                 }));
             nav = nav.child(row);
         }
+        let owner = cx.weak_entity();
+        let more = Button::new("tools-more-menu")
+            .ghost()
+            .small()
+            .tooltip("More tools")
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(13.))
+                    .text_color(if self.selected >= PRIMARY {
+                        tokens.link
+                    } else {
+                        tokens.text_secondary
+                    })
+                    .child(if self.selected >= PRIMARY {
+                        PAGES[self.selected].title
+                    } else {
+                        "More"
+                    })
+                    .child(svg().path("icons/chevron-down.svg").size(px(12.))),
+            )
+            .dropdown_menu(move |mut menu, _, _| {
+                for (i, page) in PAGES.iter().enumerate().skip(PRIMARY) {
+                    let owner = owner.clone();
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .id(page.id)
+                                .debug_selector(move || page.id.into())
+                                .child(page.title)
+                        })
+                        .on_click(move |_, window, cx| {
+                            let _ = owner.update(cx, |this, cx| this.select(i, window, cx));
+                        }),
+                    );
+                }
+                menu
+            });
         div()
             .size_full()
             .flex()
+            .flex_col()
             .gap(px(14.))
-            .when(compact, |body| body.flex_col())
-            .child(nav)
+            .child(nav.child(div().debug_selector(|| "tools-more".into()).child(more)))
             .child(
                 div()
                     .id("agent-tools-content")
@@ -210,6 +206,16 @@ impl Render for AgentTools {
 }
 
 impl AgentTools {
+    fn new(owner: WeakEntity<AppState>, pane_id: usize, window: &mut Window, cx: &mut App) -> Self {
+        let panel = (PAGES[0].mount)(owner.clone(), pane_id, window, cx);
+        Self {
+            owner,
+            pane_id,
+            selected: 0,
+            panel,
+        }
+    }
+
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected == index {
             return;

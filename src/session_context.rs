@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_bridge::{ContextUpdate, PiContextUsage, PiSessionStats};
+use gpui_component::Selectable as _;
 use serde::Serialize;
 use std::io::{self, BufWriter, Write};
 
@@ -242,6 +243,7 @@ impl MessageCounts {
 // Inspector navigation is disposable; the open/selected tab and transcript are saved.
 #[derive(Default)]
 pub(super) struct ContextView {
+    tools: bool,
     page: usize,
     expanded: std::collections::BTreeMap<usize, Option<SharedString>>,
     preview_pending: bool,
@@ -449,6 +451,7 @@ impl AppState {
                 .retain(|tab| *tab != crate::workspace_state::ToolPanelTab::Context);
             pane.context_tab_open = false;
             pane.context_tab_selected = false;
+            pane.chat.context_view.tools = false;
             pane.chat.context_view.expanded.clear();
             pane.chat.context_view.inspector = Default::default();
             if fallback_to_subagents {
@@ -568,6 +571,9 @@ impl AppState {
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
+                    if let Some(pane) = this.pane_mut(pane_id) {
+                        pane.chat.context_view.tools = false;
+                    }
                     this.show_context_tab(pane_id, window, cx);
                 }),
             )
@@ -754,6 +760,57 @@ impl AppState {
         let tokens = self.tokens(cx);
         let chat = &pane.chat;
         let view = &chat.context_view;
+        let mut tabs = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .p(px(8.))
+            .border_b_1()
+            .border_color(tokens.border_subtle);
+        for (id, label, tools) in [
+            ("context-overview", "Overview", false),
+            ("context-tools", "Tools", true),
+        ] {
+            let selected = view.tools == tools;
+            tabs = tabs.child(
+                div().debug_selector(move || id.into()).child(
+                    Button::new((id, pane_id))
+                        .small()
+                        .label(label)
+                        .when(selected, |button| button.selected(true))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(pane) = this.pane_mut(pane_id) {
+                                pane.chat.context_view.tools = tools;
+                                cx.notify();
+                            }
+                        })),
+                ),
+            );
+        }
+        let surface = div()
+            .id(("agent-context-surface", pane_id))
+            .debug_selector(|| "agent-context-surface".into())
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(tokens.pane_bg)
+            .child(tabs);
+        if view.tools {
+            return surface
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .p(px(12.))
+                        .overflow_hidden()
+                        .child(agent_tools::dock(pane_id, window, cx)),
+                )
+                .into_any_element();
+        }
         let counts = chat.context_counts();
         let ctx = &chat.context_usage;
         let latest = ctx.latest.as_ref();
@@ -831,8 +888,8 @@ impl AppState {
                     }
                 }))
         };
-        div().id(("agent-context-surface", pane_id)).debug_selector(|| "agent-context-surface".into())
-            .size_full().bg(tokens.pane_bg).overflow_y_scrollbar()
+        surface.child(div().id(("context-overview-scroll", pane_id))
+            .flex_1().min_h_0().overflow_y_scrollbar()
             .child(div().px(px(24.)).pt(px(22.)).pb(px(40.)).flex().flex_col().gap(px(40.)).text_size(px(13.))
                 .child(analytics::render(chat, tokens))
                 .child(inspector)
@@ -869,7 +926,7 @@ impl AppState {
                                         .font_family(mono.clone()).text_size(px(12.)).text_color(tokens.text_secondary)
                                         .child(TextView::plain(SharedString::from(format!("raw-context-{pane_id}-{index}")), preview.clone().unwrap_or_else(|| "Loading…".into()), window, cx)))
                                 })
-                        }))))))
+                        })))))))
             .into_any_element()
     }
 }

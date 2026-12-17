@@ -167,21 +167,52 @@ fn agent_tools_switches_panels_and_preserves_the_active_chat() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
-    let button = cx.debug_bounds("agent-tools-button").unwrap();
-    cx.simulate_click(button.center(), Modifiers::none());
+    assert!(cx.debug_bounds("agent-tools-button").is_none());
+    let open = cx.debug_bounds("open-tool-panel").unwrap();
+    cx.simulate_click(open.center(), Modifiers::none());
     cx.draw_frame().unwrap();
-    cx.background_executor.advance_clock(std::time::Duration::from_millis(300));
+    let context = cx.debug_bounds("tool-panel-choose-context").unwrap();
+    cx.simulate_click(context.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let tools = cx.debug_bounds("context-tools").unwrap();
+    cx.simulate_click(tools.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-panel-context-tab").is_some());
+    assert!(cx.debug_bounds("agent-context-surface").is_some());
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     for tab in ["tools-progress", "tools-jobs", "tools-history", "tools-dev", "tools-compare", "tools-manage"] {
+        if matches!(tab, "tools-dev" | "tools-compare" | "tools-manage") {
+            assert!(cx.debug_bounds(tab).is_none());
+            let more = cx.debug_bounds("tools-more").unwrap();
+            cx.simulate_click(more.center(), Modifiers::none());
+            cx.draw_frame().unwrap();
+            capture_chat_test(&mut cx, "tools-overflow.png");
+        }
         let bounds = cx.debug_bounds(tab).expect(tab);
         cx.simulate_click(bounds.center(), Modifiers::none());
         cx.draw_frame().unwrap();
         let body = cx.debug_bounds("agent-tools-content").unwrap();
-        assert!(body.size.width > px(450.) && body.size.height > px(300.), "{tab}: {body:?}");
+        let surface = cx.debug_bounds("agent-context-surface").unwrap();
+        let chat = cx.debug_bounds("agent-chat").unwrap();
+        assert!(surface.contains(&body.center()) && body.size.height > px(300.), "{tab}: {body:?}");
+        assert!(chat.origin.x + chat.size.width <= body.origin.x);
         capture_chat_test(&mut cx, &format!("{tab}.png"));
     }
-    cx.simulate_keystrokes("escape");
+    let overview = cx.debug_bounds("context-overview").unwrap();
+    cx.simulate_click(overview.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-tools-content").is_none());
+    assert!(cx.debug_bounds("context-export").is_some());
+    cx.simulate_resize(gpui::size(px(960.), px(720.)));
+    cx.draw_frame().unwrap();
+    let tools = cx.debug_bounds("context-tools").unwrap();
+    cx.simulate_click(tools.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let surface = cx.debug_bounds("agent-context-surface").unwrap();
+    assert!(surface.contains(&cx.debug_bounds("tools-more").unwrap().center()));
+    let close = cx.debug_bounds("close-context-tab").unwrap();
+    cx.simulate_click(close.center(), Modifiers::none());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-tools-content").is_none());
     assert_eq!(state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].chat.messages[0].text.clone()), "Check the renderer");
