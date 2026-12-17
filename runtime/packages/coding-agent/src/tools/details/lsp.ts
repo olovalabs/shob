@@ -31,6 +31,22 @@ export interface LspToolDetails {
 	action: string;
 	success: boolean;
 	request?: LspParams;
+	/** Resolved locations in server order, bounded for desktop rendering. Positions here are 1-based. */
+	locations?: {
+		uri: string;
+		displayPath?: string;
+		line: number;
+		column: number;
+		message?: string;
+		severity?: number;
+		/** Language-server metadata, present only for symbol search. */
+		name?: string;
+		kind?: number;
+		container?: string;
+		detail?: string;
+	}[];
+	locationCount?: number;
+	fileCount?: number;
 }
 
 /** Diagnostics and formatting status for one file. */

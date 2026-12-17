@@ -8,6 +8,7 @@ pub(super) struct PiRun {
     incomplete: Option<&'static str>,
     pub(super) retrying: bool,
     text: TextProjection,
+    drafts: crate::tool_draft::Stream,
 }
 
 // Corrections are rare. Never duplicate an unbounded stream or re-emit matching text.
@@ -80,7 +81,11 @@ impl PiRun {
                 self.text.sent.push_str(delta)
             }
             AgentEvent::Text(_) => self.text.split = true,
-            AgentEvent::Thinking(_) if !self.text.sent.is_empty() => self.text.split = true,
+            AgentEvent::Thinking(_) | AgentEvent::ToolDraft { .. }
+                if !self.text.sent.is_empty() =>
+            {
+                self.text.split = true
+            }
             _ => {}
         }
     }
@@ -93,10 +98,14 @@ impl PiRun {
         let mut events = Vec::new();
         match record["type"].as_str().unwrap_or_default() {
             "message_start" if record["message"]["role"] == "assistant" => {
+                events.extend(self.drafts.abandon());
                 self.text = TextProjection::default()
             }
             "message_update" => {
                 events = decode_event_with_model(record, model);
+                if let Some(draft) = self.drafts.observe(record, std::time::Instant::now()) {
+                    events.push(draft);
+                }
                 if let Some(event) = events.first() {
                     self.observe_delta(event);
                 }
@@ -119,10 +128,20 @@ impl PiRun {
                     }
                     _ => None,
                 };
+                if self.aborted || self.failure.is_some() || self.incomplete.is_some() {
+                    events.extend(self.drafts.abandon());
+                }
                 events.extend(std::mem::take(&mut self.text).reconcile(message));
                 events.extend(decode_event_with_model(record, model));
             }
+            "tool_execution_start" | "tool_execution_end" => {
+                if let Some(id) = record["toolCallId"].as_str() {
+                    self.drafts.forget(id);
+                }
+                events = decode_event_with_model(record, model);
+            }
             "auto_retry_start" | "summarization_retry_scheduled" => {
+                events.extend(self.drafts.abandon());
                 self.retrying = true;
                 let what = if record["type"] == "auto_retry_start" {
                     "request"

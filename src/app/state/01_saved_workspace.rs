@@ -31,9 +31,23 @@ impl AppState {
                     .sessions
                     .iter()
                     .map(|session| {
-                        let panes = session
+                        // A chat diff snapshots an edit already stored in chat history.
+                        // Don't restore it as a working-copy file or an empty terminal tab.
+                        let is_saved = |id| session.panes.iter().any(|pane| {
+                            pane.id == id && !pane.has_chat_edit_preview()
+                        });
+                        let mut edits = session.panes.iter().filter(|pane| pane.has_chat_edit_preview()).peekable();
+                        let tree = if edits.peek().is_none() {
+                            session.pane_tree.as_ref().map(save_pane_tree)
+                        } else {
+                            edits.fold(session.pane_tree.clone(), |tree, pane| {
+                                tree.and_then(|tree| tree.remove(pane.id))
+                            }).as_ref().map(save_pane_tree)
+                        };
+                        let panes: Vec<_> = session
                             .panes
                             .iter()
+                            .filter(|pane| !pane.has_chat_edit_preview())
                             .map(|pane| {
                                 let live = pane
                                     .input_state
@@ -78,11 +92,15 @@ impl AppState {
                                             .diff_preview
                                             .as_ref()
                                             .is_some_and(|view| !view.file_only),
-                                    tool_panel_tab: pane.tool_panel_tab,
+                                    tool_panel_tab: pane.tool_panel_tab.filter(|id| is_saved(*id)),
                                     tool_panel_order: self
                                         .ordered_tool_panel_tabs(pane.id)
                                         .into_iter()
-                                        .filter(|tab| *tab != workspace_state::ToolPanelTab::Plan)
+                                        .filter(|tab| match tab {
+                                            workspace_state::ToolPanelTab::Plan => false,
+                                            workspace_state::ToolPanelTab::Pane(id) => is_saved(*id),
+                                            _ => true,
+                                        })
                                         .collect(),
                                     tool_panel_hidden: pane.tool_panel_hidden,
                                     context_tab_open: pane.context_tab_open,
@@ -172,17 +190,13 @@ impl AppState {
                             title: session.title.to_string(),
                             display_title: session.display_title.to_string(),
                             logo: session.logo.to_string(),
-                            maximized_pane_id: session.maximized_pane_id,
+                            maximized_pane_id: session.maximized_pane_id.filter(|id| is_saved(*id)),
                             focused_pane: self
                                 .focused_pane_id
-                                .filter(|id| session.panes.iter().any(|pane| pane.id == *id))
-                                .or_else(|| session.panes.first().map(|pane| pane.id)),
-                            tree: session
-                                .pane_tree
-                                .as_ref()
-                                .map(save_pane_tree)
-                                .unwrap_or_else(|| workspace_state::SavedPaneNode::Leaf {
-                                    pane: session.panes.first().map(|pane| pane.id).unwrap_or(0),
+                                .filter(|id| is_saved(*id))
+                                .or_else(|| panes.first().map(|pane| pane.id)),
+                            tree: tree.unwrap_or_else(|| workspace_state::SavedPaneNode::Leaf {
+                                    pane: panes.first().map(|pane| pane.id).unwrap_or(0),
                                 }),
                             panes,
                         }
@@ -578,6 +592,7 @@ impl AppState {
                             request: 0,
                             file_request: 0,
                             file_view: None,
+                            chat_edit: None,
                             file_only: false,
                         });
                     }

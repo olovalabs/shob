@@ -55,6 +55,15 @@ export type RpcCommand =
 
 	// Prompting
 	| { id?: string; type: "prompt"; message: string; images?: ImageContent[]; streamingBehavior?: "steer" | "followUp" }
+	| { id?: string; type: "shob_plan"; enabled?: boolean }
+	| {
+			id?: string;
+			type: "shob_plan_prompt";
+			mode: "plan" | "approve";
+			revision?: string;
+			message: string;
+			images?: ImageContent[];
+	  }
 	| { id?: string; type: "steer"; message: string; images?: ImageContent[] }
 	| { id?: string; type: "follow_up"; message: string; images?: ImageContent[] }
 	| { id?: string; type: "remove_queued_message"; message: string; queue: "steering" | "followUp" }
@@ -480,6 +489,8 @@ export type RpcResponse =
 
 	// Prompting (async - events follow)
 	| { id?: string; type: "response"; command: "prompt"; success: true; data?: { agentInvoked: boolean } }
+	| { id?: string; type: "response"; command: "shob_plan_prompt"; success: true; data?: { agentInvoked: boolean } }
+	| { id?: string; type: "response"; command: "shob_plan"; success: true; data: { enabled: boolean } }
 	| { id?: string; type: "response"; command: "steer"; success: true }
 	| { id?: string; type: "response"; command: "follow_up"; success: true }
 	| {

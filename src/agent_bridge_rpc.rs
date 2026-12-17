@@ -736,7 +736,9 @@ impl RpcAgentBridge {
     ) -> Result<Self, String> {
         let events = Arc::new(EventQueue::default());
         let (request_tx, requests) = smol::channel::bounded(16);
-        let host = Arc::new(Host::new(cwd, trace_id, &browser, request_tx));
+        let mut host = Host::new(cwd, trace_id, &browser, request_tx);
+        host.native_plan = binary.is_none();
+        let host = Arc::new(host);
         let worker_host = host.clone();
         let (stop, stopped) = mpsc::sync_channel(4);
         let writer_stop = stop.clone();
@@ -1199,6 +1201,18 @@ impl RpcAgentBridge {
                         continue;
                     }
                     if !installed && record["type"] == "response" {
+                        if record["command"] == "shob_plan" && record["id"] == "shob-plan-control" {
+                            if record["success"] != true {
+                                let error = record["error"]
+                                    .as_str()
+                                    .unwrap_or("OMP Plan control is unavailable.");
+                                emit(
+                                    &reader_events,
+                                    AgentEvent::NativePlanError(error.chars().take(300).collect()),
+                                );
+                            }
+                            continue;
+                        }
                         if record["id"] == SESSION_STATS_ID
                             && record["command"] == "get_session_stats"
                         {
@@ -1332,7 +1346,7 @@ impl RpcAgentBridge {
                             if !installed && let AgentEvent::Usage(usage) = &event {
                                 accounting.observe(usage);
                             }
-                            if matches!(&event, AgentEvent::ToolStart{name,..}|AgentEvent::ToolUpdate{name,..} if name==crate::agent_plan::TOOL)
+                            if matches!(&event, AgentEvent::ToolStart{name,..}|AgentEvent::ToolUpdate{name,..} if name==crate::agent_plan::TOOL || (!installed && name == "propose"))
                             {
                                 continue;
                             }
@@ -1523,6 +1537,20 @@ impl RpcAgentBridge {
         Ok(())
     }
 
+    pub(crate) fn uses_native_plan(&self) -> bool {
+        self.binary.is_none()
+    }
+
+    pub(crate) fn set_native_plan(&self, enabled: bool) -> Option<Result<(), String>> {
+        if !self.uses_native_plan() || self.closed || self.session_id().is_none() {
+            return None;
+        }
+        Some(
+            self.writer
+                .send_json(json!({"type":"shob_plan","id":"shob-plan-control","enabled":enabled})),
+        )
+    }
+
     pub(crate) fn send_turn(
         &mut self,
         prompt: &str,
@@ -1530,6 +1558,7 @@ impl RpcAgentBridge {
         context: Option<String>,
         suffix: Option<Arc<str>>,
         mode: TurnMode,
+        plan_revision: Option<&str>,
         images: Arc<[Value]>,
     ) -> Result<(), String> {
         if self.closed {
@@ -1555,9 +1584,14 @@ impl RpcAgentBridge {
         self.prepare_thinking();
         self.next_id = self.next_id.wrapping_add(1);
         self.host.prompt_id.store(self.next_id, Ordering::Release);
+        let id = format!("shob-{}", self.next_id);
         let result =
-            self.writer
-                .send_prompt_with_images(format!("shob-{}", self.next_id), text, images);
+            if self.uses_native_plan() && (mode == TurnMode::Plan || plan_revision.is_some()) {
+                self.writer
+                    .send_native_plan(id, text, images, plan_revision.map(str::to_owned))
+            } else {
+                self.writer.send_prompt_with_images(id, text, images)
+            };
         if result.is_err() {
             self.host.active.store(false, Ordering::Release);
         } else if std::mem::take(&mut self.parked) {
@@ -1995,6 +2029,20 @@ fn shell_result(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
 fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> Vec<AgentEvent> {
     let mut events = Vec::new();
     match record["type"].as_str().unwrap_or("") {
+        "shob_plan_state" => {
+            if let Some(enabled) = record["enabled"].as_bool() {
+                events.push(AgentEvent::NativePlanState { enabled });
+            }
+        }
+        "shob_plan_review" => {
+            if let Some(plan) = record["revision"]
+                .as_str()
+                .zip(record["markdown"].as_str())
+                .and_then(|(id, markdown)| crate::agent_plan::Proposal::from_native(id, markdown))
+            {
+                events.push(AgentEvent::Plan(plan));
+            }
+        }
         "command_output" => {
             if let Some(text) = record["text"].as_str().filter(|text| !text.is_empty()) {
                 let end = text.floor_char_boundary(64 * 1024);
@@ -2060,7 +2108,11 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
                 let shell = shell_result(record, &event);
                 events.extend(super::tool_diff(record, &event));
                 events.extend(crate::tool_rich::supplement(record, &event));
+                let file_matches = crate::tool_file_activity::supplement(record, &event);
+                let lsp = crate::tool_lsp::supplement(record, &event);
                 events.push(event);
+                events.extend(file_matches);
+                events.extend(lsp);
                 events.extend(shell);
             }
         }
@@ -2474,7 +2526,15 @@ mod tests {
         let prompt = "x".repeat(4 * 1024 * 1024);
         let start = Instant::now();
         bridge
-            .send_turn(&prompt, None, None, None, TurnMode::Chat, Arc::default())
+            .send_turn(
+                &prompt,
+                None,
+                None,
+                None,
+                TurnMode::Chat,
+                None,
+                Arc::default(),
+            )
             .unwrap();
         let prompt_time = start.elapsed();
         let start = Instant::now();
@@ -2592,6 +2652,7 @@ done
                 None,
                 None,
                 TurnMode::Chat,
+                None,
                 Arc::default(),
             )
             .unwrap();

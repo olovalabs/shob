@@ -10,6 +10,8 @@ pub(crate) const MAX_FILES: usize = 8;
 pub(crate) const MAX_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_PATH: usize = 4096;
 const MAX_ROWS: usize = 80;
+const MAX_DETAIL_ROWS: usize = 1500;
+pub(crate) const DRAFT_ROWS: usize = 12;
 const MAX_LINE: usize = 4096;
 const CONTEXT: usize = 3;
 
@@ -18,6 +20,7 @@ pub(crate) struct Preview {
     pub files: Vec<File>,
     pub truncated: bool,
     pub replace_all: bool,
+    pub applied: bool,
 }
 
 pub(crate) struct File {
@@ -25,7 +28,8 @@ pub(crate) struct File {
     pub patch: SharedString,
     pub rows: Vec<Row>,
     pub counts: Option<(usize, usize)>,
-    pub contents_only: bool,
+    format: Format,
+    incomplete: bool,
     // Parse actual tabs, not the visible arrows, then shift the style ranges.
     tabs: Vec<(usize, SharedString, Option<TabOffsets>)>,
 }
@@ -43,12 +47,14 @@ enum Format {
     Applied,
     Patch,
     Write,
+    HashlineDraft,
 }
 
 impl Preview {
     pub(crate) fn applied(files: Vec<(String, String)>) -> Option<Self> {
         let mut preview = Self {
             truncated: files.len() > MAX_FILES,
+            applied: true,
             ..Self::default()
         };
         let mut remaining = MAX_BYTES;
@@ -168,6 +174,99 @@ impl Preview {
             let (patch, cut, replace_all) = edit_patch(input.get("edits").unwrap_or(input))?;
             preview.replace_all = replace_all;
             preview.add(path, patch, Format::Patch, cut);
+        }
+        preview.finish()
+    }
+
+    /// Pre-execution projection. Favor the most recent Write lines. For
+    /// hashlines, only show the requested operations and provided text: no
+    /// working-copy reads or guessed deletion/addition counts.
+    pub(crate) fn draft_input(name: &str, input: &Value) -> Option<Self> {
+        if matches!(name, "write" | "write_file" | "create_file") {
+            let path = field(input, &["path", "file_path", "filePath"])?;
+            let contents =
+                field(input, &["content", "text", "file_text"]).or_else(|| field(input, NEW))?;
+            let lines: Vec<_> = contents.lines().rev().take(DRAFT_ROWS).collect();
+            let skipped = contents.lines().count().saturating_sub(lines.len());
+            let mut body = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
+            if contents.ends_with('\n') {
+                body.push('\n');
+            }
+            let mut preview = Self::default();
+            preview.add(path, body, Format::Write, false);
+            for file in &mut preview.files {
+                for (i, row) in file.rows.iter_mut().enumerate() {
+                    row.number = Some(skipped + i + 1);
+                }
+            }
+            preview.truncated |= skipped != 0;
+            return preview.finish();
+        }
+        if let Some(payload) = field(input, &["input", "_input", "patch", "diff"])
+            && let Some(preview) = Self::hashline_draft(payload)
+        {
+            return Some(preview);
+        }
+        Self::input(name, input)
+    }
+
+    fn hashline_draft(payload: &str) -> Option<Self> {
+        let payload = payload.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let payload = payload
+            .strip_prefix("*** Begin Patch")
+            .unwrap_or(payload)
+            .trim_start();
+        if !payload.starts_with('[') {
+            return None;
+        }
+        let mut preview = Self::default();
+        let mut latest: Option<String> = None;
+        let mut body = String::new();
+        let mut line_edit = false;
+        let path_from = |line: &str| -> Option<String> {
+            let header = line.trim_end().strip_prefix('[')?.strip_suffix(']')?.trim();
+            let path = header
+                .rsplit_once('#')
+                .filter(|(_, tag)| tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map_or(header, |(path, _)| path)
+                .trim()
+                .trim_matches(['"', '\'']);
+            (!path.is_empty() && path.len() <= MAX_PATH).then(|| path.to_owned())
+        };
+        for line in payload.lines() {
+            if let Some(path) = path_from(line) {
+                if let Some(path) = latest.take() {
+                    preview.add(
+                        &path,
+                        std::mem::take(&mut body),
+                        Format::HashlineDraft,
+                        false,
+                    );
+                    if preview.files.len() == MAX_FILES {
+                        preview.truncated = true;
+                        return preview.finish();
+                    }
+                }
+                latest = Some(path);
+                line_edit = false;
+                continue;
+            }
+            if latest.is_none() {
+                continue;
+            }
+            if matches!(
+                line.split_ascii_whitespace().next(),
+                Some("PUT" | "CUT" | "MV" | "REM")
+            ) {
+                line_edit = true;
+            } else if !line_edit || (!line.starts_with('+') && !line.is_empty()) {
+                continue;
+            }
+            body.push_str(line);
+            body.push('\n');
+        }
+        if let Some(path) = latest {
+            preview.add(&path, body, Format::HashlineDraft, false);
         }
         preview.finish()
     }
@@ -305,46 +404,12 @@ impl Preview {
             self.truncated = true;
             return;
         }
-        let mut file = File {
-            path: path.to_owned(),
-            patch: patch.into(),
-            rows: Vec::new(),
-            counts: None,
-            contents_only: format == Format::Write,
-            tabs: Vec::new(),
-        };
-        let counts = fold_context(parse(&file.patch, format), |line| {
-            if line.gap && file.rows.last().is_some_and(|row| row.gap) {
-                return;
-            }
-            if file.rows.len() == limit {
-                self.truncated = true;
-                return;
-            }
-            let source = prefix(line.text, MAX_LINE);
-            self.truncated |= source.len() != line.text.len();
-            let text = if let Some((text, offsets)) = project_diff::expand_tabs(source, '→') {
-                if format != Format::Write && line.kind != Removed {
-                    let offsets = (line.kind == Context).then_some(offsets);
-                    file.tabs.push((file.rows.len(), source.into(), offsets));
-                }
-                text
-            } else {
-                source.into()
-            };
-            file.rows.push(Row {
-                number: line.number,
-                old_number: line.old_number,
-                kind: line.kind,
-                text,
-                gap: line.gap,
-            });
-        });
-        if !incomplete && format != Format::Write && counts != (0, 0) {
-            file.counts = Some(counts);
-        }
+        let mut file = File::new(path.into(), patch.into(), format, incomplete);
+        let (counts, truncated) = file.populate(limit, true);
+        self.truncated |= truncated;
         if !file.rows.is_empty()
             && (counts != (0, 0)
+                || format == Format::HashlineDraft
                 || file.patch.lines().any(|line| {
                     line.starts_with("*** Delete File:") || line.starts_with("*** Move to:")
                 }))
@@ -352,9 +417,96 @@ impl Preview {
             self.files.push(file);
         }
     }
+
+    /// The side panel reads the same captured patch with a larger display
+    /// budget, not a diff against the file currently on disk.
+    pub(crate) fn detail(&self, index: usize) -> Self {
+        let source = &self.files[index];
+        let mut file = File::new(
+            source.path.clone(),
+            source.patch.clone(),
+            source.format,
+            source.incomplete,
+        );
+        let (_, truncated) = file.populate(MAX_DETAIL_ROWS, false);
+        Self {
+            files: vec![file],
+            truncated,
+            replace_all: self.replace_all,
+            applied: self.applied,
+        }
+    }
 }
 
 impl File {
+    fn new(path: String, patch: SharedString, format: Format, incomplete: bool) -> Self {
+        Self {
+            path,
+            patch,
+            rows: Vec::new(),
+            counts: None,
+            format,
+            incomplete,
+            tabs: Vec::new(),
+        }
+    }
+
+    pub(crate) fn contents_only(&self) -> bool {
+        self.format == Format::Write
+    }
+
+    fn populate(&mut self, limit: usize, fold: bool) -> ((usize, usize), bool) {
+        let mut truncated = self.incomplete;
+        let lines = parse(&self.patch, self.format);
+        let push = |line: Line<'_>| {
+            if line.gap && self.rows.last().is_none_or(|row| row.gap) {
+                return;
+            }
+            if self.rows.len() == limit {
+                truncated = true;
+                return;
+            }
+            let source = prefix(line.text, MAX_LINE);
+            truncated |= source.len() != line.text.len();
+            let text = if let Some((text, offsets)) = project_diff::expand_tabs(source, '→') {
+                if self.format != Format::Write && line.kind != Removed {
+                    let offsets = (line.kind == Context).then_some(offsets);
+                    self.tabs.push((self.rows.len(), source.into(), offsets));
+                }
+                text
+            } else {
+                source.into()
+            };
+            self.rows.push(Row {
+                number: line.number,
+                old_number: line.old_number,
+                kind: line.kind,
+                text,
+                gap: line.gap,
+            });
+        };
+        let counts = if fold {
+            fold_context(lines, push)
+        } else {
+            let mut counts = (0, 0);
+            let mut push = push;
+            for line in lines {
+                counts.0 += usize::from(line.kind == Added);
+                counts.1 += usize::from(line.kind == Removed);
+                push(line);
+            }
+            counts
+        };
+        if !self.incomplete
+            && !self.contents_only()
+            && self.format != Format::HashlineDraft
+            && counts != (0, 0)
+        {
+            self.counts = Some(counts);
+        }
+        (counts, truncated)
+    }
+
     pub(crate) fn highlight(
         &self,
         theme: &HighlightTheme,
@@ -650,6 +802,18 @@ fn parse(patch: &str, format: Format) -> impl Iterator<Item = Line<'_>> {
                     gap: false,
                 });
             }
+            if format == Format::HashlineDraft {
+                let (kind, text) = line
+                    .strip_prefix('+')
+                    .map_or((Context, line), |text| (Added, text));
+                return Some(Line {
+                    number: None,
+                    old_number: None,
+                    kind,
+                    text,
+                    gap: false,
+                });
+            }
             if line.starts_with("@@") {
                 (old, new) = hunk_start(line).unzip();
                 in_hunk = true;
@@ -726,6 +890,66 @@ fn parse(patch: &str, format: Format) -> impl Iterator<Item = Line<'_>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn detailed_patch_recovers_rows_without_reinterpreting_the_source() {
+        let patch = (1..=160)
+            .map(|n| format!("+{n}|added {n}\n"))
+            .collect::<String>();
+        let preview = Preview::applied(vec![
+            ("first.rs".into(), "+1|first".into()),
+            ("second.rs".into(), patch.clone()),
+        ])
+        .unwrap();
+        assert!(preview.truncated);
+        assert_eq!(preview.files[1].rows.len(), MAX_ROWS - 1);
+        let detail = preview.detail(1);
+        let file = &detail.files[0];
+        assert!(detail.applied && !detail.truncated);
+        assert_eq!(file.path, "second.rs");
+        assert_eq!(file.patch.as_str(), patch);
+        assert_eq!(file.counts, Some((160, 0)));
+        assert_eq!(file.rows.last().unwrap().text.as_str(), "added 160");
+
+        let big = (1..=2000)
+            .map(|n| format!("+{n}|added\n"))
+            .collect::<String>();
+        let detail = Preview::applied(vec![("large.rs".into(), big)])
+            .unwrap()
+            .detail(0);
+        assert!(detail.truncated);
+        assert_eq!(detail.files[0].rows.len(), MAX_DETAIL_ROWS);
+        assert_eq!(detail.files[0].counts, Some((2000, 0)));
+
+        let patch = "-6|old\n+6|new\n… (truncated)";
+        let detail = Preview::applied(vec![("partial.rs".into(), patch.into())])
+            .unwrap()
+            .detail(0);
+        assert!(detail.truncated);
+        assert_eq!(detail.files[0].counts, None);
+        assert_eq!(detail.files[0].rows.len(), 2);
+    }
+
+    #[test]
+    fn detailed_patch_preserves_context_and_distinguishes_write_requests() {
+        let old = (1..=20)
+            .map(|n| format!("context {n}\n"))
+            .collect::<String>();
+        let new = format!("{old}new\n");
+        let edit =
+            Preview::input("edit", &json!({"path":"notes.md", "old":old, "new":new})).unwrap();
+        assert!(edit.files[0].rows.len() < 21);
+        let detail = edit.detail(0);
+        assert!(!detail.applied);
+        assert!(!detail.files[0].contents_only());
+        assert_eq!(detail.files[0].rows.len(), 21);
+        let write = Preview::input("write", &json!({"path":"notes.md", "content":new}))
+            .unwrap()
+            .detail(0);
+        assert!(!write.applied);
+        assert!(write.files[0].contents_only());
+        assert_eq!(write.files[0].rows.len(), 21);
+    }
 
     #[test]
     fn native_numbers_gaps_and_tabbed_context_keep_byte_aligned_styles() {

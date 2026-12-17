@@ -218,6 +218,72 @@ mod chat_row_cache_tests {
     }
 
     #[test]
+    fn completed_read_group_closes_without_displacing_next_activity() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        for n in 0..8 {
+            apply(&mut chat, AgentEvent::ToolStart {
+                id: Some(n.to_string()), name: "read".into(),
+                input: format!(r#"{{"path":"src/module_{n}.rs"}}"#),
+            });
+        }
+        let end = |n: usize| AgentEvent::ToolEnd {
+            id: Some(n.to_string()), name: "read".into(),
+            output: "contents".into(), failed: n == 3,
+        };
+        for n in 0..7 { apply(&mut chat, end(n)); }
+        apply(&mut chat, AgentEvent::Text("Next step".into()));
+
+        let snapshot = build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::ReadGroup { summary, .. }
+            if summary.count == 8 && summary.active == 1 && summary.failed == 1 && summary.open
+        ));
+        assert!(snapshot.borrow().rows[1..9].iter().all(|row| matches!(row, ChatRow::ReadPath { .. })));
+        let row_count = snapshot.borrow().rows.len();
+        snapshot.borrow_mut().sync_scroll_rows(&chat.list_state, row_count, false);
+        chat.list_state.scroll_to(gpui::ListOffset { item_ix: 9, offset_in_item: px(7.) });
+
+        apply(&mut chat, end(7));
+        build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::ReadGroup { summary, .. }
+            if summary.count == 8 && summary.active == 0 && summary.failed == 1 && !summary.open
+        ));
+        assert!(matches!(&snapshot.borrow().rows[1], ChatRow::Message { message, .. }
+            if message.text == "Next step"));
+        let row_count = snapshot.borrow().rows.len();
+        snapshot.borrow_mut().sync_scroll_rows(&chat.list_state, row_count, false);
+        assert_eq!(chat.list_state.logical_scroll_top(), gpui::ListOffset {
+            item_ix: 1, offset_in_item: px(7.),
+        });
+
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default()
+            .insert(ChatRowKey(0, ChatRowKind::ReadGroup));
+        chat.invalidate_message_row(0);
+        apply(&mut chat, AgentEvent::Thinking("Continuing".into()));
+        build(&chat);
+        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::ReadGroup { summary, .. } if summary.open));
+        assert!(snapshot.borrow().rows[1..9].iter().all(|row| matches!(row, ChatRow::ReadPath { .. })));
+    }
+
+    #[test]
+    fn glob_completion_keeps_explicit_open_and_closed_choices() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        for (index, choice) in [None, Some(true), Some(false)].into_iter().enumerate() {
+            apply(&mut chat, AgentEvent::ToolStart {
+                id: Some(index.to_string()), name: "glob".into(), input: "{}".into(),
+            });
+            if let Some(opened) = choice {
+                Arc::make_mut(&mut chat.messages[index]).set_user_expanded(opened);
+            }
+            apply(&mut chat, AgentEvent::ToolEnd {
+                id: Some(index.to_string()), name: "glob".into(), output: "src/lib.rs".into(), failed: false,
+            });
+            let tool = chat.messages[index].tool.as_ref().unwrap();
+            assert_eq!(tool.expanded, choice.unwrap_or(false));
+            assert!(tool.file_matches.is_some());
+        }
+    }
+
+    #[test]
     fn activity_stays_open_between_requests_until_the_group_ends() {
         let mut chat = PaneChat { running: true, ..Default::default() };
         for id in ["one", "two", "three"] {
@@ -956,6 +1022,7 @@ struct PaneChat {
     messages: Vec<Arc<ChatMessage>>,
     running: bool,
     plan_mode: bool,
+    plan_transition: bool,
     pending_plan: Option<agent_plan::Pending>,
     // Like expanded transcript rows, the open artifact tab is presentation state.
     plan_tab: Option<(usize, Arc<ChatMessage>)>,
@@ -1048,6 +1115,7 @@ impl Default for PaneChat {
             messages: Vec::new(),
             running: false,
             plan_mode: false,
+            plan_transition: false,
             pending_plan: None,
             plan_tab: None,
             plan_tab_selected: false,

@@ -258,6 +258,7 @@ import { computeNonMessageTokens, type SystemPromptSources } from "./context-usa
 import { type PlanApprovalDetails, resolveApprovedPlan } from "../plan-mode/approved-plan";
 import { listPlanFiles, readPlanFile, resolvePlanFilePath } from "../plan-mode/plan-files";
 import { loadOverallPlanReference } from "../plan-mode/plan-handoff";
+import { desktopPlanToolRefusal } from "../plan-mode/desktop";
 import type { PlanModeState } from "../plan-mode/state";
 import goalModeContextPrompt from "../prompts/goals/goal-mode-context.md" with { type: "text" };
 import goalTodoContextPrompt from "../prompts/goals/goal-todo-context.md" with { type: "text" };
@@ -2622,6 +2623,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#prewalk.restart(source, sourceThinkingLevel, target, targetThinkingLevel);
 	}
 
+	/** Read the exact approved artifact for a desktop review, with a bound before allocation. */
+	async readDesktopPlanArtifact(planFilePath: string, maxBytes: number): Promise<string | null> {
+		if (!/^local:\/\/[A-Za-z0-9_-]+\.md$/i.test(planFilePath)) return null;
+		const options = { localProtocolOptions: this.#localProtocolOptions(), cwd: this.sessionManager.getCwd() };
+		try {
+			const path = await InternalUrlRouter.instance().locate(planFilePath, options, { localOnly: true });
+			if (!path) return null;
+			const plan = Bun.file(path);
+			const text = await plan.slice(0, maxBytes + 1).text();
+			return Buffer.byteLength(text) <= maxBytes ? text : null;
+		} catch {
+			return null;
+		}
+	}
+
 	/** Validate the active plan artifact and shape a `propose` result for review-mode hosts. */
 	async preparePlanForReview(title: string): Promise<AgentToolResult<PlanApprovalDetails>> {
 		const state = this.getPlanModeState();
@@ -2631,7 +2647,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const { planFilePath, title: resolvedTitle } = await resolveApprovedPlan({
 			suppliedTitle: title,
 			statePlanFilePath: state.planFilePath,
-			readPlan: url => this.#readPlanFile(url),
+			readPlan: url =>
+				state.desktopReadOnly ? this.readDesktopPlanArtifact(url, 16_384) : this.#readPlanFile(url),
 			listPlanFiles: () => this.#listPlanFiles(),
 		});
 		return {
@@ -7029,6 +7046,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * non-loop execution still emit there).
 	 */
 	async #beforeToolCall(ctx: BeforeToolCallContext, signal?: AbortSignal): Promise<BeforeToolCallResult | undefined> {
+		const desktopPlan = this.#planModeState?.desktopReadOnly === true;
+		const builtIn = desktopPlan && this.hasBuiltInTool(ctx.tool.name);
+		const planRefusal = desktopPlan ? desktopPlanToolRefusal(ctx.tool.name, ctx.args, builtIn) : undefined;
+		if (planRefusal) return { block: true, reason: planRefusal };
 		const runner = this.#extensionRunner;
 		runner?.markLoopToolCall?.(ctx.toolCall.id, ctx.tool.name);
 		const ttsrResult = await this.#ttsr.beforeToolCall(ctx);
@@ -7078,6 +7099,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// A computer call's event input is a synthetic {actions, pendingSafetyChecks}
 		// view, not the execution params — a revision cannot map back onto them.
 		const args = callResult?.input !== undefined && !computer ? callResult.input : undefined;
+		if (desktopPlan && args !== undefined) {
+			const refusal = desktopPlanToolRefusal(ctx.tool.name, args, builtIn);
+			if (refusal) {
+				runner.clearLoopToolCall?.(ctx.toolCall.id, ctx.tool.name);
+				return { block: true, reason: refusal };
+			}
+		}
 		const additionalContext = callResult?.additionalContext;
 		if (args === undefined && additionalContext === undefined) return undefined;
 		const obfuscator = this.#obfuscator;
@@ -15756,7 +15784,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	async #enforcePlanModeDecisionAtSettle(): Promise<boolean> {
-		if (!this.#planModeState?.enabled) {
+		if (!this.#planModeState?.enabled || this.#planModeState.desktopReviewPending) {
 			return false;
 		}
 		const assistantMessage = this.#findLastAssistantMessage();

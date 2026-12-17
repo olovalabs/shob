@@ -228,7 +228,7 @@ impl Source {
     }
 }
 
-fn read_target<'a>(path: &'a str, args: &Value) -> (&'a str, usize, bool) {
+pub(crate) fn read_target<'a>(path: &'a str, args: &Value) -> (&'a str, usize, bool) {
     let mut raw = args["raw"].as_bool().unwrap_or(false);
     let mut start = args["offset"].as_u64().unwrap_or(1).max(1) as usize;
     let mut file = path;
@@ -349,7 +349,7 @@ fn read(
 }
 
 // The runtime folds common path prefixes and uses one '#' per tree level.
-fn heading<'a>(line: &'a str, dirs: &mut Vec<&'a str>) -> Option<&'a str> {
+pub(crate) fn heading<'a>(line: &'a str, dirs: &mut Vec<&'a str>) -> Option<&'a str> {
     let name = line.trim_start_matches('#');
     let level = line.len().checked_sub(name.len() + 1)?;
     let name = name.strip_prefix(' ')?;

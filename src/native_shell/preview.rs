@@ -33,7 +33,7 @@ impl Snapshot {
         let kind = if pane.files_active {
             Kind::Files
         } else if let Some(diff) = &pane.diff_preview {
-            if diff.file_view.is_some() {
+            if diff.file_view.is_some() || diff.chat_edit.is_some() {
                 Kind::File
             } else {
                 Kind::Diff {

@@ -4,7 +4,7 @@ impl PaneChat {
     fn show_quick_edit(&mut self, pane_id: usize, index: usize, cx: &mut Context<AppState>) {
         let Some(tool) = self.messages[index].tool.as_ref() else { return };
         let Some(stamp) = tool.feedback_at else { return };
-        if tool.state != ToolState::Completed || tool.visible_diff().is_none()
+        if tool.state != ToolState::Completed || tool.expansion_overridden || tool.visible_diff().is_none()
             || self.edit_previews.len() >= chat_diff::MAX_FILES
         {
             return;
@@ -21,7 +21,7 @@ impl PaneChat {
                 chat.edit_fold = None;
                 while let Some((index, stamp)) = chat.edit_previews.pop() {
                     if let Some(message) = chat.messages.get_mut(index)
-                        && message.tool.as_ref().is_some_and(|tool| tool.feedback_at == Some(stamp))
+                        && message.tool.as_ref().is_some_and(|tool| tool.feedback_at == Some(stamp) && !tool.expansion_overridden)
                     {
                         Arc::make_mut(message).tool.as_mut().unwrap().expanded = false;
                         chat.invalidate_message_row(index);
@@ -289,6 +289,11 @@ impl AppState {
                                 changed = true;
                                 continue;
                             }
+                            if matches!(event, agent_bridge::AgentEvent::ToolDraft { .. })
+                                && (!pane.chat.running || pane.chat.turn_cancelled)
+                            {
+                                continue;
+                            }
                             if is_task_list_event(&event) {
                                 if let Some(list) = task_list_update(&event)
                                     && Self::apply_task_list(pane, list, cx)
@@ -310,6 +315,29 @@ impl AppState {
                                     .is_some_and(|tool| tool.workers == *workers)
                             {
                                 continue;
+                            }
+                            match &event {
+                                agent_bridge::AgentEvent::NativePlanState { enabled } => {
+                                    pane.chat.plan_transition = false;
+                                    pane.chat.plan_mode = *enabled;
+                                    if *enabled {
+                                        pane.chat.follow_ups_paused = !pane.chat.follow_ups.is_empty();
+                                    } else {
+                                        pane.chat.pending_plan = None;
+                                    }
+                                    Self::update_plan_placeholder(pane, cx);
+                                    session_changed = true;
+                                    changed = true;
+                                    continue;
+                                }
+                                agent_bridge::AgentEvent::NativePlanError(error) => {
+                                    pane.chat.plan_transition = false;
+                                    pane.chat.startup_error = Some(error.clone());
+                                    changed = true;
+                                    continue;
+                                }
+                                agent_bridge::AgentEvent::Closed => pane.chat.plan_transition = false,
+                                _ => {}
                             }
                             let apply_start = std::time::Instant::now();
                             worker_changed |= match &event {

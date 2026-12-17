@@ -32,6 +32,28 @@
 				"clientOmit": []
 			},
 			{
+				"name": "shob_plan",
+				"doc": "Read or explicitly switch the native desktop Plan mode; use only when ready advertises supportsShobPlan.",
+				"params": "ShobPlanParams",
+				"result": "ShobPlanResult",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "shob_plan_prompt",
+				"doc": "Submit a Plan prompt, or approve the exact revision and execute it; completed by prompt_result.",
+				"params": "ShobPlanPromptParams",
+				"result": "PromptAck",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": "prompt_result",
+				"clientOmit": []
+			},
+			{
 				"name": "steer",
 				"doc": "Queue a steering message.",
 				"params": "SteerParams",
@@ -5100,6 +5122,9 @@
 				"maxReassembledFrameBytes": {
 					"type": "integer"
 				},
+				"supportsShobPlan": {
+					"type": "boolean"
+				},
 				"supportsBashExcludeFromContext": {
 					"type": "boolean",
 					"description": "`bash` accepts `excludeFromContext`; require exactly true before sending excluded commands."
@@ -5109,6 +5134,42 @@
 				"type"
 			],
 			"description": "First frame after startup; transport fields are absent on servers without protocol v2."
+		},
+		"ShobPlanStateEvent": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "shob_plan_state"
+				},
+				"enabled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"type",
+				"enabled"
+			],
+			"description": "Authoritative desktop Plan mode from the active OMP session."
+		},
+		"ShobPlanReviewEvent": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "shob_plan_review"
+				},
+				"revision": {
+					"type": "string"
+				},
+				"markdown": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"revision",
+				"markdown"
+			],
+			"description": "Desktop Plan artifact awaiting explicit review of this revision."
 		},
 		"PromptStatus": {
 			"enum": [
@@ -6677,6 +6738,12 @@
 					"$ref": "#/$defs/ReadyEvent"
 				},
 				{
+					"$ref": "#/$defs/ShobPlanStateEvent"
+				},
+				{
+					"$ref": "#/$defs/ShobPlanReviewEvent"
+				},
+				{
 					"$ref": "#/$defs/PromptResultEvent"
 				},
 				{
@@ -6799,6 +6866,54 @@
 				}
 			},
 			"required": [
+				"message"
+			]
+		},
+		"ShobPlanParams": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				}
+			}
+		},
+		"ShobPlanResult": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"enabled"
+			]
+		},
+		"ShobPlanPromptParams": {
+			"type": "object",
+			"properties": {
+				"mode": {
+					"enum": [
+						"plan",
+						"approve"
+					],
+					"type": "string"
+				},
+				"message": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "string"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageContent"
+					},
+					"description": "Images attached to the message."
+				}
+			},
+			"required": [
+				"mode",
 				"message"
 			]
 		},

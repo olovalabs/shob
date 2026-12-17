@@ -3,6 +3,12 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 pub(crate) const TOOL: &str = "propose_plan";
+
+pub(crate) fn native_revision(id: &str) -> bool {
+    id.strip_prefix("omp-plan-").is_some_and(|suffix| {
+        suffix.len() == 64 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
 pub(crate) const PLACEHOLDER: &str = "Describe your task to generate a plan…";
 pub(crate) const REVISION_PLACEHOLDER: &str = "No, and tell Shob what to do differently";
 pub(crate) const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
@@ -62,6 +68,17 @@ impl Proposal {
         Some(Self {
             id: id.into(),
             markdown: Self::validate(markdown).ok()?.into(),
+        })
+    }
+
+    pub(crate) fn from_native(id: &str, markdown: &str) -> Option<Self> {
+        if !native_revision(id) || markdown.len() > MAX_MARKDOWN_BYTES || markdown.trim().is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            id: id.into(),
+            markdown: markdown.into(),
         })
     }
 

@@ -188,21 +188,33 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 time.sleep(self.server.workflow_provider_delay)
         elif "Plan the fixture change." in prompts:
             advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
-            if not {"propose_plan", "read", "grep", "write", "edit"} <= advertised:
-                self.send_error(400, f"Unexpected Plan Mode tool declarations: {sorted(advertised)}")
+            if not {"propose", "read", "grep", "write", "edit", "lsp"} <= advertised or {
+                    "propose_plan", "bash", "eval", "task"} & advertised:
+                self.send_error(400, f"Unexpected OMP Plan tool declarations: {sorted(advertised)}")
                 return
             system = "\n".join(message["content"] for message in messages if message["role"] in ("system", "developer"))
-            if "Plan Mode is active" not in system or "You are Shob." not in system:
-                self.send_error(400, "Missing Shob identity or Plan Mode instructions")
+            context = "\n".join(message["content"] for message in messages if message["role"] in ("system", "developer", "user"))
+            if "You are Shob." not in system or "Plan mode active." not in context:
+                self.send_error(400, "Missing Shob identity or native OMP Plan instructions")
                 return
             if messages[-1]["role"] == "tool":
-                # OMP returns extension tool results to the model for a final
-                # answer. Do not echo the structured proposal into chat.
-                last_calls = next(m["tool_calls"] for m in reversed(messages) if m.get("tool_calls"))
-                if last_calls[0]["function"]["name"] == "propose_plan":
+                batch = next(m["tool_calls"] for m in reversed(messages) if m.get("tool_calls"))
+                last_call = batch[0]["function"]["name"]
+                if last_call == "propose":
                     answer = "Ready for approval."
+                elif last_call == "write":
+                    tools = [("propose", {"title": "fixture-change"})]
                 else:
-                    tools = [("propose_plan", {"markdown": "# Change the fixture\n\nWrite and verify the marker file."})]
+                    # A denied call may not publish a ToolStart in chat. Confirm the actual
+                    # tool results that OMP fed back, not only the absence of side effects.
+                    denied = [call for call in batch if call["function"]["name"] in ("edit", "write")]
+                    for call in denied:
+                        result = next((m["content"] for m in messages if m.get("tool_call_id") == call["id"]), "")
+                        if "plan mode" not in result.lower():
+                            self.send_error(400, "Plan write/edit was not explicitly blocked")
+                            return
+                    tools = [("write", {"path": "local://fixture-change-plan.md",
+                                       "content": "# Change the fixture\n\nWrite and verify the marker file."})]
             else:
                 tools = [
                     ("read", {"path": "alpha.txt"}),
@@ -211,7 +223,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     ("edit", {"path": "fixture.txt", "old_string": "benchmark fixture", "new_string": "changed"}),
                     ("write", {"path": "plan-marker.txt", "content": "unauthorized"}),
                 ]
-        elif any(prompt.startswith("Implement this approved plan.") for prompt in prompts):
+        elif any(prompt.startswith("Implement the approved plan now.") for prompt in prompts):
+            context = "\n".join(message["content"] for message in messages if message["role"] in ("system", "developer", "user"))
+            if messages[-1]["role"] != "tool" and (
+                    "Approved plan inlined below" not in context or "Write and verify the marker file." not in context):
+                self.send_error(400, "Missing the approved OMP plan")
+                return
             if messages[-1]["role"] != "tool":
                 tools = [("write", {"path": "direct-marker.txt", "content": "approved"})]
             elif json.loads(messages[-2]["tool_calls"][0]["function"]["arguments"])["path"] == "direct-marker.txt":
@@ -437,9 +454,9 @@ def main():
             subprocess.run([args.test_executable, "loopback_plan_mode_blocks_writes_until_approval",
                             "--ignored", "--nocapture"], env=env, check=True, timeout=60)
             prompts = [prompt for _, prompt in server.requests]
-            assert prompts[:3] == ["Plan the fixture change."] * 3, prompts
-            assert len(prompts) == 6 and all(
-                prompt.startswith("Implement this approved plan.") for prompt in prompts[3:]
+            assert prompts[:4] == ["Plan the fixture change."] * 4, prompts
+            assert len(prompts) == 7 and all(
+                prompt.startswith("Implement the approved plan now.") for prompt in prompts[4:]
             ), prompts
             return
         if args.tool_workflow:

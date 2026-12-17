@@ -350,8 +350,14 @@ impl Log {
     pub fn append_event_at(&mut self, event: &AgentEvent, at_ms: Option<u64>) {
         // Native worker previews are replaceable snapshots. The child transcript
         // and final tool result are durable, not repeated copies of the live tail.
-        if matches!(event, AgentEvent::WorkerProgress { .. })
-            || matches!(event, AgentEvent::ToolDetails { diagnostics, .. } if diagnostics.is_empty())
+        if matches!(
+            event,
+            AgentEvent::WorkerProgress { .. }
+                | AgentEvent::ToolDraft { .. }
+                | AgentEvent::ToolDraftAbandoned { .. }
+                | AgentEvent::NativePlanState { .. }
+                | AgentEvent::NativePlanError(_)
+        ) || matches!(event, AgentEvent::ToolDetails { diagnostics, .. } if diagnostics.is_empty())
             || matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
             || matches!(event, AgentEvent::Codemode { report, .. } if report.elapsed_ms.is_none())
         {
@@ -543,7 +549,12 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
             diagnostics: diagnostics.clone(),
             image: None,
         },
-        AgentEvent::ToolDiff { .. }
+        AgentEvent::ToolDraft { .. } | AgentEvent::ToolDraftAbandoned { .. } => {
+            unreachable!("drafts are not logged")
+        }
+        AgentEvent::FileMatches { .. }
+        | AgentEvent::LspResult { .. }
+        | AgentEvent::ToolDiff { .. }
         | AgentEvent::Codemode { .. }
         | AgentEvent::WorkerProgress { .. } => event.clone(),
         AgentEvent::Subagents { tool_id, workers } => AgentEvent::Subagents {
@@ -572,6 +583,9 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::ContextUpdate(update) => AgentEvent::ContextUpdate(update.clone()),
         AgentEvent::AcpEffort(effort) => AgentEvent::AcpEffort(effort.clone()),
         AgentEvent::NativePiCapabilities => AgentEvent::NativePiCapabilities,
+        AgentEvent::NativePlanState { .. } | AgentEvent::NativePlanError(_) => {
+            unreachable!("Plan control is not logged")
+        }
         AgentEvent::NativeFollowUp(delivered) => AgentEvent::NativeFollowUp(*delivered),
         AgentEvent::ShellResult { tool_id, outcome } => AgentEvent::ShellResult {
             tool_id: capped(tool_id, MAX_ENTRY_BYTES),

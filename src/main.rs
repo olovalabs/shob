@@ -71,7 +71,11 @@ mod chat_diff;
 mod chat_diff_card;
 #[path = "app/chat_minimap.rs"]
 mod chat_minimap;
+mod thought_heading;
+mod tool_draft;
 mod tool_execution;
+mod tool_file_activity;
+mod tool_lsp;
 mod tool_rich;
 mod tool_sources;
 use chat_minimap::{ChatMinimap, ChatMinimapIndex, ChatMinimapViewport};

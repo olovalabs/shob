@@ -549,6 +549,7 @@ fn stopped_staged_turn_does_not_dispatch_after_ack() {
                 browser: None,
                 system_prompt_suffix: None,
                 mode: agent_bridge::TurnMode::Chat,
+                plan_revision: None,
                 images: Arc::default(),
                 claimed_warmup: false,
                 #[cfg(embedded_browser)]

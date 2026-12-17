@@ -97,6 +97,7 @@ import {
 	type WorkspaceEdit,
 } from "./types";
 import type { LspIdentitySplit } from "./mux/protocol";
+import { desktopPlanToolRefusal } from "../plan-mode/desktop";
 import { type LspParams, type LspToolDetails } from "../tools/details/lsp";
 import {
 	applyCodeAction,
@@ -307,6 +308,66 @@ async function offTargetNote(
 }
 
 type CheckoutAnswer = Location[] | WorkspaceEdit | (CodeAction | Command)[];
+type LspLocationRow = NonNullable<LspToolDetails["locations"]>[number];
+const LSP_DISPLAY_LIMIT = 64;
+
+function describeLocation(location: Location, cwd: string): LspLocationRow | undefined {
+	const { uri, range } = location;
+	if (uri.length > 4096) return undefined;
+	const file = uriToFile(uri);
+	return {
+		uri,
+		displayPath: file ? formatPathRelativeToCwd(file, cwd).slice(0, 4096) : undefined,
+		line: range.start.line + 1,
+		column: range.start.character + 1,
+	};
+}
+
+/** Match OMP's document-symbol display: when a container matches, keep its subtree. */
+function documentSymbolRows(
+	symbols: DocumentSymbol[],
+	uri: string,
+	needle: string | undefined,
+	cwd: string,
+): Pick<LspToolDetails, "locations" | "locationCount"> {
+	const locations: LspLocationRow[] = [];
+	let locationCount = 0;
+	const visit = (symbol: DocumentSymbol, container: string, parentMatches: boolean): void => {
+		const match = parentMatches || !needle || symbol.name.toLowerCase().includes(needle);
+		if (match) {
+			locationCount++;
+			const row = locations.length < LSP_DISPLAY_LIMIT
+				? describeLocation({ uri, range: symbol.selectionRange }, cwd)
+				: undefined;
+			if (row) locations.push({
+				...row,
+				name: symbol.name.slice(0, 180),
+				kind: symbol.kind,
+				container: container || undefined,
+				detail: symbol.detail?.slice(0, 220),
+			});
+		}
+		const parent = (container ? `${container}.${symbol.name}` : symbol.name).slice(-220);
+		for (const child of symbol.children ?? []) visit(child, parent, match);
+	};
+	for (const symbol of symbols) visit(symbol, "", false);
+	return { locations, locationCount };
+}
+
+function symbolInformationRows(
+	symbols: SymbolInformation[],
+	cwd: string,
+): NonNullable<LspToolDetails["locations"]> {
+	return symbols.slice(0, LSP_DISPLAY_LIMIT).flatMap(symbol => {
+		const row = describeLocation(symbol.location, cwd);
+		return row ? [{
+			...row,
+			name: symbol.name.slice(0, 180),
+			kind: symbol.kind,
+			container: symbol.containerName?.slice(0, 220),
+		}] : [];
+	});
+}
 
 function* answerFileUris(answer: CheckoutAnswer): Iterable<string> {
 	if (Array.isArray(answer)) {
@@ -416,6 +477,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 		const earlier = earlierCalls(context, signal, OBSERVED_BY.read);
 		if (earlier) await earlier;
 		const { action, file, line, symbol, query, new_name, apply, timeout } = params;
+		const desktopPlan = this.session.getPlanModeState?.()?.desktopReadOnly === true;
+		const planRefusal = desktopPlan ? desktopPlanToolRefusal("lsp", params, true) : undefined;
+		if (planRefusal) throw new ToolError(planRefusal);
 		if (this.session.lspReadOnly && !LSP_READONLY_ACTIONS.has(action)) {
 			throw new ToolError(`LSP action ${action} is disabled in this read-only session`);
 		}
@@ -447,7 +511,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			throw new ToolAbortError();
 		};
 
-		const sourcePolicy = cfgOperatorLspSources.get(this.session.settings);
+		const sourcePolicy = desktopPlan
+			? { projectConfig: false, localBinaries: false }
+			: cfgOperatorLspSources.get(this.session.settings);
 		const config = getConfig(this.session.cwd, sourcePolicy);
 
 		// Status action doesn't need a file
@@ -567,6 +633,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			const detailed = targets.length > 1 || truncatedGlobTargets;
 			const results: string[] = [];
 			const allServerNames = new Set<string>();
+			const locations: NonNullable<LspToolDetails["locations"]> = [];
+			let locationCount = 0;
 			let totalServerAttempts = 0;
 			let totalServerFailures = 0;
 			if (truncatedGlobTargets) {
@@ -700,6 +768,19 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 				}
 
 				const uniqueDiagnostics = uniqueSortedDiagnostics(allDiagnostics);
+				locationCount += uniqueDiagnostics.length;
+				if (uri.length <= 4096) {
+					for (const diagnostic of uniqueDiagnostics.slice(0, 64 - locations.length)) {
+						locations.push({
+							uri,
+							displayPath: relPath,
+							line: diagnostic.range.start.line + 1,
+							column: diagnostic.range.start.character + 1,
+							message: diagnostic.message.slice(0, 600),
+							severity: diagnostic.severity,
+						});
+					}
+				}
 
 				const notes: string[] = [];
 				const silentServers = unreportedServers.filter(name => !indexingServers.has(name));
@@ -746,6 +827,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 							action,
 							serverName: Array.from(allServerNames).join(", "),
 							success: succeededServers > 0 || unreportedServers.length > 0,
+							request: params,
+							locations,
+							locationCount,
 						},
 					};
 				}
@@ -755,7 +839,14 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			const allServersFailed = totalServerAttempts > 0 && totalServerFailures === totalServerAttempts;
 			return {
 				content: [{ type: "text", text: results.join("\n") }],
-				details: { action, serverName: Array.from(allServerNames).join(", "), success: !allServersFailed },
+				details: {
+					action,
+					serverName: Array.from(allServerNames).join(", "),
+					success: !allServersFailed,
+					request: params,
+					locations,
+					locationCount,
+				},
 			};
 		}
 
@@ -1409,6 +1500,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 						serverName: Array.from(respondingServers).join(", "),
 						success: true,
 						request: params,
+						locations: [],
+						locationCount: 0,
+						fileCount: 0,
 					},
 				};
 			}
@@ -1438,6 +1532,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					serverName: Array.from(respondingServers).join(", "),
 					success: true,
 					request: params,
+					locations: symbolInformationRows(limitedSymbols, this.session.cwd),
+					locationCount: dedupedSymbols.length,
+					fileCount: new Set(dedupedSymbols.map(symbol => symbol.location.uri)).size,
 				},
 			};
 		}
@@ -1584,6 +1681,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 
 			let output: string;
 			let answer: CheckoutAnswer | undefined;
+			let symbolRows: Pick<LspToolDetails, "locations" | "locationCount" | "fileCount"> | undefined;
 			// Set on bare empty-lookup outcomes (no definition/references/…): the
 			// result carries no information once consumed, so compaction may elide
 			// it. Clean diagnostics runs are NOT useless — they are verification
@@ -1910,6 +2008,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 
 					if (!result || result.length === 0) {
 						output = "No symbols found";
+						symbolRows = { locations: [], locationCount: 0, fileCount: 0 };
 						useless = true;
 					} else {
 						const relPath = formatPathRelativeToCwd(targetFile, this.session.cwd);
@@ -1917,22 +2016,28 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 						let lines: string[];
 						if ("selectionRange" in result[0]) {
 							const symbols = result as DocumentSymbol[];
+							symbolRows = documentSymbolRows(symbols, uri, needle, this.session.cwd);
+							symbolRows.fileCount = symbolRows.locationCount ? 1 : 0;
 							lines = needle
 								? formatMatchingDocumentSymbols(symbols, needle)
 								: symbols.flatMap(s => formatDocumentSymbol(s));
 						} else {
-							lines = (result as SymbolInformation[])
+							const matches = (result as SymbolInformation[])
 								.filter(
 									s =>
 										!needle ||
 										s.name.toLowerCase().includes(needle) ||
 										(s.containerName ?? "").toLowerCase().includes(needle),
-								)
-								.map(s => {
-									const line = s.location.range.start.line + 1;
-									const icon = symbolKindToIcon(s.kind);
-									return `${icon} ${s.name} @ line ${line}`;
-								});
+								);
+							symbolRows = {
+								locationCount: matches.length,
+								fileCount: new Set(matches.map(symbol => symbol.location.uri)).size,
+								locations: symbolInformationRows(matches, this.session.cwd),
+							};
+							lines = matches.map(symbol => {
+								const line = symbol.location.range.start.line + 1;
+								return `${symbolKindToIcon(symbol.kind)} ${symbol.name} @ line ${line}`;
+							});
 						}
 						if (lines.length === 0) {
 							output = `No symbols matching "${query?.trim()}" in ${relPath}`;
@@ -2008,7 +2113,22 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			}
 			return {
 				content: [{ type: "text", text: output }],
-				details: { serverName, action, success: true, request: params },
+				details: {
+					serverName,
+					action,
+					success: true,
+					request: params,
+					...(symbolRows ?? (Array.isArray(answer) && answer.length > 0 && "uri" in answer[0]
+						? {
+								locations: (answer as Location[]).slice(0, LSP_DISPLAY_LIMIT).flatMap(location => {
+									const row = describeLocation(location, this.session.cwd);
+									return row ? [row] : [];
+								}),
+								locationCount: answer.length,
+								fileCount: new Set((answer as Location[]).map(location => location.uri)).size,
+							}
+						: {})),
+				},
 				...(useless ? { useless: true } : {}),
 			};
 		} catch (err) {

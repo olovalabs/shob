@@ -123,6 +123,16 @@ export async function rpc(args: string[]): Promise<void> {
 		await session.dispose();
 		throw new Error(created.modelFallbackMessage ?? "Unknown model");
 	}
+	// LSP is discoverable/mounted into bash by OMP's default TUI setup. Keep
+	// it top-level in desktop chat so both Build and Plan emit its typed result,
+	// without altering the rest of the tool command configuration.
+	const mounted = session.getMountedToolCommandNames();
+	if (mounted.includes("lsp") && session.hasBuiltInTool("lsp")) {
+		await session.setActiveToolPresentation(
+			session.getEnabledToolNames(),
+			mounted.filter(name => name !== "lsp"),
+		);
+	}
 	recordSessionActivation(session.sessionManager);
 	const { modelRegistry } = session;
 	AgentLifecycleManager.global().setPersistedSubagentReviverFactory(
@@ -140,5 +150,5 @@ export async function rpc(args: string[]): Promise<void> {
 	settings.startWatching();
 	postmortem.register("settings-file-watcher", () => settings.stopWatching(), { exitOnly: true });
 	logger.endTiming();
-	return runRpcMode(session, { input, setToolUIContext, subagentEventBus, mcpManager, liveUsage: true });
+	return runRpcMode(session, { input, setToolUIContext, subagentEventBus, mcpManager, liveUsage: true, desktopPlan: true });
 }

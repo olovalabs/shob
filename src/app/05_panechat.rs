@@ -114,7 +114,7 @@ impl PaneChat {
 
     fn event_updates_root(event: &agent_bridge::AgentEvent) -> bool {
         use agent_bridge::AgentEvent;
-        !matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::WorkerProgress { .. })
+        !matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::WorkerProgress { .. } | AgentEvent::ToolDraft { .. } | AgentEvent::ToolDraftAbandoned { .. })
             && !matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
     }
 
@@ -127,6 +127,7 @@ impl PaneChat {
                 .filter_map(|message| message.tool.as_ref())
                 .any(|tool| {
                     tool.state == ToolState::Running
+                        && !tool.drafting
                         && (ToolActivity::from_title(&tool.display.view.title).writes_files()
                             || (chat_batch::is_batch(&tool.name)
                                 && chat_batch::has_pending_file_writes(tool)))
@@ -617,9 +618,11 @@ impl PaneChat {
         }
         let mut from = tail;
         match event {
-            AgentEvent::ToolDetails { tool_id, .. } |
+            AgentEvent::FileMatches { tool_id, .. } | AgentEvent::ToolDetails { tool_id, .. } |
+            AgentEvent::LspResult { tool_id, .. } |
             AgentEvent::ToolDiff { tool_id, .. } | AgentEvent::ShellResult { tool_id, .. }
-            | AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. } => {
+            | AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. }
+            | AgentEvent::ToolDraft { tool_id, .. } | AgentEvent::ToolDraftAbandoned { tool_id } => {
                 if let Some(index) = self.messages.iter().rposition(|message| {
                     message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {
@@ -646,7 +649,7 @@ impl PaneChat {
             | AgentEvent::AcpToolStart { id: Some(id), name, .. } => {
                 if let Some(index) = turn_tool_index(&self.messages, id)
                     && self.messages[index].tool.as_ref().is_some_and(|tool| {
-                        !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
+                        tool.drafting || !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
                     })
                 {
                     from = from.min(index);
@@ -838,7 +841,14 @@ struct DiffPreview {
     request: u64,
     file_request: u64,
     file_view: Option<ReadOnlyFile>,
+    chat_edit: Option<ChatEditPreview>,
     file_only: bool,
+}
+
+struct ChatEditPreview {
+    preview: Arc<chat_diff::Preview>,
+    file: usize,
+    focus: gpui::FocusHandle,
 }
 
 struct InlinePatchState {

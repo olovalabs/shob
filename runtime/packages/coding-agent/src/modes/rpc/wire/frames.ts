@@ -15,12 +15,21 @@ export const frameDefs = {
 			"supportedProtocolVersions?": "number.integer[]",
 			"maxFrameBytes?": "number.integer",
 			"maxReassembledFrameBytes?": "number.integer",
+			"supportsShobPlan?": "boolean",
 			"supportsBashExcludeFromContext?": doc(
 				"boolean",
 				"`bash` accepts `excludeFromContext`; require exactly true before sending excluded commands.",
 			),
 		},
 		"First frame after startup; transport fields are absent on servers without protocol v2.",
+	),
+	ShobPlanStateEvent: doc(
+		{ type: "'shob_plan_state'", enabled: "boolean" },
+		"Authoritative desktop Plan mode from the active OMP session.",
+	),
+	ShobPlanReviewEvent: doc(
+		{ type: "'shob_plan_review'", revision: "string", markdown: "string" },
+		"Desktop Plan artifact awaiting explicit review of this revision.",
 	),
 	PromptStatus: "'completed' | 'aborted' | 'error'",
 	PromptError: doc(

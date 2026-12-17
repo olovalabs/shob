@@ -1224,8 +1224,22 @@ export interface ReadyEvent {
 	supportedProtocolVersions?: number[];
 	maxFrameBytes?: number;
 	maxReassembledFrameBytes?: number;
+	supportsShobPlan?: boolean;
 	/** `bash` accepts `excludeFromContext`; require exactly true before sending excluded commands. */
 	supportsBashExcludeFromContext?: boolean;
+}
+
+/** Authoritative desktop Plan mode from the active OMP session. */
+export interface ShobPlanStateEvent {
+	type: "shob_plan_state";
+	enabled: boolean;
+}
+
+/** Desktop Plan artifact awaiting explicit review of this revision. */
+export interface ShobPlanReviewEvent {
+	type: "shob_plan_review";
+	revision: string;
+	markdown: string;
 }
 
 export type PromptStatus = "completed" | "aborted" | "error";
@@ -1724,7 +1738,7 @@ export interface HostUriSchemeDefinition {
 }
 
 /** Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`. */
-export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | RpcAgentEvent;
+export type RpcNotification = ReadyEvent | ShobPlanStateEvent | ShobPlanReviewEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | RpcAgentEvent;
 
 /** Any frame the server writes to stdout (after reassembling `rpc_chunk` sequences), discriminated by `type`. */
 export type RpcServerFrame = RpcResponse | RpcHostRequest | RpcNotification;
@@ -1742,6 +1756,22 @@ export interface PromptParams {
 	/** Images attached to the message. */
 	images?: ImageContent[];
 	streamingBehavior?: StreamingBehavior;
+}
+
+export interface ShobPlanParams {
+	enabled?: boolean;
+}
+
+export interface ShobPlanResult {
+	enabled: boolean;
+}
+
+export interface ShobPlanPromptParams {
+	mode: "plan" | "approve";
+	message: string;
+	revision?: string;
+	/** Images attached to the message. */
+	images?: ImageContent[];
 }
 
 export interface SteerParams {
@@ -2173,6 +2203,8 @@ export interface GetBtwHistoryResult {
 export interface RpcWireCommands {
 	negotiate_protocol: { params: NegotiateProtocolParams; result: NegotiateProtocolResult };
 	prompt: { params: PromptParams; result: PromptAck };
+	shob_plan: { params: ShobPlanParams; result: ShobPlanResult };
+	shob_plan_prompt: { params: ShobPlanPromptParams; result: PromptAck };
 	steer: { params: SteerParams; result: undefined };
 	follow_up: { params: FollowUpParams; result: undefined };
 	remove_queued_message: { params: RemoveQueuedMessageParams; result: RemoveQueuedMessageResult };

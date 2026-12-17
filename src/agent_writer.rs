@@ -26,6 +26,7 @@ enum WriteCommand {
         id: String,
         text: String,
         images: Arc<[serde_json::Value]>,
+        plan: Option<Option<String>>,
     },
     Json(serde_json::Value),
     Cancel {
@@ -150,6 +151,26 @@ impl AgentWriter {
         if images.is_empty() {
             return self.send_prompt(id, text);
         }
+        self.send_images(id, text, images, None)
+    }
+
+    pub(crate) fn send_native_plan(
+        &self,
+        id: String,
+        text: String,
+        images: Arc<[serde_json::Value]>,
+        revision: Option<String>,
+    ) -> Result<(), String> {
+        self.send_images(id, text, images, Some(revision))
+    }
+
+    fn send_images(
+        &self,
+        id: String,
+        text: String,
+        images: Arc<[serde_json::Value]>,
+        plan: Option<Option<String>>,
+    ) -> Result<(), String> {
         // Pi may echo the user message, including base64 images. Keep it
         // comfortably below the reader's per-record cap even with JSON escaping.
         if text.len() > 1024 * 1024 {
@@ -160,7 +181,21 @@ impl AgentWriter {
             .fold(id.len().saturating_add(text.len()), |total, image| {
                 total.saturating_add(json_owned_bytes(image))
             });
-        self.enqueue(WriteCommand::Images { id, text, images }, bytes, false)
+        let bytes = bytes.saturating_add(
+            plan.as_ref()
+                .and_then(Option::as_ref)
+                .map_or(0, String::len),
+        );
+        self.enqueue(
+            WriteCommand::Images {
+                id,
+                text,
+                images,
+                plan,
+            },
+            bytes,
+            false,
+        )
     }
 
     fn enqueue(&self, command: WriteCommand, bytes: usize, abort: bool) -> Result<(), String> {
@@ -230,6 +265,10 @@ impl AgentWriter {
     }
 }
 
+fn images_empty(images: &&[serde_json::Value]) -> bool {
+    images.is_empty()
+}
+
 fn write_command(sink: &mut impl Write, command: WriteCommand) -> std::io::Result<()> {
     use serde_json::json;
     let mut record = |value| -> std::io::Result<()> {
@@ -240,21 +279,43 @@ fn write_command(sink: &mut impl Write, command: WriteCommand) -> std::io::Resul
         WriteCommand::Prompt { id, text } => {
             record(json!({"type":"prompt", "message":text, "id":id}))?
         }
-        WriteCommand::Images { id, text, images } => {
+        WriteCommand::Images {
+            id,
+            text,
+            images,
+            plan,
+        } => {
             #[derive(serde::Serialize)]
             struct Prompt<'a> {
                 r#type: &'static str,
                 id: String,
                 message: String,
+                #[serde(skip_serializing_if = "images_empty")]
                 images: &'a [serde_json::Value],
+                #[serde(skip_serializing_if = "Option::is_none")]
+                mode: Option<&'static str>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                revision: Option<String>,
             }
             serde_json::to_writer(
                 &mut *sink,
                 &Prompt {
-                    r#type: "prompt",
+                    r#type: if plan.is_some() {
+                        "shob_plan_prompt"
+                    } else {
+                        "prompt"
+                    },
                     id,
                     message: text,
                     images: &images,
+                    mode: plan.as_ref().map(|revision| {
+                        if revision.is_some() {
+                            "approve"
+                        } else {
+                            "plan"
+                        }
+                    }),
+                    revision: plan.flatten(),
                 },
             )
             .map_err(std::io::Error::other)?;

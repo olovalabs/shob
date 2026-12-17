@@ -47,6 +47,41 @@ fn chat_tool_card(
         }
         return calls;
     }
+    if let Some(matches) = tool.file_matches.as_deref().filter(|_| tool.state == ToolState::Completed) {
+        let target = ChatRowTarget { pane_id, worker };
+        let card = div()
+            .w_full()
+            .min_w_0()
+            .child(tool_file_activity::glob_header(target, index, tool, matches, tokens, host))
+            .when(tool.expanded, |card| card.child(tool_file_activity::glob_preview(
+                target, index, matches, tool.expanded_calls[tool_file_activity::GLOB_PATHS_DETAIL], tokens, host,
+            )));
+        return card.relative()
+            .children(tool_paint_marker(tool.id.as_deref(), false))
+            .children(tool.expanded.then(|| tool_paint_marker(tool.id.as_deref(), true)).flatten());
+    }
+    if let Some(report) = tool.lsp_report.as_deref() {
+        let target = ChatRowTarget { pane_id, worker };
+        let mut card = div().w_full().min_w_0().flex().flex_col()
+            .child(tool_lsp::header(target, index, tool, report, tokens, host));
+        if tool.expanded {
+            card = card.child(tool_lsp::preview(
+                target, index, report, tool.expanded_calls[tool_lsp::MORE_RESULTS], tokens, host,
+            ));
+            if !tool.output.trim().is_empty() {
+                card = card.child(tool_detail_button(
+                    tool_activity_row(tokens).pl(px(22.)).text_size(px(12.)).child("Raw output"),
+                    target, index, None, tool.expanded_output, tokens, host,
+                ));
+                if tool.expanded_output {
+                    card = card.child(chat_tool_content(pane_id, prefix, index, tool, tokens, on_show_more));
+                }
+            }
+        }
+        return card.relative()
+            .children(tool_paint_marker(tool.id.as_deref(), false))
+            .children(tool.expanded.then(|| tool_paint_marker(tool.id.as_deref(), true)).flatten());
+    }
     let calls = tool.codemode_report.as_ref().map_or(&[][..], |report| report.calls.as_slice());
     let mut card = div()
         .w_full()
@@ -373,12 +408,6 @@ fn chat_thinking_row(
     } = render;
     let expanded = message.expanded;
     let running = running && message.streaming;
-    let heading_end = message
-        .text
-        .char_indices()
-        .nth(81)
-        .map_or(message.text.len(), |(index, _)| index);
-    let heading = clip_tool_text(first_line(&message.text[..heading_end]), 80).0;
     let label = if running { "Thinking…" } else { "Thought" };
 
     let title = div()
@@ -418,14 +447,20 @@ fn chat_thinking_row(
         ))
         .child(title);
 
-    if !running && !expanded && !heading.is_empty() {
-        header = header.child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(agent_appearance::FONT_SIZE)
-                .child(heading),
-        );
+    if !running && !expanded {
+        let heading = message.thought_heading();
+        if !heading.text.is_empty() {
+            header = header
+                .aria_label(format!("{label}: {}", heading.text))
+                .child(
+                    div()
+                        .debug_selector(move || format!("thinking-heading-{index}"))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(agent_appearance::FONT_SIZE)
+                        .child(heading.styled()),
+                );
+        }
     }
 
     header = header.child(tool_activity_chevron(expanded, tokens));
@@ -597,7 +632,6 @@ fn update_chat_tool(
         tool.worker_position = worker_position;
         subagent_chat::update_workers(&mut tool.workers, workers);
         if state != ToolState::Running {
-            tool.expanded = false;
             tool.feedback_at = live.then(std::time::Instant::now);
             if state == ToolState::Failed && tool.name == crate::agent_protocol::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
@@ -621,13 +655,28 @@ fn update_chat_tool(
             tool.batch_result = batch_result;
         }
         if state != ToolState::Running {
+            if tool.drafting {
+                tool.drafting = false;
+                tool.display.diff = None;
+            }
             if tool.display.activity() == ToolActivity::Shell {
                 tool.tests = tool_execution::test_counts(&tool.output);
             }
-            tool.expanded |= tool.image.is_some();
+            tool.auto_expand(tool.image.is_some());
+        }
+        if state != ToolState::Running && let Some(report) = tool.lsp_report.as_deref() {
+            tool.lsp_report = report.finish(&tool.output, state == ToolState::Failed).map(Arc::new);
+        }
+        if state == ToolState::Completed && tool_file_activity::is_glob(&tool.name) {
+            tool.file_matches = tool_file_activity::text_matches(&tool.output, &tool.display.view.subtitle)
+                .map(Arc::new);
         }
         tool.state = state;
     } else {
+        let file_matches = (state == ToolState::Completed && tool_file_activity::is_glob(&name))
+            .then(|| tool_file_activity::text_matches(&full, ""))
+            .flatten()
+            .map(Arc::new);
         let display = ToolDisplay::new(&name, "");
         let expanded = state == ToolState::Running && batch_result.is_some();
         messages.push(Arc::new(ChatMessage {
@@ -637,6 +686,8 @@ fn update_chat_tool(
             tool: Some(Box::new(ChatTool {
                 execution: Default::default(),
                 tests: None,
+                file_matches,
+                lsp_report: None,
                 diagnostics: Arc::default(),
                 image: None,
                 shell: None,
@@ -659,6 +710,8 @@ fn update_chat_tool(
                 expanded,
                 expanded_calls: [false; MAX_CHAT_TOOL_DETAILS],
                 expanded_output: false,
+                expansion_overridden: false,
+                drafting: false,
                 display,
                 show_full: false,
             })),
@@ -666,6 +719,7 @@ fn update_chat_tool(
             streaming: false,
             stream: None,
             markdown: std::sync::OnceLock::new(),
+            thought_heading: std::sync::OnceLock::new(),
             literal: std::sync::OnceLock::new(),
             turn: None,
             source_timestamp: None,
@@ -956,6 +1010,9 @@ fn append_chat_stream_delta(
     }
     let last = Arc::make_mut(last);
     last.text.push_str(text);
+    if role == ChatRole::Thinking {
+        last.thought_heading.take();
+    }
     last.streaming = true;
     if !defer {
         refresh_stream_view(last, text.contains('\n'));
@@ -1001,7 +1058,11 @@ fn finish_chat_tools(messages: &mut [Arc<ChatMessage>]) {
             && let Some(tool) = Arc::make_mut(message).tool.as_mut()
         {
             tool.state = ToolState::Unknown;
-            tool.expanded = false;
+            if tool.drafting {
+                tool.drafting = false;
+                tool.display.diff = None;
+            }
+            tool.auto_expand(false);
             if tool.name == crate::agent_protocol::subagent_tool::NAME {
                 tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
             }
@@ -1070,6 +1131,63 @@ fn apply_chat_event(
     }
 }
 
+fn push_running_tool(
+    messages: &mut Vec<Arc<ChatMessage>>,
+    id: Option<String>,
+    name: String,
+    display: ToolDisplay,
+    expanded: bool,
+    drafting: bool,
+    live: bool,
+) {
+    messages.push(Arc::new(ChatMessage {
+        role: ChatRole::Tool,
+        text: String::new(),
+        plan_id: None,
+        tool: Some(Box::new(ChatTool {
+            execution: Default::default(),
+            tests: None,
+            file_matches: None,
+            lsp_report: None,
+            diagnostics: Arc::default(),
+            image: None,
+            shell: None,
+            workers: Vec::new(),
+            worker_position: None,
+            web_sources: Vec::new(),
+            id,
+            name,
+            output: SharedString::from(""),
+            preview: SharedString::from(""),
+            preview_truncated: false,
+            batch_result: None,
+            codemode_report: None,
+            state: ToolState::Running,
+            feedback_at: live.then(std::time::Instant::now),
+            expanded,
+            expanded_calls: [false; MAX_CHAT_TOOL_DETAILS],
+            expanded_output: false,
+            expansion_overridden: false,
+            drafting,
+            display,
+            show_full: false,
+        })),
+        expanded: false,
+        streaming: false,
+        stream: None,
+        markdown: std::sync::OnceLock::new(),
+        thought_heading: std::sync::OnceLock::new(),
+        literal: std::sync::OnceLock::new(),
+        turn: None,
+        source_timestamp: None,
+        worked_ms: None,
+        cost: None,
+        worked_report: None,
+        worked_end: 0,
+        worked_answer: None,
+    }));
+}
+
 fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge::AgentEvent, live: bool) {
     if is_task_list_event(&event) {
         return;
@@ -1095,57 +1213,53 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             display.acp_kind = acp_kind;
             if let Some(index) = id.as_deref().and_then(|id| turn_tool_index(messages, id))
                 && messages[index].tool.as_ref().is_some_and(|tool| {
-                    !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
+                    tool.drafting || !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
                 })
             {
                 let tool = Arc::make_mut(&mut messages[index]).tool.as_mut().unwrap();
+                if tool.drafting {
+                    tool.drafting = false;
+                    tool.feedback_at = live.then(std::time::Instant::now);
+                }
                 tool.display = display;
                 tool.name = name;
                 return;
             }
             finish_chat_streaming(messages);
             let expanded = display.diff.is_some() || chat_batch::is_batch(&name) || is_shell_tool(&name);
-            messages.push(Arc::new(ChatMessage {
-                role: ChatRole::Tool,
-                text: String::new(),
-                plan_id: None,
-                tool: Some(Box::new(ChatTool {
-                    execution: Default::default(),
-                    tests: None,
-                    diagnostics: Arc::default(),
-                    image: None,
-                    shell: None,
-                    workers: Vec::new(),
-                    worker_position: None,
-                    web_sources: Vec::new(),
-                    id,
-                    name,
-                    output: SharedString::from(""),
-                    preview: SharedString::from(""),
-                    preview_truncated: false,
-                    batch_result: None,
-                    codemode_report: None,
-                    state: ToolState::Running,
-                    feedback_at: live.then(std::time::Instant::now),
-                    expanded,
-                    expanded_calls: [false; MAX_CHAT_TOOL_DETAILS],
-                    expanded_output: false,
-                    display,
-                    show_full: false,
-                })),
-                expanded: false,
-                streaming: false,
-                stream: None,
-                markdown: std::sync::OnceLock::new(),
-                literal: std::sync::OnceLock::new(),
-                turn: None,
-                source_timestamp: None,
-                worked_ms: None,
-                cost: None,
-                worked_report: None,
-                worked_end: 0,
-                worked_answer: None,
-            }));
+            let lsp = name.eq_ignore_ascii_case("lsp").then(|| tool_lsp::Report::pending(&input)).flatten();
+            push_running_tool(messages, id, name, display, expanded, false, live);
+            if let Some(report) = lsp && let Some(tool) = Arc::make_mut(messages.last_mut().unwrap()).tool.as_mut() {
+                tool.lsp_report = Some(Arc::new(report));
+            }
+            return;
+        }
+        agent_bridge::AgentEvent::ToolDraft { tool_id, name, draft } => {
+            let Some(file) = draft.preview.files.first() else { return };
+            if let Some(index) = turn_tool_index(messages, &tool_id) {
+                let tool = Arc::make_mut(&mut messages[index]).tool.as_mut().unwrap();
+                if tool.drafting && tool.state == ToolState::Running {
+                    tool.display.view.subtitle.clone_from(&file.path);
+                    tool.display.diff = Some(draft.preview);
+                }
+            } else {
+                finish_chat_streaming(messages);
+                let mut display = ToolDisplay::new(&name, "");
+                display.view.subtitle.clone_from(&file.path);
+                display.diff = Some(draft.preview);
+                push_running_tool(messages, Some(tool_id), name, display, true, true, false);
+            }
+            return;
+        }
+        agent_bridge::AgentEvent::ToolDraftAbandoned { tool_id } => {
+            if let Some(index) = turn_tool_index(messages, &tool_id)
+                && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
+                && tool.drafting
+            {
+                tool.drafting = false;
+                tool.display.diff = None;
+                tool.state = ToolState::Unknown;
+            }
             return;
         }
         agent_bridge::AgentEvent::WorkerProgress { tool_id, output, position } => {
@@ -1178,6 +1292,25 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             );
             return;
         }
+        agent_bridge::AgentEvent::LspResult { tool_id, mut report } => {
+            if let Some(index) = turn_tool_index(messages, &tool_id)
+                && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
+            {
+                if let Some(previous) = tool.lsp_report.as_deref() {
+                    report.inherit_query(previous);
+                }
+                tool.lsp_report = Some(Arc::new(report));
+            }
+            return;
+        }
+        agent_bridge::AgentEvent::FileMatches { tool_id, matches } => {
+            if let Some(index) = turn_tool_index(messages, &tool_id)
+                && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
+            {
+                tool.file_matches = Some(Arc::new(matches));
+            }
+            return;
+        }
         agent_bridge::AgentEvent::ToolDetails { tool_id, diagnostics, image } => {
             if let Some(index) = turn_tool_index(messages, &tool_id)
                 && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
@@ -1204,9 +1337,10 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 }
                 let first_preview = tool.display.diff.is_none();
                 if let Some(diff) = chat_diff::Preview::applied(files) {
+                    tool.drafting = false;
                     tool.display.diff = Some(Arc::new(diff));
                     if first_preview && tool.state == ToolState::Running {
-                        tool.expanded = true;
+                        tool.auto_expand(true);
                     }
                 }
             }
@@ -1223,7 +1357,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 if tool.state == ToolState::Running && report.calls.len() > 1
                     && tool.codemode_report.as_ref().is_none_or(|previous| previous.calls.len() <= 1)
                 {
-                    tool.expanded = true;
+                    tool.auto_expand(true);
                 }
                 tool.codemode_report = Some(Arc::new(report));
             }
@@ -1314,6 +1448,8 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         | agent_bridge::AgentEvent::PiSessionStats(_)
         | agent_bridge::AgentEvent::ContextUpdate(_)
         | agent_bridge::AgentEvent::AcpEffort(_)
+        | agent_bridge::AgentEvent::NativePlanState { .. }
+        | agent_bridge::AgentEvent::NativePlanError(_)
         | agent_bridge::AgentEvent::NativePiCapabilities
         | agent_bridge::AgentEvent::NativeFollowUp(_)
         | agent_bridge::AgentEvent::Done
@@ -1820,6 +1956,16 @@ enum ChatRow {
         live: bool,
         open: bool,
     },
+    ReadGroup {
+        start: usize,
+        summary: tool_file_activity::ReadSummary,
+        timed: Option<Arc<[Arc<ChatMessage>]>>,
+    },
+    ReadPath {
+        index: usize,
+        message: Arc<ChatMessage>,
+        last: bool,
+    },
     ToolCall {
         index: usize,
         message: Arc<ChatMessage>,
@@ -1842,6 +1988,9 @@ enum ChatRowKind {
     Worked,
     Tools,
     FinishedTools(usize),
+    ReadGroup,
+    ReadPath,
+    ReadGroupClosed,
     Message,
     Subagents,
     Running,
@@ -1862,6 +2011,8 @@ impl ChatRow {
                 ChatRowKey(*index, ChatRowKind::Message)
             }
             Self::ToolGroup { start, .. } => ChatRowKey(*start, ChatRowKind::Tools),
+            Self::ReadGroup { start, .. } => ChatRowKey(*start, ChatRowKind::ReadGroup),
+            Self::ReadPath { index, .. } => ChatRowKey(*index, ChatRowKind::ReadPath),
             Self::Subagents { start, .. } => ChatRowKey(*start, ChatRowKind::Subagents),
             Self::Running(_) => ChatRowKey(usize::MAX, ChatRowKind::Running),
         }

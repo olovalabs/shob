@@ -5,6 +5,7 @@ struct PreparedAgentTurn {
     browser: Option<PathBuf>,
     system_prompt_suffix: Option<Arc<str>>,
     mode: agent_bridge::TurnMode,
+    plan_revision: Option<String>,
     images: Arc<[serde_json::Value]>,
     claimed_warmup: bool,
     #[cfg(embedded_browser)]
@@ -131,7 +132,7 @@ impl AppState {
             return false;
         }
         if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
-            pane.chat.running || pane.chat.deferred_delegation.is_some() || pane.chat.native_follow_up.is_some()
+            pane.chat.running || pane.chat.plan_transition || pane.chat.deferred_delegation.is_some() || pane.chat.native_follow_up.is_some()
                 || pane.chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting)
         }) {
             return false;
@@ -256,6 +257,11 @@ impl AppState {
         } else {
             None
         };
+        let plan_revision = (mode == agent_bridge::TurnMode::ImplementPlan)
+            .then(|| pane.chat.pending_plan.as_ref().map(|pending| pending.id.as_str()))
+            .flatten()
+            .filter(|id| agent_plan::native_revision(id))
+            .map(str::to_owned);
         let prepared = PreparedAgentTurn {
             prompt,
             enriched_input,
@@ -263,6 +269,7 @@ impl AppState {
             browser,
             system_prompt_suffix,
             mode,
+            plan_revision,
             images,
             claimed_warmup,
             #[cfg(embedded_browser)]
@@ -352,6 +359,7 @@ impl AppState {
             browser,
             system_prompt_suffix,
             mode,
+            plan_revision,
             images,
             claimed_warmup,
             #[cfg(embedded_browser)]
@@ -379,6 +387,7 @@ impl AppState {
             browser: browser.as_deref(),
             system_prompt_suffix,
             mode,
+            plan_revision: plan_revision.as_deref(),
             images,
         };
         let dispatch = bridge.send_turn(turn);
@@ -403,7 +412,7 @@ impl AppState {
                 if mode == agent_bridge::TurnMode::Chat && pane.chat.follow_ups.is_empty() {
                     pane.chat.follow_ups_paused = false;
                 }
-                if pane.chat.pending_plan.take().is_some() {
+                if plan_revision.is_none() && pane.chat.pending_plan.take().is_some() {
                     Self::update_plan_placeholder(pane, cx);
                     self.schedule_workspace_save(cx);
                 } else if consumed_thread_context {

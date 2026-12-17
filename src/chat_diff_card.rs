@@ -1,16 +1,58 @@
 use crate::chat_diff::{Preview, Row};
 use crate::project_diff::DiffLineKind;
 use crate::{
-    ChatRowTarget, ChatTool, MONO_FONT, ThemeTokens, UiHost, chat_copy_button, file_icons,
-    tool_activity_chevron, tool_activity_icon, tool_edit_stat, tool_file_link, tool_paint_marker,
+    ChatEditPreview, ChatRowTarget, ChatTool, MONO_FONT, ThemeTokens, UiHost, chat_copy_button,
+    file_icons, file_name, tool_activity_chevron, tool_activity_icon, tool_edit_stat,
+    tool_paint_marker, tool_path_link,
 };
 use gpui::{
     App, Div, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText,
     Window, div, prelude::FluentBuilder, px, relative, svg,
 };
-use gpui_component::{ActiveTheme, highlighter::HighlightTheme};
-use std::{ops::Range, sync::Arc};
+use gpui_component::{ActiveTheme, highlighter::HighlightTheme, scroll::ScrollableElement as _};
+use std::{ops::Range, path::Path, sync::Arc};
+
+pub(super) fn link(
+    pane_id: usize,
+    id: SharedString,
+    preview: &Arc<Preview>,
+    index: usize,
+    full_path: bool,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> Div {
+    let path = &preview.files[index].path;
+    let label = if full_path { path } else { file_name(path) };
+    let action = format!("Open diff for {path}");
+    div().min_w_0().child(
+        tool_path_link(id, action.clone(), host, {
+            let preview = preview.clone();
+            move |this, window, cx| this.open_chat_edit(pane_id, preview.clone(), index, window, cx)
+        })
+        .underline()
+        .text_color(if full_path {
+            tokens.link
+        } else {
+            tokens.chat().muted
+        })
+        .hover(move |style| style.text_color(tokens.chat().foreground))
+        .focus_visible(move |style| style.text_color(tokens.chat().foreground))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(action.clone()).build(window, cx)
+        })
+        .child(label.to_owned()),
+    )
+}
+
+pub(super) fn draft_badge(index: usize, tokens: ThemeTokens) -> Div {
+    div()
+        .debug_selector(move || format!("tool-draft-{index}"))
+        .flex_shrink_0()
+        .text_size(px(12.0))
+        .text_color(tokens.text_muted)
+        .child("Draft · generating")
+}
 
 pub(super) fn render(
     target: ChatRowTarget,
@@ -23,6 +65,7 @@ pub(super) fn render(
     let ChatRowTarget { pane_id, worker } = target;
     let prefix = target.prefix();
     let running = tool.state == crate::ToolState::Running;
+    let draft = tool.drafting;
     let mut card = div()
         .relative()
         .w_full()
@@ -33,7 +76,9 @@ pub(super) fn render(
         .border_1()
         .border_color(tokens.border_subtle)
         .overflow_hidden()
-        .children(tool_paint_marker(tool.id.as_deref(), false))
+        .when(!draft, |card| {
+            card.children(tool_paint_marker(tool.id.as_deref(), false))
+        })
         .when(!running, |card| {
             card.children(tool_paint_marker(tool.id.as_deref(), true))
         });
@@ -95,17 +140,15 @@ pub(super) fn render(
                         .size(px(15.0))
                         .flex_shrink_0(),
                 )
-                .child(tool_file_link(
-                    pane_id,
-                    link_id.into(),
-                    &file.path,
-                    true,
-                    tokens,
-                    host,
-                ));
+                .child(if draft {
+                    div().min_w_0().truncate().child(file.path.clone())
+                } else {
+                    link(pane_id, link_id.into(), diff, i, true, tokens, host)
+                });
         }
         let header = header
-            .when(running, |row| {
+            .when(draft, |row| row.child(draft_badge(index, tokens)))
+            .when(running && !draft, |row| {
                 row.child(
                     div()
                         .flex_shrink_0()
@@ -117,25 +160,27 @@ pub(super) fn render(
                 row.child(tool_edit_stat(counts, tokens))
             })
             .child(div().flex_1())
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .id(SharedString::from(format!("diff-actions-{key}")))
-                    .opacity(0.0)
-                    .group_hover("diff-header", |style| style.opacity(1.0))
-                    .in_focus(|style| style.opacity(1.0))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(chat_copy_button(
-                        copy_id.clone().into(),
-                        file.patch.clone(),
-                        "Copy diff".into(),
-                        tokens,
-                    ))
-                    .debug_selector(move || copy_id.clone()),
-            );
+            .when(!draft, |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .id(SharedString::from(format!("diff-actions-{key}")))
+                        .opacity(0.0)
+                        .group_hover("diff-header", |style| style.opacity(1.0))
+                        .in_focus(|style| style.opacity(1.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(chat_copy_button(
+                            copy_id.clone().into(),
+                            file.patch.clone(),
+                            "Copy diff".into(),
+                            tokens,
+                        ))
+                        .debug_selector(move || copy_id.clone()),
+                )
+            });
         card = card.child(Code {
             header,
-            approval: false,
+            surface: if draft { Surface::Draft } else { Surface::Chat },
             preview: diff.clone(),
             file: i,
             key,
@@ -149,7 +194,11 @@ pub(super) fn render(
                 .py(px(5.0))
                 .text_size(px(12.0))
                 .text_color(tokens.text_muted)
-                .child("Diff preview truncated"),
+                .child(if draft {
+                    "Draft preview limited"
+                } else {
+                    "Diff preview truncated"
+                }),
         );
     }
     card
@@ -175,7 +224,7 @@ pub(super) fn approval(preview: &Arc<Preview>, tokens: ThemeTokens) -> Div {
         preview
             .files
             .iter()
-            .any(|file| file.contents_only)
+            .any(|file| file.contents_only())
             .then_some("Proposed contents only. Existing file contents may be overwritten."),
     ]
     .into_iter()
@@ -210,7 +259,7 @@ pub(super) fn approval(preview: &Arc<Preview>, tokens: ThemeTokens) -> Div {
             );
         card = card.child(Code {
             header,
-            approval: true,
+            surface: Surface::Approval,
             preview: preview.clone(),
             file: i,
             key,
@@ -220,8 +269,125 @@ pub(super) fn approval(preview: &Arc<Preview>, tokens: ThemeTokens) -> Div {
     card
 }
 
+pub(super) fn panel(
+    pane_id: usize,
+    generation: u64,
+    directory: &Path,
+    edit: &ChatEditPreview,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> impl IntoElement {
+    let key = format!("edit-panel-{pane_id}-{generation}");
+    let preview = &edit.preview;
+    let file = &preview.files[edit.file];
+    let path: SharedString = file.path.clone().into();
+    let has_path = !path.is_empty();
+    let target = has_path
+        .then(|| url::Url::from_file_path(directory.join(path.as_str())).ok())
+        .flatten();
+    let header = div()
+        .id(("chat-edit-header", pane_id))
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .h(px(36.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .bg(tokens.pane_header_bg)
+        .text_size(px(13.0))
+        .text_color(tokens.text_primary)
+        .child(
+            svg()
+                .path(file_icons::icon_for_path(&path))
+                .text_color(tokens.text_secondary)
+                .size(px(15.0))
+                .flex_shrink_0(),
+        )
+        .child(
+            div()
+                .id(("chat-edit-path", pane_id))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .tooltip({
+                    let path = path.clone();
+                    move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(path.clone()).build(window, cx)
+                    }
+                })
+                .child(if has_path { path } else { "Edit diff".into() }),
+        )
+        .when_some(file.counts, |row, counts| {
+            row.child(tool_edit_stat(counts, tokens))
+        })
+        .when_some(target, |row, target| {
+            row.child(
+                tool_path_link(
+                    format!("chat-edit-open-file-{pane_id}").into(),
+                    "Open file preview".into(),
+                    host,
+                    move |this, window, cx| {
+                        this.open_local_link(pane_id, target.as_str(), window, cx);
+                    },
+                )
+                .debug_selector(|| "chat-edit-open-file".into())
+                .flex_none()
+                .rounded(px(4.0))
+                .p(px(4.0))
+                .text_color(tokens.text_secondary)
+                .hover(move |style| style.bg(tokens.card_hover).text_color(tokens.text_primary))
+                .focus_visible(move |style| style.bg(tokens.card_hover))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Open file preview").build(window, cx)
+                })
+                .text_size(px(12.0))
+                .child("File"),
+            )
+        })
+        .child(chat_copy_button(
+            format!("chat-edit-copy-{pane_id}").into(),
+            file.patch.clone(),
+            "Copy diff".into(),
+            tokens,
+        ));
+    let status = if preview.applied {
+        "Applied edit"
+    } else if file.contents_only() {
+        "Requested contents · before unavailable"
+    } else if preview.replace_all {
+        "Requested edit · one match per replace-all operation"
+    } else {
+        "Requested edit"
+    };
+    div()
+        .id(SharedString::from(key.clone()))
+        .debug_selector(|| "chat-edit-preview".into())
+        .track_focus(&edit.focus)
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .bg(tokens.pane_header_bg)
+        .child(Code {
+            header,
+            surface: Surface::Panel {
+                status,
+                truncated: preview.truncated,
+            },
+            preview: preview.clone(),
+            file: edit.file,
+            key,
+            tokens,
+        })
+}
+
 fn layout_toggle(
     key: &str,
+    panel: bool,
     state: gpui::Entity<bool>,
     tokens: ThemeTokens,
     cx: &App,
@@ -240,7 +406,13 @@ fn layout_toggle(
     };
     div()
         .id(id.clone())
-        .debug_selector(move || id.to_string())
+        .debug_selector(move || {
+            if panel {
+                "chat-edit-layout".into()
+            } else {
+                id.to_string()
+            }
+        })
         .role(gpui::Role::Button)
         .aria_label(label)
         .tab_index(0)
@@ -309,10 +481,20 @@ struct Syntax {
     _pending: gpui::Task<()>,
 }
 
+enum Surface {
+    Chat,
+    Draft,
+    Approval,
+    Panel {
+        status: &'static str,
+        truncated: bool,
+    },
+}
+
 #[derive(IntoElement)]
 struct Code {
     header: gpui::Stateful<Div>,
-    approval: bool,
+    surface: Surface,
     preview: Arc<Preview>,
     file: usize,
     key: String,
@@ -323,24 +505,30 @@ impl RenderOnce for Code {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             header,
-            approval,
+            surface,
             preview,
             file,
             key,
             tokens,
         } = self;
         let mode = window.use_keyed_state(format!("diff-layout-{key}"), cx, |_, _| false);
-        let split = *mode.read(cx);
+        let draft = matches!(surface, Surface::Draft);
+        let split = !draft && *mode.read(cx);
+        let panel = matches!(surface, Surface::Panel { .. });
         let header = header
-            .child(layout_toggle(&key, mode, tokens, cx))
-            .when(!approval, |row| {
+            .when(!draft, |header| {
+                header.child(layout_toggle(&key, panel, mode, tokens, cx))
+            })
+            .when(matches!(surface, Surface::Chat | Surface::Draft), |row| {
                 row.child(tool_activity_chevron(true, tokens))
             });
         let theme = cx.theme().highlight_theme.clone();
         let state = window.use_keyed_state(format!("diff-syntax-{key}"), cx, |_, _| None::<Syntax>);
-        if state.read(cx).as_ref().is_none_or(|cache| {
-            !Arc::ptr_eq(&preview, &cache.preview) || !Arc::ptr_eq(&theme, &cache.theme)
-        }) {
+        if !draft
+            && state.read(cx).as_ref().is_none_or(|cache| {
+                !Arc::ptr_eq(&preview, &cache.preview) || !Arc::ptr_eq(&theme, &cache.theme)
+            })
+        {
             state.update(cx, |cache, cx| {
                 let source = preview.clone();
                 let palette = theme.clone();
@@ -363,7 +551,7 @@ impl RenderOnce for Code {
                 });
             });
         }
-        let syntax = state.read(cx).as_ref().unwrap();
+        let syntax = (!draft).then(|| state.read(cx).as_ref()).flatten();
         let rows = &preview.files[file].rows;
         let column = || {
             div()
@@ -410,7 +598,10 @@ impl RenderOnce for Code {
                         .child(number),
                 );
             if !row.gap {
-                line = if let Some(styles) = syntax.lines.get(n).filter(|_| !changed) {
+                line = if let Some(styles) = syntax
+                    .and_then(|syntax| syntax.lines.get(n))
+                    .filter(|_| !changed)
+                {
                     line.child(
                         StyledText::new(row.text.clone()).with_highlights(styles.iter().cloned()),
                     )
@@ -442,7 +633,7 @@ impl RenderOnce for Code {
                         .child(label),
                 )
             };
-            let mut left = title(if preview.files[file].contents_only {
+            let mut left = title(if preview.files[file].contents_only() {
                 "Before unavailable"
             } else {
                 "Before"
@@ -456,7 +647,13 @@ impl RenderOnce for Code {
                 let id = SharedString::from(format!("diff-{side}-{key}"));
                 div()
                     .id(id.clone())
-                    .debug_selector(move || id.to_string())
+                    .debug_selector(move || {
+                        if panel {
+                            format!("chat-edit-{side}")
+                        } else {
+                            id.to_string()
+                        }
+                    })
                     .flex_1()
                     .min_w_0()
                     .overflow_x_scroll()
@@ -471,16 +668,53 @@ impl RenderOnce for Code {
                 )
                 .child(pane("after", right));
         } else {
+            let start = if draft {
+                rows.len().saturating_sub(crate::chat_diff::DRAFT_ROWS)
+            } else {
+                0
+            };
             body = body
                 .overflow_x_scroll()
-                .child(column().children((0..rows.len()).map(|n| render_line(Some(n), false))));
+                .child(column().children((start..rows.len()).map(|n| render_line(Some(n), false))));
         }
-        div()
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .child(header)
-            .child(body.debug_selector(move || format!("diff-code-{key}")))
+        let body_key = key.clone();
+        let body = body.debug_selector(move || {
+            if panel {
+                "chat-edit-code".into()
+            } else {
+                format!("diff-code-{body_key}")
+            }
+        });
+        let root = div().w_full().min_w_0().flex().flex_col().child(header);
+        if let Surface::Panel { status, truncated } = surface {
+            return root
+                .size_full()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w_0()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(tokens.text_muted)
+                        .child(if truncated {
+                            format!("{status} · Partial diff")
+                        } else {
+                            status.to_owned()
+                        }),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{key}-scroll")))
+                        .flex_1()
+                        .min_h_0()
+                        .bg(cx.theme().editor_background())
+                        .overflow_y_scrollbar()
+                        .child(body.flex_shrink_0()),
+                );
+        }
+        root.flex_none().child(body)
     }
 }
 

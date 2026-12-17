@@ -45,6 +45,19 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		result: "PromptAck",
 		completion: "prompt_result",
 	},
+	{
+		name: "shob_plan",
+		doc: "Read or explicitly switch the native desktop Plan mode; use only when ready advertises supportsShobPlan.",
+		params: { "enabled?": "boolean" },
+		result: { enabled: "boolean" },
+	},
+	{
+		name: "shob_plan_prompt",
+		doc: "Submit a Plan prompt, or approve the exact revision and execute it; completed by prompt_result.",
+		params: { mode: "'plan' | 'approve'", "revision?": "string", message: "string", "images?": IMAGES },
+		result: "PromptAck",
+		completion: "prompt_result",
+	},
 	{ name: "steer", doc: "Queue a steering message.", params: { message: "string", "images?": IMAGES } },
 	{ name: "follow_up", doc: "Queue a follow-up message.", params: { message: "string", "images?": IMAGES } },
 	{

@@ -271,6 +271,18 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(edit) = &view.chat_edit
+            && let Some(pane) = self.pane_ref(pane_id)
+        {
+            return chat_diff_card::panel(
+                pane_id,
+                pane.preview_generation,
+                &view.directory,
+                edit,
+                self.tokens(cx),
+                &UiHost::new(cx.entity().downgrade()),
+            ).into_any_element();
+        }
         if let Some(file) = &view.file_view {
             return self.render_changed_file(file, cx);
         }
@@ -735,6 +747,13 @@ impl AppState {
                         return;
                     }
                     if chat_collapsed || pane.chat.auth.is_some() || pane.files_active {
+                        return;
+                    }
+                    if let Some(edit) = pane.diff_preview.as_ref().and_then(|view| view.chat_edit.as_ref()) {
+                        if !edit.focus.contains_focused(window, cx) {
+                            edit.focus.focus(window, cx);
+                        }
+                        cx.notify();
                         return;
                     }
                     if let Some(ReadOnlyFile {

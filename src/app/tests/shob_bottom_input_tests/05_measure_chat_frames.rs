@@ -539,8 +539,8 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
     agent_bridge::set_wake(Arc::new(move |_| { let _ = wake_tx.try_send(()); }));
     let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full).unwrap();
-    let mut run = |mode, text: &str| {
-        bridge.send_turn(TurnPrompt { text, enriched_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode, images: Default::default() }).unwrap();
+    let mut run = |mode, text: &str, plan_revision: Option<&str>| {
+        bridge.send_turn(TurnPrompt { text, enriched_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode, plan_revision, images: Default::default() }).unwrap();
         let mut events = Vec::new();
         loop {
             wake_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
@@ -556,7 +556,7 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
         }
     };
     let marker = cwd.join("plan-marker.txt");
-    let plan_events = run(TurnMode::Plan, "Plan the fixture change.");
+    let plan_events = run(TurnMode::Plan, "Plan the fixture change.", None);
     assert!(!marker.exists());
     assert!(!cwd.join("direct-marker.txt").exists());
     assert_eq!(std::fs::read_to_string(cwd.join("fixture.txt")).unwrap(), "benchmark fixture\n");
@@ -568,14 +568,12 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     log.flush();
     let restored = conversations::restore(&transcript);
     // Parallel reads can finish in any order. Check the live calls and
-    // restored tool cards by ID, including the policy errors (not just the
-    // absence of files, which could also indicate malformed arguments).
-    for (tool, path, expected, denied) in [
-        ("read", "alpha.txt", "113", false),
-        ("read", "beta.txt", "127", false),
-        ("read", "fixture.txt", "benchmark fixture", false),
-        ("edit", "fixture.txt", "Plan Mode", true),
-        ("write", "plan-marker.txt", "Plan Mode", true),
+    // restored read cards by ID. The fixture server verifies denied write/edit
+    // tool results at the OMP boundary, even when a call never starts in chat.
+    for (tool, path, expected) in [
+        ("read", "alpha.txt", "113"),
+        ("read", "beta.txt", "127"),
+        ("read", "fixture.txt", "benchmark fixture"),
     ] {
         let started = plan_events.iter().find_map(|event| match event {
             AgentEvent::ToolStart { id: Some(id), name, input } if name == tool => {
@@ -587,24 +585,17 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
         let output = plan_events.iter().find_map(|event| match event {
             AgentEvent::ToolEnd { id: Some(id), name, output, failed } if id == started => {
                 assert_eq!(name, tool);
-                assert_eq!(*failed, denied, "{tool} {path}: {output}");
+                assert!(!failed, "{tool} {path}: {output}");
                 Some(output)
             }
             _ => None,
         }).expect("matching tool completion");
-        if denied {
-            assert!(output.contains(expected), "{tool}: {output}");
-        } else {
-            assert_eq!(output.trim(), expected);
-        }
+        assert_eq!(output.trim(), expected);
         let card = restored.messages.iter().filter_map(|message| message.tool.as_ref())
             .find(|card| card.id.as_ref() == Some(started)).expect("restored tool card");
         assert_eq!(card.name, tool);
-        assert_eq!(card.state, if denied { ToolState::Failed } else { ToolState::Completed });
+        assert_eq!(card.state, ToolState::Completed);
         assert_eq!(card.output.as_ref(), output.as_str());
-        if denied {
-            assert!(!card.expanded);
-        }
     }
     let mut plans = plan_events.iter().filter_map(|event| match event {
         AgentEvent::Plan(plan) => Some(plan),
@@ -617,7 +608,9 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
         _ => None,
     }).collect();
     assert_eq!(answer, "Ready for approval.");
-    let implementation = run(TurnMode::ImplementPlan, &plan.implementation_prompt());
+    assert!(agent_plan::native_revision(&plan.id));
+    assert!(plan.markdown.contains("Write and verify the marker file."));
+    let implementation = run(TurnMode::ImplementPlan, "Implement the approved plan.", Some(&plan.id));
     for request in [
         serde_json::json!({"type":"get_jobs"}),
         serde_json::json!({"type":"get_context_breakdown"}),

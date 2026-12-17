@@ -19,6 +19,7 @@ struct Prompt {
 pub(super) struct Host {
     pub(super) permission: AtomicU8,
     pub(super) planning: AtomicBool,
+    pub(super) native_plan: bool,
     pub(super) resumed: AtomicBool,
     pub(super) active: AtomicBool,
     pub(super) prompt_id: AtomicU64,
@@ -44,6 +45,7 @@ impl Host {
         Self {
             permission: AtomicU8::new(PermissionMode::Ask.value()),
             planning: AtomicBool::new(false),
+            native_plan: false,
             resumed: AtomicBool::new(false),
             active: AtomicBool::new(false),
             prompt_id: AtomicU64::new(0),
@@ -66,10 +68,10 @@ impl Host {
         installed_pi: bool,
     ) -> io::Result<()> {
         let path = dir.join("shob.mjs");
-        let mut definitions = vec![
-            agent_plan::tool_definition(),
-            thread_tools::tool_definition(),
-        ];
+        let mut definitions = vec![thread_tools::tool_definition()];
+        if installed_pi {
+            definitions.push(agent_plan::tool_definition());
+        }
         if browser_automation::SUPPORTED {
             definitions.push(browser_automation::tool_definition());
         }
@@ -156,6 +158,9 @@ impl Host {
         if permission == PermissionMode::Full.value()
             || agent_plan::read_only(name)
             || name == agent_plan::TOOL
+            || (self.native_plan
+                && self.planning.load(Ordering::Acquire)
+                && matches!(name, "write" | "edit" | "propose" | "ask" | "lsp"))
             || (permission == PermissionMode::Auto.value() && workspace_edit(name, args, &self.cwd))
         {
             return Ok(());
@@ -204,7 +209,7 @@ impl Host {
         }
         let name = record["name"].as_str().ok_or("Missing tool name")?;
         let planning = self.planning.load(Ordering::Acquire);
-        if !agent_plan::allowed(planning, name) {
+        if !self.native_plan && !agent_plan::allowed(planning, name) {
             return Err(if planning {
                 "Plan Mode only permits read-only exploration and plan proposals."
             } else {
@@ -220,7 +225,7 @@ impl Host {
             return Err("Unknown agent host action".into());
         }
         let text = match name {
-            agent_plan::TOOL => {
+            agent_plan::TOOL if !self.native_plan => {
                 let plan =
                     agent_plan::Proposal::new(args["markdown"].as_str().unwrap_or_default())?;
                 format!("{}\n{}", plan.id, plan.markdown)

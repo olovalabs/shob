@@ -598,9 +598,7 @@ impl AppState {
                         || matches!(msg.role, ChatRole::Thinking | ChatRole::User))
                 {
                     let msg = Arc::make_mut(msg);
-                    let expanded = msg.tool.as_mut().map_or(&mut msg.expanded, |tool| &mut tool.expanded);
-                    *expanded = !*expanded;
-                    if *expanded {
+                    if msg.toggle_user_expanded() {
                         view.list_state.pause_following_tail();
                     }
                 }
@@ -615,9 +613,7 @@ impl AppState {
                 && (msg.tool.is_some() || matches!(msg.role, ChatRole::Thinking | ChatRole::User))
             {
                 let msg = Arc::make_mut(msg);
-                let expanded = msg.tool.as_mut().map_or(&mut msg.expanded, |tool| &mut tool.expanded);
-                *expanded = !*expanded;
-                if *expanded {
+                if msg.toggle_user_expanded() {
                     pane.chat.list_state.pause_following_tail();
                 }
                 pane.chat.invalidate_message_row(index);
@@ -748,7 +744,12 @@ impl AppState {
             let toggles = pane.chat.toggled_rows.entry(pane.chat.conversation_key.clone()).or_default();
             (toggles, &pane.chat.list_state)
         };
-        if !toggles.remove(&key) {
+        if key.1 == ChatRowKind::ReadGroup {
+            let closed = ChatRowKey(key.0, ChatRowKind::ReadGroupClosed);
+            toggles.remove(&key);
+            toggles.remove(&closed);
+            toggles.insert(if was_open { closed } else { key });
+        } else if !toggles.remove(&key) {
             toggles.insert(key);
         }
         if !was_open {

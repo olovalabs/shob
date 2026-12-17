@@ -1029,33 +1029,63 @@ fn tool_file_link(
     tokens: ThemeTokens,
     host: &UiHost,
 ) -> Div {
-    let path = PathBuf::from(target);
-    let key_path = path.clone();
+    let label = if full_path { target } else { file_name(target) };
     div().min_w_0().child(
-        div()
-            .id(id.clone())
-            .debug_selector(move || id.to_string())
-            .tab_index(0)
-            .role(gpui::Role::Link)
-            .aria_label(format!("Open {target}"))
-            .min_w_0()
-            .truncate()
+        tool_file_link_target(pane_id, id, target, label, host)
             .underline()
             .text_color(if full_path { tokens.link } else { tokens.chat().muted })
             .hover(move |style| style.text_color(tokens.chat().foreground))
             .focus_visible(move |style| style.text_color(tokens.chat().foreground))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(host.listener(move |this, _, window, cx| {
-                open_tool_activity_file(this, pane_id, &path, window, cx);
-            }))
-            .on_key_down(host.listener(move |this, event: &KeyDownEvent, window, cx| {
+            .child(label.to_owned()),
+    )
+}
+
+fn tool_file_link_target(
+    pane_id: usize,
+    id: SharedString,
+    target: &str,
+    label: &str,
+    host: &UiHost,
+) -> gpui::Stateful<Div> {
+    let path = PathBuf::from(target);
+    tool_path_link(id, format!("Open {label}"), host, move |this, window, cx| {
+        open_tool_activity_file(this, pane_id, &path, window, cx);
+    })
+}
+
+fn tool_path_link(
+    id: SharedString,
+    label: String,
+    host: &UiHost,
+    open: impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + Clone + 'static,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .tab_index(0)
+        .role(gpui::Role::Link)
+        .aria_label(label)
+        .min_w_0()
+        .truncate()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(host.listener({
+            let open = open.clone();
+            move |this, _, window, cx| open(this, window, cx)
+        }))
+        .on_key_down(host.listener({
+            let open = open.clone();
+            move |this, event: &KeyDownEvent, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    open_tool_activity_file(this, pane_id, &key_path, window, cx);
+                    open(this, window, cx);
                 }
-            }))
-            .child(if full_path { target } else { file_name(target) }.to_owned()),
-    )
+            }
+        }))
+        .on_a11y_action(gpui::AccessibleAction::Click, {
+            let open = host.listener(move |this, _: &(), window, cx| open(this, window, cx));
+            move |_, window, cx| open(&(), window, cx)
+        })
 }
 
 fn open_tool_activity_file(
@@ -1286,8 +1316,14 @@ fn chat_tool_header(
     let diff = tool.visible_diff();
     let target = diff.and_then(|diff| diff.files.first())
         .map(|file| file.path.as_str()).filter(|path| !path.is_empty()).unwrap_or(target);
-    let file = tool_activity_file(pane_id, || format!("{prefix}tool-file-{pane_id}-{index}").into(),
-        call_title.as_deref().unwrap_or(&view.title), target, tokens, host);
+    let file_id = || format!("{prefix}tool-file-{pane_id}-{index}").into();
+    let file = (!tool.drafting).then(|| {
+        diff.filter(|diff| diff.files.first().is_some_and(|file| !file.path.is_empty()))
+            .map(|diff| chat_diff_card::link(pane_id, file_id(), diff, 0, false, tokens, host))
+            .or_else(|| tool_activity_file(
+                pane_id, file_id, call_title.as_deref().unwrap_or(&view.title), target, tokens, host,
+            ))
+    }).flatten();
     let tip = tool_activity_label(label, query, target);
     let title = tool_activity_title(label, &tip, file.is_some())
         .debug_selector(move || format!("tool-label-{index}"));
@@ -1335,7 +1371,8 @@ fn chat_tool_header(
         .child(tool_activity_icon(icon).when(failed || failed_calls > 0, |icon| icon.text_color(tokens.block_failure)))
         .child(title)
         .children(file)
-        .when_some(diff, |row, diff| {
+        .when(tool.drafting, |row| row.child(chat_diff_card::draft_badge(index, tokens)))
+        .when_some(diff.filter(|_| !tool.drafting), |row, diff| {
             let counts = diff.files.iter().try_fold((0, 0), |(a, r), file| {
                 file.counts.map(|(added, removed)| (a + added, r + removed))
             });

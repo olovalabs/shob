@@ -103,6 +103,7 @@ import { RpcBtwController } from "./rpc-btw";
 import { RpcGoalController } from "./rpc-goal";
 import { RpcJobs } from "./rpc-jobs";
 import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
+import { RpcPlan } from "./rpc-plan";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
 import { RpcLiveBridge, type RpcLiveSessionFactory } from "./rpc-live";
 import { RpcOutputWriter, streamDeltaOf } from "./rpc-output";
@@ -559,6 +560,7 @@ export function dispatchRpcInputFrame(parsed: unknown, deps: RpcInputFrameDeps):
 
 const USER_INPUT_TYPES: Record<string, true> = {
 	prompt: true,
+	shob_plan_prompt: true,
 	steer: true,
 	follow_up: true,
 	abort_and_prompt: true,
@@ -1718,6 +1720,8 @@ export function registerRpcPersistenceSurface(
 export interface RpcModeOptions {
 	/** Desktop delta streams omit message snapshots, including provider token counts. */
 	liveUsage?: boolean;
+	/** Native desktop transport owns explicit, acknowledged Plan transitions. */
+	desktopPlan?: boolean;
 	/** `--mode rpc-ui`: route tool UI (e.g. ask) over the protocol, independently of headless extensions. */
 	setToolUIContext?: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
 	/** `--no-ui`: extensions run with `hasUI=false` and no UI frames; tool UI and host-issued login are unaffected. */
@@ -1777,6 +1781,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			maxFrameBytes: MAX_RPC_FRAME_BYTES,
 			maxReassembledFrameBytes: MAX_RPC_REASSEMBLED_BYTES,
 			supportsBashExcludeFromContext: true,
+			supportsShobPlan: options.desktopPlan === true,
 		}),
 	);
 	const encodeFrames = (frame: object) => frameEncoder.encodeFrames(frame);
@@ -1788,6 +1793,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			frameEncoder.setProtocolVersion(2);
 	};
 	const emitRpcTitles = shouldEmitRpcTitles();
+	const desktopPlan = options.desktopPlan ? new RpcPlan(session, output) : undefined;
 
 	const success = <T extends RpcCommand["type"]>(
 		id: string | undefined,
@@ -2292,14 +2298,21 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const dispatchOrderedUserInput = (
 		command: OrderedUserInput,
 		ticket: RpcPromptTicket | undefined,
+		planInput?: Extract<RpcCommand, { type: "shob_plan_prompt" }>,
 	): Promise<OrderedInputOutcome> =>
 		inputGate.enqueue(async () => {
 			const sessionId = session.sessionId;
 			const isCurrent = async () =>
-				(await isCurrentInput(command)) && !shutdownState.requested && session.sessionId === sessionId;
+				(await isCurrentInput(planInput ?? command)) && !shutdownState.requested && session.sessionId === sessionId;
 			if (!(await isCurrent())) return "cancelled";
-			let text = command.message;
+			let text = planInput
+				? await desktopPlan!.prepare(planInput.mode, command.message, planInput.revision, isCurrent)
+				: command.message;
+			if (!(await isCurrent())) return "cancelled";
 			let images = command.images;
+			if (desktopPlan?.enabled && /^\s*[!/]/.test(text)) {
+				throw new Error("Shell and slash commands are disabled during Plan Mode.");
+			}
 			// The client's user is attending: peers this instance is talking to get a fresh wake budget.
 			if (text.trim() || images?.length) agentMesh()?.noteUserInput();
 			const runner = session.extensionRunner;
@@ -2312,6 +2325,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 			if (!(await isCurrent())) return "cancelled";
 			if (!text.trim() && !images?.length) return "local";
+			if (desktopPlan?.enabled && /^\s*[!/]/.test(text)) {
+				throw new Error("Shell and slash commands are disabled during Plan Mode.");
+			}
 			if (command.type === "steer") {
 				await session.steer(text, images);
 				return "admitted";
@@ -2435,6 +2451,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const handleCommandImpl = async (command: RpcCommand): Promise<RpcResponse> => {
 		const id = command.id;
 
+		if (desktopPlan) await desktopPlan.sync();
 		switch (command.type) {
 			case "negotiate_protocol": {
 				if (command.protocolVersion !== 2)
@@ -2446,21 +2463,39 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			// Prompting
 			// =================================================================
 
+			case "shob_plan": {
+				if (!desktopPlan || (command.enabled !== undefined && typeof command.enabled !== "boolean")) {
+					return error(id, command.type, "Desktop Plan mode is unavailable or the request was invalid.");
+				}
+				if (command.enabled !== undefined) await desktopPlan.set(command.enabled);
+				return success(id, command.type, desktopPlan.report());
+			}
+			case "shob_plan_prompt":
 			case "prompt": {
+				if (command.type === "shob_plan_prompt" && (!desktopPlan ||
+					(command.mode !== "plan" && command.mode !== "approve") || typeof command.message !== "string")) {
+					return error(id, command.type, "The worker cannot start the requested Plan turn.");
+				}
+				if (command.type === "prompt" && desktopPlan?.enabled) {
+					desktopPlan.report();
+					return error(id, command.type, "Plan Mode is active. Use the Plan prompt or switch to Build first.");
+				}
 				// Taken before any dispatch so a builtin that schedules a turn (e.g. `/retry`)
 				// cannot start its run ahead of the prompt's event-stream position.
 				const ticket = promptResults.begin(id);
 				try {
 					// Ack after admission, including hooks and skill image preparation, so a
 					// queue edit sent after this response finds the message.
-					const outcome = await dispatchOrderedUserInput(command, ticket);
+					const planInput = command.type === "shob_plan_prompt" ? command : undefined;
+					const input = command.type === "shob_plan_prompt" ? { ...command, type: "prompt" as const } : command;
+					const outcome = await dispatchOrderedUserInput(input, ticket, planInput);
 					if (outcome === "local") {
 						promptResults.discard(ticket);
-						return success(id, "prompt", { agentInvoked: false });
+						return success(id, command.type, { agentInvoked: false });
 					}
-					if (outcome === "builtin-agent") return success(id, "prompt", { agentInvoked: true });
+					if (outcome === "builtin-agent") return success(id, command.type, { agentInvoked: true });
 					if (outcome === "cancelled") promptResults.dropped(ticket);
-					return success(id, "prompt");
+					return success(id, command.type);
 				} catch (promptSetupError) {
 					promptResults.discard(ticket);
 					throw promptSetupError;
@@ -3158,6 +3193,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			// =================================================================
 
 			case "bash": {
+				if (desktopPlan?.enabled) return error(id, command.type, "This command is disabled during Plan Mode.");
 				// Reject rather than coerce: a falsy non-boolean such as `null` would silently share the output.
 				if (command.excludeFromContext !== undefined && typeof command.excludeFromContext !== "boolean") {
 					return error(id, "bash", "excludeFromContext must be a boolean");

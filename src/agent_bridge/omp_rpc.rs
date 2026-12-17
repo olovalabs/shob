@@ -177,7 +177,11 @@ impl Completion {
         cancelled: bool,
     ) -> Result<Option<Vec<AgentEvent>>, &'static str> {
         let kind = match record["type"].as_str() {
-            Some("response") if record["command"] == "prompt" => "response",
+            Some("response")
+                if record["command"] == "prompt" || record["command"] == "shob_plan_prompt" =>
+            {
+                "response"
+            }
             Some(kind @ ("prompt_result" | "session_settled" | "agent_settled")) => kind,
             _ => return Ok(None),
         };
@@ -254,6 +258,20 @@ impl Completion {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_old_omp_worker_cannot_turn_an_unsupported_plan_into_build() {
+        let mut completion = Completion::default();
+        let mut run = PiRun::default();
+        let rejected = json!({
+            "type":"response", "id":"shob-1", "command":"shob_plan_prompt",
+            "success":false, "error":"Unknown command: shob_plan_prompt"
+        });
+        assert!(matches!(
+            completion.observe(&rejected, 1, &mut run, false).unwrap().as_deref(),
+            Some([AgentEvent::Error(error), AgentEvent::Done]) if error.contains("Unknown command")
+        ));
+    }
 
     #[test]
     fn prompt_result_waits_for_background_work_and_ignores_stale_settlement() {

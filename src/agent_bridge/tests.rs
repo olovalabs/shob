@@ -417,3 +417,34 @@ fn interleaved_snapshots_keep_last_occurrence_order_at_scale() {
             if output == &(3840 + i).to_string()));
     }
 }
+
+#[test]
+fn rpc_glob_preserves_structured_paths_and_limits_without_rewriting_raw_output() {
+    let mut record = json!({
+        "type": "tool_execution_end", "toolName": "glob", "toolCallId": "call",
+        "result": {
+            "content": [{"text": "# src/\nmain.rs"}],
+            "details": {
+                "files": ["src/main.rs"], "fileCount": 1, "scopePath": "src",
+                "resultLimitReached": 1, "cwd": "/workspace/project"
+            }
+        }
+    });
+    let events = decode_event(&record);
+    assert!(matches!(
+        events.as_slice(),
+        [AgentEvent::ToolEnd { output, failed: false, .. }, AgentEvent::FileMatches { tool_id, matches }]
+            if output == "# src/\nmain.rs" && tool_id == "call"
+                && matches.summary() == "1 file · in src" && matches.status() == Some("Truncated")
+    ));
+    let restored: AgentEvent =
+        serde_json::from_str(&serde_json::to_string(&events[1]).unwrap()).unwrap();
+    assert!(
+        matches!(restored, AgentEvent::FileMatches { matches, .. } if matches.status() == Some("Truncated"))
+    );
+    record["isError"] = json!(true);
+    assert!(matches!(
+        decode_event(&record).as_slice(),
+        [AgentEvent::ToolEnd { failed: true, .. }]
+    ));
+}

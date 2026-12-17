@@ -7,6 +7,10 @@ impl TerminalPane {
             && !self.chat.has_inline_worker()
     }
 
+    fn has_chat_edit_preview(&self) -> bool {
+        self.diff_preview.as_ref().is_some_and(|view| view.chat_edit.is_some())
+    }
+
     fn preview_tab(&self) -> Option<(std::borrow::Cow<'_, str>, bool, bool)> {
         if self.tool_panel && self.diff_preview.as_ref().is_none_or(|view| view.file_only) {
             return None;

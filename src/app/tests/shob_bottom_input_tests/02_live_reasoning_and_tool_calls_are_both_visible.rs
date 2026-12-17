@@ -255,6 +255,14 @@ fn rich_tool_result_disclosure_preserves_original_output() {
         cx.run_until_parked();
         cx.draw_frame().unwrap();
         capture_chat_test(&mut cx, &format!("agent-{capture}.png"));
+        if name == "glob" {
+            assert!(cx.debug_bounds("glob-file-1-0-0").is_some());
+            assert!(cx.debug_bounds("script-output-0").is_none());
+            assert_eq!(state.read_with(&cx, |s, _| {
+                s.pane_ref(pane_id).unwrap().chat.messages[0].tool.as_ref().unwrap().output.clone()
+            }).as_str(), output);
+            continue;
+        }
         let disclosure = cx.debug_bounds("script-output-0").expect(name);
         cx.simulate_click(disclosure.center(), Modifiers::none());
         cx.draw_frame().unwrap();
@@ -1972,4 +1980,70 @@ fn reasoning_viewport_waits_for_real_wraps_and_does_not_reuse_a_different_messag
         assert!(layout.starts.len() > 3);
         assert!(moving && offset > 0.0 && offset <= THINKING_LINE_HEIGHT);
     });
+}
+
+#[test]
+fn thought_headings_format_live_completed_and_restored_chat_without_touching_source() {
+    use agent_bridge::AgentEvent;
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut log = conversations::Log::at_path(temp.path().join("thoughts.jsonl"), u64::MAX);
+    let restored_thought = "\n<!-- -->\n\n**Read current route files**\n\nVisible detail.";
+    log.append_event(&AgentEvent::Thinking(restored_thought.into()));
+    log.append_event(&AgentEvent::Text("The route files are ready.".into()));
+    log.flush();
+
+    let mut test = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut test);
+    cx.simulate_resize(size(px(880.0), px(680.0)));
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.sidebar_visible = false;
+        let session = &mut state.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        session.panes[0].one_mode = true;
+        state.set_chat_mode(1, true, window, cx);
+        let chat = &mut state.pane_mut(1).unwrap().chat;
+        chat.messages = conversations::restore(log.path()).messages;
+        chat.running = true;
+        push_chat_event(&mut chat.messages, AgentEvent::Thinking("**Building work/".into()));
+        push_chat_event(&mut chat.messages, AgentEvent::Thinking("FAQ pages**\n\nVisible details and `**code**`.".into()));
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("thinking-heading-0").is_some(), "restored summary is folded and visible");
+    assert!(cx.debug_bounds("thinking-live-preview-2").is_some(), "live preview is unchanged");
+    assert!(cx.debug_bounds("thinking-heading-2").is_none());
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(1).unwrap().chat;
+        push_chat_event(&mut chat.messages, AgentEvent::Text("The FAQ page is ready.".into()));
+        chat.running = false;
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let heading = cx.debug_bounds("thinking-heading-2").expect("new folded summary");
+    let restored = cx.debug_bounds("thinking-heading-0").expect("restored folded summary");
+    assert_eq!(restored.size.height, heading.size.height);
+    assert!(cx.debug_bounds("thinking-live-preview-2").is_none());
+    state.read_with(&cx, |state, _| {
+        let messages = &state.pane_ref(1).unwrap().chat.messages;
+        assert_eq!(messages[0].text, restored_thought);
+        assert_eq!(messages[0].thought_heading().text.as_str(), "Read current route files");
+        assert_eq!(messages[2].text, "**Building work/FAQ pages**\n\nVisible details and `**code**`.");
+        assert_eq!(messages[2].thought_heading().text.as_str(), "Building work/FAQ pages");
+        assert!(Arc::ptr_eq(&messages[2].thought_heading(), &messages[2].thought_heading()));
+    });
+    capture_chat_test(&mut cx, "thought-headings-native.png");
+    cx.simulate_click(heading.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("thinking-body-2").is_some(), "existing details still open");
+    assert!(cx.debug_bounds("thinking-heading-2").is_none(), "heading doesn't duplicate expanded text");
+    let row = cx.debug_bounds("thinking-row-2").unwrap();
+    cx.simulate_click(row.origin + point(px(20.0), px(12.0)), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("thinking-heading-2").is_some(), "heading returns on collapse");
+    assert!(cx.debug_bounds("thinking-body-2").is_none());
 }

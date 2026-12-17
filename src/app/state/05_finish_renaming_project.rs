@@ -227,6 +227,7 @@ impl AppState {
                 .tool_panel_panes(owner)
                 .find(|pane| {
                     pane.files_surface.is_none()
+                        && !pane.has_chat_edit_preview()
                         && (pane.diff_preview.is_some() || pane.markdown_preview.is_some())
                 })
                 .map(|pane| pane.id);
@@ -363,7 +364,18 @@ impl AppState {
         let Some(path) = file_preview::local_link_path(target, &base) else {
             return false;
         };
-        if file_preview::is_markdown_path(&path)
+        self.open_file_at(source, path, None, window, cx)
+    }
+
+    fn open_file_at(
+        &mut self,
+        source: usize,
+        path: PathBuf,
+        location: Option<(u32, u32)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if location.is_none() && file_preview::is_markdown_path(&path)
             && self.open_markdown_preview(source, &path.to_string_lossy(), window, cx)
         {
             return true;
@@ -379,7 +391,7 @@ impl AppState {
         let Some(new_id) = self.prepare_preview_pane(source, window, cx) else {
             return true;
         };
-        self.show_read_only_file(new_id, root, display_path, window, cx);
+        self.show_read_only_file_at(new_id, root, display_path, location, window, cx);
         true
     }
 
@@ -388,6 +400,18 @@ impl AppState {
         new_id: usize,
         root: PathBuf,
         display_path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_read_only_file_at(new_id, root, display_path, None, window, cx);
+    }
+
+    fn show_read_only_file_at(
+        &mut self,
+        new_id: usize,
+        root: PathBuf,
+        display_path: String,
+        location: Option<(u32, u32)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -408,9 +432,10 @@ impl AppState {
             request: 0,
             file_request: 0,
             file_view: None,
+            chat_edit: None,
             file_only: true,
         });
-        self.open_changed_file(new_id, display_path, window, cx);
+        self.open_changed_file_at(new_id, display_path, location, window, cx);
         self.schedule_workspace_save(cx);
     }
 
@@ -492,6 +517,91 @@ impl AppState {
         self.schedule_workspace_save(cx);
     }
 
+    fn open_chat_edit(
+        &mut self,
+        source: usize,
+        preview: Arc<chat_diff::Preview>,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source_pane) = self.pane_ref(source) else {
+            return;
+        };
+        let Some(file) = preview.files.get(index) else {
+            return;
+        };
+        let directory = self.agent_working_directory(source_pane);
+        let title = if file.path.is_empty() {
+            "Edit diff".to_owned()
+        } else {
+            format!("{} (diff)", file_name(&file.path))
+        };
+        let owner = self.tool_panel_owner(source);
+        let id = if let Some(owner) = owner {
+            let existing = self
+                .tool_panel_panes(owner)
+                .find(|pane| pane.has_chat_edit_preview())
+                .map(|pane| pane.id);
+            existing.or_else(|| self.create_tool_panel_tab(owner, window, cx))
+        } else {
+            self.prepare_preview_pane(source, window, cx)
+        };
+        let Some(id) = id else {
+            return;
+        };
+        let focus = cx.focus_handle();
+        let Some(pane) = self.pane_mut(id) else {
+            return;
+        };
+        pane.preview_generation = pane.preview_generation.wrapping_add(1);
+        let generation = pane.preview_generation;
+        pane.display_title = title.into();
+        pane.diff_preview = Some(DiffPreview {
+            directory,
+            result: None,
+            line_totals: (0, 0),
+            expanded: HashSet::new(),
+            tracked_collapsed: false,
+            untracked_collapsed: false,
+            request: 0,
+            file_request: 0,
+            file_view: None,
+            chat_edit: Some(ChatEditPreview {
+                preview: preview.clone(),
+                file: index,
+                focus: focus.clone(),
+            }),
+            file_only: true,
+        });
+        if let Some(owner) = owner {
+            self.select_tool_panel_tab(owner, id, window, cx);
+        } else {
+            focus.focus(window, cx);
+            self.schedule_workspace_save(cx);
+            cx.notify();
+        }
+
+        // Draw the chat preview immediately, then expand it from the *same*
+        // bytes off-thread. Don't let stale work replace a newer selection.
+        let detail = cx.background_spawn(async move { preview.detail(index) });
+        cx.spawn(async move |this, cx| {
+            let preview = detail.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(edit) = this
+                    .pane_mut(id)
+                    .filter(|pane| pane.preview_generation == generation)
+                    .and_then(|pane| pane.diff_preview.as_mut()?.chat_edit.as_mut())
+                {
+                    edit.preview = Arc::new(preview);
+                    edit.file = 0;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn open_project_diff(&mut self, source: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.pane_session_dir(source) else {
             return;
@@ -518,6 +628,7 @@ impl AppState {
             request: 0,
             file_request: 0,
             file_view: None,
+            chat_edit: None,
             file_only: false,
         });
         self.refresh_project_diff(new_id, cx);
@@ -1272,7 +1383,7 @@ impl AppState {
             return;
         };
         let generation = pane.preview_generation;
-        let Some(view) = pane.diff_preview.as_mut() else {
+        let Some(view) = pane.diff_preview.as_mut().filter(|view| !view.file_only) else {
             return;
         };
         view.request += 1;
@@ -1312,6 +1423,17 @@ impl AppState {
         &mut self,
         pane_id: usize,
         path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_changed_file_at(pane_id, path, None, window, cx);
+    }
+
+    fn open_changed_file_at(
+        &mut self,
+        pane_id: usize,
+        path: String,
+        location: Option<(u32, u32)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1368,8 +1490,19 @@ impl AppState {
                                     .line_changes(content.changes)
                                     .read_only(true)
                             });
-                            if focused {
-                                input.update(cx, |input, cx| input.focus(window, cx));
+                            if focused || location.is_some() {
+                                input.update(cx, |input, cx| {
+                                    if focused {
+                                        input.focus(window, cx);
+                                    }
+                                    if let Some((line, column)) = location {
+                                        input.set_cursor_position(
+                                            gpui_component::input::Position::new(line.saturating_sub(1), column.saturating_sub(1)),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                });
                             }
                             ReadOnlyFileState::Ready {
                                 input,

@@ -8,11 +8,25 @@ impl AppState {
 
     fn toggle_plan_mode(&mut self, pane_id: usize, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_mut(pane_id).filter(|pane| {
-            pane.chat.active && !pane.chat.running && !pane.chat.has_inline_worker()
+            pane.chat.active && !pane.chat.running && !pane.chat.plan_transition && !pane.chat.has_inline_worker()
         }) else {
             return;
         };
-        pane.chat.plan_mode = !pane.chat.plan_mode;
+        let enabled = !pane.chat.plan_mode;
+        if let Some(result) = pane.chat.bridge.as_ref().and_then(|bridge| bridge.set_native_plan(enabled)) {
+            match result {
+                Ok(()) => {
+                    pane.chat.plan_transition = true;
+                    if enabled && !pane.chat.follow_ups.is_empty() {
+                        pane.chat.follow_ups_paused = true;
+                    }
+                }
+                Err(error) => pane.chat.startup_error = Some(error),
+            }
+            cx.notify();
+            return;
+        }
+        pane.chat.plan_mode = enabled;
         pane.chat.pending_plan = None;
         if pane.chat.plan_mode && !pane.chat.follow_ups.is_empty() {
             pane.chat.follow_ups_paused = true;
@@ -52,6 +66,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id).filter(|pane| {
             pane.chat.active
                 && pane.chat.plan_mode
+                && !pane.chat.plan_transition
                 && !pane.chat.running
                 && !pane.chat.has_inline_worker()
                 && pane.chat.requests.is_empty()
@@ -63,6 +78,7 @@ impl AppState {
         }) else {
             return;
         };
+        let native = agent_plan::native_revision(revision);
         if implement {
             let Some(message) = pane
                 .chat
@@ -88,7 +104,7 @@ impl AppState {
             }
             if !self.start_agent_turn_in_mode(
                     pane_id,
-                    proposal.implementation_prompt(),
+                    if native { "Implement the approved plan.".into() } else { proposal.implementation_prompt() },
                     cwd,
                     agent_bridge::TurnMode::ImplementPlan,
                     cx,
@@ -98,9 +114,11 @@ impl AppState {
             }
         }
         if let Some(pane) = self.pane_mut(pane_id) {
-            pane.chat.pending_plan = None;
-            if implement {
-                pane.chat.plan_mode = false;
+            if !(implement && native) {
+                pane.chat.pending_plan = None;
+                if implement {
+                    pane.chat.plan_mode = false;
+                }
             }
             Self::update_plan_placeholder(pane, cx);
         }

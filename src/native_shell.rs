@@ -778,6 +778,10 @@ mod tests {
     };
     use smol::stream::{self, StreamExt};
 
+    mod chat_diff_tests {
+        include!("native_shell/chat_diff_tests.rs");
+    }
+
     #[track_caller]
     fn frame_where(
         cx: &mut VisualTestContext,

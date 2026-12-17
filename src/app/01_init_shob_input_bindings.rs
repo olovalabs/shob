@@ -168,6 +168,7 @@ struct ChatMessage {
     stream: Option<Box<StreamView>>,
     /// Shared, immutable completed document (also used by replayed messages).
     markdown: std::sync::OnceLock<MarkdownBlocks>,
+    thought_heading: std::sync::OnceLock<Arc<thought_heading::ThoughtHeading>>,
     literal: std::sync::OnceLock<SharedString>,
     /// Metadata-only turn identity for opt-in paint timings.
     turn: Option<(u64, std::time::Instant)>,
@@ -290,6 +291,12 @@ const MAX_CHAT_TOOL_DETAILS: usize = if crate::agent_protocol::MAX_BATCH_CALLS >
 };
 
 impl ChatTool {
+    fn auto_expand(&mut self, expanded: bool) {
+        if !self.expansion_overridden {
+            self.expanded = expanded;
+        }
+    }
+
     fn visible_diff(&self) -> Option<&Arc<chat_diff::Preview>> {
         match self.state {
             ToolState::Running | ToolState::Completed => self.display.diff.as_ref(),
@@ -298,8 +305,9 @@ impl ChatTool {
     }
 
     fn groups_with_activity(&self) -> bool {
-        self.name != "codemode" && !chat_batch::is_batch(&self.name)
+        !self.drafting && self.name != "codemode" && !chat_batch::is_batch(&self.name)
             && self.image.is_none() && self.diagnostics.is_empty()
+            && !tool_file_activity::is_glob(&self.name) && self.lsp_report.is_none()
     }
 }
 
@@ -307,6 +315,8 @@ impl ChatTool {
 struct ChatTool {
     execution: tool_execution::Cache,
     tests: Option<(usize, usize, usize)>,
+    file_matches: Option<Arc<tool_file_activity::FileMatches>>,
+    lsp_report: Option<Arc<tool_lsp::Report>>,
     diagnostics: Arc<[tool_rich::Diagnostics]>,
     image: Option<std::sync::Weak<String>>,
     shell: Option<agent_bridge::ShellOutcome>,
@@ -329,6 +339,8 @@ struct ChatTool {
     expanded_calls: [bool; MAX_CHAT_TOOL_DETAILS],
     expanded_output: bool,
     expanded: bool,
+    expansion_overridden: bool,
+    drafting: bool,
     /// Argument and output derivatives computed once when the tool starts.
     /// Rendering must not re-parse JSON or re-serialize arguments per frame.
     display: ToolDisplay,
@@ -345,6 +357,23 @@ enum ToolState {
     Unknown,
 }
 impl ChatMessage {
+    fn set_user_expanded(&mut self, opened: bool) {
+        if let Some(tool) = &mut self.tool {
+            if tool_file_activity::is_glob(&tool.name) || agent_bridge::is_diff_tool(&tool.name) {
+                tool.expansion_overridden = true;
+            }
+            tool.expanded = opened;
+        } else {
+            self.expanded = opened;
+        }
+    }
+
+    fn toggle_user_expanded(&mut self) -> bool {
+        let opened = !self.tool.as_ref().map_or(self.expanded, |tool| tool.expanded);
+        self.set_user_expanded(opened);
+        opened
+    }
+
     fn new(role: ChatRole, text: String) -> Self {
         let text = if role == ChatRole::Error {
             agent_appearance::provider_error_message(&text).unwrap_or(text)
@@ -360,6 +389,7 @@ impl ChatMessage {
             streaming: false,
             stream: None,
             markdown: std::sync::OnceLock::new(),
+            thought_heading: std::sync::OnceLock::new(),
             literal: std::sync::OnceLock::new(),
             turn: None,
             source_timestamp: None,
@@ -368,6 +398,15 @@ impl ChatMessage {
             worked_report: None,
             worked_end: 0,
             worked_answer: None,
+        }
+    }
+
+    fn thought_heading(&self) -> Arc<thought_heading::ThoughtHeading> {
+        let parse = || Arc::new(thought_heading::ThoughtHeading::parse(&self.text));
+        if self.streaming {
+            parse()
+        } else {
+            self.thought_heading.get_or_init(parse).clone()
         }
     }
 
@@ -937,9 +976,10 @@ fn tool_view(name: &str, _input: &str, parsed: Option<&serde_json::Value>) -> To
                 subtitle = field("path").unwrap_or_default().to_owned();
                 query = field("pattern")
                     .or_else(|| field("query"))
+                    .or_else(|| tool_file_activity::is_glob(name).then(|| field("path")).flatten())
                     .map(first_line)
                     .filter(|pattern| !pattern.is_empty())
-                    .map(|pattern| SharedString::from(clip(pattern, 120)));
+                    .map(|pattern| SharedString::from(clip(pattern, if tool_file_activity::is_glob(name) { 512 } else { 120 })));
             }
             "browser" | "preview_browser" => {
                 if let Some(args) = parsed {

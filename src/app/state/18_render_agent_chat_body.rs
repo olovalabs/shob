@@ -583,6 +583,49 @@ impl AppState {
                 }
                 continue;
             }
+            let read_end = worked.map_or(visible.len(), |range| range.end);
+            if tool_file_activity::starts_read_group(visible, cursor, read_end) {
+                let start = cursor;
+                while cursor < read_end
+                    && tool_file_activity::compact_read(&visible[cursor]).is_some()
+                {
+                    cursor += 1;
+                }
+                let reads = &visible[start..cursor];
+                let toggled = |kind| source.toggled_rows.is_some_and(|keys| {
+                    keys.contains(&ChatRowKey(start, kind))
+                });
+                let (mut active, mut failed, mut unfinished) = (0, 0, 0);
+                for tool in reads.iter().filter_map(|read| read.tool.as_ref()) {
+                    match tool.state {
+                        ToolState::Running => active += 1,
+                        ToolState::Failed => failed += 1,
+                        ToolState::Unknown => unfinished += 1,
+                        ToolState::Completed => {}
+                    }
+                }
+                let open = toggled(ChatRowKind::ReadGroup)
+                    || (active > 0 && !toggled(ChatRowKind::ReadGroupClosed));
+                checkpoints.push(checkpoint);
+                rows.push(ChatRow::ReadGroup {
+                    start,
+                    summary: tool_file_activity::ReadSummary {
+                        count: reads.len(), active, failed, unfinished, open,
+                    },
+                    timed: (!open && crate::stream_timing::enabled()).then(|| Arc::from(reads)),
+                });
+                if open {
+                    for (offset, message) in reads.iter().enumerate() {
+                        checkpoints.push(checkpoint);
+                        rows.push(ChatRow::ReadPath {
+                            index: start + offset,
+                            message: message.clone(),
+                            last: offset + 1 == reads.len(),
+                        });
+                    }
+                }
+                continue;
+            }
             if message.role == ChatRole::Thinking || (message.role == ChatRole::Tool
                 && message.tool.as_ref().is_some_and(|tool| tool.groups_with_activity()))
             {
@@ -592,6 +635,9 @@ impl AppState {
                 while let Some(message) = visible.get(cursor)
                     && worked.is_none_or(|range| cursor < range.end)
                 {
+                    if tool_file_activity::starts_read_group(visible, cursor, read_end) {
+                        break;
+                    }
                     if message.role == ChatRole::Thinking {
                         has_live_reasoning |= message.streaming;
                     } else if let Some(tool) = message.tool.as_ref().filter(|tool| {
@@ -872,6 +918,18 @@ impl AppState {
                 }
                 group.into_any_element()
             }
+            ChatRow::ReadGroup { start, summary, timed } => {
+                tool_file_activity::read_group(
+                    ChatRowTarget { pane_id: snapshot.pane_id, worker },
+                    *start, summary, timed.as_deref(), tokens, &snapshot.host,
+                ).into_any_element()
+            }
+            ChatRow::ReadPath { index, message, last } => {
+                tool_file_activity::read_path(
+                    ChatRowTarget { pane_id: snapshot.pane_id, worker },
+                    *index, message, *last, tokens, &snapshot.host,
+                ).into_any_element()
+            }
             ChatRow::ToolCall { index, message, live } => div()
                 .w_full()
                 .pl(px(8.0))
@@ -938,6 +996,10 @@ impl AppState {
             ChatRow::Message { message, copy_range: None, .. }
                 if message.role == ChatRole::Assistant => 0.0,
             ChatRow::ToolGroup { open: true, .. } => 0.0,
+            ChatRow::ReadGroup { summary, .. } => if summary.open { 0.0 } else { 5.0 },
+            ChatRow::ReadPath { last, .. } => if *last { 5.0 } else { 0.0 },
+            ChatRow::Message { message, .. }
+                if message.tool.as_ref().is_some_and(|tool| tool.file_matches.is_some()) => 5.0,
             ChatRow::ToolCall { .. }
                 if matches!(cached.rows.get(index + 1), Some(ChatRow::ToolCall { .. })) => 0.0,
             _ => 10.0,

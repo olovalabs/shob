@@ -146,6 +146,12 @@ pub enum AgentEvent {
     Thinking(String),
     Status(String),
     Plan(agent_plan::Proposal),
+    #[serde(skip)]
+    NativePlanState {
+        enabled: bool,
+    },
+    #[serde(skip)]
+    NativePlanError(String),
     /// Replaces the in-flight response counters; never persisted or added to the ledger.
     #[serde(skip)]
     LiveUsage(crate::agent_protocol::AgentUsage),
@@ -177,9 +183,28 @@ pub enum AgentEvent {
         name: String,
         output: String,
     },
+    /// A bounded pre-execution display snapshot, never sent back or stored.
+    #[serde(skip)]
+    ToolDraft {
+        tool_id: String,
+        name: String,
+        draft: crate::tool_draft::Draft,
+    },
+    #[serde(skip)]
+    ToolDraftAbandoned {
+        tool_id: String,
+    },
     ToolDiff {
         tool_id: String,
         files: Vec<(String, String)>,
+    },
+    FileMatches {
+        tool_id: String,
+        matches: crate::tool_file_activity::FileMatches,
+    },
+    LspResult {
+        tool_id: String,
+        report: crate::tool_lsp::Report,
     },
     ToolDetails {
         tool_id: String,
@@ -279,6 +304,12 @@ impl QueuedEvent for AgentEvent {
             Self::ContextUpdate(update) => {
                 update.cost.as_ref().map_or(0, |cost| cost.currency.len())
             }
+            Self::ToolDraft {
+                tool_id,
+                name,
+                draft,
+            } => tool_id.len() + name.len() + draft.retained_bytes(),
+            Self::ToolDraftAbandoned { tool_id } => tool_id.len(),
             Self::ToolDiff { tool_id, files } => {
                 tool_id.len()
                     + files.capacity() * std::mem::size_of::<(String, String)>()
@@ -287,6 +318,9 @@ impl QueuedEvent for AgentEvent {
                         .map(|(path, diff)| path.capacity() + diff.capacity())
                         .sum::<usize>()
             }
+            Self::FileMatches { tool_id, matches } => tool_id.len() + matches.retained_bytes(),
+            Self::LspResult { tool_id, report } => tool_id.len() + report.retained_bytes(),
+            Self::NativePlanError(error) => error.len(),
             Self::ToolDetails {
                 tool_id,
                 diagnostics,
@@ -335,6 +369,7 @@ impl QueuedEvent for AgentEvent {
             | Self::Done
             | Self::Closed
             | Self::NativePiCapabilities
+            | Self::NativePlanState { .. }
             | Self::NativeFollowUp(_) => 0,
         }
     }
@@ -342,6 +377,7 @@ impl QueuedEvent for AgentEvent {
         matches!(
             self,
             Self::ToolUpdate { .. }
+                | Self::ToolDraft { .. }
                 | Self::WorkerProgress { .. }
                 | Self::Codemode {
                     report: crate::agent_protocol::CodemodeReport {
@@ -357,6 +393,7 @@ impl QueuedEvent for AgentEvent {
             (Self::ToolUpdate { id: Some(id), name, .. },
              Self::ToolUpdate { id: Some(old_id), name: old_name, .. })
                 if id == old_id && name == old_name)
+            || matches!((self, previous), (Self::ToolDraft { tool_id, .. }, Self::ToolDraft { tool_id: old_id, .. }) if tool_id == old_id)
             || matches!((self, previous), (Self::WorkerProgress { tool_id, .. }, Self::WorkerProgress { tool_id: old_id, .. }) if tool_id == old_id)
             || matches!((self, previous), (Self::Codemode { tool_id, .. }, Self::Codemode { tool_id: old_id, report: crate::agent_protocol::CodemodeReport { elapsed_ms: None, .. } }) if tool_id == old_id)
     }
@@ -374,6 +411,7 @@ impl AgentEvent {
             Self::Codemode { tool_id, report } if report.elapsed_ms.is_none() => {
                 Some((1, tool_id, ""))
             }
+            Self::ToolDraft { tool_id, .. } => Some((2, tool_id, "")),
             _ => None,
         }
     }
@@ -402,6 +440,7 @@ pub(crate) struct TurnPrompt<'a> {
     pub(crate) browser: Option<&'a Path>,
     pub(crate) system_prompt_suffix: Option<Arc<str>>,
     pub(crate) mode: TurnMode,
+    pub(crate) plan_revision: Option<&'a str>,
     pub(crate) images: Arc<[serde_json::Value]>,
 }
 
@@ -688,11 +727,26 @@ impl AgentBridge {
             browser,
             system_prompt_suffix: None,
             mode: TurnMode::Chat,
+            plan_revision: None,
             images: Arc::default(),
         })
     }
 
+    /// None denotes a legacy backend or a worker that hasn't started. The first
+    /// dedicated Plan prompt will enter the requested mode on such a worker.
+    pub(crate) fn set_native_plan(&self, enabled: bool) -> Option<Result<(), String>> {
+        match &self.backend {
+            Backend::Rpc(bridge) => bridge.set_native_plan(enabled),
+            Backend::Acp(_) => None,
+        }
+    }
+
     pub(crate) fn send_turn(&mut self, turn: TurnPrompt<'_>) -> Result<(), String> {
+        if turn.plan_revision.is_some()
+            && !matches!(&self.backend, Backend::Rpc(bridge) if bridge.uses_native_plan())
+        {
+            return Err("Open the original OMP conversation to approve this Plan revision.".into());
+        }
         if let Backend::Acp(bridge) = &self.backend {
             if !turn.images.is_empty() {
                 return Err("Native image attachments are not available for ACP agents.".into());
@@ -730,16 +784,22 @@ impl AgentBridge {
             return bridge.prompt(prompt, planning, browser);
         }
         if turn.mode == TurnMode::Plan {
-            let suffix = turn.system_prompt_suffix.as_deref().map_or_else(
-                || Arc::from(agent_plan::INSTRUCTIONS),
-                |suffix| Arc::from(format!("{suffix}\n\n{}", agent_plan::INSTRUCTIONS)),
-            );
+            let suffix = if matches!(&self.backend, Backend::Rpc(bridge) if bridge.uses_native_plan())
+            {
+                turn.system_prompt_suffix
+            } else {
+                Some(turn.system_prompt_suffix.as_deref().map_or_else(
+                    || Arc::from(agent_plan::INSTRUCTIONS),
+                    |suffix| Arc::from(format!("{suffix}\n\n{}", agent_plan::INSTRUCTIONS)),
+                ))
+            };
             return self.send_prepared_prompt(
                 turn.enriched_input.unwrap_or(turn.text),
                 turn.resume,
                 turn.context,
-                Some(suffix),
+                suffix,
                 turn.mode,
+                None,
                 turn.images,
             );
         }
@@ -750,6 +810,7 @@ impl AgentBridge {
                 turn.context,
                 turn.system_prompt_suffix,
                 turn.mode,
+                turn.plan_revision,
                 turn.images,
             );
         }
@@ -766,6 +827,7 @@ impl AgentBridge {
             context,
             turn.system_prompt_suffix,
             turn.mode,
+            None,
             turn.images,
         )
     }
@@ -777,12 +839,21 @@ impl AgentBridge {
         context: Option<String>,
         system_prompt_suffix: Option<Arc<str>>,
         mode: TurnMode,
+        plan_revision: Option<&str>,
         images: Arc<[serde_json::Value]>,
     ) -> Result<(), String> {
         let Backend::Rpc(bridge) = &mut self.backend else {
             unreachable!()
         };
-        bridge.send_turn(prompt, resume, context, system_prompt_suffix, mode, images)
+        bridge.send_turn(
+            prompt,
+            resume,
+            context,
+            system_prompt_suffix,
+            mode,
+            plan_revision,
+            images,
+        )
     }
 
     pub fn set_thinking_level(&self, level: &str) -> Result<(), String> {
