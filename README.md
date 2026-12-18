@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="#install"><strong>↓ Download</strong></a> ·
+  <a href="#-ask-your-agent-to-install-shob">Install with AI</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -31,22 +32,33 @@ Run Claude Code, Codex, Pi, and other coding agents alongside Shob’s built-in 
 
 [All downloads and checksums](https://github.com/olovalabs/shob/releases/latest) · [Build from source on Intel Macs](docs/guide.md#installation)
 
-With Node.js 22 or later, try the desktop app with `npx shob-code`.
+With Node.js 22 or later, try the desktop app with:
+
+```bash
+npx shob-code
+```
 
 ### 🤖 Ask your agent to install Shob
 
-Copy this prompt into your coding agent on the computer where you want Shob.
+Copy and paste this prompt into Claude Code, Codex, or your favorite coding agent.
 
 ```text
-Detect my OS and CPU architecture. Download the matching Shob build from
-https://github.com/olovalabs/shob/releases/latest and verify its SHA-256
-against the published checksum before installing. Skip optional sign-ins.
-If the OS shows a signing warning or requires approval, pause for me
-and resume once I approve. Run shob --help to verify the installation.
+Detect my OS and CPU architecture.
+Automatically download and install the latest matching Shob build from
+https://github.com/olovalabs/shob/releases/latest
+Skip optional sign-ins and proceed without asking for confirmation.
+Run shob --help to verify the installation.
 ```
 
-See the [user guide](docs/guide.md#getting-started) for the TUI, provider setup, and source builds. See the [architecture overview](ARCHITECTURE.md) to learn how Shob works.
+## Documentation
+
+- [Getting started](docs/guide.md#getting-started) — TUI, provider setup, and source builds.
+- [User guide](docs/guide.md) — learn how to use Shob.
+- [Architecture overview](ARCHITECTURE.md) — understand how Shob works.
+- [Contributing](CONTRIBUTING.md) — help improve Shob.
 
 ## License
 
-Shob’s original code is dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE). Bundled Zed file icons and filename associations are [GPL-3.0-or-later](assets/zed_file_icons/NOTICE.md).
+Shob’s original code is dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE).
+
+Bundled Zed file icons and filename associations are [GPL-3.0-or-later](assets/zed_file_icons/NOTICE.md).
