@@ -29,12 +29,12 @@ struct Clouds {
 pub fn layer(
     mode: Beautify,
     light: bool,
-    preview: bool,
+    pane_id: Option<usize>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let size = window.viewport_size();
-    let (width, height) = if preview {
+    let (width, height) = if pane_id.is_none() {
         (104, 44)
     } else {
         let w = f32::from(size.width);
@@ -51,13 +51,12 @@ pub fn layer(
         light,
         animated: mode == Beautify::Animated,
     };
-    let key = if preview {
-        "cloud-preview"
-    } else {
-        "cloud-overlay"
+    let key = match pane_id {
+        Some(id) => gpui::ElementId::from(("chat-clouds", id)),
+        None => "cloud-preview".into(),
     };
     // use_keyed_state would notify the entire desktop on every animation tick.
-    let view = window.with_global_id(key.into(), |id, window| {
+    let view = window.with_global_id(key, |id, window| {
         window.with_element_state(id, |existing: Option<gpui::Entity<Clouds>>, window| {
             let layer = existing.unwrap_or_else(|| {
                 cx.new(|cx: &mut Context<Clouds>| {

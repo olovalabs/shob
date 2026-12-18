@@ -115,7 +115,7 @@ Shob preserves JSONC comments and reads the latest saved overrides when you chan
 
 ### Beautify
 
-Open **Settings → Beautify** to try Dithered clouds across your workspace, terminals, chat, and settings. Select **Still** for a fixed pattern or **Animated** for slow movement that pauses when the window is inactive. Select **Off** to return to your plain theme. Shob remembers your choice across restarts.
+Open **Settings → Beautify** to show Dithered clouds on the new chat screen. The clouds disappear when the first message appears. Select **Still** for a fixed pattern or **Animated** for slow movement that pauses when the window is inactive. Select **Off** to return to your plain theme. Shob remembers your choice across restarts.
 
 ### Keyboard shortcuts
 

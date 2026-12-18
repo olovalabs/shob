@@ -305,6 +305,7 @@ fn themed_welcome_artwork_fits_resized_windows() {
     cx.update_window_entity(&state, |s, window, cx| {
         s.projects[0].sessions[0].kind = SessionKind::Agent;
         s.palette_scheme = PaletteScheme::MidnightGarden;
+        s.settings.beautify = settings::Beautify::Still;
         s.theme_preference = ThemePreference::Dark;
         s.settings.theme_colors =
             theme::ThemeColors::complete_defaults(PaletteScheme::MidnightGarden);
@@ -321,6 +322,7 @@ fn themed_welcome_artwork_fits_resized_windows() {
     ] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("welcome-clouds").is_some());
         let artwork = cx
             .debug_bounds("theme-ascii-glow")
             .expect("ASCII background");
@@ -1776,8 +1778,14 @@ fn focused_chat_scrolls_from_both_side_margins() {
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, _, cx| {
         s.projects[0].sessions[0].kind = SessionKind::Agent;
+        s.settings.beautify = settings::Beautify::Still;
+        s.projects[0].sessions[0].panes[0].chat.active = true;
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("welcome-clouds").is_some());
+    cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.projects[0].sessions[0].panes[0].chat;
-        chat.active = true;
         for index in 0..50 {
             chat.messages.push(Arc::new(ChatMessage::new(
                 ChatRole::User,
@@ -1787,6 +1795,7 @@ fn focused_chat_scrolls_from_both_side_margins() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("welcome-clouds").is_none());
     let chat_bounds = cx.debug_bounds("agent-chat").unwrap();
     let y = chat_bounds.top() + chat_bounds.size.height / 2.0;
     let scroll_top = |cx: &VisualTestContext| {

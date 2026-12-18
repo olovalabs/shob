@@ -59,7 +59,12 @@ impl AppState {
         let pane_id = pane.id;
         if visible.is_empty() {
             minimap.take();
-            return self.render_agent_welcome(pane_id, cx).h_full().into_any_element();
+            return div()
+                .relative()
+                .size_full()
+                .children(self.welcome_background(pane_id, window, cx))
+                .child(self.render_agent_welcome(pane_id, cx).h_full())
+                .into_any_element();
         }
 
         let running = pane.chat.visible_running();
@@ -73,6 +78,29 @@ impl AppState {
             window,
             cx,
         )
+    }
+
+    fn welcome_background(
+        &self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<impl IntoElement + use<>> {
+        let mode = self.settings.beautify;
+        (mode != settings::Beautify::Off).then(|| {
+            div()
+                .id(("welcome-clouds", pane_id))
+                .absolute()
+                .inset_0()
+                .debug_selector(|| "welcome-clouds".into())
+                .child(beautify::layer(
+                    mode,
+                    self.tokens(cx).chat().background.l > 0.5,
+                    Some(pane_id),
+                    window,
+                    cx,
+                ))
+        })
     }
 
     fn render_agent_welcome(&self, pane_id: usize, cx: &App) -> gpui::Stateful<Div> {

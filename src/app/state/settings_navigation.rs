@@ -51,7 +51,7 @@ impl SettingsSection {
             Self::Beautify => (
                 "settings-nav-beautify",
                 "Beautify",
-                "Add a dithered cloud shader across the workspace and settings.",
+                "Show dithered clouds on the new chat screen.",
                 "icons/sparkle.svg",
             ),
             Self::Shortcuts => (

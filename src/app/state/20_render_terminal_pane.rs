@@ -290,7 +290,7 @@ impl AppState {
                             ))
                             .into_any_element()
                     } else if pane.chat.active {
-                        self.render_agent_chat(pane, window, cx).into_any_element()
+                        self.render_agent_chat(pane, window, cx)
                     } else {
                         pane.terminal.clone().into_any_element()
                     }),

@@ -27,7 +27,8 @@ impl AppState {
             (Beautify::Animated, "beautify-animated", "Animated"),
         ];
         let current = self.settings.beautify;
-        let preview = beautify::layer(Beautify::Still, tokens.pane_bg.l > 0.5, true, window, cx);
+        let background = tokens.chat().background;
+        let preview = beautify::layer(Beautify::Still, background.l > 0.5, None, window, cx);
         div()
             .flex()
             .flex_col()
@@ -47,7 +48,7 @@ impl AppState {
                     .overflow_hidden()
                     .border_1()
                     .border_color(tokens.card_border)
-                    .bg(tokens.pane_bg)
+                    .bg(background)
                     .child(preview),
             )
             .child(
