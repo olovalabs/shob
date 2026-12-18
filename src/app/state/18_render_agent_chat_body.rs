@@ -388,6 +388,7 @@ impl AppState {
                 let detail = row.result.and_then(worker_detail);
                 let activity = row.worker.activity.as_deref().and_then(worker_detail);
                 WorkerRowSnapshot {
+                    order: row.order,
                     index: row.index,
                     id: row.worker.id.clone(),
                     avatar: row.avatar,
@@ -507,12 +508,18 @@ impl AppState {
             let message = &visible[cursor];
             if message.worked_end > cursor && worked.is_none_or(|range| range.start != cursor) {
                 checkpoints.push(checkpoint);
+                let range = WorkedRange {
+                    has_workers: workers.get(worker_index).is_some_and(|row| row.index < message.worked_end),
+                    start: cursor,
+                    end: message.worked_end,
+                    answer: message.worked_answer,
+                    open: false,
+                };
                 let details = &visible[cursor..message.worked_end];
                 let (mut calls, mut has_failure, mut has_details) = (0, false, false);
                 let mut stopped = false;
                 for (offset, detail) in details.iter().enumerate() {
-                    has_details |= Some(cursor + offset) != message.worked_answer
-                        && detail.role != ChatRole::Plan;
+                    has_details |= !range.visible_when_folded(cursor + offset, detail);
                     stopped |=
                         detail.role == ChatRole::Status && detail.text == STOPPED_TURN_STATUS;
                     if let Some(tool) = &detail.tool {
@@ -551,16 +558,11 @@ impl AppState {
                     has_details,
                     calls,
                 });
-                worked = Some(WorkedRange {
-                    start: cursor,
-                    end: message.worked_end,
-                    answer: message.worked_answer,
-                    open,
-                });
+                worked = Some(WorkedRange { open, ..range });
                 continue;
             }
-            if let Some(range) = worked.filter(|range| !range.open && range.answer != Some(cursor) && message.role != ChatRole::Plan) {
-                while cursor < range.end && range.answer != Some(cursor) && visible[cursor].role != ChatRole::Plan {
+            if let Some(range) = worked.filter(|range| !range.open && !range.visible_when_folded(cursor, message)) {
+                while cursor < range.end && !range.visible_when_folded(cursor, &visible[cursor]) {
                     cursor += 1;
                 }
                 worker_index = workers.partition_point(|worker| worker.index < cursor);
@@ -587,7 +589,18 @@ impl AppState {
                         worker_index += 1;
                     }
                     checkpoints.push(checkpoint);
-                    rows.push(ChatRow::Subagents { start, rows: block });
+                    let open = block.len() > 1 && source.toggled_rows.is_some_and(|keys| {
+                        keys.contains(&ChatRowKey(start, ChatRowKind::Subagents))
+                    });
+                    let label = WorkerRowSnapshot::group_label(&block);
+                    let events = open.then(|| WorkerRowSnapshot::events(&block));
+                    rows.push(ChatRow::Subagents { start, rows: block, label, open });
+                    if let Some(events) = events {
+                        for (position, row) in events.into_iter().enumerate() {
+                            checkpoints.push(checkpoint);
+                            rows.push(ChatRow::WorkerEvent { start, position, row });
+                        }
+                    }
                 }
                 continue;
             }
@@ -791,6 +804,29 @@ impl AppState {
             list_row: snapshot.list_state.as_ref().map(|list| (list, index, snapshot.preserve_anchor)),
         };
         let measurement_ready = Some(&measurement);
+        let fold_header = |prefix: &'static str, key: ChatRowKey, was_open: bool| {
+            let start = key.0;
+            let pane_id = snapshot.pane_id;
+            let id_prefix = if worker { "worker-" } else { "" };
+            tool_activity_row(tokens)
+                .id(SharedString::from(format!("{id_prefix}{prefix}-{pane_id}-{start}")))
+                .debug_selector(move || format!("{prefix}-{start}"))
+                .tab_index(0)
+                .role(gpui::Role::Button)
+                .aria_expanded(was_open)
+                .hover(move |style| style.text_color(tokens.chat().foreground))
+                .focus_visible(move |style| style.text_color(tokens.chat().foreground))
+                .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.toggle_chat_fold(pane_id, worker, key, was_open, cx);
+                    }
+                }))
+                .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_chat_fold(pane_id, worker, key, was_open, cx);
+                }))
+        };
         let inner: AnyElement = match row {
             ChatRow::Worked {
                 start,
@@ -855,25 +891,25 @@ impl AppState {
                     .when(*has_details, |header| header.child(tool_activity_chevron(*open, tokens)))
                     .into_any_element()
             }
-            ChatRow::Subagents { start, rows } => {
-                let block = if rows.len() > 1 {
-                    tool_activity_branch(tokens).ml(px(6.))
-                } else {
-                    div()
-                };
+            ChatRow::Subagents { rows, .. } if rows.len() == 1 => {
+                Self::render_worker_row(snapshot.pane_id, &rows[0], tokens, &snapshot.host)
+            }
+            ChatRow::Subagents { start, rows, open, label } => {
                 let start = *start;
-                block
-                    .debug_selector(move || format!("subagent-list-{start}"))
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.0))
-                    .children(rows.iter().map(|row| {
-                        Self::render_worker_row(snapshot.pane_id, row, tokens, &snapshot.host)
-                    }))
+                let key = ChatRowKey(start, ChatRowKind::Subagents);
+                let was_open = *open;
+                fold_header("subagent-list", key, was_open)
+                    .child(div().flex().flex_shrink_0().gap(px(3.)).children(
+                        rows.iter().take(3).map(|row| Self::worker_avatar(row.avatar, 15., tokens.is_dark))
+                    ))
+                    .child(div().min_w_0().truncate().child(label.clone()))
+                    .child(tool_activity_chevron(*open, tokens))
                     .into_any_element()
             }
+            ChatRow::WorkerEvent { row, .. } => tool_activity_branch(tokens)
+                .ml(px(6.)).py(px(2.))
+                .child(Self::render_worker_row(snapshot.pane_id, row, tokens, &snapshot.host))
+                .into_any_element(),
             ChatRow::ToolGroup {
                 start,
                 messages,
@@ -882,28 +918,9 @@ impl AppState {
                 open,
             } => {
                 let start = *start;
-                let pane_id = snapshot.pane_id;
                 let key = ChatRowKey::tools(start, messages.len(), *live);
                 let was_open = *open;
-                let id_prefix = if worker { "worker-" } else { "" };
-                let mut group = tool_activity_row(tokens)
-                    .id(SharedString::from(format!("{id_prefix}tool-group-{pane_id}-{start}")))
-                    .debug_selector(move || format!("tool-group-{start}"))
-                    .tab_index(0)
-                    .role(gpui::Role::Button)
-                    .aria_expanded(*open)
-                    .hover(move |style| style.text_color(tokens.chat().foreground))
-                    .focus_visible(move |style| style.text_color(tokens.chat().foreground))
-                    .on_key_down(snapshot.host.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            cx.stop_propagation();
-                            this.toggle_chat_fold(pane_id, worker, key, was_open, cx);
-                        }
-                    }))
-                    .on_mouse_down(MouseButton::Left, snapshot.host.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_chat_fold(pane_id, worker, key, was_open, cx);
-                    }))
+                let mut group = fold_header("tool-group", key, was_open)
                     .child(tool_activity_icon(summary.icon.clone()))
                     .child(div().min_w_0().truncate().child(summary.label.clone()))
                     .when(*live && summary.running > 0, |row| {
@@ -996,6 +1013,8 @@ impl AppState {
             _ if focused_user => 20.0,
             ChatRow::Message { message, copy_range: None, .. }
                 if message.role == ChatRole::Assistant => 0.0,
+            ChatRow::Subagents { open: true, .. } => 0.0,
+            ChatRow::WorkerEvent { .. } if matches!(cached.rows.get(index + 1), Some(ChatRow::WorkerEvent { .. })) => 0.0,
             ChatRow::ToolGroup { open: true, .. } => 0.0,
             ChatRow::ReadGroup { summary, .. } => if summary.open { 0.0 } else { 5.0 },
             ChatRow::ReadPath { last, .. } => if *last { 5.0 } else { 0.0 },

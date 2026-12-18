@@ -519,6 +519,30 @@ mod chat_row_cache_tests {
     }
 
     #[test]
+    fn folded_turn_keeps_subagent_batches_separated_by_parent_text() {
+        let mut chat = PaneChat::default();
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "prompt".into())));
+        for batch in ["a", "b"] {
+            apply(&mut chat, AgentEvent::Text(batch.into()));
+            apply(&mut chat, AgentEvent::ToolEnd {
+                id: Some(batch.into()),
+                name: "wait".into(),
+                output: format!("## Completed (2)\n### {batch}1 [task] — completed\n### {batch}2 [task] — completed"),
+                failed: false,
+            });
+        }
+        apply(&mut chat, AgentEvent::Text("answer".into()));
+        finish_worked_turn(&mut chat.messages, Some(100));
+        let cache = build(&chat);
+        assert!(matches!(cache.borrow().rows.as_slice(), [
+            ChatRow::Message { .. }, ChatRow::Worked { open: false, .. },
+            ChatRow::Message { .. }, ChatRow::Subagents { open: false, .. },
+            ChatRow::Message { .. }, ChatRow::Subagents { open: false, .. },
+            ChatRow::Message { .. },
+        ]));
+    }
+
+    #[test]
     fn parallel_subagents_update_in_place_while_parent_streams() {
         let mut chat = PaneChat { running: true, ..Default::default() };
         let name = crate::agent_protocol::subagent_tool::NAME;
@@ -585,6 +609,19 @@ mod chat_row_cache_tests {
         assert!(matches!(&cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
             if rows.len() == 2 && rows[0].status == "failed" && rows[1].status == "finished"
             && rows[1].detail.as_deref() == Some("report b")));
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default()
+            .insert(ChatRowKey(0, ChatRowKind::Subagents));
+        chat.invalidate_message_row(0);
+        build(&chat);
+        let cache = cache.borrow();
+        let history = cache.rows.iter().filter_map(|row| match row {
+            ChatRow::WorkerEvent { row, .. } => Some((row.id.as_str(), row.status)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(history, [
+            ("child-a", "started working"), ("child-b", "started working"),
+            ("child-b", "finished"), ("child-a", "failed"),
+        ]);
     }
 
     #[test]

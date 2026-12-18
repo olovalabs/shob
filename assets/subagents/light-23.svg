@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="none" viewBox="0 0 16 16">
+  <path fill="url(#a)" d="M7.302 1.681a1 1 0 0 1 1.397 0l2.668 2.603a1 1 0 0 1 0 1.432L8.699 8.319a1 1 0 0 1-1.397 0L4.634 5.716a1 1 0 0 1 0-1.432z" opacity=".6"/>
+  <path fill="url(#b)" d="M7.302 7.681a1 1 0 0 1 1.397 0l2.668 2.603a1 1 0 0 1 0 1.432l-2.668 2.603a1 1 0 0 1-1.397 0l-2.668-2.603a1 1 0 0 1 0-1.432z" opacity=".6"/>
+  <path fill="url(#c)" fill-opacity=".8" stroke="#fff" stroke-width=".5" d="M10.106 4.46a1.25 1.25 0 0 1 1.789 0l2.603 2.668a1.25 1.25 0 0 1 0 1.745l-2.603 2.668a1.25 1.25 0 0 1-1.79 0L7.502 8.873a1.25 1.25 0 0 1 0-1.745z"/>
+  <path fill="url(#d)" fill-opacity=".8" stroke="#fff" stroke-width=".5" d="M4.105 4.46a1.25 1.25 0 0 1 1.79 0l2.603 2.668a1.25 1.25 0 0 1 0 1.745L5.895 11.54a1.25 1.25 0 0 1-1.79 0L1.502 8.873a1.25 1.25 0 0 1 0-1.745z"/>
+  <mask id="f" width="5" height="5" x="5.501" y="5.692" fill="#000" maskUnits="userSpaceOnUse">
+    <path fill="#fff" d="M5.501 5.692h5v5h-5z"/>
+    <path d="M9.358 7.65a.5.5 0 0 1 0 .7l-.642.657a1 1 0 0 1-1.431 0l-.642-.658a.5.5 0 0 1 0-.698l.642-.658a1 1 0 0 1 1.431 0z"/>
+  </mask>
+  <path fill="url(#e)" fill-opacity=".6" d="M9.358 7.65a.5.5 0 0 1 0 .7l-.642.657a1 1 0 0 1-1.431 0l-.642-.658a.5.5 0 0 1 0-.698l.642-.658a1 1 0 0 1 1.431 0z"/>
+  <path fill="#fff" d="M9.358 7.65 9 8zm0 .7.358.348zm-2.715 0-.358.348zm0-.7.358.35zm.642-.657-.358-.349zm1.431 0-.358.35zm0 2.014-.358-.35zm.642-.658L9 8l-.642.658.358.35.358.349.642-.658zm-2.073.658.358-.35L7 8l-.358.35-.358.348.642.658zM6.643 7.65l.358.35.642-.658-.358-.35-.358-.349-.642.658zm2.073-.658-.358.35L9 8l.358-.35.358-.348-.642-.658zm-1.431 0 .358.35a.5.5 0 0 1 .715 0l.358-.35.358-.349a1.5 1.5 0 0 0-2.147 0zM6.643 8.35 7.001 8l-.358-.35-.358-.349a1 1 0 0 0 0 1.397zm2.073.658-.358-.35a.5.5 0 0 1-.715 0l-.358.35-.358.349a1.5 1.5 0 0 0 2.147 0zm.642-1.356L9 8l.358.348.358.35a1 1 0 0 0 0-1.398z" mask="url(#f)"/>
+  <defs>
+    <linearGradient id="a" x1="8" x2="8" y1="1" y2="8.736" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B99EF8"/>
+      <stop offset="1" stop-color="#A47AF5"/>
+    </linearGradient>
+    <linearGradient id="b" x1="8" x2="8" y1="7" y2="14.736" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B99EF8"/>
+      <stop offset="1" stop-color="#A47AF5"/>
+    </linearGradient>
+    <linearGradient id="c" x1="11" x2="11" y1="3.9" y2="11.83" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B99EF8"/>
+      <stop offset="1" stop-color="#A47AF5"/>
+    </linearGradient>
+    <linearGradient id="d" x1="5" x2="5" y1="3.9" y2="11.83" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B99EF8"/>
+      <stop offset="1" stop-color="#A47AF5"/>
+    </linearGradient>
+    <linearGradient id="e" x1="8" x2="8" y1="6.692" y2="9.222" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B99EF8"/>
+      <stop offset="1" stop-color="#A47AF5"/>
+    </linearGradient>
+  </defs>
+</svg>

@@ -1324,8 +1324,13 @@ fn chat_tool_header(
                 pane_id, file_id, call_title.as_deref().unwrap_or(&view.title), target, tokens, host,
             ))
     }).flatten();
+    let image_result = tool.image.is_some() && !failed && diff.is_none();
     let tip = tool_activity_label(label, query, target);
-    let title = tool_activity_title(label, &tip, file.is_some())
+    let title = if image_result {
+        div().min_w_0().truncate().child(if running { "Viewing an image" } else { "Viewed an image" })
+    } else {
+        tool_activity_title(label, &tip, file.is_some())
+    }
         .debug_selector(move || format!("tool-label-{index}"));
     let title = match tool
         .feedback_at
@@ -1368,9 +1373,13 @@ fn chat_tool_header(
                 this.toggle_chat_message_expanded(pane_id, worker, index, cx);
             }
         }))
-        .child(tool_activity_icon(icon).when(failed || failed_calls > 0, |icon| icon.text_color(tokens.block_failure)))
+        .child(if image_result {
+            div().size(px(16.)).flex_shrink_0().child(svg().path("icons/chat-image.svg").size(px(16.)))
+        } else {
+            tool_activity_icon(icon).when(failed || failed_calls > 0, |icon| icon.text_color(tokens.block_failure))
+        })
         .child(title)
-        .children(file)
+        .when(!image_result, |row| row.children(file))
         .when(tool.drafting, |row| row.child(chat_diff_card::draft_badge(index, tokens)))
         .when_some(diff.filter(|_| !tool.drafting), |row, diff| {
             let counts = diff.files.iter().try_fold((0, 0), |(a, r), file| {

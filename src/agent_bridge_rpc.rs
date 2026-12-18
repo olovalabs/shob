@@ -2107,10 +2107,11 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             if let Some(event) = decode_tool_event(record) {
                 let shell = shell_result(record, &event);
                 events.extend(super::tool_diff(record, &event));
-                events.extend(crate::tool_rich::supplement(record, &event));
+                let details = crate::tool_rich::supplement(record, &event);
                 let file_matches = crate::tool_file_activity::supplement(record, &event);
                 let lsp = crate::tool_lsp::supplement(record, &event);
                 events.push(event);
+                events.extend(details);
                 events.extend(file_matches);
                 events.extend(lsp);
                 events.extend(shell);

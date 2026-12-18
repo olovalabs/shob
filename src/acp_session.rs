@@ -1422,7 +1422,13 @@ impl Session {
                     if let Some(options) = self.options_update(&message) {
                         self.update_options(options, false);
                         emit(events, AgentEvent::AcpEffort(self.effort.clone())).await;
-                    } else if let Some(event) = update_event(&message["params"]["update"]) {
+                    } else {
+                        let update = &message["params"]["update"];
+                        let event = update_event(update);
+                        if let Some(image) = tool_image_event(update) {
+                            emit(events, image).await;
+                        }
+                        let Some(event) = event else { continue };
                         match (plan.as_mut(), event) {
                             (Some(plan), AgentEvent::Text(text)) => {
                                 if plan.len() + text.len() > crate::agent_plan::MAX_MARKDOWN_BYTES {
@@ -1633,6 +1639,20 @@ pub(crate) fn update_event(update: &Value) -> Option<AgentEvent> {
     }
 }
 
+fn tool_image_event(update: &Value) -> Option<AgentEvent> {
+    if update["sessionUpdate"] != "tool_call_update" {
+        return None;
+    }
+    let id = update["toolCallId"].as_str().filter(|id| id.len() <= 512)?;
+    let image = crate::tool_rich::image_data(&update["content"])
+        .or_else(|| crate::tool_rich::image_data(&update["rawOutput"]["content"]))?;
+    Some(AgentEvent::ToolDetails {
+        tool_id: id.into(),
+        diagnostics: Vec::new(),
+        image: Some(image),
+    })
+}
+
 fn tool_update_output(update: &Value) -> String {
     let text = update["content"]
         .as_array()
@@ -1644,6 +1664,15 @@ fn tool_update_output(update: &Value) -> String {
         .join("\n");
     if !text.is_empty() {
         return text;
+    }
+    if let Some(blocks) = update["rawOutput"]["content"].as_array()
+        && blocks.iter().any(|block| block["type"] == "image")
+    {
+        return blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     match &update["rawOutput"] {
         Value::Null => String::new(),
@@ -1844,7 +1873,15 @@ mod tests {
         assert!(
             matches!(update_event(&update), Some(AgentEvent::ToolUpdate { id: Some(id), output, .. }) if id == "tool-1" && output == "working")
         );
+        let image = json!({"type":"image", "mimeType":"image/png", "data":"encoded"});
+        update["content"] = json!([{"type":"content", "content":image}]);
+        assert!(matches!(
+            tool_image_event(&update),
+            Some(AgentEvent::ToolDetails { image: Some(_), .. })
+        ));
         update["content"] = Value::Null;
+        update["rawOutput"] = json!({"content":[image]});
+        assert!(tool_image_event(&update).is_some());
         assert!(update_event(&update).is_none());
         update["status"] = json!("completed");
         update["rawOutput"] = json!("done");

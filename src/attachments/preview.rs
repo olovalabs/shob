@@ -57,18 +57,34 @@ impl RenderOnce for Preview {
 }
 
 #[derive(IntoElement)]
-pub(crate) struct ToolImage(pub(crate) Arc<String>);
+pub(crate) struct ToolImage {
+    data: Arc<String>,
+    side: u32,
+}
+
+impl ToolImage {
+    pub(crate) fn thumbnail(data: Arc<String>) -> Self {
+        Self { data, side: 272 }
+    }
+
+    pub(crate) fn viewer(data: Arc<String>) -> Self {
+        Self {
+            data,
+            side: VIEWER_SIDE,
+        }
+    }
+}
 
 impl RenderOnce for ToolImage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = format!("tool-snapshot-{:p}", Arc::as_ptr(&self.0));
+        let key = format!("tool-snapshot-{}-{:p}", self.side, Arc::as_ptr(&self.data));
         let view = window.use_keyed_state(key, cx, move |_, cx| {
             PreviewState::load_with(true, cx, move || {
                 let input = base64::read::DecoderReader::new(
-                    self.0.as_bytes(),
+                    self.data.as_bytes(),
                     &base64::engine::general_purpose::STANDARD,
                 );
-                decode_reader(input, None, 1536)
+                decode_reader(input, None, self.side)
             })
         });
         view.cached(StyleRefinement::default().size_full())

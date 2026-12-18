@@ -748,7 +748,7 @@ impl AppState {
                             div()
                                 .debug_selector(|| "active-agent-avatar".into())
                                 .flex_shrink_0()
-                                .child(Self::worker_avatar(row.avatar, 3.0)),
+                                .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark)),
                         )
                         .child(
                             div()

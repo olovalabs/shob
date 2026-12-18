@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="none" viewBox="0 0 16 16">
+  <path fill="url(#a)" stroke="#fff" stroke-width=".5" d="M11.343 4.717a3.344 3.344 0 1 1-6.688 0 3.344 3.344 0 0 1 6.688 0Z" opacity=".8"/>
+  <path fill="url(#b)" stroke="#fff" stroke-width=".5" d="M11.343 11.282a3.344 3.344 0 1 1-6.687 0 3.344 3.344 0 0 1 6.687 0Z" opacity=".8"/>
+  <path fill="url(#c)" stroke="#fff" stroke-width=".5" d="M11.283 11.343a3.344 3.344 0 1 1 0-6.687 3.344 3.344 0 0 1 0 6.687Z" opacity=".8"/>
+  <path fill="url(#d)" stroke="#fff" stroke-width=".5" d="M4.718 11.343a3.344 3.344 0 1 1 0-6.687 3.344 3.344 0 0 1 0 6.687Z" opacity=".8"/>
+  <path fill="url(#e)" stroke="#fff" stroke-width=".5" d="M8.31 10.084a2.085 2.085 0 1 1 0-4.17 2.085 2.085 0 0 1 0 4.17Z" opacity=".8"/>
+  <defs>
+    <linearGradient id="a" x1="11.593" x2="4.407" y1="4.717" y2="4.717" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="b" x1="11.593" x2="4.407" y1="11.283" y2="11.283" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="c" x1="11.283" x2="11.283" y1="11.593" y2="4.407" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="d" x1="4.717" x2="4.717" y1="11.593" y2="4.407" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="e" x1="8.31" x2="8.31" y1="10.334" y2="5.666" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+  </defs>
+</svg>

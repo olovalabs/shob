@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="none" viewBox="0 0 16 16">
+  <path fill="url(#a)" stroke="#1A5B40" stroke-width=".5" d="M7.945 1.591a6.464 6.464 0 1 1 .001 12.927 6.464 6.464 0 0 1 0-12.927Z"/>
+  <path fill="#91E8C7" stroke="#1A5B40" stroke-width=".5" d="M7.945 3.129a4.871 4.871 0 1 1 0 9.742 4.871 4.871 0 0 1 0-9.742Z" opacity=".8"/>
+  <path fill="#91E8C7" stroke="#1A5B40" stroke-width=".5" d="M7.945 3.129a2.798 2.798 0 1 1 0 5.595 2.798 2.798 0 0 1 0-5.595Z" opacity=".8"/>
+  <path fill="#91E8C7" stroke="#1A5B40" stroke-width=".5" d="M7.945 7.277a2.798 2.798 0 1 1 0 5.595 2.798 2.798 0 0 1 0-5.595Z" opacity=".8"/>
+  <path fill="#91E8C7" stroke="#1A5B40" stroke-width=".5" d="M12.817 8a2.798 2.798 0 1 1-5.595 0 2.798 2.798 0 0 1 5.595 0Z" opacity=".8"/>
+  <path fill="#91E8C7" stroke="#1A5B40" stroke-width=".5" d="M8.669 8a2.798 2.798 0 1 1-5.595 0 2.798 2.798 0 0 1 5.595 0Z" opacity=".8"/>
+  <defs>
+    <linearGradient id="a" x1="3.96" x2="12.771" y1="3.229" y2="13.508" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#91E8C7"/>
+      <stop offset="1" stop-color="#42BA96"/>
+    </linearGradient>
+  </defs>
+</svg>

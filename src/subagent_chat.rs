@@ -94,11 +94,44 @@ impl Worker {
     }
 }
 
-pub fn update_workers(current: &mut Vec<Worker>, updates: Vec<Worker>) {
+// Rebuilt in event order during conversation replay. Different tools can finish out of order.
+#[derive(Clone, Copy)]
+pub struct WorkerOrder {
+    pub start: usize,
+    pub end: Option<usize>,
+}
+
+impl WorkerOrder {
+    fn next() -> usize {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn new(worker: &Worker) -> Self {
+        Self {
+            start: Self::next(),
+            end: worker.finished().then(Self::next),
+        }
+    }
+}
+
+pub fn update_workers(
+    current: &mut Vec<Worker>,
+    order: &mut Vec<WorkerOrder>,
+    updates: Vec<Worker>,
+) {
     for worker in updates {
-        if let Some(previous) = current.iter_mut().find(|previous| previous.id == worker.id) {
+        if let Some(index) = current.iter().position(|previous| previous.id == worker.id) {
+            let previous = &mut current[index];
             previous.update(&worker);
+            if previous.finished() {
+                order[index].end.get_or_insert_with(WorkerOrder::next);
+            } else if order[index].end.is_some() {
+                order[index] = WorkerOrder::new(previous);
+            }
         } else {
+            order.push(WorkerOrder::new(&worker));
             current.push(worker);
         }
     }
@@ -551,26 +584,21 @@ fn apply_record(
     }
 }
 
-// The first four silhouettes follow the Codex reference. Each bit is one
-// square in a five-pixel row, from most to least significant.
-pub const AVATARS: [([u8; 5], u32); 12] = [
-    ([0b11011, 0b00100, 0b00000, 0b00000, 0b10101], 0xf6c853ff),
-    ([0b10001, 0b01010, 0b00100, 0b00100, 0b01110], 0xf6c853ff),
-    ([0b01010, 0b01010, 0b10001, 0b01010, 0b10101], 0x3b97edff),
-    ([0b00000, 0b01110, 0b10001, 0b01010, 0b11011], 0x3b97edff),
-    ([0b00100, 0b01110, 0b11011, 0b01010, 0b00100], 0x74c996ff),
-    ([0b10001, 0b11111, 0b10101, 0b01110, 0b01010], 0xcd9af3ff),
-    ([0b00100, 0b01010, 0b10001, 0b01110, 0b00100], 0xf08d82ff),
-    ([0b10101, 0b01110, 0b11011, 0b10001, 0b01010], 0x69c8cfff),
-    ([0b10001, 0b01010, 0b01110, 0b10001, 0b11111], 0x74c996ff),
-    ([0b01110, 0b10001, 0b10101, 0b10001, 0b01110], 0xcd9af3ff),
-    ([0b00100, 0b01110, 0b11111, 0b10101, 0b10001], 0xf08d82ff),
-    ([0b01010, 0b10101, 0b01110, 0b01010, 0b10001], 0x69c8cfff),
+macro_rules! worker_avatars {
+    ($($id:literal),+ $(,)?) => {
+        &[$((concat!("subagents/light-", $id, ".svg"), concat!("subagents/dark-", $id, ".svg"))),+]
+    };
+}
+
+pub const AVATARS: &[(&str, &str)] = worker_avatars![
+    "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28",
 ];
 
 pub struct Row<'a> {
     pub index: usize,
     pub avatar: usize,
+    pub order: WorkerOrder,
     pub worker: &'a Worker,
     pub result: Option<&'a str>,
 }
@@ -584,7 +612,7 @@ pub fn rows<M: std::ops::Deref<Target = ChatMessage>>(messages: &[M]) -> Vec<Row
             turn = index;
         }
         let Some(tool) = &message.tool else { continue };
-        for worker in &tool.workers {
+        for (worker, &order) in tool.workers.iter().zip(&tool.worker_order) {
             // Native transcripts identify a worker across turns. Old logs only
             // have names, which may be reused by a different worker later.
             let scope = worker.transcript.as_ref().map_or(Ok(turn), Err);
@@ -593,11 +621,15 @@ pub fn rows<M: std::ops::Deref<Target = ChatMessage>>(messages: &[M]) -> Vec<Row
             if let Some(row) = rows.get_mut(slot) {
                 if !row.worker.finished() || worker.finished() {
                     row.worker = worker;
+                    if row.order.end.is_none() {
+                        row.order.end = order.end;
+                    }
                 }
                 row.result = worker.result.as_deref().or(row.result);
             } else {
                 rows.push(Row {
                     index,
+                    order,
                     avatar: slot % AVATARS.len(),
                     worker,
                     result: worker.result.as_deref(),
@@ -676,8 +708,10 @@ mod tests {
         );
         assert_eq!(workers[1].activity.as_deref(), Some("65% · Checking"));
         assert!(workers[1].result.is_none());
+        let mut order = workers.iter().map(WorkerOrder::new).collect();
         update_workers(
             &mut workers,
+            &mut order,
             structured(
                 "task",
                 &json!({"progress":[], "results":[{"id":"Build","exitCode":0,

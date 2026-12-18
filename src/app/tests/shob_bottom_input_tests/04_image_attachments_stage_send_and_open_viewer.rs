@@ -783,3 +783,41 @@ fn process_rss_kib() -> u64 {
         .and_then(|value| value.parse().ok())
         .unwrap_or(0)
 }
+
+#[test]
+fn tool_image_stays_visible_after_settlement_and_opens_full_window() {
+    use agent_bridge::AgentEvent;
+    use base64::Engine as _;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(6, 4)
+        .write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.projects[0].sessions[0].panes[0].chat;
+        chat.active = true;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Look".into())));
+        for event in [
+            AgentEvent::ToolStart { id: Some("pic".into()), name: "read".into(), input: "{}".into() },
+            AgentEvent::ToolEnd { id: Some("pic".into()), name: "read".into(), output: String::new(), failed: false },
+            AgentEvent::ToolDetails { tool_id: "pic".into(), diagnostics: vec![], image: Some(Arc::new(data)) },
+            AgentEvent::Text("Done".into()),
+        ] {
+            chat.observe_status(&event);
+            push_chat_event(&mut chat.messages, event);
+        }
+        finish_worked_turn(&mut chat.messages, Some(100));
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let thumb = cx.debug_bounds("tool-image-1").expect("image in folded turn");
+    assert!(thumb.size.width < px(160.) && thumb.size.height < px(120.));
+    cx.simulate_click(thumb.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let viewer = cx.debug_bounds("image-viewer-panel").expect("full window image");
+    assert_eq!(viewer.size, cx.update(|window, _| window.viewport_size()));
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |state, _| state.image_viewer.is_none()));
+}

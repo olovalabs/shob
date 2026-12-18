@@ -285,7 +285,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.image_viewer = Some(ImageViewerState {
-            path: attachment.path.clone(),
+            source: ImageViewerSource::File(attachment.path.clone()),
             name: attachment.name.clone(),
             dimensions: attachment.dimensions(),
         });

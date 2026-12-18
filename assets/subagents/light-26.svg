@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="none" viewBox="0 0 16 16">
+  <g clip-path="url(#a)">
+    <path fill="url(#b)" stroke="#fff" stroke-width=".5" d="M7.5 2.235a.668.668 0 0 1 1.001 0c1.273 1.432 2.012 2.8 2.235 3.997.222 1.185-.06 2.203-.84 2.982a2.66 2.66 0 0 1-3.792 0c-.78-.779-1.061-1.797-.84-2.982.224-1.196.963-2.565 2.236-3.997Z"/>
+    <path fill="url(#c)" stroke="#fff" stroke-width=".5" d="M14.87 13.267a.668.668 0 0 1-.5.867c-1.878.386-3.432.341-4.58-.063-1.137-.4-1.878-1.154-2.163-2.219a2.66 2.66 0 0 1 1.897-3.284c1.064-.286 2.086-.02 3.002.764.924.792 1.74 2.116 2.344 3.935Z"/>
+    <path fill="url(#d)" stroke="#fff" stroke-width=".5" d="M1.63 14.134a.668.668 0 0 1-.5-.867c.604-1.819 1.42-3.143 2.344-3.935.915-.784 1.938-1.049 3.002-.764a2.66 2.66 0 0 1 1.897 3.285c-.285 1.064-1.026 1.817-2.163 2.218-1.148.404-2.703.449-4.58.063Z"/>
+    <path fill="url(#e)" fill-opacity=".6" d="M7.948 6.682a2.757 2.757 0 1 1 0 5.514 2.757 2.757 0 0 1 0-5.514" style="mix-blend-mode:multiply"/>
+    <path stroke="#fff" stroke-width=".5" d="M7.948 6.682a2.757 2.757 0 1 1 0 5.514 2.757 2.757 0 0 1 0-5.514Z"/>
+  </g>
+  <defs>
+    <linearGradient id="b" x1="6.184" x2="11.963" y1="2.595" y2="7.22" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#91E8C7"/>
+      <stop offset="1" stop-color="#42BA96"/>
+    </linearGradient>
+    <linearGradient id="c" x1="15.215" x2="8.321" y1="11.947" y2="14.639" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#91E8C7"/>
+      <stop offset="1" stop-color="#42BA96"/>
+    </linearGradient>
+    <linearGradient id="d" x1="2.601" x2="3.716" y1="15.093" y2="7.776" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#91E8C7"/>
+      <stop offset="1" stop-color="#42BA96"/>
+    </linearGradient>
+    <linearGradient id="e" x1="6.163" x2="10.11" y1="7.278" y2="11.882" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#91E8C7"/>
+      <stop offset="1" stop-color="#42BA96"/>
+    </linearGradient>
+    <clipPath id="a">
+      <path fill="#fff" d="M0 0h16v16H0z"/>
+    </clipPath>
+  </defs>
+</svg>
