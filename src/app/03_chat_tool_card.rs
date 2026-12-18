@@ -1881,6 +1881,8 @@ struct WorkerRowSnapshot {
     avatar: usize,
     title: String,
     status: &'static str,
+    inline_label: SharedString,
+    inline_detail: Option<SharedString>,
     detail: Option<SharedString>,
 }
 

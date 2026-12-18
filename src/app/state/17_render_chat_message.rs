@@ -422,7 +422,12 @@ impl AppState {
     }
 
     fn worker_avatar(avatar: usize, pixel: f32) -> gpui::Div {
-        let (pattern, color) = subagent_chat::AVATARS[avatar];
+        let (_, color) = subagent_chat::AVATARS[avatar];
+        Self::render_worker_avatar(avatar, pixel, rgba(color).into())
+    }
+
+    fn render_worker_avatar(avatar: usize, pixel: f32, color: Hsla) -> gpui::Div {
+        let (pattern, _) = subagent_chat::AVATARS[avatar];
         div()
             .relative()
             .size(px(pixel * 5.0))
@@ -436,8 +441,43 @@ impl AppState {
                             .left(px(x as f32 * pixel))
                             .top(px(y as f32 * pixel))
                             .size(px(pixel))
-                            .bg(rgba(color))
+                            .bg(color)
                     })
+            }))
+    }
+
+    fn worker_row_button(
+        element: Div,
+        (id_prefix, selector_prefix): (&'static str, &'static str),
+        pane_id: usize,
+        row: &WorkerRowSnapshot,
+        host: &UiHost,
+    ) -> gpui::Stateful<Div> {
+        let index = row.index;
+        let id = row.id.clone();
+        element
+            .id(SharedString::from(format!(
+                "{id_prefix}-{pane_id}-{index}-{id}"
+            )))
+            .debug_selector({
+                let id = id.clone();
+                move || format!("{selector_prefix}-{id}")
+            })
+            .tab_index(0)
+            .role(gpui::Role::Button)
+            .aria_label(row.inline_label.clone())
+            .cursor(CursorStyle::PointingHand)
+            .on_key_down(host.listener({
+                let id = id.clone();
+                move |this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.open_worker_view(pane_id, index, &id, window, cx);
+                    }
+                }
+            }))
+            .on_click(host.listener(move |this, _, window, cx| {
+                this.open_worker_view(pane_id, index, &id, window, cx);
             }))
     }
 
@@ -449,16 +489,7 @@ impl AppState {
         tokens: ThemeTokens,
         host: &UiHost,
     ) -> AnyElement {
-        let index = row.index;
-        let id = row.id.clone();
-        div()
-            .id(SharedString::from(format!(
-                "{id_prefix}-{pane_id}-{index}-{id}"
-            )))
-            .debug_selector({
-                let id = id.clone();
-                move || format!("{selector_prefix}-{id}")
-            })
+        Self::worker_row_button(div(), (id_prefix, selector_prefix), pane_id, row, host)
             .w_full()
             .min_w_0()
             .min_h(px(32.0))
@@ -469,9 +500,6 @@ impl AppState {
             .rounded(px(8.0))
             .bg(tokens.card_bg)
             .text_size(px(13.0))
-            .tab_index(0)
-            .role(gpui::Role::Button)
-            .cursor(CursorStyle::PointingHand)
             .hover(move |style| style.bg(tokens.card_hover))
             .focus_visible(move |style| style.bg(tokens.sidebar_item_active))
             .child(Self::worker_avatar(row.avatar, 3.0))
@@ -499,18 +527,6 @@ impl AppState {
                 line.child(div().flex_1().min_w_0().truncate().text_size(px(12.0))
                     .text_color(tokens.text_muted).child(detail))
             })
-            .on_key_down(host.listener({
-                let id = id.clone();
-                move |this, event: &KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        cx.stop_propagation();
-                        this.open_worker_view(pane_id, index, &id, window, cx);
-                    }
-                }
-            }))
-            .on_click(host.listener(move |this, _, window, cx| {
-                this.open_worker_view(pane_id, index, &id, window, cx);
-            }))
             .into_any_element()
     }
 
@@ -520,7 +536,42 @@ impl AppState {
         tokens: ThemeTokens,
         host: &UiHost,
     ) -> AnyElement {
-        Self::render_worker_row_card("subagent", "subagent-row", pane_id, row, tokens, host)
+        let chat = tokens.chat();
+        let (_, color) = subagent_chat::AVATARS[row.avatar];
+        let ink = crate::theme::readable(
+            chat.background.blend(rgba(color).opacity(0.78).into()),
+            chat.background,
+        );
+        Self::worker_row_button(
+            tool_activity_row(tokens).h(px(28.)).gap(px(8.)),
+            ("subagent", "subagent-row"),
+            pane_id,
+            row,
+            host,
+        )
+        .rounded(px(5.))
+        .when(row.status == "failed", |line| line.text_color(tokens.block_failure))
+        .hover(move |line| line.text_color(chat.foreground))
+        .focus_visible(move |line| {
+            line.bg(tokens.sidebar_item_hover).text_color(chat.foreground)
+        })
+        .when_some(row.inline_detail.clone(), |line, detail| {
+            line.aria_description(detail.clone()).tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+            })
+        })
+        .child(
+            div()
+                .size(px(16.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Self::render_worker_avatar(row.avatar, 2.4, ink)),
+        )
+        .child(div().min_w_0().truncate().child(row.inline_label.clone()))
+        .child(tool_activity_chevron(false, tokens))
+        .into_any_element()
     }
 
     fn attach_worker_view(

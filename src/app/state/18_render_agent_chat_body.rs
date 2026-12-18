@@ -382,13 +382,21 @@ impl AppState {
 
     fn worker_row_snapshots(rows: &[subagent_chat::Row<'_>]) -> Vec<WorkerRowSnapshot> {
         rows.iter()
-            .map(|row| WorkerRowSnapshot {
-                index: row.index,
-                id: row.worker.id.clone(),
-                avatar: row.avatar,
-                title: row.worker.display_title(),
-                status: worker_status_label(row.worker.status_label()),
-                detail: row.result.and_then(worker_detail),
+            .map(|row| {
+                let title = row.worker.display_title();
+                let status = worker_status_label(row.worker.status_label());
+                let detail = row.result.and_then(worker_detail);
+                let activity = row.worker.activity.as_deref().and_then(worker_detail);
+                WorkerRowSnapshot {
+                    index: row.index,
+                    id: row.worker.id.clone(),
+                    avatar: row.avatar,
+                    inline_label: format!("{title} {status}").into(),
+                    inline_detail: activity.or_else(|| detail.clone()),
+                    title,
+                    status,
+                    detail,
+                }
             })
             .collect()
     }
@@ -848,29 +856,22 @@ impl AppState {
                     .into_any_element()
             }
             ChatRow::Subagents { start, rows } => {
-                let rendered = rows
-                    .iter()
-                    .map(|row| {
-                        Self::render_worker_row(snapshot.pane_id, row, tokens, &snapshot.host)
-                    })
-                    .collect::<Vec<_>>();
-                div()
-                    .debug_selector({
-                        let start = *start;
-                        move || format!("subagent-list-{start}")
-                    })
-                    .w_full()
+                let block = if rows.len() > 1 {
+                    tool_activity_branch(tokens).ml(px(6.))
+                } else {
+                    div()
+                };
+                let start = *start;
+                block
+                    .debug_selector(move || format!("subagent-list-{start}"))
                     .min_w_0()
+                    .flex_1()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(tokens.text_muted)
-                            .child("Subagents"),
-                    )
-                    .children(rendered)
+                    .gap(px(3.0))
+                    .children(rows.iter().map(|row| {
+                        Self::render_worker_row(snapshot.pane_id, row, tokens, &snapshot.host)
+                    }))
                     .into_any_element()
             }
             ChatRow::ToolGroup {

@@ -1138,7 +1138,12 @@ fn subagent_rows_open_a_separate_view_and_return_to_parent() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
-    cx.update_window_entity(&state, |state, _, cx| {
+    let screenshot = std::env::var_os("SHOB_SUBAGENT_PROGRESS_SCREENSHOT");
+    cx.update_window_entity(&state, |state, window, cx| {
+        if screenshot.is_some() {
+            state.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+            state.set_palette_scheme(PaletteScheme::Codex, Some(window), cx);
+        }
         let pane = state.pane_mut(pane_id).unwrap();
         pane.chat.active = true;
         for (id, name, output) in [
@@ -1188,7 +1193,56 @@ First report
     let row = cx
         .debug_bounds("subagent-row-FirstWorker")
         .expect("first worker");
-    assert!(cx.debug_bounds("subagent-row-SecondWorker").is_some());
+    let second_row = cx
+        .debug_bounds("subagent-row-SecondWorker")
+        .expect("second worker");
+    assert_eq!(row.size.height, px(28.));
+    let workers = |cx: &gpui::VisualTestContext| {
+        state.read_with(cx, |state, _| {
+            let chat = &state.pane_ref(pane_id).unwrap().chat;
+            let cache = chat.row_cache.borrow();
+            cache.rows.iter().filter_map(|row| match row {
+                ChatRow::Subagents { rows, .. } => Some(rows.as_slice()),
+                _ => None,
+            }).flatten().map(|row| (row.id.clone(), row.index, row.inline_label.clone())).collect::<Vec<_>>()
+        })
+    };
+    let before = workers(&cx);
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0].2, "First Worker finished");
+    assert_eq!(before[1].2, "Second Worker is working");
+    if let Some(path) = screenshot {
+        cx.update(move |window, _| {
+            window.render_to_image().unwrap().save(PathBuf::from(path)).unwrap();
+        });
+    }
+
+    cx.update_window_entity(&state, |state, _, cx| {
+        let chat = &mut state.pane_mut(pane_id).unwrap().chat;
+        let event = AgentEvent::Subagents {
+            tool_id: "spawn".into(),
+            workers: vec![subagent_chat::Worker {
+                id: "SecondWorker".into(),
+                title: "SecondWorker".into(),
+                status: "completed".into(),
+                activity: None,
+                transcript: None,
+                result: Some("Second report".into()),
+            }],
+        };
+        chat.observe_status(&event);
+        push_chat_event(&mut chat.messages, event);
+        chat.notify_content(cx);
+    });
+    cx.draw_frame().expect("draw updated workers");
+    let after = workers(&cx);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0], before[0]);
+    assert_eq!((&after[1].0, after[1].1), (&before[1].0, before[1].1));
+    assert_eq!(after[1].2, "Second Worker finished");
+    assert_eq!(cx.debug_bounds("subagent-row-FirstWorker"), Some(row));
+    assert_eq!(cx.debug_bounds("subagent-row-SecondWorker"), Some(second_row));
+
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.draw_frame().expect("draw worker chat");
     assert!(cx.debug_bounds("subagent-transcript").is_some());
