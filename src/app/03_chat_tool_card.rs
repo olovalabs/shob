@@ -2036,6 +2036,11 @@ enum ChatRow {
         live: bool,
         copy_range: Option<(usize, usize)>,
     },
+    // An offscreen live answer must not share ownership of growing raw text.
+    DeferredAssistant {
+        index: usize,
+        preview: String,
+    },
     Running(ChatActivity),
 }
 
@@ -2067,9 +2072,9 @@ impl ChatRow {
     fn scroll_key(&self) -> ChatRowKey {
         match self {
             Self::Worked { start, .. } => ChatRowKey(*start, ChatRowKind::Worked),
-            Self::Message { index, .. } | Self::ToolCall { index, .. } => {
-                ChatRowKey(*index, ChatRowKind::Message)
-            }
+            Self::Message { index, .. }
+            | Self::ToolCall { index, .. }
+            | Self::DeferredAssistant { index, .. } => ChatRowKey(*index, ChatRowKind::Message),
             Self::ToolGroup { start, .. } => ChatRowKey(*start, ChatRowKind::Tools),
             Self::ReadGroup { start, .. } => ChatRowKey(*start, ChatRowKind::ReadGroup),
             Self::ReadPath { index, .. } => ChatRowKey(*index, ChatRowKind::ReadPath),

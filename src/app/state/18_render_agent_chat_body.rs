@@ -154,11 +154,14 @@ impl AppState {
         std::hash::Hash::hash(conversation, &mut hasher);
         drop(cached);
         let minimap = if let Some(slot) = minimap_slot {
-            let mut cache = row_cache.borrow_mut();
-            let cache = &mut *cache;
-            let index = cache.minimap.get_or_insert_with(ChatMinimapIndex::default);
-            index.sync(&cache.rows[..row_count]);
-            if index.prompts.len() >= 2 {
+            let has_multiple_prompts = {
+                let mut cache = row_cache.borrow_mut();
+                let cache = &mut *cache;
+                let index = cache.minimap.get_or_insert_with(ChatMinimapIndex::default);
+                index.sync(&cache.rows[..row_count]);
+                index.prompts.len() >= 2
+            };
+            if has_multiple_prompts {
                 let minimap = slot.get_or_insert_with(|| {
                     cx.new(|cx| ChatMinimap::new(row_cache.clone(), source.list_state.clone(), conversation, tokens, window, cx))
                 });
@@ -827,6 +830,29 @@ impl AppState {
                     this.toggle_chat_fold(pane_id, worker, key, was_open, cx);
                 }))
         };
+        let deferred = match row {
+            ChatRow::DeferredAssistant { index, .. } => snapshot.host.app.upgrade().and_then(|app| {
+                let chat = &app.read(cx).pane_ref(snapshot.pane_id)?.chat;
+                let message = chat.messages.get(*index)?;
+                (!worker
+                    && chat.conversation_key == snapshot.conversation.as_ref()
+                    && chat.messages.len() == index + 1
+                    && chat.running
+                    && message.role == ChatRole::Assistant
+                    && message.streaming)
+                    .then(|| Arc::clone(message))
+            }),
+            _ => None,
+        };
+        let message_row = match row {
+            ChatRow::Message { index, message, live, copy_range } => {
+                Some((*index, message, *live, *copy_range))
+            }
+            ChatRow::DeferredAssistant { index, .. } => {
+                deferred.as_ref().map(|message| (*index, message, true, None))
+            }
+            _ => None,
+        };
         let inner: AnyElement = match row {
             ChatRow::Worked {
                 start,
@@ -970,29 +996,29 @@ impl AppState {
                     },
                 )))
                 .into_any_element(),
-            ChatRow::Message {
-                index,
-                message,
-                live,
-                copy_range,
-            } => Self::render_chat_message(
-                message,
-                ChatMessageOptions {
-                    pane_id: snapshot.pane_id,
-                    conversation: snapshot.conversation.as_ref(),
-                    index: *index,
-                    running: *live,
-                    copy_range: *copy_range,
-                },
-                &snapshot.host,
-                ChatRenderContext {
-                    tokens,
-                    window,
-                    cx,
-                    measurement_ready,
-                    markdown: snapshot.markdown.as_ref(),
-                },
-            ),
+            ChatRow::Message { .. } | ChatRow::DeferredAssistant { .. } => {
+                let Some((index, message, live, copy_range)) = message_row else {
+                    return (div().into_any_element(), false);
+                };
+                Self::render_chat_message(
+                    message,
+                    ChatMessageOptions {
+                        pane_id: snapshot.pane_id,
+                        conversation: snapshot.conversation.as_ref(),
+                        index,
+                        running: live,
+                        copy_range,
+                    },
+                    &snapshot.host,
+                    ChatRenderContext {
+                        tokens,
+                        window,
+                        cx,
+                        measurement_ready,
+                        markdown: snapshot.markdown.as_ref(),
+                    },
+                )
+            }
             ChatRow::Running(activity) => Self::render_chat_activity(
                 ChatRowTarget {
                     pane_id: snapshot.pane_id,
@@ -1011,6 +1037,7 @@ impl AppState {
             && matches!(row, ChatRow::Message { message, .. } if message.role == ChatRole::User);
         let row_gap = match row {
             _ if focused_user => 20.0,
+            ChatRow::DeferredAssistant { .. } => 0.0,
             ChatRow::Message { message, copy_range: None, .. }
                 if message.role == ChatRole::Assistant => 0.0,
             ChatRow::Subagents { open: true, .. } => 0.0,
@@ -1043,6 +1070,34 @@ impl AppState {
             .text_color(tokens.chat().foreground)
             .when(focused_user, |row| row.pt(px(24.0)))
             .child(inner);
+        // A height correction can expose a deferred tail after the render's visibility check.
+        if !worker
+            && let Some((index, message, true, _)) = message_row
+            && pending_chat_stream(message)
+        {
+            let pane_id = snapshot.pane_id;
+            let conversation = snapshot.conversation.clone();
+            let app = snapshot.host.app.clone();
+            content = content.relative().child(
+                canvas(|_, _, _| (), move |bounds, _, window, _| {
+                    if bounds.intersects(&window.content_mask().bounds) {
+                        window.on_next_frame(move |_, cx| {
+                            let _ = app.update(cx, |state, cx| {
+                                if let Some(pane) = state.pane_mut(pane_id)
+                                    && pane.chat.conversation_key == conversation.as_ref()
+                                    && pane.chat.messages.len() == index + 1
+                                    && pane.chat.view_visible.get()
+                                    && !pane.chat.has_inline_worker()
+                                    && pane.chat.publish_stream_tail(None)
+                                {
+                                    pane.chat.notify_content(cx);
+                                }
+                            });
+                        });
+                    }
+                }).absolute().inset_0(),
+            );
+        }
         // Standalone worker transcripts have no composer footer.
         if worker && let Some(ChatRow::Running(activity)) = cached.rows.get(index + 1) {
             content = content.flex().flex_col().gap(px(row_gap)).pb(px(12.0)).child(
@@ -1062,8 +1117,15 @@ impl AppState {
         } else {
             content = content.pb(px(row_gap));
         }
+        let mut row_id = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&(snapshot.pane_id, worker, row.scroll_key()), &mut row_id);
+        let row_id = gpui::ElementId::NamedInteger(
+            snapshot.conversation.clone(),
+            std::hash::Hasher::finish(&row_id),
+        );
         (
             div()
+                .id(row_id)
                 .w_full()
                 .flex()
                 .justify_center()

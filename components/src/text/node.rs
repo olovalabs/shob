@@ -975,16 +975,36 @@ pub(crate) fn local_markdown_target(target: &str, base: &std::path::Path) -> Opt
 }
 
 impl Paragraph {
-    fn render(
-        &self,
-        node_cx: &NodeContext,
-         window: &mut Window,
-         cx: &mut App,
-     ) -> impl IntoElement {
-         let span = self.span;
+    fn single_plain_text(&self) -> Option<&SharedString> {
+        let [node] = self.children.as_slice() else {
+            return None;
+        };
+        if node.text.is_empty() || node.image.is_some() {
+            return None;
+        }
+        // The Markdown parser records an explicit default mark for ordinary prose.
+        // A single full-range default mark produces exactly one inherited text run.
+        match node.marks.as_slice() {
+            [] => Some(&node.text),
+            [(range, mark)] if *range == (0..node.text.len()) && *mark == TextMark::default() => {
+                Some(&node.text)
+            }
+            _ => None,
+        }
+    }
+
+    fn render(&self, node_cx: &NodeContext, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let container = div().id(self.span.unwrap_or_default());
         let children = &self.children;
         let agent_context = node_cx.style.agent_context.as_ref();
         let agent_pane = agent_context.map(|context| context.pane_id);
+        if let Some(text) = self.single_plain_text() {
+            self.state.lock().unwrap().set_text(text.clone());
+            // The rich loop appends this final inline after visiting its one child.
+            return container.child(
+                Inline::new(1, self.state.clone(), Vec::new(), Vec::new()).agent_pane(agent_pane),
+            );
+        }
         let colors = node_cx.style.resolved_colors(cx);
 
         let mut child_nodes: Vec<AnyElement> = vec![];
@@ -1149,7 +1169,6 @@ impl Paragraph {
             );
         }
 
-        let container = div().id(span.unwrap_or_default());
         if self.is_gallery() {
             let mut cells = child_nodes.into_iter();
             let mut grid = container.flex().flex_col().gap(px(8.));
@@ -1175,6 +1194,52 @@ impl Paragraph {
                 .children
                 .iter()
                 .all(|c| c.image.as_ref().is_some_and(|i| i.media.is_some()))
+    }
+}
+
+#[cfg(test)]
+mod paragraph_render_tests {
+    use super::*;
+    use crate::text::format::markdown;
+
+    #[test]
+    fn only_single_plain_paragraphs_skip_highlight_preparation() {
+        let parse = |source| {
+            let style = TextViewStyle::default();
+            let mut cx = NodeContext::default();
+            let Node::Root { mut children } =
+                markdown::parse(source, &style, &mut cx, &style.highlight_theme).unwrap()
+            else {
+                panic!("expected a Markdown document");
+            };
+            let Node::Paragraph(paragraph) = children.remove(0) else {
+                panic!("expected a Markdown paragraph");
+            };
+            paragraph
+        };
+
+        let text = "Plain prose: বাংলা";
+        assert_eq!(parse(text).single_plain_text().unwrap().as_str(), text);
+        assert_eq!(
+            Paragraph::new(text.into())
+                .single_plain_text()
+                .unwrap()
+                .as_str(),
+            text
+        );
+        for rich in [
+            "**bold**",
+            "*italic*",
+            "~~strike~~",
+            "`code`",
+            "[link](https://example.com)",
+            "![image](image.png)",
+            "plain **and bold**",
+        ] {
+            assert!(parse(rich).single_plain_text().is_none(), "{rich}");
+        }
+        assert!(Paragraph::default().single_plain_text().is_none());
+        assert!(Paragraph::new(String::new()).single_plain_text().is_none());
     }
 }
 

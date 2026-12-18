@@ -162,8 +162,7 @@ struct ChatMessage {
     expanded: bool,
     /// Settled blocks retain their render cache as the unfinished tail changes.
     streaming: bool,
-    /// Cached split refreshed when a delta arrives, never during rendering.
-    /// Only the unfinished suffix needs boundary scanning.
+    /// The unfinished suffix is published when visible, or caught up before a destination redraw.
     stream: Option<Box<StreamView>>,
     /// Shared, immutable completed document (also used by replayed messages).
     markdown: std::sync::OnceLock<MarkdownBlocks>,

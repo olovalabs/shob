@@ -505,25 +505,122 @@ impl PaneChat {
         self.context_view.observe_event(&event);
         let nonempty = !text.is_empty();
         let at = chat_timestamp_ms();
-        self.invalidate_event_rows(&event);
+        let deferred_row = (nonempty && role == ChatRole::Assistant)
+            .then(|| self.defer_offscreen_assistant_append())
+            .flatten();
+        if deferred_row.is_none() {
+            self.invalidate_event_rows(&event);
+        }
         let appended = append_chat_stream_delta(&mut self.messages, role, text, true);
+        debug_assert!(deferred_row.is_none() || appended);
         if save_history && let Some(log) = self.conversation.as_mut() {
             log.append_event_at(&event, at);
         }
         if !appended {
             apply_chat_event(&mut self.messages, event, at, live);
         }
-        if let Some(start) = start {
-            if nonempty {
-                crate::stream_timing::turn_delta_applied(trace, kind);
-                if let Some(last) = self.messages.last_mut() {
-                    Arc::make_mut(last).turn = crate::stream_timing::turn_started_at(trace)
-                        .map(|started| (trace, started));
-                }
+        if start.is_some() && nonempty {
+            crate::stream_timing::turn_delta_applied(trace, kind);
+            if let Some(last) = self.messages.last_mut() {
+                Arc::make_mut(last).turn = crate::stream_timing::turn_started_at(trace)
+                    .map(|started| (trace, started));
             }
+        }
+        if let Some(row) = deferred_row {
+            let message = self.messages.last().unwrap();
+            let mut cache = self.row_cache.borrow_mut();
+            cache.tail = Arc::as_ptr(message) as usize;
+            if let ChatRow::DeferredAssistant { preview, .. } = &mut cache.rows[row] {
+                let prefix = chat_minimap::preview_prefix(&message.text);
+                preview.push_str(&prefix[preview.len()..]);
+            }
+        }
+        if let Some(start) = start {
             crate::stream_timing::record_since("ui.apply", start);
         }
         !appended
+    }
+
+    fn offscreen_assistant_row(&self, index: usize, viewport_height: Option<Pixels>) -> Option<usize> {
+        if self.list_state.is_following_tail() {
+            return None;
+        }
+        let cache = self.row_cache.borrow();
+        let row = cache.scroll_rows.len().checked_sub(1)?;
+        (cache.conversation.as_deref() == Some(self.conversation_key.as_str())
+            && cache.running == self.running
+            && cache.scroll_dirty_from >= row
+            && cache.scroll_rows[row] == ChatRowKey(index, ChatRowKind::Message)
+            && self.list_state.is_item_below_viewport(row, viewport_height))
+        .then_some(row)
+    }
+
+    fn defer_offscreen_assistant_append(&self) -> Option<usize> {
+        let index = self.messages.len().checked_sub(1)?;
+        let message = &self.messages[index];
+        if !self.running
+            || message.role != ChatRole::Assistant
+            || !message.streaming
+            || message.stream.is_none()
+        {
+            return None;
+        }
+        let row = self.offscreen_assistant_row(index, None)?;
+        let mut cache = self.row_cache.borrow_mut();
+        if cache.dirty || cache.tail != Arc::as_ptr(message) as usize {
+            return None;
+        }
+        match cache.rows.get_mut(row)? {
+            ChatRow::DeferredAssistant { index: cached, .. }
+                if *cached == index && Arc::strong_count(message) == 1 => {}
+            slot @ ChatRow::Message { .. } => {
+                let ChatRow::Message {
+                    index: cached,
+                    message: snapshot,
+                    live: true,
+                    copy_range: None,
+                } = slot
+                else {
+                    return None;
+                };
+                if *cached != index
+                    || !Arc::ptr_eq(message, snapshot)
+                    || Arc::strong_count(message) != 2
+                {
+                    return None;
+                }
+                let prefix = chat_minimap::preview_prefix(&message.text);
+                if prefix.trim_start().is_empty() {
+                    return None;
+                }
+                let mut preview = String::with_capacity(chat_minimap::PREVIEW_BYTES);
+                preview.push_str(prefix);
+                *slot = ChatRow::DeferredAssistant { index, preview };
+            }
+            _ => return None,
+        }
+        Some(row)
+    }
+
+    fn stream_tail_for_display(&self, viewport_height: Option<Pixels>) -> Option<usize> {
+        let index = self.messages.len().checked_sub(1)?;
+        let message = &self.messages[index];
+        (pending_chat_stream(message)
+            && (message.role != ChatRole::Assistant
+                || self.offscreen_assistant_row(index, viewport_height).is_none()))
+        .then_some(index)
+    }
+
+    fn stream_tail_pending(&self) -> bool {
+        self.stream_tail_for_display(None).is_some()
+    }
+
+    fn publish_stream_tail(&mut self, viewport_height: Option<Pixels>) -> bool {
+        let Some(index) = self.stream_tail_for_display(viewport_height) else {
+            return false;
+        };
+        self.invalidate_message_row(index);
+        publish_chat_stream(&mut self.messages[index])
     }
 
     /// Lock the conversation identity to the provider of its first answer.

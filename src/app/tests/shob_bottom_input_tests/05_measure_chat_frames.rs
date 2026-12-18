@@ -19,7 +19,7 @@ fn measure_chat_frames(
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;
         chat.running = true;
         let messages = chat.visible_messages_mut();
-        for _ in 0..pairs {
+        for pair in 0..pairs {
             messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Prompt".into())));
             messages.push(Arc::new(ChatMessage::new(
                 ChatRole::Assistant,
@@ -29,7 +29,7 @@ fn measure_chat_frames(
             push_chat_event(
                 messages,
                 agent_bridge::AgentEvent::ToolEnd {
-                    id: Some(format!("tool-{pairs}")),
+                    id: Some(format!("tool-{pair}")),
                     name: "read".into(),
                     output: "ok".into(),
                     failed: false,
@@ -149,17 +149,20 @@ fn measure_chat_frames(
         crate::stream_timing::turn_settled(turn);
     }
     println!(
-        "{name}: messages={} cpu_scene_us p50={} p95={} max={} rss_delta_kib={} built_rows={built_rows} stream_updates={stream_updates}",
+        "{name}: messages={} cpu_scene_us p50={} p95={} p99={} max={} rss_delta_kib={} built_rows={built_rows} stream_updates={stream_updates}",
         pairs * 3 + 2,
-        samples[24],
-        samples[45],
+        benchmark_percentile(&samples, 50),
+        benchmark_percentile(&samples, 95),
+        benchmark_percentile(&samples, 99),
         samples.last().copied().unwrap_or_default(),
         process_rss_kib().saturating_sub(rss_before)
     );
     println!(
-        "{name}: input_to_scene_us p50={} p95={} max={}",
-        input_samples[input_samples.len() / 2],
-        input_samples[input_samples.len() - 1],
+        "{name}: input_to_scene_us n={} p50={} p95={} p99={} max={}",
+        input_samples.len(),
+        benchmark_percentile(&input_samples, 50),
+        benchmark_percentile(&input_samples, 95),
+        benchmark_percentile(&input_samples, 99),
         input_samples.last().unwrap()
     );
     let capture =
@@ -186,6 +189,293 @@ fn streaming_chat_frame_benchmark() {
     measure_chat_frames("long-bursty-immediate", 240, 3, 8, 0, false);
     measure_chat_frames("long-bursty-frame-batched", 240, 3, 8, 0, true);
     measure_chat_frames("long-message", 1, 3, 1, 2_000, true);
+}
+
+fn benchmark_percentile(sorted: &[u128], percent: usize) -> u128 {
+    let position = (sorted.len() - 1) * percent;
+    let lower = position / 100;
+    let upper = (lower + 1).min(sorted.len() - 1);
+    sorted[lower] + ((sorted[upper] - sorted[lower]) * (position % 100) as u128 + 50) / 100
+}
+
+fn report_chat_scroll_samples(
+    name: &str,
+    samples: &mut [u128],
+    stats: gpui::LayoutStats,
+    built_rows: usize,
+    sampled_peak_rss_kib: u64,
+) {
+    samples.sort_unstable();
+    let measurements_over_budget = |micros| samples.iter().filter(|&&x| x > micros).count();
+    println!(
+        "{name}: input_to_cpu_scene_us n={} p50={} p95={} p99={} max={} over_8_33ms={} over_16_67ms={} sampled_peak_rss_kib={sampled_peak_rss_kib}",
+        samples.len(),
+        benchmark_percentile(samples, 50),
+        benchmark_percentile(samples, 95),
+        benchmark_percentile(samples, 99),
+        samples.last().unwrap(),
+        measurements_over_budget(8_333),
+        measurements_over_budget(16_667),
+    );
+    println!(
+        "{name}: cpu_layout frames={} built_rows={built_rows} measure_calls={} measurements_kept={} nodes_created={} nodes_reused={} layout_passes={} lines_shaped={} build_us={} measure_us={} layout_us={} prepaint_us={} paint_us={} layers_repainted={} layers_composited={}",
+        stats.frames,
+        stats.measure_calls,
+        stats.measurements_kept,
+        stats.nodes_created,
+        stats.nodes_reused,
+        stats.compute_layout_calls,
+        stats.lines_shaped,
+        stats.build_time.as_micros(),
+        stats.measure_time.as_micros(),
+        stats.compute_layout_time.as_micros(),
+        stats.prepaint_time.as_micros(),
+        stats.paint_time.as_micros(),
+        stats.layer_frames_repainted,
+        stats.layer_frames_composited,
+    );
+}
+
+#[test]
+#[ignore = "repeatable headless CPU timings; not compositor presentation"]
+fn scrolling_chat_frame_benchmark() {
+    use agent_bridge::AgentEvent;
+    use std::time::Instant;
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
+    let trace = crate::stream_timing::new_trace();
+    crate::stream_timing::turn_sent(trace, false);
+    cx.update_window_entity(&state, |state, window, cx| {
+        window.set_scroll_layers(true);
+        state.set_chat_mode(pane, true, window, cx);
+        state.projects[0].sessions[0].status = SessionStatus::Working;
+        let chat = &mut state.pane_mut(pane).unwrap().chat;
+        chat.running = true;
+        let messages = chat.visible_messages_mut();
+        for index in 0..240 {
+            messages.push(Arc::new(ChatMessage::new(ChatRole::User, format!("History question {index}"))));
+            let mut reply = format!("History answer {index}: **a checked value** and an [example](https://example.invalid).\n\n");
+            if index % 3 == 0 {
+                reply.push_str("- A list item\n  - A nested item\n\n");
+                reply.push_str(&format!("\x60\x60\x60rust\nlet value_{index} = {index};\n\x60\x60\x60"));
+            }
+            push_chat_event(messages, AgentEvent::ToolEnd {
+                id: Some(format!("history-tool-{index}")),
+                name: if index % 3 == 0 { "bash" } else { "read" }.into(),
+                output: format!("Result {index}\nvalue = {index}\n"),
+                failed: false,
+            });
+            messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, reply)));
+        }
+        messages.push(Arc::new(ChatMessage::new(ChatRole::User, "A reply spanning many screens".into())));
+        let mut reply = String::new();
+        for index in 0..2_000 {
+            use std::fmt::Write as _;
+            if index % 20 == 0 {
+                write!(reply, "\x60\x60\x60rust\nlet block_{index} = {index};\n\x60\x60\x60\n\n").unwrap();
+            } else {
+                write!(reply, "**Paragraph {index}** has a fixed position and some \x60inline code\x60.\n\n").unwrap();
+            }
+        }
+        push_chat_event(messages, AgentEvent::Text(reply));
+        chat.notify_content(cx);
+    });
+    for _ in 0..8 {
+        cx.run_until_parked();
+        cx.draw_commands();
+    }
+    let viewport = cx.debug_bounds("agent-chat").expect("chat viewport");
+    let answer = state.read_with(&cx, |state, _| {
+        state.pane_ref(pane).unwrap().chat.row_cache.borrow().rows.iter().rposition(|row| {
+            matches!(row, ChatRow::Message { message, .. } if message.role == ChatRole::Assistant)
+        }).expect("long reply row")
+    });
+    let place = |cx: &mut gpui::VisualTestContext, item_ix, offset| {
+        cx.update_window_entity(&state, |state, _, cx| {
+            let chat = &state.pane_ref(pane).unwrap().chat;
+            chat.list_state.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: px(offset),
+            });
+            chat.notify_content(cx);
+        });
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.draw_commands();
+        }
+    };
+    let wheel = |cx: &mut gpui::VisualTestContext, delta| {
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                    position: viewport.center(),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    source: gpui::ScrollSource::Pointer,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+    };
+    let mut append = |cx: &mut gpui::VisualTestContext, frame| {
+        cx.update_window_entity(&state, |state, _, cx| {
+            let chat = &mut state.pane_mut(pane).unwrap().chat;
+            for delta in 0..8 {
+                let text = if frame % 4 == 3 && delta == 7 {
+                    "tail.\n\n"
+                } else {
+                    "x "
+                };
+                assert!(!chat.apply_stream_delta(
+                    AgentEvent::Text(text.into()),
+                    trace,
+                    false,
+                    true
+                ));
+            }
+            state.publish_chat_streams(cx);
+        });
+    };
+    let built_rows = |cx: &gpui::VisualTestContext| {
+        state.read_with(cx, |state, _| {
+            state
+                .pane_ref(pane)
+                .unwrap()
+                .chat
+                .row_cache
+                .borrow()
+                .built_rows
+        })
+    };
+    let anchor = |cx: &gpui::VisualTestContext| {
+        state.read_with(cx, |state, _| {
+            state
+                .pane_ref(pane)
+                .unwrap()
+                .chat
+                .list_state
+                .logical_scroll_top()
+        })
+    };
+
+    // These budgets are comparisons of CPU input-to-scene work, not display deadlines.
+    let phase = |cx: &mut gpui::VisualTestContext,
+                 name,
+                 frames,
+                 action: &mut dyn FnMut(&mut gpui::VisualTestContext, usize)| {
+        let before = built_rows(cx);
+        let mut samples = Vec::with_capacity(frames);
+        let mut rss = process_rss_kib();
+        cx.update(|window, _| window.reset_layout_stats());
+        for frame in 0..frames {
+            let start = Instant::now();
+            action(cx, frame);
+            cx.draw_commands();
+            samples.push(start.elapsed().as_micros());
+            cx.run_until_parked();
+            if frame % 8 == 0 {
+                rss = rss.max(process_rss_kib());
+            }
+        }
+        let stats = cx.update(|window, _| window.layout_stats());
+        report_chat_scroll_samples(
+            name,
+            &mut samples,
+            stats,
+            built_rows(cx) - before,
+            rss.max(process_rss_kib()),
+        );
+        crate::stream_timing::report_now();
+    };
+
+    place(&mut cx, answer / 2, 0.);
+    phase(&mut cx, "mixed-history-wheel", 120, &mut |cx, i| {
+        wheel(cx, [150., -120., -260., 175.][i % 4])
+    });
+    place(&mut cx, answer, 1200.);
+    phase(&mut cx, "single-tall-reply-wheel", 120, &mut |cx, i| {
+        wheel(cx, [-112., -192., 80., -240.][i % 4])
+    });
+    place(&mut cx, answer / 3, 0.);
+    let old_anchor = anchor(&cx);
+    phase(&mut cx, "detached-stationary-stream", 120, &mut append);
+    assert_eq!(
+        anchor(&cx),
+        old_anchor,
+        "offscreen deltas must not move the settled viewport"
+    );
+    phase(&mut cx, "detached-wheel-stream", 120, &mut |cx, i| {
+        append(cx, i);
+        wheel(cx, [150., -120., -260., 175.][i % 4]);
+    });
+
+    let mut jump_samples = Vec::with_capacity(12);
+    let mut jump_rows = 0;
+    let mut jump_stats = gpui::LayoutStats::default();
+    let mut jump_rss = process_rss_kib();
+    for frame in 0..12 {
+        place(&mut cx, answer / 3, 0.);
+        for i in 0..8 {
+            append(&mut cx, frame * 8 + i);
+        }
+        cx.run_until_parked();
+        cx.draw_commands();
+        let jump = cx
+            .debug_bounds("scroll-to-bottom-btn")
+            .expect("detached jump control");
+        let before = built_rows(&cx);
+        cx.update(|window, _| window.reset_layout_stats());
+        let start = Instant::now();
+        cx.simulate_click(jump.center(), Modifiers::default());
+        cx.draw_commands();
+        jump_samples.push(start.elapsed().as_micros());
+        let next = cx.update(|window, _| window.layout_stats());
+        jump_rows += built_rows(&cx) - before;
+        jump_stats.frames += next.frames;
+        jump_stats.measure_calls += next.measure_calls;
+        jump_stats.measurements_kept += next.measurements_kept;
+        jump_stats.nodes_created += next.nodes_created;
+        jump_stats.nodes_reused += next.nodes_reused;
+        jump_stats.compute_layout_calls += next.compute_layout_calls;
+        jump_stats.lines_shaped += next.lines_shaped;
+        jump_stats.build_time += next.build_time;
+        jump_stats.measure_time += next.measure_time;
+        jump_stats.compute_layout_time += next.compute_layout_time;
+        jump_stats.prepaint_time += next.prepaint_time;
+        jump_stats.paint_time += next.paint_time;
+        jump_stats.layer_frames_repainted += next.layer_frames_repainted;
+        jump_stats.layer_frames_composited += next.layer_frames_composited;
+        jump_rss = jump_rss.max(process_rss_kib());
+        assert!(state.read_with(&cx, |state, _| {
+            state
+                .pane_ref(pane)
+                .unwrap()
+                .chat
+                .list_state
+                .is_following_tail()
+        }));
+    }
+    report_chat_scroll_samples(
+        "jump-to-latest-first-frame",
+        &mut jump_samples,
+        jump_stats,
+        jump_rows,
+        jump_rss,
+    );
+    crate::stream_timing::report_now();
+    phase(&mut cx, "following-live-stream", 120, &mut append);
+    assert!(state.read_with(&cx, |state, _| {
+        state
+            .pane_ref(pane)
+            .unwrap()
+            .chat
+            .list_state
+            .is_following_tail()
+    }));
+    crate::stream_timing::turn_settled(trace);
 }
 
 #[test]

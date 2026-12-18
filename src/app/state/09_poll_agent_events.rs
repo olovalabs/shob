@@ -95,7 +95,7 @@ impl AppState {
             chat.context_counts();
             chat.notify_content(cx);
         }
-        let pending = chat.messages.last().is_some_and(|message| pending_chat_stream(message));
+        let pending = chat.stream_tail_pending();
         let rows_changed = previous != chat.messages.len();
         if provider_changed {
             self.schedule_workspace_save(cx);
@@ -524,12 +524,10 @@ impl AppState {
                         pane.chat.mark_active_dirty();
                         changed = true;
                     }
-                    if let Some(message) = pane.chat.messages.last_mut() {
-                        if showing_transcript {
-                            stream_frame_pending |= pending_chat_stream(message);
-                        } else {
-                            display_changed |= publish_chat_stream(message);
-                        }
+                    if showing_transcript {
+                        stream_frame_pending |= pane.chat.stream_tail_pending();
+                    } else if let Some(message) = pane.chat.messages.last_mut() {
+                        display_changed |= publish_chat_stream(message);
                     }
                     if display_changed {
                         pane.chat.notify_content(cx);
@@ -662,7 +660,7 @@ impl AppState {
             let Some(pane) = self.pane_mut(pane_id) else {
                 continue;
             };
-            if pane.chat.messages.last_mut().is_some_and(publish_chat_stream) {
+            if pane.chat.publish_stream_tail(None) {
                 pane.chat.notify_content(cx);
             }
         }

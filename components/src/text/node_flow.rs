@@ -216,6 +216,7 @@ impl FlowFragment {
             };
         }
         div()
+            .id(("markdown-flow-block", ix))
             .w_full()
             .min_w_0()
             .debug_selector(move || format!("markdown-flow-block-{ix}"))

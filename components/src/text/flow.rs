@@ -393,9 +393,20 @@ impl Element for FlowElement {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> (LayoutId, ()) {
-        let FlowSnapshot { flow, count, .. } = self.snapshot.clone();
+        let FlowSnapshot { flow, count, .. } = &self.snapshot;
+        if self.list_row.is_some() {
+            // Transcript rows have a definite width. Prepaint corrects the
+            // reservation if layout at that width changes a block's height.
+            let height = px(flow.lock().unwrap().prefix(*count));
+            let style = Style {
+                size: size(gpui::relative(1.).into(), height.into()),
+                ..Style::default()
+            };
+            return (window.request_layout(style, [], cx), ());
+        }
+        let (flow, count) = (flow.clone(), *count);
         (
             window.request_measured_layout(Style::default(), move |known, available, _, _| {
                 let width = known.width.unwrap_or(match available.width {

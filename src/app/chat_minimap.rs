@@ -19,7 +19,7 @@ use std::{
 pub(super) const SIDE_INSET: Pixels = px(16.);
 const HIT_SLOP: Pixels = px(4.);
 const MOTION: Duration = Duration::from_millis(150);
-const PREVIEW_BYTES: usize = 1_500;
+pub(super) const PREVIEW_BYTES: usize = 1_500;
 const MAX_MARKS: usize = 96;
 const MARK_HEIGHT: Pixels = px(2.);
 const PREVIEW_WIDTH: Pixels = px(354.);
@@ -33,6 +33,10 @@ pub(super) struct ChatMinimapIndex {
     pub(super) prompts: Vec<usize>,
     replies: Vec<usize>,
     scanned: usize,
+}
+
+pub(super) fn preview_prefix(text: &str) -> &str {
+    &text[..text.floor_char_boundary(text.len().min(PREVIEW_BYTES))]
 }
 
 impl ChatMinimapIndex {
@@ -49,15 +53,17 @@ impl ChatMinimapIndex {
     pub(super) fn sync(&mut self, rows: &[ChatRow]) {
         self.invalidate_from(rows.len());
         for (offset, row) in rows[self.scanned..].iter().enumerate() {
-            if let ChatRow::Message { message, .. } = row {
-                let index = self.scanned + offset;
-                match message.role {
+            let index = self.scanned + offset;
+            match row {
+                ChatRow::Message { message, .. } => match message.role {
                     ChatRole::User => self.prompts.push(index),
                     ChatRole::Assistant if !message.text.trim_start().is_empty() => {
                         self.replies.push(index)
                     }
                     _ => {}
-                }
+                },
+                ChatRow::DeferredAssistant { .. } => self.replies.push(index),
+                _ => {}
             }
         }
         self.scanned = rows.len();
@@ -73,6 +79,7 @@ impl ChatMinimapIndex {
             .and_then(|ix| (self.replies[ix] > prompt).then_some(self.replies[ix]));
         let text = |row| match rows.get(row) {
             Some(ChatRow::Message { message, .. }) => message.text.as_str(),
+            Some(ChatRow::DeferredAssistant { preview, .. }) => preview.as_str(),
             _ => "",
         };
         Some((text(prompt), reply.map_or("", text)))
@@ -282,19 +289,21 @@ struct Preview {
 }
 
 impl Preview {
-    fn refresh(slot: &mut Option<Self>, index: usize, prompt: &str, reply: &str) {
-        let prefix = |text: &str| text.floor_char_boundary(text.len().min(PREVIEW_BYTES));
-        let (prompt, reply) = (&prompt[..prefix(prompt)], &reply[..prefix(reply)]);
+    fn fingerprint(prompt: &str, reply: &str) -> u64 {
         let mut hasher = DefaultHasher::new();
-        (prompt, reply).hash(&mut hasher);
-        let fingerprint = hasher.finish();
+        (preview_prefix(prompt), preview_prefix(reply)).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn refresh(slot: &mut Option<Self>, index: usize, prompt: &str, reply: &str) {
+        let fingerprint = Self::fingerprint(prompt, reply);
         if slot
             .as_ref()
             .is_some_and(|preview| preview.index == index && preview.fingerprint == fingerprint)
         {
             return;
         }
-        let prompt = preview_text(prompt);
+        let prompt = preview_text(preview_prefix(prompt));
         *slot = Some(Self {
             index,
             fingerprint,
@@ -303,7 +312,7 @@ impl Preview {
             } else {
                 prompt.into()
             },
-            reply: Some(preview_text(reply))
+            reply: Some(preview_text(preview_prefix(reply)))
                 .filter(|text| !text.is_empty())
                 .map(Into::into),
         });
@@ -366,6 +375,8 @@ pub(super) struct ChatMinimap {
     controls_fade: Tween,
     preview_fade: Tween,
     marks: Vec<Mark>,
+    #[cfg(test)]
+    render_passes: usize,
 }
 
 impl ChatMinimap {
@@ -421,6 +432,8 @@ impl ChatMinimap {
             controls_fade: Tween::new(0., now),
             preview_fade: Tween::new(0., now),
             marks: Vec::new(),
+            #[cfg(test)]
+            render_passes: 0,
         }
     }
 
@@ -443,10 +456,26 @@ impl ChatMinimap {
             self.marks.clear();
         }
         let colors = tokens.into();
-        if reset || self.colors != colors || self.active().is_some() {
+        if reset || self.colors != colors || self.active_preview_needs_refresh() {
             self.colors = colors;
             cx.notify();
         }
+    }
+
+    pub(super) fn active_preview_needs_refresh(&self) -> bool {
+        let Some(active) = self.active() else {
+            return false;
+        };
+        let rows = self.rows.borrow();
+        rows.minimap
+            .as_ref()
+            .and_then(|map| map.text(active, &rows.rows))
+            .is_some_and(|(prompt, reply)| {
+                self.preview.as_ref().is_none_or(|preview| {
+                    preview.index != active
+                        || preview.fingerprint != Preview::fingerprint(prompt, reply)
+                })
+            })
     }
 
     fn active(&self) -> Option<usize> {
@@ -750,6 +779,10 @@ impl ChatMinimap {
 
 impl Render for ChatMinimap {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.render_passes += 1;
+        }
         let viewport = self.viewport.get();
         let root = div().id("chat-minimap").size_full().relative();
         let Some(rail) = viewport.rail() else {
@@ -1005,10 +1038,22 @@ mod tests {
         index.invalidate_from(3);
         rows.truncate(3);
         let reply = format!("{}世界", "a".repeat(PREVIEW_BYTES - 1));
-        rows.push(message(ChatRole::Assistant, &reply));
+        rows.push(ChatRow::DeferredAssistant {
+            index: 3,
+            preview: preview_prefix(&reply).into(),
+        });
         index.sync(&rows);
         Preview::refresh(&mut preview, 1, "Second", index.text(1, &rows).unwrap().1);
         assert_eq!(preview.unwrap().reply.unwrap().len(), PREVIEW_BYTES - 1);
+        let full_prefix = "a".repeat(PREVIEW_BYTES);
+        assert_eq!(
+            Preview::fingerprint("Second", &full_prefix),
+            Preview::fingerprint("Second", &format!("{full_prefix}বাংলা"))
+        );
+        assert_ne!(
+            Preview::fingerprint("Second", &full_prefix),
+            Preview::fingerprint("Second", &format!("b{}", &full_prefix[1..]))
+        );
     }
 
     #[test]
@@ -1084,17 +1129,11 @@ mod tests {
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("chat-minimap-preview").is_some());
         capture(&mut cx, captures.as_deref(), "after-hover.png");
-        let minimap = state.read_with(&cx, |state, cx| {
+        let (chat_view, minimap) = state.read_with(&cx, |state, cx| {
             let chat = &state.pane_ref(1).unwrap().chat;
-            chat.view
-                .borrow()
-                .as_ref()
-                .unwrap()
-                .read(cx)
-                .minimap
-                .as_ref()
-                .unwrap()
-                .clone()
+            let chat_view = chat.view.borrow().as_ref().unwrap().clone();
+            let minimap = chat_view.read(cx).minimap.as_ref().unwrap().clone();
+            (chat_view, minimap)
         });
         minimap.read_with(&cx, |minimap, _| {
             assert!(minimap.marks.len() < 180);
@@ -1124,6 +1163,42 @@ mod tests {
             assert_eq!(minimap.active(), Some(90));
         });
         assert_eq!(list.logical_scroll_top(), scroll_before_pin);
+
+        // Parent content updates must not rebuild a settled preview of another turn.
+        cx.run_until_parked();
+        cx.draw_commands();
+        cx.draw_commands();
+        let before = minimap.read_with(&cx, |minimap, _| minimap.render_passes);
+        for _ in 0..8 {
+            chat_view.update(&mut cx, |_, cx| cx.notify());
+            cx.draw_commands();
+        }
+        minimap.read_with(&cx, |minimap, _| {
+            assert_eq!(minimap.render_passes, before);
+            assert_eq!(
+                minimap.preview.as_ref().unwrap().prompt.as_str(),
+                "Prompt 90"
+            );
+        });
+        cx.update_window_entity(&state, |state, _, cx| {
+            let chat = &mut state.pane_mut(1).unwrap().chat;
+            let reply = &mut chat.messages[180];
+            assert_eq!(reply.role, ChatRole::Assistant);
+            *reply = Arc::new(ChatMessage::new(
+                ChatRole::Assistant,
+                "Updated preview".into(),
+            ));
+            chat.invalidate_message_row(180);
+            chat.notify_content(cx);
+        });
+        cx.draw_commands();
+        minimap.read_with(&cx, |minimap, _| {
+            assert!(minimap.render_passes > before);
+            assert_eq!(
+                minimap.preview.as_ref().unwrap().reply.as_deref(),
+                Some("Updated preview")
+            );
+        });
         cx.simulate_keystrokes("escape");
         cx.draw_commands();
         assert!(cx.debug_bounds("chat-minimap-preview").is_none());

@@ -1231,6 +1231,11 @@ impl Render for AgentChatView {
         }
         self.app
             .update(cx, |app, cx| {
+                if let Some(pane) = app.pane_mut(self.pane_id)
+                    && !pane.chat.has_inline_worker()
+                {
+                    pane.chat.publish_stream_tail(Some(window.viewport_size().height));
+                }
                 let Some(pane) = app.pane_ref(self.pane_id) else {
                     return div().into_any_element();
                 };

@@ -72,6 +72,7 @@ struct Geometry {
     hint: RowHeight,
     viewport: Bounds<Pixels>,
     visible_items: Range<usize>,
+    measured_viewport: bool,
     navigation: Option<ItemNavigation>,
     anchor: ListOffset,
     following: bool,
@@ -176,6 +177,7 @@ impl TranscriptListState {
             hint: RowHeight(f64::from(height_hint.as_f32())),
             viewport: Bounds::default(),
             visible_items: 0..0,
+            measured_viewport: false,
             navigation: None,
             anchor: ListOffset::default(),
             following: true,
@@ -194,12 +196,16 @@ impl TranscriptListState {
         state.anchor = ListOffset::default();
         state.following = true;
         state.visible_items = 0..0;
+        state.measured_viewport = false;
         state.navigation = None;
     }
 
     pub fn splice(&self, range: Range<usize>, count: usize) {
         let mut state = self.0.borrow_mut();
         let hint = state.hint;
+        if range.start < state.visible_items.end {
+            state.measured_viewport = false;
+        }
         state.replace(range.clone(), std::iter::repeat_n(hint, count));
         if let Some(nav) = &mut state.navigation {
             if range.contains(&nav.row) {
@@ -232,6 +238,7 @@ impl TranscriptListState {
 
     pub fn jump_to_item(&self, row: usize, animate: bool) {
         let mut state = self.0.borrow_mut();
+        state.measured_viewport = false;
         if animate && state.max() > 0. {
             if state.following {
                 state.anchor = state.at(state.max());
@@ -257,6 +264,27 @@ impl TranscriptListState {
 
     pub fn visible_items(&self) -> Range<usize> {
         self.0.borrow().visible_items.clone()
+    }
+
+    /// The item is below both the last fully measured viewport and the current estimated one.
+    pub fn is_item_below_viewport(&self, row: usize, viewport_height: Option<Pixels>) -> bool {
+        let state = self.0.borrow();
+        if state.following
+            || !state.measured_viewport
+            || state
+                .navigation
+                .as_ref()
+                .is_some_and(|nav| nav.motion.is_some())
+            || row < state.visible_items.end
+            || row >= state.rows.summary().rows
+        {
+            return false;
+        }
+
+        let height = viewport_height
+            .unwrap_or_default()
+            .max(state.viewport.size.height);
+        state.item_top(row) - state.top().min(state.max()) >= f64::from(height.as_f32())
     }
 
     pub fn follow_tail(&self) {
@@ -410,6 +438,7 @@ where
         let mut rows = VecDeque::new();
         let mut state = self.state.0.borrow_mut();
         state.viewport = bounds;
+        state.measured_viewport = false;
         let count = state.rows.summary().rows;
         let viewport_height = f64::from(bounds.size.height.as_f32());
         if viewport_height <= 0. || count == 0 {
@@ -429,8 +458,10 @@ where
             AvailableSpace::Definite(bounds.size.width),
             AvailableSpace::MinContent,
         );
+        let mut measurements_ready = true;
         let mut measure = |index, previous: &RowHeight, window: &mut Window, cx: &mut App| {
             let (mut element, ready) = (self.render_row)(index, window, cx);
+            measurements_ready &= ready;
             let height = f64::from(
                 element
                     .layout_as_root(available, window, cx)
@@ -504,23 +535,33 @@ where
 
         let mask = Some(ContentMask { bounds });
         let mut relayout = false;
+        let mut changed = rows.len()..rows.len();
         window.with_content_mask(mask, |window| {
             let mut y = -inset;
-            for row in &mut rows {
+            for (index, row) in rows.iter_mut().enumerate() {
                 row.element
                     .prepaint_at(bounds.origin + point(px(0.), px(y as f32)), window, cx);
                 y += row.height;
                 let delta = std::mem::take(&mut self.state.0.borrow_mut().flow_height_delta);
                 row.height = (row.height + f64::from(delta.as_f32())).max(1.);
                 relayout |= delta != px(0.);
+                if row.height != row.previous_height {
+                    changed.start = changed.start.min(index);
+                    changed.end = index + 1;
+                }
             }
         });
         let mut state = self.state.0.borrow_mut();
         let correction = std::mem::take(&mut state.flow_correction);
         state.anchor.offset_in_item = (state.anchor.offset_in_item + correction).max(px(0.));
-        if rows.iter().any(|row| row.height != row.previous_height) {
-            state.replace(start..end, rows.iter().map(|row| RowHeight(row.height)));
+        if !changed.is_empty() {
+            let range = start + changed.start..start + changed.end;
+            state.replace(range, rows.range(changed).map(|row| RowHeight(row.height)));
         }
+        state.measured_viewport = measurements_ready
+            && !relayout
+            && correction == px(0.)
+            && height - inset >= viewport_height;
         if relayout || correction != px(0.) {
             cx.notify(window.current_view());
         }
@@ -557,5 +598,49 @@ where
                 row.element.paint(window, cx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offscreen_items_need_a_complete_detached_viewport() {
+        let list = TranscriptListState::new(px(20.));
+        list.reset(12);
+        assert!(!list.is_item_below_viewport(11, None));
+
+        let start = ListOffset {
+            item_ix: 2,
+            offset_in_item: px(0.),
+        };
+        list.scroll_to(start);
+        {
+            let mut state = list.0.borrow_mut();
+            state.viewport.size = size(px(200.), px(60.));
+            state.visible_items = 2..5;
+            state.measured_viewport = true;
+        }
+        assert!(!list.is_item_below_viewport(4, None));
+        assert!(list.is_item_below_viewport(5, None));
+        assert!(!list.is_item_below_viewport(5, Some(px(61.))));
+        assert!(!list.is_item_below_viewport(12, None));
+
+        list.scroll_by(px(5.));
+        assert!(!list.is_item_below_viewport(5, None));
+        assert!(list.is_item_below_viewport(6, None));
+        list.scroll_to(start);
+        list.splice(5..5, 1);
+        assert!(list.is_item_below_viewport(5, None));
+        list.splice(4..5, 1);
+        assert!(!list.is_item_below_viewport(6, None));
+
+        list.0.borrow_mut().measured_viewport = true;
+        list.follow_tail();
+        assert!(!list.is_item_below_viewport(11, None));
+        list.scroll_to(start);
+        list.jump_to_item(2, true);
+        assert!(!list.is_item_below_viewport(11, None));
     }
 }

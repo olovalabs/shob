@@ -460,3 +460,194 @@ fn rapid_wheel_inside_one_large_reply_reveals_new_blocks_with_scroll_layers_enab
     assert!(cx.debug_bounds("markdown-flow-block-1999").is_none());
     capture_chat_test(&mut cx, "long-chat-scrolled.png");
 }
+
+#[test]
+fn detached_streaming_saves_output_without_publishing_until_the_reader_returns() {
+    use agent_bridge::AgentEvent;
+
+    const HISTORY: usize = 180;
+    const TAIL: usize = HISTORY + 1;
+    let fixture = tempfile::tempdir().unwrap();
+    let journal = fixture.path().join("scrolling.jsonl");
+    let seed = "A live paragraph below the reader.\n\n".repeat(24);
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        window.set_scroll_layers(true);
+        s.set_chat_mode(id, true, window, cx);
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.messages.clear();
+        chat.messages.extend(
+            (0..HISTORY)
+                .map(|i| Arc::new(ChatMessage::new(ChatRole::Status, format!("History {i}")))),
+        );
+        chat.messages.push(Arc::new(ChatMessage::new(
+            ChatRole::User,
+            "Keep writing".into(),
+        )));
+        chat.conversation = Some(conversations::Log::at_path(journal.clone(), 1024 * 1024));
+        chat.running = true;
+        chat.apply_stream_delta(AgentEvent::Text(seed.clone()), 0, true, true);
+        chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_commands();
+    cx.run_until_parked();
+    cx.draw_commands();
+
+    let viewport = cx.debug_bounds("agent-chat").expect("chat viewport");
+    let distance = state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        assert!(chat.list_state.is_following_tail());
+        viewport.top() - chat.list_state.bounds_for_item(80).unwrap().top() - px(7.)
+    });
+    assert!(distance > px(0.));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), distance)),
+        source: gpui::ScrollSource::Pointer,
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    cx.draw_commands();
+    let (anchor, top, raw_identity, built) = state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        let list = &chat.list_state;
+        let anchor = list.logical_scroll_top();
+        assert!(!list.is_following_tail());
+        assert!(anchor.item_ix > 0 && anchor.item_ix < HISTORY, "{anchor:?}");
+        assert!(!list.visible_items().contains(&TAIL));
+        (
+            anchor,
+            list.bounds_for_item(anchor.item_ix).unwrap().top(),
+            Arc::as_ptr(&chat.messages[TAIL]) as usize,
+            chat.row_cache.borrow().built_rows,
+        )
+    });
+
+    let mut expected = seed.clone();
+    let mixed = " বাংলা, 世界, 😺, next lines.\n\n".repeat(3);
+    for delta in ["An offscreen paragraph.\n\n", "The newest durable text: বাংলা."]
+        .into_iter()
+        .chain(std::iter::repeat_n(mixed.as_str(), 12))
+    {
+        expected.push_str(delta);
+        cx.update_window_entity(&state, |s, _, cx| {
+            let chat = &mut s.pane_mut(id).unwrap().chat;
+            assert!(!chat.apply_stream_delta(AgentEvent::Text(delta.into()), 0, true, true));
+            assert!(pending_chat_stream(&chat.messages[TAIL]));
+            assert!(
+                !chat.stream_tail_pending(),
+                "offscreen output must not request a publish frame"
+            );
+            let rows = AppState::build_chat_rows(chat, true);
+            let rows = rows.borrow();
+            assert_eq!(rows.built_rows, built, "a forced projection must reuse the tail row");
+            let ChatRow::DeferredAssistant { index, preview } = &rows.rows[TAIL] else {
+                panic!("missing index-only offscreen reply");
+            };
+            assert_eq!(*index, TAIL);
+            assert_eq!(preview.as_str(), chat_minimap::preview_prefix(&expected));
+            assert_eq!(Arc::as_ptr(&chat.messages[TAIL]) as usize, raw_identity);
+            assert_eq!(Arc::strong_count(&chat.messages[TAIL]), 1);
+            drop(rows);
+            // A frame queued before the reader detached can still fire.
+            s.publish_chat_streams(cx);
+        });
+        cx.draw_commands();
+        state.read_with(&cx, |s, _| {
+            let chat = &s.pane_ref(id).unwrap().chat;
+            let list = &chat.list_state;
+            assert_eq!(chat.messages[TAIL].text, expected);
+            assert_eq!(
+                chat.messages[TAIL].stream.as_ref().unwrap().shown,
+                seed.len()
+            );
+            assert!(!list.is_following_tail());
+            assert!(!list.visible_items().contains(&TAIL));
+            assert_eq!(list.logical_scroll_top(), anchor);
+            assert_eq!(list.bounds_for_item(anchor.item_ix).unwrap().top(), top);
+        });
+    }
+    conversations::flush_pending();
+    let replay = conversations::restore(&journal);
+    assert_eq!(replay.messages.last().unwrap().text, expected);
+
+    let jump = cx
+        .debug_bounds("scroll-to-bottom-btn")
+        .expect("jump to latest");
+    cx.simulate_click(jump.center(), Modifiers::none());
+    cx.draw_commands();
+    state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        assert!(chat.list_state.is_following_tail());
+        assert!(chat.list_state.visible_items().contains(&TAIL));
+        let cache = chat.row_cache.borrow();
+        let ChatRow::Message { message, .. } = &cache.rows[TAIL] else {
+            panic!("missing live reply in the destination frame");
+        };
+        assert_eq!(message.text, expected);
+        assert_eq!(message.stream.as_ref().unwrap().shown, expected.len());
+    });
+
+    let next = " Still following.";
+    expected.push_str(next);
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.apply_stream_delta(AgentEvent::Text(next.into()), 0, true, true);
+        assert!(
+            chat.stream_tail_pending(),
+            "following must publish the next delta normally"
+        );
+        s.publish_chat_streams(cx);
+    });
+    cx.draw_commands();
+    state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        assert!(chat.list_state.is_following_tail());
+        assert!(chat.list_state.visible_items().contains(&TAIL));
+        assert_eq!(chat.messages[TAIL].text, expected);
+        assert_eq!(
+            chat.messages[TAIL].stream.as_ref().unwrap().shown,
+            expected.len()
+        );
+    });
+
+    cx.simulate_event(gpui::ScrollEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(0.25))),
+        source: gpui::ScrollSource::Pointer,
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    cx.draw_commands();
+    let visible_anchor = state.read_with(&cx, |s, _| {
+        let list = &s.pane_ref(id).unwrap().chat.list_state;
+        assert!(!list.is_following_tail());
+        assert!(list.visible_items().contains(&TAIL));
+        list.logical_scroll_top()
+    });
+    let visible_delta = " Visible.";
+    expected.push_str(visible_delta);
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(id).unwrap().chat;
+        chat.apply_stream_delta(AgentEvent::Text(visible_delta.into()), 0, true, true);
+        assert!(
+            chat.stream_tail_pending(),
+            "the visible part of a live answer must still update"
+        );
+        s.publish_chat_streams(cx);
+    });
+    cx.draw_commands();
+    state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        assert!(!chat.list_state.is_following_tail());
+        assert_eq!(chat.list_state.logical_scroll_top(), visible_anchor);
+        assert_eq!(chat.messages[TAIL].text, expected);
+        assert_eq!(
+            chat.messages[TAIL].stream.as_ref().unwrap().shown,
+            expected.len()
+        );
+    });
+}

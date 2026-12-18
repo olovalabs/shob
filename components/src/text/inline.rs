@@ -120,6 +120,9 @@ impl Inline {
         }
         text.push_str(&self.text[copied..]);
         self.text = text.into();
+        if self.highlights.is_empty() {
+            self.styled_text = StyledText::new(self.text.clone());
+        }
     }
 
     fn source_offset(&self, offset: usize) -> usize {
@@ -419,6 +422,13 @@ impl Element for Inline {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        if self.highlights.is_empty() {
+            // GPUI uses the inherited text style as a single run when needed,
+            // so retained plain-text layouts need no explicit runs here.
+            return self
+                .styled_text
+                .request_layout(global_element_id, inspector_id, window, cx);
+        }
         let text_style = window.text_style();
 
         let mut runs = Vec::new();
