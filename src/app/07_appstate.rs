@@ -32,6 +32,15 @@ impl Render for AppState {
             .relative()
             .size_full()
             .child(content)
+            .when(self.settings.beautify != settings::Beautify::Off, |root| {
+                root.child(beautify::layer(
+                    self.settings.beautify,
+                    self.tokens(cx).pane_bg.l > 0.5,
+                    false,
+                    window,
+                    cx,
+                ))
+            })
             .children(toast)
             .children(dialogs.map(|dialogs| gpui::deferred(dialogs).with_priority(1)))
             .into_any_element()

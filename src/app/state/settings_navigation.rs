@@ -11,7 +11,7 @@ impl SettingsSection {
     const GROUPS: [(&'static str, &'static [Self]); 3] = [
         (
             "App",
-            &[Self::Appearance, Self::Themes, Self::Voice, Self::Shortcuts, Self::Updates],
+            &[Self::Appearance, Self::Themes, Self::Beautify, Self::Voice, Self::Shortcuts, Self::Updates],
         ),
         ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
         ("Integrations", &[Self::Acp, Self::Skills, Self::Browser]),
@@ -47,6 +47,12 @@ impl SettingsSection {
                 "Themes",
                 "Choose a palette for Shob and the terminal.",
                 "icons/palette.svg",
+            ),
+            Self::Beautify => (
+                "settings-nav-beautify",
+                "Beautify",
+                "Add a dithered cloud shader across the workspace and settings.",
+                "icons/sparkle.svg",
             ),
             Self::Shortcuts => (
                 "settings-nav-shortcuts",
@@ -968,6 +974,7 @@ impl AppState {
         let content = match section {
             SettingsSection::Appearance => self.render_appearance_section(narrow_content, cx),
             SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
+            SettingsSection::Beautify => self.render_beautify_section(window, cx),
             SettingsSection::Themes => self.render_themes_section(narrow_content, cx),
             SettingsSection::Restore => self.render_restore_section(cx),
             SettingsSection::Archive => self.render_archive_section(cx),
