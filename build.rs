@@ -79,6 +79,25 @@ fn bundle_shob_worker() {
     use std::io::{self, Read};
     use std::{env, fs, path::PathBuf};
 
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("runtime/packages/coding-agent/package.json"))
+            .expect("Read vendored runtime version");
+    let version = manifest["version"]
+        .as_str()
+        .expect("Missing runtime version");
+    println!("cargo:rustc-env=SHOB_RUNTIME_VERSION={version}");
+    println!("cargo:rustc-check-cfg=cfg(shob_check_only)");
+    println!("cargo:rerun-if-env-changed=SHOB_CHECK_ONLY");
+    if env::var("SHOB_CHECK_ONLY").as_deref() == Ok("1") {
+        assert!(
+            env::var("PROFILE").as_deref() == Ok("debug")
+                && env::var("SHOB_OFFICIAL_RELEASE").as_deref() != Ok("1"),
+            "SHOB_CHECK_ONLY is forbidden for release builds"
+        );
+        println!("cargo:rustc-cfg=shob_check_only");
+        return;
+    }
+
     let target = env::var("TARGET").unwrap();
     let executable = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         "shob-worker.exe"
@@ -140,13 +159,6 @@ fn bundle_shob_worker() {
         );
         staged.persist(&archive).expect("Cache desktop worker");
     }
-    let manifest: serde_json::Value =
-        serde_json::from_str(include_str!("runtime/packages/coding-agent/package.json"))
-            .expect("Read vendored runtime version");
-    let version = manifest["version"]
-        .as_str()
-        .expect("Missing runtime version");
-    println!("cargo:rustc-env=SHOB_RUNTIME_VERSION={version}");
     println!("cargo:rustc-env=SHOB_RUNTIME_BYTES={size}");
     println!("cargo:rustc-env=SHOB_RUNTIME_DIGEST={digest}");
     println!("cargo:rustc-env=SHOB_RUNTIME_ARCHIVE={}", archive.display());

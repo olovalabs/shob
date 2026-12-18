@@ -9,12 +9,34 @@ use sha2::{Digest, Sha256};
 
 pub(crate) mod local_desktop;
 
-static ARCHIVE: &[u8] = include_bytes!(env!("SHOB_RUNTIME_ARCHIVE"));
-const RELEASE: &str = concat!(
-    env!("SHOB_RUNTIME_VERSION"),
-    "-",
-    env!("SHOB_RUNTIME_DIGEST")
-);
+struct Worker {
+    archive: &'static [u8],
+    release: &'static str,
+    digest: &'static str,
+    size: u64,
+}
+
+fn bundled_worker() -> io::Result<Worker> {
+    #[cfg(shob_check_only)]
+    {
+        Err(io::Error::other(
+            "SHOB_CHECK_ONLY excludes the desktop worker",
+        ))
+    }
+
+    #[cfg(not(shob_check_only))]
+    Ok(Worker {
+        archive: include_bytes!(env!("SHOB_RUNTIME_ARCHIVE")),
+        release: concat!(
+            env!("SHOB_RUNTIME_VERSION"),
+            "-",
+            env!("SHOB_RUNTIME_DIGEST")
+        ),
+        digest: env!("SHOB_RUNTIME_DIGEST"),
+        size: env!("SHOB_RUNTIME_BYTES").parse().unwrap(),
+    })
+}
+
 const BINARY: &str = if cfg!(windows) {
     "shob-worker.exe"
 } else {
@@ -85,6 +107,7 @@ fn start_isolated(
 }
 
 fn install(cache: &Path) -> io::Result<PathBuf> {
+    let worker = bundled_worker()?;
     let mut dirs = fs::DirBuilder::new();
     let mut files = File::options();
     files.write(true);
@@ -111,10 +134,10 @@ fn install(cache: &Path) -> io::Result<PathBuf> {
     check_private(&lock.metadata()?)?;
     lock.lock()?;
 
-    let root = cache.join(RELEASE);
+    let root = cache.join(worker.release);
     let binary = root.join("bin").join(BINARY);
-    let size = env!("SHOB_RUNTIME_BYTES").parse::<u64>().unwrap();
-    if verify(&root, size).is_ok() {
+    let size = worker.size;
+    if verify(&root, size, worker.digest).is_ok() {
         return Ok(binary);
     }
 
@@ -125,9 +148,9 @@ fn install(cache: &Path) -> io::Result<PathBuf> {
     files.open(payload.join("LICENSE"))?.write_all(LICENSE)?;
     {
         let mut file = files.open(payload.join("bin").join(BINARY))?;
-        let decoder = zstd::Decoder::with_buffer(ARCHIVE)?;
+        let decoder = zstd::Decoder::with_buffer(worker.archive)?;
         // Verify the bytes while writing instead of rereading the new executable.
-        copy_verified(decoder, &mut file, size, env!("SHOB_RUNTIME_DIGEST"))?;
+        copy_verified(decoder, &mut file, size, worker.digest)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -273,7 +296,7 @@ fn remember_verified(metadata: &fs::Metadata) {
     *VERIFIED.lock().unwrap() = Some(identity(metadata));
 }
 
-fn verify(root: &Path, size: u64) -> io::Result<()> {
+fn verify(root: &Path, size: u64, digest: &str) -> io::Result<()> {
     let _metadata = verify_layout(root, size)?;
     #[cfg(unix)]
     if *VERIFIED.lock().unwrap() == Some(identity(&_metadata)) {
@@ -282,7 +305,7 @@ fn verify(root: &Path, size: u64) -> io::Result<()> {
     let binary = root.join("bin").join(BINARY);
     let mut hash = Sha256::new();
     io::copy(&mut File::open(binary)?, &mut hash)?;
-    if format!("{:x}", hash.finalize()) != env!("SHOB_RUNTIME_DIGEST") {
+    if format!("{:x}", hash.finalize()) != digest {
         return Err(io::Error::other("Shob runtime SHA-256 mismatch"));
     }
     #[cfg(unix)]
@@ -312,11 +335,12 @@ mod tests {
         let home = scratch.path();
         let cache = home.join("runtime");
         let binary = install(&cache).unwrap();
-        let root = cache.join(RELEASE);
+        let worker = bundled_worker().unwrap();
+        let root = cache.join(worker.release);
         let size = binary.metadata().unwrap().len();
         let extra = root.join("bin/unexpected.dll");
         fs::write(&extra, []).unwrap();
-        assert!(verify(&root, size).is_err());
+        assert!(verify(&root, size, worker.digest).is_err());
         fs::remove_file(extra).unwrap();
 
         // Tamper before execution: the OS may still hold the image after the worker exits.
@@ -328,7 +352,7 @@ mod tests {
             .unwrap()
             .write_all(&[!first[0]])
             .unwrap();
-        assert!(verify(&root, size).is_err());
+        assert!(verify(&root, size, worker.digest).is_err());
 
         let repaired = install(&cache).unwrap();
         let mut command = Command::new(repaired);

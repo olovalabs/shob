@@ -220,6 +220,8 @@ The first command after cloning builds the private desktop worker and its native
 
 On Linux x64, set `SHOB_RUNTIME_BYTECODE=1` when building the desktop runtime for faster cold starts at the cost of a larger executable. The default build keeps downloads smaller.
 
+For static analysis without building the desktop worker, prefix `cargo check` or `cargo clippy` with `SHOB_CHECK_ONLY=1`. Leave it unset for running, testing, and packaging Shob. Release builds reject this setting.
+
 For an optimized release build:
 
 ```bash
