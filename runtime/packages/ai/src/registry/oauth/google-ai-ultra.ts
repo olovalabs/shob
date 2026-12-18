@@ -15,7 +15,7 @@
  * off auth brokers. The grant ends 7 days after sign-in, when Google refuses the
  * refresh with `invalid_grant`.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import { OAuthCallbackFlow } from "./callback-server";

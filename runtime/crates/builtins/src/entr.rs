@@ -386,7 +386,7 @@ struct Seen {
 }
 
 impl Seen {
-	fn of(metadata: &omp_vfs::Metadata) -> Self {
+	fn of(metadata: &shob_vfs::Metadata) -> Self {
 		Self { mode: metadata.mode(), ino: metadata.ino(), modified: metadata.modified().ok() }
 	}
 }
@@ -491,7 +491,7 @@ impl WatchList {
 	/// ends `entr`.
 	async fn read(
 		host: &mut Host,
-		fs: &omp_vfs::Fs,
+		fs: &shob_vfs::Fs,
 		options: Options,
 		follow: bool,
 		input: &[u8],
@@ -543,11 +543,11 @@ impl WatchList {
 	async fn add_file(
 		&mut self,
 		host: &mut Host,
-		fs: &omp_vfs::Fs,
+		fs: &shob_vfs::Fs,
 		follow: bool,
 		name: OsString,
 		path: PathBuf,
-		metadata: &omp_vfs::Metadata,
+		metadata: &shob_vfs::Metadata,
 	) {
 		let Some(watched) = host_path(fs, &path).await else {
 			warn(host, format_args!("unable to watch '{}'", name.display()));
@@ -568,7 +568,7 @@ impl WatchList {
 	async fn add_directory(
 		&mut self,
 		host: &mut Host,
-		fs: &omp_vfs::Fs,
+		fs: &shob_vfs::Fs,
 		options: Options,
 		name: OsString,
 		path: PathBuf,
@@ -615,12 +615,12 @@ fn os_string(bytes: &[u8]) -> OsString {
 /// is.
 fn located(host: &Host, path: &Path) -> PathBuf {
 	let resolved = host.resolve(path);
-	if omp_vfs::is_virtual_path(&resolved) { resolved } else { omp_vfs::normalize_lexically(&resolved) }
+	if shob_vfs::is_virtual_path(&resolved) { resolved } else { shob_vfs::normalize_lexically(&resolved) }
 }
 
 /// The directory a listed path names its file in; `.` for a bare name.
 fn parent_name(path: &Path) -> OsString {
-	match omp_vfs::parent_path(path) {
+	match shob_vfs::parent_path(path) {
 		Some(parent) if !parent.as_os_str().is_empty() => parent.as_os_str().to_owned(),
 		_ => OsString::from("."),
 	}
@@ -628,22 +628,22 @@ fn parent_name(path: &Path) -> OsString {
 
 /// The host path to watch for `path`: itself, or the file a URL stands for;
 /// `None` for a URL with no host file behind it.
-async fn host_path(fs: &omp_vfs::Fs, path: &Path) -> Option<PathBuf> {
+async fn host_path(fs: &shob_vfs::Fs, path: &Path) -> Option<PathBuf> {
 	match fs.backing_path(path).await {
 		Ok(Some(backing)) => Some(backing),
-		_ if omp_vfs::is_virtual_path(path) => None,
+		_ if shob_vfs::is_virtual_path(path) => None,
 		_ => Some(path.to_path_buf()),
 	}
 }
 
 /// What `path` is now; a link itself unless links are followed.
-async fn stat(fs: &omp_vfs::Fs, path: &Path, follow: bool) -> io::Result<omp_vfs::Metadata> {
+async fn stat(fs: &shob_vfs::Fs, path: &Path, follow: bool) -> io::Result<shob_vfs::Metadata> {
 	if follow { fs.metadata(path).await } else { fs.symlink_metadata(path).await }
 }
 
 /// The number of entries of the directory `path`; those whose names start
 /// with a dot only count with `hidden`.
-async fn count_entries(fs: &omp_vfs::Fs, path: &Path, hidden: bool) -> io::Result<usize> {
+async fn count_entries(fs: &shob_vfs::Fs, path: &Path, hidden: bool) -> io::Result<usize> {
 	let mut count = 0;
 	for entry in fs.read_dir(path).await? {
 		if hidden || !entry?.file_name().as_encoded_bytes().starts_with(b".") {
@@ -671,21 +671,21 @@ trait Changes: Send {
 	) -> impl Future<Output = io::Result<()>> + Send;
 }
 
-/// The operating system's change notification, through [`omp_xfs::watch`].
+/// The operating system's change notification, through [`shob_xfs::watch`].
 struct Native {
 	batches:  flume::Receiver<io::Result<Vec<Hit>>>,
-	_watcher: omp_xfs::watch::Watcher,
+	_watcher: shob_xfs::watch::Watcher,
 }
 
 impl Native {
 	/// Watches the entries of `roots` for changes to the paths of `index`.
 	fn start(roots: Vec<PathBuf>, index: Arc<Index>) -> io::Result<Self> {
-		let mut config = omp_xfs::watch::Config::new(roots.into_iter().map(omp_xfs::watch::Root::flat));
+		let mut config = shob_xfs::watch::Config::new(roots.into_iter().map(shob_xfs::watch::Root::flat));
 		config.latency = LATENCY;
 		let wanted = Arc::clone(&index);
 		config.filter = Some(Box::new(move |path, flags| wanted.wants(path, notes_of(flags))));
 		let (sender, batches) = flume::unbounded();
-		let watcher = omp_xfs::watch::Watcher::start(config, move |batch| {
+		let watcher = shob_xfs::watch::Watcher::start(config, move |batch| {
 			let hits = batch.map(|batch| {
 				let mut hits = Vec::with_capacity(batch.len());
 				for event in batch.iter() {
@@ -720,8 +720,8 @@ impl Changes for Native {
 }
 
 /// What the watcher's flags mean to `entr`.
-fn notes_of(flags: omp_xfs::watch::Flags) -> Notes {
-	use omp_xfs::watch::Flags;
+fn notes_of(flags: shob_xfs::watch::Flags) -> Notes {
+	use shob_xfs::watch::Flags;
 
 	let mut notes = Notes::default();
 	if flags.intersects(Flags::REMOVED.union(Flags::RENAMED).union(Flags::MOVED_FROM)) {
@@ -890,7 +890,7 @@ struct StatusFilter {
 impl StatusFilter {
 	/// Starts awk on the status script, installing the example script when
 	/// there is none. `Err` is the status of an error that ends `entr`.
-	async fn start(host: &mut Host, fs: &omp_vfs::Fs, level: u8, label: String) -> Result<Self, i32> {
+	async fn start(host: &mut Host, fs: &shob_vfs::Fs, level: u8, label: String) -> Result<Self, i32> {
 		let script = match host.var("ENTR_STATUS_SCRIPT").filter(|script| !script.is_empty()) {
 			Some(script) => PathBuf::from(script),
 			None => match host.var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
@@ -900,7 +900,7 @@ impl StatusFilter {
 		};
 		let path = located(host, &script);
 		if !fs.exists(&path).await {
-			if let Some(directory) = omp_vfs::parent_path(&path)
+			if let Some(directory) = shob_vfs::parent_path(&path)
 				&& !fs.exists(directory).await
 			{
 				let _ = fs.create_dir(directory).await;
@@ -1028,7 +1028,7 @@ struct Session {
 	follow:         bool,
 	/// `EV_TRACE`: every change is printed.
 	trace:          bool,
-	fs:             omp_vfs::Fs,
+	fs:             shob_vfs::Fs,
 	entries:        Vec<Entry>,
 	/// The entry `/_` stands for: the first file to change before a run; the
 	/// first listed until then.
@@ -1496,10 +1496,10 @@ mod watching {
 	impl Watching {
 		/// Starts `entr argv` in `cwd` with `list` on stdin.
 		fn start(cwd: &Path, argv: &[&str], list: &str) -> Self {
-			Self::start_with(cwd, argv, list, &[], omp_vfs::Fs::native())
+			Self::start_with(cwd, argv, list, &[], shob_vfs::Fs::native())
 		}
 
-		fn start_with(cwd: &Path, argv: &[&str], list: &str, env: &[(&str, &str)], filesystem: omp_vfs::Fs) -> Self {
+		fn start_with(cwd: &Path, argv: &[&str], list: &str, env: &[(&str, &str)], filesystem: shob_vfs::Fs) -> Self {
 			let logs = tempfile::tempdir().expect("log directory");
 			let log = |name: &str| {
 				fs::OpenOptions::new()
@@ -1577,7 +1577,7 @@ mod watching {
 		cwd: &Path,
 		argv: &[&str],
 		env: &[(&str, &str)],
-		filesystem: omp_vfs::Fs,
+		filesystem: shob_vfs::Fs,
 		[stdin, stdout, stderr]: [fs::File; 3],
 		cancel: CancellationToken,
 	) -> Invocation {
@@ -1797,7 +1797,7 @@ mod watching {
 			&["-xxz", "sh", "-c", "exit 3"],
 			"a.txt\n",
 			&[("ENTR_STATUS_SCRIPT", script)],
-			omp_vfs::Fs::native(),
+			shob_vfs::Fs::native(),
 		);
 		let (code, out, err) = watching.exit().await;
 		assert_eq!((code, err.as_str()), (3, ""));
@@ -1832,27 +1832,27 @@ mod watching {
 	}
 
 	#[async_trait::async_trait]
-	impl omp_vfs::FileSystem for Local {
+	impl shob_vfs::FileSystem for Local {
 		fn is_native_local(&self, path: &Path) -> bool {
-			!omp_vfs::is_virtual_path(path)
+			!shob_vfs::is_virtual_path(path)
 		}
 
 		async fn backing_path(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
 			Ok(self.host(path))
 		}
 
-		async fn open(&self, _path: &Path, _options: &omp_vfs::OpenOptions) -> std::io::Result<omp_vfs::File> {
+		async fn open(&self, _path: &Path, _options: &shob_vfs::OpenOptions) -> std::io::Result<shob_vfs::File> {
 			Err(std::io::ErrorKind::Unsupported.into())
 		}
 
-		async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
+		async fn metadata(&self, path: &Path) -> std::io::Result<shob_vfs::Metadata> {
 			match self.host(path) {
-				Some(file) => fs::metadata(file).map(omp_vfs::Metadata::from),
+				Some(file) => fs::metadata(file).map(shob_vfs::Metadata::from),
 				None => Err(std::io::ErrorKind::NotFound.into()),
 			}
 		}
 
-		async fn read_dir(&self, _path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+		async fn read_dir(&self, _path: &Path) -> std::io::Result<shob_vfs::ReadDir> {
 			Err(std::io::ErrorKind::NotFound.into())
 		}
 	}
@@ -1863,7 +1863,7 @@ mod watching {
 	#[tokio::test(flavor = "multi_thread")]
 	async fn listed_urls_are_watched_at_the_files_behind_them() {
 		let (_dir, root) = tree(&["a.txt", "notes.md"]);
-		let filesystem = omp_vfs::Fs::new(std::sync::Arc::new(Local { root: root.clone() }));
+		let filesystem = shob_vfs::Fs::new(std::sync::Arc::new(Local { root: root.clone() }));
 		let watching =
 			Watching::start_with(&root, &["-p", "echo", "saw", "/_"], "a.txt\nlocal://notes.md\n", &[], filesystem);
 		let out = watching
@@ -1904,7 +1904,7 @@ mod watching {
 		let stdin = fs::File::open(logs.path().join("list")).expect("list");
 		let stdio = [stdin, terminal.try_clone().expect("stdout"), terminal.try_clone().expect("stderr")];
 		let invocation =
-			invocation(&root, &["echo", "ran"], &[], omp_vfs::Fs::native(), stdio, CancellationToken::new());
+			invocation(&root, &["echo", "ran"], &[], shob_vfs::Fs::native(), stdio, CancellationToken::new());
 		let running = tokio::spawn(crate::extras::run(invocation));
 
 		// Presses `key` until the terminal has shown `ran` `wanted` times, or

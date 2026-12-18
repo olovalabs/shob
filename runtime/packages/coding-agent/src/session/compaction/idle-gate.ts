@@ -1,5 +1,5 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import { isPromptCachePersistent } from "@oh-my-pi/pi-catalog/compat/prompt-cache-persistent";
+import type { Model } from "@shob/ai";
+import { isPromptCachePersistent } from "@shob/catalog/compat/prompt-cache-persistent";
 import type { PromptCacheStatus } from "../../modes/view-model/status-line/host";
 import { getCacheWarmingDelayMs, type PromptCacheEntry } from "../cache-warmer";
 import type { CompactionSettings } from "../context-settings";

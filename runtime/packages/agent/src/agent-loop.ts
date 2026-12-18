@@ -31,7 +31,7 @@ import {
 	type VideoMetadataWireOutput,
 	type VideoReadFrameOptions,
 	type VideoReadMediaWireOutput,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import {
 	type Dialect,
 	encodeInbandToolHistory,
@@ -39,18 +39,18 @@ import {
 	renderInbandToolPrompt,
 	renderToolExamples,
 	wrapInbandToolStream,
-} from "@oh-my-pi/pi-ai/dialect";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { appendDuplicateSuffix, MAX_TOOL_CALL_ID_LENGTH } from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@shob/ai/dialect";
+import * as AIError from "@shob/ai/error";
+import { appendDuplicateSuffix, MAX_TOOL_CALL_ID_LENGTH } from "@shob/ai/providers/transform-messages";
 import {
 	type CursorExecResolvedCarrier,
 	copyCursorExecResolved,
 	getStreamingPartialJson,
 	kCursorExecResolved,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { schemaDefinesProperty } from "@oh-my-pi/pi-ai/utils/schema/json-schema-validator";
-import { stamp } from "@oh-my-pi/pi-ai/utils/schema/stamps";
-import { allowsForcedToolChoice } from "@oh-my-pi/pi-ai/utils/tool-choice";
+} from "@shob/ai/utils/block-symbols";
+import { schemaDefinesProperty } from "@shob/ai/utils/schema/json-schema-validator";
+import { stamp } from "@shob/ai/utils/schema/stamps";
+import { allowsForcedToolChoice } from "@shob/ai/utils/tool-choice";
 import {
 	createHarmonyAuditEvent,
 	detectHarmonyLeakInAssistantMessage,
@@ -60,10 +60,10 @@ import {
 	isHarmonyLeakMitigationTarget,
 	recoverHarmonyToolCall,
 	signalListLabel,
-} from "@oh-my-pi/pi-ai/utils/harmony-leak";
-import { isDsmlLeakRecoveryTarget, removeDsmlToolMarkupLeak } from "@oh-my-pi/pi-ai/utils/dsml-leak";
-import { cloneJsonTree, Laps, logger, sanitizeText, structuredCloneJSON, toError } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+} from "@shob/ai/utils/harmony-leak";
+import { isDsmlLeakRecoveryTarget, removeDsmlToolMarkupLeak } from "@shob/ai/utils/dsml-leak";
+import { cloneJsonTree, Laps, logger, sanitizeText, structuredCloneJSON, toError } from "@shob/utils";
+import { INTENT_FIELD } from "@shob/wire";
 import { LiveSteeringChannel } from "./live-steering";
 import { agentPauseGate } from "./pause";
 import { type AgentRunCoverage, type AgentRunSummary, ToolCallBlockedError } from "./run-collector";

@@ -24,28 +24,28 @@ import type { ModelSpeed } from "./service-tier";
  *   CLI flags, scope globs — onto that pipeline.
  */
 
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
+import { ThinkingLevel } from "@shob/agent-core";
 import type { ModelRoleLookup } from "../modes/view-model/overlays/model-browser";
-import type { Api, Model, ModelSpec } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { roleDefaultModels } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { resolveBareVariantSelector, resolveVariantSelector } from "@oh-my-pi/pi-catalog/compat/collapse";
-import { cascadeRulesRevision, catalogAxisProviders } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { collapseVariantId, stripThinkingVariantSuffix } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { modelMatchesHost } from "@oh-my-pi/pi-catalog/hosts";
-import { buildModelProviderPriorityRank } from "@oh-my-pi/pi-catalog/identity";
+import type { Api, Model, ModelSpec } from "@shob/ai";
+import { buildModel } from "@shob/catalog/build";
+import { roleDefaultModels } from "@shob/catalog/compat/behavior";
+import { resolveBareVariantSelector, resolveVariantSelector } from "@shob/catalog/compat/collapse";
+import { cascadeRulesRevision, catalogAxisProviders } from "@shob/catalog/compat/cascade";
+import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
+import { providerEntry } from "@shob/catalog/compat/providers";
+import { collapseVariantId, stripThinkingVariantSuffix } from "@shob/catalog/compat/taxonomy";
+import { modelMatchesHost } from "@shob/catalog/hosts";
+import { buildModelProviderPriorityRank } from "@shob/catalog/identity";
 import {
 	getBundledModelSlice,
 	getUpstreamPin,
 	modelsAreEqual,
 	routedModelsAreEqual,
-} from "@oh-my-pi/pi-catalog/models";
-import { modelKind } from "@oh-my-pi/pi-catalog/types";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog/provider-models";
+} from "@shob/catalog/models";
+import { modelKind } from "@shob/catalog/types";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@shob/catalog/provider-models";
 import { fuzzyMatch } from "../utils/fuzzy";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import {
 	AUTO_THINKING,
 	automaticThinkingLevel,
@@ -2765,7 +2765,7 @@ function resolveCliModelInScope(
 			model: undefined,
 			selector: undefined,
 			warning: undefined,
-			error: `Unknown provider "${cliProvider}". Run "omp models" to see available providers/models.`,
+			error: `Unknown provider "${cliProvider}". Open the Shob model picker to see available providers and models.`,
 		};
 	}
 
@@ -2854,7 +2854,7 @@ function resolveCliModelInScope(
 					selector: undefined,
 					thinkingLevel: undefined,
 					warning: resolved.warning,
-					error: `Model "${trimmedModel}" not found. Run "omp models" to see available models.`,
+					error: `Model "${trimmedModel}" not found. Open the Shob model picker to see available models.`,
 				};
 			}
 		}
@@ -2915,7 +2915,7 @@ function resolveCliModelInScope(
 			selector: undefined,
 			thinkingLevel: undefined,
 			warning,
-			error: `Model "${display}" not found.${hint} Run "omp models" to see available models.`,
+			error: `Model "${display}" not found.${hint} Open the Shob model picker to see available models.`,
 		};
 	}
 

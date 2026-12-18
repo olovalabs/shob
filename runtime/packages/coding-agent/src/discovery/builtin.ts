@@ -1,10 +1,10 @@
 /**
- * Builtin Provider (.omp)
+ * Shob configuration provider
  *
- * Primary provider for OMP native configs. Supports all capabilities.
+ * Primary provider for Shob configuration. Supports all capabilities.
  */
 import * as path from "node:path";
-import { getAgentDir, logger, normalizePathForComparison, parseFrontmatter, tryParseJson } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getProjectAgentDir, logger, normalizePathForComparison, parseFrontmatter, tryParseJson } from "@shob/utils";
 import { YAML } from "bun";
 import { getManagedSkillsDir, MANAGED_SKILLS_PROVIDER_ID } from "../autolearn/managed-skills";
 import { registerProvider } from "../capability";
@@ -38,16 +38,13 @@ import {
 	mergeLoadResults,
 	parseMcpPlatforms,
 	parseRequestIdFormat,
-	SOURCE_PATHS,
 	scanSkillsFromDir,
 } from "./helpers";
 
 const PROVIDER_ID = "native";
 const DISPLAY_NAME = "Shob";
-const DESCRIPTION = "Shob runtime configuration from the compatible ~/.omp and .omp/ directories";
+const DESCRIPTION = "Shob runtime configuration and existing compatible profiles";
 const PRIORITY = 100;
-
-const PATHS = SOURCE_PATHS.native;
 
 async function ifNonEmptyDir(...seg: string[]): Promise<string | null> {
 	let dir = path.join(...seg);
@@ -67,7 +64,7 @@ async function getConfigDirs(ctx: LoadContext): Promise<Array<{ dir: string; lev
 	const projectDir =
 		normalizePathForComparison(ctx.cwd) === normalizePathForComparison(ctx.home)
 			? null
-			: await ifNonEmptyDir(ctx.cwd, PATHS.projectDir);
+			: await ifNonEmptyDir(getProjectAgentDir(ctx.cwd));
 	if (projectDir) result.push({ dir: projectDir, level: "project" });
 	// Native user config is profile-scoped: getAgentDir() points at the active
 	// profile's agent dir (~/.omp/profiles/<name>/agent), like sessions and MCP.
@@ -105,7 +102,7 @@ export async function* getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<
 	const home = normalizePathForComparison(ctx.home);
 	for (const ancestor of getAncestorDirs(ctx.cwd, ctx.repoRoot ?? ctx.home)) {
 		if (normalizePathForComparison(ancestor.dir) === home || isUserConfigRoot(ancestor.dir)) continue;
-		if (!ctx.repoRoot && (await isForeignUserConfigRoot(ancestor.dir, PATHS.projectDir))) continue;
+		if (!ctx.repoRoot && (await isForeignUserConfigRoot(ancestor.dir, path.basename(getProjectAgentDir(ancestor.dir))))) continue;
 		yield ancestor;
 	}
 }
@@ -118,7 +115,7 @@ export async function* getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<
  */
 async function findNearestProjectConfigDir(ctx: LoadContext): Promise<{ dir: string; depth: number } | null> {
 	for await (const ancestor of getProjectAncestorDirs(ctx)) {
-		const configDir = await ifNonEmptyDir(ancestor.dir, PATHS.projectDir);
+		const configDir = await ifNonEmptyDir(getProjectAgentDir(ancestor.dir));
 		if (configDir) return { dir: configDir, depth: ancestor.depth };
 	}
 	return null;
@@ -246,8 +243,8 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	// stays in sync with getMCPConfigPath("user") and the /mcp config writer.
 	const userAgentDir = getAgentDir();
 	const paths = [
-		{ path: path.join(ctx.cwd, PATHS.projectDir, "mcp.json"), level: "project" as const },
-		{ path: path.join(ctx.cwd, PATHS.projectDir, ".mcp.json"), level: "project" as const },
+		{ path: path.join(getProjectAgentDir(ctx.cwd), "mcp.json"), level: "project" as const },
+		{ path: path.join(getProjectAgentDir(ctx.cwd), ".mcp.json"), level: "project" as const },
 		{ path: path.join(userAgentDir, "mcp.json"), level: "user" as const },
 		{ path: path.join(userAgentDir, ".mcp.json"), level: "user" as const },
 	];
@@ -324,7 +321,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	for await (const { dir } of getProjectAncestorDirs(ctx)) {
 		projectScans.push(
 			scanSkillsFromDir(ctx, {
-				dir: path.join(dir, PATHS.projectDir, "skills"),
+				dir: path.join(getProjectAgentDir(dir), "skills"),
 				providerId: PROVIDER_ID,
 				level: "project",
 				requireDescription: true,
@@ -369,7 +366,7 @@ registerProvider<Skill>(skillCapability.id, {
 registerProvider<Skill>(skillCapability.id, {
 	id: MANAGED_SKILLS_PROVIDER_ID,
 	displayName: "Managed Skills (auto-learn)",
-	description: "Auto-generated managed skills from ~/.omp/agent/managed-skills",
+	description: "Auto-generated skills from the active Shob profile",
 	priority: MANAGED_SKILLS_PRIORITY,
 	load: loadManagedSkills,
 });
@@ -878,7 +875,7 @@ async function loadContextFiles(ctx: LoadContext): Promise<LoadResult<ContextFil
 registerProvider<ContextFile>(contextFileCapability.id, {
 	id: PROVIDER_ID,
 	displayName: DISPLAY_NAME,
-	description: "Load AGENTS.md from .omp/ directories",
+	description: "Load AGENTS.md from the project’s Shob configuration",
 	priority: PRIORITY,
 	load: loadContextFiles,
 });

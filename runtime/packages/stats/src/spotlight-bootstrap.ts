@@ -3,7 +3,7 @@
  * every request returns the same interval), 5th and 95th percentiles, no interval under 3 sessions.
  */
 
-import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
+import { seededRandom } from "@shob/utils/seeded-random";
 import type { SpotlightEstimate } from "./shared-types";
 
 const BOOTSTRAP_RESAMPLES = 1000;

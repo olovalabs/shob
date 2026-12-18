@@ -102,7 +102,7 @@ impl Native {
 		{
 			if !regular_file
 				&& let Ok(fd) = handle.try_borrow_as_fd()
-				&& omp_vfs::fd_reads_can_block(fd)
+				&& shob_vfs::fd_reads_can_block(fd)
 				&& let Ok(owned) = fd.try_clone_to_owned()
 				&& let Ok(descriptor) = descriptor::Descriptor::gated(owned)
 			{
@@ -153,7 +153,7 @@ impl Native {
 
 impl AsyncOut {
 	/// Output delivered to a provider file through its async API.
-	pub fn provider(file: Arc<omp_vfs::File>, gate: OutputGate) -> Self {
+	pub fn provider(file: Arc<shob_vfs::File>, gate: OutputGate) -> Self {
 		Self::new(Sink::Provider(tokio::sync::Mutex::new(())), OpenFile::Vfs(file), false, gate)
 	}
 
@@ -299,13 +299,13 @@ impl Write for AsyncOut {
 /// Dropping the future of a pending read cancels it; nothing is left running.
 pub(crate) struct Source {
 	repr:     Repr,
-	metadata: Option<omp_vfs::Metadata>,
+	metadata: Option<shob_vfs::Metadata>,
 }
 
 enum Repr {
 	/// A provider file, or a native regular file, read through the file's
 	/// async API.
-	File(omp_vfs::File),
+	File(shob_vfs::File),
 	/// A never-blocking native descriptor or an in-process stream, read
 	/// inline.
 	Inline(OpenFile),
@@ -318,7 +318,7 @@ enum Repr {
 }
 
 impl Source {
-	fn new(repr: Repr, metadata: Option<omp_vfs::Metadata>) -> Self {
+	fn new(repr: Repr, metadata: Option<shob_vfs::Metadata>) -> Self {
 		Self { repr, metadata }
 	}
 
@@ -327,7 +327,7 @@ impl Source {
 	/// # Errors
 	///
 	/// The open error.
-	pub async fn open(fs: &omp_vfs::Fs, path: &Path) -> io::Result<Self> {
+	pub async fn open(fs: &shob_vfs::Fs, path: &Path) -> io::Result<Self> {
 		if !fs.is_native_local(path) {
 			let file = fs.open(path).await?;
 			let metadata = file.metadata_async().await.ok();
@@ -336,7 +336,7 @@ impl Source {
 		let metadata = fs.metadata(path).await.ok();
 		let special = metadata
 			.as_ref()
-			.map(omp_vfs::Metadata::file_type)
+			.map(shob_vfs::Metadata::file_type)
 			.filter(|kind| !kind.is_file() && !kind.is_dir());
 		match special {
 			Some(kind) => Self::open_special(fs, path, kind.is_fifo(), metadata).await,
@@ -346,10 +346,10 @@ impl Source {
 
 	/// Opens a native path that is neither a regular file nor a directory.
 	async fn open_special(
-		fs: &omp_vfs::Fs,
+		fs: &shob_vfs::Fs,
 		path: &Path,
 		fifo: bool,
-		metadata: Option<omp_vfs::Metadata>,
+		metadata: Option<shob_vfs::Metadata>,
 	) -> io::Result<Self> {
 		#[cfg(unix)]
 		{
@@ -359,7 +359,7 @@ impl Source {
 			// and `O_NONBLOCK` would leak to the shell.
 			let owned_description = fifo && !aliases_descriptor(path);
 			let file = if owned_description {
-				let mut options = omp_vfs::OpenOptions::new();
+				let mut options = shob_vfs::OpenOptions::new();
 				options.read(true).custom_flags(libc::O_NONBLOCK);
 				fs.open_with(path, &options).await?
 			} else {
@@ -371,7 +371,7 @@ impl Source {
 			let fd = OwnedFd::from(file);
 			let descriptor = if owned_description {
 				descriptor::Descriptor::nonblocking(fd)
-			} else if omp_vfs::fd_reads_can_block(fd.as_fd()) {
+			} else if shob_vfs::fd_reads_can_block(fd.as_fd()) {
 				descriptor::Descriptor::gated(fd)
 			} else {
 				Err(fd)
@@ -415,7 +415,7 @@ impl Source {
 		}
 		#[cfg(unix)]
 		if let Ok(fd) = file.try_borrow_as_fd()
-			&& omp_vfs::fd_reads_can_block(fd)
+			&& shob_vfs::fd_reads_can_block(fd)
 			&& let Ok(descriptor) = descriptor::Descriptor::gated(fd.try_clone_to_owned()?)
 		{
 			return Ok(Self::new(Repr::Descriptor(descriptor), None));
@@ -490,7 +490,7 @@ impl Source {
 	}
 
 	/// Size and type reported at open, when known.
-	pub fn metadata(&self) -> Option<&omp_vfs::Metadata> {
+	pub fn metadata(&self) -> Option<&shob_vfs::Metadata> {
 		self.metadata.as_ref()
 	}
 
@@ -501,7 +501,7 @@ impl Source {
 	/// replaced in between makes stale; this one names the file that was
 	/// actually opened. A descriptor or an in-process stream has no identity
 	/// beyond the one recorded at open, and is reported from that.
-	pub async fn handle_metadata(&self) -> Option<omp_vfs::Metadata> {
+	pub async fn handle_metadata(&self) -> Option<shob_vfs::Metadata> {
 		match &self.repr {
 			Repr::File(file) => file.metadata_async().await.ok(),
 			_ => self.metadata.clone(),
@@ -728,7 +728,7 @@ mod descriptor {
 	/// is pending), checked without waiting.
 	fn readable_now(fd: BorrowedFd<'_>) -> io::Result<bool> {
 		loop {
-			match omp_vfs::readable_within(fd, Duration::ZERO) {
+			match shob_vfs::readable_within(fd, Duration::ZERO) {
 				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
 				result => return result,
 			}
@@ -835,8 +835,8 @@ mod tests {
 	async fn fifo_opens_without_waiting_for_a_writer() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join("fifo");
-		let fs = omp_vfs::Fs::native();
-		fs.make_node(&path, omp_vfs::NodeKind::Fifo, 0o600).await.unwrap();
+		let fs = shob_vfs::Fs::native();
+		fs.make_node(&path, shob_vfs::NodeKind::Fifo, 0o600).await.unwrap();
 		let mut source = Source::open(&fs, &path).await.unwrap();
 		let mut bytes = Vec::new();
 		let read = source.read_to_end(&mut bytes, usize::MAX);

@@ -1,5 +1,5 @@
-import { getOAuthCredentialProvider } from "@oh-my-pi/pi-ai/oauth";
-import { authPolicyFor, providerAccessOff } from "@oh-my-pi/pi-catalog/compat/auth";
+import { getOAuthCredentialProvider } from "@shob/ai/oauth";
+import { authPolicyFor, providerAccessOff } from "@shob/catalog/compat/auth";
 import { connectedProviderName } from "../../modes/view-model/chrome/format";
 import type { AgentSession } from "../../session/agent-session";
 import type { AuthStorage, OAuthAccountIdentity, StoredAuthCredential } from "../../session/auth-storage";

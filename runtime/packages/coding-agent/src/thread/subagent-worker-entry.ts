@@ -2,7 +2,7 @@
  * Subagent host worker bootstrap.
  *
  * Loaded inside a Bun worker spawned by `SubagentWorker` (`./subagent-worker`),
- * either through the CLI host selector (`__omp_worker_subagent`, which installs
+ * either through the CLI host selector (`__shob_worker_subagent`, which installs
  * a buffering inbox before importing this module) or directly as a module URL
  * (tests, SDK embedding). The first message is the raw
  * {@link SubagentWorkerInit}; everything after it is an RPC frame.
@@ -19,9 +19,9 @@
  */
 import "./worker-log-install";
 import { MessagePort, parentPort } from "node:worker_threads";
-import { installGlobalProxyFetch } from "@oh-my-pi/pi-ai/utils/proxy";
-import { logger } from "@oh-my-pi/pi-utils";
-import { consumeWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+import { installGlobalProxyFetch } from "@shob/ai/utils/proxy";
+import { logger } from "@shob/utils";
+import { consumeWorkerInbox } from "@shob/utils/worker-host";
 import { captureCpuProfile } from "../debug/profiler";
 import { isThreadId, setCurrentThreadId } from "./identity";
 import type { SubagentWorkerInit, SubagentWorkerReady, WorkerThreadLink } from "./protocol";

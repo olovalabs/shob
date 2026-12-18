@@ -1,12 +1,12 @@
 import type * as Zlib from "node:zlib";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@shob/ai";
 
 let zlibCache: typeof Zlib | undefined;
 function inflateSync(buf: Zlib.InputType, options?: Zlib.ZlibOptions): Buffer {
 	if (!zlibCache) zlibCache = require("node:zlib") as typeof Zlib;
 	return zlibCache.inflateSync(buf, options);
 }
-import { decodeSixelToPngAsync } from "@oh-my-pi/pi-natives";
+import { decodeSixelToPngAsync } from "@shob/natives";
 import { MAX_IMAGE_INPUT_BYTES } from "./image-input";
 import { convertImageToPng } from "./png-conversion";
 import { encodeRawPng, PNG_SIGNATURE } from "./png-encode";

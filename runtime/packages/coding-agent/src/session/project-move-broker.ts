@@ -1,5 +1,5 @@
-import { errorMessage } from "@oh-my-pi/pi-utils";
-import { CliUsageError } from "@oh-my-pi/pi-utils/cli";
+import { errorMessage } from "@shob/utils";
+import { CliUsageError } from "@shob/utils/cli";
 import { probeDaemon } from "../daemon/client";
 import type { DaemonClient } from "../daemon/protocol";
 import {

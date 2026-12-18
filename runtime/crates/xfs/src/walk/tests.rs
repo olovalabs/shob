@@ -699,20 +699,20 @@ struct GatedListing {
 }
 
 #[async_trait::async_trait]
-impl omp_vfs::FileSystem for GatedListing {
+impl shob_vfs::FileSystem for GatedListing {
 	async fn open(
 		&self,
 		path: &Path,
-		options: &omp_vfs::OpenOptions,
-	) -> std::io::Result<omp_vfs::File> {
-		omp_vfs::FileSystem::open(&*self.mem, path, options).await
+		options: &shob_vfs::OpenOptions,
+	) -> std::io::Result<shob_vfs::File> {
+		shob_vfs::FileSystem::open(&*self.mem, path, options).await
 	}
 
-	async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
-		omp_vfs::FileSystem::metadata(&*self.mem, path).await
+	async fn metadata(&self, path: &Path) -> std::io::Result<shob_vfs::Metadata> {
+		shob_vfs::FileSystem::metadata(&*self.mem, path).await
 	}
 
-	async fn read_dir(&self, _path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+	async fn read_dir(&self, _path: &Path) -> std::io::Result<shob_vfs::ReadDir> {
 		let _dropped = DropSignal(self.dropped.lock().take());
 		let entered = self.entered.lock().take();
 		if let Some(entered) = entered {
@@ -735,7 +735,7 @@ async fn dropping_a_starting_walk_cancels_the_root_listing() {
 			entered: parking_lot::Mutex::new(Some(entered_tx)),
 			dropped: parking_lot::Mutex::new(Some(dropped_tx)),
 		};
-		let vfs = omp_vfs::Fs::new(Arc::new(provider));
+		let vfs = shob_vfs::Fs::new(Arc::new(provider));
 		let root = Path::new("mem://h/dir");
 		let fs = Fs::new(&vfs, root);
 		let visits = Arc::new(AtomicUsize::new(0));

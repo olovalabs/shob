@@ -1,7 +1,7 @@
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Api, ApiKey, AuthStorage, Model } from "@oh-my-pi/pi-ai";
-import { completeSimple } from "@oh-my-pi/pi-ai";
-import { toError } from "@oh-my-pi/pi-utils";
+import type { ThinkingLevel } from "@shob/agent-core";
+import type { Api, ApiKey, AuthStorage, Model } from "@shob/ai";
+import { completeSimple } from "@shob/ai";
+import { toError } from "@shob/utils";
 import { journalCompletion, type ModelUsageLedger } from "../../session/model-usage-journal";
 import { toReasoningEffort } from "../../thinking/levels";
 import type { ResolvedCommitModel } from "../model-selection";

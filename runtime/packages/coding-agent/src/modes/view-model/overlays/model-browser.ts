@@ -3,19 +3,19 @@
  * order, search ranking, and the price/mark facts every model list shows
  * (the alt+p picker, the /models hub, setup, RPC `get_model_picker`).
  */
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { providerConnectedName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { resolveCatalogAxis } from "@oh-my-pi/pi-catalog/compat/resolve";
+import { ThinkingLevel } from "@shob/agent-core/thinking";
+import type { Model } from "@shob/ai";
+import { providerConnectedName } from "@shob/catalog/compat/auth";
+import { resolveCatalogAxis } from "@shob/catalog/compat/resolve";
 import {
 	getEffectiveTokenCost,
 	getFactoryDroidCreditRate,
 	getModelPricingStatus,
 	modelsAreEqual,
-} from "@oh-my-pi/pi-catalog/models";
-import { type ModelKind, type ModelPricingStatus, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { errorMessage } from "@oh-my-pi/pi-utils";
-import type { TspPickerColumn, TspPickerMark } from "@oh-my-pi/pi-wire";
+} from "@shob/catalog/models";
+import { type ModelKind, type ModelPricingStatus, modelKind } from "@shob/catalog/types";
+import { errorMessage } from "@shob/utils";
+import type { TspPickerColumn, TspPickerMark } from "@shob/wire";
 import { configuredProviderIcon, logoIcon } from "../../../config/provider-icons";
 import { AUTO_THINKING, automaticThinkingLevel, parseConfiguredThinkingLevel } from "../../../thinking/levels";
 import { type FuzzyFilterResult, type FuzzyMatch, FuzzyQuery, FuzzyText, fuzzyRank } from "../../../utils/fuzzy";

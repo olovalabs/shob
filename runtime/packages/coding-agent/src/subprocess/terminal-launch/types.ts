@@ -1,4 +1,4 @@
-import type { MultiplexerId } from "@oh-my-pi/pi-tui/driver/mux/detect";
+import type { MultiplexerId } from "@shob/text-ui/driver/mux/detect";
 import type { terminalLaunchCapabilities } from "./providers";
 
 export interface PlacementCapabilities {

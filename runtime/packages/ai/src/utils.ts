@@ -1,4 +1,4 @@
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@shob/utils";
 import type { ResponseInput, ResponseInputItem } from "./providers/openai-responses-wire";
 import { isMalformedToolCallName, redactSensitiveCredentials } from "./providers/transform-messages";
 export { normalizeToolCallId } from "./providers/transform-messages";
@@ -8,7 +8,7 @@ import { invalidToolCallArguments } from "./utils/tool-call-arguments";
 type OpenAIResponsesReplayItem = ResponseInput[number];
 const NON_WHITESPACE_RE = /\S/;
 
-export { isRecord } from "@oh-my-pi/pi-utils";
+export { isRecord } from "@shob/utils";
 /**
  * Read a header value ignoring key casing. HTTP header names are
  * case-insensitive, but `Record<string, string>` header bags are not, so a

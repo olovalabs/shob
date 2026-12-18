@@ -513,14 +513,14 @@ export interface SessionState {
 	thinkingLevel?: ThinkingLevel;
 	/** The user's thinking selector: `auto` while auto mode picks the effort, else `thinkingLevel`. */
 	configuredThinkingLevel?: ConfiguredThinkingLevel;
-	/** Selectors the active model accepts, as omp's thinking selector lists them: `off`, `auto`, then its efforts. */
+	/** Selectors the active model accepts, as Shob's thinking selector lists them: `off`, `auto`, then its efforts. */
 	thinkingLevels?: ConfiguredThinkingLevel[];
 	isStreaming?: boolean;
 	isCompacting?: boolean;
 	steeringMode?: QueueMode;
 	followUpMode?: QueueMode;
 	interruptMode?: InterruptMode;
-	/** Texts that, submitted alone, are omp's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`. */
+	/** Texts that, submitted alone, are Shob's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`. */
 	continueShortcuts?: string[];
 	sessionFile?: string;
 	sessionName?: string;
@@ -666,7 +666,7 @@ export interface ModelPickerRole {
 	auto?: boolean;
 }
 
-/** One row of omp's session model picker. */
+/** One row of Shob's session model picker. */
 export interface ModelPickerRow {
 	provider: string;
 	id: string;
@@ -833,7 +833,7 @@ export interface AvailableSlashCommand {
 	subcommands?: SlashSubcommand[];
 }
 
-/** OMP-native session entries in append order. */
+/** Native session entries in append order. */
 export interface SessionEntries {
 	entries: Record<string, unknown>[];
 	leafId: string | null;
@@ -1229,7 +1229,7 @@ export interface ReadyEvent {
 	supportsBashExcludeFromContext?: boolean;
 }
 
-/** Authoritative desktop Plan mode from the active OMP session. */
+/** Authoritative desktop Plan mode from the active Shob session. */
 export interface ShobPlanStateEvent {
 	type: "shob_plan_state";
 	enabled: boolean;
@@ -1247,12 +1247,12 @@ export type PromptStatus = "completed" | "aborted" | "error";
 /** Failure detail of a `prompt_result` with `status: "error"`. */
 export interface PromptError {
 	message: string;
-	/** Transient: resubmitting later may succeed (omp's own retries are exhausted). */
+	/** Transient: resubmitting later may succeed (Shob's own retries are exhausted). */
 	retryable: boolean;
 	provider?: string;
 	model?: string;
 	httpStatus?: number;
-	/** `cost_cap`: the session reached `session.maxCost` (`--max-cost`) and omp did not send the next request. */
+	/** `cost_cap`: the session reached `session.maxCost` (`--max-cost`) and Shob did not send the next request. */
 	code?: "cost_cap";
 }
 
@@ -2015,7 +2015,7 @@ export interface GetModelPickerParams {
 }
 
 export interface SetThinkingLevelParams {
-	/** `auto` lets omp pick the effort per turn. */
+	/** `auto` lets Shob pick the effort per turn. */
 	level: ConfiguredThinkingLevel;
 }
 

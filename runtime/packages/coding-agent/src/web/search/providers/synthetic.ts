@@ -5,7 +5,7 @@
  * Endpoint: POST https://api.synthetic.new/v2/search
  */
 
-import { type ApiKey, type AuthStorage, type FetchImpl, getEnvApiKey, withAuth } from "@oh-my-pi/pi-ai";
+import { type ApiKey, type AuthStorage, type FetchImpl, getEnvApiKey, withAuth } from "@shob/ai";
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
 import { formatQuery, parseSearchQuery } from "../query";
@@ -78,7 +78,7 @@ export async function searchSynthetic(params: SearchParamsWithFetch): Promise<Se
 		{
 			signal: params.signal,
 			missingKeyMessage:
-				"Synthetic credentials not found. Set SYNTHETIC_API_KEY or login with 'omp /login synthetic'.",
+				"Synthetic credentials not found. Set SYNTHETIC_API_KEY or sign in to Synthetic from Shob.",
 		},
 	);
 	const sources: SearchSource[] = [];

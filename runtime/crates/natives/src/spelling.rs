@@ -1,12 +1,12 @@
 //! macOS spelling (typo ranges, replacement guesses) and autocorrection
-//! services. Word completion lives in `omp_predict::apple` behind
+//! services. Word completion lives in `shob_predict::apple` behind
 //! `TextPredictor`.
 //!
 //! `AppleSpell` exposes UTF-16 ranges through [`NSSpellChecker`]. JavaScript
 //! strings use the same indexing unit, so ranges cross N-API without remapping.
 //! Other platforms expose the same API as an unavailable, no-op backend.
 //! All `AppKit` work runs serially on the one process-wide spelling thread in
-//! `omp_predict::apple::appkit` (shared with the `apple` word-completion
+//! `shob_predict::apple::appkit` (shared with the `apple` word-completion
 //! engine) so the singleton keeps a stable thread identity.
 
 use napi_derive::napi;
@@ -23,12 +23,12 @@ pub struct SpellingRange {
 #[cfg(target_os = "macos")]
 mod platform {
 	use napi::{Error, Result, Status};
-	use omp_predict::apple::appkit;
+	use shob_predict::apple::appkit;
 
 	use super::SpellingRange;
 
 	/// Run `work` on the process-wide `AppKit` spelling thread (owned by
-	/// `omp_predict::apple::appkit`, shared with the `apple` engine).
+	/// `shob_predict::apple::appkit`, shared with the `apple` engine).
 	pub async fn run<T: Send + 'static>(
 		work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 	) -> Result<T> {
@@ -90,7 +90,7 @@ pub async fn macos_autocorrect_word(
 ) -> napi::Result<Option<String>> {
 	#[cfg(target_os = "macos")]
 	{
-		platform::run(move || omp_predict::apple::appkit::correction(&text, start, length)).await
+		platform::run(move || shob_predict::apple::appkit::correction(&text, start, length)).await
 	}
 	#[cfg(not(target_os = "macos"))]
 	{
@@ -114,7 +114,7 @@ pub async fn macos_spelling_guesses(
 ) -> napi::Result<Vec<String>> {
 	#[cfg(target_os = "macos")]
 	{
-		platform::run(move || omp_predict::apple::appkit::guesses(&text, start, length)).await
+		platform::run(move || shob_predict::apple::appkit::guesses(&text, start, length)).await
 	}
 	#[cfg(not(target_os = "macos"))]
 	{

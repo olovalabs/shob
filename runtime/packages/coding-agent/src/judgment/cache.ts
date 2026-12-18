@@ -30,9 +30,9 @@ import {
 	type JudgmentResult,
 	type Question,
 	type Questions,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { isEmbeddedImageContent } from "@oh-my-pi/pi-ai/images/shared";
+} from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { isEmbeddedImageContent } from "@shob/ai/images/shared";
 import {
 	checkpointWal,
 	getDbBusyTimeoutMs,
@@ -43,7 +43,7 @@ import {
 	openSqliteDatabaseSync,
 	postmortem,
 	stableStringifyJson,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 
 import { pingJudgmentDaemon } from "../daemon/modules/judgment";
 import { initializeJudgmentCache } from "./cache-schema";

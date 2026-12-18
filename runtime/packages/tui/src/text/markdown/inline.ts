@@ -2,7 +2,7 @@
  * Inline Markdown → one styled string (may hold `\n` from hard breaks and
  * soft line breaks; the block renderer wraps it).
  */
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { TspSpan } from "@shob/wire";
 import { SgrState, sgrParams } from "../ansi";
 import { type LatexOptions, latexToUnicode } from "../latex";
 import { visibleWidth } from "../width";

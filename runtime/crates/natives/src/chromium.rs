@@ -62,7 +62,7 @@ pub fn chromium_device_id() -> String {
 mod imp {
 	use std::{collections::HashSet, ptr, ptr::with_exposed_provenance_mut};
 
-	use omp_builtins::proc_sys as sys;
+	use shob_builtins::proc_sys as sys;
 	use windows_sys::{
 		Win32::{
 			Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError, HWND, LPARAM, LocalFree},
@@ -259,8 +259,8 @@ mod imp {
 
 	use objc2_app_kit::NSRunningApplication;
 	use objc2_core_foundation::{CFRetained, CFString, CFType};
-	use omp_builtins::proc_sys::{self as sys, PATH_CAPACITY};
-	use omp_shell::sys::proc::{self, ProcState};
+	use shob_builtins::proc_sys::{self as sys, PATH_CAPACITY};
+	use shob_shell::sys::proc::{self, ProcState};
 
 	use super::ChromiumProcess;
 
@@ -350,8 +350,8 @@ mod imp {
 mod imp {
 	use std::{ffi::OsStr, fs, os::unix::fs::MetadataExt, path::PathBuf};
 
-	use omp_builtins::proc_sys as sys;
-	use omp_shell::sys::proc::{self, ProcState};
+	use shob_builtins::proc_sys as sys;
+	use shob_shell::sys::proc::{self, ProcState};
 
 	use super::ChromiumProcess;
 

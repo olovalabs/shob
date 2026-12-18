@@ -66,8 +66,8 @@ import type {
 	UsageLimit,
 	UsageReport,
 	UsageResetCreditDetail,
-} from "@oh-my-pi/pi-ai";
-import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
+} from "@shob/ai";
+import { matchesUsageAccount } from "@shob/ai/auth/usage-report";
 import type { ResetAutoRedeemMode, ResetWindow, ResetWindowModes } from "./settings";
 import { reportMatchesActiveAccount } from "../slash-commands/helpers/active-oauth-account";
 

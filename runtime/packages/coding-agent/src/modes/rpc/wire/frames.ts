@@ -25,7 +25,7 @@ export const frameDefs = {
 	),
 	ShobPlanStateEvent: doc(
 		{ type: "'shob_plan_state'", enabled: "boolean" },
-		"Authoritative desktop Plan mode from the active OMP session.",
+		"Authoritative desktop Plan mode from the active Shob session.",
 	),
 	ShobPlanReviewEvent: doc(
 		{ type: "'shob_plan_review'", revision: "string", markdown: "string" },
@@ -38,10 +38,10 @@ export const frameDefs = {
 			"provider?": "string",
 			"model?": "string",
 			"httpStatus?": "number.integer",
-			retryable: doc("boolean", "Transient: resubmitting later may succeed (omp's own retries are exhausted)."),
+			retryable: doc("boolean", "Transient: resubmitting later may succeed (Shob's own retries are exhausted)."),
 			"code?": doc(
 				"'cost_cap'",
-				"`cost_cap`: the session reached `session.maxCost` (`--max-cost`) and omp did not send the next request.",
+				"`cost_cap`: the session reached `session.maxCost` (`--max-cost`) and Shob did not send the next request.",
 			),
 		},
 		'Failure detail of a `prompt_result` with `status: "error"`.',

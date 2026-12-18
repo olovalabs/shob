@@ -2,7 +2,7 @@
  * Theme colors → SGR at the terminal's color depth, plus the hex math theme
  * resolution needs (defaults, luminance, palette slots).
  */
-import { colorLuma, hexToOklch, hueDistance, paletteToRgb, rgbToHex } from "@oh-my-pi/pi-utils/color";
+import { colorLuma, hexToOklch, hueDistance, paletteToRgb, rgbToHex } from "@shob/utils/color";
 import type { TerminalCapabilities } from "../driver/contract";
 import type { ColorValue } from "./schema";
 

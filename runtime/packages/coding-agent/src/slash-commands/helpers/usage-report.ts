@@ -1,5 +1,5 @@
-import type { UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { UsageLimit, UsageReport } from "@shob/ai";
+import { sanitizeText } from "@shob/utils";
 import type { OAuthAccountIdentity } from "../../session/auth-storage";
 import { type AiuTotals, formatAiuCredits } from "../../session/aiu-billing";
 import {

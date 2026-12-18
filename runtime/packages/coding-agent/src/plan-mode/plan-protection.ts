@@ -1,4 +1,4 @@
-import { getReadToolPath, type ProtectedToolContext } from "@oh-my-pi/pi-agent-core/compaction/tool-protection";
+import { getReadToolPath, type ProtectedToolContext } from "@shob/agent-core/compaction/tool-protection";
 import { InternalUrlRouter } from "../internal-urls/router";
 
 /** Canonical plan alias every session's `local://` root resolves. */

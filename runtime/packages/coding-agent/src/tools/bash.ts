@@ -13,7 +13,7 @@ import { persistedShellTrace } from "./shell-viz";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import type {
 	AgentTool,
 	AgentToolContext,
@@ -22,8 +22,8 @@ import type {
 	ToolApprovalDecision,
 	ToolApprovalQuery,
 	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+} from "@shob/agent-core";
+import type { ImageContent } from "@shob/ai";
 import {
 	analyzeBashApproval,
 	type ApprovalAndClause,
@@ -34,8 +34,8 @@ import {
 	type ShellCommands,
 	ShellDeadline,
 	shellBuiltins,
-} from "@oh-my-pi/pi-natives";
-import { $which, isEnoent, logger, prompt, spillUrl } from "@oh-my-pi/pi-utils";
+} from "@shob/natives";
+import { $which, isEnoent, logger, prompt, spillUrl } from "@shob/utils";
 import {
 	compileNotifyPattern,
 	FOREGROUND_WINDOW_MS,
@@ -82,7 +82,7 @@ import { quotePosixArgument } from "../utils/shell-quote";
 import type { ToolSession } from ".";
 import { owningSessionId } from "./session-id";
 import { canToolAllowAvoidPrompt, truncateForPrompt } from "./approval";
-import type { ShellTrace } from "@oh-my-pi/pi-wire";
+import type { ShellTrace } from "@shob/wire";
 import { applyPatchShellInput } from "./bash-apply-patch";
 import { hostCommandUrls, urlBacking } from "./bash-host-urls";
 import { bashInterception } from "./bash-interceptor";
@@ -1256,7 +1256,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const sessionId = owningSessionId(this.session) ?? "";
 		return {
 			...sessionShellEnv({ id: sessionId, file: this.session.getSessionFile() }),
-			// Membership tag for processes the call leaves running, scoped to this omp process
+			// Membership tag for processes the call leaves running, scoped to this Shob process
 			// (session-processes.ts).
 			[BASH_SESSION_ENV]: bashSessionTag(sessionId),
 			PI_TOOL_CALL_ID: toolCallId,
@@ -2186,7 +2186,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 
 		// A timeout of 0 is an explicit long-running-command contract: the user
-		// must still cancel the call or job, but OMP does not impose a deadline.
+		// must still cancel the call or job, but Shob does not impose a deadline.
 		// A positive `tools.maxTimeout` caps it like any other value (#21164).
 		const requestedTimeoutSec = rawTimeout ?? TOOL_TIMEOUTS.bash.default;
 		const timeoutDisabled = requestedTimeoutSec === 0 && !(maxTimeout > 0);

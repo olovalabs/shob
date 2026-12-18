@@ -1,4 +1,4 @@
-import { Snowflake } from "@oh-my-pi/pi-utils";
+import { Snowflake } from "@shob/utils";
 
 /** Settlement callbacks of one in-flight host round trip. */
 export interface HostRequestHandlers<T> {

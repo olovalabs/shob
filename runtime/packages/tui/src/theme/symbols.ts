@@ -2,9 +2,9 @@
  * Symbol presets: the glyph tables (`data/symbols.json`) and the
  * `SymbolSet` a theme hands painters.
  */
-// The logger subpath, not the `@oh-my-pi/pi-utils` barrel (which loads the native addon):
+// The logger subpath, not the `@shob/utils` barrel (which loads the native addon):
 // key-hint formatting reads these tables on addon-free CLI paths (`omp --help`).
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import * as logger from "@shob/utils/logger";
 import { type BoxGlyphs, CONSERVATIVE_EMOJI, type EmojiSupport, type SymbolSet } from "./contract";
 import SYMBOL_DATA from "./data/symbols.json" with { type: "json" };
 import { unicodeCompactionGlyphs } from "./compaction-symbols";

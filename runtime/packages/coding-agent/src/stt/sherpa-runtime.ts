@@ -5,7 +5,7 @@ import {
 	getTinyModelsCacheDir,
 	resolveRuntimeModule,
 	type RuntimeInstallPhase,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import type { SpeechDetector } from "./endpointer";
 
 /** Native speech package installed by the shared STT runtime loader. */

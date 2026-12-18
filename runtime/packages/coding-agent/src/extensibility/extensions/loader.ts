@@ -4,9 +4,9 @@
 import type * as fs1 from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import * as zod from "@oh-my-pi/omptype/zod";
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
+import { type } from "@shob/types";
+import * as zod from "@shob/types/zod";
+import type { ThinkingLevel } from "@shob/agent-core";
 import type {
 	ImageContent,
 	Model,
@@ -15,9 +15,9 @@ import type {
 	ServiceTierFamily,
 	TextContent,
 	TSchema,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import { type KeyId } from "../../config/keybindings/key-id";
-import { hasFsCode, isEacces, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { hasFsCode, isEacces, isEnoent, logger } from "@shob/utils";
 import { type ExtensionModule, extensionModuleCapability } from "../../capability/extension-module";
 import { type Hook, hookCapability } from "../../capability/hook";
 import { isServiceTierFamily, isServiceTierForFamily } from "../../config/service-tier";
@@ -35,7 +35,7 @@ import { InternalUrlRouter } from "../../internal-urls/router";
 import { EventBus } from "../../utils/event-bus";
 import * as TypeBox from "../legacy-typebox";
 import { resolveExtensionDirectory } from "./directory-resolution";
-import { installLegacyPiSpecifierShim, loadLegacyPiModule } from "../plugins/legacy-pi-compat";
+import { installLegacyPiSpecifierShim, loadLegacyPiModule } from "../plugins/legacy-extension-compat";
 import { getEnabledPlugins, resolvePluginExtensionPaths } from "../plugins/loader";
 
 import { resolvePath, withHostGuard } from "../utils";
@@ -350,7 +350,7 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 		}
 		// `=== true`: inherited keys such as `constructor` are not reserved.
 		if (STANDARD_LINK_SCHEMES[normalized] === true || InternalUrlRouter.instance().isBuiltin(normalized)) {
-			throw new Error(`registerLinkScheme: "${scheme}" is reserved for standard or omp-internal links`);
+			throw new Error(`registerLinkScheme: "${scheme}" is reserved for standard or Shob-internal links`);
 		}
 		if (!this.extension.linkSchemes.includes(normalized)) this.extension.linkSchemes.push(normalized);
 	}
@@ -382,7 +382,7 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 			);
 		}
 		if (id === NATIVE_TODO_BACKEND) {
-			throw new Error(`Todo backend id "${id}" is reserved for omp's own todo list`);
+			throw new Error(`Todo backend id "${id}" is reserved for Shob's own todo list`);
 		}
 		for (const field of ["label", "description"] as const) {
 			const text = definition[field];

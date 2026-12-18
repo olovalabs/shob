@@ -7,7 +7,7 @@
  * subagent's sandbox from a crashed run's leftover instead of deleting both.
  */
 import * as path from "node:path";
-import * as natives from "@oh-my-pi/pi-natives";
+import * as natives from "@shob/natives";
 import { $ } from "bun";
 
 const { IsoBackendKind } = natives;
@@ -128,7 +128,7 @@ export const RETAINED_BACKEND_FILE = ".omp-retained-backend.json";
  *
  * Notably absent: ZFS clones also need dataset-aware teardown, but `isoStop`
  * locates the dataset by its recorded mountpoint property, which no longer
- * matches after the retain rename — that needs omp-iso mount-table support
+ * matches after the retain rename — that needs shob-iso mount-table support
  * before a sidecar here could help.
  */
 export function needsNativeTeardown(backend: unknown): backend is number {

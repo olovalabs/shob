@@ -1,13 +1,13 @@
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
-import { type FsError, hasFsCode, isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@oh-my-pi/pi-utils/loop-phase";
-import { peekFileEnds } from "@oh-my-pi/pi-utils/peek-file";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import { toError } from "@oh-my-pi/pi-utils/type-guards";
+import { getSessionsDir } from "@shob/utils/dirs";
+import { type FsError, hasFsCode, isEnoent } from "@shob/utils/fs-error";
+import * as logger from "@shob/utils/logger";
+import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@shob/utils/loop-phase";
+import { peekFileEnds } from "@shob/utils/peek-file";
+import { Snowflake } from "@shob/utils/snowflake";
+import { toError } from "@shob/utils/type-guards";
 import { claimLease, type LeaseHandle, localLeaseHeld, probeSessionLeases, updateSessionOwner } from "./lease-client";
 export {
 	isSessionLeaseHeld,

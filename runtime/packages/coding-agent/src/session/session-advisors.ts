@@ -11,7 +11,7 @@ import {
 	TERMINAL_TOOL_RESULT_ABORT_REASON,
 	ThinkingLevel,
 	type ToolCallContext,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import {
 	canReplayRemoteCompaction,
 	type CompactionResult,
@@ -26,7 +26,7 @@ import {
 	type SessionMessageEntry,
 	shouldCompact,
 	shouldUseProviderNativeCompaction,
-} from "@oh-my-pi/pi-agent-core/compaction";
+} from "@shob/agent-core/compaction";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -37,12 +37,12 @@ import type {
 	ProviderSessionState,
 	ServiceTier,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { completeSimple, isUsageLimitOutcome, resolveModelServiceTier, streamSimple } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { modelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { extractHttpStatusFromError, logger, prompt } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { completeSimple, isUsageLimitOutcome, resolveModelServiceTier, streamSimple } from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { extractProviderRetryHint } from "@shob/ai/utils/retry-after";
+import { modelsAreEqual } from "@shob/catalog/models";
+import { extractHttpStatusFromError, logger, prompt } from "@shob/utils";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import {
 	ADVISOR_SYNC_BACKLOG_MODES,

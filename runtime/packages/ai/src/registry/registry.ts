@@ -1,4 +1,4 @@
-import { authProviders } from "@oh-my-pi/pi-catalog/compat/auth";
+import { authProviders } from "@shob/catalog/compat/auth";
 import { amazonBedrockTransport } from "./amazon-bedrock";
 import { bedrockMantleTransport } from "./bedrock-mantle";
 import { buildProviderDefinition, type ProviderTransport } from "./build";
@@ -24,7 +24,7 @@ const TRANSPORTS: Record<string, ProviderTransport> = {
 
 /**
  * The single per-provider list, derived from the compiled auth stratum
- * (`@oh-my-pi/pi-catalog` `rules/auth/*.kdl`) in `/login` display order.
+ * (`@shob/catalog` `rules/auth/*.kdl`) in `/login` display order.
  * Adding a provider = one new `auth/<id>.kdl` (plus a `TRANSPORTS` entry when
  * it shapes requests in code). Every legacy structure (env map, login list,
  * refresh/login dispatch, CLI callback maps) derives from this registry.

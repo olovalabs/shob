@@ -56,7 +56,7 @@ mod imp {
 		fmt::strtime::{BrokenDownTime, Config},
 		tz::TimeZone,
 	};
-	use omp_vfs::{BlockingFs, FileType, Metadata, StatFs};
+	use shob_vfs::{BlockingFs, FileType, Metadata, StatFs};
 	use thiserror::Error;
 	use uucore::{
 		display::Quotable,

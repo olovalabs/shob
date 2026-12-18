@@ -4,7 +4,7 @@
 //!
 //! Every filesystem access goes through the shell's [`BlockingFs`], so
 //! `scheme://` paths work as sources and destinations. Kernel fast paths
-//! (copy-on-write clones through [`omp_iso::cow`], `copy_file_range`,
+//! (copy-on-write clones through [`shob_iso::cow`], `copy_file_range`,
 //! `SEEK_DATA` sparse copies) only run when both ends are native host files;
 //! other pairs stream through the provider's handles. Diagnostics follow GNU
 //! cp.
@@ -21,7 +21,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser, value_parser};
-use omp_vfs::{
+use shob_vfs::{
 	BlockingFs, CanonicalizeOptions, DirOptions, File, FileId, FileTime, Metadata, MissingHandling,
 	NodeKind, OpenOptions, Permissions, ResolveMode, SymlinkKind, child_path, decode_segment, file_name,
 	is_virtual_path, join_path, normalize_lexically, parent_path, url_scheme,
@@ -98,7 +98,7 @@ enum OverwriteMode {
 }
 
 /// Possible arguments for `--reflink`; clones go through
-/// [`omp_iso::cow::clone_file`].
+/// [`shob_iso::cow::clone_file`].
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 enum ReflinkMode {
 	Always,
@@ -1249,7 +1249,7 @@ fn check_target_directory(host: &Host, dir: &Path) -> CopyResult<()> {
 	match host.fs().metadata(host.resolve(dir)) {
 		Ok(metadata) if metadata.is_dir() => Ok(()),
 		Ok(_) => Err(CpError::IoErrContext(
-			omp_vfs::not_a_directory(),
+			shob_vfs::not_a_directory(),
 			format!("target directory {}", dir.quote()),
 		)),
 		Err(error) => Err(CpError::IoErrContext(error, format!("target directory {}", dir.quote()))),
@@ -2601,7 +2601,7 @@ fn copy_helper(
 	let dest_fs = host.resolve(dest);
 	if path_ends_with_terminator(dest) && !filesystem.is_dir(&dest_fs) {
 		let error = if filesystem.exists(&dest_fs) {
-			omp_vfs::not_a_directory()
+			shob_vfs::not_a_directory()
 		} else {
 			io::Error::new(io::ErrorKind::NotFound, "No such file or directory")
 		};
@@ -2815,7 +2815,7 @@ fn copy_data(
 	if clone_by_path {
 		// The clone creates `dest` without the filesystem facade.
 		filesystem.note_change(&dest_fs);
-		match omp_iso::cow::clone_file(&source_fs, &dest_fs) {
+		match shob_iso::cow::clone_file(&source_fs, &dest_fs) {
 			Ok(()) => {
 				if !matches!(options.attributes.timestamps, Preserve::Yes { .. }) {
 					filesystem
@@ -2884,9 +2884,9 @@ fn copy_data(
 			if device.is_some_and(|device| state.clone_unsupported.contains(&device)) {
 				reflink_debug = OffloadReflinkDebug::Unsupported;
 				false
-			} else if let Err(error) = omp_iso::cow::clone_open(source_native, dest_native) {
-				if omp_iso::cow::is_unsupported(&error)
-					&& !omp_iso::cow::is_cross_device(&error)
+			} else if let Err(error) = shob_iso::cow::clone_open(source_native, dest_native) {
+				if shob_iso::cow::is_unsupported(&error)
+					&& !shob_iso::cow::is_cross_device(&error)
 					&& let Some(device) = device
 				{
 					state.clone_unsupported.insert(device);
@@ -2984,7 +2984,7 @@ fn copy_data(
 fn verify_target_type(host: &Host, target: &Path, target_type: TargetType) -> CopyResult<()> {
 	match (target_type, host.fs().metadata(host.resolve(target))) {
 		(TargetType::Directory, Ok(metadata)) if !metadata.is_dir() => Err(CpError::IoErrContext(
-			omp_vfs::not_a_directory(),
+			shob_vfs::not_a_directory(),
 			format!("target {}", target.quote()),
 		)),
 		(TargetType::Directory, Err(error)) => {
@@ -3835,7 +3835,7 @@ mod tests {
 			acl.extend(permissions.to_le_bytes());
 			acl.extend(u32::MAX.to_le_bytes());
 		}
-		if let Err(error) = omp_vfs::BlockingFs::native().set_xattr(
+		if let Err(error) = shob_vfs::BlockingFs::native().set_xattr(
 			path("shared"),
 			"system.posix_acl_default",
 			&acl,

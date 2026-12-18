@@ -6,7 +6,7 @@
  * across every caller instead of spawning, and logging, one daemon per dial.
  */
 import * as fs from "node:fs/promises";
-import { errorMessage, isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+import { errorMessage, isEnoent, isRecord } from "@shob/utils";
 import { daemonDir, daemonEndpoint, daemonStartFailurePath, daemonTcpAddress } from "./paths";
 import { DAEMON_DIR_ENV, DAEMON_TCP_ENV } from "./protocol";
 
@@ -106,7 +106,7 @@ export function describeStartFailure(failure: DaemonStartFailure): string {
 		hint = ` The runtime dir must be on a local filesystem that supports Unix sockets; set ${DAEMON_DIR_ENV} to move it.`;
 	}
 	return (
-		`The omp daemon failed to start${times} at ${failure.address}: ${failure.message}${code}. ` +
+		`The Shob runtime daemon failed to start${times} at ${failure.address}: ${failure.message}${code}. ` +
 		`Runtime dir: ${daemonDir()}.${hint}`
 	);
 }

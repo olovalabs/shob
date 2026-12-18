@@ -1,4 +1,4 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@shob/agent-core";
 import type { Settings } from "../config/settings";
 import { type GhCommandOptions, github } from "../utils/github";
 import type { ToolSession } from ".";

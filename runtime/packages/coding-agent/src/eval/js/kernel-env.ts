@@ -20,7 +20,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { $which, errorMessage, getBunStubDir, isCompiledBinary, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { $which, errorMessage, getBunStubDir, isCompiledBinary, isEnoent, logger } from "@shob/utils";
 import { resolvePathKey } from "../py/runtime";
 import { TOUCH_ID_ENV, TOUCH_SOCK_ENV, TOUCH_SYNC_ENV } from "../touch-hook/env";
 

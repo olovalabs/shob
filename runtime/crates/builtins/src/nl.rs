@@ -559,7 +559,7 @@ impl Stop {
 	/// Classifies an input failure; a cancelled provider read is the shell's
 	/// abort, not an error in the operand.
 	fn read(error: io::Error) -> Self {
-		if omp_vfs::is_cancelled(&error) { Self::Cancelled } else { Self::Read(error) }
+		if shob_vfs::is_cancelled(&error) { Self::Cancelled } else { Self::Read(error) }
 	}
 
 	fn write(error: io::Error) -> Self {

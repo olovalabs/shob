@@ -1,7 +1,7 @@
 mod common;
 
 use common::{DiskWriter, Workspace};
-use omp_edit::{EditMode, modes::sloppy::parse::extract_inline_sloppy_regions};
+use shob_edit::{EditMode, modes::sloppy::parse::extract_inline_sloppy_regions};
 
 #[tokio::test]
 async fn retired_actions_are_not_recovered_on_any_target_spelling() {

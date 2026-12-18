@@ -9,9 +9,9 @@
  * timeout submits the form's preselected values.
  */
 
-import { type as arkType } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
+import { type as arkType } from "@shob/types";
+import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@shob/agent-core";
+import type { ImageContent, TextContent } from "@shob/ai";
 import { actionKey, formatKeyHint } from "../ui/keys/hints";
 import {
 	cardContext,
@@ -41,7 +41,7 @@ import { disambiguateDisplayLabels } from "../utils/render-utils";
 import { earlierCalls, everyCall, type FileTouchingTool } from "./earlier-calls";
 import type { AskToolDetails } from "./details/ask";
 import { ToolError } from "./tool-errors";
-import { isRecord, logger, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, prompt, untilAborted } from "@shob/utils";
 import type {
 	ExtensionFormDialogResult,
 	ExtensionUIContext,
@@ -61,7 +61,7 @@ import { vocalizer } from "../tts/vocalizer";
 import { describeAttachedImagesForTextModel, shouldDescribeImagesForTextModel } from "../utils/image-vision-fallback";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 
 /** Returned to a headless fork's model instead of aborting its run. */
 const HEADLESS_FORK_ASK_ERROR = prompt.render(askHeadlessForkMessage);

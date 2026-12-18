@@ -8,8 +8,8 @@
  * and server-to-client asks arrive as `input_required` results instead of
  * JSON-RPC requests.
  */
-import { type } from "@oh-my-pi/omptype";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { isRecord } from "@shob/utils";
 import type { MCPClientCapabilities, MCPImplementation, MCPServerCapabilities } from "./types";
 
 /** Protocol revision sent on every request. */

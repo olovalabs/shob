@@ -1,11 +1,11 @@
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { postmortem, untilAborted } from "@oh-my-pi/pi-utils";
-import type { DesktopCapabilities } from "@oh-my-pi/pi-natives";
-import { closeDesktopEventTaps, desktopEscapeStops, forgetDesktopEscapeStops } from "@oh-my-pi/pi-natives/desktop";
-import { withTimeout } from "@oh-my-pi/pi-utils/async";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import type { AgentToolContext } from "@shob/agent-core";
+import { postmortem, untilAborted } from "@shob/utils";
+import type { DesktopCapabilities } from "@shob/natives";
+import { closeDesktopEventTaps, desktopEscapeStops, forgetDesktopEscapeStops } from "@shob/natives/desktop";
+import { withTimeout } from "@shob/utils/async";
+import * as logger from "@shob/utils/logger";
+import { Snowflake } from "@shob/utils/snowflake";
+import { workerHostEntry } from "@shob/utils/worker-host";
 import {
 	type ApprovalContextSource,
 	type ApprovalPolicy,

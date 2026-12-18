@@ -7,7 +7,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::{BlockingFs, File, TempOptions};
+use shob_vfs::{BlockingFs, File, TempOptions};
 
 /// Writes `contents` to a fresh temporary file beside `target`, copies the
 /// existing target's permissions onto it, then renames it over the target so
@@ -54,10 +54,10 @@ fn write_and_swap(
 /// with `create_new`, retrying on collision. The temp file gets the default
 /// creation mode so a new target ends up with ordinary permissions.
 fn create_sibling_temp(fs: &BlockingFs, target: &Path, tag: &str) -> io::Result<(PathBuf, File)> {
-	let dir = omp_vfs::parent_path(target)
+	let dir = shob_vfs::parent_path(target)
 		.filter(|p| !p.is_empty())
 		.unwrap_or_else(|| Path::new("."));
-	let base = omp_vfs::file_name(target);
+	let base = shob_vfs::file_name(target);
 	let base = base.as_deref().unwrap_or(OsStr::new(tag)).to_string_lossy();
 	let options = TempOptions::new()
 		.prefix(format!(".{base}.{tag}."))

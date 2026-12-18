@@ -1,10 +1,10 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import type { PipeStreams } from "@oh-my-pi/pi-natives";
-import { isRecord, logger, truncate } from "@oh-my-pi/pi-utils";
+import type { ImageContent } from "@shob/ai";
+import type { PipeStreams } from "@shob/natives";
+import { isRecord, logger, truncate } from "@shob/utils";
 import { collapseCommand } from "../cli/ps-model";
 import type { StructuredSubagentOutput } from "../task/task-details";
 import type { OutputMeta } from "../tools/output-meta-format";
-import type { ShellTrace } from "@oh-my-pi/pi-wire";
+import type { ShellTrace } from "@shob/wire";
 import { IrcBus } from "../irc/bus";
 import { deriveJobSlug, sanitizeJobSlug } from "./job-id";
 import type { JobOutputSet, JobResultTail } from "./job-output";

@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@shob/natives/vcs";
 import type { AutocompleteItem } from "../autocomplete/autocomplete";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import { logger, prompt } from "@shob/utils";
 import type { ExtensionContext, ExtensionFactory } from "../extensibility/extensions";
 import commandResumeTemplate from "./command-resume.md" with { type: "text" };
 import { currentResults, findBaselineMetric } from "./results-data";

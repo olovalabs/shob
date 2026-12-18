@@ -1,6 +1,6 @@
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { untilAborted } from "@oh-my-pi/pi-utils";
-import { parseHTML } from "@oh-my-pi/pi-utils/dom";
+import type { AuthStorage } from "@shob/ai";
+import { untilAborted } from "@shob/utils";
+import { parseHTML } from "@shob/utils/dom";
 import type { Page } from "puppeteer-core";
 import type { SearchResponse } from "../types";
 import { SearchProviderError } from "../../../web/search/types";

@@ -3,7 +3,7 @@ import {
 	archiveFormatFromPath,
 	parseArchivePathCandidates,
 	sniffArchiveFormat,
-} from "@oh-my-pi/pi-utils/ar";
+} from "@shob/utils/ar";
 import type { ToolSession } from "../sdk";
 import { resolveReadPath } from "./path-utils";
 import {

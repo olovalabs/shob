@@ -130,7 +130,7 @@ fn publish(entries: Vec<FileEntry>, log: &Logger) -> Arc<Flists> {
 }
 
 fn open_tree(path: &Path) -> Tree {
-	Tree::open(&omp_vfs::BlockingFs::native(), path, &TreeOpts::default()).unwrap()
+	Tree::open(&shob_vfs::BlockingFs::native(), path, &TreeOpts::default()).unwrap()
 }
 
 fn trees_for(dest: &Path) -> DestTrees {

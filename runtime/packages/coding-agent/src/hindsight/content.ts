@@ -9,7 +9,7 @@
  *   - retention transcript framing
  */
 
-import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
+import { countTokens, Encoding } from "@shob/natives";
 
 export interface HindsightMessage {
 	role: string;

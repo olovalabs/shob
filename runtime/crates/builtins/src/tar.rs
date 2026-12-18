@@ -62,7 +62,7 @@ use std::{
 use ::tar::{Archive, Builder, EntryType, Header};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use jiff::tz::TimeZone;
-use omp_vfs::{BlockingFs, FileId, FileTime, Metadata, OpenOptions, Permissions};
+use shob_vfs::{BlockingFs, FileId, FileTime, Metadata, OpenOptions, Permissions};
 
 use crate::{
 	host::{
@@ -498,7 +498,7 @@ fn stream_failure(host: &mut Host, archive: &OsStr, what: &str, err: &io::Error)
 	if host.sigpipe_hit() {
 		return 2;
 	}
-	if omp_vfs::is_cancelled(err) || host.is_cancelled() {
+	if shob_vfs::is_cancelled(err) || host.is_cancelled() {
 		return INTERRUPTED_EXIT_CODE;
 	}
 	if err.kind() == ErrorKind::UnexpectedEof || err.to_string().contains("entire block") {
@@ -780,7 +780,7 @@ fn operand_path(host: &Host, base: Option<&Path>, name: &OsStr) -> PathBuf {
 		Some(base)
 			if !path.is_absolute()
 				&& !os_bytes_lossy(name).starts_with(b"/")
-				&& !omp_vfs::is_virtual_path(path) =>
+				&& !shob_vfs::is_virtual_path(path) =>
 		{
 			base.join(path)
 		},
@@ -981,7 +981,7 @@ impl Lister {
 /// Where the archive bytes go.
 enum Sink {
 	Stdout(StreamWriter),
-	File(BufWriter<omp_vfs::File>),
+	File(BufWriter<shob_vfs::File>),
 }
 
 impl Write for Sink {
@@ -1141,7 +1141,7 @@ fn append_named<W: Write>(
 /// A file's data as the archive records it: exactly `remaining` bytes, zero
 /// padded when the file shrinks or fails to read.
 struct FileData {
-	file:      omp_vfs::File,
+	file:      shob_vfs::File,
 	remaining: u64,
 	missing:   u64,
 	error:     Option<io::Error>,
@@ -1154,7 +1154,7 @@ impl Read for FileData {
 			return Ok(0);
 		}
 		if self.cancel.load(Ordering::Relaxed) {
-			return Err(omp_vfs::cancelled());
+			return Err(shob_vfs::cancelled());
 		}
 		let want = buf.len().min(usize::try_from(self.remaining).unwrap_or(usize::MAX));
 		let buf = &mut buf[..want];
@@ -1367,7 +1367,7 @@ impl Creator<'_> {
 
 	fn add(&mut self, host: &mut Host, path: &Path, member: Vec<u8>, display: Vec<u8>) -> io::Result<()> {
 		if self.cancel.load(Ordering::Relaxed) {
-			return Err(omp_vfs::cancelled());
+			return Err(shob_vfs::cancelled());
 		}
 		if self.config.excluded(&member) {
 			return Ok(());
@@ -1798,7 +1798,7 @@ fn copy_member(data: &mut impl Read, out: &mut impl Write, cancel: &AtomicBool, 
 	let mut copied = 0;
 	loop {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(omp_vfs::cancelled());
+			return Err(shob_vfs::cancelled());
 		}
 		let read = match data.read(&mut buffer) {
 			Ok(0) => break,
@@ -2056,7 +2056,7 @@ impl Extractor {
 		let mut write_error = None;
 		loop {
 			if cancel.load(Ordering::Relaxed) {
-				return Err(omp_vfs::cancelled());
+				return Err(shob_vfs::cancelled());
 			}
 			let read = match data.read(&mut self.buffer) {
 				Ok(0) => break,

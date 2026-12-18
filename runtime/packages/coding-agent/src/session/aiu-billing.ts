@@ -1,4 +1,4 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 
 /** nano-AIU per AI credit. */
 export const NANO_AIU_PER_CREDIT = 1e9;

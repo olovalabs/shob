@@ -1,4 +1,4 @@
-import type { ZipPackage } from "@oh-my-pi/pi-utils/ar";
+import type { ZipPackage } from "@shob/utils/ar";
 
 /** Read an XML package part using its declared encoding. Parse errors identify the offending member. */
 export async function readXmlPart(zip: ZipPackage, path: string, rootName: string): Promise<Bun.XML.Node | undefined> {

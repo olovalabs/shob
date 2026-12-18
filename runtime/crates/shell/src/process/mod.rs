@@ -1,4 +1,4 @@
-//! `omp_shell::process`: the engine as a process shell.
+//! `shob_shell::process`: the engine as a process shell.
 //!
 //! [`main`] takes a shell's command line (`zsh [zsh options] …`,
 //! `bash [GNU long option] [option] …`, `sh …`; `argv[0]`'s base name picks
@@ -10,7 +10,7 @@
 //!
 //! Two callers: the `obash` binary (a standalone process; it adds its test
 //! modes on top of the pieces here) and `omp zsh|bash|sh`, which runs the
-//! shell inside Bun through omp-natives' `runShellMain`
+//! shell inside Bun through shob-natives' `runShellMain`
 //! ([`ProcessOptions::embedded`]). Embedded, the shell shares its process
 //! with a runtime that owns signal handlers and descriptors: see
 //! [`ProcessOptions::embedded`] for what changes.

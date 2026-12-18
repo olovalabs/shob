@@ -6,8 +6,8 @@
  * Gemini signs its reasoning in `thought` steps; those steps replay verbatim,
  * in the position Gemini produced them, ahead of the call or output they sign.
  */
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { calculateCost } from "@shob/catalog/models";
+import type { Effort } from "@shob/catalog/effort";
 import {
 	fetchWithRetry,
 	formatDuration,
@@ -15,8 +15,8 @@ import {
 	parseStreamingJson,
 	readSseJson,
 	USER_AGENT,
-} from "@oh-my-pi/pi-utils";
-import type { SseEventObserver } from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
+import type { SseEventObserver } from "@shob/utils";
 import * as AIError from "../error";
 import { requestGoogleAiUltraReconsent } from "../registry/oauth/google-ai-ultra-consent";
 import type {

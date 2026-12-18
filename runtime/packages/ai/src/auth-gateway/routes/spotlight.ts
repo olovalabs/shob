@@ -7,8 +7,8 @@
  * client for hours), backoff hints and cost header therefore reach the client intact. Failures of the gateway's own
  * use Cloud's error envelope, `{ error: <code>, message }`, which the Spotlight client already reads.
  */
-import { logger, USER_AGENT } from "@oh-my-pi/pi-utils";
-import { DEFAULT_SPOTLIGHT_URL, MAX_SPOTLIGHT_BODY_BYTES, STREAM_AUTH_PROVIDER } from "@oh-my-pi/pi-wire";
+import { logger, USER_AGENT } from "@shob/utils";
+import { DEFAULT_SPOTLIGHT_URL, MAX_SPOTLIGHT_BODY_BYTES, STREAM_AUTH_PROVIDER } from "@shob/wire";
 import { deterministicUuid } from "../../utils/deterministic-id";
 import { readBoundedRequestBody } from "../../utils/request-body";
 import { type AuthGatewayRouteOptions, gatewayRequestLogFields, resolveGatewayProviderKey } from "../dispatch";

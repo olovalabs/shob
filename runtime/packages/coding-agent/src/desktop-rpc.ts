@@ -1,7 +1,7 @@
 import { readSync, writeSync } from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { logger, postmortem } from "@oh-my-pi/pi-utils";
+import { logger, postmortem } from "@shob/utils";
 import { cfgOffline } from "./config/auxiliary-model-policy";
 import { Settings } from "./config/settings";
 import { claimRpcInput } from "./modes/rpc/rpc-input";
@@ -32,7 +32,7 @@ async function openSession(cwd: string, directory?: string, file?: string): Prom
 // before any session/store or extension initialization; a raw one-byte read
 // leaves any JSON frames already queued behind the activation byte intact.
 function waitForDesktopActivation(): boolean {
-	if (process.env.SHOB_OMP_PREWARM_TRACE === "1") {
+	if (process.env.SHOB_RUNTIME_PREWARM_TRACE === "1") {
 		writeSync(2, "[startup] desktop.rpc:waiting-for-activation\n");
 	}
 	const byte = Buffer.alloc(1);
@@ -68,7 +68,7 @@ export async function rpc(args: string[]): Promise<void> {
 	if (values.prewarm && !waitForDesktopActivation()) return;
 	const input = claimRpcInput();
 	const cwd = process.cwd();
-	// RPC is only the desktop transport; inherit the interactive OMP settings layers.
+	// RPC is only the desktop transport; inherit the interactive Shob settings layers.
 	const settings = await Settings.init({ cwd });
 	const approvalMode = values["approval-mode"];
 	if (approvalMode !== undefined) {
@@ -123,7 +123,7 @@ export async function rpc(args: string[]): Promise<void> {
 		await session.dispose();
 		throw new Error(created.modelFallbackMessage ?? "Unknown model");
 	}
-	// LSP is discoverable/mounted into bash by OMP's default TUI setup. Keep
+	// LSP is discoverable/mounted into bash by Shob's default TUI setup. Keep
 	// it top-level in desktop chat so both Build and Plan emit its typed result,
 	// without altering the rest of the tool command configuration.
 	const mounted = session.getMountedToolCommandNames();

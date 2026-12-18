@@ -1,5 +1,5 @@
 import { type MCPProgress, parseMCPProgress } from "../tools/mcp-progress";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { isRecord, logger } from "@shob/utils";
 import { MCPNotificationMethods } from "./types";
 
 /** Add request-scoped progress metadata without changing caller-owned objects. */

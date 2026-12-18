@@ -1,4 +1,4 @@
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { sanitizeText } from "@shob/utils";
 import type { AsyncJob } from "../../async/job-manager";
 import { jobOutputSources, primaryOutputSource } from "../../async/job-output";
 import type { AgentSession } from "../../session/agent-session";

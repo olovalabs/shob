@@ -4,7 +4,7 @@
  * running-agents roster for activity with no job entry.
  */
 
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@shob/agent-core";
 import { type ElapsedJobTail, unseenTerminalOutput } from "./wait-output";
 
 import {
@@ -23,7 +23,7 @@ import { parseConfiguredThinkingLevel } from "../thinking/levels";
 
 import type { ToolSession } from "../tools";
 
-import { formatDuration, formatNumber, isRecord } from "@oh-my-pi/pi-utils";
+import { formatDuration, formatNumber, isRecord } from "@shob/utils";
 import type { AgentActivitySnapshot, CancelOutcome, CoordinationDetails, JobSnapshot } from "../tools/details/wait";
 
 import { isWaitingPollDetails } from "../tools/details/wait";

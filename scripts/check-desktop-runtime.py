@@ -112,9 +112,9 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                XDG_CONFIG_HOME=str(root / "xdg-config"), XDG_DATA_HOME=str(root / "xdg-data"),
                XDG_STATE_HOME=str(root / "xdg-state"), XDG_CACHE_HOME=str(root / "xdg-cache"),
                APPDATA=str(root / "appdata"), LOCALAPPDATA=str(root / "localappdata"),
-               PI_CODING_AGENT_DIR=str(agent), PI_CONFIG_DIR=str(root / "config"),
-               PI_NATIVES_DIR=str(root / "natives"), OTEL_EXPORTER_OTLP_ENDPOINT=endpoint,
-               PI_OFFLINE="1", OMP_OFFLINE="1", OMP_DAEMON_DIR=str(root / "daemon"),
+               SHOB_CODING_AGENT_DIR=str(agent), SHOB_CONFIG_DIR=str(root / "config"),
+               SHOB_NATIVES_DIR=str(root / "natives"), OTEL_EXPORTER_OTLP_ENDPOINT=endpoint,
+               SHOB_OFFLINE="1", OMP_OFFLINE="1", OMP_DAEMON_DIR=str(root / "daemon"),
                NO_PROXY="127.0.0.1",
                HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
 
@@ -128,11 +128,11 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
     src = Path(__file__).resolve().parents[1]
     upstream, revision = (src / "runtime/UPSTREAM").read_text().splitlines()
     assert upstream == "https://github.com/can1357/oh-my-pi" and re.fullmatch(r"[0-9a-f]{40}", revision), (
-        "runtime/UPSTREAM must identify the OMP repository and a full commit SHA"
+        "runtime/UPSTREAM must identify the upstream repository and a full commit SHA"
     )
     version = json.loads((src / "runtime/packages/coding-agent/package.json").read_text())["version"]
     assert run("version").strip() == f"shob/{version}"
-    print(f"Checking vendored OMP {version} (upstream {revision})", flush=True)
+    print(f"Checking Shob runtime {version} (upstream {revision})", flush=True)
 
     for args in [[], ["--help"], ["tui"], ["settings"], ["models", "--json"], ["--mode", "rpc"], ["--print", "hello"]]:
         rejected = subprocess.run([binary, *args], cwd=project, env=env, input="",
@@ -140,7 +140,12 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
         assert rejected.returncode != 0, (args, rejected.stdout[:200])
     assert not Fixture.requests
     extension = root / "shob.mjs"
-    extension.write_text("const hostTools=[];\n" + (src / "assets/integrations/pi-native.mjs").read_text())
+    extension.write_text(
+        'import { Type as legacy } from "@oh-my-pi/pi-coding-agent";\n'
+        'import { Type as current } from "@shob/coding-agent";\n'
+        'if (legacy !== current || typeof current.String !== "function") throw new Error("Extension API mismatch");\n'
+        'const hostTools=[];\n' + (src / "assets/integrations/shob-native.mjs").read_text()
+    )
     session_dir = root / "sessions"
     session_dir.mkdir()
     rpc_args = ("rpc", "--model", "fixture/fixture", "--offline", "--session-dir", str(session_dir),
@@ -148,7 +153,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 "--extension", str(extension))
     parked_dir = root / "unactivated-sessions"
     parked_args = (*rpc_args, "--session-dir", str(parked_dir), "--prewarm")
-    parked_env = {**env, "SHOB_OMP_PREWARM_TRACE": "1"}
+    parked_env = {**env, "SHOB_RUNTIME_PREWARM_TRACE": "1"}
     closed = subprocess.run([binary, *parked_args], cwd=project, env=parked_env, input="",
                             text=True, capture_output=True, timeout=30, check=True)
     assert not closed.stdout and not parked_dir.exists() and not Fixture.requests, closed.stdout
@@ -283,7 +288,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 frames = []
                 prior_requests = len(Fixture.requests)
                 send("prompt", request_id, message=message or request_id)
-                if message != "/retry":  # OMP continues that turn without a new prompt-start hook.
+                if message != "/retry":  # Shob continues that turn without a new prompt-start hook.
                     request, _ = native("start", frames)
                     assert len(Fixture.requests) == prior_requests, "Provider request preceded the host start reply"
                     answer_start(request)
@@ -408,7 +413,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
             assert sum(prompt == "provider-replay" for prompt, _ in Fixture.requests) == 1
             assert not any(row["type"] == "tool_execution_start" for row in frames), frames
 
-            # Explicit replay of this provider-only failure uses OMP's transcript instead of
+            # Explicit replay of this provider-only failure uses Shob's transcript instead of
             # submitting the user input twice. Never exercise /retry after an uncertain tool run.
             frames = start("manual-retry", "/retry")
             settled(frames, **{"manual-retry": "completed"})
@@ -472,8 +477,16 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
         folder = directory / name
         folder.mkdir(parents=True)
         (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Test {name}\n---\nTest\n")
+    legacy = project / ".omp" / "skills" / "legacy-project"
+    legacy.mkdir(parents=True)
+    (legacy / "SKILL.md").write_text("---\nname: legacy-project\ndescription: Legacy project skill\n---\nTest\n")
     listing = json.loads(run("skills", "--skill", str(root / "shob-skills")))
-    assert {"existing", "added"} <= {skill["name"] for skill in listing["skills"]}, listing
+    assert {"existing", "added", "legacy-project"} <= {skill["name"] for skill in listing["skills"]}, listing
+    native = project / ".shob" / "skills" / "native-project"
+    native.mkdir(parents=True)
+    (native / "SKILL.md").write_text("---\nname: native-project\ndescription: Shob project skill\n---\nTest\n")
+    listing = json.loads(run("skills", "--skill", str(root / "shob-skills")))
+    assert {"existing", "added", "native-project"} <= {skill["name"] for skill in listing["skills"]}, listing
     before_complete = len(Fixture.requests)
     reply = run("complete", "--model", "fixture/fixture", "--system-prompt", "Return the test marker.",
                 data="Return the marker.\n")

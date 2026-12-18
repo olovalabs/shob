@@ -1,4 +1,4 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@shob/ai";
 import type { OutputMeta } from "../output-meta-format";
 import type { ToolCommandRenderDispatch } from "./tool-commands";
 import { type ConfiguredThinkingLevel } from "../../utils/render-utils";

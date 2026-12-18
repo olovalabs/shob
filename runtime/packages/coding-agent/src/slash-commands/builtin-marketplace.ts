@@ -1,4 +1,4 @@
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import { errorMessage } from "@shob/utils";
 import type { MarketplaceManager } from "../extensibility/plugins/marketplace/manager";
 import { commandConsumed, parseSubcommand, usage } from "./helpers/parse";
 import { subcommands } from "./helpers/spec-handlers";
@@ -292,7 +292,7 @@ export const BUILTIN_MARKETPLACE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec>
 		handle: async (_command, runtime) => {
 			await runtime.reloadPlugins();
 			await runtime.output(
-				"Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; restart omp to apply their changes.",
+				"Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; restart Shob to apply their changes.",
 			);
 		},
 	},

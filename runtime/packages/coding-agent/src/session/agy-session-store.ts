@@ -12,11 +12,11 @@ import type {
 	ToolResultMessage,
 	Usage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { type MessageCodec, type ProtoMessage, pb } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { collapseVariantId } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { $env, isEnoent, isRecord, openSqliteReader, parseImageMetadata } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { getBundledModel } from "@shob/catalog/models";
+import { type MessageCodec, type ProtoMessage, pb } from "@shob/catalog/discovery/protobuf";
+import { collapseVariantId } from "@shob/catalog/compat/taxonomy";
+import { $env, isEnoent, isRecord, openSqliteReader, parseImageMetadata } from "@shob/utils";
 import { MAX_IMAGE_INPUT_BYTES } from "../utils/image-input";
 import { numberField, readForeignJsonRecords, stringField, timestampMs } from "./foreign-session-jsonl";
 import { emptyForeignUsage, type ForeignSessionInfo, type ForeignSessionStore } from "./foreign-session-store";
@@ -546,7 +546,7 @@ interface Converted {
 	readonly timestamp: number;
 }
 
-/** Imports Antigravity CLI conversations into non-persistent OMP session managers. */
+/** Imports Antigravity CLI conversations into non-persistent Shob session managers. */
 export class AgySessionStore implements ForeignSessionStore {
 	readonly source = "agy";
 	readonly #root: string;
@@ -597,7 +597,7 @@ export class AgySessionStore implements ForeignSessionStore {
 		);
 	}
 
-	/** Converts one agy transcript into a non-persistent OMP session. */
+	/** Converts one agy transcript into a non-persistent Shob session. */
 	async load(info: ForeignSessionInfo): Promise<SessionManager> {
 		if (info.source !== this.source) throw new Error(`Cannot load ${info.source} session with AgySessionStore`);
 		// The listed form first, then any other form agy left, until one has readable steps.

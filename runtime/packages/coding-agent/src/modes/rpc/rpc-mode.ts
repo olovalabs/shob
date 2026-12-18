@@ -13,13 +13,13 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { OAuthError } from "@oh-my-pi/pi-ai/error";
-import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { $env, isRecord, logger, Snowflake, stringifyJsonLine, toError } from "@oh-my-pi/pi-utils";
+import { type AgentMessage, ThinkingLevel } from "@shob/agent-core";
+import type { ImageContent, Model } from "@shob/ai";
+import { OAuthError } from "@shob/ai/error";
+import { getOAuthProviders, isLoginListed } from "@shob/ai/oauth";
+import { toolWireSchema } from "@shob/ai/utils/schema";
+import { routedModelsAreEqual } from "@shob/catalog/models";
+import { $env, isRecord, logger, Snowflake, stringifyJsonLine, toError } from "@shob/utils";
 import { manage } from "../../desktop-manage";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import {
@@ -141,8 +141,8 @@ import type {
 	RpcSessionState,
 	RpcSubagentSubscriptionLevel,
 } from "./rpc-types";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { Theme } from "@shob/text-ui/theme/contract";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 import type { ExtensionTheme } from "../../extensibility/extensions/render-types";
 import { extensionTheme } from "../../extensibility/extensions/theme";
 
@@ -3122,8 +3122,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			case "get_available_thinking_levels": {
 				// Pi-compatible discovery: the selectable levels for the live model,
 				// including `off` (which `set_thinking_level` accepts but the
-				// effort-only helper excludes). OMP-only `auto`/`inherit` are
-				// intentionally omitted — that selector stays an OMP dialect.
+				// effort-only helper excludes). Shob-only `auto`/`inherit` are
+				// intentionally omitted — that selector stays an Shob dialect.
 				return success(id, "get_available_thinking_levels", {
 					levels: [ThinkingLevel.Off, ...session.getAvailableThinkingLevels()],
 				});
@@ -3474,7 +3474,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			// reaper (releaseTabsForOwner) and other bounded teardown run before
 			// the process exits. dispose() also emits `session_shutdown`, so we
 			// must NOT emit it separately here or the event fires twice. Skipping
-			// dispose left OMP-owned Chromium alive after RPC shutdown (#5643).
+			// dispose left Shob-owned Chromium alive after RPC shutdown (#5643).
 			await disposeAndExit();
 		},
 	});

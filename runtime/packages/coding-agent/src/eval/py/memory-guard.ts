@@ -9,7 +9,7 @@
  *
  * Notices queue until {@link PythonMemoryGuard.takeNotice} hands them to the agent loop.
  */
-import { formatBytes, logger, prompt } from "@oh-my-pi/pi-utils";
+import { formatBytes, logger, prompt } from "@shob/utils";
 import noticePrompt from "../../prompts/system/python-memory-notice.md" with { type: "text" };
 import type { CustomMessage } from "../../session/messages";
 import type { PythonKernelMemory } from "./kernel";

@@ -279,7 +279,7 @@ impl AppState {
                                 }
                                 continue;
                             }
-                            if matches!(event, agent_bridge::AgentEvent::NativePiCapabilities) {
+                            if matches!(event, agent_bridge::AgentEvent::NativeWorkerCapabilities) {
                                 if !pane.chat.running && !pane.chat.auth_refresh_pending
                                     && let Some(model) = pane.chat.selected_model.as_ref().filter(|model| !model.is_acp())
                                     && bridge.can_use_native_model(&agent_model_selector(model), false)
@@ -575,7 +575,7 @@ impl AppState {
                             });
                             match result {
                                 Ok(()) => {}
-                                // OMP is still opening its
+                                // Shob is still opening its
                                 // session; retry on the next tick instead of
                                 // surfacing a spurious error.
                                 Err(error) if error.contains("still starting") => retry = true,
@@ -697,7 +697,7 @@ impl AppState {
                     }
                     let mut threads = terminal.thread_count();
                     if pane.chat.bridge.is_some() {
-                        // Count the bridge handle, not OMP's internal workers.
+                        // Count the bridge handle, not Shob's internal workers.
                         tasks += 1;
                         threads += 1;
                     }
@@ -923,7 +923,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::omp_runtime::local_desktop::Roster;
+        use crate::shob_runtime::local_desktop::Roster;
 
         if self.clear_data_running {
             return;
@@ -1026,7 +1026,7 @@ impl AppState {
             return;
         };
         let command = input.read(cx).value().trim().to_owned();
-        if let Some(args) = crate::omp_runtime::local_desktop::command(&command) {
+        if let Some(args) = crate::shob_runtime::local_desktop::command(&command) {
             self.submit_local_desktop(pane_id, args, window, cx);
             return;
         }
@@ -1106,7 +1106,7 @@ impl AppState {
                     Err("Not enough space in the 16-message queue. Nothing was sent.")
                 } else if pane.chat.plan_mode || !pane.attachments.is_empty()
                     || items.iter().any(|item| item.starts_with('/') || agent_bridge::has_browser_mention(item)
-                        || crate::omp_runtime::local_desktop::command(item).is_some())
+                        || crate::shob_runtime::local_desktop::command(item).is_some())
                 {
                     Err("Queue plain text in chat mode without attachments, browser mentions or commands.")
                 } else {
@@ -1142,7 +1142,7 @@ impl AppState {
             let result = if !pane.chat.running || pane.chat.native_follow_up.is_some() {
                 Err("Steering needs a running turn without a pending native follow-up.")
             } else if !pane.attachments.is_empty() || text.starts_with('/') || text.len() > 64 * 1024
-                || crate::omp_runtime::local_desktop::command(text).is_some()
+                || crate::shob_runtime::local_desktop::command(text).is_some()
             {
                 Err("Steer with plain text up to 64 KiB, without attachments.")
             } else {
@@ -1383,7 +1383,7 @@ impl AppState {
         if let Some(queued) = trimmed.strip_prefix("/follow-up ").map(str::trim) {
             if queued.is_empty() || queued.starts_with('/') || !pane.attachments.is_empty()
                 || queued.len() > 64 * 1024 || agent_bridge::has_browser_mention(queued)
-                || crate::omp_runtime::local_desktop::command(queued).is_some()
+                || crate::shob_runtime::local_desktop::command(queued).is_some()
             {
                 return;
             }
@@ -1397,7 +1397,7 @@ impl AppState {
                 && pane.chat.selected_model == pane.chat.bridge_model
                 && pane.chat.follow_ups.is_empty() && pane.chat.native_follow_up.is_none()
                 && pane.chat.recovery_prompts.follow_up.is_none()
-                // OMP follow-ups reuse the current turn's system prompt.
+                // Shob follow-ups reuse the current turn's system prompt.
                 && !stream_artifact::requests_format(&queued)
                 && pane.chat.messages.iter().rev().find(|message| message.role == ChatRole::User)
                     .is_some_and(|message| !agent_bridge::has_browser_mention(&message.text)

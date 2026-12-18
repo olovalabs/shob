@@ -35,14 +35,14 @@
  * publisher reports. A closed mirror keeps its last state, rejects commands
  * with an error naming the worker, and treats `dispose` as already done.
  */
-import { type AgentMessage, type AgentTool, ThinkingLevel, Tokenizer } from "@oh-my-pi/pi-agent-core";
-import type { Effort, ImageContent, Model, ServiceTier, ToolResultMessage, UsageReport } from "@oh-my-pi/pi-ai";
+import { type AgentMessage, type AgentTool, ThinkingLevel, Tokenizer } from "@shob/agent-core";
+import type { Effort, ImageContent, Model, ServiceTier, ToolResultMessage, UsageReport } from "@shob/ai";
 import { AUTO_THINKING } from "../thinking/levels";
 import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { IrcMessage } from "../irc/irc-types";
 import type { JobWidgetEntry } from "../tools/details/job-widget";
 import type { TodoPhase } from "../tools/details/todo";
-import { getBlobsDir, logger } from "@oh-my-pi/pi-utils";
+import { getBlobsDir, logger } from "@shob/utils";
 import type { AsyncJobManagerApi } from "../async";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import type { ModelRegistry } from "../config/model-registry";

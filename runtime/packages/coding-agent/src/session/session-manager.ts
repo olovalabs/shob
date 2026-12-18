@@ -10,7 +10,7 @@ import type {
 	ServiceTierByFamily,
 	TextContent,
 	Usage,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import {
 	$env,
 	directoryIsEnterable,
@@ -30,13 +30,13 @@ import {
 	stringifyJson,
 	toError,
 	withLoopPhase,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import { isTaskToolDetails } from "../task/task-details";
 import { isUserRequestEntry } from "./transcript/transcript-entry";
 import { sessionHeaderFromPrefix } from "./session-header-id";
 import { type AiuCall, callAiu, sessionAiu } from "./aiu-billing";
 import type { SessionTreePosition } from "../modes/view-model/status-line/host";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import * as snapcompact from "@shob/snapcompact";
 import { moveFileAcrossDevices } from "../utils/atomic-file";
 import { hasAnnotationDraftsSync } from "../extensibility/custom-commands/bundled/annotate/draft-store";
 import { resolveLocalRoot } from "../internal-urls/local-root";
@@ -204,7 +204,7 @@ export function mintSessionId(): string {
 }
 
 /**
- * `moveTo` refused before anything moved: another live omp process writes the
+ * `moveTo` refused before anything moved: another live Shob process writes the
  * session, or the session file at the destination.
  */
 export class SessionMoveRefusedError extends Error {
@@ -1239,7 +1239,7 @@ export class SessionPersistenceIndeterminateError extends AggregateError {
  */
 export interface SessionPersistenceNotice {
 	/**
-	 * `"open-elsewhere"`: another live omp process wrote `from` first and still
+	 * `"open-elsewhere"`: another live Shob process wrote `from` first and still
 	 * has it open, so this process saves its entries elsewhere instead of mixing
 	 * them into that file. `"replaced"`: `from` changed on disk and no longer
 	 * reads as this session's journal, so it is left untouched. `"contested"`:
@@ -1679,7 +1679,7 @@ export class SessionManager {
 	}
 
 	/**
-	 * Whether another live omp process owns this session, claiming it first
+	 * Whether another live Shob process owns this session, claiming it first
 	 * when it is free. A non-owner never writes the session's file: its next
 	 * write moves this session to a sibling with a new id instead, so two
 	 * processes never mix their entries in one journal and the owner's full
@@ -3531,7 +3531,7 @@ export class SessionManager {
 			const release = this.#storage.claimSession?.(id, file);
 			if (release === null) {
 				throw new SessionMoveRefusedError(
-					`Cannot move session to "${file}": another live omp process writes the session there. Nothing was moved.`,
+					`Cannot move session to "${file}": another live Shob process writes the session there. Nothing was moved.`,
 				);
 			}
 			destination?.release();
@@ -3555,7 +3555,7 @@ export class SessionManager {
 			this.#claimSession();
 			if (this.#sessionClaim?.release === undefined) {
 				throw new SessionMoveRefusedError(
-					`Cannot move session "${this.#sessionFile}": another live omp process writes it. Nothing was moved.`,
+					`Cannot move session "${this.#sessionFile}": another live Shob process writes it. Nothing was moved.`,
 				);
 			}
 			if (expectedSessionFile && path.resolve(this.#sessionFile) !== path.resolve(expectedSessionFile)) {
@@ -3752,7 +3752,7 @@ export class SessionManager {
 		await this.#rewriteAtomically();
 	}
 
-	/** Persist this session's transcript as a newly identified OMP session. */
+	/** Persist this session's transcript as a newly identified Shob session. */
 	async persistCopy(
 		options?: { sessionDir?: string; suppressBreadcrumb?: boolean },
 		storage: SessionStorage = new FileSessionStorage(),
@@ -4366,7 +4366,7 @@ export class SessionManager {
 	}
 
 	/**
-	 * Whether another live omp process owns this session, so this process's
+	 * Whether another live Shob process owns this session, so this process's
 	 * next write would move it to a sibling (`"open-elsewhere"`) instead of
 	 * appending. Claims the session when it is free, as a write would.
 	 * `AgentSession` checks it before writing its exit record: a process that
@@ -5826,7 +5826,7 @@ export class SessionManager {
 	 * Open a session whose recorded directory `recordedCwd` is gone and move it,
 	 * artifacts included, into `cwd` so it resumes from there.
 	 * @param sessionDir Target session directory; defaults to `cwd`'s.
-	 * @throws {SessionMoveRefusedError} when another live omp process writes the session.
+	 * @throws {SessionMoveRefusedError} when another live Shob process writes the session.
 	 */
 	static async openRelocated(
 		sessionPath: string,
@@ -5887,7 +5887,7 @@ export class SessionManager {
 	}
 	/**
 	 * Continue the most recent session, or create a new one if none exists.
-	 * A session another live omp process writes
+	 * A session another live Shob process writes
 	 * ({@link SessionStorage.isSessionOwnedElsewhere}) is passed over for the
 	 * newest one in the directory nobody else writes; resuming it would
 	 * duplicate the running conversation into a sibling on the first write.
@@ -5997,7 +5997,7 @@ export class SessionManager {
 						// Another live omp process still writes the session (the
 						// project was renamed under it): leave it there and continue
 						// as if no move were possible.
-						logger.warn("Not re-rooting moved session: it is open in another omp process", {
+						logger.warn("Not re-rooting moved session: it is open in another Shob process", {
 							from: breadcrumbCwd,
 							to: resolvedCwd,
 						});
@@ -6014,7 +6014,7 @@ export class SessionManager {
 			}
 		}
 
-		/** The copy of `picked` to resume, or undefined while another omp process writes it. */
+		/** The copy of `picked` to resume, or undefined while another Shob process writes it. */
 		const resumableCopy = async (picked: string): Promise<string | undefined> => {
 			const fromBreadcrumb = !!breadcrumb && path.resolve(picked) === path.resolve(breadcrumb.sessionFile);
 			const continuation = fromBreadcrumb
@@ -6022,7 +6022,7 @@ export class SessionManager {
 				: await findRecentSessionContinuation(picked, storage);
 			const resumable = continuation?.session.path ?? picked;
 			if (storage.isSessionOwnedElsewhere?.(resumable)) {
-				logger.debug("Not continuing a session another omp process writes", { sessionFile: resumable });
+				logger.debug("Not continuing a session another Shob process writes", { sessionFile: resumable });
 				return undefined;
 			}
 			if (continuation) options.onSessionContinuation?.(continuation);

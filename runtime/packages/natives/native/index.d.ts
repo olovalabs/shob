@@ -1350,14 +1350,14 @@ export declare class VcsRepo {
  * current-thread-only global pool that cannot steal work from later native
  * calls. Idempotent.
  */
-export declare function __ompInstallTokioRuntime(): void
+export declare function __shobInstallTokioRuntime(): void
 
 /**
  * Points the addon at the directory holding downloaded wasm grammars
  * (`<dir>/<file>`). The loader (`native/loader-state.js`) calls this once
  * with `<natives dir>/grammars`; grammars then load lazily from it.
  */
-export declare function __ompSetGrammarDir(dir: string): void
+export declare function __shobSetGrammarDir(dir: string): void
 
 /**
  * Release version stamped into this `.node` after linking.
@@ -1366,7 +1366,7 @@ export declare function __ompSetGrammarDir(dir: string): void
  * `package.json#version` so a `.node` from another release fails at load time
  * with an actionable error instead of a later `<sym> is not a function` crash.
  */
-export declare function __piNativesBuildVersion(): string | null
+export declare function __shobNativesBuildVersion(): string | null
 
 /** Parses and classifies a bash or zsh command for `bash` tool approval. */
 export declare function analyzeBashApproval(command: string, dialect?: 'bash' | 'zsh'): BashApprovalAnalysis
@@ -3317,7 +3317,7 @@ export declare enum IsoChangeKind {
 /**
  * Capture the changes between `lower` and `merged`.
  *
- * Uses [`omp_iso::IsolationBackend::diff`]'s default implementation —
+ * Uses [`shob_iso::IsolationBackend::diff`]'s default implementation —
  * `git diff` when `merged/.git` exists, otherwise a mtime-skipped tree
  * walk. The backend selection only affects the lifecycle methods; diff
  * behaviour is uniform.
@@ -3377,7 +3377,7 @@ export interface IsoProbeResult {
 /**
  * Pick the best backend available right now.
  *
- * `preferred` is treated as a hint — see [`omp_iso::resolve`] for the exact
+ * `preferred` is treated as a hint — see [`shob_iso::resolve`] for the exact
  * priority rules. Backend probes may spawn CLIs, so they run on the native
  * blocking pool.
  */

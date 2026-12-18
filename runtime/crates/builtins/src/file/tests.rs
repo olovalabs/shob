@@ -401,7 +401,7 @@ fn filesystem_objects_are_named_without_reading_them() {
 	write(root, "empty", "");
 	std::os::unix::fs::symlink("ascii.txt", root.join("link")).unwrap();
 	std::os::unix::fs::symlink("nonexistent", root.join("broken")).unwrap();
-	omp_vfs::BlockingFs::native().make_fifo(root.join("fifo"), 0o644).unwrap();
+	shob_vfs::BlockingFs::native().make_fifo(root.join("fifo"), 0o644).unwrap();
 
 	let (code, stdout, stderr) = run(Flavor::Upstream, root, &["dir", "empty", "link", "broken", "fifo", "gone"]);
 	assert_eq!((code, stderr.as_str()), (0, ""));

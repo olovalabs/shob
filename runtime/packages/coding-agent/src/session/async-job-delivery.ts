@@ -9,7 +9,7 @@
  * This replaces the old single hardwired `onJobComplete` closure that routed
  * every completion — regardless of owner — into the first top-level session.
  */
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@shob/utils";
 import { unseenTerminalOutput } from "../async/wait-output";
 import type { AsyncJobManagerApi } from "../async/job-manager";
 import type { AsyncJob, AsyncJobType } from "../async";

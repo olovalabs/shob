@@ -2,8 +2,8 @@
  * The touch hook's environment contract: what a process needs so that it, and every Python, Node or
  * Bun process it starts, reports what it is about to change to the host's touch channel.
  *
- * The hook directory (`stage.ts`) holds a `sitecustomize` for Python (`_omp_pyhook.py`) and a preload
- * for Node and Bun (`_omp_preload.cjs` → `_omp_touch.cjs`); {@link touchHookEnv} puts them on
+ * The hook directory (`stage.ts`) holds a `sitecustomize` for Python (`_shob_pyhook.py`) and a preload
+ * for Node and Bun (`_shob_preload.cjs` → `_shob_touch.cjs`); {@link touchHookEnv} puts them on
  * `PYTHONPATH`, `NODE_OPTIONS` and `BUN_OPTIONS`. Each client reads {@link TOUCH_SOCK_ENV},
  * {@link TOUCH_ID_ENV} and {@link TOUCH_SYNC_ENV} at every change. The embedded shell applies the
  * same contract to the programs it launches
@@ -20,11 +20,11 @@ export const TOUCH_SOCK_ENV = "PI_TOUCH_SOCK";
 /** The current step's capability to request pre-write snapshots over the shared touch channel. */
 export const TOUCH_ID_ENV = "PI_TOUCH_ID";
 /** The Node and Bun preload in the hook directory. */
-export const TOUCH_PRELOAD = "_omp_preload.cjs";
+export const TOUCH_PRELOAD = "_shob_preload.cjs";
 /** The tracker the preload loads, which the JS eval worker loads itself. */
-export const TOUCH_TRACKER = "_omp_touch.cjs";
-/** The worker thread `_omp_touch.cjs` talks to the touch channel through. */
-export const TOUCH_WORKER = "_omp_touch_worker.cjs";
+export const TOUCH_TRACKER = "_shob_touch.cjs";
+/** The worker thread `_shob_touch.cjs` talks to the touch channel through. */
+export const TOUCH_WORKER = "_shob_touch_worker.cjs";
 
 // Both staging layouts end in the base36 content hash. Never remove an unrelated user's preload.
 const STAGED_HOOK = /(?:^|[\\/])(?:cache[\\/]touch-hook|omp-touch-hook(?:-\d+(?:-[\w-]+)?)?)[\\/][a-z0-9]+$/;

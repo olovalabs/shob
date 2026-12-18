@@ -7,9 +7,9 @@
  * holds a lease on it; every request is then a `call`. Failures never surface
  * to the editor: a query that cannot be answered shows no ghost text.
  */
-import type { PredictedWord } from "@oh-my-pi/pi-natives";
+import type { PredictedWord } from "@shob/natives";
 import type { WordCompletionEngine, WordPredictionBackend } from "../modes/view-model/prompt/word-completion";
-import { getAgentDir, getHistoryDbPath, getPredictStateDir, logger } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getHistoryDbPath, getPredictStateDir, logger } from "@shob/utils";
 import { daemonClient } from "../daemon/client";
 import { type DaemonClient, GLOBAL_SCOPE } from "../daemon/protocol";
 import {

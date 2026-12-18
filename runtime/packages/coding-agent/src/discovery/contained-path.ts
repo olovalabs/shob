@@ -11,7 +11,7 @@
  * imports nothing from either to stay cycle-free.
  */
 import * as fs from "node:fs";
-import { pathIsWithinLexical } from "@oh-my-pi/pi-utils";
+import { pathIsWithinLexical } from "@shob/utils";
 
 /** Resolve symlinks and equivalents; `null` when the path is missing or unresolvable. */
 export async function realpathIfExists(p: string): Promise<string | null> {

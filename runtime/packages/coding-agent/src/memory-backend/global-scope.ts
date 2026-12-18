@@ -1,6 +1,6 @@
 import type { ScopeLike } from "../config/registry";
 import type { HindsightSessionState } from "../hindsight/state";
-import { cfgMnemopiScoping } from "../mnemopi/settings";
+import { cfgMnemopiScoping } from "../native-memory/settings";
 import { cfgMemoryBackend } from "./settings";
 
 /** Where `retain`/`learn` store an item: the active project's scope, or the scope every project recalls. */

@@ -1,7 +1,7 @@
-import type { AgentOptions } from "@oh-my-pi/pi-agent-core";
-import type { OAuthAccessResolution, OAuthRefreshReason } from "@oh-my-pi/pi-ai";
-import { type ApiKeyResolver, createOAuthProvenance, refreshReasonFor } from "@oh-my-pi/pi-ai/auth-retry";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
+import type { AgentOptions } from "@shob/agent-core";
+import type { OAuthAccessResolution, OAuthRefreshReason } from "@shob/ai";
+import { type ApiKeyResolver, createOAuthProvenance, refreshReasonFor } from "@shob/ai/auth-retry";
+import { getProviderDefinition } from "@shob/ai/registry";
 import type { AuthStorage } from "../session/auth-storage";
 import type { SecurityAccountRef, SecurityAuthRef } from "./contracts";
 

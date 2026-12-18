@@ -1,7 +1,7 @@
-export { truncate } from "@oh-my-pi/pi-utils";
+export { truncate } from "@shob/utils";
 
 import * as fs from "node:fs/promises";
-import { isEnoent, pathExists } from "@oh-my-pi/pi-utils";
+import { isEnoent, pathExists } from "@shob/utils";
 import { formatPathRelativeToCwd, resolveToCwd, specialFileKind } from "../tools/path-utils";
 import {
 	type CodeAction,
@@ -14,7 +14,7 @@ import {
 	type SymbolKind,
 	type WorkspaceEdit,
 } from "./types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 import { uriToFile } from "./uri";
 
 export { detectLanguageId } from "../utils/lang-from-path";

@@ -3,9 +3,9 @@
  * settings-panel order; `config/all-settings.ts` registers every domain.
  */
 import { register, effect, operatorValue, type ScopeLike, type SettingValueOf } from "./registry";
-import type { AuthAccountPolicies } from "@oh-my-pi/pi-ai/auth-storage";
-import { setUnpausedProviders } from "@oh-my-pi/pi-ai/oauth";
-import { authProviders, providerDisabledReason } from "@oh-my-pi/pi-catalog/compat/auth";
+import type { AuthAccountPolicies } from "@shob/ai/auth-storage";
+import { setUnpausedProviders } from "@shob/ai/oauth";
+import { authProviders, providerDisabledReason } from "@shob/catalog/compat/auth";
 import type { cfgDefaultThinkingLevel } from "../session/settings";
 
 /** Display metadata for one model tag. */
@@ -56,7 +56,7 @@ const EMPTY_AUTH_ACCOUNT_POLICIES: AuthAccountPolicies = [];
 // Auth broker — credentials proxied through a remote `omp auth-broker serve`
 // host. Hidden from the UI; populate via env vars or hand-edited config.yml. Env takes
 // precedence so per-machine overrides remain trivial. The connection itself is resolved by
-// `@oh-my-pi/pi-ai/auth-broker/discover` from env + global config.yml only (project layers
+// `@shob/ai/auth-broker/discover` from env + global config.yml only (project layers
 // never redirect credentials); these definitions own validation, CLI, and `cfg://` display.
 export const cfgAuthBrokerUrl = register({
 	id: "auth.broker.url",
@@ -77,7 +77,7 @@ export const cfgAuthBrokerToken = register({
  * Force sealing new credentials in this machine's agent.db under a master key kept in the OS
  * credential vault on or off. Unset, a store keeps its mode: encrypted stays encrypted, plaintext
  * stays plaintext, and a fresh store encrypts when the vault answers without prompting (never on
- * headless hosts). Like the broker connection, read by `@oh-my-pi/pi-ai/auth-broker/discover` from
+ * headless hosts). Like the broker connection, read by `@shob/ai/auth-broker/discover` from
  * env + global config.yml only; this definition owns validation, CLI, and `cfg://` display.
  */
 export const cfgAuthEncrypt = register({
@@ -133,7 +133,7 @@ export const cfgUsageRefreshInterval = register({
 		group: "Services",
 		label: "Usage Refresh",
 		description:
-			"How often omp polls provider usage endpoints for the status-line quota and account ranking. Off: no background polls; usage comes from response headers, /usage and resets. An auth broker polls on its own schedule",
+			"How often Shob polls provider usage endpoints for the status-line quota and account ranking. Off: no background polls; usage comes from response headers, /usage and resets. An auth broker polls on its own schedule",
 		options: [
 			{ value: "30s", label: "30 seconds" },
 			{ value: "1m", label: "1 minute" },

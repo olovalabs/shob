@@ -1,4 +1,4 @@
-export type { MnemopiBackendConfig, MnemopiLlmMode, MnemopiProviderOptions, MnemopiScoping } from "../mnemopi/config";
+export type { MnemopiBackendConfig, MnemopiLlmMode, MnemopiProviderOptions, MnemopiScoping } from "../native-memory/config";
 export type {
 	MnemopiMemoryEditOperation,
 	MnemopiMemoryEditOptions,
@@ -6,7 +6,7 @@ export type {
 	MnemopiSessionState,
 	MnemopiSessionStateApi,
 	MnemopiSessionStateOptions,
-} from "../mnemopi/state";
+} from "../native-memory/state";
 export * from "./local-backend";
 export * from "./messages";
 export * from "./off-backend";

@@ -14,7 +14,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use omp_vfs::{FileTime, FileType, Metadata, Permissions};
+use shob_vfs::{FileTime, FileType, Metadata, Permissions};
 
 use crate::rsync::{
 	time::system_time,
@@ -1045,7 +1045,7 @@ mod tests {
 	}
 
 	fn tree(dir: &tempfile::TempDir) -> Tree {
-		Tree::open(&omp_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap()
+		Tree::open(&shob_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap()
 	}
 
 	struct NoHooks;

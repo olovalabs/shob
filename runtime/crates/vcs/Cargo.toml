@@ -1,5 +1,5 @@
 [package]
-name = "omp-vcs"
+name = "shob-vcs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,7 @@ futures.workspace = true
 gix.workspace = true
 gix-utils = { version = "0.5.3", default-features = false }
 jj-lib.workspace = true
-omp-iso.workspace = true
+shob-iso.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

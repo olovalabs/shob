@@ -1,4 +1,4 @@
-import { CODEX_BASE_URL } from "@oh-my-pi/pi-catalog/wire/codex";
+import { CODEX_BASE_URL } from "@shob/catalog/wire/codex";
 import type { CodexCompactionContext, Model, ProviderSessionState } from "../types";
 import type {
 	CodexProviderSessionState,

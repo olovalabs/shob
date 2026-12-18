@@ -1,4 +1,4 @@
-import type { Model, ServiceTier, ServiceTierByFamily, ServiceTierFamily } from "@oh-my-pi/pi-ai";
+import type { Model, ServiceTier, ServiceTierByFamily, ServiceTierFamily } from "@shob/ai";
 // Setting declarations (`session/settings.ts`) pull this module into CLI startup; import the classifier
 // from the dependency-free types module so the `pi-ai` index (and the native
 // addon behind it) stays lazy.
@@ -7,7 +7,7 @@ import {
 	SERVICE_TIER_FAMILIES,
 	serviceTierFamily,
 	shouldSendServiceTier,
-} from "@oh-my-pi/pi-ai/types";
+} from "@shob/ai/types";
 import type { SubmenuOption } from "./settings-defs";
 
 /** Service tiers that the session displays as Fast or Ultrafast. */

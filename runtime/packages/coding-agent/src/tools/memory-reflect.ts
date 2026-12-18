@@ -1,6 +1,6 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import type { AgentTool, AgentToolResult } from "@shob/agent-core";
+import { prompt, untilAborted } from "@shob/utils";
 import { ensureBankExists } from "../hindsight/bank";
 import reflectDescription from "../prompts/tools/reflect.md" with { type: "text" };
 import type { ToolSession } from ".";

@@ -48,7 +48,7 @@ use std::{
 };
 
 use bstr::{BString, ByteSlice};
-use omp_builtins::extras::{CommandRunner, CommandStatus, EnvChange, Fd, ShellCommand};
+use shob_builtins::extras::{CommandRunner, CommandStatus, EnvChange, Fd, ShellCommand};
 use tokio_util::sync::CancellationToken;
 
 use super::{Child, ToolConfig, Turn, signal_os};
@@ -421,7 +421,7 @@ fn script(mut command: ShellCommand, program: &Program, env_names: &[BString]) -
 	// `<root>/./sub`, and the command's `$PWD` is `<root>/sub`.
 	script.cwd = command
 		.dir()
-		.map(|dir| os_bytes(omp_vfs::normalize_lexically(dir).as_os_str()));
+		.map(|dir| os_bytes(shob_vfs::normalize_lexically(dir).as_os_str()));
 	script.vproc = VprocSel::NewSubshellWithStdio([stdin, stdout, stderr]);
 	(script, plain)
 }

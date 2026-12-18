@@ -10,8 +10,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { IpcConnection, Process, reapChild } from "@oh-my-pi/pi-natives";
-import { errorMessage, type FileLockHandle, logger, TempDir, untilAborted } from "@oh-my-pi/pi-utils";
+import { IpcConnection, Process, reapChild } from "@shob/natives";
+import { errorMessage, type FileLockHandle, logger, TempDir, untilAborted } from "@shob/utils";
 import { ToolError } from "../tools/tool-errors";
 import { hostHasInheritableConsole, shouldHideKernelWindow } from "../eval/py/spawn-options";
 import { stageRunnerScript } from "../eval/runner-cache";

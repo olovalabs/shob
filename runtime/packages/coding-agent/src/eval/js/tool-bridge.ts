@@ -3,10 +3,10 @@ import {
 	type AgentToolResult,
 	type AgentToolUpdateCallback,
 	validateAgentToolArguments,
-} from "@oh-my-pi/pi-agent-core";
-import { type ImageContent, toolWireSchema } from "@oh-my-pi/pi-ai";
-import { formatDuration, isRecord } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+} from "@shob/agent-core";
+import { type ImageContent, toolWireSchema } from "@shob/ai";
+import { formatDuration, isRecord } from "@shob/utils";
+import { INTENT_FIELD } from "@shob/wire";
 import type { ToolSession } from "../../tools";
 import { committedTodoPhases } from "../../tools/todo";
 import { isReplyWrite, toolResultReplies } from "../../session/transcript/reply-write";
@@ -270,7 +270,7 @@ async function withinCallBudget<T>(
 			cleanupMs > 0
 				? `within its ${span(budgetMs)} budget plus ${span(cleanupMs)} for cleanup`
 				: `within its ${span(budgetMs)} budget`;
-		const error = new ToolError(`${info.call} got no answer ${within}, so omp stopped waiting and cancelled it`);
+		const error = new ToolError(`${info.call} got no answer ${within}, so Shob stopped waiting and cancelled it`);
 		stall.abort(error);
 		stalled.reject(error);
 	}, budgetMs + cleanupMs);

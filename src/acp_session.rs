@@ -30,7 +30,7 @@ pub(crate) async fn clean_up_dictation(
     model: &str,
     transcript: &str,
 ) -> Option<String> {
-    if transcript.trim().is_empty() || transcript.len() > crate::pi_tasks::MAX_DICTATION_BYTES {
+    if transcript.trim().is_empty() || transcript.len() > crate::agent_tasks::MAX_DICTATION_BYTES {
         return None;
     }
     use crate::acp_agents::DictationCleanup;
@@ -49,7 +49,7 @@ pub(crate) async fn clean_up_dictation(
         let path = path.ok_or("This ACP executable does not support transcript cleanup.")?;
         let scratch = scratch.map_err(error_string)?;
         match agent.cleanup_mode(&path) {
-            mode @ (DictationCleanup::PiRpc | DictationCleanup::OmpRpc) => {
+            mode @ (DictationCleanup::PiRpc | DictationCleanup::WorkerRpc) => {
                 pi::clean_up_dictation(&path, scratch.path(), mode, model, transcript).await
             }
             DictationCleanup::OpenCodeAcp => {
@@ -60,7 +60,7 @@ pub(crate) async fn clean_up_dictation(
                     "update": "disable",
                     "agents": {"shob-dictation": {
                         "mode": "primary",
-                        "system": crate::pi_tasks::DICTATION_CLEANUP_INSTRUCTIONS,
+                        "system": crate::agent_tasks::DICTATION_CLEANUP_INSTRUCTIONS,
                         "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
                     }}
                 });
@@ -1261,7 +1261,7 @@ impl Session {
                         Some("agent_message_chunk") if update["content"]["type"] == "text" => {
                             if let Some(part) = update["content"]["text"].as_str() {
                                 if text.len().saturating_add(part.len())
-                                    > crate::pi_tasks::MAX_DICTATION_BYTES
+                                    > crate::agent_tasks::MAX_DICTATION_BYTES
                                 {
                                     return Err("ACP cleanup response was too long.".into());
                                 }
@@ -1587,7 +1587,7 @@ pub(crate) fn update_event(update: &Value) -> Option<AgentEvent> {
         "agent_message_chunk" => text().map(AgentEvent::Text),
         "agent_thought_chunk" => text().map(AgentEvent::Thinking),
         "session_info_update" => {
-            crate::pi_tasks::title_line(update["title"].as_str()?).map(AgentEvent::Title)
+            crate::agent_tasks::title_line(update["title"].as_str()?).map(AgentEvent::Title)
         }
         "usage_update" => Some(AgentEvent::ContextUpdate(ContextUpdate {
             used: update["used"].as_u64()?,

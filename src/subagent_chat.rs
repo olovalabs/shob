@@ -217,7 +217,7 @@ fn collect_workers(
         };
         let index = workers.len();
         workers.push(worker);
-        // OMP publishes live descendants separately from finished child calls.
+        // Shob publishes live descendants separately from finished child calls.
         let snapshots = entry["extractedToolData"]["task"]
             .as_array()
             .into_iter()
@@ -292,7 +292,7 @@ pub(crate) fn rpc_workers(tool_id: &str, details: &Value) -> Vec<Worker> {
         .collect()
 }
 
-// Older Shob logs only stored the rendered OMP tool output.
+// Older Shob logs only stored the rendered Shob tool output.
 pub fn legacy(name: &str, text: &str) -> Vec<Worker> {
     let spawn = is_agent_tool(name) && text.starts_with("Spawned ");
     let wait = name.eq_ignore_ascii_case("wait")
@@ -352,7 +352,7 @@ pub fn legacy(name: &str, text: &str) -> Vec<Worker> {
     workers
 }
 
-/// Legacy logs lack the OMP session path. A matching parent tool-call ID
+/// Legacy logs lack the Shob session path. A matching parent tool-call ID
 /// identifies the session even when several chats used the same worker name.
 pub fn find_legacy_transcript(id: &str, tool_id: &str) -> Option<PathBuf> {
     let agent_dir = crate::paths::data_dir().join("provider/agent");

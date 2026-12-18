@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { buildSessionTraceFromSnapshots } from "@oh-my-pi/omp-stats/trace";
-import type { SessionTrace } from "@oh-my-pi/omp-stats/types";
-import type { AgentState } from "@oh-my-pi/pi-agent-core";
-import { APP_NAME, isEnoent } from "@oh-my-pi/pi-utils";
+import { buildSessionTraceFromSnapshots } from "@shob/stats/trace";
+import type { SessionTrace } from "@shob/stats/types";
+import type { AgentState } from "@shob/agent-core";
+import { APP_NAME, isEnoent } from "@shob/utils";
 import type { SessionEntry, SessionHeader } from "../../session/session-entries";
 import { SessionManager } from "../../session/session-manager";
 import type { SessionStorage } from "../../session/session-storage";

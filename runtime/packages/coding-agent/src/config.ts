@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONFIG_DIR_NAME, getAgentDir, getProjectDir } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getProjectAgentDir, getProjectDir } from "@shob/utils";
 import { expandTilde } from "./tools/path-utils";
 
 export * from "./config/config-file";
@@ -41,11 +41,11 @@ export function walkUpForPackageDir(startDir: string): string | undefined {
  *
  * Callers MUST treat `undefined` as "no package assets available" and skip the
  * lookup. NEVER fall back to the user's `cwd` here: that conflates the host
- * project with omp's own assets and was the source of issue #1423 (the host
+ * project with Shob's own assets and was the source of issue #1423 (the host
  * project's `CHANGELOG.md` rendered as omp's startup changelog).
  */
 export function getPackageDir(): string | undefined {
-	const envDir = process.env.PI_PACKAGE_DIR;
+	const envDir = process.env.SHOB_PACKAGE_DIR ?? process.env.PI_PACKAGE_DIR;
 	if (envDir) {
 		return expandTilde(envDir);
 	}
@@ -53,7 +53,7 @@ export function getPackageDir(): string | undefined {
 }
 
 /**
- * Path to omp's own `CHANGELOG.md`, or `undefined` when the package directory
+ * Path to Shob's own `CHANGELOG.md`, or `undefined` when the package directory
  * cannot be resolved (e.g. inside `bun --compile` binaries that don't bundle
  * package assets). Callers MUST skip changelog parsing when this is undefined;
  * see issue #1423.
@@ -117,7 +117,7 @@ export function getConfigDirs(subpath: string, options: GetConfigDirsOptions = {
 
 	// Project-level directory
 	if (project) {
-		const resolvedPath = path.resolve(cwd, CONFIG_DIR_NAME, subpath);
+		const resolvedPath = path.resolve(getProjectAgentDir(cwd), subpath);
 		if (!existingOnly || fs.existsSync(resolvedPath)) {
 			results.push({ path: resolvedPath, level: "project" });
 		}
@@ -162,7 +162,7 @@ export function findConfigFile(subpath: string, options: GetConfigDirsOptions = 
 export function findAllNearestProjectConfigDirs(subpath: string, cwd: string = getProjectDir()): ConfigDirEntry[] {
 	let currentDir = cwd;
 	while (true) {
-		const candidate = path.join(currentDir, CONFIG_DIR_NAME, subpath);
+		const candidate = path.join(getProjectAgentDir(currentDir), subpath);
 		try {
 			if (fs.statSync(candidate).isDirectory()) return [{ path: candidate, level: "project" }];
 		} catch {}

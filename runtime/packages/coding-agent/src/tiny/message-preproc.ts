@@ -8,7 +8,7 @@
  * and the title benchmark MUST use this same policy; `archive.transcript`
  * reuses it with placeholders to compact archived messages.
  */
-import { countNewlines, formatCount } from "@oh-my-pi/pi-utils";
+import { countNewlines, formatCount } from "@shob/utils";
 
 /** Maximum characters emitted by {@link preprocessTinyMessage}. */
 export const MAX_TINY_MESSAGE_CHARS = 2000;

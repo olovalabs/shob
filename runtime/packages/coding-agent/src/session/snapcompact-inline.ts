@@ -14,7 +14,7 @@
  * estimate (`estimateInlineSavings`) so the two can never disagree.
  */
 
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { Tokenizer } from "@shob/agent-core";
 import type {
 	Context,
 	ImageContent,
@@ -23,8 +23,8 @@ import type {
 	TextContent,
 	UserContentBlock,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
+} from "@shob/ai";
+import { sendsImageInputOnWire } from "@shob/ai/providers/vision-guard";
 import {
 	HL_FILE_HASH_LENGTH,
 	HL_FILE_HASH_SEP,
@@ -33,8 +33,8 @@ import {
 	HL_LINE_BODY_SEP,
 } from "../tools/hashline-format";
 import type { ReadToolDetails } from "../tools/details/read";
-import { prompt } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { prompt } from "@shob/utils";
+import * as snapcompact from "@shob/snapcompact";
 import type { SnapcompactFrameSink } from "../blob-broker/service";
 import contextFramesNote from "../prompts/system/snapcompact-context-frames-note.md" with { type: "text" };
 import contextStub from "../prompts/system/snapcompact-context-stub.md" with { type: "text" };
@@ -64,7 +64,7 @@ export type SnapcompactSavingsSink = (
 	model: Model,
 ) => void;
 
-// Per-deployment image-count budgets come from the catalog via @oh-my-pi/snapcompact
+// Per-deployment image-count budgets come from the catalog via @shob/snapcompact
 // (`providerImageBudget`): snapcompact frames are 1568px (<2000px) so
 // dimension/size limits never bind; only COUNT does. Once the budget is
 // spent by already-attached archive/system-prompt images, tool results ship

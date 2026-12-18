@@ -1,6 +1,6 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { flattenLine, normalizeLineEndings, shortenHomeIn } from "@oh-my-pi/pi-tui/text/sanitize";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@shob/agent-core";
+import { flattenLine, normalizeLineEndings, shortenHomeIn } from "@shob/text-ui/text/sanitize";
+import { sanitizeText } from "@shob/utils";
 import { previewLine, TRUNCATE_LENGTHS } from "../../utils/render-utils";
 import { replaceTabs } from "../../utils/text-width";
 import { resolveAbortLabel, shouldRenderAbortReason } from "./messages";

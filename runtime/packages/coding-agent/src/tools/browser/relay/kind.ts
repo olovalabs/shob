@@ -7,9 +7,9 @@
  * (registry, tab supervisor, tab workers) applies unchanged.
  */
 import { discoverRelayEndpoints } from "./discovery";
-import { parseFlag } from "@oh-my-pi/pi-utils";
+import { parseFlag } from "@shob/utils";
 
-/** Browser kind selecting the omp browser relay. */
+/** Browser kind selecting the Shob browser relay. */
 export interface RelayKind {
 	kind: "relay";
 	cdpUrl: string;

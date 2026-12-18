@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import * as logger from "@shob/utils/logger";
 import type { EffectiveExtensionRoots } from "../../capability/types";
 import type { Settings } from "../../config/settings";
 import { cfgTodoBackend } from "../../tools/settings";

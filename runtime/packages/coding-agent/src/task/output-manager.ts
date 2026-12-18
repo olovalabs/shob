@@ -13,7 +13,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isWindowsReservedBasename } from "@oh-my-pi/pi-utils";
+import { isWindowsReservedBasename } from "@shob/utils";
 import { ADVISOR_TRANSCRIPT_STEM, JSONL_SUFFIX } from "../advisor/transcript-names";
 import type { Settings } from "../config/settings";
 import { RESERVED_AGENT_IDS } from "../session/artifacts-dir-entries";

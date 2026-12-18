@@ -1,4 +1,4 @@
-import type { SummaryResult } from "@oh-my-pi/pi-natives";
+import type { SummaryResult } from "@shob/natives";
 import { formatNumberedLine } from "../hashline-format";
 import { LINE_RANGE_CHUNK_SOURCE, parseLineRanges } from "../line-ranges";
 import type { OutputMeta } from "../output-meta-format";

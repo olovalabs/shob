@@ -30,15 +30,15 @@
  * non-interactive environments where the consent dialog never fires. Tool
  * execution is never blocked on the network and never throws.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import { $env, $flag, getAutoQaDbPath, getInstallId, logger, VERSION } from "@oh-my-pi/pi-utils";
+import type { AgentTool, AgentToolResult } from "@shob/agent-core";
+import type { FetchImpl } from "@shob/ai";
+import { $env, $flag, getAutoQaDbPath, getInstallId, logger, VERSION } from "@shob/utils";
 import type { Settings } from "..";
 import { CREDENTIAL_PATTERNS } from "../secrets/patterns";
 import type { Tool, ToolSession } from "./index";

@@ -1,10 +1,10 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { FileType, type GlobMatch, listWorkspace } from "@oh-my-pi/pi-natives";
+import { FileType, type GlobMatch, listWorkspace } from "@shob/natives";
 import { sanitizeDisplayWarning, TRUNCATE_LENGTHS } from "./utils/render-utils";
 import { truncateToWidth } from "./utils/text-width";
-import { formatAge, formatBytes } from "@oh-my-pi/pi-utils";
+import { formatAge, formatBytes } from "@shob/utils";
 
 /** Defaults for the workspace tree shown in the system prompt. */
 const WORKSPACE_DEFAULTS = {

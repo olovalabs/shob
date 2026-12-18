@@ -1075,7 +1075,7 @@ struct PaneChat {
     model_explicit: bool,
     agent_title: Option<String>,
     prompt_title: Option<String>,
-    automatic_title: Option<crate::pi_tasks::SessionTitleRequest>,
+    automatic_title: Option<crate::agent_tasks::SessionTitleRequest>,
     conversation_key: String,
     legacy_models: Vec<workspace_state::SavedModelChat>,
     fast_mode: bool,

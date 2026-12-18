@@ -46,7 +46,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vcs::git::GitRepo;
+use shob_vcs::git::GitRepo;
 
 use super::is_git_repo_location_var;
 

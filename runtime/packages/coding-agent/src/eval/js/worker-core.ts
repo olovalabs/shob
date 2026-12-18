@@ -1,5 +1,5 @@
 import { ToolError } from "../../tools/tool-errors";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import { JsRuntime, type RuntimeHooks } from "./shared/runtime";
 import { trackRun } from "./shared/file-tracking";
 import {

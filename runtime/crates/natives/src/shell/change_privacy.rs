@@ -6,7 +6,7 @@ use std::{
 };
 
 use napi_derive::napi;
-use omp_vfs::{canonical_host_path, change_path};
+use shob_vfs::{canonical_host_path, change_path};
 
 /// Host storage excluded from automatic shell and eval snapshots, including
 /// relocated session files.

@@ -10,7 +10,7 @@ rust_library(
     lint_config = "//bazel/lints:workspace_lints",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    crate_name = "omp_vfs",
+    crate_name = "shob_vfs",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "17.1.5",

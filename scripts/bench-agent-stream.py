@@ -437,8 +437,8 @@ def main():
             "PATH", "LANG", "LC_ALL", "TZ", "SYSTEMROOT", "WINDIR", "LD_LIBRARY_PATH",
         ) if key in os.environ}
         env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=tmp,
-                   PI_CODING_AGENT_DIR=str(config), PI_CONFIG_DIR=".shob-provider",
-                   PI_OFFLINE="1", OMP_OFFLINE="1", NO_PROXY="127.0.0.1",
+                   SHOB_CODING_AGENT_DIR=str(config), SHOB_CONFIG_DIR=".shob-provider",
+                   SHOB_OFFLINE="1", OMP_OFFLINE="1", NO_PROXY="127.0.0.1",
                    OMP_DAEMON_DIR=str(Path(tmp, "daemon")),
                    HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1",
                    PI_CODING_AGENT_SESSION_DIR=str(Path(tmp, "sessions")),

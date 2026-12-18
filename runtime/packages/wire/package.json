@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/pi-wire",
+	"name": "@shob/wire",
 	"version": "19.6.0",
 	"private": true,
 	"description": "Shared wire protocol types for omp packages",

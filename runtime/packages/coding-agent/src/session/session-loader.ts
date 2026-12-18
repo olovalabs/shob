@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@shob/agent-core";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -13,8 +13,8 @@ import {
 	jsonlWindowEnd,
 	parseJsonlLenient,
 	parseJsonlLenientAsync,
-} from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@shob/utils";
+import * as snapcompact from "@shob/snapcompact";
 import { Semaphore } from "../task/parallel";
 import {
 	BlobStore,

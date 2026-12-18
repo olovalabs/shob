@@ -1,5 +1,5 @@
-import { messageEstimateVersion } from "@oh-my-pi/pi-agent-core/compaction/message-cache";
-import type { Message } from "@oh-my-pi/pi-ai";
+import { messageEstimateVersion } from "@shob/agent-core/compaction/message-cache";
+import type { Message } from "@shob/ai";
 import { messageTexts } from "../context";
 import type { CallContext, ShapedTool } from "../types";
 import { identifiers, norm, pairKey, WITNESS_CHARS, words } from "./lines";

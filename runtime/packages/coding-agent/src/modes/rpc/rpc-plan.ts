@@ -9,10 +9,10 @@ const IMPLEMENT = "Implement the approved plan now. Follow its scope and run its
 type Review = { planFilePath: string; revision: string };
 
 function revisionFor(session: string, path: string, bytes: string): string {
-	return `omp-plan-${createHash("sha256").update(JSON.stringify([session, path, bytes])).digest("hex")}`;
+	return `shob-plan-${createHash("sha256").update(JSON.stringify([session, path, bytes])).digest("hex")}`;
 }
 
-/** Transport adapter only: the OMP AgentSession owns Plan context, tools, and approved artifact references. */
+/** Transport adapter only: the Shob agent session owns Plan context, tools, and approved artifact references. */
 export class RpcPlan {
 	#sessionId: string | undefined;
 	#review: Review | undefined;
@@ -78,7 +78,7 @@ export class RpcPlan {
 		this.session.setPlanModeState({ enabled: true, planFilePath: path, desktopReadOnly: true, workflow: "iterative" });
 		this.session.setPlanProposalHandler(async title => {
 			const result = await this.session.preparePlanForReview(title);
-			if (!result.details) throw new ToolError("OMP did not return a plan artifact.");
+			if (!result.details) throw new ToolError("Shob did not return a plan artifact.");
 			const { planFilePath, title: planTitle } = result.details;
 			const raw = await this.session.readDesktopPlanArtifact(planFilePath, MAX_PLAN_BYTES);
 			if (!raw?.trim()) throw new ToolError("The plan is empty or exceeds 16 KiB. Update it and propose again.");
@@ -111,7 +111,7 @@ export class RpcPlan {
 		if (enabled) {
 			await this.#enter(DEFAULT_ARTIFACT);
 			this.session.sessionManager.appendModeChange("plan", { shobRpcPlan: true, planFilePath: DEFAULT_ARTIFACT });
-			// A user can enable Plan before the first model response. OMP normally
+			// A user can enable Plan before the first model response. The runtime normally
 			// opens its lazy session journal on that response; our mode ack must
 			// be durable even before then.
 			await this.session.sessionManager.ensureOnDisk();
@@ -148,10 +148,10 @@ export class RpcPlan {
 		if (mode === "approve") {
 			const review = this.#review;
 			if (!this.enabled || !review || review.revision !== revision) {
-				throw new Error("This Plan revision is no longer awaiting approval. Ask OMP to propose it again.");
+				throw new Error("This Plan revision is no longer awaiting approval. Ask Shob to propose it again.");
 			}
 			const raw = await this.session.readDesktopPlanArtifact(review.planFilePath, MAX_PLAN_BYTES);
-			if (raw === null || revisionFor(this.session.sessionId, review.planFilePath, raw) !== revision) {
+			if (raw === null || revisionFor(this.session.sessionId, review.planFilePath, raw) !== review.revision.replace(/^omp-plan-/, "shob-plan-")) {
 				throw new Error("The Plan artifact has changed. Review a new proposal before implementing it.");
 			}
 			if (!(await isCurrent())) return message;

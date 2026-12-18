@@ -2,8 +2,8 @@
  * The programs a shell run started, read from its trace: the Tape's breakdown of a `bash` call into the
  * binaries and utilities it ran, when each began and ended, and how each went.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { ShellTrace, ShellTraceNode, ShellTraceResolved, TspTapeCommand } from "@oh-my-pi/pi-wire";
+import { sanitizeText } from "@shob/utils";
+import type { ShellTrace, ShellTraceNode, ShellTraceResolved, TspTapeCommand } from "@shob/wire";
 import { previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
 
 /** Which resolutions the Tape lists: programs and utilities, not the shell's builtins, functions or bare assignments. */

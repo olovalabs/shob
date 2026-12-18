@@ -1,5 +1,5 @@
 /** Extension registration contracts and reserved shape IDs; desktop has no terminal painter. */
-import type { BoxGlyphs, Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { BoxGlyphs, Theme } from "@shob/text-ui/theme/contract";
 
 /** Pre-styled status content a shape shows in its top chrome. */
 export interface ComposerStatusContent {

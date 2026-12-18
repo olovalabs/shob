@@ -5,8 +5,8 @@
  * result, under the rules the embedded shell applies to an external's arguments.
  */
 import * as fs from "node:fs/promises";
-import { ShellFsOp } from "@oh-my-pi/pi-natives";
-import { isCmdShell } from "@oh-my-pi/pi-utils/procmgr";
+import { ShellFsOp } from "@shob/natives";
+import { isCmdShell } from "@shob/utils/procmgr";
 import type { InternalUrlFilesystem } from "../internal-urls/url-filesystem";
 import { lexShellCommand } from "./shell-tokenize";
 

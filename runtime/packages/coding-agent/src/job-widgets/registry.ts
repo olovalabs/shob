@@ -5,7 +5,7 @@
  * and pushes refreshed views to subscribers while jobs run.
  */
 import type { JobWidgetView } from "../tools/details/job-widget";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { AsyncJob } from "../async/job-manager";
 import type { JobWidgetAuthor, JobWidgetAuthorRequest } from "./author";
 import { type JobCaptionWriter, needsJobCaption, normalizeJobCaption } from "./caption";

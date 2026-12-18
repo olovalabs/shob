@@ -22,7 +22,7 @@ export function createBrowserPrelude(session: ToolSession): HostEvalPreludeDefin
 			const { describeBrowserCallBudget } = require("./actions") as typeof import("./actions");
 			return describeBrowserCallBudget(session, parameters, cellTimeoutMs);
 		},
-		// The documentation promises omp's own browser for an open without `app`; while
+		// The documentation promises Shob's own browser for an open without `app`; while
 		// the relay takes that open, the prompt says so: the only browser in relay-only
 		// mode, otherwise naming where `app: "auto"` goes instead.
 		get relay(): BrowserRelayGuidance | undefined {

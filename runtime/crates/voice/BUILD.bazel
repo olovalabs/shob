@@ -6,7 +6,7 @@ package(default_visibility = ["//visibility:public"])
 exports_files(["Cargo.toml"])
 
 # napi-free voice engine (in-house capture/playback backends + WebRTC/Opus live
-# peer). Keeping the webrtc/opus graph behind this rlib means the pi_natives
+# peer). Keeping the webrtc/opus graph behind this rlib means the shob_natives
 # leaf — which recompiles whenever its own sources change — does not pay for
 # the voice stack's monomorphization.
 rust_library(
@@ -14,7 +14,7 @@ rust_library(
     lint_config = "//bazel/lints:workspace_lints",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    crate_name = "omp_voice",
+    crate_name = "shob_voice",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "17.1.5",

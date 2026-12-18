@@ -1,5 +1,5 @@
 /** Google AI Ultra's monthly allowance is shared across every model on an account. */
-import { isRecord, ptree, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { isRecord, ptree, USER_AGENT } from "@shob/utils";
 import type {
 	CredentialRankingStrategy,
 	UsageFetchContext,

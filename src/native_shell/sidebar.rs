@@ -402,7 +402,7 @@ impl Presentation {
                     .text_color(color(self.foreground)),
             )
             .child(
-                text("Claude Code · Codex · OpenCode · Pi · OMP · Command Code")
+                text("Claude Code · Codex · OpenCode · Pi · Oh My Pi · Command Code")
                     .text_size(px(10.5)),
             )
             .child(text("Versions and hook trust: shob integration doctor"))

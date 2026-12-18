@@ -1445,12 +1445,12 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         // The session title is metadata, not transcript content.
         agent_bridge::AgentEvent::Title(_)
         | agent_bridge::AgentEvent::LiveUsage(_)
-        | agent_bridge::AgentEvent::PiSessionStats(_)
+        | agent_bridge::AgentEvent::SessionStats(_)
         | agent_bridge::AgentEvent::ContextUpdate(_)
         | agent_bridge::AgentEvent::AcpEffort(_)
         | agent_bridge::AgentEvent::NativePlanState { .. }
         | agent_bridge::AgentEvent::NativePlanError(_)
-        | agent_bridge::AgentEvent::NativePiCapabilities
+        | agent_bridge::AgentEvent::NativeWorkerCapabilities
         | agent_bridge::AgentEvent::NativeFollowUp(_)
         | agent_bridge::AgentEvent::Done
         | agent_bridge::AgentEvent::Closed => return,

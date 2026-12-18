@@ -1,7 +1,7 @@
 //! N-API wrappers and streaming support for jsdiff-compatible diff primitives.
 //!
 //! The Myers, line, word, and structured-patch implementation lives in
-//! `omp-diff`. This module preserves JavaScript's UTF-16 code units at the
+//! `shob-diff`. This module preserves JavaScript's UTF-16 code units at the
 //! N-API boundary and owns the incremental [`DiffStream`] state.
 //!
 //! # Example
@@ -121,7 +121,7 @@ pub fn diff_lines(old_text: JsString, new_text: JsString) -> Result<Vec<DiffChan
 }
 
 fn diff_lines_impl(old_text: &[u16], new_text: &[u16]) -> Vec<DiffChange> {
-	omp_diff::diff_lines_u16(old_text, new_text)
+	shob_diff::diff_lines_u16(old_text, new_text)
 		.into_iter()
 		.map(|change| DiffChange {
 			value:   change.value.into(),
@@ -143,7 +143,7 @@ pub fn diff_line_runs(old_text: JsString, new_text: JsString) -> Result<Vec<Diff
 	let old_text = js::utf16(old_text)?;
 	let new_text = js::utf16(new_text)?;
 	let (old_ids, new_ids) = line_ids(&old_text, &new_text);
-	Ok(diff_runs(omp_diff::myers_diff(&old_ids, &new_ids)))
+	Ok(diff_runs(shob_diff::myers_diff(&old_ids, &new_ids)))
 }
 
 /// [`diff_line_runs`] bounded to `max_edits` added or removed lines.
@@ -161,17 +161,17 @@ pub fn diff_line_runs_within(
 	let old_text = js::utf16(old_text)?;
 	let new_text = js::utf16(new_text)?;
 	let (old_ids, new_ids) = line_ids(&old_text, &new_text);
-	Ok(omp_diff::myers_diff_within(&old_ids, &new_ids, max_edits as usize).map(diff_runs))
+	Ok(shob_diff::myers_diff_within(&old_ids, &new_ids, max_edits as usize).map(diff_runs))
 }
 
 /// Interned ids of `text.split("\n")` for both sides.
 fn line_ids(old_text: &[u16], new_text: &[u16]) -> (Vec<u32>, Vec<u32>) {
 	let old_tokens: Vec<&[u16]> = old_text.split(|&unit| unit == LF).collect();
 	let new_tokens: Vec<&[u16]> = new_text.split(|&unit| unit == LF).collect();
-	omp_diff::intern(&old_tokens, &new_tokens)
+	shob_diff::intern(&old_tokens, &new_tokens)
 }
 
-fn diff_runs(runs: Vec<omp_diff::Run>) -> Vec<DiffRun> {
+fn diff_runs(runs: Vec<shob_diff::Run>) -> Vec<DiffRun> {
 	runs
 		.into_iter()
 		.map(|run| DiffRun { count: run.count, added: run.added, removed: run.removed })
@@ -534,15 +534,15 @@ fn read_file_into_stream(
 }
 
 fn stream_result(old_text: &[u16], new_text: &[u16], context: Option<u32>) -> DiffStreamResult {
-	let old_tokens = omp_diff::line_tokens_u16(old_text);
-	let new_tokens = omp_diff::line_tokens_u16(new_text);
-	let runs = omp_diff::line_runs_u16(old_text, new_text);
+	let old_tokens = shob_diff::line_tokens_u16(old_text);
+	let new_tokens = shob_diff::line_tokens_u16(new_text);
+	let runs = shob_diff::line_runs_u16(old_text, new_text);
 	let exposed_runs = runs
 		.iter()
 		.map(|run| DiffRun { count: run.count, added: run.added, removed: run.removed })
 		.collect();
 	let hunks =
-		omp_diff::structured_patch_hunks_from_runs_u16(context, &old_tokens, &new_tokens, &runs)
+		shob_diff::structured_patch_hunks_from_runs_u16(context, &old_tokens, &new_tokens, &runs)
 			.into_iter()
 			.map(patch_hunk)
 			.collect();
@@ -577,13 +577,13 @@ fn structured_patch_hunks_impl(
 	new_text: &[u16],
 	context: Option<u32>,
 ) -> Vec<PatchHunk> {
-	omp_diff::structured_patch_hunks_u16(old_text, new_text, context)
+	shob_diff::structured_patch_hunks_u16(old_text, new_text, context)
 		.into_iter()
 		.map(patch_hunk)
 		.collect()
 }
 
-fn patch_hunk(hunk: omp_diff::Hunk) -> PatchHunk {
+fn patch_hunk(hunk: shob_diff::Hunk) -> PatchHunk {
 	PatchHunk {
 		old_start: hunk.old_start,
 		old_lines: hunk.old_lines,
@@ -610,7 +610,7 @@ pub fn diff_words(old_text: JsString, new_text: JsString) -> Result<Vec<DiffChan
 }
 
 fn diff_words_impl(old_text: &[u16], new_text: &[u16]) -> Vec<DiffChange> {
-	omp_diff::diff_words_u16(old_text, new_text)
+	shob_diff::diff_words_u16(old_text, new_text)
 		.into_iter()
 		.map(|change| DiffChange {
 			value:   change.value.into(),

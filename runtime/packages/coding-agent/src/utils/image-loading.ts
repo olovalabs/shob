@@ -8,10 +8,10 @@ import {
 	imageDecodeFailureReason,
 } from "./image-input";
 import * as path from "node:path";
-import type { Context, ImageContent, Message, Model, ProviderPayload, TextContent } from "@oh-my-pi/pi-ai";
-import { rasterizeSvg } from "@oh-my-pi/pi-natives";
-import { $which, isRecord, logger, readImageMetadata } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import type { Context, ImageContent, Message, Model, ProviderPayload, TextContent } from "@shob/ai";
+import { rasterizeSvg } from "@shob/natives";
+import { $which, isRecord, logger, readImageMetadata } from "@shob/utils";
+import { LRUCache } from "@shob/utils/lru";
 import { resolveReadPath } from "../tools/path-utils";
 import { formatDimensionNote, type ImageResizeOptions, resizeImage } from "./image-resize";
 import { decodeStillImageJpeg, VideoError } from "./video";

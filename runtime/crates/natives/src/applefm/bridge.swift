@@ -1,4 +1,4 @@
-// Apple Foundation Models bridge for omp, linked into the omp-natives addon.
+// Apple Foundation Models bridge for omp, linked into the shob-natives addon.
 //
 // Drives the on-device system language model through the stateless
 // `LanguageModelExecutor` API (macOS 27+): every generation request carries the

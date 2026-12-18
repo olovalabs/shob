@@ -3,12 +3,12 @@
  * (`omp.browser.headless`/`omp.browser.headed`). The shared browser outlives any omp process, so a session that ends
  * abnormally leaves its pages open forever (issue #10022). This records on disk, under the daemon runtime dir, which
  * process created each shared-browser page target, so any live omp process can reap targets whose owner is gone.
- * Only OMP-owned shared-browser targets are touched. A target is reaped only when its owner PID is definitively dead;
+ * Only Shob-owned shared-browser targets are touched. A target is reaped only when its owner PID is definitively dead;
  * the worst case (recycled PID) leaves an orphan uncollected rather than closing a live page.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { errorMessage, getDaemonRuntimeDir, isEnoent, isPidAlive, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { errorMessage, getDaemonRuntimeDir, isEnoent, isPidAlive, logger, untilAborted } from "@shob/utils";
 import type { Browser, CDPSession, Connection } from "puppeteer-core";
 import { browserConnection } from "./launch";
 

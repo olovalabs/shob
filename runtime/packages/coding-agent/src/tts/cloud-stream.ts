@@ -11,10 +11,10 @@
  * The player runs at one rate per utterance, so every chunk is resampled to the
  * rate of the utterance's first chunk.
  */
-import type { Api, ApiKeyResolver, Model } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { Api, ApiKeyResolver, Model } from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { synthesizeSpeech } from "@shob/ai/speech";
+import { logger } from "@shob/utils";
 import { AudioChunkChannel, type TtsAudio, type TtsStreamHandle, ttsClient } from "./tts-client";
 import { decodeWav, resamplePcm } from "./wav";
 

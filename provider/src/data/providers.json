@@ -868,7 +868,7 @@
       "token_url": "https://zcode.z.ai/api/v1/oauth/token",
       "device_url": null,
       "hook": null,
-      "instructions": "Complete Z.ai login in your browser. On supported local desktops, omp captures the zcode:// callback and restores its previous handler automatically. You can also paste the final redirect URL or authorization code when prompted."
+      "instructions": "Complete Z.ai login in your browser. On supported local desktops, Shob captures the zcode:// callback and restores its previous handler automatically. You can also paste the final redirect URL or authorization code when prompted."
     },
     "refresh": {
       "kind": "none",
@@ -17642,7 +17642,7 @@
       "token_url": "https://gitlab.com/oauth/token",
       "device_url": null,
       "hook": null,
-      "instructions": "Complete GitLab login in your browser. This uses GitLab's official VS Code OAuth application. If the redirect opens VS Code instead of returning to OMP, copy the full vscode://gitlab.gitlab-workflow/authentication?... callback URL from VS Code/browser and paste it back into OMP."
+      "instructions": "Complete GitLab login in your browser. This uses GitLab's official VS Code OAuth application. If the redirect opens VS Code instead of returning to Shob, copy the full vscode://gitlab.gitlab-workflow/authentication?... callback URL from VS Code/browser and paste it back into OMP."
     },
     "refresh": {
       "kind": "request",

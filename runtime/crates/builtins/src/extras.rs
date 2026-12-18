@@ -322,7 +322,7 @@ mod tests {
 		let mut invocation = Invocation::new(
 			argv.iter().map(OsString::from).collect(),
 			std::env::current_dir().expect("current dir"),
-			omp_vfs::Fs::native(),
+			shob_vfs::Fs::native(),
 		);
 		invocation.stdio = [Fd::from(stdin_reader), Fd::from(stdout_writer), Fd::from(stderr_writer)];
 		(invocation, stdin_writer, stdout_reader, stderr_reader)
@@ -488,7 +488,7 @@ mod tests {
 		let invocation = Invocation::new(
 			vec!["cat".into()],
 			std::env::current_dir().expect("current dir"),
-			omp_vfs::Fs::native(),
+			shob_vfs::Fs::native(),
 		);
 		assert_eq!(run(invocation).await, 0);
 	}

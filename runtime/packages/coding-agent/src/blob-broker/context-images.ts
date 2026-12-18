@@ -8,8 +8,8 @@
  * identity (e.g. Anthropic's resize memo) stay warm.
  */
 
-import type { Context, ImageContent, Message, Model, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { rejectsRemoteImageUrls } from "@oh-my-pi/pi-catalog/compat/remote-image-urls";
+import type { Context, ImageContent, Message, Model, UserContentBlock } from "@shob/ai";
+import { rejectsRemoteImageUrls } from "@shob/catalog/compat/remote-image-urls";
 
 /** Responses/Chat APIs whose `image_url` accepts arbitrary https URLs. */
 const URL_CAPABLE_OPENAI_APIS: Record<string, true> = {

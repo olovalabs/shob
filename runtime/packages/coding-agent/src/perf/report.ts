@@ -6,7 +6,7 @@
  * terminal); `ui/overlays/panels/perf-report.tsx` draws it natively.
  */
 import { Database } from "bun:sqlite";
-import { formatDuration, formatPercent, getPerfDir, isRecord } from "@oh-my-pi/pi-utils";
+import { formatDuration, formatPercent, getPerfDir, isRecord } from "@shob/utils";
 import { aggregatePerfDir, perfDbPath } from "./aggregate";
 import { OTHER_STACK } from "./protocol";
 

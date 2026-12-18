@@ -7,9 +7,9 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import { prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import { prompt, Snowflake } from "@shob/utils";
 import { shortenPath } from "../utils/render-utils";
-import { modelKind } from "@oh-my-pi/pi-catalog/types";
+import { modelKind } from "@shob/catalog/types";
 import {
 	resolveAgentModelSelection,
 	resolveConfiguredModelPatterns,

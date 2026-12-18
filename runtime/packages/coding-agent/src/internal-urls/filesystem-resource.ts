@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { hasFsCode, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils";
+import { hasFsCode, isEnoent, isEnotdir } from "@shob/utils";
 import { isMarkdownPath } from "../utils/lang-from-path";
 import type { InternalResource } from "./types";
 

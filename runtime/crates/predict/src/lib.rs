@@ -2,14 +2,14 @@
 //!
 //! Every engine answers "what is the rest of the word being typed?" for one
 //! [`Query`] and learns from submitted prompts. Engines are napi-free;
-//! `pi_natives::predict` runs each one on a dedicated thread behind the
+//! `shob_natives::predict` runs each one on a dedicated thread behind the
 //! `TextPredictor` N-API class, which the machine-global text-prediction
 //! daemon serves to every omp process.
 //!
 //! # Architecture
 //! ```text
 //! editor (TUI) ──JSONL/unix socket──► text-prediction daemon (Bun worker)
-//!                                        └─ TextPredictor (N-API, pi_natives::predict)
+//!                                        └─ TextPredictor (N-API, shob_natives::predict)
 //!                                             └─ Box<dyn Predictor> on an engine thread
 //!                                                  ├─ ngram::open   (`auto`)
 //!                                                  ├─ smollm::open  (SmolLM2-135M, opt-in)
@@ -18,7 +18,7 @@
 //!
 //! # Example
 //! ```ignore
-//! let mut engine = omp_predict::open(Method::Ngram, &config)?;
+//! let mut engine = shob_predict::open(Method::Ngram, &config)?;
 //! engine.observe("can you refactor the parser");
 //! let hint = engine.complete(&Query { before: "can you ", prefix: "re" });
 //! ```

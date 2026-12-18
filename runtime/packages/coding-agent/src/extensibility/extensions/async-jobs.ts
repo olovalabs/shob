@@ -3,7 +3,7 @@
  * job body in the session's {@link AsyncJobManagerApi}, so `wait`, `cancel`,
  * `proc://`, the job list and result delivery treat it like a native job.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import {
 	ASYNC_JOB_MANAGER_SHUTDOWN_REASON,
 	type AsyncJobManagerApi,

@@ -7,11 +7,11 @@ export type {
 	HookMessageRenderer,
 	HookMessageRenderOptions,
 } from "../extensions/render-types";
-import type { type as ArkType } from "@oh-my-pi/omptype";
-import type * as TypeBox from "@oh-my-pi/omptype/typebox";
-import type * as zod from "@oh-my-pi/omptype/zod";
-import type { ImageContent, Message, Model } from "@oh-my-pi/pi-ai";
-import type { logger as PiLogger } from "@oh-my-pi/pi-utils";
+import type { type as ArkType } from "@shob/types";
+import type * as TypeBox from "@shob/types/typebox";
+import type * as zod from "@shob/types/zod";
+import type { ImageContent, Message, Model } from "@shob/ai";
+import type { logger as PiLogger } from "@shob/utils";
 import type { ExtensionUIContext } from "../extensions/types";
 import type { KeybindingsManager } from "../../config/keybindings/keybindings";
 import type { ModelRegistry } from "../../config/model-registry";

@@ -1,6 +1,6 @@
 //! `direnv` run as an extra over a scratch tree, its XDG directories inside
 //! it. Commands it starts are served by the test runner, which has no shell:
-//! evaluating an `.envrc` is covered by omp-shell's tests.
+//! evaluating an `.envrc` is covered by shob-shell's tests.
 
 use std::{
 	collections::HashMap,
@@ -87,7 +87,7 @@ impl Sandbox {
 			error.try_clone().expect("stderr"),
 		);
 		let argv = std::iter::once("direnv").chain(args.iter().copied()).map(OsString::from).collect();
-		let mut invocation = Invocation::new(argv, cwd, omp_vfs::Fs::native());
+		let mut invocation = Invocation::new(argv, cwd, shob_vfs::Fs::native());
 		invocation.env = env;
 		invocation.stdio = [
 			Fd::File(tempfile::tempfile().expect("stdin file")),
@@ -323,7 +323,7 @@ async fn stdlib_callbacks_print_bash() {
 #[tokio::test]
 async fn required_approval_watches_the_input_and_its_marker() {
 	let tree = Sandbox::new();
-	let absolute = |relative: &str| super::lossy(&omp_vfs::normalize_lexically(&tree.path(relative)));
+	let absolute = |relative: &str| super::lossy(&shob_vfs::normalize_lexically(&tree.path(relative)));
 	let rc = absolute("proj/.envrc");
 	let input = absolute("proj/manifest");
 	tree.write("proj/manifest", "allowed");

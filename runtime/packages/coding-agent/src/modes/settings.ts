@@ -413,7 +413,7 @@ export const cfgTuiScreen = register({
 		label: "Screen",
 		get description() {
 			const shift = formatKeyHint("shift");
-			return `Where the session draws in a plain terminal (Tern draws its own): inline keeps the transcript in terminal scrollback; fullscreen uses the alternate screen with the composer pinned to the bottom and the transcript scrolled in omp (PgUp/PgDn, Ctrl+Home/Ctrl+End, mouse wheel), written to the terminal on exit unless Fullscreen Exit Transcript is off. Drag to select text; double-click selects a word, triple-click a line. ${shift}+drag (Option+drag in iTerm2) bypasses omp selection`;
+			return `Where the session draws in a plain terminal (Tern draws its own): inline keeps the transcript in terminal scrollback; fullscreen uses the alternate screen with the composer pinned to the bottom and the transcript scrolled in the agent view (PgUp/PgDn, Ctrl+Home/Ctrl+End, mouse wheel), written to the terminal on exit unless Fullscreen Exit Transcript is off. Drag to select text; double-click selects a word, triple-click a line. ${shift}+drag (Option+drag in iTerm2) bypasses omp selection`;
 		},
 		options: [
 			{
@@ -424,7 +424,7 @@ export const cfgTuiScreen = register({
 			{
 				value: "fullscreen",
 				label: "Fullscreen",
-				description: "Alternate screen, composer pinned to the bottom, transcript scrolled in omp",
+				description: "Alternate screen, composer pinned to the bottom, transcript scrolled in the agent view",
 			},
 		],
 	},
@@ -676,7 +676,7 @@ export const cfgTuiTitlePrefix = register({
 		group: "Display",
 		label: "Terminal Title Prefix",
 		description:
-			"Text put before omp's terminal title (e.g. an emoji per profile, '🔵 π > project'); empty for none. An extension's own title is shown as is",
+			"Text put before Shob's terminal title (e.g. an emoji per profile, '🔵 π > project'); empty for none. An extension's own title is shown as is",
 	},
 });
 
@@ -1660,7 +1660,7 @@ export const cfgStartupCheckUpdate = register({
 		tab: "interaction",
 		group: "Startup & Updates",
 		label: "Check for Updates",
-		description: "Check for omp updates on startup",
+		description: "Check for updates on startup",
 	},
 });
 
@@ -1673,7 +1673,7 @@ export const cfgUpdateChannel = register({
 		tab: "interaction",
 		group: "Startup & Updates",
 		label: "Update Channel",
-		description: "Update channel used by omp update and the startup update check",
+		description: "Update channel used by Shob’s update check",
 		options: [
 			{ value: "stable", label: "Stable" },
 			{ value: "canary", label: "Canary" },
@@ -1695,7 +1695,7 @@ export const cfgUpdateAuto = register({
 		tab: "interaction",
 		group: "Startup & Updates",
 		label: "Auto Update",
-		description: "Install omp updates in the background on startup; the next launch runs the new version",
+		description: "Install updates in the background on startup; the next launch runs the new version",
 	},
 });
 

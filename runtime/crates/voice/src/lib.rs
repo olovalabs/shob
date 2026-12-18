@@ -1,16 +1,16 @@
 //! Native voice engine: microphone capture, speaker playback, and the WebRTC
 //! live-conversation peer.
 //!
-//! napi-free by design. `omp-natives` wraps these types in thin `#[napi]`
+//! napi-free by design. `shob-natives` wraps these types in thin `#[napi]`
 //! adapters, so the webrtc/opus dependency graph compiles once into this
 //! rlib and rebuilds only when voice code changes — never when the N-API
 //! surface elsewhere in the addon does.
 //!
 //! # Architecture
 //! ```text
-//! JS (packages/natives) -> #[napi] adapters (omp-natives audio.rs / live.rs)
-//!   -> omp_voice::audio  (capture/playback engine over in-house OS backends)
-//!   -> omp_voice::live   (WebRTC peer + Opus media, feeds audio playback)
+//! JS (packages/natives) -> #[napi] adapters (shob-natives audio.rs / live.rs)
+//!   -> shob_voice::audio  (capture/playback engine over in-house OS backends)
+//!   -> shob_voice::live   (WebRTC peer + Opus media, feeds audio playback)
 //! ```
 //!
 //! Async entry points ([`live::LivePeerCore::create_offer`] and friends) run

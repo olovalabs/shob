@@ -2,8 +2,8 @@
  * Tool intent interceptor - redirects or blocks tool calls using regex patterns
  * and/or batched judge questions (`toolInterceptor.rules`).
  */
-import type { Judge, JudgmentState, NoulQuestion } from "@oh-my-pi/pi-ai";
-import { isRecord, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import type { Judge, JudgmentState, NoulQuestion } from "@shob/ai";
+import { isRecord, logger, untilAborted } from "@shob/utils";
 import { jevPrefix, JUDGED_CONTENT_MAX_TOKENS, JUDGED_RULE_THRESHOLD } from "../export/ttsr";
 import type { ApprovalPolicy } from "./approval";
 import type { InterceptionResult } from "./bash-interceptor";

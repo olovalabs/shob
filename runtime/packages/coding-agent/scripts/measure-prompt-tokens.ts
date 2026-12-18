@@ -1,4 +1,4 @@
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { Tokenizer } from "@shob/agent-core";
 import { Settings } from "../src/config/settings";
 import { estimateToolSchemaTokens } from "../src/session/context-usage";
 import { buildSystemPrompt } from "../src/system-prompt";

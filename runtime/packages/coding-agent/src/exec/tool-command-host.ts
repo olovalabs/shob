@@ -1,7 +1,7 @@
-import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { toolWireSchema } from "@oh-my-pi/pi-ai";
-import type { ShellCommandRequest, ShellCommandResult } from "@oh-my-pi/pi-natives";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext, AgentToolResult } from "@shob/agent-core";
+import { toolWireSchema } from "@shob/ai";
+import type { ShellCommandRequest, ShellCommandResult } from "@shob/natives";
+import { isRecord } from "@shob/utils";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { InternalUrlRouter } from "../internal-urls";

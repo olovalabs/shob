@@ -16,7 +16,7 @@ import {
 	resolveTelemetry,
 	type StreamFn,
 	type ThinkingLevel,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import type {
 	AssistantMessageEventStream,
 	Context,
@@ -29,28 +29,28 @@ import type {
 	ServiceTierByFamily,
 	SimpleStreamOptions,
 	TextContent,
-} from "@oh-my-pi/pi-ai";
-import { getCustomApi } from "@oh-my-pi/pi-ai/api-registry";
-import { resolveApiKeyOnce, withRequestServiceTier } from "@oh-my-pi/pi-ai/auth-retry";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
-import { isJudgmentApi } from "@oh-my-pi/pi-ai/judgment";
-import { getProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { anthropicHostRunsTool } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { prewarmModelConnection } from "@oh-my-pi/pi-ai/providers/connection-prewarm";
-import { isOpenAICodexWebSocketPreferred } from "@oh-my-pi/pi-ai/providers/openai-codex-transport";
-import { withCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { serviceTierFamily } from "@oh-my-pi/pi-ai/types";
-import { syncOpenAIResponsesHistoryTexts } from "@oh-my-pi/pi-ai/utils";
-import { FALLBACK_DIALECT, preferredDialect } from "@oh-my-pi/pi-catalog/identity";
-import { $env, isInteractiveHost } from "@oh-my-pi/pi-utils/env";
-import { getAgentDir, getHistoryDbPath, getModelDbPath, getProjectDir } from "@oh-my-pi/pi-utils/dirs";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
-import { DEFAULT_FRAME_DATA_BYTES_BUDGET, frameDataBytesBudget } from "@oh-my-pi/snapcompact";
+} from "@shob/ai";
+import { getCustomApi } from "@shob/ai/api-registry";
+import { resolveApiKeyOnce, withRequestServiceTier } from "@shob/ai/auth-retry";
+import type { Dialect } from "@shob/ai/dialect";
+import { isJudgmentApi } from "@shob/ai/judgment";
+import { getProviderHooks } from "@shob/ai/provider-hooks";
+import { anthropicHostRunsTool } from "@shob/ai/providers/anthropic";
+import { prewarmModelConnection } from "@shob/ai/providers/connection-prewarm";
+import { isOpenAICodexWebSocketPreferred } from "@shob/ai/providers/openai-codex-transport";
+import { withCredentialRedaction } from "@shob/ai/providers/transform-messages";
+import { sendsImageInputOnWire } from "@shob/ai/providers/vision-guard";
+import { serviceTierFamily } from "@shob/ai/types";
+import { syncOpenAIResponsesHistoryTexts } from "@shob/ai/utils";
+import { FALLBACK_DIALECT, preferredDialect } from "@shob/catalog/identity";
+import { $env, isInteractiveHost } from "@shob/utils/env";
+import { getAgentDir, getHistoryDbPath, getModelDbPath, getProjectDir } from "@shob/utils/dirs";
+import * as logger from "@shob/utils/logger";
+import * as postmortem from "@shob/utils/postmortem";
+import * as prompt from "@shob/utils/prompt";
+import { Snowflake } from "@shob/utils/snowflake";
+import { INTENT_FIELD } from "@shob/wire";
+import { DEFAULT_FRAME_DATA_BYTES_BUDGET, frameDataBytesBudget } from "@shob/snapcompact";
 import { discoverAdvisorConfigs } from "./advisor/config";
 import { cfgAdvisorEnabled } from "./advisor/settings";
 import {
@@ -113,7 +113,7 @@ import { LiveImageUrlService } from "./blob-broker/live-service";
 import { resolveProviderFileCredential } from "./blob-broker/provider-file-credential";
 import { wrapStreamFnWithBlobUrlFallback } from "./blob-broker/stream-fallback";
 import { initializeWithSettings } from "./discovery";
-import { setInvocationConfiguredExtensions, withOmpExtensionRootScope } from "./discovery/omp-extension-roots";
+import { setInvocationConfiguredExtensions, withNativeExtensionRootScope } from "./discovery/native-extension-roots";
 import { disposeVmContextsByOwner } from "./eval/js/context-manager";
 import { getEnabledEvalPreludes, type EvalPreludeDefinition } from "./eval/preludes";
 import { disposeAllKernelSessions, disposeKernelSessionsByOwner } from "./eval/py/executor";
@@ -208,7 +208,7 @@ import { resolveMCPToolAlias } from "./mcp/tool-bridge";
 import { createSessionMemoryRuntimeContext, resolveMemoryBackend } from "./memory-backend";
 import { cfgMemoryBackend } from "./memory-backend/settings";
 import { MEMORY_BACKEND_TOOL_NAMES } from "./memory-backend/tool-names";
-import type { MnemopiSessionStateApi } from "./mnemopi/state";
+import type { MnemopiSessionStateApi } from "./native-memory/state";
 import autolearnCaptureRefused from "./prompts/system/autolearn-capture-refused.md" with { type: "text" };
 import mcpToolCommandGuidanceTemplate from "./prompts/system/mcp-tool-command-guidance.md" with { type: "text" };
 import lateDiagnosticTemplate from "./prompts/tools/lsp-late-diagnostic.md" with { type: "text" };
@@ -1170,7 +1170,7 @@ export interface CreateAgentSessionOptions {
 	 */
 	settingsApproval?: boolean;
 	/**
-	 * Replies render in omp's own TUI transcript, which draws Mermaid, ```svg
+	 * Replies render in Shob's own TUI transcript, which draws Mermaid, ```svg
 	 * figures and table charts; only then does the system prompt mention them.
 	 * Print, RPC, ACP and subagent sessions read replies as text. Default: false.
 	 */
@@ -2046,8 +2046,8 @@ export function createAutoLearnCaptureRunner(
  * const { session } = await createAgentSession();
  *
  * // With explicit model
- * import { ThinkingLevel } from '@oh-my-pi/pi-agent-core';
- * import { getBundledModel } from '@oh-my-pi/pi-catalog/models';
+ * import { ThinkingLevel } from '@shob/agent-core';
+ * import { getBundledModel } from '@shob/catalog/models';
  * const { session } = await createAgentSession({
  *   model: getBundledModel('anthropic', 'claude-opus-4-5'),
  *   thinkingLevel: ThinkingLevel.High,
@@ -2074,7 +2074,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const extensionRoots = options.extensionRoots?.();
 	const explicit = extensionRoots?.explicit ?? options.additionalExtensionPaths ?? [];
 	const mode = extensionRoots?.mode ?? (options.disableExtensionDiscovery ? "explicit-only" : "merge");
-	return await withOmpExtensionRootScope(explicit, mode, () => createAgentSessionScoped(options));
+	return await withNativeExtensionRootScope(explicit, mode, () => createAgentSessionScoped(options));
 }
 
 async function createAgentSessionScoped(options: CreateAgentSessionOptions): Promise<CreateAgentSessionResult> {
@@ -6514,7 +6514,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						if (needsRestart.length > 0) {
 							session.emitNotice(
 								"warning",
-								`Loaded extensions that register shortcuts or renderers; restart omp to enable those parts: ${needsRestart.join(", ")}`,
+								`Loaded extensions that register shortcuts or renderers; restart Shob to enable those parts: ${needsRestart.join(", ")}`,
 								"extensions",
 							);
 						}
@@ -6718,7 +6718,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						if (!codexPrewarmApiKey) return;
 						// Load the transport only for an actual Codex prewarm, not unrelated session setup.
 						const { prewarmOpenAICodexResponses } =
-							await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+							await import("@shob/ai/providers/openai-codex-responses");
 						await logger.time("prewarmOpenAICodexResponses", prewarmOpenAICodexResponses, codexModel, {
 							apiKey: codexPrewarmApiKey,
 							sessionId: providerSessionId,

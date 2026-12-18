@@ -635,7 +635,7 @@ fn run_gui() -> Result<()> {
                             }
                         })
                     });
-                    // Only warm OMP for an agent pane, not for a terminal-only startup.
+                    // Only warm Shob for an agent pane, not for a terminal-only startup.
                     app_state.update(cx, |state, _| {
                         state.prefetch_agent_catalog(false);
                     });

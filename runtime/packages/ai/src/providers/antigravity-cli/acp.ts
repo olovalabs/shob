@@ -3,7 +3,7 @@
  * ({@link ./host}) and Antigravity image generation (`images/antigravity-cli`).
  */
 import * as path from "node:path";
-import { ClientSideConnection, ndJsonStream, type SessionNotification } from "@oh-my-pi/pi-utils/acp";
+import { ClientSideConnection, ndJsonStream, type SessionNotification } from "@shob/utils/acp";
 import { ProviderHttpError } from "../../error/classes";
 import { agyCredentialEnv } from "./credentials";
 

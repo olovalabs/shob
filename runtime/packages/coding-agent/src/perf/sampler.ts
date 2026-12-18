@@ -1,5 +1,5 @@
 /**
- * Unattended CPU sampling of this omp process (`dev.perfSampling`), to find what burns CPU and
+ * Unattended CPU sampling of this Shob process (`dev.perfSampling`), to find what burns CPU and
  * what stalls event loops in real use.
  *
  * Windows open after exponentially distributed gaps of active time (mean {@link MEAN_GAP_MS}): a
@@ -14,8 +14,8 @@
  * (`/pause`) nor blocked on an `ask` for over {@link ASK_IDLE_MS}. Going idle ends the open
  * window early; its partial profile is still recorded.
  */
-import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
-import { getPerfDir, logger } from "@oh-my-pi/pi-utils";
+import { agentPauseGate } from "@shob/agent-core";
+import { getPerfDir, logger } from "@shob/utils";
 import { effect } from "../config/registry";
 import { pingPerfDaemon } from "../daemon/modules/perf";
 import type { AgentSessionEvent } from "../session/agent-session-events";

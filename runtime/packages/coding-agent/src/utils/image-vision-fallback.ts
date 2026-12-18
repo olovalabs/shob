@@ -18,12 +18,12 @@ import {
 	type AgentTelemetryConfig,
 	instrumentedCompleteSimple,
 	resolveTelemetry,
-} from "@oh-my-pi/pi-agent-core";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import type { Api, Context, completeSimple, ImageContent, Message, Model, TextContent } from "@oh-my-pi/pi-ai";
-import { getEffectiveTokenCost, getModelPricingStatus } from "@oh-my-pi/pi-catalog/models";
-import { isEnoent, logger, prompt, toError, untilAborted } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@shob/agent-core";
+import { sendsImageInputOnWire } from "@shob/ai/providers/vision-guard";
+import type { Api, Context, completeSimple, ImageContent, Message, Model, TextContent } from "@shob/ai";
+import { getEffectiveTokenCost, getModelPricingStatus } from "@shob/catalog/models";
+import { isEnoent, logger, prompt, toError, untilAborted } from "@shob/utils";
+import { LRUCache } from "@shob/utils/lru";
 import { extractTextContent } from "../commit/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";

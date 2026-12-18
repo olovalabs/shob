@@ -39,9 +39,9 @@ export {
 	type TranscriptPresentation,
 	type TranscriptPresenter,
 } from "./render-types";
-import type { type as ArkType } from "@oh-my-pi/omptype";
-import type * as TypeBox from "@oh-my-pi/omptype/typebox";
-import type * as zod from "@oh-my-pi/omptype/zod";
+import type { type as ArkType } from "@shob/types";
+import type * as TypeBox from "@shob/types/typebox";
+import type * as zod from "@shob/types/zod";
 import type {
 	AgentMessage,
 	AgentToolContext,
@@ -50,8 +50,8 @@ import type {
 	ThinkingLevel,
 	ToolApproval,
 	ToolLoadMode,
-} from "@oh-my-pi/pi-agent-core";
-import type { CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
+} from "@shob/agent-core";
+import type { CompactionResult } from "@shob/agent-core/compaction";
 import type { ContextUsage } from "../../modes/view-model/status-line/types";
 import type { LoopConditionConfig } from "../../modes/view-model/status-line/loop";
 import type { LivePhase } from "../../modes/view-model/apps/live-visualizer";
@@ -77,17 +77,17 @@ import type {
 	TSchema,
 	UsageProvider,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
+} from "@shob/ai";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@shob/ai/oauth/types";
+import type { KeyEvent } from "@shob/text-ui";
 type MouseTracking = "off" | "click" | "drag" | "any";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { Theme } from "@shob/text-ui/theme/contract";
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import type { AutocompleteItem, AutocompleteProvider } from "../../autocomplete/autocomplete";
 import type { KeyId } from "../../config/keybindings/key-id";
-import type { logger as PiLogger } from "@oh-my-pi/pi-utils";
+import type { logger as PiLogger } from "@shob/utils";
 import type { KeybindingsManager } from "../../config/keybindings/keybindings";
-import type { TspEffect } from "@oh-my-pi/pi-wire";
+import type { TspEffect } from "@shob/wire";
 import type { ComposerShape } from "../../ui/styles/composer/shapes";
 import type { CodeReviewAnnotation, TextReviewAnnotation } from "../custom-commands/bundled/annotate/annotation-types";
 
@@ -1076,7 +1076,7 @@ export interface ExtensionContext {
 	 */
 	agent: ExtensionAgentIdentity;
 	/**
-	 * Whether the current project/workspace is trusted. OMP performs no
+	 * Whether the current project/workspace is trusted. Shob performs no
 	 * project-trust gating — project-level settings and extensions load
 	 * unconditionally — so this always returns `true`. Exposed for
 	 * compatibility with extensions authored against upstream Pi, whose
@@ -1200,11 +1200,11 @@ export interface ExtensionContext {
 	 * here; extensions written against that API (e.g. Plannotator) feature-detect this method to
 	 * decide whether project-local config is safe to load, and warn when it is absent.
 	 *
-	 * OMP has no equivalent per-directory trust gate: `.omp/extensions`, `.omp/config.yml`, and
+	 * Shob has no equivalent per-directory trust gate: `.omp/extensions`, `.omp/config.yml`, and
 	 * other project-local inputs are already discovered and loaded unconditionally (see
 	 * `docs/extension-loading.md`). This method exists for compatibility with that upstream surface
-	 * and always returns `true`, truthfully reflecting that OMP already trusts project-local inputs
-	 * by default -- it does not narrow or widen OMP's own security model.
+	 * and always returns `true`, truthfully reflecting that Shob already trusts project-local inputs
+	 * by default -- it does not narrow or widen Shob's own security model.
 	 */
 	isProjectTrusted(): boolean;
 }

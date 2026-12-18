@@ -1,4 +1,4 @@
-import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
+import type { Api, Model } from "@shob/catalog/types";
 import * as AIError from "../error";
 import { transcribeOpenAI, type TranscriptionOptions } from "./openai-transcriptions";
 import type { TranscriptionRequest, TranscriptionResult } from "./types";

@@ -1,5 +1,5 @@
 /**
- * Downloads omp's WebKit engine, ABKit, from Stencil's build service (product `abkit`, its newest
+ * Downloads Shob's WebKit engine, ABKit, from Stencil's build service (product `abkit`, its newest
  * {@link ABKIT_CHANNEL} build) into an engine directory, normally `~/.o2/lib/abkit`: when it holds no engine, and to
  * update an older one, checked once per process. An engine another app manages (Tern) or a local build is left as is.
  *
@@ -15,7 +15,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { executeShell } from "@oh-my-pi/pi-natives";
+import { executeShell } from "@shob/natives";
 import {
 	compareVersions,
 	errorMessage,
@@ -25,9 +25,9 @@ import {
 	parseFlag,
 	tryAcquireFileLock,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
-import { extractArchive } from "@oh-my-pi/pi-utils/ar";
-import { BROWSER_ARCHIVE_LIMITS } from "@oh-my-pi/pi-utils/browsers";
+} from "@shob/utils";
+import { extractArchive } from "@shob/utils/ar";
+import { BROWSER_ARCHIVE_LIMITS } from "@shob/utils/browsers";
 import { STENCIL_RELEASE_KEYS } from "../../../cli/build-manifest";
 import {
 	BUILD_DOWNLOAD_TIMEOUT_MS,
@@ -233,7 +233,7 @@ async function installLocked(engineDir: string, options: InstallWebKitEngineOpti
 	}
 	const target = path.join(versionsDir, build.version);
 	if (hostExecutableAt(target, process.platform) === null) {
-		logger.warn(installed === null ? "Downloading omp's WebKit engine" : "Updating omp's WebKit engine", {
+		logger.warn(installed === null ? "Downloading Shob's WebKit engine" : "Updating Shob's WebKit engine", {
 			version: build.version,
 			file: build.file.name,
 			engineDir,

@@ -1,5 +1,5 @@
-import { escapeJsonLineBreakers, stringifyJsonLine } from "@oh-my-pi/pi-utils/json";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { escapeJsonLineBreakers, stringifyJsonLine } from "@shob/utils/json";
+import { isRecord } from "@shob/utils/type-guards";
 import type { RpcChunkFrame } from "./rpc-types";
 
 /** Maximum UTF-8 size of one newline-delimited RPC frame, including the newline. */

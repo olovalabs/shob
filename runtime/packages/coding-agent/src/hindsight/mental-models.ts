@@ -41,7 +41,7 @@
  * followed by a re-seed.
  */
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { BankScope } from "./bank";
 import type { HindsightClientApi, MentalModelListResponse, MentalModelSummary, MentalModelTrigger } from "./client";
 import type { HindsightScoping } from "./config";

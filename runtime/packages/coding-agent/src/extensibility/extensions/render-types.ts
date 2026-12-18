@@ -1,7 +1,7 @@
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspText } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage } from "@shob/ai";
+import type { JSXNode } from "@shob/text-ui";
+import type { Theme } from "@shob/text-ui/theme/contract";
+import type { TspText } from "@shob/wire";
 import type { TodoItem } from "../../tools/details/todo";
 import type {
 	BashExecutionMessage,
@@ -27,7 +27,7 @@ export interface ExtensionRows {
 }
 
 /**
- * What extension renderers and custom UI return: pi-tui nodes (JSX via `@oh-my-pi/pi-tui`, node
+ * What extension renderers and custom UI return: pi-tui nodes (JSX via `@shob/text-ui`, node
  * objects, strings, arrays, accessors) or an {@link ExtensionRows} object.
  */
 export type ExtensionRender = JSXNode | ExtensionRows;
@@ -174,8 +174,8 @@ export type TranscriptEvent =
 
 /**
  * How a transcript block is drawn: `undefined` defers to the next presenter (and, after the
- * last, to `"full"`); `"full"` is omp's own card; `"hidden"` draws nothing, as hidden tool
- * activity does; `"compact"` is one row from omp's own summary. `{ compact: { label, rows } }`
+ * last, to `"full"`); `"full"` is Shob's own card; `"hidden"` draws nothing, as hidden tool
+ * activity does; `"compact"` is one row from Shob's own summary. `{ compact: { label, rows } }`
  * replaces that row's text with `label` and adds one row per `rows` entry below it. Spans use the
  * semantic tokens and theme colour names of {@link TspText}.
  */

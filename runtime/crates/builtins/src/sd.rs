@@ -30,7 +30,7 @@ use std::{
 };
 
 use clap::Parser;
-use omp_diff::{HunkLine, diff_line_tokens, line_tokens_str, structured_patch_hunk_rows};
+use shob_diff::{HunkLine, diff_line_tokens, line_tokens_str, structured_patch_hunk_rows};
 use regex::bytes::{NoExpand, Regex, RegexBuilder};
 
 use crate::{

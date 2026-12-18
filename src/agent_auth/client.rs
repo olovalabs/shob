@@ -45,7 +45,7 @@ impl Request<'_> {
 
     async fn execute(&self, login: Option<Interaction>) -> Result<Vec<CatalogRow>, String> {
         let timeout = Duration::from_secs(if login.is_some() { 660 } else { 60 });
-        let (mut child, _dir) = smol::unblock(crate::omp_runtime::start_providers).await?;
+        let (mut child, _dir) = smol::unblock(crate::shob_runtime::start_providers).await?;
         let mut stdin = child.stdin.take().ok_or("Missing Shob input")?;
         let mut output = BufReader::new(child.stdout.take().ok_or("Missing Shob output")?);
         let mut request = serde_json::to_vec(self).map_err(|_| "Invalid Shob request")?;

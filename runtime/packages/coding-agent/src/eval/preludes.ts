@@ -1,5 +1,5 @@
-import type { AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolApproval } from "@oh-my-pi/pi-agent-core";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolApproval } from "@shob/agent-core";
+import { untilAborted } from "@shob/utils";
 import type { ToolSession } from "../tools";
 import {
 	approvalRestrictions,

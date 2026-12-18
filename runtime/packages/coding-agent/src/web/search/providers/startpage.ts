@@ -1,5 +1,5 @@
-import type { AuthStorage, FetchImpl } from "@oh-my-pi/pi-ai";
-import { parseHTML } from "@oh-my-pi/pi-utils/dom";
+import type { AuthStorage, FetchImpl } from "@shob/ai";
+import { parseHTML } from "@shob/utils/dom";
 import type { SearchResponse } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
 import { formatScraperQuery } from "../query";

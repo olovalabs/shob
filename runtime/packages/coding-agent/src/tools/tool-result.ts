@@ -1,5 +1,5 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { UserContentBlock } from "@oh-my-pi/pi-ai";
+import type { AgentToolResult } from "@shob/agent-core";
+import type { UserContentBlock } from "@shob/ai";
 import type { OutputSummary, TruncationResult } from "./streaming-output";
 import type { MinimizedMeta, OutputMeta } from "./output-meta-format";
 import type { LimitsInput, TruncationMetaInput, TruncationSummaryOptions } from "./output-meta";

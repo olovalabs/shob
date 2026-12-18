@@ -10,16 +10,16 @@ try {
 } catch {}
 import type * as WorkerThreads from "node:worker_threads";
 import type { MessagePort } from "node:worker_threads";
-import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { resolveProfileEnv, setProfile } from "@oh-my-pi/pi-utils/dirs";
-import { materializeDatalessFiles } from "@oh-my-pi/pi-utils/dataless-files";
+import type * as Postmortem from "@shob/utils/postmortem";
+import { getProfileFromEnv, setProfile } from "@shob/utils/dirs";
+import { materializeDatalessFiles } from "@shob/utils/dataless-files";
 import {
 	declareWorkerHostEntry,
 	installWorkerInbox,
 	isWorkerHostSelector,
 	SHELL_PROCESS_SELECTOR,
-} from "@oh-my-pi/pi-utils/worker-host";
-import { installSqliteLockShim } from "@oh-my-pi/pi-natives/sqlite-locks";
+} from "@shob/utils/worker-host";
+import { installSqliteLockShim } from "@shob/natives/sqlite-locks";
 import { version } from "../package.json" with { type: "json" };
 import {
 	COMPUTER_WORKER_ARG,
@@ -33,7 +33,7 @@ import {
 import type * as JsProcessEntry from "./eval/js/process-entry";
 import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
 import { DAEMON_WORKER_ARG } from "./daemon/protocol";
-import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
+import { MNEMOPI_EMBED_WORKER_ARG } from "./native-memory/embed-protocol";
 import { listenForPerfWindows } from "./perf/thread-listener";
 import { startParentWatchdog } from "./subprocess/parent-watchdog";
 import { captureProgramResumeToken } from "./utils/program-resume-token";
@@ -46,14 +46,14 @@ function getWorkerParentPort(): MessagePort | null {
 	const workerThreads: typeof WorkerThreads = require("node:worker_threads");
 	return workerThreads.parentPort;
 }
-const TINY_WORKER_ARG = "__omp_worker_tiny_inference";
-const STATS_SYNC_WORKER_ARG = "__omp_worker_stats_sync";
-const STATS_SPOTLIGHT_WORKER_ARG = "__omp_worker_stats_spotlight";
-const TAB_WORKER_ARG = "__omp_worker_tab";
-const JS_EVAL_WORKER_ARG = "__omp_worker_js_eval";
-const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
-const STT_WORKER_ARG = "__omp_worker_stt";
-const TTS_WORKER_ARG = "__omp_worker_tts";
+const TINY_WORKER_ARG = "__shob_worker_tiny_inference";
+const STATS_SYNC_WORKER_ARG = "__shob_worker_stats_sync";
+const STATS_SPOTLIGHT_WORKER_ARG = "__shob_worker_stats_spotlight";
+const TAB_WORKER_ARG = "__shob_worker_tab";
+const JS_EVAL_WORKER_ARG = "__shob_worker_js_eval";
+const JS_EVAL_PROCESS_ARG = "__shob_worker_js_eval_process";
+const STT_WORKER_ARG = "__shob_worker_stt";
+const TTS_WORKER_ARG = "__shob_worker_tts";
 
 async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 	if (arg === TINY_WORKER_ARG) {
@@ -75,8 +75,8 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 			pending.push(event);
 		};
 		scope.onmessage = buffer;
-		if (arg === STATS_SYNC_WORKER_ARG) await import("@oh-my-pi/omp-stats/sync-worker");
-		else await import("@oh-my-pi/omp-stats/spotlight-worker");
+		if (arg === STATS_SYNC_WORKER_ARG) await import("@shob/stats/sync-worker");
+		else await import("@shob/stats/spotlight-worker");
 		const handler = scope.onmessage;
 		if (handler && handler !== buffer) {
 			for (const event of pending) handler.call(scope, event);
@@ -119,7 +119,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 		// putting an await ahead of the subprocess message handler.
 		const { startJsEvalProcess }: typeof JsProcessEntry = require("./eval/js/process-entry");
 		// The .js subpath is the package's unconditional export for synchronous loading.
-		const { interceptUnhandledRejections }: typeof Postmortem = require("@oh-my-pi/pi-utils/postmortem.js");
+		const { interceptUnhandledRejections }: typeof Postmortem = require("@shob/utils/postmortem.js");
 		// The JS evaluator forwards user-controlled payloads (tool-call args,
 		// display outputs); a non-serializable one must fail that cell, not
 		// SIGKILL the kernel and erase the eval session's state.
@@ -140,14 +140,14 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 		return true;
 	}
 	if (arg === MNEMOPI_EMBED_WORKER_ARG) {
-		const { startMnemopiEmbedWorker } = await import("./mnemopi/embed-worker");
+		const { startMnemopiEmbedWorker } = await import("./native-memory/embed-worker");
 		await startMnemopiEmbedWorker();
 		return true;
 	}
 	if (arg === MNEMOPI_STORE_WORKER_ARG) {
 		const parentPort = getWorkerParentPort();
 		if (parentPort) installWorkerInbox(parentPort);
-		await import("./mnemopi/store-worker");
+		await import("./native-memory/store-worker");
 		return true;
 	}
 	if (arg === JUDGMENT_CACHE_WORKER_ARG) {
@@ -309,7 +309,7 @@ async function start(selector: string | undefined, args: string[]): Promise<void
 	if (selector === "local-desktop" && !args.length) {
 		return (await import("./desktop-local")).localDesktop();
 	}
-	setProfile(resolveProfileEnv(process.env.OMP_PROFILE, process.env.PI_PROFILE));
+	setProfile(getProfileFromEnv());
 	if (isWorkerHostSelector(selector)) {
 		if (!Bun.isMainThread) listenForPerfWindows(selector);
 		if (!(await runWorkerEntrypoint(selector))) throw new Error("Unknown worker selector");
@@ -333,7 +333,7 @@ async function start(selector: string | undefined, args: string[]): Promise<void
 	installSqliteLockShim();
 	Bun.env.PI_NO_TITLE = "1";
 	if (selector === "rpc") Bun.env.PI_NO_PTY = "1";
-	const { installGlobalProxyFetch } = await import("@oh-my-pi/pi-ai/utils/proxy");
+	const { installGlobalProxyFetch } = await import("@shob/ai/utils/proxy");
 	installGlobalProxyFetch();
 	switch (selector) {
 		case "providers":
@@ -348,7 +348,7 @@ async function start(selector: string | undefined, args: string[]): Promise<void
 	}
 }
 
-const postmortem: typeof Postmortem = require("@oh-my-pi/pi-utils/postmortem.js");
+const postmortem: typeof Postmortem = require("@shob/utils/postmortem.js");
 postmortem.installProcessHandlers();
 postmortem.registerStdioDisconnectHandling();
 const selector = process.argv[2];

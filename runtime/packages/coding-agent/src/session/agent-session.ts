@@ -46,7 +46,7 @@ import {
 	type ThinkingLevel,
 	type ToolChoiceDirective,
 	wireToolsFingerprint,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import {
 	type CompactionPreparation,
 	type CompactionResult,
@@ -55,7 +55,7 @@ import {
 	generateBranchSummary,
 	getMessageFromEntry,
 	messageEstimateVersion,
-} from "@oh-my-pi/pi-agent-core/compaction";
+} from "@shob/agent-core/compaction";
 import type {
 	AnthropicFallbackCreditHandle,
 	AssistantMessage,
@@ -84,24 +84,24 @@ import type {
 	ToolResultMessage,
 	UsageReport,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { type Effort, SERVICE_TIER_UNAVAILABLE_FEATURE, serviceTierFamily, streamSimple } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { getOAuthCredentialProvider } from "@oh-my-pi/pi-ai/oauth";
-import { clearAnthropicFastModeFallback } from "@oh-my-pi/pi-ai/providers/anthropic-state";
-import { noteClaudeCacheActivity } from "@oh-my-pi/pi-ai/providers/anthropic-cache-keepalive";
-import { prewarmModelConnection } from "@oh-my-pi/pi-ai/providers/connection-prewarm";
-import { resetOpenAICodexHistoryAfterCompaction } from "@oh-my-pi/pi-ai/providers/openai-codex-state";
-import { withCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { markPerCallContextMessage } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { presentNarrationAsAnswer } from "@oh-my-pi/pi-ai/utils/narration";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { supportsOutputTokenLimit } from "@oh-my-pi/pi-catalog/compat/output-limits";
-import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@oh-my-pi/pi-catalog/compat/tools";
-import { modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
-import { EditStore, type PowerAssertionOptions } from "@oh-my-pi/pi-natives";
+} from "@shob/ai";
+import { type Effort, SERVICE_TIER_UNAVAILABLE_FEATURE, serviceTierFamily, streamSimple } from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { getOAuthCredentialProvider } from "@shob/ai/oauth";
+import { clearAnthropicFastModeFallback } from "@shob/ai/providers/anthropic-state";
+import { noteClaudeCacheActivity } from "@shob/ai/providers/anthropic-cache-keepalive";
+import { prewarmModelConnection } from "@shob/ai/providers/connection-prewarm";
+import { resetOpenAICodexHistoryAfterCompaction } from "@shob/ai/providers/openai-codex-state";
+import { withCredentialRedaction } from "@shob/ai/providers/transform-messages";
+import { markPerCallContextMessage } from "@shob/ai/utils/block-symbols";
+import { presentNarrationAsAnswer } from "@shob/ai/utils/narration";
+import { toolWireSchema } from "@shob/ai/utils/schema";
+import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
+import { supportsOutputTokenLimit } from "@shob/catalog/compat/output-limits";
+import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@shob/catalog/compat/tools";
+import { modelsAreEqual, routedModelsAreEqual } from "@shob/catalog/models";
+import type { CatalogPolicyInputs } from "@shob/catalog/types";
+import { EditStore, type PowerAssertionOptions } from "@shob/natives";
 import {
 	$env,
 	escapeXmlText,
@@ -121,10 +121,10 @@ import {
 	withTimeout,
 	spillUrl,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
-import { writeArchive } from "@oh-my-pi/pi-utils/ar";
-import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
-import { frameDataBytesBudget, readerIncludesThinking } from "@oh-my-pi/snapcompact";
+} from "@shob/utils";
+import { writeArchive } from "@shob/utils/ar";
+import { flattenRichText, type RichText, type RichTextPart } from "@shob/wire";
+import { frameDataBytesBudget, readerIncludesThinking } from "@shob/snapcompact";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import {
 	expandUnwrappedPastes,
@@ -249,8 +249,8 @@ import { agentMesh } from "../irc/mesh";
 import type { JobWidgetEntry } from "../tools/details/job-widget";
 import type { DaemonCompletionEvent } from "../daemon/protocol";
 import { MEMORY_RECALL_CHANGES_MESSAGE_TYPE } from "../memory-backend/recall-entry";
-import { shutdownMnemopiEmbedClient } from "../mnemopi/embed-client";
-import { getMnemopiSessionState, type MnemopiSessionState, setMnemopiSessionState } from "../mnemopi/state";
+import { shutdownMnemopiEmbedClient } from "../native-memory/embed-client";
+import { getMnemopiSessionState, type MnemopiSessionState, setMnemopiSessionState } from "../native-memory/state";
 import { MAGIC_KEYWORDS, type MagicKeywordContext, type MagicKeywordId } from "../modes/magic-keywords";
 import { containsMagicKeyword } from "./magic-keywords";
 import { parseTurnBudget } from "../modes/turn-budget";
@@ -4330,7 +4330,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (!atom && this.#secrets.enabled) {
 			this.emitNotice(
 				"warning",
-				`Unknown secret @s:${id} — add it with /secrets add ${id} or omp secrets add ${id}`,
+				`Unknown secret @s:${id} — add it with /secrets add ${id} in Shob`,
 			);
 		}
 		return atom;
@@ -8152,7 +8152,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * Turn-settle checkpoint for owned headless browser tabs (issue #8246).
 	 * Close tabs idle past `browser.idleCloseSec` as the memory backstop,
 	 * then freeze the survivors so idle animated pages stop burning CPU/GPU
-	 * while keeping their state for millisecond resume. Scoped to OMP-owned
+	 * while keeping their state for millisecond resume. Scoped to Shob-owned
 	 * headless tabs of this session only — relay/CDP/spawned tabs, other
 	 * sessions' tabs, and `persist` tabs are never touched. Best-effort:
 	 * never throws, so teardown cannot break the event flow.
@@ -11905,7 +11905,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				// Await the idempotent dispose() before exiting so the browser
 				// reaper and other bounded teardown complete — a fire-and-forget
 				// `void this.dispose()` raced process.exit() and could leave an
-				// OMP-owned Chromium alive (#5643).
+				// Shob-owned Chromium alive (#5643).
 				void this.dispose().finally(() => process.exit(0));
 			},
 			resolvePlanReview: () => false,

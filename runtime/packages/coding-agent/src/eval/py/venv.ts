@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { $which, $whichAll, isEnoent, type RuntimeInstallPhase, withFileLock } from "@oh-my-pi/pi-utils";
+import { $which, $whichAll, isEnoent, type RuntimeInstallPhase, withFileLock } from "@shob/utils";
 import { $ } from "bun";
 
 /**

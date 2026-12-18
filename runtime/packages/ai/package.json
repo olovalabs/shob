@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/pi-ai",
+	"name": "@shob/ai",
 	"version": "19.6.0",
 	"private": true,
 	"description": "Unified LLM API with automatic model discovery and provider configuration",
@@ -116,10 +116,10 @@
 		"./*.js": "./src/*.ts"
 	},
 	"dependencies": {
-		"@oh-my-pi/omptype": "catalog:",
-		"@oh-my-pi/pi-catalog": "catalog:",
-		"@oh-my-pi/pi-natives": "catalog:",
-		"@oh-my-pi/pi-utils": "catalog:",
-		"@oh-my-pi/pi-wire": "catalog:"
+		"@shob/types": "catalog:",
+		"@shob/catalog": "catalog:",
+		"@shob/natives": "catalog:",
+		"@shob/utils": "catalog:",
+		"@shob/wire": "catalog:"
 	}
 }

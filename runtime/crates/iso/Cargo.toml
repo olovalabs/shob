@@ -1,5 +1,5 @@
 [package]
-name = "omp-iso"
+name = "shob-iso"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-omp-diff.workspace = true
+shob-diff.workspace = true
 tokio.workspace = true
 xutf.workspace = true
 

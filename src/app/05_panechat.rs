@@ -268,8 +268,8 @@ impl PaneChat {
                     self.set_usage(total);
                 }
             }
-            AgentEvent::PiSessionStats(stats) => {
-                self.context_usage.record_pi_stats(stats, at_ms);
+            AgentEvent::SessionStats(stats) => {
+                self.context_usage.record_session_stats(stats, at_ms);
                 if self.usage != self.context_usage.total
                     && let Some(total) = self.context_usage.total.clone()
                 {
@@ -597,7 +597,7 @@ impl PaneChat {
     fn invalidate_event_rows(&self, event: &agent_bridge::AgentEvent) {
         use agent_bridge::AgentEvent;
         if is_task_list_event(event)
-            || matches!(event, AgentEvent::Usage(_) | AgentEvent::PiSessionStats(_) | AgentEvent::ContextUpdate(_) | AgentEvent::Title(_))
+            || matches!(event, AgentEvent::Usage(_) | AgentEvent::SessionStats(_) | AgentEvent::ContextUpdate(_) | AgentEvent::Title(_))
         {
             return;
         }
@@ -1026,7 +1026,7 @@ pub struct TerminalPane {
     /// Prevent duplicate submissions while physical PTY writes are outstanding.
     input_submitting: bool,
     input_cancel: Option<smol::channel::Sender<()>>,
-    desktop_roster: crate::omp_runtime::local_desktop::Roster,
+    desktop_roster: crate::shob_runtime::local_desktop::Roster,
     /// Open completion menu (Shob-style suggestions above the input).
     pub completion_menu: Option<CompletionMenuState>,
     pub bottom_input_visible: bool,
@@ -1088,7 +1088,7 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/stop", "Stop the current turn and pause the queue"),
 ];
 
-// These go through OMP prompt dispatch, not the ACP agent or a local shell.
+// These go through Shob prompt dispatch, not the ACP agent or a local shell.
 const NATIVE_CHAT_COMMANDS: &[(&str, &str)] = &[
     ("/steer", "Guide the running turn without waiting for a follow-up"),
     ("/fast", "Toggle priority service where supported"),

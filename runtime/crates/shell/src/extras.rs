@@ -1,4 +1,4 @@
-//! pi's extra commands ([`omp_builtins::extras`]) as engine commands.
+//! pi's extra commands ([`shob_builtins::extras`]) as engine commands.
 //!
 //! [`PiHost::resolve`](crate::host::PiHost) looks a name up in pi's order:
 //! the engine's intrinsics (bash's builtins: `echo`, `printf`, `test`, `kill`,
@@ -13,7 +13,7 @@
 //!
 //! - Most extras (`cat`, `sort`, `grep`, `sed`, `ps`, `sleep`, …) are
 //!   [`Resolved::Native`](crate::bash::Resolved::Native): [`ExtraTask`] runs
-//!   [`omp_builtins::extras::run`] on the session's tokio runtime, and the
+//!   [`shob_builtins::extras::run`] on the session's tokio runtime, and the
 //!   engine polls it like any command, in pipelines, substitutions and
 //!   background jobs alike. A `TERM`, `INT`, `KILL`, `HUP` or `QUIT` cancels
 //!   it: pi's status 130 unless the utility owns its cancellation (`rsync`).
@@ -41,7 +41,7 @@
 //! pipe, the session's streams) reaches the extra as a duplicate of that
 //! handle ([`Fd::File`]), so the extra reads, polls and seeks it as a process
 //! would. Any other object (an in-memory pipeline pipe, a provider file, a
-//! session stream with nothing installed) reaches it as a `omp_vfs` provider
+//! session stream with nothing installed) reaches it as a `shob_vfs` provider
 //! file ([`Fd::Vfs`]) whose reads and writes poll the engine object: the
 //! extra's own reads are the only reads, so nothing is taken ahead of it
 //! (`while read -r f; do wc -l "$f"; done` keeps its lines) and output arrives
@@ -55,7 +55,7 @@ use std::{
 };
 
 use bstr::{BStr, BString, ByteSlice};
-use omp_builtins::extras::{ExtraKind, Fd, Invocation, SpeechHost};
+use shob_builtins::extras::{ExtraKind, Fd, Invocation, SpeechHost};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -70,7 +70,7 @@ pub const SUSPEND: NativeRef = NativeRef(u64::MAX);
 /// Names of the extras that run as [`ExtraTask`]s, sorted; a [`NativeRef`]
 /// is an index into it.
 static NATIVE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-	let mut names: Vec<&'static str> = omp_builtins::extras::extras()
+	let mut names: Vec<&'static str> = shob_builtins::extras::extras()
 		.filter(|&(_, kind)| native_kind(kind))
 		.map(|(name, _)| name)
 		.collect();
@@ -139,7 +139,7 @@ impl ExtrasGate {
 	/// The offered extra `name` and its kind.
 	fn offered(self, name: &BStr) -> Option<(&str, ExtraKind)> {
 		let name = name.to_str().ok()?;
-		let kind = omp_builtins::extras::kind(name)?;
+		let kind = shob_builtins::extras::kind(name)?;
 		self.allows(name, kind).then_some((name, kind))
 	}
 
@@ -176,7 +176,7 @@ pub(crate) fn defers_to_path(name: &BStr, argv: &[BString]) -> bool {
 	if cfg!(windows) {
 		return crate::cmd_dialect::speaks_shadowed_program(name, argv.get(1..).unwrap_or_default());
 	}
-	omp_builtins::extras::lacks_option(
+	shob_builtins::extras::lacks_option(
 		&name.to_str_lossy(),
 		argv
 			.iter()
@@ -203,7 +203,7 @@ pub(crate) fn prefers_background_program(name: &BStr, resolved: &Resolved) -> bo
 }
 
 /// The flag an extra raises when it reports an error yet goes on (jq), for
-/// the command in flight; omp-shell keeps such output when minimizing.
+/// the command in flight; shob-shell keeps such output when minimizing.
 ///
 /// Cheap to clone; clones share the slot, so the session can set it per
 /// command for the host and the tool calls at once.
@@ -295,7 +295,7 @@ fn open_fd(fd: &FdRef, output: bool) -> Fd {
 	{
 		return Fd::File(file);
 	}
-	Fd::Vfs(omp_vfs::File::from_handle(FdHandle { fd: Mutex::new(Some(fd.clone())) }))
+	Fd::Vfs(shob_vfs::File::from_handle(FdHandle { fd: Mutex::new(Some(fd.clone())) }))
 }
 
 /// A duplicate of the OS handle of an engine fd object, close-on-exec.
@@ -326,9 +326,9 @@ fn duplicate(_handle: OsHandle) -> io::Result<std::fs::File> {
 	Err(io::ErrorKind::Unsupported.into())
 }
 
-/// An engine fd object as a `omp_vfs` provider file: every operation polls
+/// An engine fd object as a `shob_vfs` provider file: every operation polls
 /// the object with the waker of whoever awaits it (a runtime task, or a
-/// thread parked in `omp_vfs`'s synchronous I/O).
+/// thread parked in `shob_vfs`'s synchronous I/O).
 struct FdHandle {
 	/// `None` once closed: the object is released with the last descriptor
 	/// of the extra, not when the provider file is collected.
@@ -352,7 +352,7 @@ impl fmt::Debug for FdHandle {
 }
 
 #[async_trait::async_trait]
-impl omp_vfs::FileHandle for FdHandle {
+impl shob_vfs::FileHandle for FdHandle {
 	async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
 		let fd = self.fd()?;
 		std::future::poll_fn(|cx| fd.poll_read(cx, buf)).await
@@ -376,8 +376,8 @@ impl omp_vfs::FileHandle for FdHandle {
 		self.fd()?.seek(pos)
 	}
 
-	async fn metadata(&self) -> io::Result<omp_vfs::Metadata> {
-		use omp_vfs::FileKind as Vfs;
+	async fn metadata(&self) -> io::Result<shob_vfs::Metadata> {
+		use shob_vfs::FileKind as Vfs;
 		let (kind, mode) = match self.fd()?.kind().ok_or_else(bad_fd)? {
 			FileKind::Regular => (Vfs::File, 0o644),
 			FileKind::Pipe => (Vfs::Fifo, 0o600),
@@ -385,10 +385,10 @@ impl omp_vfs::FileHandle for FdHandle {
 			FileKind::Device => (Vfs::CharDevice, 0o666),
 			FileKind::Socket => (Vfs::Socket, 0o777),
 		};
-		Ok(omp_vfs::Metadata::new(
-			omp_vfs::FileType::from_kind(kind),
+		Ok(shob_vfs::Metadata::new(
+			shob_vfs::FileType::from_kind(kind),
 			0,
-			omp_vfs::Permissions::from_mode(mode),
+			shob_vfs::Permissions::from_mode(mode),
 		))
 	}
 
@@ -449,7 +449,7 @@ impl Drop for Finish {
 
 /// Run `invocation` on `runtime`; its status lands in the returned [`Done`].
 pub(crate) fn spawn(runtime: &tokio::runtime::Handle, invocation: Invocation) -> Arc<Done> {
-	spawn_status(runtime, omp_builtins::extras::run(invocation))
+	spawn_status(runtime, shob_builtins::extras::run(invocation))
 }
 
 /// Run `status` on `runtime`; the status it ends with lands in the returned

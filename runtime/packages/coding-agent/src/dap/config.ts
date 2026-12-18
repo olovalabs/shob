@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process } from "@oh-my-pi/pi-natives";
-import { isRecord, logger, WhichCachePolicy } from "@oh-my-pi/pi-utils";
+import { Process } from "@shob/natives";
+import { isRecord, logger, WhichCachePolicy } from "@shob/utils";
 import { hasRootMarkers, parseConfigContent, resolveCommand } from "../lsp/config";
 import { type ConfigFileAdapter, configFileSources } from "../utils/config-file-sources";
 import DEFAULTS from "./defaults.json" with { type: "json" };

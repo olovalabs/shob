@@ -3,7 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { directoryIsEnterableSync, getProjectDir, logger } from "@oh-my-pi/pi-utils";
+import { directoryIsEnterableSync, getProjectDir, logger } from "@shob/utils";
 import { type BlobDestinationId, type BlobDestinationMetadata, BUILTIN_BLOB_DESTINATIONS } from "./destinations";
 import type { BlobPublication, BlobUploader, BlobUploadRequest } from "./publication";
 import {

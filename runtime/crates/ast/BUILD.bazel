@@ -15,7 +15,7 @@ rust_library(
     # Cargo gates WebAssembly grammars behind the default `wasm` feature; omp's
     # Bazel build always ships them.
     crate_features = ["wasm"],
-    crate_name = "omp_ast",
+    crate_name = "shob_ast",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "17.1.5",

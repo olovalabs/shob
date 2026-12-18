@@ -42,11 +42,11 @@ import {
 	resolveCacheRetention,
 	type SimpleStreamOptions,
 	type Usage,
-} from "@oh-my-pi/pi-ai";
-import { claudeCacheKeepaliveHeldUntil } from "@oh-my-pi/pi-ai/providers/anthropic-cache-keepalive";
-import { type PromptCacheRefresh, promptCacheRefresh } from "@oh-my-pi/pi-catalog/compat/prompt-cache-refresh";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { isAnthropicOAuthToken } from "@oh-my-pi/pi-catalog/utils";
+} from "@shob/ai";
+import { claudeCacheKeepaliveHeldUntil } from "@shob/ai/providers/anthropic-cache-keepalive";
+import { type PromptCacheRefresh, promptCacheRefresh } from "@shob/catalog/compat/prompt-cache-refresh";
+import { calculateCost } from "@shob/catalog/models";
+import { isAnthropicOAuthToken } from "@shob/catalog/utils";
 import type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from "../extensibility/shared-events";
 
 export type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult };

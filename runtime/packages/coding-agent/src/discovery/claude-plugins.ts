@@ -1,14 +1,14 @@
 /**
  * Claude Code Marketplace Plugin Provider
  *
- * Loads Claude Code-format plugins (`.claude-plugin/` layout) installed through OMP's
+ * Loads Claude Code-format plugins (`.claude-plugin/` layout) installed through Shob's
  * marketplace registries (`~/.omp/plugins/installed_plugins.json`, the project registry)
  * or passed via `--plugin-dir`.
  * Priority: 70 (below claude.ts at 80, so project overrides in .claude/ take precedence)
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isRecord, logger, pathIsWithinLexical } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, pathIsWithinLexical } from "@shob/utils";
 import { registerProvider } from "../capability";
 import { readFile } from "../capability/fs";
 import { type Hook, hookCapability } from "../capability/hook";
@@ -605,7 +605,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 				continue;
 			}
 			// Two file shapes are supported:
-			//   nested: { "mcpServers": { name: cfg, ... } }   (OMP/Claude Code project shape)
+			//   nested: { "mcpServers": { name: cfg, ... } }   (Shob/Claude Code project shape)
 			//   flat:   { name: cfg, ... }                      (Claude marketplace plugin shape)
 			if (!isRecord(parsed)) continue;
 			servers = extractServerMap(parsed);

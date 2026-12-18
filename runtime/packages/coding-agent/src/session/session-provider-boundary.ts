@@ -1,7 +1,7 @@
 /** Provider-facing message, image, secret, and stream normalization for a session. */
 
-import type { Agent, AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { CompactionPreparation } from "@oh-my-pi/pi-agent-core/compaction";
+import type { Agent, AgentMessage } from "@shob/agent-core";
+import type { CompactionPreparation } from "@shob/agent-core/compaction";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -9,9 +9,9 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	UserContentBlock,
-} from "@oh-my-pi/pi-ai";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@shob/ai";
+import { isRecord, logger } from "@shob/utils";
+import * as snapcompact from "@shob/snapcompact";
 import type { Settings } from "../config/settings";
 import { InternalUrlRouter, type LocalProtocolOptions } from "../internal-urls";
 import { obfuscateMessages } from "../secrets/message-transform";

@@ -2,9 +2,9 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 import { ToolError } from "../tool-errors";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import type { HTMLElement } from "@oh-my-pi/pi-utils/dom";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { untilAborted } from "@shob/utils/abortable";
+import type { HTMLElement } from "@shob/utils/dom";
+import { TempDir } from "@shob/utils/temp";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSession, Page } from "puppeteer-core";
 import { resizeImage } from "../../utils/image-resize";

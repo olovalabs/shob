@@ -1468,7 +1468,7 @@ mod tests {
 		let vars: std::collections::HashMap<String, String> =
 			[("KEEP", "k"), ("DROP", "d")].map(|(name, value)| (name.to_string(), value.to_string())).into();
 		let cwd = std::env::temp_dir();
-		let mut invocation = Invocation::new(vec!["four-runs".into()], cwd.clone(), omp_vfs::Fs::native());
+		let mut invocation = Invocation::new(vec!["four-runs".into()], cwd.clone(), shob_vfs::Fs::native());
 		invocation.env = vars.clone();
 		invocation.stdio = [Fd::Closed, Fd::File(output.try_clone().unwrap()), Fd::Closed];
 		invocation.commands = Some(Box::new(crate::host::TestRunner::new(

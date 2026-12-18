@@ -1,6 +1,6 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@shob/agent-core";
+import type { ImageContent, TextContent } from "@shob/ai";
+import type { RichTextPart } from "@shob/wire";
 import type { PromptFollowUp } from "./agent-session-types";
 
 /** A queue item prepared before its owning turn is allowed to dispatch. */

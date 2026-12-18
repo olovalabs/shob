@@ -1,8 +1,8 @@
 // `compare` runs offline. `measure FILE [argon|hydrogen]` sends one paid request.
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { countTokens, Encoding } from "@shob/natives";
+import { isRecord } from "@shob/utils";
 
 const fixtures = path.resolve(import.meta.dir, "../../fixtures");
 const reference = path.join(fixtures, "gemini4-openrouter.json");

@@ -1,6 +1,6 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@shob/ai";
 import type { EvalLanguage, EvalStatusEvent, EvalView } from "../tools/details/eval";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isRecord } from "@shob/utils/type-guards";
 
 /** Kernel-defined tool metadata exposed to task subagents. */
 export interface EvalToolDescriptor {

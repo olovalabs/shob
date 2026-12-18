@@ -6,9 +6,9 @@
 import {
 	type CompactionSettings as EngineCompactionSettings,
 	shouldUseProviderNativeCompaction,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
+} from "@shob/agent-core/compaction";
+import type { Model } from "@shob/ai";
+import { sendsImageInputOnWire } from "@shob/ai/providers/vision-guard";
 import type { CompactionSettings } from "../context-settings";
 import { COMPACTION_LABELS, isCompactionMethod } from "./labels";
 import type {

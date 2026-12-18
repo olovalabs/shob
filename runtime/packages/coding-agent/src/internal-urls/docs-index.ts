@@ -1,5 +1,5 @@
 /**
- * Harness documentation index for the `omp://` protocol.
+ * Harness documentation index for the `shob://` protocol.
  *
  * Compiled binaries and the prepacked npm bundle inline a compressed index of the
  * docs (injected via `process.env.PI_DOCS_EMBED` at build time). The format is two lines:
@@ -10,7 +10,7 @@
  * async `node:zlib` threadpool) lazily, once, on the first actual read. When the
  * placeholder is empty (running from TypeScript source), the index falls back to
  * the embed file shipped in the npm package (`dist/docs-index.generated.txt`,
- * written by `gen:bundle`) — so `@oh-my-pi/pi-coding-agent/*` SDK consumers
+ * written by `gen:bundle`) — so `@shob/coding-agent/*` SDK consumers
  * resolve docs and never probe the consumer's `node_modules/docs` — and then to
  * the repo `docs/` directory on disk for a monorepo checkout.
  */
@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import type * as Zlib from "node:zlib";
-import { isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger } from "@shob/utils";
 import { Glob } from "bun";
 
 const docsEmbed = process.env.PI_DOCS_EMBED ?? "";
@@ -98,7 +98,7 @@ function readDocsFromDisk(): DocsIndex | null {
 /**
  * Prepacked npm package: the docs embed is written to `dist/docs-index.generated.txt`
  * during `gen:bundle` (compiled binaries inline it via `PI_DOCS_EMBED` instead).
- * SDK consumers importing `@oh-my-pi/pi-coding-agent/*` load TypeScript source, where
+ * SDK consumers importing `@shob/coding-agent/*` load TypeScript source, where
  * the build-time placeholder is empty, so this shipped file is their only reachable
  * corpus. Returns `null` when the file is absent (dev tree before a bundle build).
  */
@@ -120,10 +120,10 @@ function readShippedEmbed(): DocsIndex | null {
 	return decoded;
 }
 
-/** Empty index for when no docs corpus is reachable — degrades `omp://` instead of throwing ENOENT at callers. */
+/** Empty index for when no docs corpus is reachable — degrades `shob://` instead of throwing ENOENT at callers. */
 function emptyIndex(): DocsIndex {
 	logger.warn(
-		"omp:// docs corpus unavailable: no build-time embed, on-disk docs/ directory, or shipped dist embed found",
+		"shob:// docs corpus unavailable: no build-time embed, on-disk docs/ directory, or shipped dist embed found",
 	);
 	return { filenames: [], getBody: () => Promise.resolve(undefined) };
 }
@@ -175,7 +175,7 @@ export function getDocFilenames(): readonly string[] {
 /**
  * Filesystem root backing the corpus when the active index was read from disk
  * (a monorepo checkout), or `null` when it came from an embed, the shipped
- * bundle file, or nowhere. Renderers use this to decide whether an `omp://`
+ * bundle file, or nowhere. Renderers use this to decide whether an `shob://`
  * URL has a real file to link to: probing `docs/` unconditionally would
  * resolve into the consumer's own tree (their project's `docs/settings.md`,
  * `node_modules/docs`) on installs where the corpus is embedded.

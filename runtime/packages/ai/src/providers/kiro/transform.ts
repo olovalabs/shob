@@ -1,6 +1,6 @@
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { clampThinkingLevelForModel, mapEffortToAnthropicAdaptiveEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { prompt } from "@oh-my-pi/pi-utils";
+import { Effort } from "@shob/catalog/effort";
+import { clampThinkingLevelForModel, mapEffortToAnthropicAdaptiveEffort } from "@shob/catalog/model-thinking";
+import { prompt } from "@shob/utils";
 import * as AIError from "../../error";
 import type { Context, DeveloperMessage, ImageContent, Model, ToolResultMessage, UserMessage } from "../../types";
 import { toolWireSchema } from "../../utils/schema/wire";

@@ -67,7 +67,7 @@ mod buffer_hint {
 //! Heuristics for determining buffer size for external sorting.
 use std::{ffi::OsString, path::Path};
 
-use omp_vfs::BlockingFs;
+use shob_vfs::BlockingFs;
 
 // Heuristics to size the external sort buffer without overcommit memory.
 pub(crate) fn automatic_buffer_size(fs: &BlockingFs, files: &[OsString]) -> usize {
@@ -467,7 +467,7 @@ mod check {
 use std::{cmp::Ordering, ffi::OsStr, io::Read, iter, thread};
 
 use flume::{Receiver, Sender};
-use omp_vfs::BlockingFs;
+use shob_vfs::BlockingFs;
 
 use super::{
 	AtomicOrdering, GlobalSettings, SortError, SortResult,
@@ -2006,7 +2006,7 @@ fn write_lines<T: Write>(lines: &[Line], writer: &mut T, separator: u8) {
 mod tests {
 	use std::io::{Cursor, Read};
 
-	use omp_vfs::BlockingFs;
+	use shob_vfs::BlockingFs;
 
 	use super::*;
 
@@ -2154,7 +2154,7 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
-use omp_vfs::{BlockingFs, File};
+use shob_vfs::{BlockingFs, File};
 
 use super::{
 	AtomicOrdering, Compressor, GlobalSettings, Output, SortError, SortResult,
@@ -3388,7 +3388,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::{BlockingFs, File, OpenOptions, TempOptions};
+use shob_vfs::{BlockingFs, File, OpenOptions, TempOptions};
 
 use super::{SortError, SortResult};
 
@@ -3435,7 +3435,7 @@ impl TmpDirWrapper {
 			self.init_tmp_dir()?;
 		}
 		let dir = self.temp_dir.as_deref().expect("temporary directory was created");
-		let path = omp_vfs::join_path(dir, Path::new(self.size.format_into(&mut NumBuffer::new())));
+		let path = shob_vfs::join_path(dir, Path::new(self.size.format_into(&mut NumBuffer::new())));
 		let file = self
 			.fs
 			.open_with(&path, OpenOptions::new().write(true).create_new(true))
@@ -3484,7 +3484,7 @@ use ext_sort::ext_sort;
 use foldhash::{HashMap, SharedSeed, fast::FoldHasher};
 use icu_collator::CollatorBorrowed;
 use numeric_str_cmp::{NumInfo, NumInfoParseSettings, human_numeric_str_cmp, numeric_str_cmp};
-use omp_vfs::{BlockingFs, File, OpenOptions};
+use shob_vfs::{BlockingFs, File, OpenOptions};
 use rand::{RngExt as _, rng};
 #[cfg(not(target_os = "wasi"))]
 use rayon::slice::ParallelSliceMut;
@@ -6313,7 +6313,7 @@ fn sort_by<'a>(unsorted: &mut Vec<Line<'a>>, settings: &GlobalSettings, line_dat
 	};
 	let stable = settings.stable || settings.unique;
 	// WASI has no threads (rayon's pool hits an unreachable trap there), and
-	// Windows leaves the global pool unavailable when omp-natives could not
+	// Windows leaves the global pool unavailable when shob-natives could not
 	// safely configure it under commit pressure; both sort sequentially.
 	#[cfg(not(target_os = "wasi"))]
 	let sort_parallel = |unsorted: &mut Vec<Line<'a>>| {

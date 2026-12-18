@@ -1,5 +1,5 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
+import type { ImageContent } from "@shob/ai";
+import { flattenLine } from "@shob/text-ui/text/sanitize";
 import {
 	type ChoiceField,
 	type FormBlock,

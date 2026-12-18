@@ -9,7 +9,7 @@
  * editor idle window.
  */
 import type { Goal } from "../../tools/details/goal";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { cfgGoalContinuationModes, cfgGoalEnabled } from "../../goals/settings";
 import { type GoalModeState, goalContinuationActivity, goalFromModeData } from "../../goals/state";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";

@@ -1,5 +1,5 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { BINARY_SNIFF_BYTES, formatBytes, isProbablyBinaryHeader, parseImageMetadata } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@shob/agent-core";
+import { BINARY_SNIFF_BYTES, formatBytes, isProbablyBinaryHeader, parseImageMetadata } from "@shob/utils";
 import { cfgImagesNoAutoResize } from "../modes/settings";
 import { webpExclusionForModel } from "../utils/image-input";
 import { loadImageAttachmentInput } from "../utils/image-loading";

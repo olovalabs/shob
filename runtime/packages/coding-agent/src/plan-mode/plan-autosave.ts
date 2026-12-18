@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getProjectAgentDir } from "@oh-my-pi/pi-utils";
+import { getProjectAgentDir } from "@shob/utils";
 import type { Settings } from "../config/settings";
 
 import { expandTilde } from "../tools/path-utils";

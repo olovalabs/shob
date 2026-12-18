@@ -1,4 +1,4 @@
-import { STREAM_AUTH_ENV, STREAM_AUTH_PROVIDER } from "@oh-my-pi/pi-wire";
+import { STREAM_AUTH_ENV, STREAM_AUTH_PROVIDER } from "@shob/wire";
 import { discoverSessionAuthStorage as discoverAuthStorage } from "../session/auth-broker-config";
 import type { AuthStorage } from "../session/auth-storage";
 import { ternStencilToken, ternStencilTokenState } from "./tern";
@@ -77,7 +77,7 @@ export class StencilCredential {
 
 	/** Human guidance for a missing credential. */
 	static get missingMessage(): string {
-		return `a stencil.so account is required: run omp and use /login → Stencil, sign in to Stencil in Tern, or set ${STREAM_AUTH_ENV}`;
+		return `a stencil.so account is required: use /login → Stencil in Shob, sign in to Stencil in Tern, or set ${STREAM_AUTH_ENV}`;
 	}
 
 	/** Releases an owned auth store, once it has opened if a call is still opening it. */

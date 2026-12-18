@@ -384,10 +384,10 @@ pub(crate) fn read_at(h: &Handle, buf: &mut [u8], off: u64) -> io::Result<usize>
 
 /// Identity of an open file, read from its handle rather than from the path it
 /// was opened by.
-pub(crate) fn handle_metadata(h: &Handle) -> io::Result<omp_vfs::Metadata> {
+pub(crate) fn handle_metadata(h: &Handle) -> io::Result<shob_vfs::Metadata> {
 	use std::os::windows::io::AsHandle;
 	let owned = h.as_handle().try_clone_to_owned()?;
-	omp_vfs::Metadata::from_file(&std::fs::File::from(owned))
+	shob_vfs::Metadata::from_file(&std::fs::File::from(owned))
 }
 
 pub(crate) fn stat(s: &mut Scratch, path: &Path, follow: bool) -> io::Result<FileInfo> {

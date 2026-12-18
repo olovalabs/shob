@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@shob/agent-core";
 import { customMessageEntryMessage, isUserRequestEntry, textContent } from "./transcript/transcript-entry";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import { diagnosticTranscriptMessage } from "./diagnostic-transcript";
@@ -6,18 +6,18 @@ import {
 	canReplayRemoteCompaction,
 	getAnthropicCompactionPayload,
 	isTurnStartEntry,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import { V2_RETAINED_MESSAGE_TOKEN_BUDGET } from "@oh-my-pi/pi-agent-core/compaction/compaction-v2-streaming";
+} from "@shob/agent-core/compaction";
+import { V2_RETAINED_MESSAGE_TOKEN_BUDGET } from "@shob/agent-core/compaction/compaction-v2-streaming";
 import {
 	coerceServiceTierByFamily,
 	type Model,
 	type TextContent,
 	type OpenAIResponsesHistoryPayload,
 	type ServiceTierByFamily,
-} from "@oh-my-pi/pi-ai";
-import * as snapcompact from "@oh-my-pi/snapcompact";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
+} from "@shob/ai";
+import * as snapcompact from "@shob/snapcompact";
+import { isRecord } from "@shob/utils";
+import * as prompt from "@shob/utils/prompt";
 import {
 	createBranchSummaryMessage,
 	createCompactionSummaryMessage,

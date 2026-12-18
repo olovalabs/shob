@@ -18,7 +18,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isRecord, logger, Snowflake, untilAborted } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, Snowflake, untilAborted } from "@shob/utils";
 import { ToolError } from "../../tool-errors";
 import { JsRuntime } from "../../../eval/js/shared/runtime";
 import { resolveToCwd } from "../../path-utils";
@@ -260,7 +260,7 @@ export interface TernOpenOptions {
 	insecure?: boolean;
 	/**
 	 * Seed of the engine's fingerprinting noise, sent as the `identity` op
-	 * right after the open. Only omp's WebKit host answers that op: a Tern
+	 * right after the open. Only Shob's WebKit host answers that op: a Tern
 	 * open never sets this.
 	 */
 	identitySeed?: string;
@@ -329,7 +329,7 @@ const KIT_CALL =
 	"async function (method, args) { const kit = globalThis.__ompTernKit; if (!kit) return { missing: true }; return { value: await kit[method](...args) }; }";
 /** Rendering updates an element's rect must hold still for before a native action aims at it. */
 const RESOLVE_STABLE_UPDATES = 2;
-/** How long one native `resolve` waits for a stable rect before omp asks again. */
+/** How long one native `resolve` waits for a stable rect before Shob asks again. */
 const RESOLVE_SETTLE_MS = 1_000;
 /** Wheels one native target may spend bringing its element into view. */
 const SCROLL_WHEEL_LIMIT = 8;
@@ -536,7 +536,7 @@ export class TernTab implements InProcessRunTab {
 	readonly block: number;
 	readonly #client: TernSocketClient;
 	readonly #name: string;
-	/** The user's block this tab adopted (released, never closed); undefined for omp's own PiP. */
+	/** The user's block this tab adopted (released, never closed); undefined for Shob's own PiP. */
 	readonly adopted: TernBlockEntry | undefined;
 	#url = "about:blank";
 	#title = "";
@@ -912,7 +912,7 @@ export class TernTab implements InProcessRunTab {
 	/**
 	 * `error`, or an `unresponsive` error naming the way out when the page's web process does not answer (a script
 	 * keeps it busy): the host's own `unresponsive` failure, or a timeout while its `state` says the page is
-	 * unresponsive. Only a host that watches responsiveness (`responsive`: omp's WebKit host) tells.
+	 * unresponsive. Only a host that watches responsiveness (`responsive`: Shob's WebKit host) tells.
 	 */
 	async #unresponsiveFailure(error: unknown): Promise<unknown> {
 		if (!(error instanceof TernError) || !this.#client.supports("responsive")) return error;
@@ -959,7 +959,7 @@ export class TernTab implements InProcessRunTab {
 		const reason =
 			this.product === "Tern"
 				? `${block} is no longer in this Tern window (the user closed it, or its tab or window closed; omp did not close it)`
-				: `${block} is no longer in omp's WebKit host`;
+				: `${block} is no longer in Shob's WebKit host`;
 		const reopen =
 			this.product === "Tern"
 				? `Reopen it with browser.open({ name: ${quoted}, app: "tern", url }); browser.targets({ app: "tern" }) lists the live blocks, and passing one's id as target adopts it.`
@@ -1024,7 +1024,7 @@ export class TernTab implements InProcessRunTab {
 
 	/**
 	 * Resolve with the held dialog once one is: at once when it already is, else from the events read while `signal`
-	 * is live. A server that holds a waiting `events` call (omp's WebKit host) is asked with one; on the others, only
+	 * is live. A server that holds a waiting `events` call (Shob's WebKit host) is asked with one; on the others, only
 	 * the events other calls read show it. Stays pending once `signal` aborts.
 	 */
 	#whenDialog(signal: AbortSignal): Promise<DialogState> {

@@ -1459,10 +1459,10 @@ mod tests {
 	/// instead of one directory, skipping anything over 64 KiB.
 	async fn repo_files(byte_budget: Option<usize>) -> Vec<PathBuf> {
 		let root = Path::new("../..").canonicalize().expect("repository root");
-		let opts = omp_xfs::walk::Options { gitignore: true, skip_git: true, ..Default::default() };
+		let opts = shob_xfs::walk::Options { gitignore: true, skip_git: true, ..Default::default() };
 		let walked =
-			omp_xfs::walk::collect(&omp_xfs::Fs::native(), &root, &opts, false, |_, entry| {
-				let wanted = entry.file_type == omp_xfs::FileType::File
+			shob_xfs::walk::collect(&shob_xfs::Fs::native(), &root, &opts, false, |_, entry| {
+				let wanted = entry.file_type == shob_xfs::FileType::File
 					&& matches!(
 						entry
 							.rel_path()
@@ -1471,9 +1471,9 @@ mod tests {
 						Some("ts" | "py" | "rs")
 					);
 				if wanted {
-					omp_xfs::walk::Action::Continue
+					shob_xfs::walk::Action::Continue
 				} else {
-					omp_xfs::walk::Action::Skip
+					shob_xfs::walk::Action::Skip
 				}
 			})
 			.await
@@ -1543,7 +1543,7 @@ mod tests {
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
-	#[ignore = "full repository sweep; run with `cargo nextest run --release -p omp-ast \
+	#[ignore = "full repository sweep; run with `cargo nextest run --release -p shob-ast \
 	            --run-ignored ignored-only`"]
 	async fn pruned_walk_matches_unpruned_on_full_repo_corpus() {
 		let files = repo_files(None).await;

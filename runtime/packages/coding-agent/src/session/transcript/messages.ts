@@ -5,14 +5,14 @@ import type {
 	MessageAttribution,
 	TextContent,
 	VideoReferenceContent,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { COLLAB_PROMPT_MESSAGE_TYPE, type RichTextPart } from "@oh-my-pi/pi-wire";
-import type { BranchSummaryMessage, CompactionSummaryMessage } from "@oh-my-pi/pi-agent-core/compaction/messages";
+} from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { COLLAB_PROMPT_MESSAGE_TYPE, type RichTextPart } from "@shob/wire";
+import type { BranchSummaryMessage, CompactionSummaryMessage } from "@shob/agent-core/compaction/messages";
 import type { OutputMeta } from "../../tools/output-meta-format";
 
 // The transcript's own message roles, known to every AgentMessage switch.
-declare module "@oh-my-pi/pi-agent-core" {
+declare module "@shob/agent-core" {
 	interface CustomAgentMessages {
 		bashExecution: BashExecutionMessage;
 		pythonExecution: PythonExecutionMessage;

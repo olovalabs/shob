@@ -17,13 +17,13 @@ import {
 	resolveAnthropicMetadataUserId,
 	stripClaudeToolPrefix,
 	withAuth,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import {
 	buildAnthropicSystemBlocks,
 	buildGitHubCopilotAnthropicHeaders,
 	wrapFetchForCch,
-} from "@oh-my-pi/pi-ai/providers/anthropic";
-import { normalizeAnthropicBaseUrl } from "@oh-my-pi/pi-ai/providers/anthropic-state";
+} from "@shob/ai/providers/anthropic";
+import { normalizeAnthropicBaseUrl } from "@shob/ai/providers/anthropic-state";
 import {
 	buildCopilotDynamicHeaders,
 	getCachedCopilotIntegrationId,
@@ -31,15 +31,15 @@ import {
 	resolveCopilotRequestIdentity,
 	resolveGitHubCopilotBaseUrl,
 	wrapFetchForCopilotFallback,
-} from "@oh-my-pi/pi-ai/providers/github-copilot-headers";
+} from "@shob/ai/providers/github-copilot-headers";
 import {
 	anthropicApiVersionAcceptsSamplingParams,
 	isOfficialAnthropicApiUrl,
 	resolveAnthropicApiVersion,
-} from "@oh-my-pi/pi-catalog/compat/anthropic";
-import { fallbackCreditTargets } from "@oh-my-pi/pi-catalog/compat/fallback-credit";
-import { parseGitHubCopilotApiKey } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { $env } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/compat/anthropic";
+import { fallbackCreditTargets } from "@shob/catalog/compat/fallback-credit";
+import { parseGitHubCopilotApiKey } from "@shob/catalog/wire/github-copilot";
+import { $env } from "@shob/utils";
 // The model decides whether to search and answers from its weights when a query
 // reads as stable knowledge; a search backend must always search.
 import searchInstruction from "../../../prompts/system/web-search-anthropic.md" with { type: "text" };

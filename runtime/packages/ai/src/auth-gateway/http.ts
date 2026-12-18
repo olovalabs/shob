@@ -6,8 +6,8 @@
  */
 import { timingSafeEqual as nodeTimingSafeEqual } from "node:crypto";
 import * as os from "node:os";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getInstallId } from "@oh-my-pi/pi-utils";
+import type { Effort } from "@shob/catalog/effort";
+import { getInstallId } from "@shob/utils";
 import { extractClaudeMetadataSessionId } from "../providers/anthropic-identity";
 import type { Api, Model, ServiceTier } from "../types";
 import type { ClientUsageIdentity } from "../usage";
@@ -245,7 +245,7 @@ const PASSTHROUGH_HEADER_NAMES: Record<string, true> = {
 	"openai-organization": true,
 	"openai-project": true,
 	"openai-beta": true,
-	// Codex / ChatGPT-OAuth backend headers (see @oh-my-pi/pi-catalog/wire/codex).
+	// Codex / ChatGPT-OAuth backend headers (see @shob/catalog/wire/codex).
 	// `session-id` / `thread-id` (codex-rs since 2026-05) and the underscored
 	// `session_id` / `conversation_id` (older Codex clients) thread the upstream
 	// session so prompt caching and per-conversation rate limiting work;

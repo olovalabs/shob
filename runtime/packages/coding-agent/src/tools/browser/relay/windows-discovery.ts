@@ -1,5 +1,5 @@
 import type { ReadableStreamDefaultReader } from "node:stream/web";
-import { isFsError, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { isFsError, logger, untilAborted } from "@shob/utils";
 import { throwIfAborted, ToolError } from "../../tool-errors";
 import type { RelayKind } from "./kind";
 import { NATIVE_HOST } from "./protocol";
@@ -173,6 +173,6 @@ export async function discoverWindowsRelay(
 	}
 	throwIfAborted(signal);
 	throw new ToolError(
-		"No omp browser relay found on Windows. Open Chrome with the omp extension, make sure WSL interop is enabled, or configure browser.relayUrl.",
+		"No Shob browser relay found on Windows. Open Chrome with the omp extension, make sure WSL interop is enabled, or configure browser.relayUrl.",
 	);
 }

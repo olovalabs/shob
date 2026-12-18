@@ -9,7 +9,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, logger, parseFrontmatter } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getProjectAgentDir, isEnoent, logger, parseFrontmatter } from "@shob/utils";
 import { registerProvider } from "../capability";
 import { type Skill, type SkillFrontmatter, skillCapability } from "../capability/skill";
 import type { LoadContext, LoadResult } from "../capability/types";
@@ -22,7 +22,7 @@ import {
 	type SkillsLock,
 } from "../skillshare/manifest";
 import { getProjectAncestorDirs } from "./builtin";
-import { createSourceMeta, SOURCE_PATHS } from "./helpers";
+import { createSourceMeta } from "./helpers";
 
 export const SKILLSHARE_PROVIDER_ID = "skillshare";
 const PRIORITY = 95;
@@ -39,7 +39,7 @@ async function loadLockedSkill(
 	const storeDir = getSkillStorePath(scope, name, entry.version);
 	// Only a completed unpack of the locked bytes counts; anything else is restored by `omp skill update`.
 	if ((await readStoredIntegrity(storeDir)) !== entry.integrity) {
-		logger.debug("Skillshare skill missing from store; run `omp skill update` to restore it", {
+		logger.debug("Skillshare skill missing from store; reinstall the skill in Shob to restore it", {
 			id,
 			version: entry.version,
 			storeDir,
@@ -93,7 +93,7 @@ export async function loadSkillshareSkills(ctx: LoadContext): Promise<LoadResult
 	const projectLocks: Promise<Skill[]>[] = [];
 	for await (const { dir } of getProjectAncestorDirs(ctx)) {
 		projectLocks.push(
-			loadLock(path.join(dir, SOURCE_PATHS.native.projectDir, SKILLS_LOCK_FILE), "project", warnings),
+			loadLock(path.join(getProjectAgentDir(dir), SKILLS_LOCK_FILE), "project", warnings),
 		);
 	}
 	const userLock = loadLock(path.join(getAgentDir(), SKILLS_LOCK_FILE), "user", warnings);
@@ -104,7 +104,7 @@ export async function loadSkillshareSkills(ctx: LoadContext): Promise<LoadResult
 registerProvider<Skill>(skillCapability.id, {
 	id: SKILLSHARE_PROVIDER_ID,
 	displayName: "Skillshare",
-	description: "Registry skills installed with `omp skill install` (skills.lock.json)",
+	description: "Registry skills installed through Shob (skills.lock.json)",
 	priority: PRIORITY,
 	load: loadSkillshareSkills,
 });

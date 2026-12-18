@@ -7,7 +7,7 @@ use std::{fmt::Write as _, fs, path::PathBuf};
 #[cfg(unix)]
 use std::{os::unix::process::CommandExt, time::UNIX_EPOCH};
 
-use omp_shell::testkit::golden;
+use shob_shell::testkit::golden;
 
 use crate::obash_support::{command, obash, output};
 
@@ -277,7 +277,7 @@ fn ir_flag_disassembles_without_running() {
 		text.contains(" ForIn ") && text.contains(" ForNext ") && text.contains(" Exec "),
 		"{text}"
 	);
-	assert!(omp_shell::bash::ir::asm::asm(&text).is_ok(), "the disassembly assembles back");
+	assert!(shob_shell::bash::ir::asm::asm(&text).is_ok(), "the disassembly assembles back");
 }
 
 #[test]
@@ -301,7 +301,7 @@ fn print_flag_prints_declare_f_layout() {
 fn extras_come_before_path_unless_no_extras() {
 	let dir = tempfile::tempdir().unwrap();
 	let awk = dir.path().join("awk");
-	omp_shell::testkit::program::write(&awk, "#!/bin/sh\necho path-awk\n", 0o755);
+	shob_shell::testkit::program::write(&awk, "#!/bin/sh\necho path-awk\n", 0o755);
 	let path = format!("{}:/usr/bin:/bin", dir.path().display());
 	let script = "type -t awk; awk 'BEGIN { system(\"echo ran\") }'; yes | /usr/bin/head -n 1; \
 	              echo \"${PIPESTATUS[*]}\"";

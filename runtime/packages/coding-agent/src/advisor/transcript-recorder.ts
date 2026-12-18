@@ -1,7 +1,7 @@
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { Message, UserMessage } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@shob/agent-core";
+import type { Message, UserMessage } from "@shob/ai";
+import { logger } from "@shob/utils";
 import { ADVISOR_TRANSCRIPT_FILENAME, JSONL_SUFFIX } from "./transcript-names";
 import { SessionManager } from "../session/session-manager";
 import { fingerprintMessage } from "./message-fingerprint";

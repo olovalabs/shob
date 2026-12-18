@@ -151,8 +151,8 @@ fn scan_recording(
 /// separator.
 fn canonical_tmp() -> (tempfile::TempDir, PathBuf) {
 	let tmp = tempfile::tempdir().unwrap();
-	let root = omp_vfs::BlockingFs::native()
-		.canonicalize_with(tmp.path(), &omp_vfs::CanonicalizeOptions::default())
+	let root = shob_vfs::BlockingFs::native()
+		.canonicalize_with(tmp.path(), &shob_vfs::CanonicalizeOptions::default())
 		.unwrap();
 	(tmp, root)
 }
@@ -644,7 +644,7 @@ fn fake_super_stat_xattr_is_folded_into_entries() {
 	std::fs::create_dir(&z).unwrap();
 	write_file(&z.join("achar"), b"");
 	use std::os::unix::ffi::OsStrExt;
-	let tree = Tree::open(&omp_vfs::BlockingFs::native(), &z, &TreeOpts::default()).unwrap();
+	let tree = Tree::open(&shob_vfs::BlockingFs::native(), &z, &TreeOpts::default()).unwrap();
 	let name = crate::rsync::xattr::rsync_internal_name(b"stat");
 	let name = std::ffi::OsStr::from_bytes(&name);
 	if tree.set_xattr(Path::new("achar"), name, b"20644 1,3 0:0", false).is_err() {
@@ -681,7 +681,7 @@ fn transfer_lookups_accept_a_segments_gap_index() {
 	assert!(ff.ends_with(b"/src/a\""), "{}", String::from_utf8_lossy(&ff));
 	#[cfg(unix)]
 	{
-		let tree = Tree::open(&omp_vfs::BlockingFs::native(), &tmp.path().join("src"), &TreeOpts::default()).unwrap();
+		let tree = Tree::open(&shob_vfs::BlockingFs::native(), &tmp.path().join("src"), &TreeOpts::default()).unwrap();
 		let name = if cfg!(target_os = "linux") { "user.dir1" } else { "dir1" };
 		if tree.set_xattr(Path::new("a"), std::ffi::OsStr::new(name), b"directory xattr", false).is_ok() {
 			let set = scanner.reread_xattrs(gap, &fl).unwrap();

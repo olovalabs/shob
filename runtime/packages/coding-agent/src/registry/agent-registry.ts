@@ -9,7 +9,7 @@
  * revival) and are only removed on explicit release/teardown.
  */
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { MCPToolGrant } from "../mcp/manager";
 import { type AgentSessionHandle, isLocalAgentSession } from "../session/agent-session-handle";
 import type { AiuTotals } from "../session/aiu-billing";

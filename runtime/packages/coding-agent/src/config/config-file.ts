@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { OmpErrors, type Type } from "@oh-my-pi/omptype";
-import { getAgentDir, isEnoent, logger, stringifyYamlConfig } from "@oh-my-pi/pi-utils";
+import { ShobErrors, type Type } from "@shob/types";
+import { getAgentDir, isEnoent, logger, stringifyYamlConfig } from "@shob/utils";
 import { JSONC, YAML } from "bun";
 import { writeFileAtomicallySync } from "../utils/atomic-file";
 
@@ -285,7 +285,7 @@ export class ConfigFile<T> implements IConfigFile<T> {
 			}
 
 			const checked = this.schema(parsed);
-			if (checked instanceof OmpErrors) {
+			if (checked instanceof ShobErrors) {
 				const schemaErrors: ConfigSchemaError[] = checked.map(error => ({
 					instancePath: error.path.length === 0 ? "root" : error.path.join("."),
 					message: error.problem,

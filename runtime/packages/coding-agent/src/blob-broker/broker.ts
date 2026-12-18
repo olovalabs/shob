@@ -3,7 +3,7 @@
  *
  * `LocalBlobBackend` runs everything in-process — either a loopback HTTP
  * server behind a tunnel/direct exposure (serve mode) or a push-once uploader
- * (upload mode). The omp daemon's `blob` module hosts one per project and
+ * (upload mode). The Shob runtime daemon's `blob` module hosts one per project and
  * config, and `service.ts` reaches it through the same {@link BlobBackend}
  * contract so every omp process reuses one exposure and one URL per blob.
  *
@@ -22,7 +22,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { isServeKind } from "./destinations";
 import { type ExposureConfig, probeExposureHealth, startExposure } from "./exposure";
 import type {

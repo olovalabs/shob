@@ -1,5 +1,5 @@
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { USER_AGENT } from "@oh-my-pi/pi-utils";
+import { toNumber } from "@shob/catalog/utils";
+import { USER_AGENT } from "@shob/utils";
 import type {
 	CredentialRankingStrategy,
 	UsageFetchContext,

@@ -1,5 +1,5 @@
 /** Usage text and results shared by the `o2ctl` namespaces. */
-import type { ShellCommandResult } from "@oh-my-pi/pi-natives";
+import type { ShellCommandResult } from "@shob/natives";
 
 /** Usage lines as printed: the first after `usage: `, the rest aligned under it. */
 export function formatUsage(lines: readonly string[]): string {

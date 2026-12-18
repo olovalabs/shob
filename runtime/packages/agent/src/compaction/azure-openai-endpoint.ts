@@ -1,5 +1,5 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import { $env } from "@oh-my-pi/pi-utils";
+import type { Model } from "@shob/ai";
+import { $env } from "@shob/utils";
 
 const DEFAULT_AZURE_API_VERSION = "v1";
 

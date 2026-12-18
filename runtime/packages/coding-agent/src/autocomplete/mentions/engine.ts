@@ -3,7 +3,7 @@
  * continuity, parallel abortable Tier 1/2 async fan-out with 16ms coalesced
  * partial updates, Intent Arbitration, and completion application.
  */
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import type { Effort } from "@shob/catalog/effort";
 import { modelMentionToken, withMentionModifiers } from "../../session/model-mention-syntax";
 import { AUTO_THINKING } from "../../thinking/levels";
 import { subsequenceMatch } from "../tokens";

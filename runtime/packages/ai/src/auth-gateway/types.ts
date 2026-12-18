@@ -1,4 +1,4 @@
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import type { Effort } from "@shob/catalog/effort";
 import type { AuthGatewayClient } from "./clients";
 import type {
 	AssistantMessage,

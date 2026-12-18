@@ -6,8 +6,8 @@ import type {
 	TextContent,
 	ToolResultMessage,
 	UserContentBlock,
-} from "@oh-my-pi/pi-ai";
-import { prompt } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { prompt } from "@shob/utils";
 import type { AgentMessage } from "../types";
 import type { SessionEntry } from "./entries";
 import type { IdleCompactionInfo } from "./idle";

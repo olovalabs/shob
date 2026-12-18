@@ -1,13 +1,13 @@
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { apiRouteFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { parseCloudflareCredential } from "@oh-my-pi/pi-catalog/wire/cloudflare";
+import { buildModel } from "@shob/catalog/build";
+import { apiRouteFor } from "@shob/catalog/compat/behavior";
+import { parseCloudflareCredential } from "@shob/catalog/wire/cloudflare";
 import {
 	CLOUDFLARE_AI_GATEWAY_ANTHROPIC_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_COMPAT_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_OPENAI_BASE_URL,
-} from "@oh-my-pi/pi-catalog/wire/cloudflare-ai-gateway";
-import { $env } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/wire/cloudflare-ai-gateway";
+import { $env } from "@shob/utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import * as AIError from "../error";
 import type { Api, Model } from "../types";

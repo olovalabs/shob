@@ -11,7 +11,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{
+use shob_vfs::{
 	BlockingFs, CanonicalizeOptions, MissingHandling, ResolveMode, SymlinkKind, child_path,
 	file_name, is_virtual_path, join_path, normalize_lexically, parent_path, relative_path,
 };

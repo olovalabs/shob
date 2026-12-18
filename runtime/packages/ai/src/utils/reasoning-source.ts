@@ -11,8 +11,8 @@
  * The replay data covers the whole turn, so rewriting its thinking or tool
  * arguments invalidates the envelope; see {@link dropReasoningDetailsEnvelopes}.
  */
-import type { OpenAICompat } from "@oh-my-pi/pi-catalog/types";
-import { isRecord, tryParseJson } from "@oh-my-pi/pi-utils";
+import type { OpenAICompat } from "@shob/catalog/types";
+import { isRecord, tryParseJson } from "@shob/utils";
 import type { AssistantMessage } from "../types";
 
 /** Last-resort text on Responses hosts that reject empty reasoning items (#10690). */

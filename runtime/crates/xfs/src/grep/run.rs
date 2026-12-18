@@ -185,7 +185,7 @@ async fn file_root<M: Matcher + Sync>(
 	halt: &AtomicBool,
 ) -> Result<GrepResult, GrepError> {
 	if let Some(types) = types {
-		let name = omp_vfs::file_name(root);
+		let name = shob_vfs::file_name(root);
 		if !name.is_some_and(|name| types.matches(name.as_encoded_bytes())) {
 			return Ok(GrepResult::default());
 		}

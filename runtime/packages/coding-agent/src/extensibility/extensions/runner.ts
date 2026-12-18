@@ -10,7 +10,7 @@ import {
 	type AgentToolUpdateCallback,
 	isNonBlankContext,
 	joinAdditionalContext,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import type {
 	AssistantMessage,
 	CredentialDisabledEvent,
@@ -19,19 +19,19 @@ import type {
 	Model,
 	ProviderResponseMetadata,
 	TextContent,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import {
 	clearContextHistoryIndex,
 	getContextHistoryIndex,
 	markPerCallContextMessage,
 	setContextHistoryIndex,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
+} from "@shob/ai/utils/block-symbols";
 import { canonicalKeyId, type KeyId } from "../../config/keybindings/key-id";
 import { KeybindingsManager } from "../../config/keybindings/keybindings";
 import { KEYBINDINGS, type Keybinding } from "../../config/keybindings/app-keybindings";
 import { appApproveKeys, appFollowUpKeys } from "../../config/keybindings/matchers";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
-import { refreshShellConfigCache } from "@oh-my-pi/pi-utils/procmgr";
+import { isRecord, logger } from "@shob/utils";
+import { refreshShellConfigCache } from "@shob/utils/procmgr";
 import { MAIN_AGENT_RULE_NAME } from "../../capability/rule";
 import type { ModelRegistry } from "../../config/model-registry";
 import { type Settings, withActiveSettings } from "../../config/settings";

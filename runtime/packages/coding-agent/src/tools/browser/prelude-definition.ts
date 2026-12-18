@@ -1,4 +1,4 @@
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@shob/utils";
 import type { Settings } from "../../config/settings";
 import { evalPreludeSummary, type HostEvalPreludeDefinition } from "../../eval/preludes";
 import relayGuidance from "../../prompts/system/browser-relay.md" with { type: "text" };

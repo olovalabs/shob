@@ -11,9 +11,9 @@
  *
  * Copies from omp and Tern may carry exact RichText atoms alongside the external HTML fallback.
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import TurndownService, { gfm, parseHtmlFragment, type TurndownNode } from "@oh-my-pi/pi-utils/turndown";
-import { flattenRichText, type RichText } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@shob/ai";
+import TurndownService, { gfm, parseHtmlFragment, type TurndownNode } from "@shob/utils/turndown";
+import { flattenRichText, type RichText } from "@shob/wire";
 import { decodeClipboardImage, decodeRichTextClipboardHtml } from "../atoms/clipboard";
 import { richTextToPlainCopy } from "../atoms/format";
 

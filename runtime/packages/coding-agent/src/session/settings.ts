@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import { CACHE_RETENTION_SETTING_VALUES } from "../config/cache-retention";
 import { combine, effect, register, type ScopeLike, type Setting, type SettingValueOf } from "../config/registry";
 import {
@@ -28,11 +28,11 @@ import {
 } from "../tiny/dtype";
 import { DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS, MAX_WEB_SEARCH_TIMEOUT_SECONDS } from "../web/search/types";
 import { compileModelPatterns } from "../utils/model-patterns";
-import { DEFAULT_USAGE_RESERVE_PCT } from "@oh-my-pi/pi-ai/auth-storage";
-import { configureProviderStoreResponses } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import { configureCodexAccessPrograms } from "@oh-my-pi/pi-ai/providers/openai-codex/access-programs";
-import { configureProviderMaxInFlightRequests } from "@oh-my-pi/pi-ai/stream";
-import { THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import { DEFAULT_USAGE_RESERVE_PCT } from "@shob/ai/auth-storage";
+import { configureProviderStoreResponses } from "@shob/ai/providers/openai-responses-state";
+import { configureCodexAccessPrograms } from "@shob/ai/providers/openai-codex/access-programs";
+import { configureProviderMaxInFlightRequests } from "@shob/ai/stream";
+import { THINKING_EFFORTS } from "@shob/catalog/effort";
 import { formatKeyHint } from "../ui/keys/hints";
 import { AUTO_THINKING, getConfiguredThinkingLevelMetadata, getThinkingLevelMetadata } from "../thinking/levels";
 

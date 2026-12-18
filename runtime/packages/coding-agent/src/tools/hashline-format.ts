@@ -4,7 +4,7 @@ export {
 	hashlineFormatNumberedLines as formatNumberedLines,
 	hashlineIsReadTruncationNotice as isReadTruncationNotice,
 	hashlineStripPrefixes as stripHashlinePrefixes,
-} from "@oh-my-pi/pi-natives";
+} from "@shob/natives";
 
 /** Opening delimiter of a hashline file header. */
 export const HL_FILE_PREFIX = "[";

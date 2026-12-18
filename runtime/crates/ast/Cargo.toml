@@ -1,5 +1,5 @@
 [package]
-name = "omp-ast"
+name = "shob-ast"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,8 +22,8 @@ anyhow.workspace = true
 ast-grep-core.workspace = true
 futures.workspace = true
 phf.workspace = true
-omp-xfs.workspace = true
-omp-vfs.workspace = true
+shob-xfs.workspace = true
+shob-vfs.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

@@ -6,8 +6,8 @@
  * its builtins, redirections and Python changed (`onFileChange`). {@link BashRunAccess}
  * folds both into the result's `access` and `changes` ({@link FileChanges}).
  */
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
-import type { ShellAccess, ShellFileChange } from "@oh-my-pi/pi-natives";
+import type { ToolTier } from "@shob/agent-core";
+import type { ShellAccess, ShellFileChange } from "@shob/natives";
 import { shellChangeSnapshots } from "../commit/selective/journal";
 import type { BashAccess } from "./details/bash";
 import { type FileChangeDetails, FileChanges } from "./file-changes";

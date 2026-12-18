@@ -1,5 +1,5 @@
 [package]
-name = "omp-xfs"
+name = "shob-xfs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,7 +20,7 @@ grep-searcher.workspace = true
 memchr = "2.8.3"
 parking_lot.workspace = true
 pcre2-sys.workspace = true
-omp-vfs.workspace = true
+shob-vfs.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

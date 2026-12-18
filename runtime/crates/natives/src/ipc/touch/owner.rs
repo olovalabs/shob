@@ -338,15 +338,15 @@ async fn snapshot(shared: &Arc<Shared>, mut jobs: mpsc::Receiver<Delivery>) -> i
 			}
 			let body = &job.frame[job.body_at..];
 			let ack = match job.kind {
-				TOUCH => u8::from(omp_vfs::report_touch(&job.id, omp_vfs::decode_touch_path(body)?)),
+				TOUCH => u8::from(shob_vfs::report_touch(&job.id, shob_vfs::decode_touch_path(body)?)),
 				FILTERED_TOUCH => {
-					match omp_vfs::report_filtered_touch(&job.id, omp_vfs::decode_touch_path(body)?) {
-						omp_vfs::TouchDisposition::Refused => 0,
-						omp_vfs::TouchDisposition::Handled => 1,
-						omp_vfs::TouchDisposition::SkipParent => SKIP_PARENT,
+					match shob_vfs::report_filtered_touch(&job.id, shob_vfs::decode_touch_path(body)?) {
+						shob_vfs::TouchDisposition::Refused => 0,
+						shob_vfs::TouchDisposition::Handled => 1,
+						shob_vfs::TouchDisposition::SkipParent => SKIP_PARENT,
 					}
 				},
-				CHANGES => u8::from(omp_vfs::report_touch_changes(&job.id, body)),
+				CHANGES => u8::from(shob_vfs::report_touch_changes(&job.id, body)),
 				_ => unreachable!("validated delivery kind"),
 			};
 			(ack != 0).then_some((job.id, ack))
@@ -365,7 +365,7 @@ mod tests {
 		sync::mpsc as sync_channel,
 	};
 
-	use omp_vfs::{ChangeSink, Fs, TouchRoute};
+	use shob_vfs::{ChangeSink, Fs, TouchRoute};
 
 	use super::*;
 

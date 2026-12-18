@@ -1,6 +1,6 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import { isRecord } from "@shob/utils";
+import type { AgentToolResult } from "@shob/agent-core";
+import { INTENT_FIELD } from "@shob/wire";
 import { EvalKernelNotRunningError } from "../eval/executor-base";
 import { invokeJsTool } from "../eval/js/context-manager";
 import { resolveJsKernelIdentity } from "../eval/js";

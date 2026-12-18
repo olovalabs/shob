@@ -25,7 +25,7 @@ import time
 
 MODEL = "google-antigravity/gemini-3.8-flash"
 PROBE_PREFIX = "shob-timing:"
-TIMING_EXTENSION = Path(__file__).resolve().parents[1] / "assets/integrations/omp-timing.mjs"
+TIMING_EXTENSION = Path(__file__).resolve().parents[1] / "assets/integrations/runtime-timing.mjs"
 EVENTS = [
     "turn_start", "message_update", "auto_retry_start", "tool_execution_start", "tool_execution_end",
 ]
@@ -124,8 +124,8 @@ class Turn:
 def provider_env(root):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("OMP_", "PI_"))}
     home = str(root / "home")
-    env.update(HOME=home, USERPROFILE=home, PI_CONFIG_DIR=".shob-provider",
-               PI_CODING_AGENT_DIR=str(root / "agent"), OMP_PROFILE="", PI_PROFILE="",
+    env.update(HOME=home, USERPROFILE=home, SHOB_CONFIG_DIR=".shob-provider",
+               SHOB_CODING_AGENT_DIR=str(root / "agent"), OMP_PROFILE="", PI_PROFILE="",
                OMP_AUTH_BROKER_URL="", OMP_AUTH_BROKER_TOKEN="", PI_CONFIG_FILES="")
     for key, folder in {
         "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data",

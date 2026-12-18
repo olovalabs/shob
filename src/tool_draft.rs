@@ -1,4 +1,4 @@
-//! Bounded, display-only projections of OMP's pre-execution tool-call stream.
+//! Bounded, display-only projections of Shob's pre-execution tool-call stream.
 use crate::{agent_bridge::AgentEvent, chat_diff};
 use serde_json::Value;
 use std::{
@@ -73,7 +73,7 @@ impl Call {
             partial_args(&self.input)?
         };
         let mut preview = chat_diff::Preview::draft_input(&self.name, &args)?;
-        // Special writes (e.g. to OMP's reply, process or peer URLs) are not
+        // Special writes (e.g. to Shob's reply, process or peer URLs) are not
         // source files. A pathless write may still turn into one of those.
         if preview.files.iter().any(|file| {
             file.path.is_empty() || file.path.contains("://") || file.path.contains('\0')
@@ -210,7 +210,7 @@ impl Stream {
 }
 
 /// Close a syntactically incomplete JSON argument for rendering only. Real
-/// tool dispatch still consumes OMP's own canonical arguments, not this value.
+/// tool dispatch still consumes Shob's own canonical arguments, not this value.
 fn partial_args(source: &str) -> Option<Value> {
     match serde_json::from_str::<Value>(source) {
         Ok(value) => return value.is_object().then_some(value),

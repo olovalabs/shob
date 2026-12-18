@@ -1,7 +1,7 @@
 """omp Ghidra worker: drives one PyGhidra program over an NDJSON socket protocol.
 
 Launched as `worker.py --socket PATH` (Unix socket) or `worker.py --port-file PATH` (loopback TCP;
-the bound port is written to PATH). The omp daemon connects, sends `{"token": $OMP_DISASM_WORKER_TOKEN}`
+the bound port is written to PATH). The Shob runtime daemon connects, sends `{"token": $OMP_DISASM_WORKER_TOKEN}`
 as its first line, then speaks:
 
 Request:  {"id": int, "method": str, "params": dict}
@@ -605,7 +605,7 @@ def _rpc_open(params):
     directory = os.path.dirname(binary)
     project_directory = params["project"]
     name = os.path.basename(binary)
-    # The omp daemon already holds its OS database lock, so only stale project locks
+    # The Shob runtime daemon already holds its OS database lock, so only stale project locks
     # can remain here (e.g. after a worker crash).
     lock_path = str(ProjectLocator(project_directory, "omp").getProjectLockFile())
     for stale in (lock_path, lock_path + "~"):

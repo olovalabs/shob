@@ -1,6 +1,6 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { isRecord, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import type { AgentToolResult } from "@shob/agent-core";
+import { isRecord, logger, untilAborted } from "@shob/utils";
 import type { EvalPreludeCallInfo, EvalPreludeContext } from "../../eval/preludes";
 import type { ToolSession } from "../../sdk";
 import { AgentRegistry } from "../../registry/agent-registry";
@@ -97,7 +97,7 @@ const browserSchema = type({
 	"name?": type("string").describe("tab id (default 'main')"),
 	"url?": type("string").describe("url to open"),
 	"app?": type("string").describe(
-		"browser to drive: 'relay' (the user's Chrome), 'tern' (Tern picture-in-picture), 'webkit', 'chromium' (managed), 'own' (omp's own browser: WebKit if installed, else Chromium), 'auto' (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn",
+		"browser to drive: 'relay' (the user's Chrome), 'tern' (Tern picture-in-picture), 'webkit', 'chromium' (managed), 'own' (Shob's own browser: WebKit if installed, else Chromium), 'auto' (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn",
 	),
 	"argv?": type("string[]").describe("extra cli args when app is an executable path"),
 	"target?": type("string").describe(
@@ -128,7 +128,7 @@ const browserSchema = type({
 	"all?": type("boolean").describe("release every managed tab this agent opened"),
 	"kill?": type("boolean").describe("also kill spawned-app browsers"),
 	"persist?": type("boolean").describe(
-		"keep tab live across turn settle and idle close; on a relay tab omp opened, keep it open after the session ends",
+		"keep tab live across turn settle and idle close; on a relay tab Shob opened, keep it open after the session ends",
 	),
 	"dialog?": type("string").describe("answerChromeDialog: the popup id browser.chromeDialogs() listed"),
 	"button?": type("string").describe("answerChromeDialog: the button to press, or 'Escape'"),
@@ -401,13 +401,13 @@ function puppeteerViewport(viewport: EmulationViewport): Viewport {
  * cannot host it, and saying so in the result:
  * - A Tern PiP (not forced with `app: "tern"`) that Tern cannot show — no
  *   window, an unsupported platform, a refused or failed connection — goes to
- *   omp's own browser, as an open outside Tern would. Adopting a Tern block
+ *   Shob's own browser, as an open outside Tern would. Adopting a Tern block
  *   (`target`) never falls back: no other browser has that page.
- * - omp's WebKit host (not forced with `app: "webkit"`) that cannot start,
+ * - Shob's WebKit host (not forced with `app: "webkit"`) that cannot start,
  *   cannot open its first tab, or could not be downloaded
  *   ({@link installWebKitForOpen}) goes to managed Chromium.
  * - A cmux surface (always an automatic choice) that fails to open goes to
- *   omp's own browser.
+ *   Shob's own browser.
  *
  * A tab that already fell back keeps its browser.
  */
@@ -448,7 +448,7 @@ async function openBrowser(
 		const chromium = chromiumKind(params, session);
 		if (browserKey(existing.browser.kind) === browserKey(chromium)) kind = chromium;
 	}
-	// The relays this open may use, discovered once: one per Chrome profile running the omp extension.
+	// The relays this open may use, discovered once: one per Chrome profile running the compatible Chrome relay extension.
 	const relays =
 		resolved.kind === "relay" &&
 		((existingKind?.kind === "relay" && existingKind.cdpUrl !== resolved.cdpUrl) || params.target)
@@ -497,13 +497,13 @@ async function openBrowser(
 			failures.push({ backend: "webkit", reason: chromiumOnly });
 			kind = chromiumKind(params, session);
 		}
-		const opened = kind.kind === "webkit" ? "omp's WebKit browser" : "Chromium";
+		const opened = kind.kind === "webkit" ? "Shob's WebKit browser" : "Chromium";
 		const notes = failures.map(failure =>
 			failure.backend === "tern"
 				? `Tern cannot show a browser here (${failure.reason}); opened ${opened} instead. Pass app: "own" to skip Tern, or app: "tern" to require it.`
 				: failure.backend === "cmux"
 					? `cmux could not open a browser surface here (${failure.reason}); opened ${opened} instead. Pass app: "own" to skip cmux.`
-					: `omp's WebKit browser could not take this open (${failure.reason}); opened Chromium instead. Pass app: "chromium" to skip it, or app: "webkit" to require it.`,
+					: `Shob's WebKit browser could not take this open (${failure.reason}); opened Chromium instead. Pass app: "chromium" to skip it, or app: "webkit" to require it.`,
 		);
 		const remainingMs = Math.max(1, timeoutMs - (performance.now() - startedAt));
 		try {
@@ -545,12 +545,12 @@ async function openBrowser(
 const failedWebKitUpdates = new Set<string>();
 
 /**
- * Download omp's WebKit engine into its default location
+ * Download Shob's WebKit engine into its default location
  * ({@link webKitEngineToInstall}) before an open that needs it. A missing
  * engine is downloaded for an open with `app: "webkit"`, or one that otherwise
  * ends at managed Chromium (headless, or visible where released engines ship a
  * viewer) while Chromium itself would first be downloaded: with no browser
- * installed, omp's own engine comes before Chrome for Testing. An installed
+ * installed, Shob's own engine comes before Chrome for Testing. An installed
  * engine is updated to ABKit's newest build before an open that would run it,
  * checked once per process. Like Chrome's download, it runs before the open's
  * deadline starts.
@@ -581,7 +581,7 @@ async function installWebKitForOpen(
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			failedWebKitUpdates.add(engineDir);
-			logger.warn("Could not update omp's WebKit engine; running the installed one", {
+			logger.warn("Could not update Shob's WebKit engine; running the installed one", {
 				engineDir,
 				error: error instanceof Error ? error.message : String(error),
 			});
@@ -601,7 +601,7 @@ async function installWebKitForOpen(
 		if (signal?.aborted) throw error;
 		const cause = error instanceof Error ? error.message : String(error);
 		if (explicit)
-			throw new ToolError(`app: "webkit" requires omp's WebKit engine, which could not be downloaded: ${cause}`);
+			throw new ToolError(`app: "webkit" requires Shob's WebKit engine, which could not be downloaded: ${cause}`);
 		return `its engine could not be downloaded: ${cause}`;
 	}
 }
@@ -702,13 +702,13 @@ async function openOnKind(
 	// Chrome's extension debugger API exposes no Security domain, so the relay cannot honor the override.
 	if (params.insecure && kind.kind === "relay") {
 		throw new ToolError(
-			'insecure is not supported through the Chrome relay: the extension debugger API does not expose the CDP Security domain. Pass app: "chromium" to use omp\'s Chromium instead.',
+			'insecure is not supported through the Chrome relay: the extension debugger API does not expose the CDP Security domain. Pass app: "chromium" to use Shob\'s Chromium instead.',
 		);
 	}
 	// Chrome never lets an extension choose where downloads go. Refused here, before an existing tab is closed to reopen.
 	if (params.downloads !== undefined && kind.kind === "relay") {
 		throw new ToolError(
-			"The omp browser relay cannot point a tab's downloads at a folder: open the tab without `downloads`, and pass `{ dir, filename }` to tab.waitForDownload() to have each file named and moved; tab.downloads() reports where each file is.",
+			"The Shob browser relay cannot point a tab's downloads at a folder: open the tab without `downloads`, and pass `{ dir, filename }` to tab.waitForDownload() to have each file named and moved; tab.downloads() reports where each file is.",
 		);
 	}
 
@@ -943,7 +943,7 @@ async function allowDownloads(
 	const resolved = await resolveBrowserKind(params, session);
 	if (resolved.kind !== "relay") {
 		throw new ToolError(
-			`browser.allowDownloads() sets the user's Chrome's automatic-downloads setting through the omp relay (app: "relay"); ${describeKind(resolved)} asks nobody before a download, so it has no such setting.`,
+			`browser.allowDownloads() sets the user's Chrome's automatic-downloads setting through the Chrome relay (app: "relay"); ${describeKind(resolved)} asks nobody before a download, so it has no such setting.`,
 		);
 	}
 	details.browser = resolved.kind;
@@ -973,7 +973,7 @@ async function allowDownloads(
 			const text = blocked
 				? `Chrome still blocks ${origin} from starting several downloads: a policy holds the setting.`
 				: unknown
-					? `Chrome exposes no content settings to the omp extension in this browser, so omp could not change the setting for ${origin}; run \`omp browser-relay install\` and reload the extension in chrome://extensions.`
+					? `Chrome exposes no content settings to the compatible Chrome relay extension in this browser, so Shob could not change the setting for ${origin}; run \`omp browser-relay install\` and reload the extension in chrome://extensions.`
 					: `${origin} may now download several files without Chrome's "download multiple files" prompt.`;
 			return toolResult(details).text(text).done();
 		} finally {
@@ -1003,7 +1003,7 @@ function boundRelayUrl(params: BrowserParams, session: ToolSession, relay: Relay
 
 /**
  * The pages `target` can adopt from the relays an open looks in. One relay lists its Chrome pages as before; with
- * several (one per Chrome profile running the omp extension) each is listed under its URL and every page carries
+ * several (one per Chrome profile running the compatible Chrome relay extension) each is listed under its URL and every page carries
  * its `relay`, since the default relay alone hides the other profiles' pages.
  */
 async function listRelayPages(
@@ -1029,7 +1029,7 @@ async function listRelayPages(
 	);
 	const targets: CdpTarget[] = [];
 	const lines = [
-		`Chrome pages via the relay. ${relays.length} relays are running, one per Chrome profile with the omp extension: target adopts a page from any of them, and a new tab opens in the first unless app is another relay's URL.`,
+		`Chrome pages via the relay. ${relays.length} relays are running, one per Chrome profile with the compatible Chrome relay extension: target adopts a page from any of them, and a new tab opens in the first unless app is another relay's URL.`,
 	];
 	for (const { relay, pages: listed, answering } of dedupeRelayTargets(listings)) {
 		for (const page of listed) targets.push({ ...page, relay });
@@ -1151,8 +1151,8 @@ function describeBrowser(tab: TabSession): string {
 	}
 	if (tab.backend === "webkit") {
 		return tab.browser.webkit.isShown(tab.ternTab.block)
-			? "omp's WebKit browser (in a window)"
-			: "omp's headless WebKit browser";
+			? "Shob's WebKit browser (in a window)"
+			: "Shob's headless WebKit browser";
 	}
 	const handle = tab.browser;
 	if (!("browser" in handle)) {
@@ -1161,8 +1161,8 @@ function describeBrowser(tab: TabSession): string {
 	switch (handle.kind.kind) {
 		case "headless":
 			return handle.kind.headless
-				? `omp's headless Chromium${handle.sharedDaemon ? " (shared)" : ""}`
-				: `omp's Chromium (in a window${handle.sharedDaemon ? ", shared" : ""})`;
+				? `Shob's headless Chromium${handle.sharedDaemon ? " (shared)" : ""}`
+				: `Shob's Chromium (in a window${handle.sharedDaemon ? ", shared" : ""})`;
 		case "spawned":
 			return `spawned ${handle.kind.path} (pid ${handle.pid ?? "?"})`;
 		case "connected":
@@ -1197,7 +1197,7 @@ function ternNotes(tab: TernTabSession, requested: { width: number; height: numb
 		notes.push(
 			adopted
 				? `Not on screen: the user is viewing another Tern tab or session. Block ${adopted.block} shows once they switch to the tab holding it; tell them where it is.`
-				: `Not on screen: the user hid pictures in picture (⌃⌥⌘P), or this Tern shows them only in the tab holding this omp pane (block ${tab.browser.kind.pane}); tell them where it is.`,
+				: `Not on screen: the user hid pictures in picture (⌃⌥⌘P), or this Tern shows them only in the tab holding this Shob pane (block ${tab.browser.kind.pane}); tell them where it is.`,
 		);
 	}
 	return notes;
@@ -1218,6 +1218,6 @@ function describeKind(kind: BrowserKind): string {
 		case "tern":
 			return `tern:pane ${kind.pane}`;
 		case "webkit":
-			return "omp's headless WebKit";
+			return "Shob's headless WebKit";
 	}
 }

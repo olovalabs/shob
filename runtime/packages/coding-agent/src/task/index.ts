@@ -21,9 +21,9 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolSpeculationPolicy,
-} from "@oh-my-pi/pi-agent-core";
-import type { Usage } from "@oh-my-pi/pi-ai";
-import { $env, isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
+} from "@shob/agent-core";
+import type { Usage } from "@shob/ai";
+import { $env, isRecord, logger, prompt } from "@shob/utils";
 import type { ToolSession } from "..";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import { normalizeModelPatternList, resolveEffectiveAgentModelSelection } from "../config/model-resolver";
@@ -85,7 +85,7 @@ import {
 	cfgTaskStructured,
 	perCallModelEnabled,
 } from "./settings";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { Theme } from "@shob/text-ui/theme/contract";
 import { TASK_EFFORTS, type TaskEffort } from "../thinking/levels";
 
 function createUsageTotals(): Usage {

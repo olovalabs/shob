@@ -6,7 +6,7 @@
 import type { HindsightBankSet } from "../../hindsight/bank";
 import type { HindsightClientApi } from "../../hindsight/client";
 import type { HindsightSessionStateApi } from "../../hindsight/state";
-import type { MnemopiSessionStateApi } from "../../mnemopi/state";
+import type { MnemopiSessionStateApi } from "../../native-memory/state";
 import { type RemoteObject, remoteClass } from "../rpc";
 import type {
 	HindsightClientProtocol,

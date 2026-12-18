@@ -22,7 +22,7 @@
  */
 import { Database } from "bun:sqlite";
 import * as path from "node:path";
-import { isRecord, logger, parseJsonlLenient } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, parseJsonlLenient } from "@shob/utils";
 import type { PerfStall, PerfWindow } from "./protocol";
 import { drainWals, type WalDrain } from "./wal";
 

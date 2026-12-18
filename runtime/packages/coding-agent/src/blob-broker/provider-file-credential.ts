@@ -1,4 +1,4 @@
-import type { AuthStorage, Model } from "@oh-my-pi/pi-ai";
+import type { AuthStorage, Model } from "@shob/ai";
 
 /** Resolve the current account credential for a model without retaining it. */
 export type ProviderFileCredentialResolver = (model: Model) => Promise<string | undefined>;

@@ -16,7 +16,7 @@ use std::{
 	path::{Component, Path, PathBuf, Prefix},
 };
 
-use omp_xfs::{FileType, pattern::Glob};
+use shob_xfs::{FileType, pattern::Glob};
 use xutf::{
 	Utf8, find_ignore_ascii_case_str, find_iter_ignore_ascii_case, rfind_ignore_ascii_case_str,
 };

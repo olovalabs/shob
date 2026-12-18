@@ -300,7 +300,7 @@ impl Gen<'_> {
 	}
 
 	/// open_tmpfile: a temp file beside `dest` (or in --temp-dir).
-	fn open_tmpfile(&self, dest: &Loc, file: &FileEntry) -> Option<(Tree, std::path::PathBuf, omp_vfs::File)> {
+	fn open_tmpfile(&self, dest: &Loc, file: &FileEntry) -> Option<(Tree, std::path::PathBuf, shob_vfs::File)> {
 		let base = dest.rel.file_name()?.to_owned();
 		let mode = file.mode & 0o7777;
 		let (tree, dir, dotted) = match &self.trees.temp_dir {
@@ -423,7 +423,7 @@ impl Gen<'_> {
 		&mut self,
 		fd: &mut dyn Read,
 		len: i64,
-		mut copy: Option<&mut omp_vfs::File>,
+		mut copy: Option<&mut shob_vfs::File>,
 	) -> Result<bool, RsyncError> {
 		let block_size = u32::try_from(self.opts.block_size).unwrap_or(0);
 		let xfer_len = self.ctx.xfer_sum.digest_len();
@@ -545,14 +545,14 @@ impl Gen<'_> {
 	}
 
 	/// unlink_and_reopen: remove an old backup and create the new one exclusively.
-	fn unlink_and_reopen(&self, tree: &Tree, rel: &Path, mode: u32) -> Option<omp_vfs::File> {
+	fn unlink_and_reopen(&self, tree: &Tree, rel: &Path, mode: u32) -> Option<shob_vfs::File> {
 		if let Err(err) = tree.unlink(rel)
 			&& err.kind() != io::ErrorKind::NotFound
 		{
 			self.log.rsyserr(LogCode::ErrorXfer, &err, &[&b"unlink "[..], &meta::full_fname(tree, rel)].concat());
 			return None;
 		}
-		if let Err(err) = tree.mknod(rel, omp_vfs::NodeKind::Regular, mode) {
+		if let Err(err) = tree.mknod(rel, shob_vfs::NodeKind::Regular, mode) {
 			self.log.rsyserr(LogCode::ErrorXfer, &err, &[&b"open "[..], &meta::full_fname(tree, rel)].concat());
 			return None;
 		}
@@ -631,7 +631,7 @@ impl Gen<'_> {
 fn read_dirlist_with(
 	tree: &Tree,
 	dir: &Path,
-	stat: &dyn Fn(&Path) -> io::Result<omp_vfs::Metadata>,
+	stat: &dyn Fn(&Path) -> io::Result<shob_vfs::Metadata>,
 ) -> Option<Vec<FuzzyCand>> {
 	let names = tree.read_dir(dir).ok()?;
 	let mut out = Vec::with_capacity(names.len());

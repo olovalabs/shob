@@ -8,8 +8,8 @@
  *
  * The client half ({@link pingJudgmentDaemon}) lives here so both ends of the contract stay in one file.
  */
-import { type } from "@oh-my-pi/omptype";
-import { getJudgmentCacheDbPath, logger } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { getJudgmentCacheDbPath, logger } from "@shob/utils";
 import { runJudgmentMigrationWorker } from "../../judgment/cache-worker-client";
 import { daemonClient } from "../client";
 import type { DaemonModule } from "../module";

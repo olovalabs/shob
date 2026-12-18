@@ -10,8 +10,8 @@ if (Bun.version !== "1.4.5") throw new Error("Bun 1.4.5 is required");
 
 const root = resolve(import.meta.dir, "..");
 const runtime = join(root, "runtime");
-const target = join(root, "target", "omp-desktop");
-const native = join(target, "native");
+const target = join(root, "target", "shob-desktop");
+const native = process.env.SHOB_RUNTIME_NATIVE_TARGET ?? join(target, "native");
 const tmp = join(target, "tmp");
 await mkdir(tmp, { recursive: true });
 
@@ -35,9 +35,9 @@ function run(cmd: string[], extra: Record<string, string> = {}, capture = false)
 const host = run(["rustc", "--print", "host-tuple"], {}, true);
 const arch = process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : undefined;
 const platforms: Partial<Record<NodeJS.Platform, { suffix: string; library: string }>> = {
-	darwin: { suffix: "apple-darwin", library: "libpi_natives.dylib" },
-	linux: { suffix: "unknown-linux-gnu", library: "libpi_natives.so" },
-	win32: { suffix: "pc-windows-msvc", library: "pi_natives.dll" },
+	darwin: { suffix: "apple-darwin", library: "libshob_natives.dylib" },
+	linux: { suffix: "unknown-linux-gnu", library: "libshob_natives.so" },
+	win32: { suffix: "pc-windows-msvc", library: "shob_natives.dll" },
 };
 const platform = platforms[process.platform];
 if (!arch || !platform || host !== `${arch}-${platform.suffix}`) {
@@ -52,7 +52,7 @@ try {
 	// MSVC's static CRT makes the addon usable without a separate Redistributable.
 	// An explicit target keeps that flag away from host build scripts and macros.
 	const windows = process.platform === "win32";
-	const cargo = ["cargo", "build", "--locked", "--profile", "desktop", "--package", "omp-natives", "--lib"];
+	const cargo = ["cargo", "build", "--locked", "--profile", "desktop", "--package", "shob-natives", "--lib"];
 	if (windows) cargo.push("--target", host);
 	run(cargo, {
 		CARGO_TARGET_DIR: native,
@@ -74,8 +74,8 @@ try {
 	const version = run([worker, "version"], {
 		HOME: scratch,
 		USERPROFILE: scratch,
-		PI_CODING_AGENT_DIR: join(scratch, "agent"),
-		PI_NATIVES_DIR: join(scratch, "natives"),
+		SHOB_CODING_AGENT_DIR: join(scratch, "agent"),
+		SHOB_NATIVES_DIR: join(scratch, "natives"),
 	}, true);
 	if (version !== `shob/${agentVersion}`) throw new Error(`Unexpected desktop worker version: ${version}`);
 

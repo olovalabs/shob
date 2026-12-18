@@ -6,9 +6,9 @@
  * obvious credential material.
  */
 import * as path from "node:path";
-import * as natives from "@oh-my-pi/pi-natives";
+import * as natives from "@shob/natives";
 import { ToolError } from "../tool-errors";
-import { buildPathTree, type PathTreeInput, walkPathTree } from "@oh-my-pi/pi-utils";
+import { buildPathTree, type PathTreeInput, walkPathTree } from "@shob/utils";
 import { InternalUrlRouter } from "../../internal-urls/router";
 import { type InternalUrlFilesystem, type UrlFileStat, UrlFsError } from "../../internal-urls/url-filesystem";
 import { resolveSearchBase, resolveSearchResultPath } from "../path-utils";

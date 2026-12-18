@@ -1,10 +1,10 @@
-import { type Type, type } from "@oh-my-pi/omptype";
-import type { AgentToolResult, ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { classifyModel } from "@oh-my-pi/pi-catalog/identity";
-import type { DesktopCapabilities } from "@oh-my-pi/pi-natives";
-import { once } from "@oh-my-pi/pi-utils";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
+import { type Type, type } from "@shob/types";
+import type { AgentToolResult, ToolApprovalDecision } from "@shob/agent-core";
+import type { Model } from "@shob/ai";
+import { classifyModel } from "@shob/catalog/identity";
+import type { DesktopCapabilities } from "@shob/natives";
+import { once } from "@shob/utils";
+import * as prompt from "@shob/utils/prompt";
 import { callSessionTool } from "../eval/js/tool-bridge";
 import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../eval/preludes";
 import computerUsePrompt from "../prompts/system/computer-use.md" with { type: "text" };

@@ -1,5 +1,5 @@
-import { editInspect } from "@oh-my-pi/pi-natives";
-import { patchInputDialect, patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
+import { editInspect } from "@shob/natives";
+import { patchInputDialect, patchInputPaths } from "@shob/utils/edit-input-paths";
 import type { FileDiagnosticsResult } from "./lsp";
 import type { OutputMeta } from "../output-meta-format";
 import {

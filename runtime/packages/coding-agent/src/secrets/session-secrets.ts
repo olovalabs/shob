@@ -1,5 +1,5 @@
-import type { RichTextAtom } from "@oh-my-pi/pi-wire";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { RichTextAtom } from "@shob/wire";
+import { logger } from "@shob/utils";
 import { collectSecretIdsFromRichText } from "../atoms/transform";
 import { readSkillPromptDetails, SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
 import type { Settings } from "../config/settings";

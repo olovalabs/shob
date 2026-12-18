@@ -1,4 +1,4 @@
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { sanitizeText } from "@shob/utils";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { shortenPath, TRUNCATE_LENGTHS } from "../utils/render-utils";
 import type { SessionContinuation } from "../session/session-listing";
@@ -58,7 +58,7 @@ export function formatPersistenceNotice(notice: SessionPersistenceNotice): strin
 	let message: string;
 	switch (notice.reason) {
 		case "open-elsewhere":
-			message = `Session ${from} is open for writing in another omp process, so this session now saves to ${to} instead of mixing its entries into that file.`;
+			message = `Session ${from} is open for writing in another Shob process, so this session now saves to ${to} instead of mixing its entries into that file.`;
 			break;
 		case "replaced":
 			message = `Session ${from} changed on disk and no longer reads as this session; it is left untouched and this session now saves to ${to}.`;

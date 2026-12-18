@@ -28,8 +28,8 @@ import type {
 	AnthropicSlowModeRetry,
 	AnthropicSlowModeSignal,
 	Model,
-} from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { logger } from "@shob/utils";
 import type { AuthStorage } from "./auth-storage";
 import type { UsageLimitState } from "./usage-limit";
 

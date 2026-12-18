@@ -10,8 +10,8 @@ import type {
 	ToolResultMessage,
 	Usage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { directoryIsEnterable, isRecord, parseJsonlLenient, sanitizeText } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { directoryIsEnterable, isRecord, parseJsonlLenient, sanitizeText } from "@shob/utils";
 import { resolveClaudePaths } from "../config/claude-paths";
 import { recordForeignSessionImport } from "./foreign-session-import";
 import {
@@ -452,7 +452,7 @@ function uniqueEntryId(base: string, used: Set<string>): string {
 	return id;
 }
 
-/** Imports Claude Code JSONL sessions into non-persistent OMP session managers. */
+/** Imports Claude Code JSONL sessions into non-persistent Shob session managers. */
 export class ClaudeSessionStore implements ForeignSessionStore {
 	readonly source = "claude";
 	readonly #root: string;

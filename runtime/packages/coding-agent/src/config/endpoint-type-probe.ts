@@ -9,8 +9,8 @@ import {
 	type EndpointObservations,
 	type EndpointTypeDetection,
 	endpointProbePlan,
-} from "@oh-my-pi/pi-catalog/compat/endpoint-detection";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
+} from "@shob/catalog/compat/endpoint-detection";
+import type { FetchImpl } from "@shob/catalog/types";
 import { withModelDiscoveryTimeout } from "./model-provider-discovery";
 
 /** Per-GET budget: a reachable engine answers its listing in milliseconds; a slow host stays untyped. */

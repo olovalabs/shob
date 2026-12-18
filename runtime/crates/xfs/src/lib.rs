@@ -8,7 +8,7 @@
 //! - [`fs`]: the filesystem layer. [`Fs::Native`] reads the host through
 //!   per-platform syscall fast paths (relative `openat` opens, bulk directory
 //!   reads, no per-entry `stat` for minimal listings); [`Fs::Provider`] awaits
-//!   any async [`omp_vfs::Fs`] provider, including `scheme://` URL roots.
+//!   any async [`shob_vfs::Fs`] provider, including `scheme://` URL roots.
 //! - [`pattern`]: glob compilation with `globset` literal-separator semantics
 //!   plus the pruning queries a walker needs.
 //! - [`ignore`]: gitignore-format rules and the `.ignore`/`.gitignore`/
@@ -32,12 +32,12 @@
 //!
 //! # Example
 //! ```ignore
-//! use omp_xfs::{Fs, walk};
+//! use shob_xfs::{Fs, walk};
 //!
 //! let root = std::path::Path::new("/repo");
 //! let opts = walk::Options { gitignore: true, skip_git: true, ..Default::default() };
 //! let files = walk::collect(&Fs::native(), root, &opts, true, |_, e| {
-//!     if e.file_type == omp_xfs::FileType::File { walk::Action::Continue } else { walk::Action::Skip }
+//!     if e.file_type == shob_xfs::FileType::File { walk::Action::Continue } else { walk::Action::Skip }
 //! })
 //! .await?;
 //! for entry in files.iter() {

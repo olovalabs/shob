@@ -1,6 +1,6 @@
-import { type NarrowContext, type } from "@oh-my-pi/omptype";
-import { AXES } from "@oh-my-pi/pi-catalog/compat/axes";
-import { STANDARD_EFFORTS, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import { type NarrowContext, type } from "@shob/types";
+import { AXES } from "@shob/catalog/compat/axes";
+import { STANDARD_EFFORTS, THINKING_EFFORTS } from "@shob/catalog/effort";
 import {
 	MODEL_KINDS,
 	MODEL_TOKENIZERS,
@@ -8,14 +8,14 @@ import {
 	type OpenAIReasoningFormat,
 	RUNNER_API_KINDS,
 	SPEECH_FORMATS,
-} from "@oh-my-pi/pi-catalog/types";
-import { once } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/types";
+import { once } from "@shob/utils";
 import {
 	isConfigurableFrameSize,
 	MAX_CONFIGURED_FRAME_SIZE,
 	MIN_CONFIGURED_FRAME_SIZE,
 	SHAPE_VARIANT_NAMES,
-} from "@oh-my-pi/snapcompact";
+} from "@shob/snapcompact";
 import { PROVIDER_ENDPOINT_TYPES } from "./provider-endpoint-type";
 
 /** String vocabulary a catalog axis declares; `T` is the catalog type over that vocabulary. */

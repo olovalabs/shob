@@ -1,5 +1,5 @@
-import { isLocalOrMetadataHost } from "@oh-my-pi/pi-ai/utils/proxy";
-import { toError } from "@oh-my-pi/pi-utils";
+import { isLocalOrMetadataHost } from "@shob/ai/utils/proxy";
+import { toError } from "@shob/utils";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSession, ConsoleMessage, HTTPRequest, Page } from "puppeteer-core";
 

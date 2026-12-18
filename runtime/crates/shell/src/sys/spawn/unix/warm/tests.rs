@@ -347,16 +347,16 @@ fn process_listings_show_the_job_not_the_spare() {
 fn listed(pid: i32) -> Vec<String> {
 	#[cfg(target_os = "macos")]
 	{
-		omp_builtins::proc_sys::args(pid)
+		shob_builtins::proc_sys::args(pid)
 	}
 	#[cfg(not(target_os = "macos"))]
 	{
-		omp_builtins::proc_sys::cmdline(pid).unwrap_or_default()
+		shob_builtins::proc_sys::cmdline(pid).unwrap_or_default()
 	}
 }
 
 fn session(pid: i32) -> Option<Vec<u8>> {
-	omp_builtins::proc_sys::env_value(pid, b"OMP_BASH_SESSION")
+	shob_builtins::proc_sys::env_value(pid, b"OMP_BASH_SESSION")
 }
 
 /// A module in the program's directory shadows the standard one in a fresh

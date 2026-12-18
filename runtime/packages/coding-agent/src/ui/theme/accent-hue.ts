@@ -3,8 +3,8 @@
  * series colors pick a hue clear of the theme's own hues (or of colors already taken), then carry the accent's
  * lightness and chroma to it.
  */
-import { hexToOklch, hueDistance, oklchCusp, oklchToHex, relativeLuminance } from "@oh-my-pi/pi-utils";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { hexToOklch, hueDistance, oklchCusp, oklchToHex, relativeLuminance } from "@shob/utils";
+import type { Theme } from "@shob/text-ui/theme/contract";
 
 /** Theme colors a derived hue must not collide with. */
 const MAJOR_COLORS = [

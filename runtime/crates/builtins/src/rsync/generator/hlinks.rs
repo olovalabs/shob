@@ -8,7 +8,7 @@
 
 use std::io;
 
-use omp_vfs::Metadata;
+use shob_vfs::Metadata;
 
 use super::{Code, Gen, Loc, Sx};
 use crate::rsync::{

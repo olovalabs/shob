@@ -120,7 +120,7 @@ pub(crate) struct Deleter {
 	/// A fatal error (unreadable merge-file rules) met where no `Result` is returned.
 	fatal: Option<RsyncError>,
 	/// Opens absolute merge-file names (operator-file walk).
-	fs: omp_vfs::BlockingFs,
+	fs: shob_vfs::BlockingFs,
 	insecure_links: bool,
 	/// `--confine-root`: merge files must stay below it.
 	confine: Option<std::path::PathBuf>,
@@ -816,7 +816,7 @@ fn is_not_empty(err: &io::Error) -> bool {
 
 /// upstream link_stat: lstat, or stat with `-L`; with `follow_dirlinks` a symlink to a
 /// directory counts as the directory.
-fn link_stat(ctx: &Ctx, tree: &Tree, path: &Path, follow_dirlinks: bool) -> io::Result<omp_vfs::Metadata> {
+fn link_stat(ctx: &Ctx, tree: &Tree, path: &Path, follow_dirlinks: bool) -> io::Result<shob_vfs::Metadata> {
 	if ctx.opts.copy_links {
 		return tree.stat(path);
 	}
@@ -833,7 +833,7 @@ fn link_stat(ctx: &Ctx, tree: &Tree, path: &Path, follow_dirlinks: bool) -> io::
 
 /// upstream readlink_stat for a directory scan: link_stat with `-k`, and with
 /// `--copy-unsafe-links` an unsafe symlink is followed.
-fn read_stat(ctx: &Ctx, tree: &Tree, path: &Path, rel: &[u8]) -> io::Result<omp_vfs::Metadata> {
+fn read_stat(ctx: &Ctx, tree: &Tree, path: &Path, rel: &[u8]) -> io::Result<shob_vfs::Metadata> {
 	let st = link_stat(ctx, tree, path, ctx.opts.copy_dirlinks)?;
 	if st.is_symlink() {
 		let target = tree.read_link(path)?;
@@ -851,7 +851,7 @@ fn read_stat(ctx: &Ctx, tree: &Tree, path: &Path, rel: &[u8]) -> io::Result<omp_
 /// `--confine-root`; a relative name starts at the destination directory `base`.
 fn merge_reader<'a>(
 	base: std::path::PathBuf,
-	fs: &'a omp_vfs::BlockingFs,
+	fs: &'a shob_vfs::BlockingFs,
 	opts: paths::OperatorOpts<'a>,
 ) -> impl Fn(&[u8]) -> io::Result<Option<Vec<u8>>> + 'a {
 	move |name: &[u8]| {

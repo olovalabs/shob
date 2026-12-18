@@ -1,5 +1,5 @@
-import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
-import { asUnsharedBytes } from "@oh-my-pi/pi-utils/bytes";
+import { readBoundedBody } from "@shob/utils/bounded-json";
+import { asUnsharedBytes } from "@shob/utils/bytes";
 
 /**
  * Bytes of a request body as the server reads them: the `gzip`/`zstd`

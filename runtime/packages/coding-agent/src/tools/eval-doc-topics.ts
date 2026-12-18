@@ -1,5 +1,5 @@
 /** Eval description options and `help://eval/<topic>` docs; a leaf so `read` serves them without the eval tool's graph. */
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@shob/utils";
 import type { EvalPreludeDefinition } from "../eval/preludes";
 import evalAgentsTopic from "../prompts/tools/eval-agents.md" with { type: "text" };
 import evalHelpersTopic from "../prompts/tools/eval-helpers.md" with { type: "text" };

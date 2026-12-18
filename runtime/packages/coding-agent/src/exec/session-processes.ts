@@ -20,13 +20,13 @@ import {
 	listProcessesWithEnvPrefix,
 	processInfo,
 	type TaggedProcess,
-} from "@oh-my-pi/pi-natives";
+} from "@shob/natives";
 
 /** Environment variable naming the agent session whose bash tool call started a process. */
 export const BASH_SESSION_ENV = "OMP_BASH_SESSION";
 
 /**
- * {@link BASH_SESSION_ENV} value for the processes this omp process's bash calls start under
+ * {@link BASH_SESSION_ENV} value for the processes this Shob process's bash calls start under
  * `sessionId`; empty when there is no session.
  */
 export function bashSessionTag(sessionId: string): string {
@@ -43,7 +43,7 @@ export interface LeftoverProcess {
 }
 
 /**
- * Leftover roots of the processes tagged with `sessionId` that this omp process owns
+ * Leftover roots of the processes tagged with `sessionId` that this Shob process owns
  * ({@link ownedTagged}) plus `held` (externals the session's
  * shells hold: macOS hides the env of platform binaries, so the tag scan misses
  * `/bin/sleep 9 &`), minus the roots holding one of `excludedPids` (running bash calls,
@@ -92,7 +92,7 @@ export function listLeftoverProcesses(
 }
 
 /**
- * Whether `proc`, tagged `ownTag` by this omp process, detached itself from the bash call that
+ * Whether `proc`, tagged `ownTag` by this Shob process, detached itself from the bash call that
  * started it (`setsid`: a daemon such as `ovnfs serve`, `setsid cmd`). The shell makes each
  * external it spawns a session leader that stays this process's child until it exits, so a
  * session leader with another parent started its session itself. Undecidable for the orphans of
@@ -103,7 +103,7 @@ function detachedItself(proc: TaggedProcess, ownTag: string): boolean {
 }
 
 /**
- * The processes of `tagged` (scanned for `sessionId`'s tag prefix) this omp process owns: those
+ * The processes of `tagged` (scanned for `sessionId`'s tag prefix) this Shob process owns: those
  * its own bash calls tagged, and those whose tagging omp is gone. A tag's owner is live while a
  * process holds its pid that started no later than the tagged process; one started after it took
  * a reused pid. `lookup` resolves the owner pids ({@link processInfo}).

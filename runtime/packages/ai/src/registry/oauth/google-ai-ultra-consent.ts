@@ -9,7 +9,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, isRecord, logger } from "@oh-my-pi/pi-utils";
+import { getAgentDir, isEnoent, isRecord, logger } from "@shob/utils";
 
 const REQUEST_FILENAME = "google-ai-ultra-reconsent.json";
 

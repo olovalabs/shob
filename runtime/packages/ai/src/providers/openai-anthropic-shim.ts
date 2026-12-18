@@ -8,7 +8,7 @@
  * here once.
  */
 
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { buildModel } from "@shob/catalog/build";
 import { ANTHROPIC_THINKING, mapAnthropicToolChoice, standardEffort } from "../stream";
 import type { Context, Model, ModelSpec, SimpleStreamOptions, ThinkingControlMode } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";

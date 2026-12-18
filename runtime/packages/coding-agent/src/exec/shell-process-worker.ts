@@ -1,7 +1,7 @@
 /**
  * Shell process: the bash tool's shell run as a process of its own.
  *
- * `omp __omp_worker_shell_process [options] -- <command>` runs one command in
+ * `omp __shob_worker_shell_process [options] -- <command>` runs one command in
  * the embedded engine with the tool profile (omp's utilities and tools resolve
  * ahead of `PATH`) over this process's own stdin, stdout and stderr, then
  * exits with its status. Externals stay in this process's session and group,
@@ -14,8 +14,8 @@
  * defines the functions and aliases of the session it was started from.
  */
 import * as fs from "node:fs";
-import { Shell } from "@oh-my-pi/pi-natives";
-import { isPidAlive } from "@oh-my-pi/pi-utils";
+import { Shell } from "@shob/natives";
+import { isPidAlive } from "@shob/utils";
 import { parseShellProcessArgs } from "./shell-process-protocol";
 
 /**
@@ -50,7 +50,7 @@ async function awaitReaped(pids: ReadonlySet<number>): Promise<void> {
 export async function runShellProcess(args: readonly string[]): Promise<never> {
 	const spec = parseShellProcessArgs(args);
 	if (!spec) {
-		process.stderr.write("omp: malformed shell process arguments\n");
+		process.stderr.write("shob: malformed shell process arguments\n");
 		process.exit(2);
 	}
 	const shell = new Shell({
@@ -94,7 +94,7 @@ export async function runShellProcess(args: readonly string[]): Promise<never> {
 		const result = await shell.run({ command: spec.command, cwd: spec.cwd, signal: abort.signal });
 		status = signalStatus ?? result.exitCode ?? 1;
 	} catch (error) {
-		process.stderr.write(`omp: ${error instanceof Error ? error.message : String(error)}\n`);
+		process.stderr.write(`shob: ${error instanceof Error ? error.message : String(error)}\n`);
 		status = 1;
 	}
 	// The cancel abandons the running programs; they are reaped after `run` settles.

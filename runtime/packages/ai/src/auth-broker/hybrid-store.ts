@@ -17,8 +17,8 @@
  * });
  * ```
  */
-import { authProviders } from "@oh-my-pi/pi-catalog/compat/auth";
-import { logger } from "@oh-my-pi/pi-utils";
+import { authProviders } from "@shob/catalog/compat/auth";
+import { logger } from "@shob/utils";
 import type {
 	AuthCredentialStore,
 	CredentialRefreshLeaseFence,

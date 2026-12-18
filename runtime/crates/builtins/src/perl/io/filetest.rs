@@ -4,7 +4,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use omp_vfs::{BlockingFs, Metadata, ReadDir};
+use shob_vfs::{BlockingFs, Metadata, ReadDir};
 
 use crate::host::Host;
 
@@ -223,7 +223,7 @@ fn text_test(host: &Host, target: FileTestTarget<'_>, op: u8) -> io::Result<Valu
 	}
 }
 
-fn text_file(mut file: omp_vfs::File, classify: impl FnOnce(&[u8]) -> Value) -> io::Result<Value> {
+fn text_file(mut file: shob_vfs::File, classify: impl FnOnce(&[u8]) -> Value) -> io::Result<Value> {
 	let mut bytes = [0; TEXT_SAMPLE];
 	let len = file.read(&mut bytes)?;
 	Ok(classify(&bytes[..len]))

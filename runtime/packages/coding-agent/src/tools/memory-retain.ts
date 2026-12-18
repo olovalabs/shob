@@ -1,7 +1,7 @@
 import type { MemoryRetainDetails } from "./details/memory";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { formatCount, prompt } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import type { AgentTool, AgentToolResult } from "@shob/agent-core";
+import { formatCount, prompt } from "@shob/utils";
 import retainDescription from "../prompts/tools/retain.md" with { type: "text" };
 import type { ToolSession } from ".";
 import { isGlobalMemoryScopeAvailable } from "../memory-backend/global-scope";

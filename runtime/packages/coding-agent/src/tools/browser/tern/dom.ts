@@ -4,7 +4,7 @@
  * between the tab API's shapes and the protocol's. The engine only reads: nothing is evaluated, injected or stamped in
  * the page, and every action stays trusted `input`.
  */
-import { errorMessage, isRecord } from "@oh-my-pi/pi-utils";
+import { errorMessage, isRecord } from "@shob/utils";
 import { ToolError } from "../../tool-errors";
 import { parseRoleSelector, type RoleQuery } from "../query-handlers";
 import type { Observation, ObservationEntry } from "../tab-protocol";

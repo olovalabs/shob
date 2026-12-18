@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
+import { untilAborted } from "@shob/utils/abortable";
+import * as postmortem from "@shob/utils/postmortem";
 import { isThenable } from "../utils/ipc";
 import { throwIfAborted } from "./tool-errors";
 import { ToolError } from "./tool-errors";

@@ -20,11 +20,11 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@shob/agent-core";
 import { resolveAgentModelPatterns } from "../config/model-resolver";
 import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
 import { fuzzyFilter } from "../utils/fuzzy";
-import { formatDuration, isEnoent, prompt } from "@oh-my-pi/pi-utils";
+import { formatDuration, isEnoent, prompt } from "@shob/utils";
 import { AgentRegistry, type AgentRegistryApi, MAIN_AGENT_ID } from "../registry/agent-registry";
 import { ensurePersistedRoster, sessionFileBelongsToRoot } from "../registry/persisted-agents";
 import { IrcBus } from "../irc/bus";
@@ -67,7 +67,7 @@ import type {
 } from "./types";
 
 /**
- * A `agent://<pid>[/<id>[/<json-path>]]` URL: an agent of the omp instance
+ * A `agent://<pid>[/<id>[/<json-path>]]` URL: an agent of the Shob instance
  * with that pid. This process's own pid reads as a local address.
  */
 interface PidTarget {
@@ -505,7 +505,7 @@ export class AgentProtocolHandler implements ProtocolHandler {
 	}
 
 	/**
-	 * Roster of the other omp instances: this project's, or every project's with
+	 * Roster of the other Shob instances: this project's, or every project's with
 	 * `?all`. `?json` lists them as a JSON array of {@link peerJson} instead.
 	 */
 	#resolvePeers(url: InternalUrl): InternalResource {
@@ -526,7 +526,7 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		const allHint = "agent://peers?all lists every project's.";
 		let content: string;
 		if (peers.length === 0) {
-			content = all ? "No other omp instances.\n" : `No other omp instances in this project; ${allHint}\n`;
+			content = all ? "No other Shob instances.\n" : `No other Shob instances in this project; ${allHint}\n`;
 		} else {
 			const now = Date.now();
 			const list = all ? peersByProject(peers, mesh?.project, now) : peerLines(peers, now);
@@ -542,11 +542,11 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		};
 	}
 
-	/** An agent of another omp instance, read from that instance's session files. */
+	/** An agent of another Shob instance, read from that instance's session files. */
 	async #resolvePeer(url: InternalUrl, target: PidTarget): Promise<InternalResource> {
 		const { pid, id } = target.address;
 		const peer = agentMesh()?.peer(pid);
-		if (!peer) throw new Error(`No live omp instance with pid ${pid}. List them with agent://peers?all`);
+		if (!peer) throw new Error(`No live Shob instance with pid ${pid}. List them with agent://peers?all`);
 		const sessionFile = peer.sessionFile;
 		if (!sessionFile) throw new Error(`Instance ${pid} has no session file; its agents cannot be read.`);
 		if (!id) {

@@ -1,8 +1,8 @@
-import type { OAuthAccess } from "@oh-my-pi/pi-ai";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
-import { authProviders } from "@oh-my-pi/pi-catalog/compat/auth";
-import type { ModelResolutionSource } from "@oh-my-pi/pi-catalog/model-manager";
-import { MODELS_DEV_CATALOG_PROVIDER_IDS, PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models";
+import type { OAuthAccess } from "@shob/ai";
+import type { Api, Model } from "@shob/ai/types";
+import { authProviders } from "@shob/catalog/compat/auth";
+import type { ModelResolutionSource } from "@shob/catalog/model-manager";
+import { MODELS_DEV_CATALOG_PROVIDER_IDS, PROVIDER_DESCRIPTORS } from "@shob/catalog/provider-models";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 
 /**

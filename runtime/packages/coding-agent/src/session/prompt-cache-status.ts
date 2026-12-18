@@ -2,7 +2,7 @@
  * What the next request finds in the prompt cache, for the status line's
  * `cache` marker and its details. Display only: nothing here changes a request.
  */
-import { isPromptCachePersistent } from "@oh-my-pi/pi-catalog/compat/prompt-cache-persistent";
+import { isPromptCachePersistent } from "@shob/catalog/compat/prompt-cache-persistent";
 import type { PromptCacheColdReason, PromptCacheStatus } from "../modes/view-model/status-line/host";
 import type { CacheWarmingStatus, ConfirmedPromptCacheEntry } from "./cache-warmer";
 

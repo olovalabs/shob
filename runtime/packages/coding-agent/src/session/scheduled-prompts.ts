@@ -7,8 +7,8 @@
  * newest one in the session file wins, whatever branch it sits on, so a
  * scheduled prompt follows the session rather than one branch of it.
  */
-import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
-import { resolveUsedFraction, type UsageLimit } from "@oh-my-pi/pi-ai";
+import { formatDuration, sanitizeText } from "@shob/utils";
+import { resolveUsedFraction, type UsageLimit } from "@shob/ai";
 import { TRUNCATE_LENGTHS } from "../utils/render-utils";
 import { singleLine, truncateToWidth } from "../utils/text-width";
 import { formatSlowModeResetClock } from "./anthropic-slow-mode";
@@ -273,7 +273,7 @@ export async function resolveScheduleWhen(
 			return {
 				kind: "unknown-reset",
 				message:
-					"omp does not know when the current provider's rate limit resets. Use a duration (2h30m) or a clock time (14:05).",
+					"Shob does not know when the current provider's rate limit resets. Use a duration (2h30m) or a clock time (14:05).",
 			};
 		}
 		return { dueAt: at + RESET_GRACE_MS };

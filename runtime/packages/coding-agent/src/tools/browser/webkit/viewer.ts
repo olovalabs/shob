@@ -1,5 +1,5 @@
 /**
- * The window process of omp's WebKit host: the engine's `ABView`, which
+ * The window process of Shob's WebKit host: the engine's `ABView`, which
  * shows the blocks the host presents to it in windows (macOS). The host itself
  * never has a window; a tab gets one when its block is presented to this
  * process's Mach service, and loses it when the presentation stops. The
@@ -9,7 +9,7 @@
  * never outlives omp.
  */
 import { ToolError } from "../../tool-errors";
-import { isRecord, logger, readLines } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, readLines } from "@shob/utils";
 import type { Subprocess } from "bun";
 import type { TernInputStep } from "../tern/keys";
 
@@ -115,7 +115,7 @@ export class WebKitViewer {
 
 	/**
 	 * Name `block`'s window before the block is presented. The viewer sizes
-	 * the window for a block at scale 1, which is what omp's tabs are opened
+	 * the window for a block at scale 1, which is what Shob's tabs are opened
 	 * at (a tab's `deviceScaleFactor` only scales its captures).
 	 */
 	show(block: number, title: string): void {

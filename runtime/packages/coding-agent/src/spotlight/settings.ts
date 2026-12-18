@@ -2,7 +2,7 @@
  * Settings declared by this domain (see `config/registry.ts`). Declaration order is the
  * settings-panel order; `config/all-settings.ts` registers every domain.
  */
-import { DEFAULT_SPOTLIGHT_URL } from "@oh-my-pi/pi-wire";
+import { DEFAULT_SPOTLIGHT_URL } from "@shob/wire";
 import { register } from "../config/registry";
 import { ALL_TOOLS, DEFAULT_SPOTLIGHT_MODEL } from "./types";
 

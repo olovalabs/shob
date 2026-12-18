@@ -579,10 +579,10 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::Title(text) => AgentEvent::Title(capped(text, 200)),
         AgentEvent::LiveUsage(usage) => AgentEvent::LiveUsage(usage.clone()),
         AgentEvent::Usage(usage) => AgentEvent::Usage(usage.clone()),
-        AgentEvent::PiSessionStats(stats) => AgentEvent::PiSessionStats(stats.clone()),
+        AgentEvent::SessionStats(stats) => AgentEvent::SessionStats(stats.clone()),
         AgentEvent::ContextUpdate(update) => AgentEvent::ContextUpdate(update.clone()),
         AgentEvent::AcpEffort(effort) => AgentEvent::AcpEffort(effort.clone()),
-        AgentEvent::NativePiCapabilities => AgentEvent::NativePiCapabilities,
+        AgentEvent::NativeWorkerCapabilities => AgentEvent::NativeWorkerCapabilities,
         AgentEvent::NativePlanState { .. } | AgentEvent::NativePlanError(_) => {
             unreachable!("Plan control is not logged")
         }
@@ -704,7 +704,9 @@ pub(crate) fn restore(path: &Path) -> RestoredConversation {
                     crate::tool_rich::record_usage(messages, &usage);
                     restored.usage.record(&usage, at_ms);
                 }
-                AgentEvent::PiSessionStats(stats) => restored.usage.record_pi_stats(&stats, at_ms),
+                AgentEvent::SessionStats(stats) => {
+                    restored.usage.record_session_stats(&stats, at_ms)
+                }
                 AgentEvent::ContextUpdate(update) => restored.usage.record_snapshot(&update, at_ms),
                 AgentEvent::Done | AgentEvent::Closed => {
                     if matches!(event, AgentEvent::Done) && !failed {
@@ -876,7 +878,7 @@ impl MessageSearch {
                     event:
                         AgentEvent::Title(_)
                         | AgentEvent::Usage(_)
-                        | AgentEvent::PiSessionStats(_)
+                        | AgentEvent::SessionStats(_)
                         | AgentEvent::ContextUpdate(_)
                         | AgentEvent::Subagents { .. },
                     ..

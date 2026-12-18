@@ -17,7 +17,7 @@ use std::{
 
 use async_trait::async_trait;
 use bstr::BString;
-use omp_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
+use shob_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -519,26 +519,26 @@ impl Kit {
 #[async_trait]
 impl FileSystem for Kit {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!shob_vfs::is_virtual_path(path)
 	}
 
 	async fn backing_path(&self, path: &Path) -> io::Result<Option<PathBuf>> {
 		Ok(self.backing(path))
 	}
 
-	async fn open(&self, path: &Path, options: &OpenOptions) -> io::Result<omp_vfs::File> {
+	async fn open(&self, path: &Path, options: &OpenOptions) -> io::Result<shob_vfs::File> {
 		if let Some(file) = self.backing(path) {
-			return omp_vfs::Fs::native().open_with(file, options).await;
+			return shob_vfs::Fs::native().open_with(file, options).await;
 		}
 		if path != Path::new("mem://rendered.sh") {
 			return Err(io::ErrorKind::NotFound.into());
 		}
-		Ok(omp_vfs::File::from_handle(Rendered { pos: Mutex::new(0) }))
+		Ok(shob_vfs::File::from_handle(Rendered { pos: Mutex::new(0) }))
 	}
 
 	async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
 		if let Some(file) = self.backing(path) {
-			return omp_vfs::Fs::native().metadata(file).await;
+			return shob_vfs::Fs::native().metadata(file).await;
 		}
 		if path != Path::new("mem://rendered.sh") {
 			return Err(io::ErrorKind::NotFound.into());
@@ -553,7 +553,7 @@ impl FileSystem for Kit {
 
 fn rendered_meta() -> Metadata {
 	Metadata::new(
-		FileType::from_kind(omp_vfs::FileKind::File),
+		FileType::from_kind(shob_vfs::FileKind::File),
 		RENDERED.len() as u64,
 		Permissions::from_mode(0o644),
 	)
@@ -609,7 +609,7 @@ async fn scripts_named_by_url_run_in_the_child_shell() {
 	.unwrap();
 	std::fs::write(kit.join("lib.sh"), "greet() { echo \"hello $*\"; }\n").unwrap();
 	let vfs = VfsFs::new(
-		omp_vfs::Fs::new(Arc::new(Kit { root: kit.clone() })),
+		shob_vfs::Fs::new(Arc::new(Kit { root: kit.clone() })),
 		tokio::runtime::Handle::current(),
 	);
 	let home = dir.path().to_str().unwrap();

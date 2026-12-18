@@ -127,7 +127,7 @@ struct St {
 }
 
 impl St {
-	fn of(md: &omp_vfs::Metadata) -> Self {
+	fn of(md: &shob_vfs::Metadata) -> Self {
 		let crtime = md
 			.created()
 			.ok()
@@ -2183,7 +2183,7 @@ impl Scanner {
 	}
 
 	/// Opens the source file for `ndx` confined to its root (secure_relative_open semantics).
-	pub(crate) fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(omp_vfs::File, omp_vfs::Metadata)> {
+	pub(crate) fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(shob_vfs::File, shob_vfs::Metadata)> {
 		let Some((base, e)) = self.entry_ctx(ndx, flists) else {
 			return Err(io::Error::from_raw_os_error(invalid_errno()));
 		};

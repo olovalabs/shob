@@ -212,7 +212,7 @@ cargo run --locked
 
 The first command after cloning builds the private desktop worker and its native addon from `runtime` for your platform. Re-run it after changing the runtime or cleaning `target/`. Cargo verifies and embeds the result. `cargo run` opens the desktop app.
 
-On Linux x64, set `SHOB_OMP_BYTECODE=1` when building the desktop runtime for faster cold starts at the cost of a larger executable. The default build keeps downloads smaller.
+On Linux x64, set `SHOB_RUNTIME_BYTECODE=1` when building the desktop runtime for faster cold starts at the cost of a larger executable. The default build keeps downloads smaller.
 
 Shob starts with the Rust [Native Shell](https://nsh.dev/) GPUI backend. No feature flag, JavaScript engine, or WebView is needed for the shell. Existing settings, workspaces, and chat history stay in the same locations.
 
@@ -317,9 +317,9 @@ Codes expire two minutes after listing. Run `@desktop windows` again after a win
 
 ### Shob native chat
 
-The bundled Shob runtime provides models, tools, prompts, skills, extensions and MCP. It keeps the compatible `~/.omp/agent` configuration and `PI_CODING_AGENT_DIR` override so existing settings and sign-ins keep working. Start a new chat after changing the configuration. Extensions that require a standalone terminal UI are not supported.
+The bundled Shob runtime provides models, tools, prompts, skills, extensions and MCP. New profiles use `~/.shob/agent`. Set `SHOB_CODING_AGENT_DIR` to use another agent directory, `SHOB_PROFILE` to select a named profile, or `SHOB_CONFIG_DIR` to select another configuration root. Shob continues to read existing profiles and the previous override for upgrades. Start a new chat after changing the configuration. Extensions that require a standalone terminal UI are not supported.
 
-For the native **Antigravity CLI** provider, place the authorized Google desktop OAuth client JSON in `~/.omp/agent/antigravity-cli-oauth.json` (or your configured agent directory). It must contain `installed.client_id` and `installed.client_secret` for the same client used by `agy`. Keep it private and outside your project. Sign-in and token refresh require this file. If you don’t have that client configuration, use your installed Antigravity CLI through ACP instead.
+For the native **Antigravity CLI** provider, place the authorized Google desktop OAuth client JSON in `~/.shob/agent/antigravity-cli-oauth.json` (or your configured agent directory). It must contain `installed.client_id` and `installed.client_secret` for the same client used by `agy`. Keep it private and outside your project. Sign-in and token refresh require this file. If you don’t have that client configuration, use your installed Antigravity CLI through ACP instead.
 
 Only load extensions you trust. Shob checks tool calls and handles confirm, select, input, editor and form dialogs, but extensions run with your account’s permissions outside the approval gate. Forms use desktop controls, without scripts or external resources. Shob rejects forms over 512 KiB, 128 fields or 512 choices.
 
@@ -343,7 +343,7 @@ Use `/queue`, `->` or `=>` followed by plain text or a sequential list (`1.`, `2
 
 `/switch` opens a chat-only model picker; `/model` changes the shared default. `/quick` toggles reduced reasoning. In native chat `/fast`, `/ultrafast` and `/slow` request provider service tiers instead; support and billing depend on the model.
 
-Native chat inherits the bundled OMP defaults and reads existing global and project configuration automatically. `/settings` opens Shob’s desktop settings. Sign-ins stay under provider authentication.
+Native chat inherits the bundled Shob runtime defaults and reads existing global and project configuration automatically. `/settings` opens Shob’s desktop settings. Sign-ins stay under provider authentication.
 
 ### Skills
 
@@ -361,7 +361,7 @@ Desktop screen readers can read Shob’s approval prompts and choose **Deny**, *
 
 ### Desktop agent runtime
 
-Shob builds and bundles its desktop runtime from the source in `runtime/`, derived from [Oh My Pi](https://github.com/can1357/oh-my-pi). No separate OMP, Bun or Node installation is needed. Shob unpacks the worker under its data directory on first use. Older Pi chats keep their visible transcript and pass recent context to a new native session. If your model is unavailable, select a provider and sign in with `/auth`.
+Shob builds and bundles its desktop runtime from the source in `runtime/`, derived from [Oh My Pi](https://github.com/can1357/oh-my-pi). No separate agent CLI, Bun, or Node installation is needed. Shob unpacks the worker under its data directory on first use. Older Pi chats keep their visible transcript and pass recent context to a new native session. If your model is unavailable, select a provider and sign in with `/auth`.
 
 When Shob first loads the default local provider catalog, it copies compatible API keys and Shob-created OpenAI-compatible providers from the previous configuration without replacing existing runtime entries. It leaves the source files untouched. OAuth sessions, scripted credentials and custom routes are not copied. Sign in again with `/auth` if needed.
 

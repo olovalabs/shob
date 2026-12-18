@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fuzzyFind } from "@oh-my-pi/pi-natives";
-import { getProjectDir } from "@oh-my-pi/pi-utils";
+import { fuzzyFind } from "@shob/natives";
+import { getProjectDir } from "@shob/utils";
 import { isOsJunkName } from "./os-junk";
 
 import {
@@ -537,7 +537,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	#basePath: string;
 	#commandUsage?: (name: string) => number;
 	#previousSlash?: { prefix: string; candidates: CommandEntry[] };
-	// Intentionally separate from omp-natives cache: this cache is a local,
+	// Intentionally separate from shob-natives cache: this cache is a local,
 	// per-directory readdir fast-path for prefix completions. Global fuzzy
 	// discovery continues to use native fuzzyFind + shared scan cache.
 	#dirCache: Map<string, { entries: fs.Dirent[]; timestamp: number }> = new Map();

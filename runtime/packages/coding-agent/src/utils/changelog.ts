@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import { getLastChangelogVersionPath, isEnoent, logger } from "@oh-my-pi/pi-utils";
-import { Lexer } from "@oh-my-pi/pi-utils/marked";
+import { getLastChangelogVersionPath, isEnoent, logger } from "@shob/utils";
+import { Lexer } from "@shob/utils/marked";
 import type { BunFile } from "bun";
 import type { SettingValueOf } from "../config/registry";
 
@@ -147,7 +147,7 @@ function categoryLabel(category: string, count: number): string {
 export function formatStartupChangelogSummary(selection: StartupChangelogSelection): string {
 	const latestVersion = selection.latestVersion;
 	if (!latestVersion || selection.selectedEntries === 0) {
-		return "Updated omp. Use /changelog for recent changes.";
+		return "Updated Shob. Use /changelog for recent changes.";
 	}
 
 	const releaseCount = selection.selectedEntries;

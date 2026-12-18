@@ -1,5 +1,5 @@
 import { scheduler } from "node:timers/promises";
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
+import { authPolicyFor } from "@shob/catalog/compat/auth";
 import { getEnvApiKey } from "../env-api-key";
 import * as AIError from "../error";
 import { isUsageLimitOutcome } from "../error/rate-limit";

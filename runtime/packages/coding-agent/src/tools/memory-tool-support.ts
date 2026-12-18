@@ -1,9 +1,9 @@
 /** Backend plumbing shared by the long-term memory tools (retain, recall, reflect, memory_edit). */
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { logger, toError } from "@shob/utils";
 import { isHindsightConfigured, loadHindsightConfig } from "../hindsight/config";
 import type { HindsightSessionState } from "../hindsight/state";
 import { cfgMemoryBackend } from "../memory-backend/settings";
-import type { MnemopiBankTarget, MnemopiSessionState } from "../mnemopi/state";
+import type { MnemopiBankTarget, MnemopiSessionState } from "../native-memory/state";
 import type { ToolSession } from "./registry";
 
 /** Whether the session's memory backend serves retain/recall/reflect: Mnemopi, or a configured Hindsight. */

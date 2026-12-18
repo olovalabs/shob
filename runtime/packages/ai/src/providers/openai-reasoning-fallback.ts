@@ -1,4 +1,4 @@
-import { extractHttpStatusFromError, isRecord } from "@oh-my-pi/pi-utils";
+import { extractHttpStatusFromError, isRecord } from "@shob/utils";
 import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { isOpenAIRequestValidationError, OpenAIResponsesRequestRejection } from "./openai-request-error";
 

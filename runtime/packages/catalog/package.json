@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/pi-catalog",
+	"name": "@shob/catalog",
 	"version": "19.6.0",
 	"private": true,
 	"description": "Model catalog for omp: bundled model database, provider discovery descriptors, model identity, classification, and equivalence",
@@ -51,7 +51,7 @@
 		"./*.js": "./src/*.ts"
 	},
 	"dependencies": {
-		"@oh-my-pi/omptype": "catalog:",
-		"@oh-my-pi/pi-utils": "catalog:"
+		"@shob/types": "catalog:",
+		"@shob/utils": "catalog:"
 	}
 }

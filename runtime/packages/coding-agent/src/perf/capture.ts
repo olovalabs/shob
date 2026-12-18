@@ -4,7 +4,7 @@
  * to be felt ({@link PerfStall}).
  */
 import type { Profiler, Runtime } from "node:inspector";
-import { logger, VERSION } from "@oh-my-pi/pi-utils";
+import { logger, VERSION } from "@shob/utils";
 import { startInspectorProfile } from "../debug/profiler";
 import { frameLabel, IDLE_FRAME, ROOT_FRAME } from "../utils/cpuprofile";
 import { OTHER_STACK, type PerfStall, type PerfWindow } from "./protocol";

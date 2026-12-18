@@ -21,7 +21,7 @@ use jiff::{
 	},
 	tz::TimeZone,
 };
-use omp_vfs::{FileId, Metadata};
+use shob_vfs::{FileId, Metadata};
 use uucore::{
 	display::Quotable,
 	i18n::UEncoding,

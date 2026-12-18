@@ -1,4 +1,4 @@
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 import { numberedChipLabel } from "../../../atoms/format";
 import type { StoredSecretMeta } from "../../../secrets/store";
 import {

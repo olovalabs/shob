@@ -1,6 +1,6 @@
-import type { BoxEdges, ImageContent } from "@oh-my-pi/pi-ai";
-import { JUDGMENT_IMAGE_PATCH_SIDE, judgmentImagePatches } from "@oh-my-pi/pi-catalog/compat/judgment-images";
-import { parseImageMetadata } from "@oh-my-pi/pi-utils/mime";
+import type { BoxEdges, ImageContent } from "@shob/ai";
+import { JUDGMENT_IMAGE_PATCH_SIDE, judgmentImagePatches } from "@shob/catalog/compat/judgment-images";
+import { parseImageMetadata } from "@shob/utils/mime";
 import { encodeRawPng } from "./png-encode";
 
 export interface ImageResizeOptions {

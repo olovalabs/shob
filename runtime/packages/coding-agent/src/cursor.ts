@@ -12,7 +12,7 @@ import {
 	TOOL_RESULT_ADDITIONAL_CONTEXT,
 	type ToolResultWithAdditionalContext,
 	validateAgentToolArguments,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import type {
 	CursorExecFrameContext,
 	CursorMcpCall,
@@ -24,7 +24,7 @@ import type {
 	CursorExecHandlers as ICursorExecHandlers,
 	ToolEffect,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import {
 	cursorRawReadPath,
 	omitUndefinedArgs,
@@ -36,9 +36,9 @@ import {
 	piReadPath,
 	piTimeout,
 	shellDeadlineSeconds,
-} from "@oh-my-pi/pi-ai/providers/cursor-pi-args";
-import { editDiffString } from "@oh-my-pi/pi-natives";
-import { isEnoent, sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
+} from "@shob/ai/providers/cursor-pi-args";
+import { editDiffString } from "@shob/natives";
+import { isEnoent, sanitizeText, untilAborted } from "@shob/utils";
 import { cfgJudgmentAttemptTimeoutMs } from "./config/model-settings";
 import type { Settings } from "./config/settings";
 import { cursorMcpPrefersReplaceEdit, normalizeCursorReplaceArgs } from "./cursor-replace-args";

@@ -1,5 +1,5 @@
 [package]
-name = "omp-voice"
+name = "shob-voice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

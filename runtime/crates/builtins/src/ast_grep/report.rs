@@ -2,7 +2,7 @@
 //!
 //! `ast-grep` prints rule violations with a rich terminal diagnostic renderer.
 //! This module reproduces that renderer's observable (uncolored) output so
-//! `omp-builtins` no longer depends on the original crate: [`emit`] writes a
+//! `shob-builtins` no longer depends on the original crate: [`emit`] writes a
 //! header, source snippets with carets and multi-line underlines, and notes for
 //! a single file.
 

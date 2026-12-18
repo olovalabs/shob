@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
-import { completeSimple } from "@oh-my-pi/pi-ai";
-import { presentNarrationAsAnswer } from "@oh-my-pi/pi-ai/utils/narration";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { completeSimple } from "@shob/ai";
+import { presentNarrationAsAnswer } from "@shob/ai/utils/narration";
+import { sanitizeText } from "@shob/utils";
 import { cfgOffline } from "./config/auxiliary-model-policy";
 import { ModelRegistry } from "./config/model-registry";
 import { cfgDisabledProviders } from "./config/model-settings";

@@ -9,9 +9,9 @@ import {
 	untilAborted,
 	withTimeout,
 	workerHostEntry,
-} from "@oh-my-pi/pi-utils";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { resolveImageMaxEdge, resolveImageTokenization } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
+} from "@shob/utils";
+import type { Model } from "@shob/ai";
+import { resolveImageMaxEdge, resolveImageTokenization } from "@shob/catalog/compat/image-tokenization";
 import type { CDPSession, Target, Viewport } from "puppeteer-core";
 import { listenWorkerErrors, logWorkerMessage } from "../../subprocess/worker-client";
 import { TOOL_TIMEOUTS } from "../tool-timeouts";
@@ -214,7 +214,7 @@ export interface TernTabSession extends TabSessionBase<TernBrowserHandle> {
 	ternTab: Tern.TernTab;
 }
 
-/** A tab that is one block (a headless web view) of omp's own WebKit host process. */
+/** A tab that is one block (a headless web view) of Shob's own WebKit host process. */
 export interface WebKitTabSession extends TabSessionBase<WebKitBrowserHandle> {
 	backend: "webkit";
 	/** The block's driver: the host speaks Tern's browser protocol, so it is the Tern tab driver. */
@@ -252,7 +252,7 @@ export interface AcquireTabOptions {
 	insecure?: boolean;
 	/**
 	 * Whether the tab should have a window, for a browser that can give or take
-	 * one while the tab lives (omp's WebKit host). Omitted leaves a reused tab
+	 * one while the tab lives (Shob's WebKit host). Omitted leaves a reused tab
 	 * as it is; other browsers decide visibility when they launch.
 	 */
 	visible?: boolean;
@@ -975,7 +975,7 @@ async function acquireTabImpl(
 	noteHiddenFrames(tab, info.hiddenFrames);
 	tabs.set(name, tab);
 	sweepClosedTabUploads();
-	// Durably record ownership so another live omp process can reap this page if
+	// Durably record ownership so another live Shob process can reap this page if
 	// this process dies abnormally before its own teardown closes the tab.
 	const scope = sharedTargetScopeOf(browser);
 	if (scope) void recordSharedTarget(scope, info.targetId);
@@ -1256,7 +1256,7 @@ async function acquireTernTab(
 }
 
 /**
- * Open a block of omp's WebKit host through the Tern tab driver: a blank
+ * Open a block of Shob's WebKit host through the Tern tab driver: a blank
  * block configured like a Tern PiP (plus the host's `identity` noise seed,
  * one per session), then the first real navigation. The block closes again
  * when anything after its open fails. A host that cannot open and configure
@@ -2252,7 +2252,7 @@ export function demotePersistTabsForOwner(ownerId: string): number {
 }
 
 /**
- * Tabs this settle machinery may ever touch: OMP-launched headless puppeteer
+ * Tabs this settle machinery may ever touch: Shob-launched headless puppeteer
  * tabs (`kindTag === "headless"` covers hidden and visible shared-daemon
  * tabs) that are alive and not opted out with `persist`. Connected, relay,
  * and spawned tabs drive the user's own pages/apps, and cmux surfaces are a
@@ -2607,7 +2607,7 @@ function sweepClosedTabUploads(): void {
 
 /**
  * The tab list that says whether a call's tab is the one in front of its window, for a browser that draws its windows
- * on the user's screen; undefined names no native window. omp's own Chromium (the managed launch, or a Chromium browser
+ * on the user's screen; undefined names no native window. Shob's own Chromium (the managed launch, or a Chromium browser
  * omp spawned) ranks its `/json/list` by when each tab was last shown; the loopback relay's marks the extension's active
  * tab of each window. A headless browser keeps that through a tab's recycle. A connected endpoint may be remote,
  * headless or a build whose list was never measured, and a spawned app's windows are not browser tabs.
@@ -2634,7 +2634,7 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 			browserWSEndpoint,
 			safeDir,
 			uploadDir,
-			// Visible launches still need an OMP-owned page, stealth setup, and
+			// Visible launches still need an Shob-owned page, stealth setup, and
 			// independent lifecycle; only their fixed device emulation is disabled.
 			emulateViewport: browser.kind.headless,
 			frontTab: frontTabSource(browser.kind),
@@ -3330,7 +3330,7 @@ function expandBrowserScreenshotDir(session: ToolSession): string | undefined {
 /** Say where `tab.run` code runs, after it failed reaching for a page global. */
 function addPageGlobalHint(error: Error): void {
 	const original = `${error.name}: ${error.message}`;
-	error.message += ": tab.run code runs in omp's Bun runtime, not in the page; run page code with tab.evaluate(...)";
+	error.message += ": tab.run code runs in Shob's bundled runtime, not in the page; run page code with tab.evaluate(...)";
 	if (error.stack?.startsWith(original))
 		error.stack = `${error.name}: ${error.message}${error.stack.slice(original.length)}`;
 }
@@ -3439,7 +3439,7 @@ async function spawnTabWorker(): Promise<WorkerHandle> {
 	try {
 		const hostEntry = workerHostEntry();
 		const worker = hostEntry
-			? new Worker(hostEntry, { type: "module", argv: ["__omp_worker_tab"] })
+			? new Worker(hostEntry, { type: "module", argv: ["__shob_worker_tab"] })
 			: new Worker(new URL("./tab-worker-entry.ts", import.meta.url).href, { type: "module" });
 		return wrapBunWorker(worker);
 	} catch (err) {

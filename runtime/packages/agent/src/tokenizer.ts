@@ -1,29 +1,29 @@
-import type { Api, AssistantMessage, ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { renderDemotedThinking } from "@oh-my-pi/pi-ai/dialect/demotion";
-import { isFactoryDroidGeminiWire, keepsFactoryGeminiReasoning } from "@oh-my-pi/pi-ai/providers/factory-droid/gemini";
-import { ollamaChatDropsOwnThinking } from "@oh-my-pi/pi-ai/providers/ollama";
+import type { Api, AssistantMessage, ImageContent, Model } from "@shob/ai";
+import { renderDemotedThinking } from "@shob/ai/dialect/demotion";
+import { isFactoryDroidGeminiWire, keepsFactoryGeminiReasoning } from "@shob/ai/providers/factory-droid/gemini";
+import { ollamaChatDropsOwnThinking } from "@shob/ai/providers/ollama";
 import {
 	completionsDropsOwnThinking,
 	getReasoningOpaqueReplay,
 	isLiteLLMThinkingSignature,
-} from "@oh-my-pi/pi-ai/providers/openai-completions";
+} from "@shob/ai/providers/openai-completions";
 import {
 	getNativeResponsesHistoryItems,
 	getReplayableNativeResponsesHistoryItems,
 	replaysNativeResponsesTurn,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
+} from "@shob/ai/providers/openai-shared";
 import {
 	dropsForeignReasoningPayload,
 	isSameModelTurn,
 	shouldDropTruncatedThinkingOnlyAssistant,
-} from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { parseReasoningDetailsSignature, replaysSignedReasoningText } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { resolveThinkingReplayTokens, type ThinkingReplayTokens } from "@oh-my-pi/pi-catalog/compat/thinking-replay";
-import type { ModelTokenizer } from "@oh-my-pi/pi-catalog/types";
-import * as natives from "@oh-my-pi/pi-natives";
-import { isRecord, materializeString, stringifyJson } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@shob/ai/providers/transform-messages";
+import { parseReasoningDetailsSignature, replaysSignedReasoningText } from "@shob/ai/utils/reasoning-source";
+import { resolveThinkingReplayTokens, type ThinkingReplayTokens } from "@shob/catalog/compat/thinking-replay";
+import type { ModelTokenizer } from "@shob/catalog/types";
+import * as natives from "@shob/natives";
+import { isRecord, materializeString, stringifyJson } from "@shob/utils";
+import { LRUCache } from "@shob/utils/lru";
+import * as snapcompact from "@shob/snapcompact";
 import { isEstimateCacheable, messageEstimateVersion } from "./compaction/message-cache";
 import { base64ImageSize, estimateImageTokens, type ImageDetail, type ImageSize } from "./image-tokens";
 import type { AgentMessage } from "./types";

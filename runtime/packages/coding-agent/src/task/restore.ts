@@ -22,7 +22,7 @@
  * turn off as a process exit does, so a restart and a crash go on the same way.
  */
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { AsyncJobError, type AsyncJobManagerApi } from "../async";
 import { MAIN_AGENT_ID } from "../registry/agent-hub-types";
 import { type AgentRef, AgentRegistry, agentTranscriptStorage } from "../registry/agent-registry";

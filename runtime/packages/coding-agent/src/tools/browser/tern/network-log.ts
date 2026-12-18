@@ -3,7 +3,7 @@
  * Tern's `response` events, bounded like the Chromium log. Fetch/XHR bodies stay in the page until asked for;
  * navigation bodies are not observable.
  *
- * A server listing `network` in its welcome (omp's WebKit host) reports every resource load itself (`request` /
+ * A server listing `network` in its welcome (Shob's WebKit host) reports every resource load itself (`request` /
  * `response` / `requestFinished` / `requestFailed` events), the log's only source for loads that reach the network:
  * of the capture script's reports, only requests it answered itself (a fulfilling or aborting route, offline
  * emulation) are recorded. Natively observed loads have no body store and no request body size; their response body

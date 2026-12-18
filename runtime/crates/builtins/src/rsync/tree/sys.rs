@@ -13,7 +13,7 @@ use std::{
 	time::UNIX_EPOCH,
 };
 
-use omp_vfs::{FileTime, FileType, Metadata, Permissions};
+use shob_vfs::{FileTime, FileType, Metadata, Permissions};
 
 use crate::rsync::time::{split_time, system_time};
 

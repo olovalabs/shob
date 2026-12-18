@@ -1,5 +1,5 @@
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai";
+import type { StreamFn } from "@shob/agent-core";
+import type { AssistantMessageEventStream } from "@shob/ai";
 import type { Settings } from "../config/settings";
 import { cfgSessionMaxCost, cfgSessionWarnCost } from "./settings";
 

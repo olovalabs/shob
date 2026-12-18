@@ -1,6 +1,6 @@
 import { feedback } from "../modes/view-model/chrome/status-notice";
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { errorMessage, prompt } from "@oh-my-pi/pi-utils";
+import type { Api, Model } from "@shob/ai";
+import { errorMessage, prompt } from "@shob/utils";
 import {
 	formatModelString,
 	getModelMatchPreferences,

@@ -1,6 +1,6 @@
-import type { AgentMessage, AgentTurnEndContext } from "@oh-my-pi/pi-agent-core";
-import type { UserMessage } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentMessage, AgentTurnEndContext } from "@shob/agent-core";
+import type { UserMessage } from "@shob/ai";
+import { logger } from "@shob/utils";
 import type { Settings } from "../config/settings";
 import { SettingsToolCallLoopGuard } from "../session/settings-tool-call-loop-guard";
 import { renderToolCallLoopRedirect } from "../session/tool-call-loop-redirect";

@@ -1,4 +1,4 @@
-import { providerConnectedName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { providerConnectedName } from "@shob/catalog/compat/auth";
 
 /**
  * What a surface about a linked account calls `provider`: its declared

@@ -11,11 +11,11 @@
  * `enumNames` entry at its index in the spec's legacy enums — and the server's
  * `message` is drawn as the Markdown it was written as.
  */
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { fromJsonSchema, type } from "@oh-my-pi/omptype";
-import { untilAborted } from "@oh-my-pi/pi-utils";
-import { Lexer, type Token } from "@oh-my-pi/pi-utils/marked";
-import { decodeEntities } from "@oh-my-pi/pi-tui/text/markdown/inline";
+import type { AgentToolContext } from "@shob/agent-core";
+import { fromJsonSchema, type } from "@shob/types";
+import { untilAborted } from "@shob/utils";
+import { Lexer, type Token } from "@shob/utils/marked";
+import { decodeEntities } from "@shob/text-ui/text/markdown/inline";
 import type {
 	ExtensionFormDialogResult,
 	ExtensionFormDismissal,
@@ -368,7 +368,7 @@ function formMarkupOf(token: Token): string {
 
 /**
  * Inline Markdown as the markup the form dialect draws: the shared
- * `@oh-my-pi/pi-utils/marked` engine the transcript renders through, so
+ * `@shob/utils/marked` engine the transcript renders through, so
  * emphasis, code spans, escapes and entities read the same in a form as in the
  * conversation. Only the omp-dialect extensions a form cannot draw (math,
  * box-ruled breaks, bounded autolinks, strict strike) are left out, and no

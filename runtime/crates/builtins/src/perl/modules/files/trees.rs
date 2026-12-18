@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, io, path::{Path, PathBuf}};
 
-use omp_vfs::{DirOptions, FileId, Metadata, Permissions};
+use shob_vfs::{DirOptions, FileId, Metadata, Permissions};
 
 use super::{cwd, one, option, os, path_value};
 use crate::perl::{
@@ -234,7 +234,7 @@ fn make(interp: &mut Interp<'_>, change: &mut Change, name: &PStr, record: bool)
 		pending.push(len);
 		let spelling = os(current);
 		let raw = Path::new(&*spelling);
-		let parent = omp_vfs::parent_path(raw).filter(|p| !p.as_os_str().is_empty() && *p != raw)
+		let parent = shob_vfs::parent_path(raw).filter(|p| !p.as_os_str().is_empty() && *p != raw)
 			.map(|parent| parent.as_os_str().as_encoded_bytes())
 			.filter(|parent| parent.len() < len && current.starts_with(parent))
 			.map(<[u8]>::len);
@@ -458,7 +458,7 @@ impl Find {
 		} else {
 			let end = name.bytes.len().saturating_sub(base.len());
 			standalone_dir = PStr::new(name.bytes[..end].to_vec(), name.utf8);
-			(&standalone_dir, omp_vfs::parent_path(path).unwrap_or(path), if self.no_chdir { name.clone() } else { PStr::new(base.to_vec(), name.utf8) })
+			(&standalone_dir, shob_vfs::parent_path(path).unwrap_or(path), if self.no_chdir { name.clone() } else { PStr::new(base.to_vec(), name.utf8) })
 		};
 		let real = if parent.is_none() && !found.is_dir { None } else { real };
 		if !self.depth || !descend {
@@ -530,7 +530,7 @@ impl Find {
 
 	fn child(&mut self, interp: &mut Interp<'_>, path: &Path, name: &PStr, part: &[u8], dirs: &mut Vec<(PathBuf, PStr, Metadata)>) -> PResult<()> {
 		if matches!(part, b"." | b".." | b"") { return Ok(()); }
-		let child = omp_vfs::join_path(path, Path::new(&*os(part)));
+		let child = shob_vfs::join_path(path, Path::new(&*os(part)));
 		let full = display_join(name, part);
 		let mut lstat = None;
 		if !self.follows() {

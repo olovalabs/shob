@@ -6,7 +6,7 @@
  *
  * Bank targets cross as `{ bank }`; main resolves the name to its live store.
  */
-import type { RecallResult } from "@oh-my-pi/pi-mnemopi";
+import type { RecallResult } from "@shob/memory";
 import type {
 	BankProfileResponse,
 	CreateBankOptions,
@@ -35,7 +35,7 @@ import type {
 	UpdateDocumentOptions,
 } from "../../hindsight/client";
 import type { HindsightConfig } from "../../hindsight/config";
-import type { MnemopiBackendConfig } from "../../mnemopi/config";
+import type { MnemopiBackendConfig } from "../../native-memory/config";
 import type {
 	MnemopiBankStats,
 	MnemopiBankTarget,
@@ -47,7 +47,7 @@ import type {
 	MnemopiRememberOptions,
 	MnemopiScopedMemoryHit,
 	MnemopiSessionStateApi,
-} from "../../mnemopi/state";
+} from "../../native-memory/state";
 import type { RpcMethod } from "../rpc";
 
 /** Exported-class kind of `HindsightApi`. */

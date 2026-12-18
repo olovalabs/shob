@@ -1,24 +1,24 @@
-//! The engine's filesystem over omp-vfs.
+//! The engine's filesystem over shob-vfs.
 //!
-//! [`VfsFs`] routes every path by [`omp_vfs::Fs::is_native_local`]:
+//! [`VfsFs`] routes every path by [`shob_vfs::Fs::is_native_local`]:
 //!
 //! - **Native-local paths** go to [`crate::sys::StdFs`], so host files, FIFOs,
 //!   devices and terminals behave exactly as under obash: `Ready` answers from
 //!   local syscalls, a `Pending` FIFO open, readiness-gated pipe I/O and OS
 //!   handles that externals inherit directly.
-//! - **Provider paths** (URLs, descriptor overlays) run the `omp_vfs::Fs`
+//! - **Provider paths** (URLs, descriptor overlays) run the `shob_vfs::Fs`
 //!   operation as a task on the tokio runtime given to [`VfsFs::new`] and
 //!   return `Pending`; the task's completion wakes the waker the engine polled
 //!   with. Dropping the pending operation aborts the task.
 //!
-//! An open provider file is a [`File`] over [`omp_vfs::File`] whose reads,
+//! An open provider file is a [`File`] over [`shob_vfs::File`] whose reads,
 //! writes and flushes are owned-buffer tasks on the same runtime. A provider
 //! may still hand back a host file from `open`; that file becomes a
 //! [`StdFile`] like any native-local open.
 //!
 //! # Stat mapping
 //!
-//! [`omp_vfs::Metadata`] → [`Stat`]: `kind` from the file type (an unknown
+//! [`shob_vfs::Metadata`] → [`Stat`]: `kind` from the file type (an unknown
 //! type is a character device, as `StdFs` classifies what it cannot name),
 //! `mode` the low `0o7777` bits of `st_mode`, `size` the length. Fields a
 //! provider leaves out:
@@ -50,7 +50,7 @@
 //!   position is unknown (after an `O_APPEND` write, or on a non-regular file)
 //!   fail with [`io::ErrorKind::NotSeekable`].
 //! - `dup` shares the open file description, as `dup(2)` does: the same
-//!   [`omp_vfs::File`] (whose provider cursor is shared anyway) and the same
+//!   [`shob_vfs::File`] (whose provider cursor is shared anyway) and the same
 //!   position bookkeeping, so a seek made through one duplicate (the `read`
 //!   builtin giving back what it read past the delimiter) is seen by the next
 //!   read through another.
@@ -70,8 +70,8 @@
 //! # Reporting changes
 //!
 //! A native-local path the engine opens for writing, unlinks, renames or
-//! links goes to `StdFs`, which the filesystem's [`omp_vfs::ChangeSink`]
-//! never sees, so [`VfsFs`] declares each to it ([`omp_vfs::Fs::changing`]).
+//! links goes to `StdFs`, which the filesystem's [`shob_vfs::ChangeSink`]
+//! never sees, so [`VfsFs`] declares each to it ([`shob_vfs::Fs::changing`]).
 //! A redirection's file is compared with what it held once its last
 //! duplicate closes: after the command it was opened for is done, whether a
 //! builtin or a spawned program wrote through it.
@@ -94,7 +94,7 @@ use std::{
 };
 
 use bstr::{BStr, BString};
-use omp_vfs::FileKind as VfsKind;
+use shob_vfs::FileKind as VfsKind;
 use parking_lot::{Mutex, RwLock};
 use tokio::{
 	runtime::Handle,
@@ -116,17 +116,17 @@ const MAX_CHUNK: usize = 1 << 20;
 /// `dev` of the synthetic identity given to provider objects without one.
 const SYNTHETIC_DEV: u64 = u64::MAX;
 
-/// The engine's [`Fs`] over a [`omp_vfs::Fs`].
+/// The engine's [`Fs`] over a [`shob_vfs::Fs`].
 ///
 /// Clones share the filesystem slot: [`VfsFs::set_filesystem`] on any clone
-/// (installing a per-run [`omp_vfs::Fs::with_cancellation`] view, say) applies
+/// (installing a per-run [`shob_vfs::Fs::with_cancellation`] view, say) applies
 /// to operations every clone starts afterwards.
 #[derive(Clone)]
 pub struct VfsFs {
 	/// What operations run on: `installed` behind the session's mounts.
-	fs:        Arc<RwLock<omp_vfs::Fs>>,
+	fs:        Arc<RwLock<shob_vfs::Fs>>,
 	/// The filesystem as [`VfsFs::set_filesystem`] gave it.
-	installed: Arc<RwLock<omp_vfs::Fs>>,
+	installed: Arc<RwLock<shob_vfs::Fs>>,
 	/// URL paths the session maps onto host entries (`urlmap`).
 	mounts:    Mounts,
 	rt:        Handle,
@@ -134,12 +134,12 @@ pub struct VfsFs {
 
 impl VfsFs {
 	/// Serve `fs`, running provider operations on `rt`.
-	pub fn new(fs: omp_vfs::Fs, rt: Handle) -> Self {
+	pub fn new(fs: shob_vfs::Fs, rt: Handle) -> Self {
 		Self::with_mounts(fs, rt, Mounts::default())
 	}
 
 	/// [`VfsFs::new`] with `mounts` in front of every filesystem it serves.
-	pub fn with_mounts(fs: omp_vfs::Fs, rt: Handle, mounts: Mounts) -> Self {
+	pub fn with_mounts(fs: shob_vfs::Fs, rt: Handle, mounts: Mounts) -> Self {
 		Self {
 			fs: Arc::new(RwLock::new(mounts.over(&fs))),
 			installed: Arc::new(RwLock::new(fs)),
@@ -161,33 +161,33 @@ impl VfsFs {
 	}
 
 	/// The filesystem operations start on.
-	pub fn filesystem(&self) -> omp_vfs::Fs {
+	pub fn filesystem(&self) -> shob_vfs::Fs {
 		self.fs.read().clone()
 	}
 
 	/// Replace the filesystem for operations started from now on (operations
 	/// in flight keep the one they started with).
-	pub fn set_filesystem(&self, fs: omp_vfs::Fs) {
+	pub fn set_filesystem(&self, fs: shob_vfs::Fs) {
 		*self.fs.write() = self.mounts.over(&fs);
 		*self.installed.write() = fs;
 	}
 
 	/// Whether `path` is a plain host object of the current filesystem
-	/// ([`omp_vfs::Fs::is_native_local`]): never a URL or a descriptor overlay.
+	/// ([`shob_vfs::Fs::is_native_local`]): never a URL or a descriptor overlay.
 	pub fn is_native_local(&self, path: &BStr) -> bool {
 		host_path(path).is_ok_and(|host| self.fs.read().is_native_local(&host))
 	}
 
-	/// [`omp_vfs::Fs::changing`] for a native-local `path` the engine is about
+	/// [`shob_vfs::Fs::changing`] for a native-local `path` the engine is about
 	/// to change through [`StdFs`], which the filesystem never sees.
-	fn changing(&self, path: &BStr) -> Option<omp_vfs::ChangeGuard> {
+	fn changing(&self, path: &BStr) -> Option<shob_vfs::ChangeGuard> {
 		self.fs.read().changing(&host_path(path).ok()?)
 	}
 
-	/// [`omp_vfs::Fs::note_access`] for a native-local `path` the engine is
+	/// [`shob_vfs::Fs::note_access`] for a native-local `path` the engine is
 	/// about to read or change through [`StdFs`], which the filesystem never
 	/// sees.
-	fn note(&self, access: omp_vfs::FileAccess, path: &BStr) {
+	fn note(&self, access: shob_vfs::FileAccess, path: &BStr) {
 		if let Ok(host) = host_path(path) {
 			self.fs.read().note_access(access, Some(&host));
 		}
@@ -199,7 +199,7 @@ impl VfsFs {
 		&self,
 		path: &BStr,
 		native: impl FnOnce() -> FsPoll<T>,
-		provider: impl FnOnce(omp_vfs::Fs, PathBuf) -> F,
+		provider: impl FnOnce(shob_vfs::Fs, PathBuf) -> F,
 	) -> FsPoll<T>
 	where
 		T: Send + 'static,
@@ -214,7 +214,7 @@ impl VfsFs {
 			drop(current);
 			return native();
 		}
-		let fs = omp_vfs::Fs::clone(&current);
+		let fs = shob_vfs::Fs::clone(&current);
 		drop(current);
 		FsPoll::Pending(Box::new(Spawned(self.rt.spawn(provider(fs, host.into_owned())))))
 	}
@@ -226,7 +226,7 @@ impl VfsFs {
 struct Tracked {
 	file:   Box<dyn File>,
 	/// Dropped after `file`, so the comparison reads what the close flushed.
-	change: omp_vfs::ChangeGuard,
+	change: shob_vfs::ChangeGuard,
 }
 
 impl File for Tracked {
@@ -292,7 +292,7 @@ impl Fs for VfsFs {
 			|| {
 				let writes = flags.contains(OpenFlags::WRITE) || flags.is_mutating();
 				if !writes {
-					self.note(omp_vfs::FileAccess::Read, path);
+					self.note(shob_vfs::FileAccess::Read, path);
 				}
 				let change = writes.then(|| self.changing(path)).flatten();
 				match (StdFs::default().open(path, flags, mode), change) {
@@ -349,7 +349,7 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Read, path);
+				self.note(shob_vfs::FileAccess::Read, path);
 				StdFs::default().read_dir(path)
 			},
 			|fs, path| async move {
@@ -451,7 +451,7 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Write, path);
+				self.note(shob_vfs::FileAccess::Write, path);
 				StdFs::default().symlink(target, path)
 			},
 			|fs, path| async move { fs.symlink(&target_host, &path).await },
@@ -486,11 +486,11 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Write, path);
+				self.note(shob_vfs::FileAccess::Write, path);
 				StdFs::default().mkdir(path, mode)
 			},
 			move |fs, path| async move {
-				fs.create_dir_with(&path, &omp_vfs::DirOptions::new().mode(mode))
+				fs.create_dir_with(&path, &shob_vfs::DirOptions::new().mode(mode))
 					.await
 			},
 		)
@@ -500,7 +500,7 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Write, path);
+				self.note(shob_vfs::FileAccess::Write, path);
 				StdFs::default().rmdir(path)
 			},
 			|fs, path| async move { fs.remove_dir(&path).await },
@@ -511,11 +511,11 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Write, path);
+				self.note(shob_vfs::FileAccess::Write, path);
 				StdFs::default().chmod(path, mode)
 			},
 			move |fs, path| async move {
-				fs.set_permissions(&path, omp_vfs::Permissions::from_mode(mode & 0o7777))
+				fs.set_permissions(&path, shob_vfs::Permissions::from_mode(mode & 0o7777))
 					.await
 			},
 		)
@@ -531,7 +531,7 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Write, path);
+				self.note(shob_vfs::FileAccess::Write, path);
 				StdFs::default().chown(path, uid, gid, follow)
 			},
 			move |fs, path| async move { fs.chown(&path, uid, gid, follow).await },
@@ -569,7 +569,7 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Write, path);
+				self.note(shob_vfs::FileAccess::Write, path);
 				StdFs::default().setxattr(path, name, value, follow)
 			},
 			move |fs, path| async move { fs.set_xattr(&path, &name_os, &owned, follow).await },
@@ -584,7 +584,7 @@ impl Fs for VfsFs {
 		self.route(
 			path,
 			|| {
-				self.note(omp_vfs::FileAccess::Write, path);
+				self.note(shob_vfs::FileAccess::Write, path);
 				StdFs::default().removexattr(path, name, follow)
 			},
 			move |fs, path| async move { fs.remove_xattr(&path, &name_os, follow).await },
@@ -678,8 +678,8 @@ fn os_bytes(s: &std::ffi::OsStr) -> BString {
 	BString::from(s.as_encoded_bytes())
 }
 
-fn open_options(flags: OpenFlags, mode: u32) -> omp_vfs::OpenOptions {
-	let mut options = omp_vfs::OpenOptions::new();
+fn open_options(flags: OpenFlags, mode: u32) -> shob_vfs::OpenOptions {
+	let mut options = shob_vfs::OpenOptions::new();
 	options
 		.read(flags.contains(OpenFlags::READ))
 		.write(flags.contains(OpenFlags::WRITE))
@@ -721,7 +721,7 @@ impl DirIter for Listing {
 	}
 }
 
-/// Stat type of a omp-vfs kind; unknown types read as character devices.
+/// Stat type of a shob-vfs kind; unknown types read as character devices.
 const fn stat_kind(kind: VfsKind) -> StatKind {
 	match listed_kind(kind) {
 		Some(kind) => kind,
@@ -729,7 +729,7 @@ const fn stat_kind(kind: VfsKind) -> StatKind {
 	}
 }
 
-/// Stat type of a listed omp-vfs kind; `None` when the listing does not know.
+/// Stat type of a listed shob-vfs kind; `None` when the listing does not know.
 const fn listed_kind(kind: VfsKind) -> Option<StatKind> {
 	Some(match kind {
 		VfsKind::File => StatKind::File,
@@ -752,7 +752,7 @@ fn time_ns(secs: i64, nsec: Option<i64>) -> i64 {
 
 /// [`Stat`] of provider metadata for `path` (see the module docs for the
 /// fields a provider may leave out).
-fn stat_of(meta: &omp_vfs::Metadata, path: &Path) -> Stat {
+fn stat_of(meta: &shob_vfs::Metadata, path: &Path) -> Stat {
 	let size = meta.len();
 	let (dev, ino) = meta.dev().zip(meta.ino()).unwrap_or_else(|| {
 		let mut hasher = DefaultHasher::new();
@@ -787,7 +787,7 @@ fn stat_of(meta: &omp_vfs::Metadata, path: &Path) -> Stat {
 
 /// The engine file for a file `open` returned: a host file as [`StdFile`],
 /// a provider file as [`VfsFile`] (its kind and position read now).
-async fn engine_file(file: omp_vfs::File, rt: Handle, flags: OpenFlags) -> Box<dyn File> {
+async fn engine_file(file: shob_vfs::File, rt: Handle, flags: OpenFlags) -> Box<dyn File> {
 	let file = match file.into_native() {
 		Ok(native) => return Box::new(StdFile::new(native)),
 		Err(file) => file,
@@ -820,7 +820,7 @@ async fn engine_file(file: omp_vfs::File, rt: Handle, flags: OpenFlags) -> Box<d
 
 /// One open file description of a provider file, shared by its duplicates.
 struct Description {
-	file:   Arc<omp_vfs::File>,
+	file:   Arc<shob_vfs::File>,
 	rt:     Handle,
 	kind:   FileKind,
 	/// Opened for reading.
@@ -844,7 +844,7 @@ struct Cursor {
 
 impl Description {
 	/// Run `op` on the runtime, after any pending seek.
-	fn spawn<T, F>(&self, op: impl FnOnce(Arc<omp_vfs::File>) -> F) -> JoinHandle<io::Result<T>>
+	fn spawn<T, F>(&self, op: impl FnOnce(Arc<shob_vfs::File>) -> F) -> JoinHandle<io::Result<T>>
 	where
 		T: Send + 'static,
 		F: Future<Output = io::Result<T>> + Send + 'static,

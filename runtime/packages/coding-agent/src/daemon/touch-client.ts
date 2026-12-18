@@ -1,5 +1,5 @@
-import { TouchOwner } from "@oh-my-pi/pi-natives";
-import { errorMessage, logger, postmortem } from "@oh-my-pi/pi-utils";
+import { TouchOwner } from "@shob/natives";
+import { errorMessage, logger, postmortem } from "@shob/utils";
 import { daemonClient } from "./client";
 import { daemonTokenPath, daemonTouchEndpoint } from "./paths";
 import type { DaemonClient } from "./protocol";

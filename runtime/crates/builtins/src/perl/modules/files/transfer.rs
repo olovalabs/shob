@@ -2,7 +2,7 @@
 
 use std::{io::{self, BufRead, BufReader, Read, Write}, path::{Path, PathBuf}, rc::Rc};
 
-use omp_vfs::{File, Metadata, Permissions};
+use shob_vfs::{File, Metadata, Permissions};
 
 use super::{export_tag, failure, handles::as_handle, one};
 use crate::perl::{
@@ -119,7 +119,7 @@ fn destination(interp: &mut Interp<'_>, from: &Item, mut to: Item) -> Item {
 	if let (Item::Path(src), Item::Path(dst)) = (from, &mut to)
 		&& let Some(name) = src.file_name() && interp.host().fs().metadata(&dst).is_ok_and(|m| m.is_dir())
 	{
-		*dst = omp_vfs::join_path(dst, Path::new(name));
+		*dst = shob_vfs::join_path(dst, Path::new(name));
 	}
 	to
 }

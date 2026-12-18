@@ -9,7 +9,7 @@
 import * as path from "node:path";
 import { previewLine, shortenPath, TRUNCATE_LENGTHS } from "../utils/render-utils";
 import { ToolError } from "../tools/tool-errors";
-import { formatAge, formatCount, logger } from "@oh-my-pi/pi-utils";
+import { formatAge, formatCount, logger } from "@shob/utils";
 import { type HistoryEntry, HistoryStorage } from "../session/history-storage";
 import { type WordQuery, wordQuery } from "../session/search-query";
 import { listSessionRecaps, listSessionTitles, type SessionRecap } from "../session/session-index";

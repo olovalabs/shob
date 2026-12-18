@@ -5,7 +5,7 @@
 use std::{ffi::OsString, io::ErrorKind};
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{Metadata, OpenOptions};
+use shob_vfs::{Metadata, OpenOptions};
 use uucore::{
 	display::Quotable,
 	parser::parse_size::{ParseSizeError, Parser, allow_list_with_all_suffixes},

@@ -21,7 +21,7 @@ import type { ConflictBlock, ConflictEntry, ConflictScope } from "./conflict-reg
 
 import type { ToolSession } from "./index";
 import { getToolConversationState } from "./tool-state";
-import { hasFsCode, isEnoent } from "@oh-my-pi/pi-utils";
+import { hasFsCode, isEnoent } from "@shob/utils";
 import { ToolError } from "./tool-errors";
 
 const OURS_PREFIX = "<<<<<<<";

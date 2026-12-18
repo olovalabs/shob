@@ -255,7 +255,7 @@ async fn walk_with(fs: &Fs, root: &str, sources: Sources) -> Vec<String> {
 				}
 				if is_dir {
 					let sub = s.open_child(dir, name).await.unwrap();
-					let sub_abs = omp_vfs::child_path(abs, OsStr::new(str::from_utf8(name).unwrap()));
+					let sub_abs = shob_vfs::child_path(abs, OsStr::new(str::from_utf8(name).unwrap()));
 					visit(s, ig, &sub, &sub_abs, &child, frame.as_ref(), out).await;
 				} else {
 					out.push(String::from_utf8(child).unwrap());

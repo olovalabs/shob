@@ -15,7 +15,7 @@
  * `ASYNC_JOB_MANAGER_SHUTDOWN_REASON` to a plain sentinel and
  * {@link fromWireReason} maps it back on the receiving thread.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import type { JobWidgetView } from "../../tools/details/job-widget";
 import {
 	ASYNC_JOB_MANAGER_SHUTDOWN_REASON,

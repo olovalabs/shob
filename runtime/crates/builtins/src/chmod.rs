@@ -10,7 +10,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser};
-use omp_vfs::Metadata;
+use shob_vfs::Metadata;
 use uucore::{display::Quotable, fs::display_permissions_unix, mode};
 
 use crate::host::{Host, Utility, format_usage, matches_parser, strip_errno};
@@ -627,7 +627,7 @@ fn process(
 		// fchmodat(AT_SYMLINK_NOFOLLOW) on a symlink is ENOTSUP on Linux, which
 		// GNU treats as "not applied"; the filesystem layer has no lchmod.
 		if old_mode & S_IFMT != S_IFLNK || follow_symlink {
-			match host.fs().set_permissions(fs_path, omp_vfs::Permissions::from_mode(new_mode)) {
+			match host.fs().set_permissions(fs_path, shob_vfs::Permissions::from_mode(new_mode)) {
 				Ok(()) => status = Status::Succeeded,
 				Err(error) => {
 					if !config.force_silent {

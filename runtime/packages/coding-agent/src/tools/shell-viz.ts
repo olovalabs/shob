@@ -1,5 +1,5 @@
-import { RunTrace, ShellVisualization, type ShellVizOptions } from "@oh-my-pi/pi-natives";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { RunTrace, ShellVisualization, type ShellVizOptions } from "@shob/natives";
+import { isRecord, logger } from "@shob/utils";
 import type {
 	ShellTrace,
 	ShellTraceHistoryEvent,
@@ -7,7 +7,7 @@ import type {
 	ShellTraceUnit,
 	ShellVizPreferences,
 	ShellVizPresentation,
-} from "@oh-my-pi/pi-wire";
+} from "@shob/wire";
 
 /** Native live-run or restored-trace owner; the UI never holds shell syntax. */
 export type ShellVisualizationSource = RunTrace | ShellVisualization;

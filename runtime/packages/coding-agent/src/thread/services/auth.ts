@@ -23,8 +23,8 @@
  * - The Anthropic slow-mode lane registry: the worker's process singleton takes
  *   its lanes from main's, so every thread shares one state per account.
  */
-import { AuthStorage, type SessionRestrictionLease, type UsageProvider } from "@oh-my-pi/pi-ai";
-import { getBundledProviders } from "@oh-my-pi/pi-catalog/models";
+import { AuthStorage, type SessionRestrictionLease, type UsageProvider } from "@shob/ai";
+import { getBundledProviders } from "@shob/catalog/models";
 import {
 	ApiKeyRequiredError,
 	AuthBrokerError,
@@ -35,8 +35,8 @@ import {
 	OAuthError,
 	OAuthRefreshUnavailableError,
 	OnPromptRequiredError,
-} from "@oh-my-pi/pi-ai/error";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@shob/ai/error";
+import { logger } from "@shob/utils";
 import { ModelRegistry } from "../../config/model-registry";
 import {
 	AnthropicSlowModeController,

@@ -132,7 +132,7 @@ fn is_omp(word: &[u8]) -> bool {
 fn env_url(name: &BStr, value: &BStr) -> bool {
 	name != "PWD"
 		&& as_path(value)
-			.and_then(omp_vfs::url_scheme)
+			.and_then(shob_vfs::url_scheme)
 			.is_some_and(|scheme| !matches!(scheme, "http" | "https"))
 }
 
@@ -179,7 +179,7 @@ pub(super) fn split(spec: SpawnSpec<'_>) -> (Names, Rest) {
 }
 
 fn is_url(path: &BStr) -> bool {
-	as_path(path).is_some_and(omp_vfs::is_virtual_path)
+	as_path(path).is_some_and(shob_vfs::is_virtual_path)
 }
 
 /// `bytes` as a path (`None` for bytes that are not one on this platform).
@@ -193,7 +193,7 @@ fn path_bytes(path: &Path) -> BString {
 
 /// The host spelling of `names`: every URL the filesystem backs replaced by
 /// its file.
-pub(super) async fn resolve(fs: &omp_vfs::Fs, names: &Names) -> io::Result<Names> {
+pub(super) async fn resolve(fs: &shob_vfs::Fs, names: &Names) -> io::Result<Names> {
 	let name = names
 		.argv
 		.first()
@@ -216,7 +216,7 @@ pub(super) async fn resolve(fs: &omp_vfs::Fs, names: &Names) -> io::Result<Names
 				},
 				Err(err) => return Err(unresolved(cwd, &err)),
 			},
-			None if omp_vfs::is_virtual_path(cwd) && !fs.is_native_local(cwd) => {
+			None if shob_vfs::is_virtual_path(cwd) && !fs.is_native_local(cwd) => {
 				return Err(io::Error::other(format!(
 					"cannot run external command '{name}' in virtual working directory {}",
 					cwd.display()
@@ -227,7 +227,7 @@ pub(super) async fn resolve(fs: &omp_vfs::Fs, names: &Names) -> io::Result<Names
 		None => None,
 	};
 	let path = match as_path(&names.path) {
-		Some(program) if omp_vfs::is_virtual_path(program) && !fs.is_native_local(program) => {
+		Some(program) if shob_vfs::is_virtual_path(program) && !fs.is_native_local(program) => {
 			let backing = host_path(fs, program).await?.ok_or_else(|| {
 				io::Error::other(format!(
 					"{} is a virtual file: an external command cannot run it",
@@ -285,8 +285,8 @@ pub(super) async fn resolve(fs: &omp_vfs::Fs, names: &Names) -> io::Result<Names
 }
 
 /// The host path `path` aliases, if it is a URL the filesystem backs.
-async fn host_path(fs: &omp_vfs::Fs, path: &Path) -> io::Result<Option<PathBuf>> {
-	if fs.is_native() || !omp_vfs::is_virtual_path(path) {
+async fn host_path(fs: &shob_vfs::Fs, path: &Path) -> io::Result<Option<PathBuf>> {
+	if fs.is_native() || !shob_vfs::is_virtual_path(path) {
 		return Ok(None);
 	}
 	fs.backing_path(path)
@@ -311,7 +311,7 @@ fn unresolved(path: &Path, err: &io::Error) -> io::Error {
 /// (`skill:// external command`), is far likelier a search pattern or message
 /// text than a path, so it stays literal too, as does a URL with words after
 /// it (`local://12.log shows the failure`) unless a file has exactly that name.
-async fn host_arg(fs: &omp_vfs::Fs, arg: &BStr) -> Option<BString> {
+async fn host_arg(fs: &shob_vfs::Fs, arg: &BStr) -> Option<BString> {
 	let text = arg.to_str().ok()?;
 	let (lead, url) = text.split_at(url_start(text)?);
 	if names_nothing(url) {
@@ -339,7 +339,7 @@ fn url_start(text: &str) -> Option<usize> {
 	if !text.contains("://") {
 		return None;
 	}
-	let url_at = |at: usize| omp_vfs::is_virtual_path(Path::new(&text[at..]));
+	let url_at = |at: usize| shob_vfs::is_virtual_path(Path::new(&text[at..]));
 	if url_at(0) {
 		return Some(0);
 	}
@@ -358,7 +358,7 @@ fn url_start(text: &str) -> Option<usize> {
 /// Whether `text` is a URL naming nothing below its scheme: a bare root
 /// (`local://`) or a root followed by whitespace (`skill:// some words`).
 fn names_nothing(text: &str) -> bool {
-	omp_vfs::url_scheme(Path::new(text)).is_some_and(|scheme| {
+	shob_vfs::url_scheme(Path::new(text)).is_some_and(|scheme| {
 		let rest = text[scheme.len() + 3..].trim_start_matches('/');
 		rest.trim_end_matches('/').is_empty() || rest.starts_with(char::is_whitespace)
 	})

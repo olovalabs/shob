@@ -19,10 +19,10 @@ import {
 	truncateToWidth,
 	visibleWidth as nativeVisibleWidth,
 	wrapTextWithAnsi,
-} from "@oh-my-pi/pi-natives";
-import { DEFAULT_TAB_WIDTH } from "@oh-my-pi/pi-utils";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+} from "@shob/natives";
+import { DEFAULT_TAB_WIDTH } from "@shob/utils";
+import { segmentGraphemes } from "@shob/utils/graphemes";
+import { escapeLength } from "@shob/utils/ansi-escape";
 import { SgrState, tokens } from "./ansi";
 
 /** Cells one tab occupies. */

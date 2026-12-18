@@ -5,7 +5,7 @@ import { version } from "../package.json" with { type: "json" };
 /** Embed Cargo's host cdylib directly, without loading or staging a workspace addon. */
 export async function embeddedAddonFiles(library: string): Promise<Record<string, string | Uint8Array>> {
 	const platformTag = `${process.platform}-${process.arch}`;
-	const filename = `pi_natives.${platformTag}.node`;
+	const filename = `shob_natives.${platformTag}.node`;
 	const bytes = await readFile(library);
 	const hash = Bun.hash.xxHash64(bytes).toString(16).padStart(16, "0");
 	const frame = await Bun.zstdCompress(bytes, { level: 19 });

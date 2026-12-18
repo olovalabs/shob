@@ -294,7 +294,7 @@ def main():
         return
     if not opts.shob:
         worker = "shob-worker.exe" if os.name == "nt" else "shob-worker"
-        candidates = list(Path("target/omp-desktop").glob(f"*/{worker}"))
+        candidates = list(Path("target/shob-desktop").glob(f"*/{worker}"))
         if len(candidates) != 1:
             parser.error("Specify --shob with the path to the built desktop worker")
         opts.shob = str(candidates[0])

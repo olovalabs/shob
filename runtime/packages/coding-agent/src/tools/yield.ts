@@ -3,16 +3,16 @@
  *
  * Subagents can call this tool incrementally or terminally depending on `type`.
  */
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import type { TSchema } from "@oh-my-pi/pi-ai/types";
+import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@shob/agent-core";
+import type { TSchema } from "@shob/ai/types";
 import {
 	dereferenceJsonSchema,
 	isValidJsonSchema,
 	type JsonSchemaValidationResult,
 	sanitizeSchemaForStrictMode,
 	tryEnforceStrictSchema,
-} from "@oh-my-pi/pi-ai/utils/schema";
-import { errorMessage as getErrorMessage, isRecord, jsonContainerEnd, prompt, tryParseJson } from "@oh-my-pi/pi-utils";
+} from "@shob/ai/utils/schema";
+import { errorMessage as getErrorMessage, isRecord, jsonContainerEnd, prompt, tryParseJson } from "@shob/utils";
 import yieldDescription from "../prompts/tools/yield.md" with { type: "text" };
 import yieldDataErrorConflictMessage from "../prompts/tools/yield-data-error-conflict.md" with { type: "text" };
 import yieldMalformedJsonHint from "../prompts/tools/yield-malformed-json-hint.md" with { type: "text" };

@@ -1,4 +1,4 @@
-import { parseFrontmatter } from "@oh-my-pi/pi-utils";
+import { parseFrontmatter } from "@shob/utils";
 import { sanitizeDisplayField, sanitizeDisplayText } from "./display-text";
 
 export interface LiveToolRecord {

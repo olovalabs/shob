@@ -1,8 +1,8 @@
-import type { Context, DeveloperMessage, Message, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { isPerCallContextMessage } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { prompt } from "@oh-my-pi/pi-utils";
+import type { Context, DeveloperMessage, Message, Model, SimpleStreamOptions } from "@shob/ai";
+import { isPerCallContextMessage } from "@shob/ai/utils/block-symbols";
+import { Effort } from "@shob/catalog/effort";
+import { getSupportedEfforts } from "@shob/catalog/model-thinking";
+import { prompt } from "@shob/utils";
 import persistentTemplate from "../prompts/system/persistent-thinking.md" with { type: "text" };
 
 // Codex's bundled Persistent budget. Only the model-visible deadline renews.

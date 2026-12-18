@@ -5,9 +5,9 @@
  * every regex compiles, every field a block reads is fed by a rule, and the
  * rules match the samples the author saw.
  */
-import { LineMatcher } from "@oh-my-pi/pi-natives";
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import { isRecord, truncate } from "@oh-my-pi/pi-utils";
+import { LineMatcher } from "@shob/natives";
+import type { TspTone } from "@shob/wire";
+import { isRecord, truncate } from "@shob/utils";
 import { TOOL_CALL_MARK, TOOLS_SOURCE_ID } from "./types";
 
 /** How a field's values reduce to one number. */
@@ -467,7 +467,7 @@ function dryRun(
 	}
 	for (const index of marked) {
 		errors.push(
-			`rules[${index}]: matches \`${TOOL_CALL_MARK}<tool-name> <intent>\` lines, which are omp's markers of the subagent's tool calls, not its output; match the literal text of the result lines that report progress, or skip if none do`,
+			`rules[${index}]: matches \`${TOOL_CALL_MARK}<tool-name> <intent>\` lines, which are Shob's markers of the subagent's tool calls, not its output; match the literal text of the result lines that report progress, or skip if none do`,
 		);
 	}
 	for (const [field, where] of numeric) {

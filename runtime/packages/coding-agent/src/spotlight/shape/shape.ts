@@ -9,8 +9,8 @@
  * the headings of the lines it shows (`grep`'s `# dir/` and `## file`). Their short results pass whole, but for runs
  * of lines already seen that pay for their marker.
  */
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { countNewlines, spillUrl } from "@oh-my-pi/pi-utils";
+import { Tokenizer } from "@shob/agent-core";
+import { countNewlines, spillUrl } from "@shob/utils";
 import { reasonShows, type SpotlightReason } from "../../tools/details/spotlight";
 import { isMarkdownPath } from "../../utils/lang-from-path";
 import { splitPathAndSel } from "../../tools/details/read";

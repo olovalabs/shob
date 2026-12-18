@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/omp-stats",
+	"name": "@shob/stats",
 	"version": "19.6.0",
 	"private": true,
 	"description": "Local observability dashboard for omp AI usage statistics",
@@ -18,8 +18,8 @@
 		}
 	},
 	"dependencies": {
-		"@oh-my-pi/pi-ai": "catalog:",
-		"@oh-my-pi/pi-catalog": "catalog:",
-		"@oh-my-pi/pi-utils": "catalog:"
+		"@shob/ai": "catalog:",
+		"@shob/catalog": "catalog:",
+		"@shob/utils": "catalog:"
 	}
 }

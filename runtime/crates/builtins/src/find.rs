@@ -171,7 +171,7 @@ pub mod matchers {
 			path::{Path, PathBuf},
 		};
 
-		use omp_vfs::{FileKind, Metadata};
+		use shob_vfs::{FileKind, Metadata};
 		use tokio::sync::OnceCell;
 
 		use super::Follow;
@@ -204,8 +204,8 @@ pub mod matchers {
 			}
 		}
 
-		impl From<omp_vfs::FileType> for FileType {
-			fn from(t: omp_vfs::FileType) -> Self {
+		impl From<shob_vfs::FileType> for FileType {
+			fn from(t: shob_vfs::FileType) -> Self {
 				match t.kind() {
 					FileKind::Dir => Self::Directory,
 					FileKind::File => Self::Regular,
@@ -330,7 +330,7 @@ pub mod matchers {
 		pub struct WalkEntry {
 			/// Filesystem that owns `path`; every probe of this entry goes through it.
 			/// Shared by the entries of a walk.
-			fs:      std::sync::Arc<omp_vfs::Fs>,
+			fs:      std::sync::Arc<shob_vfs::Fs>,
 			/// Filesystem path for this entry.
 			path:    PathBuf,
 			/// Depth below the traversal root.
@@ -354,7 +354,7 @@ pub mod matchers {
 		impl WalkEntry {
 			/// Create a new WalkEntry for a specific file of `fs`.
 			pub fn new(
-				fs: std::sync::Arc<omp_vfs::Fs>,
+				fs: std::sync::Arc<shob_vfs::Fs>,
 				path: impl Into<PathBuf>,
 				depth: usize,
 				follow: Follow,
@@ -370,19 +370,19 @@ pub mod matchers {
 			/// listings report every reparse point as a symlink, which needs the
 			/// stat to tell.
 			#[must_use]
-			pub fn with_listed_type(mut self, file_type: omp_xfs::FileType) -> Self {
+			pub fn with_listed_type(mut self, file_type: shob_xfs::FileType) -> Self {
 				if !self.follow() {
 					self.known_type = match file_type {
-						omp_xfs::FileType::File => Some(FileType::Regular),
-						omp_xfs::FileType::Dir => Some(FileType::Directory),
-						omp_xfs::FileType::Symlink => None,
+						shob_xfs::FileType::File => Some(FileType::Regular),
+						shob_xfs::FileType::Dir => Some(FileType::Directory),
+						shob_xfs::FileType::Symlink => None,
 					};
 				}
 				self
 			}
 
 			/// Get the filesystem this entry lives on.
-			pub fn fs(&self) -> &omp_vfs::Fs {
+			pub fn fs(&self) -> &shob_vfs::Fs {
 				&self.fs
 			}
 
@@ -407,7 +407,7 @@ pub mod matchers {
 			pub fn set_display_root(&mut self, operand: &Path, resolved_root: &Path) {
 				let display = match self.path().strip_prefix(resolved_root) {
 					Ok(rel) if rel.is_empty() => operand.to_path_buf(),
-					Ok(rel) => omp_vfs::join_path(operand, rel),
+					Ok(rel) => shob_vfs::join_path(operand, rel),
 					Err(_) => return,
 				};
 				self.display = Some(forward_slash_display(&display).unwrap_or(display));
@@ -423,12 +423,12 @@ pub mod matchers {
 					use std::os::unix::ffi::OsStrExt;
 					let (path, root) = (self.path.as_os_str().as_bytes(), resolved_root.as_os_str().as_bytes());
 					if let Some(rest) = path.strip_prefix(root)
-						&& !omp_vfs::is_virtual_path(&self.path)
+						&& !shob_vfs::is_virtual_path(&self.path)
 						&& !rel.is_empty()
 						&& ((root.ends_with(b"/") && rest == rel)
 							|| (rest.first() == Some(&b'/') && &rest[1..] == rel))
 					{
-						self.display = Some(omp_vfs::join_path(operand, Path::new(OsStr::from_bytes(rel))));
+						self.display = Some(shob_vfs::join_path(operand, Path::new(OsStr::from_bytes(rel))));
 						return;
 					}
 				}
@@ -439,8 +439,8 @@ pub mod matchers {
 			/// Get the name of this entry.
 			pub fn file_name(&self) -> Cow<'_, OsStr> {
 				// A URL root such as `scheme://` names itself, like `/`; URL names decode once.
-				if omp_vfs::is_virtual_path(&self.path) {
-					return omp_vfs::file_name(&self.path).unwrap_or(Cow::Borrowed(self.path.as_os_str()));
+				if shob_vfs::is_virtual_path(&self.path) {
+					return shob_vfs::file_name(&self.path).unwrap_or(Cow::Borrowed(self.path.as_os_str()));
 				}
 				// The name after the last `/`, unless that is empty, `.` or `..`,
 				// which the components below resolve.
@@ -560,7 +560,7 @@ pub mod matchers {
 
 		/// `{}` replacement for `-execdir`: the entry name relative to its parent.
 		fn execdir_arg(path: &Path) -> PathBuf {
-			match omp_vfs::file_name(path) {
+			match shob_vfs::file_name(path) {
 				Some(name) => Path::new(".").join(name),
 				None => Path::new(".").join(path),
 			}
@@ -570,7 +570,7 @@ pub mod matchers {
 		/// current directory. Provider directories are fine: builtins run there,
 		/// and the shell refuses external programs with its own diagnostic.
 		fn execdir_dir(path: &Path) -> Option<&Path> {
-			match omp_vfs::parent_path(path) {
+			match shob_vfs::parent_path(path) {
 				// Root paths like "/" have no parent.  Run them from the root to match GNU
 				// find.
 				None => Some(path),
@@ -810,7 +810,7 @@ pub mod matchers {
 		use std::sync::PoisonError;
 		use std::{io, io::Write, path::Path, sync::Mutex};
 
-		use omp_vfs::Metadata;
+		use shob_vfs::Metadata;
 
 		use super::{Matcher, MatcherIO, WalkEntry};
 
@@ -831,7 +831,7 @@ pub mod matchers {
 		/// Returns an error if the mount table or provider filesystem information
 		/// could not be read, or `Unsupported` when the provider has no type name.
 		pub async fn file_system_type(
-			fs: &omp_vfs::Fs,
+			fs: &shob_vfs::Fs,
 			path: &Path,
 			meta: &Metadata,
 			cache: &Cache,
@@ -845,14 +845,14 @@ pub mod matchers {
 			fs.stat_fs(path)
 				.await?
 				.fs_type_name
-				.ok_or_else(|| omp_vfs::unsupported("filesystem type name"))
+				.ok_or_else(|| shob_vfs::unsupported("filesystem type name"))
 		}
 
 		#[cfg(unix)]
 		fn native_file_system_type(meta: &Metadata, cache: &Cache) -> io::Result<String> {
 			let dev_id = meta
 				.dev()
-				.ok_or_else(|| omp_vfs::unsupported("device id"))?
+				.ok_or_else(|| shob_vfs::unsupported("device id"))?
 				.to_string();
 
 			if let Some((cached_dev, fs_type)) = cache
@@ -1155,7 +1155,7 @@ pub mod matchers {
 
 		#[cfg(unix)]
 		use nix::unistd::Group;
-		use omp_vfs::Metadata;
+		use shob_vfs::Metadata;
 
 		use super::{ComparableValue, Matcher, MatcherIO, WalkEntry};
 
@@ -1703,7 +1703,7 @@ pub mod matchers {
 		use std::io::Write;
 
 		use jiff::tz::TimeZone;
-		use omp_vfs::{File, Metadata};
+		use shob_vfs::{File, Metadata};
 
 		use super::{Matcher, MatcherIO, WalkEntry, format_time_in_zone, write_output};
 
@@ -2067,7 +2067,7 @@ pub mod matchers {
 
 		impl PermMatcher {
 			#[cfg(unix)]
-			fn check(&self, metadata: &omp_vfs::Metadata) -> bool {
+			fn check(&self, metadata: &shob_vfs::Metadata) -> bool {
 				let pattern = if metadata.is_dir() {
 					self.dir_pattern
 				} else {
@@ -2131,7 +2131,7 @@ pub mod matchers {
 
 		use std::io::Write;
 
-		use omp_vfs::File;
+		use shob_vfs::File;
 
 		use super::{Matcher, MatcherIO, WalkEntry, write_output};
 
@@ -2218,7 +2218,7 @@ pub mod matchers {
 
 		use chrono::format::StrftimeItems;
 		use jiff::tz::TimeZone;
-		use omp_vfs::{File, Metadata};
+		use shob_vfs::{File, Metadata};
 
 		use super::{FileType, Matcher, MatcherIO, WalkEntry, WalkError, format_time_in_zone, fs, write_output};
 
@@ -2555,7 +2555,7 @@ pub mod matchers {
 			for _ in 0..file_info.depth() {
 				// safe to unwrap: the file's depth should never be longer than its path
 				// (...right?).
-				path = omp_vfs::parent_path(path).unwrap();
+				path = shob_vfs::parent_path(path).unwrap();
 			}
 			path
 		}
@@ -2626,7 +2626,7 @@ pub mod matchers {
 
 				FormatDirective::Device => meta()?
 					.dev()
-					.ok_or_else(|| omp_vfs::unsupported("device id"))?
+					.ok_or_else(|| shob_vfs::unsupported("device id"))?
 					.to_string()
 					.into(),
 
@@ -2636,7 +2636,7 @@ pub mod matchers {
 				// - "." also returns "."
 				// - ".." returns "." (???)
 				// These are all (thankfully) documented on the find(1) man page.
-				FormatDirective::Dirname => match omp_vfs::parent_path(file_info.display_path()) {
+				FormatDirective::Dirname => match shob_vfs::parent_path(file_info.display_path()) {
 					None => "".into(),
 					Some(p) if p == "/" => "".into(),
 					Some(p) if p.is_empty() => ".".into(),
@@ -2650,7 +2650,7 @@ pub mod matchers {
 				},
 
 				FormatDirective::Group { as_name } => {
-					let gid = meta()?.gid().ok_or_else(|| omp_vfs::unsupported("group id"))?;
+					let gid = meta()?.gid().ok_or_else(|| shob_vfs::unsupported("group id"))?;
 					#[cfg(unix)]
 					if *as_name {
 						return Ok(uucore::entries::gid2grp(gid)
@@ -2766,7 +2766,7 @@ pub mod matchers {
 				.into(),
 
 				FormatDirective::User { as_name } => {
-					let uid = meta()?.uid().ok_or_else(|| omp_vfs::unsupported("user id"))?;
+					let uid = meta()?.uid().ok_or_else(|| shob_vfs::unsupported("user id"))?;
 					#[cfg(unix)]
 					if *as_name {
 						return Ok(uucore::entries::uid2usr(uid)
@@ -3086,7 +3086,7 @@ pub mod matchers {
 
 		use std::{error::Error, path::Path};
 
-		use omp_vfs::FileId;
+		use shob_vfs::FileId;
 
 		use super::{Follow, Matcher, MatcherIO, WalkEntry, WalkError};
 		use crate::host::Host;
@@ -3097,7 +3097,7 @@ pub mod matchers {
 
 		/// Gets the file identity, possibly following symlinks, but falling back on
 		/// broken links.
-		async fn get_file_id(fs: &omp_vfs::Fs, path: &Path, follow: bool) -> Result<FileId, WalkError> {
+		async fn get_file_id(fs: &shob_vfs::Fs, path: &Path, follow: bool) -> Result<FileId, WalkError> {
 			if follow {
 				match fs.file_id(path, true).await.map_err(WalkError::from) {
 					Ok(id) => return Ok(id),
@@ -3218,7 +3218,7 @@ pub mod matchers {
 				Ok(Self { unit: suffix_string.parse()?, value_to_match })
 			}
 
-			fn check(&self, metadata: &omp_vfs::Metadata) -> bool {
+			fn check(&self, metadata: &shob_vfs::Metadata) -> bool {
 				self
 					.value_to_match
 					.matches(byte_size_to_unit_size(self.unit, metadata.len()))
@@ -3326,7 +3326,7 @@ pub mod matchers {
 		};
 
 		use jiff::{Timestamp, tz::TimeZone};
-		use omp_vfs::Metadata;
+		use shob_vfs::Metadata;
 
 		use super::{ComparableValue, Follow, Matcher, MatcherIO, WalkEntry};
 		use crate::host::Host;
@@ -3813,7 +3813,7 @@ pub mod matchers {
 				Self { uid }
 			}
 
-			fn check(&self, metadata: Option<&omp_vfs::Metadata>) -> bool {
+			fn check(&self, metadata: Option<&shob_vfs::Metadata>) -> bool {
 				metadata
 					.and_then(|metadata| metadata.uid())
 					.is_some_and(|uid| self.uid.matches(uid.into()))
@@ -3886,7 +3886,7 @@ pub mod matchers {
 	use ::regex::Regex;
 	use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Timelike, Utc};
 	pub use entry::{FileType, WalkEntry, WalkError};
-	use omp_vfs::{File, Metadata};
+	use shob_vfs::{File, Metadata};
 	use fs::FileSystemMatcher;
 	use ls::Ls;
 
@@ -4050,7 +4050,7 @@ pub mod matchers {
 		/// Get metadata for a path from the command line.
 		pub async fn root_metadata(
 			self,
-			fs: &omp_vfs::Fs,
+			fs: &shob_vfs::Fs,
 			path: impl AsRef<Path>,
 		) -> Result<Metadata, WalkError> {
 			self.metadata_at_depth(fs, path, 0).await
@@ -4059,7 +4059,7 @@ pub mod matchers {
 		/// Get metadata for a path, following symlinks as necessary.
 		pub async fn metadata_at_depth(
 			self,
-			fs: &omp_vfs::Fs,
+			fs: &shob_vfs::Fs,
 			path: impl AsRef<Path>,
 			depth: usize,
 		) -> Result<Metadata, WalkError> {
@@ -5060,7 +5060,7 @@ pub struct Config {
 	allow_root:        bool,
 	files0_argument:   Option<String>,
 	/// `-fprint`/`-fprintf`/`-fprint0`/`-fls` outputs, closed after the search.
-	output_files:      Vec<(String, omp_vfs::File)>,
+	output_files:      Vec<(String, shob_vfs::File)>,
 }
 
 impl Default for Config {
@@ -5074,7 +5074,7 @@ impl Default for Config {
 			help_requested:    false,
 			version_requested: false,
 			today_start:       false,
-			// Directory information and traversal are handled by omp_xfs,
+			// Directory information and traversal are handled by shob_xfs,
 			// and this configuration field exists as a compatibility item for
 			// GNU findutils.
 			no_leaf_dirs:      false,
@@ -5213,7 +5213,7 @@ async fn apply_find_entry(
 
 	// Allocated only when the directory changes, not for every entry. Every
 	// path comes from one walk, so the same directory is spelled the same.
-	let new_dir = omp_vfs::parent_path(entry.path());
+	let new_dir = shob_vfs::parent_path(entry.path());
 	if new_dir.map(Path::as_os_str) != current_dir.as_deref().map(Path::as_os_str) {
 		if let Some(dir) = current_dir.take() {
 			matcher.finished_dir(dir.as_path(), &mut matcher_io).await;
@@ -5248,25 +5248,25 @@ async fn finish_find_walk(
 	}
 }
 
-fn find_tree_options(config: &Config) -> omp_xfs::walk::TreeOptions {
-	omp_xfs::walk::TreeOptions {
+fn find_tree_options(config: &Config) -> shob_xfs::walk::TreeOptions {
+	shob_xfs::walk::TreeOptions {
 		hidden: true,
 		follow: match config.follow {
-			Follow::Never => omp_xfs::walk::Follow::Never,
-			Follow::Roots => omp_xfs::walk::Follow::Roots,
-			Follow::Always => omp_xfs::walk::Follow::Always,
+			Follow::Never => shob_xfs::walk::Follow::Never,
+			Follow::Roots => shob_xfs::walk::Follow::Roots,
+			Follow::Always => shob_xfs::walk::Follow::Always,
 		},
 		order: if config.sorted_output {
-			omp_xfs::walk::Order::Names
+			shob_xfs::walk::Order::Names
 		} else {
-			omp_xfs::walk::Order::Listing
+			shob_xfs::walk::Order::Listing
 		},
 		emit_root: true,
 		min_depth: config.min_depth,
 		max_depth: (config.max_depth != usize::MAX).then_some(config.max_depth),
 		contents_first: config.depth_first,
 		same_file_system: config.same_file_system,
-		..omp_xfs::walk::TreeOptions::default()
+		..shob_xfs::walk::TreeOptions::default()
 	}
 }
 
@@ -5280,12 +5280,12 @@ async fn process_dir_walk_request(
 	operand: &Path,
 ) -> i32 {
 	let fs = Arc::new(host.vfs());
-	let layer = omp_xfs::Fs::new(&fs, resolved_root);
+	let layer = shob_xfs::Fs::new(&fs, resolved_root);
 	let mut current_dir = None;
 	let mut ret = 0;
 	let tree_options = find_tree_options(config);
-	match omp_xfs::walk::Tree::new(&layer, resolved_root, &tree_options).await {
-		Err(omp_xfs::walk::WalkError::Root { path, error }) => {
+	match shob_xfs::walk::Tree::new(&layer, resolved_root, &tree_options).await {
+		Err(shob_xfs::walk::WalkError::Root { path, error }) => {
 			ret = 1;
 			let _ = writeln!(host.stderr, "Error: {}: {error}", path.display());
 		},
@@ -5293,7 +5293,7 @@ async fn process_dir_walk_request(
 			let mut pace = host.output_pace();
 			while let Some(event) = tree.next().await {
 				match event {
-					omp_xfs::walk::Event::Entry(entry) => {
+					shob_xfs::walk::Event::Entry(entry) => {
 						let walk_entry =
 							WalkEntry::new(Arc::clone(&fs), entry.abs.to_path_buf(), entry.depth, config.follow)
 								.with_listed_type(entry.file_type);
@@ -5327,7 +5327,7 @@ async fn process_dir_walk_request(
 							tree.skip_dir();
 						}
 					},
-					omp_xfs::walk::Event::Error(error) => {
+					shob_xfs::walk::Event::Error(error) => {
 						ret = 1;
 						let _ = writeln!(host.stderr, "Error: {}: {}", error.path.display(), error.error);
 						let _ = host.flush_output().await;
@@ -6158,7 +6158,7 @@ mod tests {
 		use super::matchers::{Follow, WalkEntry};
 
 		let file = Path::new(OsStr::from_bytes(b"/r/bad\xffname"));
-		let mut entry = WalkEntry::new(std::sync::Arc::new(omp_vfs::Fs::native()), file, 1, Follow::Never);
+		let mut entry = WalkEntry::new(std::sync::Arc::new(shob_vfs::Fs::native()), file, 1, Follow::Never);
 		entry.set_display_root(Path::new("."), Path::new("/r"));
 		assert_eq!(entry.display_path().as_os_str().as_bytes(), b"./bad\xffname");
 	}

@@ -2,7 +2,7 @@
 
 use std::{io, path::Path};
 
-use omp_vfs::{CanonicalizeOptions, MissingHandling, ResolveMode};
+use shob_vfs::{CanonicalizeOptions, MissingHandling, ResolveMode};
 
 use super::{cwd, env, export_tag, failure, isa, one, os, path_value};
 use crate::perl::{
@@ -132,7 +132,7 @@ fn find_bin(interp: &mut Interp<'_>) -> PResult<()> {
 	let path = if matches!(script.bytes.as_slice(), b"-e" | b"-") {
 		let pwd = cwd(interp);
 		let pwd = interp.host().fs().canonicalize(&pwd).unwrap_or(pwd);
-		omp_vfs::join_path(&pwd, Path::new(&*os(&script.bytes)))
+		shob_vfs::join_path(&pwd, Path::new(&*os(&script.bytes)))
 	} else {
 		let path = interp.resolve_path(&script.bytes);
 		if interp.host().fs().metadata(&path).is_ok_and(|m| m.is_file()) {
@@ -142,7 +142,7 @@ fn find_bin(interp: &mut Interp<'_>) -> PResult<()> {
 				let search = env(interp, b"PATH")?;
 				search.bytes.split(|b| *b == b':').find_map(|dir| {
 					let parent = interp.resolve_path(if dir.is_empty() { b"." } else { dir });
-					let candidate = omp_vfs::join_path(&parent, Path::new(&*os(&script.bytes)));
+					let candidate = shob_vfs::join_path(&parent, Path::new(&*os(&script.bytes)));
 					interp.host().fs().metadata(&candidate).is_ok_and(|m| m.is_file()).then_some(candidate)
 				})
 			};
@@ -151,7 +151,7 @@ fn find_bin(interp: &mut Interp<'_>) -> PResult<()> {
 	};
 	let real = interp.host().fs().canonicalize(&path).unwrap_or_else(|_| path.clone());
 	for (bin, alias, name, path) in [("Bin", "Dir", "Script", &path), ("RealBin", "RealDir", "RealScript", &real)] {
-		let parent = omp_vfs::parent_path(path).filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+		let parent = shob_vfs::parent_path(path).filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
 		interp.sv(&format!("FindBin::{bin}")).set(path_value(parent));
 		let slot = interp.glob(&format!("FindBin::{bin}")).scalar.borrow().clone();
 		interp.glob(&format!("FindBin::{alias}")).scalar.replace(slot);

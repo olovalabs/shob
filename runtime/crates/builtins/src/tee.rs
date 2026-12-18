@@ -15,7 +15,7 @@ use std::{
 
 use crate::openfile::OpenFile;
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValue};
-use omp_vfs::{BlockingFs, File, OpenOptions};
+use shob_vfs::{BlockingFs, File, OpenOptions};
 use uucore::display::Quotable;
 
 use crate::host::{Host, Utility, matches_parser};
@@ -386,7 +386,7 @@ mod tests {
 
 	#[cfg(unix)]
 	use crate::openfile::OpenFile;
-	use omp_vfs::OpenOptions;
+	use shob_vfs::OpenOptions;
 
 	use super::{MultiWriter, NamedWriter, OutputErrorMode, Tee, Writer, copy};
 	#[cfg(unix)]

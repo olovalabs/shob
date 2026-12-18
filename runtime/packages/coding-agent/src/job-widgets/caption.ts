@@ -4,7 +4,7 @@
  * model writes it once per job, from the command and the intent it was
  * started with; it never sees the job's output.
  */
-import { prompt, truncate } from "@oh-my-pi/pi-utils";
+import { prompt, truncate } from "@shob/utils";
 import { extractTextContent } from "../commit/utils";
 import systemPrompt from "../prompts/system/job-caption-system.md" with { type: "text" };
 import userPrompt from "../prompts/system/job-caption-user.md" with { type: "text" };

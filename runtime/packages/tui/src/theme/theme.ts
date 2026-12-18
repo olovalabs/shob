@@ -2,7 +2,7 @@
  * A theme file resolved at a color depth: SGR per color key, span-token
  * styling, symbols.
  */
-import { adjustHsv, mixHex } from "@oh-my-pi/pi-utils/color";
+import { adjustHsv, mixHex } from "@shob/utils/color";
 import {
 	BG_DEFAULT,
 	type ColorDepth,

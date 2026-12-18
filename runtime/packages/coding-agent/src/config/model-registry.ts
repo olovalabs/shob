@@ -1,16 +1,16 @@
 import { deserialize, serialize } from "bun:jsc";
 import * as path from "node:path";
-import type { ApiKeyResolver, CredentialSource, FetchImpl, ResolvedApiKey, UsageProvider } from "@oh-my-pi/pi-ai";
-import { type AuthApiKeyOptions, type AuthPeekOptions, oauthAccountKey } from "@oh-my-pi/pi-ai/auth-storage";
-import { registerCustomApi, unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { getProviderHooks, type ProviderHooks, setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { registerOAuthProvider, unregisterOAuthProvider, unregisterOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
-import { setCodexAttestationProvider } from "@oh-my-pi/pi-ai/providers/openai-codex-attestation";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { OAuthRefreshUnavailableError } from "@oh-my-pi/pi-ai/error";
-import { serviceTierOffersByAccount } from "@oh-my-pi/pi-ai/types";
+import type { ApiKeyResolver, CredentialSource, FetchImpl, ResolvedApiKey, UsageProvider } from "@shob/ai";
+import { type AuthApiKeyOptions, type AuthPeekOptions, oauthAccountKey } from "@shob/ai/auth-storage";
+import { registerCustomApi, unregisterCustomApis } from "@shob/ai/api-registry";
+import { getProviderHooks, type ProviderHooks, setProviderHooks } from "@shob/ai/provider-hooks";
+import { registerOAuthProvider, unregisterOAuthProvider, unregisterOAuthProviders } from "@shob/ai/oauth";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@shob/ai/oauth/types";
+import { setCodexAttestationProvider } from "@shob/ai/providers/openai-codex-attestation";
+import { getProviderDefinition } from "@shob/ai/registry";
+import { getEnvApiKey } from "@shob/ai/env-api-key";
+import { OAuthRefreshUnavailableError } from "@shob/ai/error";
+import { serviceTierOffersByAccount } from "@shob/ai/types";
 import type {
 	Api,
 	Context,
@@ -20,36 +20,36 @@ import type {
 	SimpleStreamOptions,
 	StreamOptions,
 	ThinkingConfig,
-} from "@oh-my-pi/pi-ai/types";
+} from "@shob/ai/types";
 import type {
 	ImageGenerationOptions,
 	ImageGenerationRequest,
 	ImageGenerationResult,
-} from "@oh-my-pi/pi-ai/images/types";
-import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { litellmUsageProvider } from "@oh-my-pi/pi-ai/usage/litellm";
-import { buildDiscoveredModel, buildModel, nextBuildPriceChange } from "@oh-my-pi/pi-catalog/build";
+} from "@shob/ai/images/types";
+import type { AssistantMessageEventStream } from "@shob/ai/utils/event-stream";
+import { litellmUsageProvider } from "@shob/ai/usage/litellm";
+import { buildDiscoveredModel, buildModel, nextBuildPriceChange } from "@shob/catalog/build";
 import {
 	cascadeRulesRevision,
 	catalogAxisProviders,
 	hasRuntimeProviderRules,
 	setRuntimeProviderRule,
-} from "@oh-my-pi/pi-catalog/compat/cascade";
-import { setFallbackProviderImageBudget } from "@oh-my-pi/snapcompact";
+} from "@shob/catalog/compat/cascade";
+import { setFallbackProviderImageBudget } from "@shob/snapcompact";
 import {
 	collapseBuiltVariants,
 	collapsedVariantAliasRevision,
 	reviewedCollapseTable,
-} from "@oh-my-pi/pi-catalog/compat/collapse";
-import { readEndpointTypeDetection, writeEndpointTypeDetection } from "@oh-my-pi/pi-catalog/compat/endpoint-detection";
+} from "@shob/catalog/compat/collapse";
+import { readEndpointTypeDetection, writeEndpointTypeDetection } from "@shob/catalog/compat/endpoint-detection";
 import {
 	clampCodexContextWindow,
 	clampsContextOverride,
 	resolveMaxContextWindow,
-} from "@oh-my-pi/pi-catalog/compat/context-window";
-import { hasVertexUrlTemplate, vertexUrlTemplateValues } from "@oh-my-pi/pi-catalog/hosts";
-import { getBundledModelReferenceIndex } from "@oh-my-pi/pi-catalog/identity/bundled";
-import { applyCatalogMetrics, CatalogMetricsIndex, catalogMetricsOf } from "@oh-my-pi/pi-catalog/identity/metrics";
+} from "@shob/catalog/compat/context-window";
+import { hasVertexUrlTemplate, vertexUrlTemplateValues } from "@shob/catalog/hosts";
+import { getBundledModelReferenceIndex } from "@shob/catalog/identity/bundled";
+import { applyCatalogMetrics, CatalogMetricsIndex, catalogMetricsOf } from "@shob/catalog/identity/metrics";
 import {
 	areModelCacheRowsAbsent,
 	type CacheEntry,
@@ -63,7 +63,7 @@ import {
 	retainModelCacheConnection,
 	staticCatalogSources,
 	writeComposedCatalog,
-} from "@oh-my-pi/pi-catalog/model-cache";
+} from "@shob/catalog/model-cache";
 import {
 	createModelManager,
 	DEFAULT_CACHE_TTL_MS,
@@ -72,13 +72,13 @@ import {
 	type ModelRefreshStrategy,
 	resolveProviderModels,
 	shouldFetchRemoteSources,
-} from "@oh-my-pi/pi-catalog/model-manager";
+} from "@shob/catalog/model-manager";
 import {
 	getBundledCatalogHash,
 	getBundledModels,
 	getBundledModelSlice,
 	getBundledProviders,
-} from "@oh-my-pi/pi-catalog/models";
+} from "@shob/catalog/models";
 import {
 	isCredentialScopedModelCacheProvider,
 	kiroModelManagerOptions,
@@ -91,12 +91,12 @@ import {
 	resolveModelCacheProviderId,
 	resolveOllamaModelCacheProviderId,
 	resolvePiNativeModelCacheProviderId,
-} from "@oh-my-pi/pi-catalog/provider-models";
-import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
-import { withThinkingCapability } from "@oh-my-pi/pi-catalog/thinking-capability";
-import { apiServesKind, modelKind, type ModelKind } from "@oh-my-pi/pi-catalog/types";
-import { isOfficialCodexApiUrl } from "@oh-my-pi/pi-catalog/wire/codex";
-import { getAgentDir, isBunTestRuntime, logger, wrapFetchForExtraCa } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/provider-models";
+import { toModelSpec } from "@shob/catalog/provider-models/bundled-references";
+import { withThinkingCapability } from "@shob/catalog/thinking-capability";
+import { apiServesKind, modelKind, type ModelKind } from "@shob/catalog/types";
+import { isOfficialCodexApiUrl } from "@shob/catalog/wire/codex";
+import { getAgentDir, isBunTestRuntime, logger, wrapFetchForExtraCa } from "@shob/utils";
 import { groupModelCandidates, resolveProviderModelReference } from "../config/model-resolver";
 import { generateCodexAttestation } from "../live/attestation";
 import type { AuthStorage } from "../session/auth-storage";

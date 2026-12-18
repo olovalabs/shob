@@ -8,7 +8,7 @@ import {
 	providerListedFrom,
 	providerLoginWarning,
 	scheduledDisablesInEffect,
-} from "@oh-my-pi/pi-catalog/compat/auth";
+} from "@shob/catalog/compat/auth";
 import type { CredentialsApi, OAuthRefreshReason } from "../../auth/types";
 import * as AIError from "../../error";
 import { jwtExpiryMs, NEVER_EXPIRES } from "../engine/common";

@@ -4,7 +4,7 @@ import type {
 	SpeculativeLaunchContext,
 	SpeculativeToolExecutionConfig,
 	SpeculativeToolReference,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import type { Settings } from "../config/settings";
 import { cfgTaskSpeculativeLaunch } from "../task/settings";
 import type { ToolSession } from "../tools";

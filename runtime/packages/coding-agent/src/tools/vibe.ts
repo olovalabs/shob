@@ -2,9 +2,9 @@
  * Vibe mode tools: the director's non-read surface over {@link VibeSessionRegistry}. Spawns and sends return
  * immediately; turn results self-deliver through the async job manager.
  */
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import { prompt } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@shob/agent-core";
+import { prompt } from "@shob/utils";
 import vibeKillDescription from "../prompts/tools/vibe-kill.md" with { type: "text" };
 import vibeListDescription from "../prompts/tools/vibe-list.md" with { type: "text" };
 import vibeSendDescription from "../prompts/tools/vibe-send.md" with { type: "text" };

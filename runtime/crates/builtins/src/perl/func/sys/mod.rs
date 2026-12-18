@@ -194,7 +194,7 @@ fn link_path(interp: &mut Interp<'_>, bytes: &[u8]) -> io::Result<PathBuf> {
 	let bytes = os_str(bytes);
 	let path = std::path::Path::new(&*bytes);
 	let cwd = interp.resolve_path(b".");
-	Ok(interp.host().paths().resolve_link(omp_vfs::absolute_path(&cwd, path)))
+	Ok(interp.host().paths().resolve_link(shob_vfs::absolute_path(&cwd, path)))
 }
 
 fn os_str(bytes: &[u8]) -> std::borrow::Cow<'_, std::ffi::OsStr> {

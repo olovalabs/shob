@@ -5,7 +5,7 @@
  * that already load the generated schemas.
  */
 
-import { asUnsharedBytes } from "@oh-my-pi/pi-utils/bytes";
+import { asUnsharedBytes } from "@shob/utils/bytes";
 import { fromBinary, type MessageCodec, type ProtoMessage } from "../discovery/protobuf";
 
 /**

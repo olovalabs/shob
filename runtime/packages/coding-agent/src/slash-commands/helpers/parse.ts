@@ -1,4 +1,4 @@
-import { slashCommandName } from "@oh-my-pi/pi-utils/slash-command";
+import { slashCommandName } from "@shob/utils/slash-command";
 import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from "../types";
 
 export interface ParsedSubcommand {

@@ -8,7 +8,7 @@
  * persisted messages missing newer fields still decode. The conformance test
  * pins the discriminator sets.
  */
-import { THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import { THINKING_EFFORTS } from "@shob/catalog/effort";
 import { doc, type WireDefs } from "./dsl";
 
 const JSON_OBJECT = "Record<string, unknown>";

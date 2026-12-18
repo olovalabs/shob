@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 
-import { formatBytes, procmgr } from "@oh-my-pi/pi-utils";
+import { formatBytes, procmgr } from "@shob/utils";
 import { Settings } from "../../config/settings";
 import { executeBash, sessionShellEnv } from "../../exec/bash-executor";
 import type { ToolDefinition } from "../../extensibility/extensions";

@@ -4,7 +4,7 @@
  * while older builds keep writing them; the migration drains them.
  */
 import type { Database } from "bun:sqlite";
-import { initializeSqliteSchema } from "@oh-my-pi/pi-utils";
+import { initializeSqliteSchema } from "@shob/utils";
 
 /** Additive maintenance index; older clients can read and write v2 with or without it. */
 export const JUDGMENT_SAMPLE_INDEX_SQL =

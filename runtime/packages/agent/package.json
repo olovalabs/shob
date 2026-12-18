@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/pi-agent-core",
+	"name": "@shob/agent-core",
 	"version": "19.6.0",
 	"private": true,
 	"description": "General-purpose agent with transport abstraction, state management, and attachment support",
@@ -26,12 +26,12 @@
 		}
 	},
 	"dependencies": {
-		"@oh-my-pi/pi-ai": "catalog:",
-		"@oh-my-pi/pi-catalog": "catalog:",
-		"@oh-my-pi/pi-natives": "catalog:",
-		"@oh-my-pi/pi-utils": "catalog:",
-		"@oh-my-pi/pi-wire": "catalog:",
-		"@oh-my-pi/snapcompact": "catalog:",
+		"@shob/ai": "catalog:",
+		"@shob/catalog": "catalog:",
+		"@shob/natives": "catalog:",
+		"@shob/utils": "catalog:",
+		"@shob/wire": "catalog:",
+		"@shob/snapcompact": "catalog:",
 		"@opentelemetry/api": "catalog:"
 	}
 }

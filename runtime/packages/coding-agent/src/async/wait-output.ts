@@ -1,4 +1,4 @@
-import { escapeXmlAttribute, escapeXmlText, formatDuration, prompt } from "@oh-my-pi/pi-utils";
+import { escapeXmlAttribute, escapeXmlText, formatDuration, prompt } from "@shob/utils";
 import waitTailTemplate from "../prompts/tools/wait-tail.md" with { type: "text" };
 import { truncateToWidth } from "../utils/text-width";
 import type { AsyncJob, AsyncJobManagerApi } from "./job-manager";

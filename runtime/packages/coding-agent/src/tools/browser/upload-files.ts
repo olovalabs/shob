@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { hasFsCode, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { hasFsCode, untilAborted, withTimeout } from "@shob/utils";
 import { throwIfAborted, ToolError } from "../tool-errors";
 import type { BunFile } from "bun";
 import type { ElementHandle, Page } from "puppeteer-core";
@@ -43,7 +43,7 @@ export interface UploadSource {
 
 /**
  * How a browser gets uploaded files: `paths` of staged copies it reads itself, or `contents` omp reads and streams in,
- * for a browser that may not open omp's files (a relay without file-URL access, a Chrome on another machine).
+ * for a browser that may not open Shob's files (a relay without file-URL access, a Chrome on another machine).
  */
 export type UploadRoute = "paths" | "contents";
 
@@ -88,7 +88,7 @@ export function refuseFolders(sources: UploadSource[]): void {
 	const folder = sources.find(source => source.directory);
 	if (!folder) return;
 	throw new ToolError(
-		`${folder.path} is a folder, and this browser cannot read omp's files (a relay without file-URL access, or a browser on another machine), so it takes files only; upload the files inside it instead`,
+		`${folder.path} is a folder, and this browser cannot read Shob's files (a relay without file-URL access, or a browser on another machine), so it takes files only; upload the files inside it instead`,
 	);
 }
 

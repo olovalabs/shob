@@ -1,9 +1,9 @@
-import type { ApiKeyResolver } from "@oh-my-pi/pi-ai";
-import { isTranscriptionApi, transcribeAudio } from "@oh-my-pi/pi-ai/transcription";
-import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
-import { AudioCapture } from "@oh-my-pi/pi-natives";
+import type { ApiKeyResolver } from "@shob/ai";
+import { isTranscriptionApi, transcribeAudio } from "@shob/ai/transcription";
+import type { Api, Model } from "@shob/catalog/types";
+import { AudioCapture } from "@shob/natives";
 import type { ModelBrowserRegistry } from "../modes/view-model/overlays/model-browser";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { type RoleChainCandidate, resolveConfiguredModelPatterns, resolveRoleChain } from "../config/model-resolver";
 import { roleCandidatePool } from "../config/model-roles";

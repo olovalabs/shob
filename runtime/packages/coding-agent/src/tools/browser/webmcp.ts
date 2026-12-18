@@ -1,4 +1,4 @@
-import { errorMessage, untilAborted } from "@oh-my-pi/pi-utils";
+import { errorMessage, untilAborted } from "@shob/utils";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSession, Frame, Page } from "puppeteer-core";
 import { truncateHeadBytes } from "../streaming-output";

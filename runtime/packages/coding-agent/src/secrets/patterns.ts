@@ -1,4 +1,4 @@
-import { SENSITIVE_TOKEN_RE } from "@oh-my-pi/pi-ai/providers/transform-messages";
+import { SENSITIVE_TOKEN_RE } from "@shob/ai/providers/transform-messages";
 
 /** Environment variable name fragments that indicate secret values. */
 export const SECRET_ENV_PATTERNS = /(?:KEY|SECRET|TOKEN|PASSWORD|PASS|AUTH|CREDENTIAL|PRIVATE|OAUTH)(?:_|$)/i;

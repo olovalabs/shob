@@ -3,8 +3,8 @@ import { earlierCalls, OBSERVED_BY } from "./earlier-calls";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import { type } from "@shob/types";
+import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@shob/agent-core";
 import {
 	type EditStore,
 	type GrepMatch,
@@ -12,15 +12,15 @@ import {
 	type GrepResult,
 	grep,
 	notebookToEditableText,
-} from "@oh-my-pi/pi-natives";
-import { prompt, sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@shob/natives";
+import { prompt, sanitizeText, untilAborted } from "@shob/utils";
+import { LRUCache } from "@shob/utils/lru";
 import {
 	type ArchiveReader,
 	type ExtractedArchiveFile,
 	openArchive,
 	parseArchivePathCandidates,
-} from "@oh-my-pi/pi-utils/ar";
+} from "@shob/utils/ar";
 import { normalizeToLF } from "../edit/normalize";
 import { getEditStore, NO_FULL_LINE, recordFullySeenRows } from "../edit/store";
 import { sessionResolveContext } from "../internal-urls/context";

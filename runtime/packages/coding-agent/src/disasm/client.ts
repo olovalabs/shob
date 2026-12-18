@@ -6,7 +6,7 @@
  * (the daemon closes the least recently used idle one beyond `disassembler.maxOpen`), attaches a
  * tunnel to each, and forwards NDJSON requests over it.
  */
-import { errorMessage, logger, postmortem, untilAborted } from "@oh-my-pi/pi-utils";
+import { errorMessage, logger, postmortem, untilAborted } from "@shob/utils";
 import { ToolError } from "../tools/tool-errors";
 import { daemonClient } from "../daemon/client";
 import { type DaemonTunnel, GLOBAL_SCOPE, type UnitSnapshot } from "../daemon/protocol";
@@ -117,7 +117,7 @@ class HostConnection {
 	}
 
 	#goneError(): HostGoneError {
-		return new HostGoneError(`${unitLabel(this.#key)} ${this.#key} closed; see \`omp ps logs ${this.#unitId}\``);
+		return new HostGoneError(`${unitLabel(this.#key)} ${this.#key} closed; inspect the worker log for ${this.#unitId}`);
 	}
 
 	#onLine(line: string): void {
@@ -144,7 +144,7 @@ class HostConnection {
 }
 
 /**
- * An open disassembler database as seen from this omp process: a tunnel to its daemon unit plus the
+ * An open disassembler database as seen from this Shob process: a tunnel to its daemon unit plus the
  * last reported {@link HostStatus}. Shared by every agent in the process.
  */
 export class DisasmDatabase {
@@ -348,7 +348,7 @@ async function openDatabase(
 		const db = await attachOpen();
 		if (db) return db;
 	}
-	throw new ToolError(`${unitLabel(key)} ${key} exited right after starting; see \`omp ps\``);
+	throw new ToolError(`${unitLabel(key)} ${key} exited right after starting; inspect the worker status`);
 }
 
 /** Options for {@link acquireDatabase}. */
@@ -402,7 +402,7 @@ export async function acquireDatabase(
 		const unit = await openingUnit(key);
 		const age = unit ? ` for ${Math.round((Date.now() - unit.startedAt) / 60_000)}m` : "";
 		const where = unit ? ` in unit \`${unit.id}\`` : "";
-		const stop = unit ? `, or stop it with \`omp ps stop ${unit.id}\`` : "";
+		const stop = unit ? `, or stop worker ${unit.id}` : "";
 		throw new ToolError(
 			`${label} is still analyzing ${databaseRef(loc)} (opening${age}); the analysis continues${where}. Retry later${stop}`,
 		);

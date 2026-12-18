@@ -11,10 +11,10 @@
  *  - `x-amz-security-token` (only when credentials carry a sessionToken)
  *  - `authorization`
  */
-import { asStrictBytes } from "@oh-my-pi/pi-utils/bytes";
+import { asStrictBytes } from "@shob/utils/bytes";
 
-/** @deprecated Use `asStrictBytes` from `@oh-my-pi/pi-utils`. */
-export { asStrictBytes as asStrict } from "@oh-my-pi/pi-utils/bytes";
+/** @deprecated Use `asStrictBytes` from `@shob/utils`. */
+export { asStrictBytes as asStrict } from "@shob/utils/bytes";
 
 export interface AwsCredentials {
 	accessKeyId: string;

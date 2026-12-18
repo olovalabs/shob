@@ -1,6 +1,6 @@
-import { isExcludedFromContext, isSyntheticToolResultMessage } from "@oh-my-pi/pi-agent-core";
-import { extractFileOpsFromMessage } from "@oh-my-pi/pi-agent-core/compaction";
-import { computeFileLists, createFileOps } from "@oh-my-pi/snapcompact";
+import { isExcludedFromContext, isSyntheticToolResultMessage } from "@shob/agent-core";
+import { extractFileOpsFromMessage } from "@shob/agent-core/compaction";
+import { computeFileLists, createFileOps } from "@shob/snapcompact";
 import { operatorTitleText } from "../messages";
 import type { SessionEntry } from "../session-entries";
 import { contentToText } from "../session-history-format";

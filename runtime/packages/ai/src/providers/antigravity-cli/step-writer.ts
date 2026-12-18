@@ -2,8 +2,8 @@
  * Emits one omp assistant message (a "step") from agy's ACP events: thinking
  * and text deltas, at most one tool call, then a terminal `done` or `error`.
  */
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import type { PromptResponse } from "@oh-my-pi/pi-utils/acp";
+import { calculateCost } from "@shob/catalog/models";
+import type { PromptResponse } from "@shob/utils/acp";
 import type { FinalizeResult } from "../../error/finalize";
 import { applyFinalizeResult } from "../assistant-stream";
 import type { Api, AntigravityCliPayload, AssistantMessage, Model, ToolCall } from "../../types";

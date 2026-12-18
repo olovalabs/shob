@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@shob/utils";
 import { runBunCli } from "./bun-cli";
 import type { GitSource } from "./git-url";
 

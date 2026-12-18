@@ -11,7 +11,7 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
     compile_data = glob(["src/**/*.md"]),
-    crate_name = "omp_web",
+    crate_name = "shob_web",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "19.2.1",

@@ -1,4 +1,4 @@
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import { errorMessage } from "@shob/utils";
 import type { TodoItem, TodoPhase } from "../../tools/details/todo";
 import {
 	applyOpsToPhases,

@@ -1,5 +1,5 @@
 /**
- * Client for the Tern session daemon (or any {@link TernTransport}: omp's WebKit host speaks the same protocol over
+ * Client for the Tern session daemon (or any {@link TernTransport}: Shob's WebKit host speaks the same protocol over
  * stdio), Tern's JSON script protocol (`crates/tern/src/daemon/json.rs` in stencil): frames of a `u32` LE length then
  * one UTF-8 JSON object. omp greets `{"hello":{}}` and waits for `{"welcome":{"ops":[…]}}` listing the request kinds
  * this Tern answers (an older Tern lists none and answers only `browser`). Requests are `{"id":N,KIND:REQUEST}`,
@@ -12,7 +12,7 @@
  * Unknown members and message kinds are skipped, so omp is not tied to a Tern build.
  */
 import * as net from "node:net";
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import { errorMessage } from "@shob/utils";
 import { ToolError } from "../../tool-errors";
 
 /** Frames larger than this are a protocol error (the daemon's own cap). */
@@ -22,7 +22,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /** Abandoned ops whose late answers are still of interest, at most this many. */
 const ABANDONED_LIMIT = 256;
 
-/** The protocol's `error.kind` values (`unresponsive`: omp's WebKit host, the page's web process stopped answering). */
+/** The protocol's `error.kind` values (`unresponsive`: Shob's WebKit host, the page's web process stopped answering). */
 const PROTOCOL_ERROR_KINDS = [
 	"invalid",
 	"not_found",
@@ -42,7 +42,7 @@ export type TernErrorKind = (typeof PROTOCOL_ERROR_KINDS)[number] | "connect" | 
 /** Error kinds meaning "this Tern cannot host a browser for omp right now". */
 const UNAVAILABLE_KINDS: Partial<Record<TernErrorKind, true>> = { no_window: true, unsupported: true, connect: true };
 
-/** A failed Tern request or connection. Its `name` stays `ToolError`: omp's WebKit host raises these too. */
+/** A failed Tern request or connection. Its `name` stays `ToolError`: Shob's WebKit host raises these too. */
 export class TernError extends ToolError {
 	constructor(
 		readonly kind: TernErrorKind,
@@ -233,7 +233,7 @@ export interface TernTransport {
 	readonly product: string;
 	/** The peer as errors name it, after "the": `Tern daemon at /run/tern.sock`. */
 	readonly peer: string;
-	/** Whether the peer holds an `events` call with `wait: true` until an event (omp's WebKit host does). */
+	/** Whether the peer holds an `events` call with `wait: true` until an event (Shob's WebKit host does). */
 	readonly waitsForEvents: boolean;
 	/** Why a peer may hang up before greeting, appended to that error. */
 	readonly greetingHint?: string;

@@ -1,4 +1,4 @@
-import { formatBytes, spillUrl } from "@oh-my-pi/pi-utils";
+import { formatBytes, spillUrl } from "@shob/utils";
 import { formatGroupedFiles } from "./grouped-file-output";
 import type { OutputArtifactError } from "./streaming-output";
 

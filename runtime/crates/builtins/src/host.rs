@@ -53,7 +53,7 @@ use futures::{
 	stream::{FuturesUnordered, StreamExt},
 };
 use parking_lot::Mutex;
-use omp_vfs::{BlockingFs, Metadata, absolute_path};
+use shob_vfs::{BlockingFs, Metadata, absolute_path};
 use tokio_util::sync::CancellationToken;
 
 use crate::openfile::DescriptorPath;
@@ -292,7 +292,7 @@ pub(crate) struct StdoutFile(Metadata);
 
 impl StdoutFile {
 	/// Whether `path` on `fs` is this file.
-	pub async fn is(&self, fs: &omp_vfs::Fs, path: &Path) -> bool {
+	pub async fn is(&self, fs: &shob_vfs::Fs, path: &Path) -> bool {
 		fs.metadata(path).await.is_ok_and(|candidate| self.0.same_file(&candidate))
 	}
 
@@ -558,7 +558,7 @@ impl ShellPaths {
 	/// `exec N>` or process substitution.
 	pub fn new(
 		cwd: PathBuf,
-		fs: &omp_vfs::Fs,
+		fs: &shob_vfs::Fs,
 		cancel: Option<CancellationToken>,
 		descriptors: impl IntoIterator<Item = (i32, OpenFile)>,
 	) -> Self {
@@ -653,7 +653,7 @@ impl ShellPaths {
 	fn descriptor_or_native(&self, descriptor: DescriptorPath, resolved: PathBuf) -> PathBuf {
 		let target = self.descriptor_target(descriptor);
 		if cfg!(windows)
-			&& !omp_vfs::is_virtual_path(&target)
+			&& !shob_vfs::is_virtual_path(&target)
 			&& self.filesystem.symlink_metadata(&resolved).is_ok()
 		{
 			return resolved;
@@ -662,7 +662,7 @@ impl ShellPaths {
 	}
 
 	fn absolute(&self, path: &Path) -> PathBuf {
-		if omp_vfs::is_virtual_path(path) {
+		if shob_vfs::is_virtual_path(path) {
 			return path.to_path_buf();
 		}
 		let normalized_path = normalize_shell_path(path);
@@ -708,14 +708,14 @@ fn virtual_descriptor_path(fd: i32) -> PathBuf {
 }
 
 /// The native path for a POSIX-style alias the shell accepts on Windows
-/// ([`omp_vfs::msys::native`]: `/c/x`, `/tmp`, `/dev/null`, Git's `/usr/bin`).
+/// ([`shob_vfs::msys::native`]: `/c/x`, `/tmp`, `/dev/null`, Git's `/usr/bin`).
 /// Elsewhere every path is native.
 #[allow(clippy::missing_const_for_fn, reason = "Windows implementation allocates")]
 pub(crate) fn normalize_shell_path(path: &Path) -> std::borrow::Cow<'_, Path> {
 	#[cfg(windows)]
 	if let Some(native) = path
 		.to_str()
-		.and_then(|text| omp_vfs::msys::native(text.as_bytes()))
+		.and_then(|text| shob_vfs::msys::native(text.as_bytes()))
 	{
 		return std::borrow::Cow::Owned(native);
 	}
@@ -962,7 +962,7 @@ impl Host {
 
 	/// The async facade of the host filesystem, for utilities awaiting
 	/// provider I/O.
-	pub fn vfs(&self) -> omp_vfs::Fs {
+	pub fn vfs(&self) -> shob_vfs::Fs {
 		self.paths.fs().to_async()
 	}
 
@@ -1144,13 +1144,13 @@ impl Host {
 	///
 	/// # Errors
 	///
-	/// The read error; [`omp_vfs::cancelled`] once the command is cancelled.
+	/// The read error; [`shob_vfs::cancelled`] once the command is cancelled.
 	pub async fn read_stdin(&mut self, buf: &mut [u8]) -> io::Result<usize> {
 		if buf.is_empty() {
 			return Ok(0);
 		}
 		if self.stdin.cancel.fired() {
-			return Err(omp_vfs::cancelled());
+			return Err(shob_vfs::cancelled());
 		}
 		let source = open_stdin(&mut self.stdin_source, &self.stdin.file)?;
 		until_cancelled(&self.stdin.cancel, source.read(buf)).await
@@ -1166,7 +1166,7 @@ impl Host {
 	/// [`io::ErrorKind::OutOfMemory`] past `limit`, else the read error.
 	pub async fn read_stdin_to_end(&mut self, buf: &mut Vec<u8>, limit: usize) -> io::Result<usize> {
 		if self.stdin.cancel.fired() {
-			return Err(omp_vfs::cancelled());
+			return Err(shob_vfs::cancelled());
 		}
 		let source = open_stdin(&mut self.stdin_source, &self.stdin.file)?;
 		until_cancelled(&self.stdin.cancel, source.read_to_end(buf, limit)).await
@@ -1882,7 +1882,7 @@ fn native_working_dir<'a>(filesystem: &BlockingFs, cwd: &'a Path) -> io::Result<
 	if filesystem.is_native_local(cwd) {
 		Ok(cwd)
 	} else {
-		Err(omp_vfs::unsupported("external process in a virtual working directory"))
+		Err(shob_vfs::unsupported("external process in a virtual working directory"))
 	}
 }
 
@@ -1896,7 +1896,7 @@ impl ChildEnv {
 	pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> io::Result<std::process::Command> {
 		let cwd = native_working_dir(&self.filesystem, &self.cwd)?;
 		// The child runs outside the process: the filesystem's sink hears of it.
-		self.filesystem.note_access(omp_vfs::FileAccess::Execute, None);
+		self.filesystem.note_access(shob_vfs::FileAccess::Execute, None);
 		let mut command = std::process::Command::new(program);
 		command
 			.current_dir(cwd)
@@ -1932,7 +1932,7 @@ impl ChildEnv {
 /// When fd 0 is a descriptor whose reads can block (on unix, a pipe, FIFO,
 /// terminal, socket or device; on Windows, a pipe), reads wait for readiness
 /// in short slices so an abort or `timeout` is observed even when input never
-/// arrives. A cancelled read fails with [`omp_vfs::cancelled`], not EOF,
+/// arrives. A cancelled read fails with [`shob_vfs::cancelled`], not EOF,
 /// so a utility never reports a result for input it did not finish reading
 /// (`timeout 1 md5sum - < big` printed a checksum of a prefix); it unwinds
 /// rather than leaving a detached thread writing to descriptors the host has
@@ -1996,14 +1996,14 @@ impl Stdin {
 
 /// The raw descriptor [`Stdin`] polls for readiness, so a blocked read
 /// observes cancellation; `None` off unix, for in-process streams, and for a
-/// descriptor whose reads never block (see [`omp_vfs::reads_can_block`]).
+/// descriptor whose reads never block (see [`shob_vfs::reads_can_block`]).
 fn pollable_fd(file: &OpenFile) -> Option<i32> {
 	#[cfg(unix)]
 	{
 		use std::os::fd::AsRawFd;
 		file.try_borrow_as_fd()
 			.ok()
-			.filter(|fd| omp_vfs::fd_reads_can_block(*fd))
+			.filter(|fd| shob_vfs::fd_reads_can_block(*fd))
 			.map(|fd| fd.as_raw_fd())
 	}
 	#[cfg(not(unix))]
@@ -2016,20 +2016,20 @@ fn pollable_fd(file: &OpenFile) -> Option<i32> {
 impl Read for Stdin {
 	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
 		if self.cancel.fired() {
-			return Err(omp_vfs::cancelled());
+			return Err(shob_vfs::cancelled());
 		}
 		#[cfg(unix)]
 		if let Some(fd) = self.fd {
 			// SAFETY: `fd` is owned by the live `OpenFile` held in this struct.
 			let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
-			omp_vfs::wait_readable(fd, || self.cancel.fired())?;
+			shob_vfs::wait_readable(fd, || self.cancel.fired())?;
 		}
 		#[cfg(windows)]
 		if self.pipe
 			&& !buf.is_empty()
 			&& let OpenFile::File(file) = &self.file
 		{
-			omp_vfs::wait_pipe_readable(file, || self.cancel.fired())?;
+			shob_vfs::wait_pipe_readable(file, || self.cancel.fired())?;
 		}
 		match (&self.file, &self.cancel.token) {
 			(OpenFile::Vfs(file), Some(token)) => file.read_until_cancelled(buf, token),
@@ -2047,7 +2047,7 @@ fn open_stdin<'a>(slot: &'a mut Option<Source>, file: &OpenFile) -> io::Result<&
 	Ok(slot.insert(source))
 }
 
-/// Awaits `read`, failing with [`omp_vfs::cancelled`] once the command is
+/// Awaits `read`, failing with [`shob_vfs::cancelled`] once the command is
 /// cancelled: a provider-backed stdin's facade is usually the outer
 /// command's, not this command's (a `timeout` operand), so the read is raced
 /// against this command's own token. Without a token, dropping the future is
@@ -2059,7 +2059,7 @@ async fn until_cancelled<T>(
 	match &cancel.token {
 		Some(token) => tokio::select! {
 			biased;
-			() = token.cancelled() => Err(omp_vfs::cancelled()),
+			() = token.cancelled() => Err(shob_vfs::cancelled()),
 			read = read => read,
 		},
 		None => read.await,
@@ -2252,7 +2252,7 @@ pub struct Invocation {
 	/// reachable through `/dev/fd/N` paths.
 	pub fds:            Vec<(i32, Fd)>,
 	/// The filesystem every path goes through.
-	pub fs:             omp_vfs::Fs,
+	pub fs:             shob_vfs::Fs,
 	/// Fires when the invocation is cancelled (abort, `timeout`): the extra
 	/// stops and reports status 130. `None` is never cancelled.
 	pub cancel:         Option<CancellationToken>,
@@ -2274,7 +2274,7 @@ impl Invocation {
 	/// An invocation of `argv` (named by `argv[0]`) in `cwd` on `fs`, with no
 	/// environment, closed stdio, no cancellation, and no command runner.
 	#[must_use]
-	pub fn new(argv: Vec<OsString>, cwd: PathBuf, fs: omp_vfs::Fs) -> Self {
+	pub fn new(argv: Vec<OsString>, cwd: PathBuf, fs: shob_vfs::Fs) -> Self {
 		let name = argv.first().map(|arg| arg.to_string_lossy().into_owned()).unwrap_or_default();
 		Self {
 			name,
@@ -2338,7 +2338,7 @@ pub(crate) struct Opened {
 	pub cwd:            PathBuf,
 	pub stdio:          [Option<OpenFile>; 3],
 	pub fds:            Vec<(i32, OpenFile)>,
-	pub fs:             omp_vfs::Fs,
+	pub fs:             shob_vfs::Fs,
 	pub cancel:         Option<CancellationToken>,
 	pub commands:       Option<Box<dyn CommandRunner>>,
 	pub reported_error: Option<Arc<AtomicBool>>,
@@ -2858,7 +2858,7 @@ pub(crate) struct ProcContext {
 	stdio:            [Option<OpenFile>; 3],
 	paths:            ShellPaths,
 	cancel:           Option<CancellationToken>,
-	vfs:              omp_vfs::Fs,
+	vfs:              shob_vfs::Fs,
 	stdout:           Option<AsyncOut>,
 	stderr:           Option<AsyncOut>,
 	sigpipe:          Arc<Sigpipe>,
@@ -2958,7 +2958,7 @@ impl ProcContext {
 
 	/// The invocation's filesystem, scoped to its cancellation, for async
 	/// operand and pidfile reads.
-	pub fn vfs(&self) -> omp_vfs::Fs {
+	pub fn vfs(&self) -> shob_vfs::Fs {
 		self.vfs.clone()
 	}
 
@@ -3315,7 +3315,7 @@ mod testing {
 
 		/// Replaces the filesystem for a provider-backed utility test.
 		#[cfg(all(unix, feature = "util.rm"))]
-		pub(crate) fn set_test_filesystem(&mut self, filesystem: omp_vfs::BlockingFs) {
+		pub(crate) fn set_test_filesystem(&mut self, filesystem: shob_vfs::BlockingFs) {
 			self.paths.filesystem = filesystem;
 		}
 
@@ -3393,7 +3393,7 @@ mod testing {
 		host.set_test_stdout(OpenFile::File(Arc::new(stdout)));
 		// A handle opened on the output file, while the path still names it.
 		let opened = std::fs::File::open(&path).expect("open output file");
-		let opened = omp_vfs::Metadata::from_file(&opened).expect("opened metadata");
+		let opened = shob_vfs::Metadata::from_file(&opened).expect("opened metadata");
 		// A second file, written while the first still exists so the two have
 		// distinct identities, then renamed over the first: the path now names
 		// a different file, while the handle still names the output.
@@ -3539,7 +3539,7 @@ mod testing {
 		let mut invocation = crate::extras::Invocation::new(
 			argv.iter().map(OsString::from).collect(),
 			cwd.to_path_buf(),
-			omp_vfs::Fs::native(),
+			shob_vfs::Fs::native(),
 		);
 		invocation.env = vars;
 		invocation.stdio = [
@@ -3574,7 +3574,7 @@ mod testing {
 		let mut invocation = crate::extras::Invocation::new(
 			argv.iter().map(OsString::from).collect(),
 			std::env::current_dir().expect("current dir"),
-			omp_vfs::Fs::native(),
+			shob_vfs::Fs::native(),
 		);
 		let null = std::fs::File::open(if cfg!(windows) { "NUL" } else { "/dev/null" }).expect("null device");
 		invocation.stdio = [
@@ -3753,7 +3753,7 @@ mod testing {
 				// Like the shell's `cd`, the working directory is logical:
 				// `-execdir` hands over `<root>/./sub`, and `pwd` says `<root>/sub`.
 				if let Some(dir) = command.dir() {
-					runner.cwd = omp_vfs::normalize_lexically(&runner.cwd.join(dir));
+					runner.cwd = shob_vfs::normalize_lexically(&runner.cwd.join(dir));
 				}
 				let stdin = match command.take_stdin() {
 					Some(stdin) => stdin,
@@ -3808,7 +3808,7 @@ mod testing {
 						*first = argv0;
 					}
 					let mut invocation =
-						crate::extras::Invocation::new(argv, runner.cwd.clone(), omp_vfs::Fs::native());
+						crate::extras::Invocation::new(argv, runner.cwd.clone(), shob_vfs::Fs::native());
 					invocation.name = name;
 					invocation.env = runner.env.clone();
 					invocation.stdio = [
@@ -4326,7 +4326,7 @@ mod testing {
 		struct YieldingSink(Arc<Mutex<Vec<u8>>>);
 
 		#[async_trait::async_trait]
-		impl omp_vfs::FileHandle for YieldingSink {
+		impl shob_vfs::FileHandle for YieldingSink {
 			async fn read(&self, _buf: &mut [u8]) -> io::Result<usize> {
 				Ok(0)
 			}
@@ -4341,7 +4341,7 @@ mod testing {
 				Err(io::Error::other("unseekable"))
 			}
 
-			async fn metadata(&self) -> io::Result<omp_vfs::Metadata> {
+			async fn metadata(&self) -> io::Result<shob_vfs::Metadata> {
 				Err(io::Error::other("no metadata"))
 			}
 		}
@@ -4355,9 +4355,9 @@ mod testing {
 			let mut invocation = Invocation::new(
 				vec!["sleep".into(), "soon".into()],
 				std::env::temp_dir(),
-				omp_vfs::Fs::native(),
+				shob_vfs::Fs::native(),
 			);
-			invocation.stdio[2] = Fd::Vfs(omp_vfs::File::from_handle(YieldingSink(Arc::clone(&stored))));
+			invocation.stdio[2] = Fd::Vfs(shob_vfs::File::from_handle(YieldingSink(Arc::clone(&stored))));
 
 			let code = tokio::time::timeout(Duration::from_secs(10), run_process::<SleepCommand>(invocation))
 				.await

@@ -991,7 +991,7 @@ impl GitRepo {
 		};
 		let mut clone_error = None;
 		if let Some(preferred) = preferred {
-			for kind in omp_iso::clone_candidates(preferred) {
+			for kind in shob_iso::clone_candidates(preferred) {
 				match self.worktree_add_cloned(path, id, &head, kind, options.keep_changes) {
 					Ok(()) => {
 						return Ok(WorktreeAddResult { cloned_with: Some(kind), clone_error });
@@ -1091,7 +1091,7 @@ impl GitRepo {
 		path: &Path,
 		id: gix::hash::ObjectId,
 		head: &str,
-		kind: omp_iso::BackendKind,
+		kind: shob_iso::BackendKind,
 		keep_changes: bool,
 	) -> Result<()> {
 		let repo = self.gix()?;
@@ -1111,7 +1111,7 @@ impl GitRepo {
 		// (`.worktrees/x`): cloning them would copy the clone into itself and
 		// drag other checkouts along.
 		let holes = self.clone_holes(path)?;
-		clone_tree_with_holes(omp_iso::backend(kind), self.root(), path, &holes, true)
+		clone_tree_with_holes(shob_iso::backend(kind), self.root(), path, &holes, true)
 			.map_err(|err| Error::backend("git worktree add", err))?;
 		let admin = register_worktree(path, &self.info().common_dir, head)?;
 		fs::copy(&source_index, admin.join("index"))?;
@@ -2500,12 +2500,12 @@ fn canonical_target(path: &Path) -> Result<PathBuf> {
 /// to `source`) and, at the top level, `.git`. A hole's ancestors are cloned
 /// level by level so their other entries still come along.
 fn clone_tree_with_holes(
-	backend: &dyn omp_iso::IsolationBackend,
+	backend: &dyn shob_iso::IsolationBackend,
 	source: &Path,
 	target: &Path,
 	holes: &[PathBuf],
 	top: bool,
-) -> omp_iso::IsoResult<()> {
+) -> shob_iso::IsoResult<()> {
 	let mut skip: Vec<&OsStr> = Vec::new();
 	if top {
 		skip.push(OsStr::new(".git"));
@@ -4426,7 +4426,7 @@ mod tests {
 		} else {
 			assert!(!linked.join("build/out.txt").exists());
 			assert!(
-				result.clone_error.is_some() || omp_iso::clone_candidates(None).is_empty(),
+				result.clone_error.is_some() || shob_iso::clone_candidates(None).is_empty(),
 				"a failed clone attempt must surface its reason"
 			);
 		}
@@ -4592,7 +4592,7 @@ mod tests {
 	}
 
 	/// Whether any host-available clone backend can actually clone a tree
-	/// on `dir`'s filesystem. `omp_iso::clone_candidates` is a host-level
+	/// on `dir`'s filesystem. `shob_iso::clone_candidates` is a host-level
 	/// probe only: Linux reports reflink support even when the temp dir
 	/// sits on ext4, where `FICLONE` fails with `EOPNOTSUPP`.
 	fn clone_works_on(dir: &Path) -> bool {
@@ -4600,9 +4600,9 @@ mod tests {
 		let target = dir.join("clone-probe-dst");
 		fs::create_dir_all(&source).unwrap();
 		fs::write(source.join("file"), b"probe\n").unwrap();
-		let works = omp_iso::clone_candidates(None).into_iter().any(|kind| {
+		let works = shob_iso::clone_candidates(None).into_iter().any(|kind| {
 			let _ = fs::remove_dir_all(&target);
-			omp_iso::backend(kind)
+			shob_iso::backend(kind)
 				.clone_tree(&source, &target, &[])
 				.is_ok()
 		});
@@ -4671,7 +4671,7 @@ mod tests {
 			);
 		} else {
 			assert!(
-				result.clone_error.is_some() || omp_iso::clone_candidates(None).is_empty(),
+				result.clone_error.is_some() || shob_iso::clone_candidates(None).is_empty(),
 				"a failed clone attempt must surface its reason"
 			);
 		}

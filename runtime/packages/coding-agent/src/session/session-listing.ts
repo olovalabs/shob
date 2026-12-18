@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { singleLine, stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
+import type { Message } from "@shob/ai";
+import { singleLine, stripControl } from "@shob/text-ui/text/sanitize";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import type { SessionListing } from "../modes/view-model/overlays/session-selector";
 import {
@@ -13,12 +13,12 @@ import {
 	conversationStep,
 	recordText,
 } from "./conversation-tree";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
-import { hasFsCode, isEacces, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils/fs-error";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import { parseJsonlLenient } from "@oh-my-pi/pi-utils/stream";
-import { toError } from "@oh-my-pi/pi-utils/type-guards";
+import { getSessionsDir } from "@shob/utils/dirs";
+import { hasFsCode, isEacces, isEnoent, isEnotdir } from "@shob/utils/fs-error";
+import * as logger from "@shob/utils/logger";
+import { LRUCache } from "@shob/utils/lru";
+import { parseJsonlLenient } from "@shob/utils/stream";
+import { toError } from "@shob/utils/type-guards";
 import { EVAL_STATE_CONTEXT_TYPE } from "../eval/state";
 import {
 	parseSessionForkTrigger,
@@ -1351,7 +1351,7 @@ export interface FindSessionContinuationOptions {
  * went on in other files of the same directory; `undefined` when
  * `sessionPath` itself is the copy to resume.
  *
- * A session that cannot keep writing its file (another live omp process
+ * A session that cannot keep writing its file (another live Shob process
  * holds it, or the file changed under it) continues in a sibling whose
  * header names the old session in `continuationOf`, and that sibling can
  * move on the same way. Resuming the

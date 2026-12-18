@@ -90,7 +90,7 @@ fn loopback_agent_stream_benchmark() {
                 }
             }
         }
-        let id = bridge.session_id().expect("durable OMP session");
+        let id = bridge.session_id().expect("durable Shob session");
         if let Some(previous) = &resumed_session {
             assert_eq!(&id, previous, "resuming must preserve the session");
         }

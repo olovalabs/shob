@@ -118,7 +118,7 @@ impl Rules {
 	}
 
 	/// Reads (at most 16 MiB of) and compiles the file at `path` through `fs`.
-	pub async fn read(fs: &omp_vfs::Fs, path: &Path) -> io::Result<Self> {
+	pub async fn read(fs: &shob_vfs::Fs, path: &Path) -> io::Result<Self> {
 		const CHUNK: usize = 64 << 10;
 		let file = fs.open(path).await?;
 		let mut data = Vec::new();
@@ -392,18 +392,18 @@ async fn open_exclude(
 /// them, from `root` and from the git dir. `None` when `.git` names no git
 /// dir. `buf` is scratch.
 async fn linked_exclude(session: &mut Session, root: &Path, buf: &mut Vec<u8>) -> Option<PathBuf> {
-	let dot_git = omp_vfs::child_path(root, OsStr::new(".git"));
+	let dot_git = shob_vfs::child_path(root, OsStr::new(".git"));
 	read_opened(session.open_file(&dot_git).await, buf)
 		.await
 		.ok()?;
 	let git_dir = pointer_path(buf, b"gitdir: ", root)?;
-	let commondir = omp_vfs::child_path(&git_dir, OsStr::new("commondir"));
+	let commondir = shob_vfs::child_path(&git_dir, OsStr::new("commondir"));
 	let common_dir = match read_opened(session.open_file(&commondir).await, buf).await {
 		Ok(_) => pointer_path(buf, b"", &git_dir)?,
 		Err(_) => git_dir,
 	};
-	let info = omp_vfs::child_path(&common_dir, OsStr::new("info"));
-	Some(omp_vfs::child_path(&info, OsStr::new("exclude")))
+	let info = shob_vfs::child_path(&common_dir, OsStr::new("info"));
+	Some(shob_vfs::child_path(&info, OsStr::new("exclude")))
 }
 
 /// The path a git pointer file (`.git`, `commondir`) holding `data` names
@@ -414,7 +414,7 @@ fn pointer_path(data: &[u8], prefix: &[u8], base: &Path) -> Option<PathBuf> {
 		.rposition(|&b| b != b'\n' && b != b'\r')
 		.map_or(0, |last| last + 1);
 	let path = std::str::from_utf8(data[..end].strip_prefix(prefix)?).ok()?;
-	(!path.is_empty()).then(|| omp_vfs::join_path(base, Path::new(path)))
+	(!path.is_empty()).then(|| shob_vfs::join_path(base, Path::new(path)))
 }
 
 impl DirIgnores {
@@ -696,7 +696,7 @@ async fn global_excludes(session: &mut Session, buf: &mut Vec<u8>) -> Option<Rul
 /// percent-decoded to raw names, Windows separators as `/`.
 fn match_spelling(path: &Path) -> Cow<'_, [u8]> {
 	let bytes = path.as_os_str().as_encoded_bytes();
-	if let Some(scheme) = omp_vfs::url_scheme(path) {
+	if let Some(scheme) = shob_vfs::url_scheme(path) {
 		if !bytes.contains(&b'%') {
 			return Cow::Borrowed(bytes);
 		}
@@ -710,7 +710,7 @@ fn match_spelling(path: &Path) -> Cow<'_, [u8]> {
 			// `scheme://` prefix and the end) of `path`'s encoded bytes, which are
 			// valid `OsStr` split points.
 			let segment = unsafe { OsStr::from_encoded_bytes_unchecked(segment) };
-			out.extend_from_slice(omp_vfs::decode_segment(segment).as_encoded_bytes());
+			out.extend_from_slice(shob_vfs::decode_segment(segment).as_encoded_bytes());
 		}
 		return Cow::Owned(out);
 	}
@@ -737,7 +737,7 @@ async fn ancestor_frames(
 ) -> Option<Arc<Frame>> {
 	async fn stat(session: &mut Session, dir: &Path, name: &str) -> Option<FileInfo> {
 		session
-			.stat(&omp_vfs::child_path(dir, OsStr::new(name)), true)
+			.stat(&shob_vfs::child_path(dir, OsStr::new(name)), true)
 			.await
 			.ok()
 	}
@@ -751,8 +751,8 @@ async fn ancestor_frames(
 	// The repository root's `.git` is a file (see `linked_exclude`).
 	let mut linked = false;
 	let mut cur = root;
-	while let Some(parent) = omp_vfs::parent_path(cur) {
-		let Some(name) = omp_vfs::file_name(cur) else {
+	while let Some(parent) = shob_vfs::parent_path(cur) {
+		let Some(name) = shob_vfs::file_name(cur) else {
 			break;
 		};
 		let mut next = name.as_encoded_bytes().to_vec();
@@ -781,7 +781,7 @@ async fn ancestor_frames(
 		let vcs = repo.is_some_and(|repo| i <= repo);
 		let mut files: [Option<Arc<Rules>>; 4] = Default::default();
 		if let Some(custom) = sources.custom {
-			let path = omp_vfs::join_path(dir, Path::new(custom));
+			let path = shob_vfs::join_path(dir, Path::new(custom));
 			files[0] = load_ancestor(session, &path, up, buf).await;
 		}
 		for k in 1..SOURCES.len() {
@@ -794,7 +794,7 @@ async fn ancestor_frames(
 				};
 				path
 			} else {
-				omp_vfs::join_path(dir, Path::new(SOURCES[k]))
+				shob_vfs::join_path(dir, Path::new(SOURCES[k]))
 			};
 			files[k] = load_ancestor(session, &path, up, buf).await;
 		}

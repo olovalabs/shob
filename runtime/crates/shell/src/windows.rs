@@ -8,7 +8,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::msys::{self, GitRoot};
+use shob_vfs::msys::{self, GitRoot};
 use windows_sys::Win32::Storage::FileSystem::{GetLongPathNameW, GetShortPathNameW};
 
 /// Add Git for Windows' tool directories to the shell's starting `PATH` in

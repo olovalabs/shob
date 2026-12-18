@@ -1,5 +1,5 @@
 /**
- * omp's WebKit host process: the ABKit engine's `ABHost`, started with no arguments (every profile ephemeral) and
+ * Shob's WebKit host process: the ABKit engine's `ABHost`, started with no arguments (every profile ephemeral) and
  * driven over its standard streams in the Tern daemon's framing and JSON protocol (`../tern/wire.ts`), so the same
  * client and tab driver work against it; stderr carries diagnostics only. It exits when its stdin closes.
  *
@@ -8,7 +8,7 @@
  */
 import * as path from "node:path";
 import { ToolAbortError, ToolError } from "../../tool-errors";
-import { logger, readLines } from "@oh-my-pi/pi-utils";
+import { logger, readLines } from "@shob/utils";
 import type { Subprocess } from "bun";
 import { gracefulKillTreeOnce } from "../attach";
 import type { TernInputStep } from "../tern/keys";
@@ -26,7 +26,7 @@ const DRAIN_MS = 250;
  */
 const GREETING_TIMEOUT_MS = 60_000;
 
-/** omp's WebKit host cannot run here: it did not start, or could not open its first tab. An open falls back to Chromium. */
+/** Shob's WebKit host cannot run here: it did not start, or could not open its first tab. An open falls back to Chromium. */
 export class WebKitUnavailableError extends ToolError {}
 
 /** A host child process as the wire client's byte stream: frames to its stdin, frames from its stdout. */
@@ -194,7 +194,7 @@ export class WebKitHost {
 	async show(block: number, title: string): Promise<void> {
 		const viewerPath = this.#viewerPath;
 		if (viewerPath === undefined || !this.canShow) {
-			throw new ToolError("omp's WebKit browser cannot show a window here: its engine ships no viewer.");
+			throw new ToolError("Shob's WebKit browser cannot show a window here: its engine ships no viewer.");
 		}
 		this.#viewer ??= WebKitViewer.launch(viewerPath, {
 			input: (source, events) => this.#userInputFrom(source, events),

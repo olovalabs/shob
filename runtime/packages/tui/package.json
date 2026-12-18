@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/pi-tui",
+	"name": "@shob/text-ui",
 	"version": "19.6.0",
 	"private": true,
 	"description": "Shared text, theme and extension types for the desktop worker",
@@ -16,8 +16,8 @@
 		"./*": "./src/*.ts"
 	},
 	"dependencies": {
-		"@oh-my-pi/pi-natives": "catalog:",
-		"@oh-my-pi/pi-utils": "catalog:",
-		"@oh-my-pi/pi-wire": "catalog:"
+		"@shob/natives": "catalog:",
+		"@shob/utils": "catalog:",
+		"@shob/wire": "catalog:"
 	}
 }

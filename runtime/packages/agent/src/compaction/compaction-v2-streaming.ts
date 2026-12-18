@@ -7,29 +7,29 @@
  * compaction item as replacement history.
  */
 
-import type { Api, CodexCompactionContext, FetchImpl, Model, ProviderSessionState } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createOpenAICodexCompactionRequestContext } from "@oh-my-pi/pi-ai/providers/openai-codex-compaction";
+import type { Api, CodexCompactionContext, FetchImpl, Model, ProviderSessionState } from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { createOpenAICodexCompactionRequestContext } from "@shob/ai/providers/openai-codex-compaction";
 import {
 	applyCodexResponsesLiteShape,
 	moveCodexInstructionsToInput,
 	resolveCodexResponsesLite,
 	withCodexRoutingFieldsFirst,
-} from "@oh-my-pi/pi-ai/providers/openai-codex/request-transformer";
+} from "@shob/ai/providers/openai-codex/request-transformer";
 import type {
 	OpenAICodexCompactionBody,
 	OpenAICodexCompatibilityMetadata,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
+} from "@shob/ai/providers/openai-codex-responses";
 import {
 	getOpenAIPromptCacheKey,
 	getOpenAIResponsesRoutingSessionId,
 	parseAzureDeploymentNameMap,
 	resolveOpenAIRequestSetup,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { captureOpenAIHttpError } from "@oh-my-pi/pi-ai/utils/openai-http";
-import { withResolvedHeaders } from "@oh-my-pi/pi-ai/utils/model-headers";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
-import { isBedrockOpenAIUrl } from "@oh-my-pi/pi-catalog/hosts";
+} from "@shob/ai/providers/openai-shared";
+import { captureOpenAIHttpError } from "@shob/ai/utils/openai-http";
+import { withResolvedHeaders } from "@shob/ai/utils/model-headers";
+import type { CatalogPolicyInputs } from "@shob/catalog/types";
+import { isBedrockOpenAIUrl } from "@shob/catalog/hosts";
 import {
 	applyCodexResidencyHeader,
 	CODEX_BASE_URL,
@@ -37,8 +37,8 @@ import {
 	getCodexAccountId,
 	OPENAI_HEADER_VALUES,
 	OPENAI_HEADERS,
-} from "@oh-my-pi/pi-catalog/wire/codex";
-import { $env, isUnexpectedSocketCloseMessage, logger, ptree, stringifyJson, toError } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/wire/codex";
+import { $env, isUnexpectedSocketCloseMessage, logger, ptree, stringifyJson, toError } from "@shob/utils";
 import { appendAzureApiVersion, resolveAzureOpenAiBaseUrl } from "./azure-openai-endpoint";
 import { prepareBedrockCompactionRequest } from "./bedrock";
 
@@ -310,7 +310,7 @@ export async function requestCompactionV2Streaming(
 	if (isCodexResponses && !shouldUseCodexProviderTransport(model)) {
 		// Metadata generation is request work; importing compaction policy must not load the Codex transport.
 		const { createOpenAICodexCompatibilityMetadata } =
-			await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+			await import("@shob/ai/providers/openai-codex-responses");
 		codexMetadata = createOpenAICodexCompatibilityMetadata({
 			sessionId: request.sessionId,
 			providerSessionState: options?.providerSessionState,
@@ -386,7 +386,7 @@ async function attemptCompactionV2Streaming(
 
 	if (shouldUseCodexProviderTransport(model)) {
 		// The native transport is only needed when sending a Codex compaction request.
-		const { openCodexCompactionEventStream } = await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+		const { openCodexCompactionEventStream } = await import("@shob/ai/providers/openai-codex-responses");
 		const eventStream = await openCodexCompactionEventStream(model, body, {
 			apiKey,
 			signal,

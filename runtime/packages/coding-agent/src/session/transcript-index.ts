@@ -15,7 +15,7 @@
 import type { Database, Statement } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import { textContent } from "./transcript/transcript-entry";
 import {
 	getSessionsDir,
@@ -25,8 +25,8 @@ import {
 	type SqliteFileIdentity,
 	sqliteFileIdentity,
 	tryAcquireFileLock,
-} from "@oh-my-pi/pi-utils";
-import { isTestOnRealAgentDir } from "@oh-my-pi/pi-utils/dirs";
+} from "@shob/utils";
+import { isTestOnRealAgentDir } from "@shob/utils/dirs";
 import { matchingExcerpt, type WordQuery } from "./search-query";
 import { listSessionFiles } from "./session-listing";
 import type { TimeWindow } from "./time-window";

@@ -3,7 +3,7 @@
  * only the servers it was granted: their tools, instructions, resources and
  * notifications. Every other server is absent, not merely uncallable.
  */
-import type { TSchema } from "@oh-my-pi/pi-ai";
+import type { TSchema } from "@shob/ai";
 import type { CustomTool } from "../extensibility/custom-tools/types";
 import type { MCPToolDetails } from "../tools/details/mcp";
 import type {

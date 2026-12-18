@@ -1,5 +1,5 @@
 # The omp host puts this directory first on PYTHONPATH for the programs it runs:
-# log what the interpreter changes (`_omp_pyhook`), take the directory and the
+# log what the interpreter changes (`_shob_pyhook`), take the directory and the
 # hook module out of the program's sight again, keep the agent's
 # PYTHONUNBUFFERED from the processes the program starts, and run the
 # `sitecustomize` this one shadows. Python 2 reads this file too: keep it in
@@ -16,13 +16,13 @@ if os.environ.get("PYTHONUNBUFFERED") == "2" and "~OMP_WARM_PAD" not in os.envir
 
 _here = os.path.dirname(os.path.abspath(__file__))
 try:
-    import _omp_pyhook
+    import _shob_pyhook
 
-    _omp_pyhook.install()
+    _shob_pyhook.install()
 except Exception:
     pass
 sys.path[:] = [entry for entry in sys.path if os.path.abspath(entry or os.curdir) != _here]
-sys.modules.pop("_omp_pyhook", None)
+sys.modules.pop("_shob_pyhook", None)
 _self = sys.modules.pop("sitecustomize", None)
 try:
     import sitecustomize  # noqa: F401  (the interpreter's own, if any)

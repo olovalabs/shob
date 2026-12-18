@@ -3,7 +3,7 @@
  * run's builtins and redirections and the Python it ran, an eval cell's own file I/O, `sh()` and
  * `write()`. The transcript draws each as the card of the edit or write call that would have made it.
  */
-import { editDiffPreview } from "@oh-my-pi/pi-natives";
+import { editDiffPreview } from "@shob/natives";
 import { normalizeToLF, stripBom } from "../edit/normalize";
 import type { EditToolDetails } from "./details/edit";
 import type { WriteToolDetails } from "./details/write";

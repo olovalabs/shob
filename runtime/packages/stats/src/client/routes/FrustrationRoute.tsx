@@ -1,4 +1,4 @@
-import { errorMessage } from "@oh-my-pi/pi-utils/type-guards";
+import { errorMessage } from "@shob/utils/type-guards";
 import { Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {

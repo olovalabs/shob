@@ -4,7 +4,7 @@
  * Endpoint and credential configuration for Firecrawl web search and the
  * native reader backend, including self-hosted base URL overrides.
  */
-import { getEnvApiKey } from "@oh-my-pi/pi-ai";
+import { getEnvApiKey } from "@shob/ai";
 import type { AgentStorageApi } from "../session/agent-storage";
 import { findCredential } from "./search/providers/utils";
 

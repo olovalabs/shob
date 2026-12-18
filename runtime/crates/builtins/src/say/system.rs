@@ -95,7 +95,7 @@ pub(super) async fn locate(host: &Host, name: &str) -> Option<PathBuf> {
 		if dir.as_os_str().is_empty() {
 			continue;
 		}
-		if let Some(found) = runnable(omp_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
+		if let Some(found) = runnable(shob_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
 			return Some(found);
 		}
 	}

@@ -14,12 +14,12 @@
 
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { instrumentedCompleteSimple, resolveTelemetry } from "@oh-my-pi/pi-agent-core";
-import { type Api, type AssistantMessage, Effort, type Model, type Tool } from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel, getSupportedStandardEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
+import { type } from "@shob/types";
+import { instrumentedCompleteSimple, resolveTelemetry } from "@shob/agent-core";
+import { type Api, type AssistantMessage, Effort, type Model, type Tool } from "@shob/ai";
+import { clampThinkingLevelForModel, getSupportedStandardEfforts } from "@shob/catalog/model-thinking";
 import { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
-import { logger, Snowflake } from "@oh-my-pi/pi-utils";
+import { logger, Snowflake } from "@shob/utils";
 import { extractTextContent, extractToolCall, parseJsonPayload } from "../commit/utils";
 
 import { cfgOffline } from "../config/auxiliary-model-policy";

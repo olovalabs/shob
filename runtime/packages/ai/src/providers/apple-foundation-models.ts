@@ -1,6 +1,6 @@
 /**
  * Apple Foundation Models: Apple's on-device system language model (macOS 27+,
- * Apple silicon), driven in-process through the omp-natives Swift bridge
+ * Apple silicon), driven in-process through the shob-natives Swift bridge
  * (`crates/natives/src/applefm/bridge.swift`).
  *
  * Every request lowers the full conversation into a Foundation Models
@@ -9,9 +9,9 @@
  * Tool calls are returned, not executed, so the agent loop runs them and
  * resumes by sending their outputs in the next request.
  */
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { appleFmAvailability, appleFmCancel, appleFmGenerate } from "@oh-my-pi/pi-natives";
-import { parseStreamingJsonThrottled } from "@oh-my-pi/pi-utils";
+import type { StandardEffort } from "@shob/catalog/effort";
+import { appleFmAvailability, appleFmCancel, appleFmGenerate } from "@shob/natives";
+import { parseStreamingJsonThrottled } from "@shob/utils";
 import * as AIError from "../error";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
 import type {

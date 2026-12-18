@@ -1,5 +1,5 @@
 [package]
-name = "omp-web"
+name = "shob-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

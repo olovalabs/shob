@@ -1,4 +1,4 @@
-import { deviceCheckGenerateToken } from "@oh-my-pi/pi-natives";
+import { deviceCheckGenerateToken } from "@shob/natives";
 
 const CHATGPT_BUNDLE_ID = "com.openai.codex";
 const APP_SESSION_ID = crypto.randomUUID();

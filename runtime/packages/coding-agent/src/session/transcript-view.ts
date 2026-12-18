@@ -16,11 +16,11 @@
  * middle of the conversation outward, agent work before user prompts, and
  * each dropped run leaves a marker counting what it held.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type TranscriptRecord, TranscriptRecordKind } from "@oh-my-pi/pi-natives";
-import { formatCount, formatNumber, isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@shob/agent-core";
+import { type TranscriptRecord, TranscriptRecordKind } from "@shob/natives";
+import { formatCount, formatNumber, isRecord } from "@shob/utils";
 import { cleanTinyMessage, truncateTinyMessage } from "../tiny/message-preproc";
-import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
+import { flattenLine } from "@shob/text-ui/text/sanitize";
 import { previewLine } from "../utils/render-utils";
 import { contentToText, formatHistoryEventLine, formatToolCallPrimaryArg } from "./session-history-format";
 import { localMinute, overlapsWindow, type TimeWindow } from "./time-window";

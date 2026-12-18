@@ -1,16 +1,16 @@
-//! Bundled OMP or explicitly selected external Pi. No prompt before the approval handshake.
-#[path = "agent_bridge/omp_rpc.rs"]
-mod omp_rpc;
+//! Bundled Shob or explicitly selected external Pi. No prompt before the approval handshake.
+#[path = "agent_bridge/worker_rpc.rs"]
+mod worker_rpc;
 use super::{PermissionMode, TurnMode};
 use crate::agent_interaction::Request;
 use crate::browser_automation::Turn;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[path = "agent_bridge/pi_host.rs"]
-mod pi_host;
-use pi_host::Host;
-#[path = "agent_bridge/pi_run.rs"]
-mod pi_run;
-use pi_run::PiRun;
+#[path = "agent_bridge/worker_host.rs"]
+mod worker_host;
+use worker_host::Host;
+#[path = "agent_bridge/rpc_turn.rs"]
+mod rpc_turn;
+use rpc_turn::RpcTurn;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -23,7 +23,7 @@ use crate::agent_protocol::EventQueue;
 use serde_json::{Value, json};
 
 use super::{
-    AgentEvent, PiContextUsage, PiSessionStats, coalesce_events, decode_message_update,
+    AgentEvent, SessionContextUsage, SessionStats, coalesce_events, decode_message_update,
     decode_tool_event,
 };
 use crate::agent_protocol::AgentUsage;
@@ -147,7 +147,7 @@ impl SessionAccounting {
         observed.cost = Some(observed.cost.unwrap_or(0.0) + usage.cost.unwrap_or(0.0));
     }
 
-    fn reconcile(&mut self, data: &Value) -> Option<PiSessionStats> {
+    fn reconcile(&mut self, data: &Value) -> Option<SessionStats> {
         let tokens = &data["tokens"];
         let read = |key: &str| tokens[key].as_i64().filter(|n| *n >= 0);
         let mut usage = AgentUsage {
@@ -161,7 +161,7 @@ impl SessionAccounting {
         let context = data["contextUsage"]["contextWindow"]
             .as_u64()
             .filter(|limit| *limit > 0)
-            .map(|limit| PiContextUsage {
+            .map(|limit| SessionContextUsage {
                 limit,
                 tokens: data["contextUsage"]["tokens"].as_u64(),
             });
@@ -190,7 +190,7 @@ impl SessionAccounting {
             usage.cost = (correction.is_finite() && correction > 1e-12).then_some(correction);
         }
         self.accounted = Some(accounted);
-        Some(PiSessionStats {
+        Some(SessionStats {
             baseline,
             usage,
             context,
@@ -801,7 +801,7 @@ impl RpcAgentBridge {
                 let start = std::time::Instant::now();
                 let mut command = match &worker_binary {
                     Some(binary) => Command::new(binary),
-                    None => crate::omp_runtime::command().map_err(io::Error::other)?,
+                    None => crate::shob_runtime::command().map_err(io::Error::other)?,
                 };
                 let dir = tempfile::tempdir()?;
                 Host::configure(&mut command, dir.path(), installed)?;
@@ -917,9 +917,9 @@ impl RpcAgentBridge {
                 let mut state_id = String::from("shob-session");
                 let mut levels_id = String::from("shob-levels");
                 let mut accounting = SessionAccounting::default();
-                let mut run = PiRun::default();
-                let mut completion = omp_rpc::Completion::default();
-                let mut chunks = omp_rpc::Chunks::default();
+                let mut run = RpcTurn::default();
+                let mut completion = worker_rpc::Completion::default();
+                let mut chunks = worker_rpc::Chunks::default();
                 let mut stats_pending = !installed;
                 let mut refresh_stats = false;
                 let mut protocol_confirmed = false;
@@ -934,14 +934,14 @@ impl RpcAgentBridge {
                         let result = if installed {
                             pipe.write_all(b"{\"id\":\"shob-hook\",\"type\":\"get_commands\"}\n")
                         } else {
-                            omp_rpc::handshake(pipe)
+                            worker_rpc::handshake(pipe)
                         };
                         if let Err(err) = result {
                             break Some(err.to_string());
                         }
                     }
                     line.clear();
-                    const LIMIT: u64 = omp_rpc::RECORD_LIMIT;
+                    const LIMIT: u64 = worker_rpc::RECORD_LIMIT;
                     match std::io::Read::by_ref(&mut reader)
                         .take(LIMIT)
                         .read_line(&mut line)
@@ -1098,7 +1098,7 @@ impl RpcAgentBridge {
                         state_id = format!("shob-session-{generation}");
                         levels_id = format!("shob-levels-{generation}");
                         let _ = reply_writer.send_json(json!({"type":"get_state","id":state_id}));
-                        emit(&reader_events, AgentEvent::NativePiCapabilities);
+                        emit(&reader_events, AgentEvent::NativeWorkerCapabilities);
                         continue;
                     }
                     if record["type"] == "response" && record["command"] == "set_thinking_level" {
@@ -1196,7 +1196,7 @@ impl RpcAgentBridge {
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
                                 .levels = Some(levels);
-                            emit(&reader_events, AgentEvent::NativePiCapabilities);
+                            emit(&reader_events, AgentEvent::NativeWorkerCapabilities);
                         }
                         continue;
                     }
@@ -1205,7 +1205,7 @@ impl RpcAgentBridge {
                             if record["success"] != true {
                                 let error = record["error"]
                                     .as_str()
-                                    .unwrap_or("OMP Plan control is unavailable.");
+                                    .unwrap_or("Shob Plan control is unavailable.");
                                 emit(
                                     &reader_events,
                                     AgentEvent::NativePlanError(error.chars().take(300).collect()),
@@ -1219,7 +1219,7 @@ impl RpcAgentBridge {
                             if record["success"] == true
                                 && let Some(stats) = accounting.reconcile(&record["data"])
                             {
-                                emit(&reader_events, AgentEvent::PiSessionStats(stats));
+                                emit(&reader_events, AgentEvent::SessionStats(stats));
                             }
                             stats_pending = std::mem::take(&mut refresh_stats)
                                 && request_session_stats(&reply_writer).is_ok();
@@ -1302,7 +1302,7 @@ impl RpcAgentBridge {
                                 cancelled,
                             ) {
                                 Ok(Some(events)) => events,
-                                Ok(None) => omp_rpc::tools(&record, session_file.as_deref())
+                                Ok(None) => worker_rpc::tools(&record, session_file.as_deref())
                                     .unwrap_or_else(|| {
                                         run.decode(&record, response_model.as_ref())
                                     }),
@@ -1978,7 +1978,7 @@ pub(crate) fn decode_usage_with_model(
 
 #[cfg(test)]
 pub(super) fn decode_event(record: &Value) -> Vec<AgentEvent> {
-    PiRun::default().decode(record, None)
+    RpcTurn::default().decode(record, None)
 }
 
 fn shell_result(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
@@ -2337,7 +2337,7 @@ mod tests {
 
     #[test]
     fn usage_finalized_rpc_message_includes_failed_request_tokens() {
-        let mut run = PiRun::default();
+        let mut run = RpcTurn::default();
         let live = run.decode(
             &json!({"type":"usage_update", "usage":{"input":10, "output":2, "reasoningTokens":1}}),
             None,
@@ -2388,7 +2388,7 @@ mod tests {
     }
     #[test]
     fn pi_final_text_reconciles_fast_and_normal_deltas_without_duplicates() {
-        let mut run = PiRun::default();
+        let mut run = RpcTurn::default();
         let end = json!({"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"café"}]}});
         run.observe_delta(&AgentEvent::Text("ca".into()));
         assert!(matches!(&run.decode(&end, None)[..], [AgentEvent::Text(s)] if s == "fé"));
@@ -2402,7 +2402,7 @@ mod tests {
 
     #[test]
     fn pi_recovery_and_cancellation_are_finalized_only_at_settlement() {
-        let mut run = PiRun::default();
+        let mut run = RpcTurn::default();
         let mut feed = |event: Value| run.decode(&event, None);
         let failure = json!({"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"busy"}});
         let settled = json!({"type":"agent_settled","aborted":false});

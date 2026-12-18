@@ -18,7 +18,7 @@
  * // …the stream finishes:
  * settleClaudeCacheKeepalive(sessionId, requestId);
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import * as AIError from "../error";
 
 /** Response header naming the request's keepalive record live. */

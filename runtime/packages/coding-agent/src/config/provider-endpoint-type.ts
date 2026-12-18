@@ -2,13 +2,13 @@
  * Endpoint types: the serving engine or gateway behind a provider. models.yml
  * names one with provider-level `type`; otherwise a discovery protocol or the
  * provider's own name implies it, else a cached fingerprint of the endpoint
- * (`@oh-my-pi/pi-catalog/compat/endpoint-detection`). Each value is a catalog provider id declared
+ * (`@shob/catalog/compat/endpoint-detection`). Each value is a catalog provider id declared
  * with `endpoint-type` in its `providers/<id>.kdl`; models of the provider
  * carry it as `providerType`, so that provider's catalog rules apply under any
  * provider name.
  */
-import type { Api } from "@oh-my-pi/pi-ai/types";
-import { endpointTypeAliases, endpointTypes, providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
+import type { Api } from "@shob/ai/types";
+import { endpointTypeAliases, endpointTypes, providerEntry } from "@shob/catalog/compat/providers";
 import { closestValue } from "./closest-value";
 
 const ENDPOINT_TYPES = endpointTypes();

@@ -1,4 +1,4 @@
-import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@shob/wire";
 import { SKILL_TOKEN_RE } from "../extensibility/skill-tokens";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import { MODEL_MENTION_TAG_RE } from "../session/model-mention-syntax";

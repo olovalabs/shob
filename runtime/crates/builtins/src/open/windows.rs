@@ -453,7 +453,7 @@ fn start_line(words: Vec<String>, opens: impl Fn(&str) -> bool) -> StartLine {
 fn opens(host: &Host, word: &str) -> bool {
 	const EXTENSIONS: [&str; 5] = ["", ".exe", ".cmd", ".bat", ".com"];
 	let path = host.resolve(word);
-	if omp_vfs::is_virtual_path(&path) || path.exists() || super::reads_as_url(word) {
+	if shob_vfs::is_virtual_path(&path) || path.exists() || super::reads_as_url(word) {
 		return true;
 	}
 	host.var("PATH").is_some_and(|path| {

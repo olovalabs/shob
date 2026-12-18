@@ -1,11 +1,11 @@
 /** Shared theme selection for extension output and HTML export. */
 import * as path from "node:path";
-import { getCustomThemesDir } from "@oh-my-pi/pi-utils/dirs";
-import { capabilitiesFromEnv } from "@oh-my-pi/pi-tui/driver/caps/env";
-import { detectTerminalId } from "@oh-my-pi/pi-tui/driver/caps/identity";
-import { colorHex, isLightColor, paletteHex } from "@oh-my-pi/pi-tui/theme/color";
-import { builtinThemes, listThemes, loadTheme, loadThemeJson, loadThemeJsonSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { untrack } from "@oh-my-pi/pi-tui/reactive";
+import { getCustomThemesDir } from "@shob/utils/dirs";
+import { capabilitiesFromEnv } from "@shob/text-ui/driver/caps/env";
+import { detectTerminalId } from "@shob/text-ui/driver/caps/identity";
+import { colorHex, isLightColor, paletteHex } from "@shob/text-ui/theme/color";
+import { builtinThemes, listThemes, loadTheme, loadThemeJson, loadThemeJsonSync } from "@shob/text-ui/theme/loader";
+import { untrack } from "@shob/text-ui/reactive";
 import {
 	currentTheme,
 	setCurrentTheme,
@@ -14,10 +14,10 @@ import {
 	ThemeController,
 	type ThemeLoadError,
 	type ThemeResult,
-} from "@oh-my-pi/pi-tui/theme/runtime";
-export type { ThemeCapabilities } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { ColorValue, SymbolPreset, ThemeJson } from "@oh-my-pi/pi-tui/theme/schema";
-import { type ResolvedTheme, resolveColorValue } from "@oh-my-pi/pi-tui/theme/theme";
+} from "@shob/text-ui/theme/runtime";
+export type { ThemeCapabilities } from "@shob/text-ui/theme/runtime";
+import type { ColorValue, SymbolPreset, ThemeJson } from "@shob/text-ui/theme/schema";
+import { type ResolvedTheme, resolveColorValue } from "@shob/text-ui/theme/theme";
 
 /** Theme preferences (the `theme.dark`, `theme.light`, `symbolPreset` and `colorBlindMode` settings). */
 export interface ThemePreferences {

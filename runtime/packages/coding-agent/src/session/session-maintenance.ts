@@ -11,7 +11,7 @@ import {
 	type StreamFn,
 	type ThinkingLevel,
 	Tokenizer,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import {
 	AGGRESSIVE_SHAKE_CONFIG,
 	AUTO_HANDOFF_THRESHOLD_FOCUS,
@@ -49,15 +49,15 @@ import {
 	shouldCompact,
 	shouldUseProviderNativeCompaction,
 	stripThinking,
-} from "@oh-my-pi/pi-agent-core/compaction";
+} from "@shob/agent-core/compaction";
 import {
 	DEFAULT_PRUNE_CONFIG,
 	type PruneResult,
 	pruneSupersededToolResults,
 	pruneToolOutputs,
 	readToolSupersedeKey,
-} from "@oh-my-pi/pi-agent-core/compaction/pruning";
-import type { ProtectedToolMatcher } from "@oh-my-pi/pi-agent-core/compaction/tool-protection";
+} from "@shob/agent-core/compaction/pruning";
+import type { ProtectedToolMatcher } from "@shob/agent-core/compaction/tool-protection";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -65,24 +65,24 @@ import type {
 	Message,
 	Model,
 	ProviderSessionState,
-} from "@oh-my-pi/pi-ai";
-import { completeSimple } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { antigravityCliReplayedDigests } from "@oh-my-pi/pi-ai/providers/antigravity-cli";
-import { transcriptDigest } from "@oh-my-pi/pi-ai/providers/antigravity-cli/reconcile";
-import { replaysNativeResponsesHistory } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { openAIResponsesReplaysNativeHistory } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { cascadeRulesRevision } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { resolvePromptCacheLookback } from "@oh-my-pi/pi-catalog/compat/prompt-cache-lookback";
-import { modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
-import { isRecord, logger, prompt, toError, withLoopPhase } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { completeSimple } from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { antigravityCliReplayedDigests } from "@shob/ai/providers/antigravity-cli";
+import { transcriptDigest } from "@shob/ai/providers/antigravity-cli/reconcile";
+import { replaysNativeResponsesHistory } from "@shob/ai/providers/openai-shared";
+import { openAIResponsesReplaysNativeHistory } from "@shob/ai/providers/openai-responses-state";
+import { sendsImageInputOnWire } from "@shob/ai/providers/vision-guard";
+import { cascadeRulesRevision } from "@shob/catalog/compat/cascade";
+import { resolvePromptCacheLookback } from "@shob/catalog/compat/prompt-cache-lookback";
+import { modelsAreEqual, routedModelsAreEqual } from "@shob/catalog/models";
+import type { CatalogPolicyInputs } from "@shob/catalog/types";
+import { isRecord, logger, prompt, toError, withLoopPhase } from "@shob/utils";
 import { createSpotlightClient } from "../spotlight/access";
 import type { SpotlightClient } from "../spotlight/client";
 import { cfgSpotlightThinking } from "../spotlight/settings";
 import { StencilCredential } from "../stencil/credential";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import * as snapcompact from "@shob/snapcompact";
 import * as fs from "node:fs/promises";
 import { writeArtifact } from "./artifacts";
 import { cfgOffline } from "../config/auxiliary-model-policy";

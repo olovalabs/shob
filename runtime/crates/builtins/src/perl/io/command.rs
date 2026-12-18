@@ -191,7 +191,7 @@ impl PipeChild {
 					} else if !block || state.running.is_empty() {
 						return None;
 					} else if state.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-						return Some(Err(omp_vfs::cancelled()));
+						return Some(Err(shob_vfs::cancelled()));
 					}
 				}
 				if let Some(r) = state.status {
@@ -220,7 +220,7 @@ pub(in crate::perl) fn wait_cancellable(child: RunningCommand, cancel: &AtomicBo
 	loop {
 		if let Some(result) = RunningCommand::try_wait_any(&mut running) { return result; }
 		if running.is_empty() { return Err(io::ErrorKind::NotFound.into()); }
-		if cancel.load(Ordering::Relaxed) { return Err(omp_vfs::cancelled()); }
+		if cancel.load(Ordering::Relaxed) { return Err(shob_vfs::cancelled()); }
 		std::thread::sleep(pause);
 		pause = (pause * 2).min(REAP_POLL);
 	}

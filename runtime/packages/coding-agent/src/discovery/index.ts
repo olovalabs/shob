@@ -31,7 +31,7 @@ import "./agents";
 import "./codex";
 import "./opencode";
 import "./mcp-json";
-import "./omp-plugins";
+import "./native-plugins";
 import "./skillshare";
 import "./ssh";
 import "./ssh-config";

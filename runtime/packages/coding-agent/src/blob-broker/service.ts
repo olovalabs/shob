@@ -9,9 +9,9 @@
  */
 
 import * as path from "node:path";
-import { type Context, type ImageContent, type Model, messageImageBlocks } from "@oh-my-pi/pi-ai/types";
-import { errorMessage, getBlobsDir, logger } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { type Context, type ImageContent, type Model, messageImageBlocks } from "@shob/ai/types";
+import { errorMessage, getBlobsDir, logger } from "@shob/utils";
+import * as snapcompact from "@shob/snapcompact";
 import type { Settings } from "../config/settings";
 import { daemonClient } from "../daemon/client";
 import { canonicalProjectDir } from "../daemon/paths";
@@ -367,12 +367,12 @@ async function blobDaemon(): Promise<DaemonClient | null> {
 	try {
 		const client = await daemonClient();
 		if (client.welcome.caps[BLOB_BROKER_KIND] !== BLOB_MODULE_VERSION) {
-			logger.debug("omp daemon has no compatible blob module; using in-process image URL backends");
+			logger.debug("Shob runtime daemon has no compatible blob module; using in-process image URL backends");
 			return null;
 		}
 		return client;
 	} catch (error) {
-		logger.debug("omp daemon unreachable; using in-process image URL backends", { error: errorMessage(error) });
+		logger.debug("Shob runtime daemon unreachable; using in-process image URL backends", { error: errorMessage(error) });
 		return null;
 	}
 }

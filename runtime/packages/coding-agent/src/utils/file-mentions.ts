@@ -7,11 +7,11 @@
  */
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@shob/ai";
 import { AudioError, formatAudioDetails, prepareAudioContent } from "./audio";
 import { audioMimeForPath, isAudioPath } from "./audio-preview";
-import type { EditStore } from "@oh-my-pi/pi-natives";
-import { countNewlines, formatAge, formatBytes, isProbablyBinary, readImageMetadata } from "@oh-my-pi/pi-utils";
+import type { EditStore } from "@shob/natives";
+import { countNewlines, formatAge, formatBytes, isProbablyBinary, readImageMetadata } from "@shob/utils";
 import { splitMentionNamespace } from "../autocomplete/mentions/parse";
 import { normalizeToLF } from "../edit/normalize";
 import type { FileMentionMessage } from "../session/messages";

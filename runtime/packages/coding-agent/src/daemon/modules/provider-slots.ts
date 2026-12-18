@@ -31,9 +31,9 @@
  * @example
  * configureProviderSlotBroker(new DaemonProviderSlots());
  */
-import { configureProviderSlotBroker, hasProviderSlotBroker } from "@oh-my-pi/pi-ai/stream";
-import type { ProviderSlotAcquireOptions, ProviderSlotBroker } from "@oh-my-pi/pi-ai/stream";
-import { getConfigRootDir, isBunTestRuntime, isRecord, logger, toError } from "@oh-my-pi/pi-utils";
+import { configureProviderSlotBroker, hasProviderSlotBroker } from "@shob/ai/stream";
+import type { ProviderSlotAcquireOptions, ProviderSlotBroker } from "@shob/ai/stream";
+import { getConfigRootDir, isBunTestRuntime, isRecord, logger, toError } from "@shob/utils";
 import { lineReader } from "../../irc/mesh-protocol";
 import { daemonClient, openTunnel } from "../client";
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from "../module";

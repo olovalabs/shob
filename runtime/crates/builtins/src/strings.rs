@@ -161,7 +161,7 @@ impl Utility for Strings {
 				let display = name.to_string_lossy();
 				let path = host.resolve(name);
 				match host.fs().metadata(&path) {
-					Err(err) if omp_vfs::is_cancelled(&err) => return 130,
+					Err(err) if shob_vfs::is_cancelled(&err) => return 130,
 					Err(err) if err.kind() == io::ErrorKind::NotFound => {
 						host.error(format!("'{display}': No such file"), 1);
 						continue;
@@ -187,7 +187,7 @@ impl Utility for Strings {
 			match result {
 				Ok(()) => {},
 				Err(ScanError::Cancelled) => return 130,
-				Err(ScanError::Read(err)) if omp_vfs::is_cancelled(&err) => return 130,
+				Err(ScanError::Read(err)) if shob_vfs::is_cancelled(&err) => return 130,
 				Err(ScanError::Read(err)) => {
 					let display = if name == "-" {
 						String::from_utf8_lossy(STDIN_NAME).into_owned()

@@ -6,7 +6,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { SpotlightReason } from "../../tools/details/spotlight";
-import { countNewlines } from "@oh-my-pi/pi-utils";
+import { countNewlines } from "@shob/utils";
 import { fileLines, readTargets, resolveTarget, SOURCE_PATH } from "./command";
 import { bump, noteRank, noteWhy, type Origin, type Run, scoreLines, shifted, spanShares } from "./run";
 import { type LineRun, renderFolds, type SourcePeak, type View } from "./view";

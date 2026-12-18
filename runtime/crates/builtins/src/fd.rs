@@ -1,6 +1,6 @@
-//! In-process `fd` builtin backed by `omp_xfs`, `globset`, and `regex`.
+//! In-process `fd` builtin backed by `shob_xfs`, `globset`, and `regex`.
 //!
-//! Relocated from omp-shell's native implementation. `-x`, `-X`, and `-l`
+//! Relocated from shob-shell's native implementation. `-x`, `-X`, and `-l`
 //! run their commands through the invoking shell ([`exec`]).
 
 mod exec;
@@ -16,12 +16,12 @@ use std::{
 
 use clap::{ArgAction, Parser, ValueEnum};
 use globset::{GlobBuilder, GlobMatcher};
-use omp_xfs::{
+use shob_xfs::{
 	Detail, FileType,
 	ignore::{Match as RuleMatch, Rules},
 	walk::{self, Action, Entry, WalkError, Worker},
 };
-use omp_vfs::Metadata;
+use shob_vfs::Metadata;
 use regex::{Regex, RegexBuilder};
 
 use self::exec::{Exec, ExecArgs};
@@ -432,7 +432,7 @@ struct OwnerMatcher {
 /// What decides, on the walk's workers, whether an entry is kept or its
 /// subtree pruned: every filter but those that need a metadata lookup.
 struct Filter {
-	fs:             omp_vfs::BlockingFs,
+	fs:             shob_vfs::BlockingFs,
 	base_dir:       PathBuf,
 	matcher:        SearchMatcher,
 	excludes:       Excludes,
@@ -486,7 +486,7 @@ impl Filter {
 		self
 			.markers
 			.iter()
-			.any(|name| self.fs.exists(omp_vfs::join_path(dir, Path::new(name))))
+			.any(|name| self.fs.exists(shob_vfs::join_path(dir, Path::new(name))))
 	}
 
 	/// The filters the listing answers: kind, extension, the pattern
@@ -515,7 +515,7 @@ impl Filter {
 /// What the search does with kept entries: the filters that need a metadata
 /// lookup, then printing.
 struct SearchConfig {
-	fs:               omp_vfs::Fs,
+	fs:               shob_vfs::Fs,
 	types:            TypeFilter,
 	owners:           Vec<OwnerMatcher>,
 	/// Matches of the implicit `.` root print without its `./`
@@ -549,7 +549,7 @@ impl AsyncUtility for FdCli {
 		self.ignore_files = self
 			.ignore_files
 			.iter()
-			.map(|path| host.resolve(omp_vfs::absolute_path(&base_dir, path)))
+			.map(|path| host.resolve(shob_vfs::absolute_path(&base_dir, path)))
 			.collect();
 		match search(self, base_dir, host).await {
 			Ok(state) => {
@@ -646,7 +646,7 @@ async fn search(cli: FdCli, base_dir: PathBuf, host: &mut Host) -> io::Result<Se
 			break;
 		}
 		let root = &search_path.resolved;
-		let layer = omp_xfs::Fs::new(&config.fs, root);
+		let layer = shob_xfs::Fs::new(&config.fs, root);
 		let decide = Arc::clone(&filter);
 		let walked = walk::ordered(&layer, root, &opts, move |worker, entry| decide.decide(worker, entry));
 		let mut walk = match walked.await {
@@ -710,7 +710,7 @@ const OUTPUT_HOLD: Duration = Duration::from_millis(10);
 /// The `--ignore-file` rules (none under `--no-ignore`), matched relative to
 /// the base directory.
 async fn read_ignore_files(
-	fs: &omp_vfs::Fs,
+	fs: &shob_vfs::Fs,
 	base_dir: &Path,
 	cli: &FdCli,
 ) -> io::Result<Vec<IgnoreFile>> {
@@ -801,7 +801,7 @@ fn is_executable(metadata: Option<&Metadata>) -> bool {
 }
 
 async fn is_empty_entry(
-	fs: &omp_vfs::Fs,
+	fs: &shob_vfs::Fs,
 	path: &Path,
 	metadata: Option<&Metadata>,
 	filter: &TypeFilter,
@@ -902,9 +902,9 @@ fn resolve_search_paths(
 	Ok(raw_paths
 		.into_iter()
 		.map(|original| {
-			let resolved = host.resolve(omp_vfs::absolute_path(base_dir, &original));
+			let resolved = host.resolve(shob_vfs::absolute_path(base_dir, &original));
 			let display = if cli.absolute_path {
-				omp_vfs::normalize_lexically(&resolved)
+				shob_vfs::normalize_lexically(&resolved)
 			} else if original == Path::new("-") {
 				PathBuf::from("./-")
 			} else {
@@ -1408,12 +1408,12 @@ fn push_path(out: &mut OsString, path: &Path, separator: &str) {
 
 /// The final component (raw, under a URL), or the whole path when it has none.
 fn basename(path: &Path) -> Cow<'_, OsStr> {
-	omp_vfs::file_name(path).unwrap_or(Cow::Borrowed(path.as_os_str()))
+	shob_vfs::file_name(path).unwrap_or(Cow::Borrowed(path.as_os_str()))
 }
 
 /// The parent, `.` for a bare name, or the path itself when it has none.
 fn dirname(path: &Path) -> &Path {
-	match omp_vfs::parent_path(path) {
+	match shob_vfs::parent_path(path) {
 		Some(parent) if parent.is_empty() => Path::new("."),
 		Some(parent) => parent,
 		None => path,

@@ -12,10 +12,10 @@
  * only AWS's own regional host is re-pointed at the resolved region. SigV4 unaffected.
  */
 
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { mapEffortToAnthropicAdaptiveEffort, requireSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { $flag, fetchWithRetry, logger, USER_AGENT } from "@oh-my-pi/pi-utils";
+import type { StandardEffort } from "@shob/catalog/effort";
+import { mapEffortToAnthropicAdaptiveEffort, requireSupportedEffort } from "@shob/catalog/model-thinking";
+import { calculateCost } from "@shob/catalog/models";
+import { $flag, fetchWithRetry, logger, USER_AGENT } from "@shob/utils";
 import { renderDemotedThinking } from "../dialect/demotion";
 import * as AIError from "../error";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";

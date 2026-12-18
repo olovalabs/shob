@@ -115,7 +115,7 @@ jobs:
           binary="$CARGO_TARGET_DIR/$target/release/shob"
           "$binary" --version
           mkdir -p "dist/shob-$target"
-          cp "$binary" README.md assets/omp-LICENSE "dist/shob-$target/"
+          cp "$binary" README.md assets/THIRD-PARTY-RUNTIME-LICENSE "dist/shob-$target/"
           tar cf - -C dist "shob-$target" | gzip -9n > "shob-$target.tar.gz"
           if [[ "$RUNNER_OS" == macOS ]]; then
             shasum -a 256 "shob-$target.tar.gz" > "shob-$target.tar.gz.sha256"
@@ -132,7 +132,7 @@ jobs:
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path "dist/shob-$t" | Out-Null
-          Copy-Item $binary, "README.md", "assets/omp-LICENSE" "dist/shob-$t/"
+          Copy-Item $binary, "README.md", "assets/THIRD-PARTY-RUNTIME-LICENSE" "dist/shob-$t/"
           Compress-Archive -Path "dist/shob-$t" -DestinationPath "shob-$t.zip" -Force
           $zipHash = (Get-FileHash "shob-$t.zip" -Algorithm SHA256).Hash.ToLower()
           $exeHash = (Get-FileHash $binary -Algorithm SHA256).Hash.ToLower()

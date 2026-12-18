@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { OmpErrors, type } from "@oh-my-pi/omptype";
-import type { ProviderFileReference } from "@oh-my-pi/pi-ai";
-import { errorMessage, isEnoent } from "@oh-my-pi/pi-utils";
+import { ShobErrors, type } from "@shob/types";
+import type { ProviderFileReference } from "@shob/ai";
+import { errorMessage, isEnoent } from "@shob/utils";
 import type { RemoteDeleteAction } from "./publication";
 
 /** Model providers whose official APIs support reusable uploaded-file references. */
@@ -145,7 +145,7 @@ function isConsistentEntry(entry: ProviderFileCacheEntry): boolean {
 /** Validate one entry of a persisted provider file cache index; `undefined` when malformed. */
 export function parsePersistedProviderFileEntry(value: unknown): ProviderFileCacheEntry | undefined {
 	const entry = PersistedEntrySchema(value);
-	return entry instanceof OmpErrors || !isConsistentEntry(entry) ? undefined : entry;
+	return entry instanceof ShobErrors || !isConsistentEntry(entry) ? undefined : entry;
 }
 
 /** Return a lowercase SHA-256 digest without retaining the supplied credential. */
@@ -396,7 +396,7 @@ export class ProviderFileCache {
 			return 0;
 		}
 		const checked = PersistedIndexSchema(parsed);
-		if (checked instanceof OmpErrors) {
+		if (checked instanceof ShobErrors) {
 			this.#lastError = "Unsupported or malformed provider file cache index";
 			return 0;
 		}

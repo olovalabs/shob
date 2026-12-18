@@ -1,5 +1,5 @@
-import type { Api, FetchImpl, Model, Usage } from "@oh-my-pi/pi-catalog/types";
-import { type } from "@oh-my-pi/omptype";
+import type { Api, FetchImpl, Model, Usage } from "@shob/catalog/types";
+import { type } from "@shob/types";
 import { type ApiKey, withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { readOpenAIErrorEnvelope } from "../utils/openai-http";

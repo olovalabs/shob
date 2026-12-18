@@ -14,7 +14,7 @@
 
 import type { Database, Statement } from "bun:sqlite";
 import * as path from "node:path";
-import { getStatsDbPath, workerHostEntry } from "@oh-my-pi/pi-utils";
+import { getStatsDbPath, workerHostEntry } from "@shob/utils";
 import { getTimeRangeConfig } from "./aggregator";
 import { initDb } from "./db";
 import { classifyAgentType } from "./parser";
@@ -1823,7 +1823,7 @@ export async function getSpotlightDashboardStats(
 function createSpotlightWorker(): Worker {
 	const hostEntry = workerHostEntry();
 	if (hostEntry) {
-		return new Worker(hostEntry, { type: "module", argv: ["__omp_worker_stats_spotlight"] });
+		return new Worker(hostEntry, { type: "module", argv: ["__shob_worker_stats_spotlight"] });
 	}
 	return new Worker(new URL("./spotlight-worker.ts", import.meta.url).href, { type: "module" });
 }

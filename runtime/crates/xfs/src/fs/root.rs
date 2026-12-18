@@ -14,10 +14,10 @@ use crate::walk::WalkError;
 /// # Errors
 /// The working directory cannot be read.
 pub fn absolute(path: &Path) -> io::Result<PathBuf> {
-	if omp_vfs::is_virtual_path(path) || path.is_absolute() {
+	if shob_vfs::is_virtual_path(path) || path.is_absolute() {
 		return Ok(path.to_path_buf());
 	}
-	Ok(omp_vfs::absolute_path(&std::env::current_dir()?, path))
+	Ok(shob_vfs::absolute_path(&std::env::current_dir()?, path))
 }
 
 /// Canonical spelling of an existing `path` on `fs`, or `path` itself when it
@@ -25,9 +25,9 @@ pub fn absolute(path: &Path) -> io::Result<PathBuf> {
 ///
 /// A canonical form in another scheme (a URL whose provider resolves it to its
 /// backing host file) is ignored, so URL roots keep their URL spelling.
-pub async fn canonical(fs: &omp_vfs::Fs, path: PathBuf) -> PathBuf {
+pub async fn canonical(fs: &shob_vfs::Fs, path: PathBuf) -> PathBuf {
 	match fs.canonicalize(&path).await {
-		Ok(canonical) if omp_vfs::url_scheme(&canonical) == omp_vfs::url_scheme(&path) => canonical,
+		Ok(canonical) if shob_vfs::url_scheme(&canonical) == shob_vfs::url_scheme(&path) => canonical,
 		_ => path,
 	}
 }
@@ -39,7 +39,7 @@ pub async fn canonical(fs: &omp_vfs::Fs, path: PathBuf) -> PathBuf {
 /// [`WalkError::Root`] when the working directory cannot be read, `path`
 /// does not exist, or it is not a directory
 /// ([`io::ErrorKind::NotADirectory`]).
-pub async fn resolve_dir(fs: &omp_vfs::Fs, path: &Path) -> Result<PathBuf, WalkError> {
+pub async fn resolve_dir(fs: &shob_vfs::Fs, path: &Path) -> Result<PathBuf, WalkError> {
 	let root_error = |error| WalkError::Root { path: path.to_path_buf(), error };
 	let root = absolute(path).map_err(root_error)?;
 	let metadata = fs.metadata(&root).await.map_err(root_error)?;
@@ -65,7 +65,7 @@ mod tests {
 		std::fs::create_dir_all(root.join("real")).unwrap();
 		std::fs::write(root.join("file.txt"), "x").unwrap();
 		std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
-		let fs = omp_vfs::Fs::native();
+		let fs = shob_vfs::Fs::native();
 		let linked = resolve_dir(&fs, &root.join("link")).await;
 		let file = resolve_dir(&fs, &root.join("file.txt")).await;
 		let missing = resolve_dir(&fs, &root.join("missing")).await;

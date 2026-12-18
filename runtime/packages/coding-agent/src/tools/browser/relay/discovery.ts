@@ -1,7 +1,7 @@
 /** Per-user discovery for terminal clients; sidebar chats never publish an endpoint. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getBrowserRelayInstallRegistryFile } from "@oh-my-pi/pi-utils/dirs";
+import { getBrowserRelayInstallRegistryFile } from "@shob/utils/dirs";
 import { getWslNetworkingMode } from "./wsl-networking";
 
 function discoveryDir(): string {

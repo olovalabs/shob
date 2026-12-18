@@ -18,7 +18,7 @@ use std::{
 use crate::openfile::OpenFile;
 use clap::{ArgMatches, Command, CommandFactory, FromArgMatches, Parser, error::ErrorKind};
 use jaq_json::Val;
-use omp_vfs::BlockingFs;
+use shob_vfs::BlockingFs;
 
 use crate::host::{Host, Utility};
 
@@ -489,7 +489,7 @@ mod filter {
 		ValT as _,
 		input::{self, Inputs, RcIter},
 	};
-	use omp_vfs::BlockingFs;
+	use shob_vfs::BlockingFs;
 
 	use super::{Error, Session, Val, output, read};
 
@@ -727,7 +727,7 @@ def tonumber: tonumber_;
 
 		let default = ["~/.jq", "$ORIGIN/../lib/jq", "$ORIGIN/../lib"].map(PathBuf::from);
 		let lib_dirs = if paths.is_empty() { &default[..] } else { paths };
-		let origin = omp_vfs::parent_path(path).filter(|p| !p.as_os_str().is_empty());
+		let origin = shob_vfs::parent_path(path).filter(|p| !p.as_os_str().is_empty());
 		let origin = origin.unwrap_or(Path::new("."));
 		let origin = fs.canonicalize(origin).unwrap_or_else(|_| origin.to_path_buf());
 		let linker = Linker { fs: fs.clone(), lib_dirs: lib_dirs.to_vec(), origin };
@@ -870,7 +870,7 @@ def tonumber: tonumber_;
 		let lib_origin = if import.main {
 			linker.origin.clone()
 		} else {
-			omp_vfs::parent_path(import.parent).map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+			shob_vfs::parent_path(import.parent).map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 		};
 		let search = import.meta.as_ref().and_then(|m| m.get("search"));
 		let dirs: Vec<Option<&Path>> = match search {
@@ -1098,7 +1098,7 @@ mod read {
 	};
 
 	use jaq_json::read::{Flags, Parser, utf8};
-	use omp_vfs::BlockingFs;
+	use shob_vfs::BlockingFs;
 
 	use super::{Cli, Val};
 
@@ -3077,7 +3077,7 @@ mod tests {
 		let path = dir.path().join("in.json");
 		let json = format!("[{}]", vec!["1"; 8192].join(","));
 		std::fs::write(&path, &json).expect("write input");
-		let loaded = super::read::load_file(&omp_vfs::BlockingFs::native(), &path).expect("load");
+		let loaded = super::read::load_file(&shob_vfs::BlockingFs::native(), &path).expect("load");
 		std::fs::File::options()
 			.write(true)
 			.open(&path)

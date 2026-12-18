@@ -17,9 +17,9 @@ import {
 	relativePathWithinNormalizedRoot,
 	resolveEquivalentPath,
 	tryAcquireFileLock,
-} from "@oh-my-pi/pi-utils";
-import { getDbBusyTimeoutMs } from "@oh-my-pi/pi-utils/env";
-import { CliUsageError } from "@oh-my-pi/pi-utils/cli";
+} from "@shob/utils";
+import { getDbBusyTimeoutMs } from "@shob/utils/env";
+import { CliUsageError } from "@shob/utils/cli";
 import { mapWithConcurrencyLimit } from "../task/parallel";
 import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE, LOCAL_ROOT_DIR } from "./artifacts-dir-entries";
 import { readSessionHeaderPrefix, type SessionHeaderPrefix } from "./session-header-id";
@@ -517,7 +517,7 @@ function affectsOwner(
 /** How a project move treats the filesystem; see {@link ProjectMoveOptions.virtual}. */
 export interface ProjectMoveOptions {
 	/**
-	 * Rebase OMP's saved state to the new location without touching the directory:
+	 * Rebase Shob's saved state to the new location without touching the directory:
 	 * the caller already moved it, so `source` may be gone and `destination` may
 	 * already exist. Sessions merge into a destination's existing session folders;
 	 * an entry name present in both refuses the move.
@@ -525,7 +525,7 @@ export interface ProjectMoveOptions {
 	virtual?: boolean;
 }
 
-/** Move a directory and its current profile's local OMP session state without rewriting conversation text. */
+/** Move a directory and its current profile's local Shob session state without rewriting conversation text. */
 export async function moveProject(
 	source: string,
 	destination: string,
@@ -585,7 +585,7 @@ export async function moveProject(
 		...stores.map(([, file]) => file),
 	]) {
 		const canonical = physicalPath(internal);
-		if (rebase(canonical) !== canonical) throw new CliUsageError("Cannot move the active OMP profile directory");
+		if (rebase(canonical) !== canonical) throw new CliUsageError("Cannot move the active Shob profile directory");
 	}
 
 	await fs.promises.mkdir(sessions, { recursive: true });
@@ -602,7 +602,7 @@ export async function moveProject(
 	const marker = path.join(sessions, ".project-move-incomplete.json");
 	try {
 		if (await lstat(marker))
-			throw new CliUsageError(`A previous OMP project move was interrupted; inspect ${marker} before retrying`);
+			throw new CliUsageError(`A previous project move was interrupted; inspect ${marker} before retrying`);
 		const active = broker?.owners ?? [];
 		let plan = await planSessions(roots, sessions, rebase, virtual, active);
 		const paths = new Map<string, string>();
@@ -695,7 +695,7 @@ export async function moveProject(
 		const transcriptDb = getTranscriptIndexDbPath();
 		if (await lstat(transcriptDb)) {
 			const indexLock = tryAcquireFileLock(`${transcriptDb}.sync`);
-			if (!indexLock) throw new CliUsageError("OMP transcript indexing is in progress; retry shortly");
+			if (!indexLock) throw new CliUsageError("Shob transcript indexing is in progress; retry shortly");
 			locks.push(indexLock);
 		}
 		// The copy lands beside the destination so publishing it stays an atomic rename.
@@ -795,7 +795,7 @@ export async function moveProject(
 		}
 		if (hasFsCode(err, "EXDEV"))
 			throw new CliUsageError(
-				"Source and destination are on different mounts; move the directory yourself, then run `omp mv --virtual`",
+				"Source and destination are on different mounts; move the directory yourself, then reconnect its session in Shob",
 			);
 		throw err;
 	} finally {

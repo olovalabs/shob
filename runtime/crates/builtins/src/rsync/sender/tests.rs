@@ -103,10 +103,10 @@ impl Source for Fake {
 		&mut self.codec
 	}
 
-	fn open_file(&self, ndx: i32, _flists: &Flists) -> io::Result<(omp_vfs::File, omp_vfs::Metadata)> {
+	fn open_file(&self, ndx: i32, _flists: &Flists) -> io::Result<(shob_vfs::File, shob_vfs::Metadata)> {
 		let file = std::fs::File::open(self.dir.join(self.names[ndx as usize]))?;
 		let meta = file.metadata()?;
-		Ok((omp_vfs::File::from(file), omp_vfs::Metadata::from(meta)))
+		Ok((shob_vfs::File::from(file), shob_vfs::Metadata::from(meta)))
 	}
 
 	fn remove_source(&mut self, ndx: i32, _flists: &Flists, dest: Option<(u64, u64)>) -> Result<(), RsyncError> {

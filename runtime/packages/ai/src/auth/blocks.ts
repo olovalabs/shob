@@ -1,4 +1,4 @@
-import { getAgentDbPath, logger, sanitizeText } from "@oh-my-pi/pi-utils";
+import { getAgentDbPath, logger, sanitizeText } from "@shob/utils";
 import type { Provider, ServiceTier } from "../types";
 import type { CredentialRankingContext, CredentialRankingStrategy, UsageReport } from "../usage";
 import type { RankingStrategyResolver } from "../usage/registry";

@@ -1,4 +1,4 @@
-import { isRecord, readLines } from "@oh-my-pi/pi-utils";
+import { isRecord, readLines } from "@shob/utils";
 
 /** A non-empty string field of a foreign record. */
 export function stringField(record: Record<string, unknown>, key: string): string | undefined {

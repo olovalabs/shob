@@ -1,5 +1,5 @@
 // Snapcompact frame variant residue. Lineage rules live in classes/*.kdl;
-// readers without one take their wire API's default in `@oh-my-pi/snapcompact`
+// readers without one take their wire API's default in `@shob/snapcompact`
 // (Claude's `11on16-bw` on Anthropic Messages and Bedrock, `8on22-bw` elsewhere).
 
 // residue: rows the taxonomy leaves unclassified, whose names state a Kimi or

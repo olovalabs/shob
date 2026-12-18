@@ -1,5 +1,5 @@
-import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
-import { type } from "@oh-my-pi/omptype";
+import type { Api, Model } from "@shob/catalog/types";
+import { type } from "@shob/types";
 import { withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import {

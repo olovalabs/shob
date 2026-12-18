@@ -8,7 +8,7 @@
  * {@link SpawnRun.attach}, and the latest progress update replays on attach so
  * a run that advanced before adoption is not rendered as pending.
  */
-import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult, AgentToolUpdateCallback } from "@shob/agent-core";
 import type { TaskToolDetails } from "./task-details";
 import { TextTap } from "../job-widgets/text-tap";
 import { TOOLS_SOURCE_ID } from "../job-widgets/types";

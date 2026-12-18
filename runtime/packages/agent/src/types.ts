@@ -20,9 +20,9 @@ import type {
 	ToolResultProviderMetadata,
 	TSchema,
 	UserContentBlock,
-} from "@oh-my-pi/pi-ai";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
-import type { HarmonyAuditEvent } from "@oh-my-pi/pi-ai/utils/harmony-leak";
+} from "@shob/ai";
+import type { Dialect } from "@shob/ai/dialect";
+import type { HarmonyAuditEvent } from "@shob/ai/utils/harmony-leak";
 import type { AppendOnlyContextManager } from "./append-only-context";
 import type { AgentRunCoverage, AgentRunSummary } from "./run-collector";
 import type { InheritedToolDescriptions } from "./inherited-tool-descriptions";
@@ -769,7 +769,7 @@ export interface ToolCallContext {
 	 * Settles once every earlier call of this batch that `matches` has finished; `undefined` when none does, so a
 	 * tool with nothing to wait for stays synchronous. The calls of one message start together, so a tool whose
 	 * result depends on an earlier call's effect waits here, e.g. a read for the shell commands before it
-	 * (`effectWaitsFor` in `@oh-my-pi/pi-ai` is the shared rule). Never rejects; race it against the call's abort
+	 * (`effectWaitsFor` in `@shob/ai` is the shared rule). Never rejects; race it against the call's abort
 	 * signal.
 	 */
 	earlierSettled?(matches: (call: EarlierToolCall) => boolean): Promise<void> | undefined;

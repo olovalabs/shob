@@ -5,7 +5,7 @@ package(default_visibility = ["//visibility:public"])
 
 exports_files(["Cargo.toml"])
 
-# napi-free word-completion engines (personal n-gram, SmolLM2). pi_natives
+# napi-free word-completion engines (personal n-gram, SmolLM2). shob_natives
 # wraps them in the `TextPredictor` N-API class served by the text-prediction
 # daemon.
 rust_library(
@@ -19,7 +19,7 @@ rust_library(
         "src/**/*.txt",
         "data/*.bin.zst",
     ]),
-    crate_name = "omp_predict",
+    crate_name = "shob_predict",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "17.1.5",

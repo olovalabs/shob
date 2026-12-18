@@ -245,7 +245,7 @@ fn typed_row(value: &Value) -> Option<Row> {
     })
 }
 
-/// Older OMP responses print location rows as `path:line:column`.
+/// Older Shob responses print location rows as `path:line:column`.
 /// Extract only a coordinate at a whole row boundary, never incidental filenames in prose.
 fn location_row(text: &str) -> Option<Row> {
     let text = text.strip_prefix("  ")?;
@@ -277,7 +277,7 @@ fn source_preview(text: &str) -> Option<String> {
     brief(&text.replace('\t', "    "), 240)
 }
 
-/// Match OMP's exact location + indented context format. Nearby context is not a hit.
+/// Match Shob's exact location + indented context format. Nearby context is not a hit.
 /// This augments typed rows without rereading source (which may have changed since the search).
 fn text_locations(output: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
@@ -962,7 +962,7 @@ pub(crate) fn preview(
             report.rows.len(),
             action_noun(&report.action, total),
             if report.backend_truncated {
-                " · OMP limited this result"
+                " · Shob limited this result"
             } else {
                 " here; see raw output"
             },

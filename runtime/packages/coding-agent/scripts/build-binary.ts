@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { embeddedAddonFiles } from "../../natives/scripts/embed-native";
 import { version } from "../../utils/package.json" with { type: "json" };
 import { createJsonParsePlugin } from "./json-parse-plugin";
-import { createLegacyPiVirtualModulePlugin } from "./legacy-pi-virtual-module";
+import { createLegacyPiVirtualModulePlugin } from "./extension-module-registry";
 
 const outfile = process.argv[2];
 const library = Bun.env.SHOB_NATIVE_LIBRARY;
@@ -23,7 +23,7 @@ const result = await Bun.build({
 	format: "esm",
 	// Keep default release downloads compact. Local builders can trade size
 	// for lower startup latency without changing the runtime protocol.
-	bytecode: Bun.env.SHOB_OMP_BYTECODE === "1",
+	bytecode: Bun.env.SHOB_RUNTIME_BYTECODE === "1",
 	splitting: true,
 	// Same-named facade chunks can have identical contents; include their source directories.
 	naming: { chunk: "chunks/[dir]/[name]-[hash].[ext]" },
@@ -32,7 +32,7 @@ const result = await Bun.build({
 	compile: {
 		outfile,
 		executablePath: process.execPath,
-		execArgv: [`--user-agent=omp/${version}`],
+		execArgv: [`--user-agent=shob/${version}`],
 		autoloadBunfig: false,
 		autoloadDotenv: false,
 		autoloadTsconfig: false,

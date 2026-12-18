@@ -1,4 +1,4 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@shob/ai";
 import { sanitizeDisplayText } from "../extensibility/inventory/display-text";
 
 export interface BtwHistoryTurn {

@@ -8,7 +8,7 @@
  * and every remote send fails with a clear receipt.
  */
 import type { IrcDeliveryReceipt } from "./irc-types";
-import { isRecord, logger, toError } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, toError } from "@shob/utils";
 import type { AgentSession } from "../session/agent-session";
 import { canonicalProjectDir, daemonClient } from "../daemon/client";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE } from "../daemon/protocol";
@@ -144,7 +144,7 @@ export class AgentMesh {
 			return Promise.resolve({
 				to: address,
 				outcome: "failed",
-				error: `No live omp instance with pid ${to.pid}.`,
+				error: `No live Shob instance with pid ${to.pid}.`,
 			});
 		}
 		this.#wakes.sent(to.pid);

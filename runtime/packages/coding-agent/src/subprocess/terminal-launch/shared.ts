@@ -1,4 +1,4 @@
-import { ptree } from "@oh-my-pi/pi-utils";
+import { ptree } from "@shob/utils";
 import {
 	TerminalLaunchError,
 	type TerminalLaunchCliResult,

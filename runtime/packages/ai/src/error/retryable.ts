@@ -1,4 +1,4 @@
-import { hasTransientErrnoCode, isRetryableError, isUnexpectedSocketCloseMessage } from "@oh-my-pi/pi-utils";
+import { hasTransientErrnoCode, isRetryableError, isUnexpectedSocketCloseMessage } from "@shob/utils";
 import { getHeadersFromError, getShouldRetryFromHeaders } from "../utils/retry-after";
 import {
 	ALIYUN_MM_GATEWAY_PATTERN,

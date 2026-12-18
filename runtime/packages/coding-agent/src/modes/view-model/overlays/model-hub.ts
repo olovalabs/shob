@@ -1,4 +1,4 @@
-import type { CredentialsApi, KeysApi, Model } from "@oh-my-pi/pi-ai";
+import type { CredentialsApi, KeysApi, Model } from "@shob/ai";
 import { type ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import type { ModelBrowserRegistry, ModelBrowserSource } from "./model-browser";
 

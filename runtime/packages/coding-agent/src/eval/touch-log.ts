@@ -5,15 +5,15 @@
  * The host registers a {@link TouchSession} for the cell's route in the shared daemon. Before the
  * cell's runtime changes a path it sends the route and path, then waits for the host to snapshot it:
  * a Python kernel through its hook
- * (`touch-hook/_omp_pyhook.py`), the JS worker through its wrapped `node:fs` and `Bun` writes
+ * (`touch-hook/_shob_pyhook.py`), the JS worker through its wrapped `node:fs` and `Bun` writes
  * (`js/shared/file-tracking.ts`), and the Python, Node and Bun programs either starts through the same
  * hook (`touch-hook/env.ts`). The ovnfs CLI forwards the channel to its daemon for the writes it requests.
  * The host compares each snapshot with what the path holds once the cell
  * ends ({@link CellTouchLog.record}), or midway when a call reads the change journal
  * ({@link CellTouchLog.sync}).
  */
-import { type ShellFileChange, TouchSession } from "@oh-my-pi/pi-natives";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type ShellFileChange, TouchSession } from "@shob/natives";
+import { logger } from "@shob/utils";
 import { shellChangeSnapshots } from "../commit/selective/journal";
 import { openDaemonTouch } from "../daemon/touch-client";
 import { getFileChangePrivacy } from "../exec/file-change-privacy";

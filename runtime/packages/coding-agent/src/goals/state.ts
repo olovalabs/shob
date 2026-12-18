@@ -1,5 +1,5 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { stableStringifyJson } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@shob/agent-core";
+import { stableStringifyJson } from "@shob/utils";
 import { type Goal } from "../tools/details/goal";
 import type { UsageStatistics } from "../session/session-entries";
 

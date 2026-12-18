@@ -23,7 +23,7 @@ use std::{
 };
 
 use clap::{ArgAction, Parser};
-use omp_vfs::BlockingFs;
+use shob_vfs::BlockingFs;
 
 use crate::host::{Host, Utility};
 
@@ -390,7 +390,7 @@ enum Unopenable {
 /// - A URL the filesystem does not serve (`https://…`) opens as written.
 fn target(fs: &BlockingFs, operand: &str, path: PathBuf) -> Result<Target, Unopenable> {
 	let other = |err: io::Error| Unopenable::Other(format!("{operand}: {err}"));
-	if !omp_vfs::is_virtual_path(&path) {
+	if !shob_vfs::is_virtual_path(&path) {
 		let file = fs.backing_path(&path).map_err(other)?.unwrap_or(path);
 		return if file.symlink_metadata().is_ok() {
 			Ok(Target::File(file))
@@ -427,7 +427,7 @@ fn target(fs: &BlockingFs, operand: &str, path: PathBuf) -> Result<Target, Unope
 /// The host file `operand` names, for an application's standard stream: the
 /// resolved `path` itself, or the file an internal URL aliases.
 fn host_file(fs: &BlockingFs, operand: &str, path: PathBuf) -> Result<PathBuf, String> {
-	let virtual_path = omp_vfs::is_virtual_path(&path);
+	let virtual_path = shob_vfs::is_virtual_path(&path);
 	if virtual_path && fs.is_native() {
 		return Err(format!("{operand}: not a file"));
 	}
@@ -458,7 +458,7 @@ fn reads_as_url(operand: &str) -> bool {
 /// rendered resources are Markdown.
 fn save_copy(url: &Path, contents: &[u8]) -> io::Result<PathBuf> {
 	let spelled = url.to_string_lossy();
-	let scheme = omp_vfs::url_scheme(url).unwrap_or("resource");
+	let scheme = shob_vfs::url_scheme(url).unwrap_or("resource");
 	let below = spelled.get(scheme.len() + 3..).unwrap_or_default();
 	let segment = below
 		.split(['?', '#'])
@@ -521,7 +521,7 @@ mod tests {
 	use std::sync::Arc;
 
 	use async_trait::async_trait;
-	use omp_vfs::{FileHandle, FileKind, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
+	use shob_vfs::{FileHandle, FileKind, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
 
 	use super::*;
 
@@ -697,7 +697,7 @@ mod tests {
 	#[async_trait]
 	impl FileSystem for Urls {
 		fn is_native_local(&self, path: &Path) -> bool {
-			!omp_vfs::is_virtual_path(path)
+			!shob_vfs::is_virtual_path(path)
 		}
 
 		async fn backing_path(&self, path: &Path) -> io::Result<Option<PathBuf>> {
@@ -711,11 +711,11 @@ mod tests {
 			Ok(None)
 		}
 
-		async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<omp_vfs::File> {
+		async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<shob_vfs::File> {
 			if !Self::rendered(path) {
 				return Err(io::ErrorKind::NotFound.into());
 			}
-			Ok(omp_vfs::File::from_handle(Page { pos: parking_lot::Mutex::new(0) }))
+			Ok(shob_vfs::File::from_handle(Page { pos: parking_lot::Mutex::new(0) }))
 		}
 
 		async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
@@ -775,7 +775,7 @@ mod tests {
 	fn file_backed_urls_open_their_host_file() {
 		let dir = tempfile::tempdir().expect("tempdir");
 		std::fs::write(dir.path().join("report.html"), "<p>hi</p>").expect("write");
-		let fs = omp_vfs::Fs::new(Arc::new(Urls { root: dir.path().to_path_buf() })).blocking();
+		let fs = shob_vfs::Fs::new(Arc::new(Urls { root: dir.path().to_path_buf() })).blocking();
 		assert_eq!(
 			resolve(&fs, "local://report.html"),
 			Ok(Target::File(dir.path().join("report.html")))
@@ -803,7 +803,7 @@ mod tests {
 	/// be mistaken for one.
 	#[test]
 	fn rendered_urls_open_a_saved_copy_and_foreign_urls_stay_urls() {
-		let fs = omp_vfs::Fs::new(Arc::new(Urls { root: PathBuf::from("/nonexistent") })).blocking();
+		let fs = shob_vfs::Fs::new(Arc::new(Urls { root: PathBuf::from("/nonexistent") })).blocking();
 		for (url, name) in [("agent://Worker", "Worker.md"), ("agent://Worker/notes.txt", "notes.txt")] {
 			let Ok(Target::File(copy)) = resolve(&fs, url) else {
 				panic!("{url} should open a saved copy");
@@ -822,7 +822,7 @@ mod tests {
 		);
 		// A shell with no provider has no internal URLs: everything is the desktop's.
 		assert_eq!(
-			resolve(&omp_vfs::Fs::native().blocking(), "local://report.html"),
+			resolve(&shob_vfs::Fs::native().blocking(), "local://report.html"),
 			Ok(Target::Url("local://report.html".into()))
 		);
 	}

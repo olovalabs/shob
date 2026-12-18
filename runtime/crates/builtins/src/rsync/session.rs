@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use omp_vfs::BlockingFs;
+use shob_vfs::BlockingFs;
 
 use crate::host::{ChildEnv, Host, ShellPaths, StreamWriter, os_bytes_lossy};
 use crate::rsync::flists::lock;
@@ -426,7 +426,7 @@ impl HostIo {
 /// (`host://abs/path`), so it stays a remote host spec.
 fn routes_locally(fs: &BlockingFs, p: &OsStr) -> bool {
 	let path = Path::new(p);
-	let Some(scheme) = omp_vfs::url_scheme(path) else { return false };
+	let Some(scheme) = shob_vfs::url_scheme(path) else { return false };
 	if fs.is_native_local(path) || fs.symlink_metadata(path).is_ok() {
 		return true;
 	}

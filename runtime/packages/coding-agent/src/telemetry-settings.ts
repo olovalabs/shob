@@ -4,7 +4,7 @@
  */
 import { register } from "./config/registry";
 
-/** Whether OMP may register process-global OTLP exporters. */
+/** Whether Shob may register process-global OTLP exporters. */
 export const cfgTelemetryOtlpExportEnabled = register({
 	id: "telemetry.otlpExportEnabled",
 	type: "boolean",

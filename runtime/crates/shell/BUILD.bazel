@@ -34,11 +34,11 @@ rust_library(
         # The warm Python spare's bootstrap (`warm.rs` `include_str!`).
         "src/sys/spawn/unix/warm/boot.py",
     ]),
-    crate_name = "omp_shell",
+    crate_name = "shob_shell",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     rustc_flags = select({
-        # Cargo.toml `[profile.dev.package.omp-shell]`: the bash engine's
+        # Cargo.toml `[profile.dev.package.shob-shell]`: the bash engine's
         # unoptimized frames overflow the 2 MiB test-thread stack before its
         # recursion limits hit.
         "//bazel:fastbuild": ["-Copt-level=1"],
@@ -91,7 +91,7 @@ rust_test(
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro_dev = True),
     rustc_flags = select({
-        # Cargo.toml `[profile.dev.package.omp-shell]`: the bash engine's
+        # Cargo.toml `[profile.dev.package.shob-shell]`: the bash engine's
         # unoptimized frames overflow the 2 MiB test-thread stack before its
         # recursion limits hit.
         "//bazel:fastbuild": ["-Copt-level=1"],

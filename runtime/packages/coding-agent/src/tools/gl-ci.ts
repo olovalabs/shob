@@ -1,6 +1,6 @@
 import { scheduler } from "node:timers/promises";
-import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult, AgentToolUpdateCallback } from "@shob/agent-core";
+import { logger } from "@shob/utils";
 import { mapWithConcurrencyLimit } from "../task/parallel";
 import { gitlab } from "../utils/gitlab";
 import type {

@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import { type } from "@shob/types";
+import type { AgentToolResult } from "@shob/agent-core";
 import {
 	type GeneratedImage,
 	generateImage,
@@ -9,11 +9,11 @@ import {
 	type ImageGenerationResult,
 	isImageGenerationApi,
 	type Model,
-} from "@oh-my-pi/pi-ai";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
+} from "@shob/ai";
+import { ProviderHttpError } from "@shob/ai/error";
 import { ToolError } from "./tool-errors";
-import { getEffectiveTokenCost } from "@oh-my-pi/pi-catalog/models";
-import { isEnoent, logger, parseImageMetadata, prompt, ptree, truncate, untilAborted } from "@oh-my-pi/pi-utils";
+import { getEffectiveTokenCost } from "@shob/catalog/models";
+import { isEnoent, logger, parseImageMetadata, prompt, ptree, truncate, untilAborted } from "@shob/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { type RoleChainCandidate, resolveModelRoleValue, resolveRoleChain } from "../config/model-resolver";
 import { roleCandidatePool } from "../config/model-roles";

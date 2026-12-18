@@ -45,7 +45,7 @@ struct Process {
 
 impl Process {
 	fn of(pid: libc::pid_t) -> Option<Self> {
-		let info = omp_builtins::proc_sys::bsdinfo(pid)?;
+		let info = shob_builtins::proc_sys::bsdinfo(pid)?;
 		Some(Self { pid, started: (info.pbi_start_tvsec, info.pbi_start_tvusec) })
 	}
 }

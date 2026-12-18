@@ -8,7 +8,7 @@
  * instance, so nested `\textbf` closes and re-opens bold while a color
  * change simply switches color.
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { segmentGraphemes } from "@shob/utils/graphemes";
 import type { LatexOptions } from "../latex";
 import type { ColorSpec, FontName, MathNode, StyleChange } from "./parse";
 import { fontGlyph, SUBSCRIPTS, SUPERSCRIPTS, VULGAR_FRACTIONS } from "./symbols";

@@ -3,8 +3,8 @@
  *
  * Agents are embedded at build time via Bun's import with { type: "text" }.
  */
-import { Effort } from "@oh-my-pi/pi-ai";
-import { parseFrontmatter, prompt, SourceParseError } from "@oh-my-pi/pi-utils";
+import { Effort } from "@shob/ai";
+import { parseFrontmatter, prompt, SourceParseError } from "@shob/utils";
 import { parseAgentFields } from "../discovery/helpers";
 // Embed agent markdown files at build time
 import agentFrontmatterTemplate from "../prompts/agents/frontmatter.md" with { type: "text" };

@@ -1,5 +1,5 @@
-import type { DesktopRosterWindow } from "@oh-my-pi/pi-natives";
-import { desktopWindowRoster } from "@oh-my-pi/pi-natives/desktop";
+import type { DesktopRosterWindow } from "@shob/natives";
+import { desktopWindowRoster } from "@shob/natives/desktop";
 import { ToolError } from "../tool-errors";
 import {
 	type ChromeDialogKind,
@@ -20,7 +20,7 @@ const DISMISS: Record<string, true> = { escape: true, esc: true, close: true, di
 const CLOSE_WAIT_MS = 600;
 const CLOSE_POLL_MS = 50;
 
-/** One browser popup over omp's tabs, as `browser.chromeDialogs()` lists it. */
+/** One browser popup over Shob's tabs, as `browser.chromeDialogs()` lists it. */
 export interface ChromeDialog {
 	/** The popup's window id, for `browser.answerChromeDialog`. */
 	id: string;
@@ -56,7 +56,7 @@ const nativeSources: ChromeDialogSources = {
 	withAx: withPopupAx,
 };
 
-/** The browser popups on screen over omp's tabs, with what macOS accessibility reads of them. */
+/** The browser popups on screen over Shob's tabs, with what macOS accessibility reads of them. */
 export async function listChromeDialogs(sources: ChromeDialogSources = nativeSources): Promise<ChromeDialog[]> {
 	return await withAccessibility(sources, "browser.chromeDialogs()", ax => readDialogs(ax, sources));
 }
@@ -76,7 +76,7 @@ export async function answerChromeDialog(
 		if (!dialog) {
 			const open = dialogs.map(entry => `${entry.id} (${entry.kind})`).join(", ");
 			throw new ToolError(
-				`No browser popup ${id} is open over omp's tabs${open ? `; open: ${open}` : ""}. browser.chromeDialogs() lists them.`,
+				`No browser popup ${id} is open over Shob's tabs${open ? `; open: ${open}` : ""}. browser.chromeDialogs() lists them.`,
 			);
 		}
 		const wanted = buttonKey(button);
@@ -114,7 +114,7 @@ async function withAccessibility<T>(
 	return await sources.withAx(async ax => {
 		if (!ax.granted) {
 			throw new ToolError(
-				`${helper} reads the browser's popups through macOS Accessibility, which this omp process is not allowed: grant its terminal (or omp) access in System Settings › Privacy & Security › Accessibility.`,
+				`${helper} reads the browser's popups through macOS Accessibility, which this Shob process is not allowed: grant its terminal (or omp) access in System Settings › Privacy & Security › Accessibility.`,
 			);
 		}
 		return await use(ax);

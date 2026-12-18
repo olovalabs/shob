@@ -4,7 +4,7 @@
  * Uses the embedded bash engine through native bindings for shell
  * execution.
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@shob/ai";
 import {
 	hasSeccompTracking,
 	type HeldProcess,
@@ -18,14 +18,14 @@ import {
 	type ShellFilesystem,
 	type ShellRunResult,
 	type ShellSpeech,
-} from "@oh-my-pi/pi-natives";
-import { isShellTrace, type ShellTrace } from "@oh-my-pi/pi-wire";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@shob/natives";
+import { isShellTrace, type ShellTrace } from "@shob/wire";
+import { logger } from "@shob/utils";
 import { formatOutputIncompleteNotice, formatTimeoutNotice } from "../tools/details/bash";
 import { formatRawOutputNotice } from "../tools/output-meta-format";
-import { $env } from "@oh-my-pi/pi-utils/env";
-import { isCmdShell, isExecutable, type ShellConfig } from "@oh-my-pi/pi-utils/procmgr";
-import { TerminalQueryResponder } from "@oh-my-pi/pi-utils/vterm";
+import { $env } from "@shob/utils/env";
+import { isCmdShell, isExecutable, type ShellConfig } from "@shob/utils/procmgr";
+import { TerminalQueryResponder } from "@shob/utils/vterm";
 import { Settings } from "../config/settings";
 import type { MinimizedMeta } from "../tools/output-meta-format";
 import { type ArtifactAllocator, OutputSink, type OutputSummary } from "../tools/streaming-output";
@@ -133,7 +133,7 @@ export interface BashExecutorOptions {
 	 */
 	streams?: PipeStreams;
 	/**
-	 * Receives the embedded shell's live trace of the command (omp-shell's
+	 * Receives the embedded shell's live trace of the command (shob-shell's
 	 * `RunTrace` snapshot) every {@link TRACE_POLL_MS} while it changed, and
 	 * once more after the run settles. The PTY path never calls it.
 	 */
@@ -1048,7 +1048,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				timeoutTimer = setTimeout(onDeadline, nextMs);
 				return;
 			}
-			// Explicit timeouts are enforced inside omp-natives via `timeoutMs`.
+			// Explicit timeouts are enforced inside shob-natives via `timeoutMs`.
 			// Give native cancellation time to flush pipeline output and drain the
 			// N-API bridge before this result-only watchdog gives up on the run.
 			if (!nativeOwnsTimeout) {

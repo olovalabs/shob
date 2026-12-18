@@ -1,4 +1,4 @@
-import { BROWSER_ACCEPT_ENCODING, chromeUserAgent, HeaderGenerator, latestMajor } from "@oh-my-pi/pi-utils/headers";
+import { BROWSER_ACCEPT_ENCODING, chromeUserAgent, HeaderGenerator, latestMajor } from "@shob/utils/headers";
 
 const generator = new HeaderGenerator({
 	browserListQuery: "last 3 versions",

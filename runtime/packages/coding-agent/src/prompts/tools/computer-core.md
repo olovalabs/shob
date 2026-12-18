@@ -7,9 +7,9 @@ Control the host desktop from JavaScript or Python Eval with the global `compute
 - Use `win.screenshot()` for canvases and custom-drawn controls. Click `x,y` are pixels of the latest full screenshot of the same target; `zoom` never changes that frame, and AX coordinates are global, never mix them.
 - Verify every UI change with a fresh `ax()` or screenshot. A `StaleRef` means re-read the tree, never guess a ref.
 {% if takeover == "always" %}
-- omp takes over every window and element input call, real pointer and keyboard that the user's Escape stops. Input helpers take no `takeover` option.
+- Shob takes over every window and element input call, real pointer and keyboard that the user's Escape stops. Input helpers take no `takeover` option.
 {% elif takeover == "foreground" %}
-- omp takes over input to a window the user has in front; other input runs in the background, and reruns in takeover when the background route is unavailable. Input helpers take no `takeover` option.
+- Shob takes over input to a window the user has in front; other input runs in the background, and reruns in takeover when the background route is unavailable. Input helpers take no `takeover` option.
 {% elif takeover == "refuse" %}
 - Input runs in the background and never takes over. `{ takeover: true }` is refused; when the background route fails, use AX or tell the user the step needs their screen.
 {% else %}

@@ -128,7 +128,7 @@ impl AppState {
         images: Arc<[serde_json::Value]>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if crate::omp_runtime::local_desktop::command(&prompt).is_some() {
+        if crate::shob_runtime::local_desktop::command(&prompt).is_some() {
             return false;
         }
         if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
@@ -465,11 +465,11 @@ impl AppState {
                 && !self.bots.contains_key(&session.uid)
                 && self.sidebar_thread_state(&session.uid).title.is_none()
                 && !self.sidebar_thread_rename.as_ref().is_some_and(|rename| rename.session_id == session.id))
-            .and_then(|model| crate::pi_tasks::SessionTitleRequest::spawn(
+            .and_then(|model| crate::agent_tasks::SessionTitleRequest::spawn(
                 self.agent_working_directory_ref(pane),
                 &agent_model_selector(model),
                 prompt,
-                crate::pi_tasks::TitleMode::Automatic,
+                crate::agent_tasks::TitleMode::Automatic,
                 agent_bridge::signal_wake,
             ).ok());
         let chat = &mut self.pane_mut(pane_id).unwrap().chat;

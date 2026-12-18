@@ -1,5 +1,5 @@
-import { prefersAppendOnlyContext } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { hasLocalLoopbackBaseUrl, hostMatchesUrl } from "@oh-my-pi/pi-catalog/hosts";
+import { prefersAppendOnlyContext } from "@shob/catalog/compat/behavior";
+import { hasLocalLoopbackBaseUrl, hostMatchesUrl } from "@shob/catalog/hosts";
 
 /** Provider metadata needed to resolve append-only context mode. */
 export interface AppendOnlyContextModel {

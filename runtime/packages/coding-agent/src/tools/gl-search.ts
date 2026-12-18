@@ -1,5 +1,5 @@
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import * as vcs from "@shob/natives/vcs";
+import type { AgentToolResult } from "@shob/agent-core";
 import { formatShortSha, pushLine } from "./gh-format";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";

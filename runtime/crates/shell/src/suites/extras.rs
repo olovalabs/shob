@@ -14,7 +14,7 @@ use std::{
 
 use async_trait::async_trait;
 use bstr::BString;
-use omp_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
+use shob_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -452,14 +452,14 @@ struct Notes;
 #[async_trait]
 impl FileSystem for Notes {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!shob_vfs::is_virtual_path(path)
 	}
 
-	async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<omp_vfs::File> {
+	async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<shob_vfs::File> {
 		if path != Path::new("mem://notes") {
 			return Err(io::ErrorKind::NotFound.into());
 		}
-		Ok(omp_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
+		Ok(shob_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
 	}
 
 	async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
@@ -476,7 +476,7 @@ impl FileSystem for Notes {
 
 fn notes_meta() -> Metadata {
 	Metadata::new(
-		FileType::from_kind(omp_vfs::FileKind::File),
+		FileType::from_kind(shob_vfs::FileKind::File),
 		NOTES.len() as u64,
 		Permissions::from_mode(0o644),
 	)
@@ -517,7 +517,7 @@ impl FileHandle for NotesHandle {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn utilities_read_provider_files() {
-	let vfs = VfsFs::new(omp_vfs::Fs::new(Arc::new(Notes)), tokio::runtime::Handle::current());
+	let vfs = VfsFs::new(shob_vfs::Fs::new(Arc::new(Notes)), tokio::runtime::Handle::current());
 	let cwd = std::env::current_dir().unwrap();
 	let mut s = Session::new(SessionConfig {
 		env:             env_with(&[]),

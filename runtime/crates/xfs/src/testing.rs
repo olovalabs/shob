@@ -10,7 +10,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use omp_vfs::{
+use shob_vfs::{
 	DirEntry, File, FileHandle, FileKind, FileSystem, FileType, Fs, Metadata, OpenOptions,
 	Permissions, ReadDir,
 };
@@ -53,7 +53,7 @@ impl Tree {
 	/// Inserts `path` (replacing any node there) after creating its missing
 	/// ancestors, and bumps the parent directory's mtime.
 	fn insert(&mut self, path: &Path, kind: Kind) {
-		if let Some(parent) = omp_vfs::parent_path(path) {
+		if let Some(parent) = shob_vfs::parent_path(path) {
 			if !matches!(self.nodes.get(parent), Some(Node { kind: Kind::Dir, .. })) {
 				self.insert(parent, Kind::Dir);
 			}
@@ -71,7 +71,7 @@ impl Tree {
 	/// The stored spelling `path` resolves to: every ancestor symlink is
 	/// followed, the final component only when `follow`.
 	fn resolve(&self, path: &Path, follow: bool, hops: &mut usize) -> io::Result<PathBuf> {
-		let real = match omp_vfs::parent_path(path) {
+		let real = match shob_vfs::parent_path(path) {
 			Some(parent) => {
 				let parent = self.resolve(parent, true, hops)?;
 				let bytes = path.as_os_str().as_encoded_bytes();
@@ -98,7 +98,7 @@ impl Tree {
 				self.resolve(&target, true, hops)
 			},
 			Some(_) => Ok(real),
-			None if omp_vfs::parent_path(&real).is_none() => Ok(real),
+			None if shob_vfs::parent_path(&real).is_none() => Ok(real),
 			None => Err(io::ErrorKind::NotFound.into()),
 		}
 	}
@@ -193,7 +193,7 @@ impl FileHandle for MemHandle {
 	async fn write(&self, buf: &[u8]) -> io::Result<usize> {
 		let mut data = self.data.lock();
 		let mut pos = self.pos.lock();
-		let start = usize::try_from(*pos).map_err(|_| omp_vfs::invalid_argument())?;
+		let start = usize::try_from(*pos).map_err(|_| shob_vfs::invalid_argument())?;
 		if data.len() < start + buf.len() {
 			data.resize(start + buf.len(), 0);
 		}
@@ -206,11 +206,11 @@ impl FileHandle for MemHandle {
 		let len = self.data.lock().len() as i64;
 		let mut pos = self.pos.lock();
 		let next = match seek {
-			SeekFrom::Start(n) => i64::try_from(n).map_err(|_| omp_vfs::invalid_argument())?,
+			SeekFrom::Start(n) => i64::try_from(n).map_err(|_| shob_vfs::invalid_argument())?,
 			SeekFrom::End(n) => len + n,
 			SeekFrom::Current(n) => *pos as i64 + n,
 		};
-		*pos = u64::try_from(next).map_err(|_| omp_vfs::invalid_argument())?;
+		*pos = u64::try_from(next).map_err(|_| shob_vfs::invalid_argument())?;
 		Ok(*pos)
 	}
 
@@ -227,9 +227,9 @@ impl FileSystem for MemFs {
 		let mut tree = self.tree.lock();
 		let (data, ino, mtime) = match tree.lookup(path, true) {
 			Ok((_, node)) => match &node.kind {
-				Kind::Dir => return Err(omp_vfs::is_a_directory()),
+				Kind::Dir => return Err(shob_vfs::is_a_directory()),
 				Kind::File(data) => (Arc::clone(data), node.ino, node.mtime),
-				Kind::Symlink(_) | Kind::Fifo => return Err(omp_vfs::unsupported("open")),
+				Kind::Symlink(_) | Kind::Fifo => return Err(shob_vfs::unsupported("open")),
 			},
 			Err(err)
 				if err.kind() == io::ErrorKind::NotFound
@@ -259,7 +259,7 @@ impl FileSystem for MemFs {
 	async fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
 		match &self.tree.lock().lookup(path, false)?.1.kind {
 			Kind::Symlink(target) => Ok(target.clone()),
-			_ => Err(omp_vfs::invalid_argument()),
+			_ => Err(shob_vfs::invalid_argument()),
 		}
 	}
 
@@ -267,14 +267,14 @@ impl FileSystem for MemFs {
 		let tree = self.tree.lock();
 		let (real, node) = tree.lookup(path, true)?;
 		if !matches!(node.kind, Kind::Dir) {
-			return Err(omp_vfs::not_a_directory());
+			return Err(shob_vfs::not_a_directory());
 		}
 		let entries: Vec<_> = tree
 			.nodes
 			.iter()
-			.filter(|(child, _)| omp_vfs::parent_path(child) == Some(real.as_path()))
+			.filter(|(child, _)| shob_vfs::parent_path(child) == Some(real.as_path()))
 			.map(|(child, node)| {
-				let name = omp_vfs::file_name(child).map_or_default(|name| name.into_owned());
+				let name = shob_vfs::file_name(child).map_or_default(|name| name.into_owned());
 				let bytes = child.as_os_str().as_encoded_bytes();
 				let segment = &bytes[bytes.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1)..];
 				let base = path.to_string_lossy();

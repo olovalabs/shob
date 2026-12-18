@@ -20,9 +20,9 @@
  * Beyond standard MCP the tunnel carries the `omp/*` methods and `_meta` keys
  * declared here.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import type { UnitPolicy } from "../../daemon/daemon-types";
-import { stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { stableStringifyJson } from "@shob/utils";
 import { MCPTransportError } from "../errors";
 import type { JsonRpcError, MCPRequestIdFormat } from "../types";
 

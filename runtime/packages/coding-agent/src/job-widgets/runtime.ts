@@ -6,7 +6,7 @@
  * involved past the spec. Work per refresh is proportional to the new text:
  * series keep bounded rings and per-refresh match buckets.
  */
-import { LineMatcher } from "@oh-my-pi/pi-natives";
+import { LineMatcher } from "@shob/natives";
 import type {
 	JobWidgetBlock,
 	JobWidgetHeadline,
@@ -15,8 +15,8 @@ import type {
 	JobWidgetTrend,
 	JobWidgetView,
 } from "../tools/details/job-widget";
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import { sanitizeText, truncate } from "@oh-my-pi/pi-utils";
+import type { TspTone } from "@shob/wire";
+import { sanitizeText, truncate } from "@shob/utils";
 import { formatWidgetNumber, formatWidgetTrend } from "./format";
 import {
 	type JobWidgetAgg,
@@ -545,7 +545,7 @@ export class JobWidgetRuntime {
 			const line = lines[lineIndex];
 			if (tools) {
 				for (; scanned <= lineIndex; scanned++) this.#scanToolCall(lines[scanned]);
-				// omp's marker of a tool call is not output of the subagent's work.
+				// Shob's marker of a tool call is not output of the subagent's work.
 				if (line.startsWith(TOOL_CALL_MARK)) continue;
 			}
 			if (matched.at(-1) !== lineIndex) matched.push(lineIndex);

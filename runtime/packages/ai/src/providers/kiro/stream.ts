@@ -1,8 +1,8 @@
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { decodeKiroCredential, kiroRuntimeBaseUrl } from "@oh-my-pi/pi-catalog/wire/kiro";
-import { kiroCliServiceHeaders } from "@oh-my-pi/pi-catalog/wire/kiro-cli";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
+import { calculateCost } from "@shob/catalog/models";
+import { decodeKiroCredential, kiroRuntimeBaseUrl } from "@shob/catalog/wire/kiro";
+import { kiroCliServiceHeaders } from "@shob/catalog/wire/kiro-cli";
+import { isRecord } from "@shob/utils";
+import { readBoundedBody } from "@shob/utils/bounded-json";
 import * as AIError from "../../error";
 import type {
 	AssistantMessage,

@@ -7,7 +7,7 @@
  * control messages that carry no session data.
  */
 
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@shob/ai";
 import type {
 	BusChannel,
 	CollabUiRequest,
@@ -15,7 +15,7 @@ import type {
 	Participant,
 	TranscriptFileIdentity,
 	AgentSnapshot as WireAgentSnapshot,
-} from "@oh-my-pi/pi-wire";
+} from "@shob/wire";
 import {
 	DEFAULT_RELAY_URL,
 	ENVELOPE_HEADER_LENGTH,
@@ -23,7 +23,7 @@ import {
 	isLocalRelayHostname,
 	normalizeRelayOrigin,
 	ROOM_ID_BYTES,
-} from "@oh-my-pi/pi-wire";
+} from "@shob/wire";
 import type { CollabSessionState } from "../modes/view-model/status-line/types";
 import type { AgentSessionEvent } from "../session/agent-session";
 import type { SessionEntry, SessionHeader } from "../session/session-entries";
@@ -38,7 +38,7 @@ export type {
 	RelayControlMessage,
 	RelayControlToGuest,
 	RelayControlToHost,
-} from "@oh-my-pi/pi-wire";
+} from "@shob/wire";
 export {
 	COLLAB_PROMPT_MESSAGE_TYPE,
 	COLLAB_PROTO,
@@ -48,7 +48,7 @@ export {
 	parseCollabLink,
 	rewriteEnvelopePeer,
 	unpackEnvelope,
-} from "@oh-my-pi/pi-wire";
+} from "@shob/wire";
 export { DEFAULT_RELAY_URL, ENVELOPE_HEADER_LENGTH, ROOM_ID_BYTES };
 
 export type CollabParticipant = Participant;

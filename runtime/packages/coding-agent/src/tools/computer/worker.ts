@@ -30,14 +30,14 @@ import type {
 	DesktopWindow,
 	OpenedApplication,
 	PointerOptions,
-} from "@oh-my-pi/pi-natives";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import { expandTilde } from "@oh-my-pi/pi-utils/path";
-import { truncate } from "@oh-my-pi/pi-utils/format";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
-import { sanitizeText } from "@oh-my-pi/pi-utils/sanitize-text";
+} from "@shob/natives";
+import { isEnoent } from "@shob/utils/fs-error";
+import { expandTilde } from "@shob/utils/path";
+import { truncate } from "@shob/utils/format";
+import * as postmortem from "@shob/utils/postmortem";
+import { Snowflake } from "@shob/utils/snowflake";
+import * as prompt from "@shob/utils/prompt";
+import { sanitizeText } from "@shob/utils/sanitize-text";
 import backgroundMoveNote from "../../prompts/tools/computer-background-move.md" with { type: "text" };
 import openInFrontNote from "../../prompts/tools/computer-open-in-front.md" with { type: "text" };
 import { JsRuntime, type RuntimeHooks } from "../../eval/js/shared/runtime";
@@ -688,7 +688,7 @@ async function sendInput<O extends InputOptions>(
 	const mode = context.snapshot.takeover;
 	if (takeover !== undefined && !modelChoosesTakeover(mode)) {
 		throw new ToolError(
-			`${method} with takeover: ${takeover}: the user's computer.takeover setting is "${mode}", under which omp decides when input takes over; nothing was sent. Call it without takeover.`,
+			`${method} with takeover: ${takeover}: the user's computer.takeover setting is "${mode}", under which Shob decides when input takes over; nothing was sent. Call it without takeover.`,
 		);
 	}
 	if (takeover === undefined && (await takesOver(session, context, target))) {
@@ -1520,7 +1520,7 @@ export class ComputerWorkerCore {
 				// The worker must answer its readiness handshake without loading the native
 				// addon; normal CLI startup and selector pings never execute desktop code.
 				const createSession =
-					this.#createSession ?? (await import("@oh-my-pi/pi-natives/desktop")).createDesktopSession;
+					this.#createSession ?? (await import("@shob/natives/desktop")).createDesktopSession;
 				const session = await createSession({
 					display: snapshot.display,
 					escapeStopKey: escape.key,

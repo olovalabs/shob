@@ -1,6 +1,6 @@
-//! [`omp_vfs::Fs`] providers: directories are paths, listings come from
-//! `read_dir`, and files are provider [`omp_vfs::File`]s. URL children are
-//! joined with [`omp_vfs::child_path`], which percent-encodes raw names.
+//! [`shob_vfs::Fs`] providers: directories are paths, listings come from
+//! `read_dir`, and files are provider [`shob_vfs::File`]s. URL children are
+//! joined with [`shob_vfs::child_path`], which percent-encodes raw names.
 
 use std::{
 	ffi::OsStr,
@@ -9,12 +9,12 @@ use std::{
 	time::UNIX_EPOCH,
 };
 
-use omp_vfs::{Fs, Metadata};
+use shob_vfs::{Fs, Metadata};
 
 use super::{Detail, FileId, FileInfo, FileType, Listing, Stamp, not_regular, os_name};
 
 /// Entry type of a provider file type; `None` for special files.
-fn type_of(file_type: omp_vfs::FileType) -> Option<FileType> {
+fn type_of(file_type: shob_vfs::FileType) -> Option<FileType> {
 	if file_type.is_symlink() {
 		Some(FileType::Symlink)
 	} else if file_type.is_dir() {
@@ -74,11 +74,11 @@ fn is_invalid_name(name: &OsStr) -> bool {
 }
 
 fn not_a_directory() -> io::Error {
-	omp_vfs::not_a_directory()
+	shob_vfs::not_a_directory()
 }
 
 pub(super) fn child(dir: &Path, name: &[u8]) -> PathBuf {
-	omp_vfs::child_path(dir, &os_name(name))
+	shob_vfs::child_path(dir, &os_name(name))
 }
 
 pub(super) async fn open_dir(fs: &Fs, path: &Path) -> io::Result<PathBuf> {
@@ -132,7 +132,7 @@ pub(super) async fn list(fs: &Fs, dir: &Path, detail: Detail, out: &mut Listing)
 
 /// Opens the regular file at `path`, following symlinks. The type is checked
 /// before opening so directories and special files are never opened.
-pub(super) async fn open_file(fs: &Fs, path: &Path) -> io::Result<(omp_vfs::File, FileInfo)> {
+pub(super) async fn open_file(fs: &Fs, path: &Path) -> io::Result<(shob_vfs::File, FileInfo)> {
 	let info = info_of(&fs.metadata(path).await?);
 	if info.file_type != Some(FileType::File) {
 		return Err(not_regular());

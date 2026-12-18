@@ -6,7 +6,7 @@ use std::{
 	sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 
-use omp_vfs::{File, Metadata};
+use shob_vfs::{File, Metadata};
 
 use crate::{host::{Stdin, StreamWriter}, openfile::{Fd, OpenFile}};
 
@@ -52,7 +52,7 @@ impl Device {
 	/// Wrap a shell fd or pipe end and classify whether reads might block.
 	pub(super) fn descriptor(file: OpenFile, read_cancel: Option<Arc<AtomicBool>>, command: Option<PipeChild>) -> Self {
 		#[cfg(unix)]
-		let poll = read_cancel.is_some() && file.try_borrow_as_fd().is_ok_and(omp_vfs::fd_reads_can_block);
+		let poll = read_cancel.is_some() && file.try_borrow_as_fd().is_ok_and(shob_vfs::fd_reads_can_block);
 		#[cfg(windows)]
 		let poll = read_cancel.is_some() && matches!(&file, OpenFile::File(file) if crate::openfile::is_pipe(file));
 		#[cfg(not(any(unix, windows)))]
@@ -76,13 +76,13 @@ impl Device {
 			let cancelled = || deadline.cancel.load(Ordering::Relaxed);
 			let due = || std::time::Instant::now() >= deadline.at;
 			let waited = self.with_fd(|fd| {
-				if !omp_vfs::fd_reads_can_block(fd) {
+				if !shob_vfs::fd_reads_can_block(fd) {
 					return Ok(());
 				}
-				omp_vfs::wait_readable(fd, || cancelled() || due())
+				shob_vfs::wait_readable(fd, || cancelled() || due())
 			});
 			match waited {
-				Err(_) if cancelled() => Err(omp_vfs::cancelled()),
+				Err(_) if cancelled() => Err(shob_vfs::cancelled()),
 				Err(_) if due() => Err(super::alarm_error()),
 				// No pollable descriptor or a failed poll: the read reports the real result.
 				_ => Ok(()),
@@ -251,15 +251,15 @@ impl Read for Device {
 				if let Some(flag) = read_cancel {
 					let cancelled = || flag.load(Ordering::Relaxed);
 					if cancelled() {
-						return Err(omp_vfs::cancelled());
+						return Err(shob_vfs::cancelled());
 					}
 					#[cfg(unix)]
 					if *poll {
-						omp_vfs::wait_readable(file.try_borrow_as_fd()?, cancelled)?;
+						shob_vfs::wait_readable(file.try_borrow_as_fd()?, cancelled)?;
 					}
 					#[cfg(windows)]
 					if *poll && let OpenFile::File(file) = &*file {
-						omp_vfs::wait_pipe_readable(file, cancelled)?;
+						shob_vfs::wait_pipe_readable(file, cancelled)?;
 					}
 				}
 				file.read(buf)
@@ -328,7 +328,7 @@ fn write_descriptor(file: &mut OpenFile, cancel: Option<&AtomicBool>, poll: bool
 		use nix::poll::{PollFd, PollFlags, PollTimeout};
 		loop {
 			if cancel.load(Ordering::Relaxed) {
-				return Err(omp_vfs::cancelled());
+				return Err(shob_vfs::cancelled());
 			}
 			let ready = {
 				let mut fds = [PollFd::new(file.try_borrow_as_fd()?, PollFlags::POLLOUT)];

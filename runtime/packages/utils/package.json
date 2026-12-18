@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/pi-utils",
+	"name": "@shob/utils",
 	"version": "19.6.0",
 	"private": true,
 	"engines": { "bun": "1.4.5" },
@@ -21,7 +21,7 @@
 		"./*.js": "./src/*.ts"
 	},
 	"dependencies": {
-		"@oh-my-pi/omptype": "catalog:",
-		"@oh-my-pi/pi-natives": "catalog:"
+		"@shob/types": "catalog:",
+		"@shob/natives": "catalog:"
 	}
 }

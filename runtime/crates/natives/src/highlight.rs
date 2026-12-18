@@ -13,7 +13,7 @@ use std::{
 
 use napi::{JsString, Result};
 use napi_derive::napi;
-use omp_shell::rayon_global_pool_available;
+use shob_shell::rayon_global_pool_available;
 use rayon::prelude::*;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 

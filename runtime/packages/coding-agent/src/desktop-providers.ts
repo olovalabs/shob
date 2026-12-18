@@ -5,14 +5,14 @@ import { createInterface } from "node:readline/promises";
 import { ModelRegistry } from "./config/model-registry";
 import { Settings } from "./config/settings";
 import { discoverSessionAuthStorage } from "./session/auth-broker-config";
-import { PROVIDER_REGISTRY, getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
-import { listProvidersWithEnvKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { getBundledProviders } from "@oh-my-pi/pi-catalog/models";
-import { resolveAuthBrokerConfig } from "@oh-my-pi/pi-ai/auth-broker/discover";
-import { authPolicyFor, providerDisabledReason } from "@oh-my-pi/pi-catalog/compat/auth";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { getAgentDir, stringifyYamlConfig, withFileLock } from "@oh-my-pi/pi-utils";
+import { PROVIDER_REGISTRY, getProviderDefinition } from "@shob/ai/registry";
+import { getOAuthProviders, isLoginListed } from "@shob/ai/oauth";
+import { listProvidersWithEnvKey } from "@shob/ai/env-api-key";
+import { getBundledProviders } from "@shob/catalog/models";
+import { resolveAuthBrokerConfig } from "@shob/ai/auth-broker/discover";
+import { authPolicyFor, providerDisabledReason } from "@shob/catalog/compat/auth";
+import { getSupportedEfforts } from "@shob/catalog/model-thinking";
+import { getAgentDir, stringifyYamlConfig, withFileLock } from "@shob/utils";
 
 const builtins = new Set([...getBundledProviders(), ...PROVIDER_REGISTRY.map(p => p.id)]);
 const keyProviders = new Set(listProvidersWithEnvKey());
@@ -65,7 +65,7 @@ function catalog(registry, storage, providers) {
     return { type: "catalog", rows: [...rows.values()] };
 }
 
-// OMP resolves !commands and environment variable names even for stored keys.
+// Shob resolves !commands and environment variable names even for stored keys.
 // The desktop fields accept literal credentials, never executable config values.
 function literalKey(key) {
     return typeof key === "string" && key.length > 0 && key.length <= 4096 &&
@@ -108,7 +108,7 @@ async function login(request, input, registry, storage) {
         if (policy?.loginNotice) output(policy.loginNotice);
     }
     const target = getProviderDefinition(provider)?.storeCredentialsAs ?? provider;
-    if (builtins.has(target) && !process.env.PI_OFFLINE) {
+    if (builtins.has(target) && !(process.env.SHOB_OFFLINE ?? process.env.PI_OFFLINE)) {
         await registry.refreshProvider(target, "online").catch(() => {
             output("Signed in. Shob could not refresh the online catalog.");
         });
@@ -131,7 +131,7 @@ function readConfig(path) {
 }
 
 // Keep unrelated comments and formatting when editing a block-style mapping.
-// For flow-style YAML use OMP's serializer. Reparse before publishing so no
+// For flow-style YAML use Shob's serializer. Reparse before publishing so no
 // surprising YAML scalar conversion or indentation can change another entry.
 function render(config, changed) {
     const { text, data } = config;
@@ -266,11 +266,12 @@ function legacyDefinition(definition) {
 async function migrate(path, storage) {
     const dir = getAgentDir();
     const marker = join(dir, ".shob-import-v2");
-    if (process.env.PI_CODING_AGENT_DIR || process.env.PI_CONFIG_DIR || process.env.OMP_PROFILE ||
+    if (process.env.SHOB_CODING_AGENT_DIR || process.env.SHOB_CONFIG_DIR || process.env.SHOB_PROFILE ||
+        process.env.PI_CODING_AGENT_DIR || process.env.PI_CONFIG_DIR || process.env.OMP_PROFILE ||
         process.env.PI_PROFILE || fs.existsSync(marker)) return;
-    const old = process.env.SHOB_CODING_AGENT_DIR || join(homedir(), ".shob", "agent");
+    const old = join(homedir(), ".shob", "agent");
     const source = [join(homedir(), ".pi", "agent"), old, join(homedir(), ".shob")].find(d =>
-        isAbsolute(d) && (fs.existsSync(join(d, "auth.json")) || fs.existsSync(join(d, "models.json"))));
+        d !== dir && isAbsolute(d) && (fs.existsSync(join(d, "auth.json")) || fs.existsSync(join(d, "models.json"))));
     if (!source || await resolveAuthBrokerConfig({ agentDir: dir })) return;
     const read = name => {
         const file = join(source, name);
@@ -281,7 +282,7 @@ async function migrate(path, storage) {
         auth = read("auth.json") ?? {};
         models = read("models.json")?.providers ?? {};
     } catch {
-        // An unreadable legacy file must not disable an unrelated OMP catalog.
+        // An unreadable legacy file must not disable the Shob provider catalog.
         return;
     }
     await withFileLock(path, async () => {
@@ -340,7 +341,7 @@ async function run(input) {
             });
         }
         await migrate(path, storage);
-        await registry.refresh(process.env.PI_OFFLINE ? "offline" : "online-if-uncached");
+        await registry.refresh((process.env.SHOB_OFFLINE ?? process.env.PI_OFFLINE) ? "offline" : "online-if-uncached");
         return catalog(registry, storage, readConfig(path).data.providers);
     } finally {
         storage.close();

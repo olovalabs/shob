@@ -8,7 +8,7 @@
  * refresh, and a sign-out or account switch in Tern reaches omp within {@link RECHECK_MS}. A failed ask (Tern refreshing
  * in another window, offline) keeps a token still good; `signed_out` drops it.
  */
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, logger } from "@shob/utils";
 import { resolveTernPane } from "../tools/browser/tern/kind";
 import { TernError, TernSocketClient } from "../tools/browser/tern/wire";
 

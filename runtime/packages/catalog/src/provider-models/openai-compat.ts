@@ -1,5 +1,5 @@
-import { USER_AGENT, getInstallId, untilAborted } from "@oh-my-pi/pi-utils";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import { USER_AGENT, getInstallId, untilAborted } from "@shob/utils";
+import * as logger from "@shob/utils/logger";
 import { toClinePassPublicModelId } from "../cline-pass-model-id";
 import {
 	apiRouteExactModelIds,

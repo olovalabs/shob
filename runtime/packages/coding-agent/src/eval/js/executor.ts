@@ -256,7 +256,7 @@ export async function executeJs(code: string, options: JsExecutorOptions): Promi
 			error instanceof Error && error.name === "ReferenceError" && PAGE_ONLY_GLOBAL_RE.test(error.message);
 		outputSink.push(
 			pageGlobal
-				? `${message}\nEval code runs in omp's Bun runtime, not in a page; run page code in a browser tab with tab.evaluate(() => …).`
+				? `${message}\nEval code runs in Shob's bundled runtime, not in a page; run page code in a browser tab with tab.evaluate(() => …).`
 				: message,
 		);
 		const summary = await outputSink.dump();

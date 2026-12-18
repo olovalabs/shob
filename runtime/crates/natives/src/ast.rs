@@ -1,5 +1,5 @@
 //! N-API bindings for ast-grep structural search and rewrite
-//! ([`omp_ast::search`]): option decoding and result conversion.
+//! ([`shob_ast::search`]): option decoding and result conversion.
 
 use std::{
 	collections::{BTreeSet, HashMap},
@@ -8,12 +8,12 @@ use std::{
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use omp_ast::{
+use shob_ast::{
 	ops,
 	search::{self, MatchStrictness},
 };
-use omp_vfs::Fs;
-use omp_xfs::{glob::Selector, walk::WalkError};
+use shob_vfs::Fs;
+use shob_xfs::{glob::Selector, walk::WalkError};
 
 use crate::{shell::vfs::ShellFilesystem, task};
 
@@ -317,7 +317,7 @@ async fn discover(
 	ct: &task::CancelToken,
 ) -> Result<Vec<search::Candidate>> {
 	let raw = path.unwrap_or_else(|| ".".to_string());
-	let root: PathBuf = omp_xfs::fs::absolute(Path::new(raw.trim()))
+	let root: PathBuf = shob_xfs::fs::absolute(Path::new(raw.trim()))
 		.map_err(|err| Error::from_reason(format!("Failed to resolve cwd: {err}")))?;
 	let include = glob
 		.map(str::trim)

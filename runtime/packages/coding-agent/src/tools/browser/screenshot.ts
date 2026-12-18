@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { deliveredImageSize, fitLongEdge, type ImageSize } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
-import { logger, Serial, Snowflake, untilAborted } from "@oh-my-pi/pi-utils";
+import { deliveredImageSize, fitLongEdge, type ImageSize } from "@shob/catalog/compat/image-tokenization";
+import { logger, Serial, Snowflake, untilAborted } from "@shob/utils";
 import { shortenPath } from "../../utils/render-utils";
 import { resolveToCwd } from "../path-utils";
 import { ToolError } from "../tool-errors";

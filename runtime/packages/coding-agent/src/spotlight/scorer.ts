@@ -1,5 +1,5 @@
 import type { SpotlightRequestParams } from "../tools/details/spotlight";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { SpotlightClient } from "./client";
 import { SpotlightError } from "./client";
 import { shapeProbeFor } from "./shape";

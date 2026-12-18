@@ -1,7 +1,7 @@
 //! Native crash diagnostics.
 //!
 //! Installs Rust-side panic and allocation-error hooks the first time the
-//! native module loads, so any crash inside `omp-natives` writes an actionable
+//! native module loads, so any crash inside `shob-natives` writes an actionable
 //! record (thread, payload, backtrace) to disk and to stderr before the host
 //! process exits.
 //!
@@ -143,7 +143,7 @@ fn blocking_task_panic_scope_active() -> bool {
 }
 
 fn panic_disposition() -> PanicDisposition {
-	if blocking_task_panic_scope_active() || omp_shell::panic_scope_active() {
+	if blocking_task_panic_scope_active() || shob_shell::panic_scope_active() {
 		PanicDisposition::LoggedRecoverable
 	} else {
 		PanicDisposition::Fatal
@@ -209,7 +209,7 @@ fn report_header(kind: CrashKind) -> String {
 	let thread_name = thread::current().name().unwrap_or("<unnamed>").to_owned();
 	let now_ms = unix_millis();
 	let mut out = format!(
-		"omp-natives {kind} crash\npid:       {pid}\nthread:    {thread_name}\ntimestamp: {now_ms} \
+		"shob-natives {kind} crash\npid:       {pid}\nthread:    {thread_name}\ntimestamp: {now_ms} \
 		 (unix ms)\n",
 		kind = kind.as_str(),
 		pid = process::id(),
@@ -528,7 +528,7 @@ fn persist(report: &str, kind: CrashKind, echo_stderr: bool) {
 		let _ = f.sync_data();
 		if echo_stderr {
 			let _ =
-				writeln!(std::io::stderr(), "omp-natives crash report written to {}", path.display());
+				writeln!(std::io::stderr(), "shob-natives crash report written to {}", path.display());
 		}
 	}
 }
@@ -709,7 +709,7 @@ mod tests {
 	fn alloc_report_contains_size_alignment_module_rvas_and_backtrace() {
 		let layout = Layout::from_size_align(7714, 8).unwrap();
 		let report = format_alloc_report(layout);
-		assert!(report.contains("omp-natives alloc crash"), "report missing header: {report}");
+		assert!(report.contains("shob-natives alloc crash"), "report missing header: {report}");
 		assert!(report.contains("module:    "), "report missing module base header: {report}");
 		assert!(report.contains("(base 0x"), "report missing module hex base: {report}");
 		assert!(report.contains("size:      7714 bytes"), "report missing size: {report}");

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_bridge::{ContextUpdate, PiContextUsage, PiSessionStats};
+use crate::agent_bridge::{ContextUpdate, SessionContextUsage, SessionStats};
 use gpui_component::Selectable as _;
 use serde::Serialize;
 use std::io::{self, BufWriter, Write};
@@ -20,14 +20,14 @@ pub(crate) struct ContextUsage {
     pub total: Option<crate::agent_protocol::AgentUsage>,
     latest: Option<crate::agent_protocol::AgentUsage>,
     snapshot: Option<ContextUpdate>,
-    pi_context: Option<PiContextUsage>,
+    session_context: Option<SessionContextUsage>,
     latest_at: Option<u64>,
     spending: analytics::Spending,
 }
 
 impl ContextUsage {
     pub fn record(&mut self, usage: &crate::agent_protocol::AgentUsage, at: Option<u64>) {
-        self.pi_context = None;
+        self.session_context = None;
         self.spending.record(usage);
         if usage.token_count() > 0 {
             self.latest = Some(usage.clone());
@@ -66,10 +66,10 @@ impl ContextUsage {
         total
     }
 
-    pub fn record_pi_stats(&mut self, stats: &PiSessionStats, at: Option<u64>) {
+    pub fn record_session_stats(&mut self, stats: &SessionStats, at: Option<u64>) {
         self.snapshot = None;
-        self.pi_context.clone_from(&stats.context);
-        if self.pi_context.is_some() {
+        self.session_context.clone_from(&stats.context);
+        if self.session_context.is_some() {
             self.latest_at = at;
         }
         let usage = &stats.usage;
@@ -107,7 +107,7 @@ impl ContextUsage {
     }
 
     pub fn record_snapshot(&mut self, update: &ContextUpdate, at: Option<u64>) {
-        self.pi_context = None;
+        self.session_context = None;
         self.snapshot = Some(update.clone());
         self.latest_at = at;
     }
@@ -117,7 +117,7 @@ impl ContextUsage {
     }
 
     pub(crate) fn tokens(&self) -> Option<u64> {
-        if let Some(context) = &self.pi_context {
+        if let Some(context) = &self.session_context {
             return context.tokens;
         }
         if let Some(update) = &self.snapshot {
@@ -127,7 +127,7 @@ impl ContextUsage {
     }
 
     pub(crate) fn limit(&self) -> Option<u64> {
-        if let Some(context) = &self.pi_context {
+        if let Some(context) = &self.session_context {
             return Some(context.limit);
         }
         if let Some(update) = &self.snapshot {
@@ -1056,10 +1056,10 @@ mod tests {
             ..Default::default()
         };
         log.append_event(&AgentEvent::Usage(first_usage.clone()));
-        log.append_event(&AgentEvent::PiSessionStats(PiSessionStats {
+        log.append_event(&AgentEvent::SessionStats(SessionStats {
             baseline: true,
             usage: first_usage,
-            context: Some(PiContextUsage {
+            context: Some(SessionContextUsage {
                 tokens: Some(30),
                 limit: 100,
             }),
@@ -1069,7 +1069,7 @@ mod tests {
             output: 2,
             ..Default::default()
         }));
-        log.append_event(&AgentEvent::PiSessionStats(PiSessionStats {
+        log.append_event(&AgentEvent::SessionStats(SessionStats {
             baseline: false,
             usage: AgentUsage {
                 input: 2,
@@ -1077,7 +1077,7 @@ mod tests {
                 cost: Some(0.05),
                 ..Default::default()
             },
-            context: Some(PiContextUsage {
+            context: Some(SessionContextUsage {
                 tokens: None,
                 limit: 100,
             }),

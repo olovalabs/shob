@@ -1,7 +1,7 @@
 //! `sponge` builtin: soak up all of standard input before writing it to a file
 //! or standard output.
 //!
-//! Ported from omp-shell's in-process implementation of the moreutils tool. The
+//! Ported from shob-shell's in-process implementation of the moreutils tool. The
 //! delayed open makes `command < file | sponge file` safe: the destination is
 //! not opened or truncated until its former contents have reached EOF.
 
@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{BlockingFs, OpenOptions};
+use shob_vfs::{BlockingFs, OpenOptions};
 
 use crate::{
 	atomic_write,

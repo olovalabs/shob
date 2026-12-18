@@ -578,7 +578,7 @@
       }
 
       /**
-       * Split an OMP interleaved assistant into sidebar text/tool rows.
+       * Split an Shob interleaved assistant into sidebar text/tool rows.
        * Pi stores those continuations as separate entries; OMP keeps one
        * content array. Do not mutate session entries or parentIds.
        */
@@ -1348,7 +1348,7 @@
 
       function renderHeader() {
         const title = header?.title || (activeSessionKey ? subSessions[activeSessionKey].agentId : 'Session transcript');
-        document.title = `${title} · omp`;
+        document.title = `${title} · Shob`;
         const totalCost = globalStats.cost.input + globalStats.cost.output + globalStats.cost.cacheRead + globalStats.cost.cacheWrite;
 
         const tokenParts = [];

@@ -1,4 +1,4 @@
-//! OMP's `form` frame is HTML, not a set of RPC questions. Parse it as inert
+//! Shob's `form` frame is HTML, not a set of RPC questions. Parse it as inert
 //! data: only native fields and plain text leave this module, never URLs to load.
 use super::{Field, Kind, Request, Response, request};
 use html5ever::{parse_document, tendril::TendrilSink};
@@ -65,7 +65,7 @@ impl Text {
             input
         };
         if self.min_length.is_some() || self.max_length.is_some() {
-            // OMP measures string lengths in JavaScript UTF-16 code units.
+            // Shob measures string lengths in JavaScript UTF-16 code units.
             let length = text.encode_utf16().count() as f64;
             if let Some(min) = self.min_length
                 && length < min
@@ -89,7 +89,7 @@ impl Text {
         if self.input_type == "url" && url::Url::parse(text).is_err() {
             return Err("Enter a full URL".into());
         }
-        // Invalid patterns are ignored by OMP. Never run agent-supplied JS.
+        // Invalid patterns are ignored by Shob. Never run agent-supplied JS.
         if let Some(pattern) = &self.pattern
             && let Ok(regex) = regex::RegexBuilder::new(&format!(r"\A(?:{pattern})\z"))
                 .size_limit(256 * 1024)

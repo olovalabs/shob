@@ -1,6 +1,6 @@
 //! Structural search and rewrite over files and in-memory sources.
 //!
-//! [`discover`] lists the candidate files below a root through omp-xfs's
+//! [`discover`] lists the candidate files below a root through shob-xfs's
 //! walker; [`find`] streams each file's matches, [`find_page`] keeps one
 //! ordered page of matches across files, and [`rewrite`] stages replacements
 //! per file and writes them only after the whole pass succeeded.
@@ -36,8 +36,8 @@ use ast_grep_core::{
 	tree_sitter::{LanguageExt, StrDoc},
 };
 use futures::{Stream, StreamExt, stream};
-use omp_vfs::Fs;
-use omp_xfs::{
+use shob_vfs::Fs;
+use shob_xfs::{
 	FileType, exec,
 	glob::Selector,
 	walk::{self, Action, WalkError},
@@ -196,7 +196,7 @@ pub struct Candidate {
 /// directory, [`Error::Root`] when it cannot be walked. Dropping the future
 /// cancels the walk.
 pub async fn discover(fs: &Fs, root: &Path, opts: &Discover) -> Result<Vec<Candidate>, Error> {
-	let root = omp_xfs::fs::canonical(fs, root.to_path_buf()).await;
+	let root = shob_xfs::fs::canonical(fs, root.to_path_buf()).await;
 	let metadata = fs
 		.metadata(&root)
 		.await
@@ -206,7 +206,7 @@ pub async fn discover(fs: &Fs, root: &Path, opts: &Discover) -> Result<Vec<Candi
 		if lang.is_none() && SupportLang::from_path(&root).is_none() {
 			return Ok(Vec::new());
 		}
-		let display = omp_vfs::file_name(&root)
+		let display = shob_vfs::file_name(&root)
 			.and_then(|name| name.to_str().map(str::to_string))
 			.unwrap_or_else(|| root.to_string_lossy().into_owned());
 		return Ok(vec![Candidate { path: root, display }]);
@@ -218,7 +218,7 @@ pub async fn discover(fs: &Fs, root: &Path, opts: &Discover) -> Result<Vec<Candi
 		)));
 	}
 
-	let walk_fs = omp_xfs::Fs::new(fs, &root);
+	let walk_fs = shob_xfs::Fs::new(fs, &root);
 	let walk_opts = walk::Options {
 		hidden: opts.hidden,
 		gitignore: opts.gitignore,

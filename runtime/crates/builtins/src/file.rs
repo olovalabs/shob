@@ -36,7 +36,7 @@ use std::{
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser};
 use jiff::tz::TimeZone;
-use omp_vfs::{FileKind, FileTime, Metadata};
+use shob_vfs::{FileKind, FileTime, Metadata};
 
 use self::{
 	elf::{ElfLimits, ReadAt},
@@ -330,7 +330,7 @@ impl Opts {
 }
 
 /// Positional reads of an open file.
-struct FileSource<'f>(&'f omp_vfs::File);
+struct FileSource<'f>(&'f shob_vfs::File);
 
 impl ReadAt for FileSource<'_> {
 	fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -363,7 +363,7 @@ impl ReadAt for MemorySource<'_> {
 
 /// The end of a regular file, read the first time a rule asks for it.
 struct FileTail<'f> {
-	file:     &'f omp_vfs::File,
+	file:     &'f shob_vfs::File,
 	size:     u64,
 	/// The head buffer, which is the tail too when it holds the whole file.
 	head:     &'f [u8],

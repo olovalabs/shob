@@ -8,7 +8,7 @@ use std::{
 
 use napi::{Env, Result, bindgen_prelude::*};
 use napi_derive::napi;
-use omp_vcs::types as core;
+use shob_vcs::types as core;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -19,14 +19,14 @@ use crate::{
 /// Build the JS `VcsError` on the JS thread and hand it to napi as the
 /// rejection/throw value. napi retains a reference to the constructed object,
 /// so JS receives exactly this error: a real `Error` with `name: "VcsError"`,
-/// a machine-readable `code` (the [`omp_vcs::Error::kind`] discriminant), and
+/// a machine-readable `code` (the [`shob_vcs::Error::kind`] discriminant), and
 /// the CLI result fields (`exitCode`/`stdout`/`stderr`; non-CLI failures
 /// mirror the message into `stderr` and synthesize `exitCode: 1`).
-fn rich_error(env: Env, err: omp_vcs::Error) -> napi::Error {
+fn rich_error(env: Env, err: shob_vcs::Error) -> napi::Error {
 	let message = err.to_string();
 	let kind = err.kind();
 	let (exit_code, stdout, stderr) = match err {
-		omp_vcs::Error::Cli { exit_code, stdout, stderr, .. } => (exit_code, stdout, stderr),
+		shob_vcs::Error::Cli { exit_code, stdout, stderr, .. } => (exit_code, stdout, stderr),
 		_ => (1, String::new(), message.clone()),
 	};
 	let built: Result<napi::Error> = (|| {
@@ -42,7 +42,7 @@ fn rich_error(env: Env, err: omp_vcs::Error) -> napi::Error {
 }
 
 fn canceled_error(env: Env, _reason: task::AbortReason) -> napi::Error {
-	rich_error(env, omp_vcs::Error::Canceled)
+	rich_error(env, shob_vcs::Error::Canceled)
 }
 /// Run a tokio-backed VCS future, rejecting with the rich `VcsError` built on
 /// the JS thread. A deferred promise is used because napi future rejections
@@ -51,7 +51,7 @@ fn canceled_error(env: Env, _reason: task::AbortReason) -> napi::Error {
 fn vcs_future<'env, T: ToNapiValue + Send + 'static>(
 	env: &'env Env,
 	tag: &'static str,
-	work: impl Future<Output = omp_vcs::Result<T>> + Send + 'static,
+	work: impl Future<Output = shob_vcs::Result<T>> + Send + 'static,
 ) -> Result<Object<'env>> {
 	let (deferred, promise) = env.create_deferred()?;
 	spawn(async move {
@@ -63,9 +63,9 @@ fn vcs_future<'env, T: ToNapiValue + Send + 'static>(
 }
 
 /// Promise produced by VCS blocking tasks: [`task::MappedPromise`] carrying
-/// [`omp_vcs::Error`] for the JS-thread rich-error conversion. Named
+/// [`shob_vcs::Error`] for the JS-thread rich-error conversion. Named
 /// `Promise` so the napi macro emits a plain `Promise<T>` TS return type.
-type Promise<T> = task::MappedPromise<T, omp_vcs::Error>;
+type Promise<T> = task::MappedPromise<T, shob_vcs::Error>;
 
 fn path_string(path: impl AsRef<Path>) -> String {
 	path.as_ref().to_string_lossy().into_owned()
@@ -618,7 +618,7 @@ impl TryFrom<VcsHunkSelection> for core::HunkSelection {
 	}
 }
 
-/// Convert a panic escaping a VCS operation into a typed [`omp_vcs::Error`].
+/// Convert a panic escaping a VCS operation into a typed [`shob_vcs::Error`].
 ///
 /// gitoxide `.expect(...)`s on fallible OS work in places — e.g. worker-thread
 /// spawn inside its parallel status walk fails under memory pressure (Windows
@@ -627,7 +627,7 @@ impl TryFrom<VcsHunkSelection> for core::HunkSelection {
 /// either way, but its rejection bypasses [`rich_error`]; catching here
 /// preserves the structured `VcsError` contract (name/code/stderr) for every
 /// failure mode.
-fn catch_panic<T>(tag: &'static str, f: impl FnOnce() -> omp_vcs::Result<T>) -> omp_vcs::Result<T> {
+fn catch_panic<T>(tag: &'static str, f: impl FnOnce() -> shob_vcs::Result<T>) -> shob_vcs::Result<T> {
 	// AssertUnwindSafe: the captured repo handles are read-mostly caches; an
 	// abandoned operation cannot leave them logically corrupt.
 	match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
@@ -637,35 +637,35 @@ fn catch_panic<T>(tag: &'static str, f: impl FnOnce() -> omp_vcs::Result<T>) -> 
 			// remaining step that can panic again.
 			let message = crate::crash_handler::panic_payload(&*payload);
 			task::dispose_panic_payload(payload);
-			Err(omp_vcs::Error::backend(tag, format!("native panic: {message}")))
+			Err(shob_vcs::Error::backend(tag, format!("native panic: {message}")))
 		},
 	}
 }
 
 fn blocking<T: Send + 'static + ToNapiValue + TypeName>(
 	tag: &'static str,
-	repo: Arc<omp_vcs::git::GitRepo>,
+	repo: Arc<shob_vcs::git::GitRepo>,
 	signal: Option<Unknown>,
-	f: impl FnOnce(&omp_vcs::git::GitRepo) -> omp_vcs::Result<T> + Send + 'static,
+	f: impl FnOnce(&shob_vcs::git::GitRepo) -> shob_vcs::Result<T> + Send + 'static,
 ) -> Promise<T> {
 	let ct = task::CancelToken::new(None, signal);
 	task::blocking_mapped(tag, ct, rich_error, canceled_error, move |ct| {
 		if ct.heartbeat().is_err() {
-			return Err(omp_vcs::Error::Canceled);
+			return Err(shob_vcs::Error::Canceled);
 		}
 		catch_panic(tag, || f(&repo))
 	})
 }
 fn repo_blocking<T: Send + 'static + ToNapiValue + TypeName>(
 	tag: &'static str,
-	repo: omp_vcs::Repo,
+	repo: shob_vcs::Repo,
 	signal: Option<Unknown>,
-	f: impl FnOnce(&omp_vcs::Repo) -> omp_vcs::Result<T> + Send + 'static,
+	f: impl FnOnce(&shob_vcs::Repo) -> shob_vcs::Result<T> + Send + 'static,
 ) -> Promise<T> {
 	let ct = task::CancelToken::new(None, signal);
 	task::blocking_mapped(tag, ct, rich_error, canceled_error, move |ct| {
 		if ct.heartbeat().is_err() {
-			return Err(omp_vcs::Error::Canceled);
+			return Err(shob_vcs::Error::Canceled);
 		}
 		catch_panic(tag, || f(&repo))
 	})
@@ -674,13 +674,13 @@ fn repo_blocking<T: Send + 'static + ToNapiValue + TypeName>(
 /// Backend-agnostic repository handle for portable VCS reads.
 #[napi]
 pub struct VcsRepo {
-	inner: omp_vcs::Repo,
+	inner: shob_vcs::Repo,
 }
 
 /// Discover the repository owning a directory.
 #[napi]
 pub fn vcs_discover(env: Env, dir: String) -> Result<Option<VcsRepo>> {
-	omp_vcs::detect(Path::new(&dir))
+	shob_vcs::detect(Path::new(&dir))
 		.map(|repo| repo.map(|inner| VcsRepo { inner }))
 		.map_err(|err| rich_error(env, err))
 }
@@ -689,7 +689,7 @@ pub fn vcs_discover(env: Env, dir: String) -> Result<Option<VcsRepo>> {
 /// prefer Jujutsu. Git-safe automation must keep using [`vcs_discover`].
 #[napi]
 pub fn vcs_discover_for_display(env: Env, dir: String) -> Result<Option<VcsRepo>> {
-	omp_vcs::detect_for_display(Path::new(&dir))
+	shob_vcs::detect_for_display(Path::new(&dir))
 		.map(|repo| repo.map(|inner| VcsRepo { inner }))
 		.map_err(|err| rich_error(env, err))
 }
@@ -733,10 +733,10 @@ impl VcsRepo {
 	/// Whether this backend implements a portable feature.
 	#[napi]
 	pub fn supports(&self, env: Env, feature: String) -> Result<bool> {
-		let parsed = omp_vcs::Feature::parse(&feature).ok_or_else(|| {
+		let parsed = shob_vcs::Feature::parse(&feature).ok_or_else(|| {
 			rich_error(
 				env,
-				omp_vcs::Error::backend(
+				shob_vcs::Error::backend(
 					"vcs supports",
 					format!("unknown feature `{feature}`; valid: stagedDiff, revDiff"),
 				),
@@ -792,7 +792,7 @@ impl VcsRepo {
 	) -> Promise<String> {
 		let options = core::StatusOptions::try_from(options);
 		repo_blocking("vcs.statusPorcelain", self.inner.clone(), signal, move |repo| {
-			repo.status_porcelain(&options.map_err(|error| omp_vcs::Error::Backend {
+			repo.status_porcelain(&options.map_err(|error| shob_vcs::Error::Backend {
 				context: "vcs status options",
 				message: error.to_string(),
 			})?)
@@ -885,7 +885,7 @@ impl VcsRepo {
 /// In-process Git repository handle.
 #[napi]
 pub struct VcsGitRepo {
-	inner: Arc<omp_vcs::git::GitRepo>,
+	inner: Arc<shob_vcs::git::GitRepo>,
 }
 
 /// Git discovery options.
@@ -907,9 +907,9 @@ pub fn vcs_git_discover(
 ) -> Result<Option<VcsGitRepo>> {
 	let dir = Path::new(&dir);
 	let discovered = if options.and_then(|options| options.git_dirs) == Some(true) {
-		omp_vcs::git::GitRepo::discover_with_git_dirs(dir)
+		shob_vcs::git::GitRepo::discover_with_git_dirs(dir)
 	} else {
-		omp_vcs::git::GitRepo::discover(dir)
+		shob_vcs::git::GitRepo::discover(dir)
 	};
 	discovered
 		.map(|v| v.map(|inner| VcsGitRepo { inner: Arc::new(inner) }))
@@ -918,7 +918,7 @@ pub fn vcs_git_discover(
 /// Discover Git metadata without opening the repository.
 #[napi]
 pub fn vcs_git_repo_info(env: Env, dir: String) -> Result<Option<VcsGitRepoInfo>> {
-	omp_vcs::git::discover_info(Path::new(&dir))
+	shob_vcs::git::discover_info(Path::new(&dir))
 		.map(|v| v.map(Into::into))
 		.map_err(|err| rich_error(env, err))
 }
@@ -1033,7 +1033,7 @@ impl VcsGitRepo {
 	) -> Promise<String> {
 		let options = core::StatusOptions::try_from(options);
 		blocking("vcs.statusPorcelain", self.inner.clone(), signal, move |r| {
-			r.status_porcelain(&options.map_err(|error| omp_vcs::Error::Backend {
+			r.status_porcelain(&options.map_err(|error| shob_vcs::Error::Backend {
 				context: "git status options",
 				message: error.to_string(),
 			})?)
@@ -1161,12 +1161,12 @@ impl VcsGitRepo {
 		const TAG: &str = "vcs.logCommits";
 		let options = options.into();
 		// Same deadline the reftable CLI fallback applies to `git log`.
-		let timeout_ms = u32::try_from(omp_vcs::git::COMMAND_TIMEOUT.as_millis()).unwrap_or(u32::MAX);
+		let timeout_ms = u32::try_from(shob_vcs::git::COMMAND_TIMEOUT.as_millis()).unwrap_or(u32::MAX);
 		let repo = self.inner.clone();
 		let ct = task::CancelToken::new(Some(timeout_ms), signal);
 		task::blocking_mapped(TAG, ct, rich_error, canceled_error, move |ct| {
 			if ct.heartbeat().is_err() {
-				return Err(omp_vcs::Error::Canceled);
+				return Err(shob_vcs::Error::Canceled);
 			}
 			let stop = ct.cancellation();
 			catch_panic(TAG, || repo.log_commits(&options, stop.token()))
@@ -1465,7 +1465,7 @@ impl VcsGitRepo {
 		let selections: Result<Vec<_>> = selections.into_iter().map(TryInto::try_into).collect();
 		blocking("vcs.stageHunks", self.inner.clone(), signal, move |r| {
 			r.stage_hunks(
-				&selections.map_err(|error| omp_vcs::Error::Backend {
+				&selections.map_err(|error| shob_vcs::Error::Backend {
 					context: "git hunk selection",
 					message: error.to_string(),
 				})?,
@@ -1585,7 +1585,7 @@ impl VcsGitRepo {
 		};
 		blocking("vcs.reset", self.inner.clone(), signal, move |r| {
 			r.reset(
-				mode.map_err(|error| omp_vcs::Error::Backend {
+				mode.map_err(|error| shob_vcs::Error::Backend {
 					context: "git reset mode",
 					message: error.to_string(),
 				})?,
@@ -1755,7 +1755,7 @@ pub fn vcs_git_clone<'e>(
 	let options = options.into();
 	let cancel = cancellation_token(signal);
 	vcs_future(env, "vcs.clone", async move {
-		omp_vcs::git::clone(&url, Path::new(&target), &options, cancel).await
+		shob_vcs::git::clone(&url, Path::new(&target), &options, cancel).await
 	})
 }
 /// Detach copied Git metadata.
@@ -1768,9 +1768,9 @@ pub fn vcs_detach_git_dir(
 	let ct = task::CancelToken::new(None, signal);
 	task::blocking_mapped("vcs.detachGitDir", ct, rich_error, canceled_error, move |ct| {
 		if ct.heartbeat().is_err() {
-			return Err(omp_vcs::Error::Canceled);
+			return Err(shob_vcs::Error::Canceled);
 		}
-		omp_vcs::git::detach_git_dir(Path::new(&worktree_root), Path::new(&source_common_dir)).map(
+		shob_vcs::git::detach_git_dir(Path::new(&worktree_root), Path::new(&source_common_dir)).map(
 			|v| {
 				match v {
 					core::DetachGitDirResult::NoGit => "no-git",
@@ -1785,7 +1785,7 @@ pub fn vcs_detach_git_dir(
 /// Join patch fragments.
 #[napi]
 pub fn vcs_join_patches(parts: Vec<String>) -> String {
-	omp_vcs::git::join_patches(&parts)
+	shob_vcs::git::join_patches(&parts)
 }
 /// Validate hunk selections.
 #[napi]
@@ -1797,7 +1797,7 @@ pub fn vcs_validate_hunk_selections(
 		.into_iter()
 		.filter_map(|v| v.try_into().ok())
 		.collect();
-	omp_vcs::git::validate_hunk_selections(&raw_diff, &selections)
+	shob_vcs::git::validate_hunk_selections(&raw_diff, &selections)
 		.into_iter()
 		.map(|v| VcsHunkSelectionError { path: v.path, message: v.message })
 		.collect()
@@ -1805,31 +1805,31 @@ pub fn vcs_validate_hunk_selections(
 /// Test whether a directory is a pure jj workspace.
 #[napi]
 pub fn vcs_is_pure_jj(env: Env, dir: String) -> Result<bool> {
-	omp_vcs::is_pure_jj(Path::new(&dir)).map_err(|err| rich_error(env, err))
+	shob_vcs::is_pure_jj(Path::new(&dir)).map_err(|err| rich_error(env, err))
 }
 
 /// In-process Jujutsu workspace handle.
 #[napi]
 pub struct VcsJjWorkspace {
-	inner: Arc<omp_vcs::jj::JjWorkspace>,
+	inner: Arc<shob_vcs::jj::JjWorkspace>,
 }
 /// Discover a Jujutsu workspace.
 #[napi]
 pub fn vcs_jj_discover(env: Env, dir: String) -> Result<Option<VcsJjWorkspace>> {
-	omp_vcs::jj::JjWorkspace::discover(Path::new(&dir))
+	shob_vcs::jj::JjWorkspace::discover(Path::new(&dir))
 		.map(|v| v.map(|inner| VcsJjWorkspace { inner: Arc::new(inner) }))
 		.map_err(|err| rich_error(env, err))
 }
 fn jj_blocking<T: Send + 'static + ToNapiValue + TypeName>(
 	tag: &'static str,
-	ws: Arc<omp_vcs::jj::JjWorkspace>,
+	ws: Arc<shob_vcs::jj::JjWorkspace>,
 	signal: Option<Unknown>,
-	f: impl FnOnce(&omp_vcs::jj::JjWorkspace) -> omp_vcs::Result<T> + Send + 'static,
+	f: impl FnOnce(&shob_vcs::jj::JjWorkspace) -> shob_vcs::Result<T> + Send + 'static,
 ) -> Promise<T> {
 	let ct = task::CancelToken::new(None, signal);
 	task::blocking_mapped(tag, ct, rich_error, canceled_error, move |ct| {
 		if ct.heartbeat().is_err() {
-			return Err(omp_vcs::Error::Canceled);
+			return Err(shob_vcs::Error::Canceled);
 		}
 		catch_panic(tag, || f(&ws))
 	})
@@ -1897,12 +1897,12 @@ mod tests {
 	/// the operation tag and panic message — never as an unwind.
 	#[test]
 	fn catch_panic_converts_native_panics_into_backend_errors() {
-		let err = catch_panic("vcs.test", || -> omp_vcs::Result<()> {
+		let err = catch_panic("vcs.test", || -> shob_vcs::Result<()> {
 			panic!("valid name: Os {{ code: 1455 }}")
 		})
 		.unwrap_err();
 		match err {
-			omp_vcs::Error::Backend { context, message } => {
+			shob_vcs::Error::Backend { context, message } => {
 				assert_eq!(context, "vcs.test");
 				assert!(message.contains("1455"), "panic message lost: {message}");
 			},

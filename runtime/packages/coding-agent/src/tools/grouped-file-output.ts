@@ -1,4 +1,4 @@
-import { buildPathTree, type PathTreeInput, walkPathTree } from "@oh-my-pi/pi-utils";
+import { buildPathTree, type PathTreeInput, walkPathTree } from "@shob/utils";
 import { formatHashlineHeader } from "./hashline-format";
 
 /** One file's contribution to a grouped file output; `formatGroupedFiles` writes its header. */

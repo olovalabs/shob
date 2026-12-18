@@ -1,6 +1,6 @@
 //! `combine` builtin: boolean set operations on the lines of two files.
 //!
-//! Ported from the moreutils-inspired in-process implementation in `omp-shell`.
+//! Ported from the moreutils-inspired in-process implementation in `shob-shell`.
 //! Keeping the utility in process lets it use the shell's scoped streams,
 //! working directory, and cancellation rather than spawning an external tool.
 //!
@@ -17,7 +17,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
-use omp_vfs::File;
+use shob_vfs::File;
 
 use crate::host::{Host, Utility, format_usage, matches_parser};
 
@@ -264,7 +264,7 @@ fn write_line(out: &mut impl Write, line: &[u8]) -> Result<(), Error> {
 /// Classifies an input failure; a cancelled provider operation is the shell
 /// abort itself, not an error in `name`.
 fn input_failure(name: &OsStr, err: &std::io::Error) -> Error {
-	if omp_vfs::is_cancelled(err) {
+	if shob_vfs::is_cancelled(err) {
 		Error::Cancelled
 	} else {
 		Error::Msg(format!("{}: {err}", name.display()))

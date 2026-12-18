@@ -42,9 +42,9 @@ export const VcsJjWorkspace = nativeBindings.VcsJjWorkspace;
 export const VcsRepo = nativeBindings.VcsRepo;
 
 // functions
-export const __ompInstallTokioRuntime = nativeBindings.__ompInstallTokioRuntime;
-export const __ompSetGrammarDir = nativeBindings.__ompSetGrammarDir;
-export const __piNativesBuildVersion = nativeBindings.__piNativesBuildVersion;
+export const __shobInstallTokioRuntime = nativeBindings.__shobInstallTokioRuntime;
+export const __shobSetGrammarDir = nativeBindings.__shobSetGrammarDir;
+export const __shobNativesBuildVersion = nativeBindings.__shobNativesBuildVersion;
 export const analyzeBashApproval = nativeBindings.analyzeBashApproval;
 export const appleFmAvailability = nativeBindings.appleFmAvailability;
 export const appleFmCancel = nativeBindings.appleFmCancel;

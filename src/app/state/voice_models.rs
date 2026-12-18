@@ -401,7 +401,7 @@ impl AppState {
                                 let Some(path) = path else { continue; };
                                 let mode = agent.cleanup_mode(path);
                                 let mut models = app.agent_catalog.acp_data.models.iter().filter(|model| {
-                                    model.provider == agent.id && (!model.id.is_empty() || mode == DictationCleanup::OmpRpc)
+                                    model.provider == agent.id && (!model.id.is_empty() || mode == DictationCleanup::WorkerRpc)
                                 }).peekable();
                                 if mode == DictationCleanup::Unavailable {
                                     menu = menu.item(PopupMenuItem::new(format!("{} · tool-free cleanup unavailable", agent.name)).disabled(true));

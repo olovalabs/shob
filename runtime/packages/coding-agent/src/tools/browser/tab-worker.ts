@@ -2,8 +2,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { formatBytes, isRecord, postmortem, Snowflake, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
-import type { HTMLElement } from "@oh-my-pi/pi-utils/dom";
+import { formatBytes, isRecord, postmortem, Snowflake, untilAborted, withTimeout } from "@shob/utils";
+import type { HTMLElement } from "@shob/utils/dom";
 import type {
 	Browser,
 	CDPSession,
@@ -1362,7 +1362,7 @@ class PageSessionLostError extends ToolError {
 	}
 }
 
-/** Chrome ended the debugger attachment the page is driven through (omp browser relay); the page itself lives on. */
+/** Chrome ended the debugger attachment the page is driven through (Shob browser relay); the page itself lives on. */
 class DebuggerDetachedError extends ToolError {
 	constructor(
 		readonly reason: string,
@@ -2073,7 +2073,7 @@ export class WorkerCore {
 	#crashed = false;
 	/** The user drives this browser (connected, relay); only there can Chrome detach omp under a run. */
 	#userDriven = false;
-	/** The tab is driven through the omp browser relay (Chrome's extension debugger API). */
+	/** The tab is driven through the Shob browser relay (Chrome's extension debugger API). */
 	#relay = false;
 	/** Buttons and keys `tab.mouseDown` / `tab.keyDown` pressed and nothing released yet; a run that is cut off releases them. */
 	readonly #heldButtons = new Set<MouseButton>();
@@ -2111,7 +2111,7 @@ export class WorkerCore {
 	#debuggerDetached: string | undefined;
 	/** Where the tab was going when Chrome detached omp, from the same event. */
 	#debuggerDetachedUrl: string | undefined;
-	/** The omp browser relay's `OMP.debuggerDetached` event, sent to the page's sessions ahead of their detach. */
+	/** The Shob browser relay's `OMP.debuggerDetached` event, sent to the page's sessions ahead of their detach. */
 	readonly #onDebuggerDetached = (params: unknown): void => {
 		if (this.#debuggerDetached !== undefined) return;
 		const reason = isRecord(params) && typeof params.reason === "string" ? params.reason : "no reason given";
@@ -2464,7 +2464,7 @@ export class WorkerCore {
 	}
 
 	/**
-	 * Tell the omp browser relay this worker drives the adopted page, so the relay adds it to the per-window "omp"
+	 * Tell the Shob browser relay this worker drives the adopted page, so the relay adds it to the per-window "omp"
 	 * tab group. The supervisor's connect URL claims it already (`?claim=`); an older relay still serving this
 	 * machine ignores that and learns of the claim only here. Best-effort: plain CDP backends (real Chrome, cmux)
 	 * reject the relay-private method.
@@ -2841,7 +2841,7 @@ export class WorkerCore {
 	#refuseOnRelay(helper: string, domain: string): void {
 		if (!this.#relay) return;
 		throw new ToolError(
-			`${helper} is not supported through the omp browser relay: Chrome's extension debugger API gives it no ${domain} domain. Open the page in omp's own browser (app: "chromium") to use it.`,
+			`${helper} is not supported through the Shob browser relay: Chrome's extension debugger API gives it no ${domain} domain. Open the page in Shob's own browser (app: "chromium") to use it.`,
 		);
 	}
 

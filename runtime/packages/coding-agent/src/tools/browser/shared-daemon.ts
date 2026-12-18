@@ -15,7 +15,7 @@ import {
 	logger,
 	sanitizeText,
 	withTimeout,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import { daemonClient } from "../../daemon/client";
 import type { UnitPolicy, UnitSnapshot } from "../../daemon/daemon-types";
 import { canonicalProjectDir } from "../../daemon/paths";
@@ -169,7 +169,7 @@ export async function ensureSharedBrowser(opts: {
 		// Without the claim the profile cannot be prepared (an unprepared start restores the stale session).
 		if (!claim) {
 			throw new ToolError(
-				`Shared browser daemon unavailable: ${reason ? `${reason}, and ` : ""}another omp process held the shared browser profile while starting Chrome. \`omp ps\` lists the ${name} unit.`,
+				`Shared browser daemon unavailable: ${reason ? `${reason}, and ` : ""}another Shob process held the shared browser profile while starting Chrome. \`omp ps\` lists the ${name} unit.`,
 			);
 		}
 		await seedOwnedProfilePreferences(userDataDir);
@@ -303,7 +303,7 @@ export async function restartSharedBrowser(unit: UnitSnapshot, signal?: AbortSig
 	const userDataDir = sharedBrowserProfileDir(unit.scope.dir, unit.key);
 	const client = await daemonClient();
 	const claim = await claimProfile(userDataDir, signal);
-	if (!claim) throw new Error(`${unit.key} is being started by another omp process; try again shortly`);
+	if (!claim) throw new Error(`${unit.key} is being started by another Shob process; try again shortly`);
 	try {
 		const stopped = (await client.request({ op: "stop", unit: unit.id, timeoutMs: STOP_TIMEOUT_MS }, signal)).unit;
 		if (isLiveUnit(stopped)) {

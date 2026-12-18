@@ -1,4 +1,4 @@
-import type { Tool } from "@oh-my-pi/pi-ai";
+import type { Tool } from "@shob/ai";
 
 /**
  * Tool descriptions a fork sends in its owner's wording, so its requests open

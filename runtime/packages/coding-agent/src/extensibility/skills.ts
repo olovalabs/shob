@@ -8,8 +8,8 @@ import {
 	parseFrontmatter,
 	prompt,
 	relativePathWithinNormalizedRoot,
-} from "@oh-my-pi/pi-utils";
-import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+} from "@shob/utils";
+import { flattenRichText, type RichText, type RichTextPart } from "@shob/wire";
 import { richTextToPlainCopy } from "../atoms/format";
 import {
 	isValidManagedSkillName,
@@ -388,7 +388,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 	}
 	function isSourceEnabled(source: SourceMeta): boolean {
 		const { provider, level } = source;
-		// Managed skills (auto-learn) are OMP-native and discovered unconditionally
+		// Managed skills (auto-learn) are Shob-native and discovered unconditionally
 		// — third-party CLI toggles must never silently hide them (cf. #2401). The
 		// master `enabled` flag above still gates them.
 		if (provider === MANAGED_SKILLS_PROVIDER_ID) return true;

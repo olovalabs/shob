@@ -18,7 +18,7 @@
  */
 import { HindsightApi, HindsightError } from "../../hindsight/client";
 import { HindsightSessionState } from "../../hindsight/state";
-import { MnemopiSessionState } from "../../mnemopi/state";
+import { MnemopiSessionState } from "../../native-memory/state";
 import type { WorkerThreadLink } from "../protocol";
 import { registerRpcError, type RpcServe } from "../rpc";
 import type { ThreadService, WorkerPeer } from "../services";

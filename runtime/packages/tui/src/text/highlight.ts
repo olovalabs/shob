@@ -10,9 +10,9 @@ import {
 	highlightCode as nativeHighlight,
 	supportsLanguage as nativeSupports,
 	warmHighlighter,
-} from "@oh-my-pi/pi-natives";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+} from "@shob/natives";
+import { LRUCache } from "@shob/utils/lru";
+import type { TspSpan } from "@shob/wire";
 import type { Theme } from "../theme/contract";
 import { sgrParams, tokens } from "./ansi";
 

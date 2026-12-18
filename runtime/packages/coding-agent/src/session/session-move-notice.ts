@@ -7,7 +7,7 @@
  * where the session now lives — the in-machine twin of the between-machines
  * marker in `session-transfer.ts`.
  */
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@shob/utils";
 import moveNoticeTemplate from "../prompts/session/move.md" with { type: "text" };
 import type { AgentSession } from "./agent-session";
 

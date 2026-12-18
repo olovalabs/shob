@@ -11,7 +11,7 @@
  * - exchangeToken(): Exchange authorization code for tokens
  */
 import * as os from "node:os";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { timingSafeEqual } from "../../auth-gateway/http";
 import * as AIError from "../../error";
 import * as nativeSchemeCallback from "./native-scheme-callback";

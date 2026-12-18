@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { errorMessage, isCompiledBinary, logger, postmortem, untilAborted, workerHostEntry } from "@oh-my-pi/pi-utils";
+import { errorMessage, isCompiledBinary, logger, postmortem, untilAborted, workerHostEntry } from "@shob/utils";
 import type { Subprocess } from "bun";
 import type { Browser, ConnectOptions } from "puppeteer-core";
 import { ToolAbortError, ToolError } from "../tool-errors";
@@ -69,7 +69,7 @@ export interface PuppeteerBrowserHandle extends BrowserHandleCommon {
 	cdpUrl?: string;
 	/** The browser's main process, which owns its windows on screen; unknown for connected endpoints and the relay. */
 	pid?: number;
-	/** OMP-owned temp Chromium profile directory removed on dispose (process-local headless launches). */
+	/** Shob-owned temp Chromium profile directory removed on dispose (process-local headless launches). */
 	userDataDir?: string;
 	/** Daemon unit backing this handle; dispose disconnects instead of closing, kill routes to the daemon. */
 	sharedDaemon?: { name: string; projectDir: string };
@@ -91,7 +91,7 @@ export interface TernBrowserHandle extends BrowserHandleCommon {
 	tern: TernSocketClient;
 }
 
-/** omp's own WebKit host process (started and stopped with the handle), whose web views are this handle's tabs. */
+/** Shob's own WebKit host process (started and stopped with the handle), whose web views are this handle's tabs. */
 export interface WebKitBrowserHandle extends BrowserHandleCommon {
 	kind: WebKitKind;
 	webkit: WebKitHost;
@@ -345,7 +345,7 @@ const RELAY_FAILURES: Partial<Record<RelayWaitOutcome, (cdpUrl: string) => strin
 	unreachable: cdpUrl =>
 		`Nothing serves the browser relay at ${cdpUrl}. Open Chrome with the relay extension enabled.`,
 	"no-extension": cdpUrl =>
-		`The omp browser relay at ${cdpUrl} is up, but its browser never said hello. Reload the omp extension in Chrome.`,
+		`The Shob browser relay at ${cdpUrl} is up, but its browser never said hello. Reload the omp extension in Chrome.`,
 	"outdated-relay": cdpUrl =>
 		`The browser relay at ${cdpUrl} is out of date. Update the relay and reload its extension in Chrome.`,
 	"outdated-extension": () => `The omp extension is out of date. ${UPDATE_RELAY_EXTENSION}`,
@@ -366,7 +366,7 @@ async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Pr
 				: outcome === "no-extension"
 					? "the Windows relay has not heard from Chrome"
 					: "the Windows relay or Chrome extension is incompatible";
-		throw new ToolError(`Cannot connect to the Windows omp browser relay at ${cdpUrl}: ${reason}.`);
+		throw new ToolError(`Cannot connect to the Windows Shob browser relay at ${cdpUrl}: ${reason}.`);
 	}
 	// A host from an older omp keeps serving across upgrades. Restart an incompatible one from the installed omp,
 	// and a compatible older one only while no CDP client uses it; an older one that stays is still usable.
@@ -506,7 +506,7 @@ function disconnect(handle: PuppeteerBrowserHandle, which: string): void {
 async function disposeBrowserHandle(handle: BrowserHandle, opts: ReleaseBrowserOptions): Promise<void> {
 	if ("client" in handle) return handle.client.close();
 	if ("tern" in handle) return handle.tern.close();
-	// The WebKit host is omp's own process whoever asked: it stops with its last tab, `kill` or not.
+	// The WebKit host is Shob's own process whoever asked: it stops with its last tab, `kill` or not.
 	if ("webkit" in handle) return await handle.webkit.close();
 	const kind = handle.kind.kind;
 	if (kind === "headless" && handle.sharedDaemon) {
@@ -521,7 +521,7 @@ async function disposeBrowserHandle(handle: BrowserHandle, opts: ReleaseBrowserO
 		if (handle.browser.connected) {
 			await closeLaunchedBrowser({ browser: handle.browser, userDataDir: handle.userDataDir });
 		}
-		// OMP owns the profile directory (our explicit --user-data-dir disables puppeteer's cleanup); tolerant of the
+		// Shob owns the profile directory (our explicit --user-data-dir disables puppeteer's cleanup); tolerant of the
 		// Windows lock-held window (issue #7058).
 		if (handle.userDataDir) await removeUserDataDir(handle.userDataDir);
 		return;

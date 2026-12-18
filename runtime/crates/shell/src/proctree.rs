@@ -8,10 +8,10 @@ use std::{
 use anyhow::Result;
 /// Current state of a process reference.
 ///
-/// Defined in `omp-builtins` alongside the process-table snapshots its process
-/// builtins read, and re-exported here so this module — and `omp-natives`
+/// Defined in `shob-builtins` alongside the process-table snapshots its process
+/// builtins read, and re-exported here so this module — and `shob-natives`
 /// through it — keeps one status type for both concerns.
-pub use omp_builtins::ProcessStatus;
+pub use shob_builtins::ProcessStatus;
 
 use crate::cancel::CancelToken;
 
@@ -25,7 +25,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use shob_builtins::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -342,7 +342,7 @@ mod platform {
 		ptr,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use shob_builtins::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -590,7 +590,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use shob_builtins::proc_sys as sys;
 	use smallvec::SmallVec;
 
 	use super::ProcessStatus;

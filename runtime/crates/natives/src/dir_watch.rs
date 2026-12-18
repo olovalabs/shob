@@ -2,7 +2,7 @@
 //!
 //! Bun's `fs.watch` on Windows goes through libuv, which reads changes into a
 //! 4 KiB buffer and re-arms only after every JS callback ran; bursts overflow
-//! it and cost a callback per change. This watcher is [`omp_xfs::watch`]'s: it
+//! it and cost a callback per change. This watcher is [`shob_xfs::watch`]'s: it
 //! reads on its own thread with overlapped I/O and a large buffer, waits
 //! briefly between reads so the kernel gathers changes, and hands JS one batch
 //! per read. Other platforms keep using `fs.watch`, which is lossless and cheap
@@ -59,7 +59,7 @@ type ChangeSink =
 #[napi]
 pub struct DirectoryWatcher {
 	#[cfg(windows)]
-	inner: Option<omp_xfs::watch::Watcher>,
+	inner: Option<shob_xfs::watch::Watcher>,
 }
 
 #[napi]
@@ -110,7 +110,7 @@ mod platform {
 	use std::{path::PathBuf, time::Duration};
 
 	use napi::threadsafe_function::ThreadsafeFunctionCallMode;
-	use omp_xfs::watch::{Config, Flags, Root, Watcher};
+	use shob_xfs::watch::{Config, Flags, Root, Watcher};
 
 	use super::{ChangeSink, DirectoryChange, DirectoryChangeAction, DirectoryChanges};
 

@@ -4,8 +4,8 @@
  * Normalizes Copilot quota usage into the shared UsageReport schema.
  */
 
-import { toBoolean, toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { COPILOT_GITHUB_HEADERS, readCopilotTokenBilling } from "@oh-my-pi/pi-catalog/wire/github-copilot";
+import { toBoolean, toNumber } from "@shob/catalog/utils";
+import { COPILOT_GITHUB_HEADERS, readCopilotTokenBilling } from "@shob/catalog/wire/github-copilot";
 import * as AIError from "../error";
 import type {
 	UsageAmount,

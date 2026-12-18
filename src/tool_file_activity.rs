@@ -164,7 +164,7 @@ pub(crate) fn text_matches(output: &str, scope: &str) -> Option<FileMatches> {
         for line in lines {
             let line = line.trim_end();
             if line.is_empty() {
-                // OMP separates notes from the path list with an empty line.
+                // Shob separates notes from the path list with an empty line.
                 break;
             }
             if line.starts_with('…') || line.starts_with("[truncated") {

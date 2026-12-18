@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { isEnoent, logger, slugify } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { isEnoent, logger, slugify } from "@shob/utils";
 import { YAML } from "bun";
 import { createFileReader } from "../capability/fs";
 import { expandAtImports } from "../discovery/at-imports";

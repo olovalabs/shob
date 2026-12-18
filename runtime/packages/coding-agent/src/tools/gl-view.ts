@@ -1,8 +1,8 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@shob/agent-core";
 import { pushLine } from "./gh-format";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { Settings } from "../config/settings";
 import { normalizeOptionalString, normalizeText, parsePositiveDecimalInt, requireNonEmpty } from "./gh-common";
 import type { ViewLookupResult } from "./gh-view";

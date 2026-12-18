@@ -18,7 +18,7 @@
  * the probe down instead of leaking the subprocess.
  */
 
-import { Process } from "@oh-my-pi/pi-natives";
+import { Process } from "@shob/natives";
 
 /** Wall-clock ceiling for a runtime-availability probe when no smaller bound is supplied. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 10_000;

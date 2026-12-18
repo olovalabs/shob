@@ -2,7 +2,7 @@
  * Shared handling of one-line captions written by a small model: the step
  * summaries above a usage row and the job captions of the jobs sheet.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { sanitizeText } from "@shob/utils";
 import { shortenEmbeddedPaths } from "./render-utils";
 
 /**

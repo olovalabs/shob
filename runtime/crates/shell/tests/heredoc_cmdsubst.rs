@@ -2,7 +2,7 @@
 //! are data, never shell source.
 #![cfg(unix)]
 
-use omp_shell::{
+use shob_shell::{
 	cancel::CancelToken,
 	shell::{ShellExecuteOptions, execute_shell},
 };

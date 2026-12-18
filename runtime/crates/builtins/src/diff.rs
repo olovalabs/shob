@@ -16,7 +16,7 @@ use std::{
 
 use clap::{ArgAction, Parser};
 use jiff::{Timestamp, tz::TimeZone};
-use omp_diff::{Run, diff_line_tokens};
+use shob_diff::{Run, diff_line_tokens};
 
 use crate::{
 	host::{Host, Utility, forward_slash_display, strip_errno},
@@ -289,9 +289,9 @@ fn diff_main(files: &[OsString], opts: Options<'_>, host: &mut Host) -> Result<i
 /// Replaces a directory operand with `<dir>/<basename of other>` for the GNU
 /// dir-vs-file comparison form.
 fn descend(dir: &Path, other: &Path) -> Result<PathBuf, String> {
-	let base = omp_vfs::file_name(other)
+	let base = shob_vfs::file_name(other)
 		.ok_or_else(|| format!("cannot compare {} to a directory", other.display()))?;
-	Ok(omp_vfs::child_path(dir, &base))
+	Ok(shob_vfs::child_path(dir, &base))
 }
 
 fn classify(name: &Path, new_file: bool, host: &Host) -> Result<Operand, String> {
@@ -957,7 +957,7 @@ fn is_binary(bytes: &[u8]) -> bool {
 /// Display path of entry `name` inside the operand directory `dir`. GNU diff
 /// joins with `/`; `Path::join` alone would print `a\sub` on Windows.
 fn child_display(dir: &Path, name: &OsStr) -> PathBuf {
-	let joined = omp_vfs::join_path(dir, Path::new(name));
+	let joined = shob_vfs::join_path(dir, Path::new(name));
 	forward_slash_display(&joined).unwrap_or(joined)
 }
 

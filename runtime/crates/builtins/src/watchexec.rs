@@ -1,7 +1,7 @@
 //! `watchexec`: run a command when watched files change, with the options,
 //! messages and event formats of watchexec 2.3.2.
 //!
-//! Changes come from the shared watcher ([`omp_xfs::watch`]): FSEvents on macOS,
+//! Changes come from the shared watcher ([`shob_xfs::watch`]): FSEvents on macOS,
 //! inotify on Linux, `ReadDirectoryChangesW` on Windows, or a polling scan
 //! with `--poll`. Each batch is filtered on the watcher's thread (`--fs-events`,
 //! ignore files, `--ignore`, `--filter`, `--exts`), and what passes is gathered
@@ -30,7 +30,7 @@ use std::{
 
 use clap::{Parser, ValueEnum};
 use futures::future::BoxFuture;
-use omp_xfs::watch::{Backend, Config, Root, Watcher};
+use shob_xfs::watch::{Backend, Config, Root, Watcher};
 
 use self::{
 	events::{Change, FsEvent},
@@ -1243,7 +1243,7 @@ impl Watchexec {
 			let messages = messages.clone();
 			let mut changes = Vec::new();
 			let mut expanded = Vec::new();
-			let sink = move |batch: io::Result<&omp_xfs::watch::Batch>| {
+			let sink = move |batch: io::Result<&shob_xfs::watch::Batch>| {
 				let batch = match batch {
 					Ok(batch) => batch,
 					Err(error) => {

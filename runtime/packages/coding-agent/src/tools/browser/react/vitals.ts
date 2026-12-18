@@ -1,4 +1,4 @@
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@shob/utils";
 import { ToolError } from "../../tool-errors";
 import type { Page } from "puppeteer-core";
 import type { ReactPageHost } from "./devtools-hook";

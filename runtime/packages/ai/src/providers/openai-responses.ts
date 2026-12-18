@@ -1,8 +1,8 @@
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { resolveResponsesWebSocketPreference } from "@oh-my-pi/pi-catalog/compat/responses-websocket";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { minimumSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { $flag, cloneJsonTree, isUnexpectedSocketCloseMessage, logger, structuredCloneJSON } from "@oh-my-pi/pi-utils";
+import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
+import { resolveResponsesWebSocketPreference } from "@shob/catalog/compat/responses-websocket";
+import type { Effort } from "@shob/catalog/effort";
+import { minimumSupportedEffort } from "@shob/catalog/model-thinking";
+import { $flag, cloneJsonTree, isUnexpectedSocketCloseMessage, logger, structuredCloneJSON } from "@shob/utils";
 import * as AIError from "../error";
 import { getEnvApiKey } from "../env-api-key";
 import type {

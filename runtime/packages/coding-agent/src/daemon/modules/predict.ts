@@ -13,8 +13,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Database } from "bun:sqlite";
-import { type PredictedWord, TextPredictor } from "@oh-my-pi/pi-natives";
-import { isEnoent, isRecord, logger, openSqliteReader } from "@oh-my-pi/pi-utils";
+import { type PredictedWord, TextPredictor } from "@shob/natives";
+import { isEnoent, isRecord, logger, openSqliteReader } from "@shob/utils";
 import { blendPredictions } from "../../predict/blend";
 import { readForeignPrompts } from "../../predict/foreign-history";
 import {
@@ -111,7 +111,7 @@ async function readCursor(stateDir: string): Promise<number | undefined> {
 class SmolLmWeightsMissingError extends Error {
 	constructor() {
 		super(
-			"SmolLM weights are not downloaded yet (the editor fetches them on first use, or run `omp tiny-models download smollm`)",
+			"SmolLM weights are not downloaded yet (the editor fetches them on first use)",
 		);
 	}
 }

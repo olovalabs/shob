@@ -1,4 +1,4 @@
-import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { untilAborted, withTimeout } from "@shob/utils";
 import { MCPManager, type MCPManagerApi } from "../mcp/manager";
 import { scopeMCPManager } from "../mcp/server-scope";
 import type { MCPElicitHandler, MCPResourceReadResult } from "../mcp/types";
@@ -235,7 +235,7 @@ export class McpResourceNotFoundError extends Error {
  * URL forms:
  * - mcp:// (bare): lists connected servers' resources and URI templates
  * - mcp://<resource-uri> (e.g. mcp://test://notes, mcp://ibkr://portfolio/positions)
- * - A resource's native URI when its scheme has no OMP handler (e.g. ags://capabilities/current-host)
+ * - A resource's native URI when its scheme has no Shob handler (e.g. ags://capabilities/current-host)
  */
 export class McpProtocolHandler implements ProtocolHandler {
 	readonly scheme = "mcp";

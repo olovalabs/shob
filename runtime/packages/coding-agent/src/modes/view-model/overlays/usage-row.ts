@@ -1,5 +1,5 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Usage } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@shob/agent-core";
+import type { AssistantMessage, Usage } from "@shob/ai";
 import { isUserTurnInitiator } from "../../../session/transcript/messages";
 
 /** Usage facts a reply can show: `turn.*` on the footer under a turn's last answer, `request.*` on each request's row. */

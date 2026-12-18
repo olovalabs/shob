@@ -1,6 +1,6 @@
 //! `cmp` builtin: compare two files byte by byte.
 //!
-//! Ported from the `omp-shell` in-process implementation.
+//! Ported from the `shob-shell` in-process implementation.
 
 use std::{
 	ffi::{OsStr, OsString},
@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{BlockingFs, File};
+use shob_vfs::{BlockingFs, File};
 
 use crate::host::{Host, Stdin, Utility, format_usage, matches_parser};
 

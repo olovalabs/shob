@@ -21,7 +21,7 @@ use grep_matcher::{Match, Matcher};
 use jiff::{Timestamp, tz::TimeZone};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use omp_xfs::grep::Engine;
+use shob_xfs::grep::Engine;
 use serde::{
 	Deserialize, Deserializer,
 	de::{IgnoredAny, MapAccess, SeqAccess, Visitor},

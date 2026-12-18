@@ -9,7 +9,7 @@ pub(crate) const OPENCODE_ID: &str = "acp-opencode";
 pub(crate) enum DictationCleanup {
     Unavailable,
     PiRpc,
-    OmpRpc,
+    WorkerRpc,
     OpenCodeAcp,
 }
 
@@ -145,7 +145,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         login: "omp",
         icon: "icons/acp/omp.svg",
         adapter: false,
-        dictation_cleanup: DictationCleanup::OmpRpc,
+        dictation_cleanup: DictationCleanup::WorkerRpc,
         auth: &[("agent", &[])],
     },
 ];

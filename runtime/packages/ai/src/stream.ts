@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { Effort, type StandardEffort } from "@oh-my-pi/pi-catalog/effort";
+import { Effort, type StandardEffort } from "@shob/catalog/effort";
 import {
 	hasVertexUrlTemplate,
 	isVertexAnthropicRawPredictUrl,
@@ -7,7 +7,7 @@ import {
 	isVertexRawPredictUrl,
 	resolveVertexEndpointHost,
 	vertexUrlTemplateValues,
-} from "@oh-my-pi/pi-catalog/hosts";
+} from "@shob/catalog/hosts";
 import {
 	defaultSupportedEffort,
 	GOOGLE_THINKING_BUDGETS,
@@ -17,11 +17,11 @@ import {
 	requireSupportedEffort,
 	resolveWireModelId,
 	withoutUnverifiedThinking,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
-import { isKimiCodeEndpoint } from "@oh-my-pi/pi-catalog/compat/kimi-code";
-import { resolveSamplingParameters } from "@oh-my-pi/pi-catalog/compat/resolve";
-import { $env, logger } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/model-thinking";
+import { authPolicyFor } from "@shob/catalog/compat/auth";
+import { isKimiCodeEndpoint } from "@shob/catalog/compat/kimi-code";
+import { resolveSamplingParameters } from "@shob/catalog/compat/resolve";
+import { $env, logger } from "@shob/utils";
 import { getCustomApi } from "./api-registry";
 import {
 	type ApiKey,

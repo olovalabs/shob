@@ -24,7 +24,7 @@ use std::{
 use clap::{ArgAction, CommandFactory, Parser, ValueEnum};
 use grep_cli::DecompressionMatcher;
 use grep_matcher::{Captures, LineTerminator, Matcher};
-use omp_xfs::grep::pcre::{RegexMatcher as PcreMatcher, RegexMatcherBuilder as PcreMatcherBuilder};
+use shob_xfs::grep::pcre::{RegexMatcher as PcreMatcher, RegexMatcherBuilder as PcreMatcherBuilder};
 use grep_printer::{JSONBuilder, Stats};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{
@@ -49,7 +49,7 @@ use ignore::{
 	overrides::{Override, OverrideBuilder},
 	types::{Types, TypesBuilder},
 };
-use omp_xfs::{
+use shob_xfs::{
 	Detail, FileType,
 	exec,
 	grep::{Engine, pcre2_jit_enabled},
@@ -1283,7 +1283,7 @@ async fn collect_files(
 	no_messages: bool,
 	had_error: &mut bool,
 ) -> Option<CollectedFiles> {
-	let layer = omp_xfs::Fs::new(&host.vfs(), root);
+	let layer = shob_xfs::Fs::new(&host.vfs(), root);
 	let options = walk_options(cli, filters);
 	let filter = Arc::clone(filters);
 	let collected = walk::collect(&layer, root, &options, true, move |worker, entry| {
@@ -1739,7 +1739,7 @@ fn report_path_error(
 /// operands are files named on the command line and print under their
 /// operand spelling.
 struct DirSearch<M> {
-	fs:         omp_vfs::Fs,
+	fs:         shob_vfs::Fs,
 	halt:       Arc<AtomicBool>,
 	direct:     bool,
 	stdout:     Option<StdoutFile>,
@@ -1942,7 +1942,7 @@ async fn search_stdin<M: Matcher, W: Write + Send>(
 }
 
 /// Whether `path` is the file backing stdout.
-async fn path_is_stdout(stdout: Option<&StdoutFile>, fs: &omp_vfs::Fs, path: &Path) -> bool {
+async fn path_is_stdout(stdout: Option<&StdoutFile>, fs: &shob_vfs::Fs, path: &Path) -> bool {
 	match stdout {
 		Some(stdout) => stdout.is(fs, path).await,
 		None => false,

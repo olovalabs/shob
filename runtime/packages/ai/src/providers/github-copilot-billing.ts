@@ -1,5 +1,5 @@
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import type { Api, Model, Usage } from "@oh-my-pi/pi-catalog/types";
+import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
+import type { Api, Model, Usage } from "@shob/catalog/types";
 import type { AssistantMessage } from "../types";
 import { isRecord } from "../utils";
 

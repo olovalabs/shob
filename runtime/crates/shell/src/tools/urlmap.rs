@@ -115,14 +115,14 @@ fn quote(text: &[u8], out: &mut Vec<u8>) {
 /// when either is a URL path or cannot be a host path.
 fn host_path(operand: &BString, cwd: &BString) -> Option<PathBuf> {
 	let path = operand.to_path().ok()?;
-	if operand.is_empty() || omp_vfs::is_virtual_path(path) {
+	if operand.is_empty() || shob_vfs::is_virtual_path(path) {
 		return None;
 	}
 	if path.is_absolute() {
 		return Some(path.to_path_buf());
 	}
 	let cwd = cwd.to_path().ok()?;
-	(!omp_vfs::is_virtual_path(cwd)).then(|| cwd.join(path))
+	(!shob_vfs::is_virtual_path(cwd)).then(|| cwd.join(path))
 }
 
 const fn describe(err: &MountError) -> &'static str {

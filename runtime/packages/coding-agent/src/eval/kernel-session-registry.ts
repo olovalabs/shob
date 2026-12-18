@@ -1,6 +1,6 @@
 import * as path from "node:path";
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { formatTimeoutNotice } from "../tools/details/bash";
 import {
 	attachSessionOwner,

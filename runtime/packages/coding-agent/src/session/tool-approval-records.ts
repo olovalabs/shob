@@ -1,4 +1,4 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { ApprovalAnswerer, ApprovalMode } from "../tools/approval";
 import type { SessionManager } from "./session-manager";
 

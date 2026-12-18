@@ -159,11 +159,12 @@ pub enum AgentEvent {
     Usage(crate::agent_protocol::AgentUsage),
     /// A CLI session snapshot, not a billable per-response delta.
     ContextUpdate(ContextUpdate),
-    PiSessionStats(PiSessionStats),
+    #[serde(alias = "PiSessionStats")]
+    SessionStats(SessionStats),
     #[serde(skip)]
     AcpEffort(crate::acp_session::Effort),
     #[serde(skip)]
-    NativePiCapabilities,
+    NativeWorkerCapabilities,
     #[serde(skip)]
     NativeFollowUp(bool),
     Tool(String),
@@ -262,14 +263,14 @@ pub struct ContextUpdate {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PiSessionStats {
+pub struct SessionStats {
     pub baseline: bool,
     pub usage: crate::agent_protocol::AgentUsage,
-    pub context: Option<PiContextUsage>,
+    pub context: Option<SessionContextUsage>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PiContextUsage {
+pub struct SessionContextUsage {
     pub tokens: Option<u64>,
     pub limit: u64,
 }
@@ -300,7 +301,7 @@ impl QueuedEvent for AgentEvent {
             } => id.as_ref().map_or(0, String::len) + name.len() + output.len(),
             Self::Plan(plan) => plan.id.len() + plan.markdown.len(),
             Self::Usage(usage) | Self::LiveUsage(usage) => usage.retained_bytes(),
-            Self::PiSessionStats(stats) => stats.usage.retained_bytes(),
+            Self::SessionStats(stats) => stats.usage.retained_bytes(),
             Self::ContextUpdate(update) => {
                 update.cost.as_ref().map_or(0, |cost| cost.currency.len())
             }
@@ -368,7 +369,7 @@ impl QueuedEvent for AgentEvent {
             Self::Cancelled
             | Self::Done
             | Self::Closed
-            | Self::NativePiCapabilities
+            | Self::NativeWorkerCapabilities
             | Self::NativePlanState { .. }
             | Self::NativeFollowUp(_) => 0,
         }
@@ -745,7 +746,9 @@ impl AgentBridge {
         if turn.plan_revision.is_some()
             && !matches!(&self.backend, Backend::Rpc(bridge) if bridge.uses_native_plan())
         {
-            return Err("Open the original OMP conversation to approve this Plan revision.".into());
+            return Err(
+                "Open the original Shob conversation to approve this Plan revision.".into(),
+            );
         }
         if let Backend::Acp(bridge) = &self.backend {
             if !turn.images.is_empty() {
@@ -1072,7 +1075,7 @@ fn tool_diff(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
         return None;
     }
     let details = &record["result"]["details"];
-    // OMP concatenates per-file diffs without headers in the aggregate `diff`.
+    // Shob concatenates per-file diffs without headers in the aggregate `diff`.
     let entries = details["perFileResults"]
         .as_array()
         .filter(|files| !files.is_empty())
@@ -1121,7 +1124,7 @@ fn tool_diff(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
     })
 }
 
-/// OMP's built-in shell tools report cumulative snapshots, not RPC `bash` deltas.
+/// Shob's built-in shell tools report cumulative snapshots, not RPC `bash` deltas.
 pub(crate) fn decode_tool_event(record: &Value) -> Option<AgentEvent> {
     let id = record["toolCallId"]
         .as_str()

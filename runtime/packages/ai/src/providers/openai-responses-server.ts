@@ -9,8 +9,8 @@
  * Inverse direction (source-of-truth for item shapes): ../../providers/openai-responses.ts
  */
 
-import { type } from "@oh-my-pi/omptype";
-import { isRecord, structuredCloneJSON } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { isRecord, structuredCloneJSON } from "@shob/utils";
 import {
 	isOpenAIReasoningEffort,
 	isOpenAIServiceTier,

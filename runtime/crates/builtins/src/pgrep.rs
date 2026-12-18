@@ -1,4 +1,4 @@
-//! The `pgrep` process-matching command, moved from `omp-shell`.
+//! The `pgrep` process-matching command, moved from `shob-shell`.
 
 use clap::Parser;
 

@@ -1,12 +1,12 @@
 /**
- * Foreign tool calls and results as OMP's own tools.
+ * Foreign tool calls and results as Shob's own tools.
  *
  * Claude Code, Codex and Antigravity name their tools and arguments their own way (`Bash`, `exec_command`,
  * `run_command`; `file_path`, `CommandLine`) and report results in their own envelopes (`Exit code 1`,
- * `Process exited with code 0`, `N\t` line prefixes). An imported session is rewritten into the OMP tool that
+ * `Process exited with code 0`, `N\t` line prefixes). An imported session is rewritten into the Shob tool that
  * does the same thing — `bash`, `read`, `write`, `edit`, `grep`, `glob`, `web_search`, `todo`, `task`, `eval`,
- * MCP tools — with OMP's arguments, result text and render details, so its transcript draws like a native one
- * and the model continues with tools it has. A tool without an OMP counterpart keeps its foreign name,
+ * MCP tools — with Shob's arguments, result text and render details, so its transcript draws like a native one
+ * and the model continues with tools it has. A tool without an Shob counterpart keeps its foreign name,
  * arguments and result.
  *
  * @example
@@ -24,11 +24,11 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { editDiffString } from "@oh-my-pi/pi-natives";
-import { compactDiffText, parseUnifiedDiff } from "@oh-my-pi/pi-tui/text/diff";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD, type TspDiffHunk } from "@oh-my-pi/pi-wire";
+} from "@shob/ai";
+import { editDiffString } from "@shob/natives";
+import { compactDiffText, parseUnifiedDiff } from "@shob/text-ui/text/diff";
+import { isRecord } from "@shob/utils";
+import { INTENT_FIELD, type TspDiffHunk } from "@shob/wire";
 import { normalizeToLF } from "../edit/normalize";
 import { createMCPToolName } from "../mcp/tool-bridge";
 import { type BashToolDetails, formatEmptyOutputNotice, formatExitCodeNotice } from "../tools/details/bash";
@@ -66,22 +66,22 @@ interface NativeResult {
 	readonly isError?: boolean;
 }
 
-/** The OMP tool call doing what a foreign call did. */
+/** The Shob tool call doing what a foreign call did. */
 interface NativeCall {
 	readonly name: string;
 	readonly args: Args;
 	/** Why the call ran, in the source's own words (Claude's `description`, agy's `toolSummary`). */
 	readonly intent?: string;
 	/**
-	 * The OMP tool goes by the foreign custom-tool wire name too (Codex's `apply_patch` is OMP's edit in
-	 * apply_patch mode), so the call keeps it; any other translated call replays as OMP's own function.
+	 * The Shob tool goes by the foreign custom-tool wire name too (Codex's `apply_patch` is Shob's edit in
+	 * apply_patch mode), so the call keeps it; any other translated call replays as Shob's own function.
 	 */
 	readonly keepsWireName?: true;
-	/** The call's result as that OMP tool reports it; absent, or `undefined` from it: the foreign result as is. */
+	/** The call's result as that Shob tool reports it; absent, or `undefined` from it: the foreign result as is. */
 	readonly result?: (result: ForeignResult) => NativeResult | undefined;
 }
 
-/** Maps one foreign tool's arguments to OMP's call; `undefined` keeps the foreign call. */
+/** Maps one foreign tool's arguments to Shob's call; `undefined` keeps the foreign call. */
 type CallTranslation = (args: Args) => NativeCall | undefined;
 
 /** A whole positive integer argument. */
@@ -168,7 +168,7 @@ interface FileLines {
 	readonly startLine: number;
 }
 
-/** OMP's read target: the path with a `:start-end` (inclusive) or `:start-` selector. */
+/** Shob's read target: the path with a `:start-end` (inclusive) or `:start-` selector. */
 function readTarget(file: string, start: number | undefined, end: number | undefined): string {
 	if (end !== undefined) return `${file}:${start ?? 1}-${end}`;
 	return start === undefined || start === 1 ? file : `${file}:${start}-`;
@@ -330,7 +330,7 @@ function replacementDetails(file: string, oldText: string, newText: string, star
 
 // ─── search ─────────────────────────────────────────────────────────────────
 
-/** A directory and a file glob as one OMP search path; a bare file glob still matches at any depth under it. */
+/** A directory and a file glob as one Shob search path; a bare file glob still matches at any depth under it. */
 function scopedPath(dir: string | undefined, glob: string | undefined): string | undefined {
 	if (!glob) return dir;
 	if (!dir || path.isAbsolute(glob)) return glob;
@@ -457,7 +457,7 @@ function claudeEditDetails(file: string): (result: ForeignResult) => EditToolDet
 	};
 }
 
-/** Claude's `Task` (since renamed `Agent`) as an OMP `task` running the same brief. */
+/** Claude's `Task` (since renamed `Agent`) as an Shob `task` running the same brief. */
 function claudeTask(args: Args): NativeCall | undefined {
 	const task = stringField(args, "prompt");
 	if (!task) return undefined;
@@ -655,7 +655,7 @@ const CODEX_SCRIPT = /^Script (completed|failed)\nWall time ([\d.]+) seconds\nOu
 const STATUS_PREVIEW_CHARS = 500;
 
 /**
- * Codex's code mode (`exec`: JavaScript driving Codex's tools) as OMP's JS `eval` cell. What the script did through
+ * Codex's code mode (`exec`: JavaScript driving Codex's tools) as Shob's JS `eval` cell. What the script did through
  * those tools (the turn items Codex logged while it ran, the result's `extra`) becomes the cell's status events, and
  * the files it patched the cell's edit cards.
  */
@@ -899,7 +899,7 @@ const AGY_TOOLS: Readonly<Record<string, CallTranslation>> = {
 
 interface SourceTools {
 	readonly tools: Readonly<Record<string, CallTranslation>>;
-	/** The OMP name of a foreign MCP tool name. */
+	/** The Shob name of a foreign MCP tool name. */
 	readonly mcpName: (name: string) => string | undefined;
 }
 
@@ -910,12 +910,12 @@ const SOURCE_TOOLS: Readonly<Record<ForeignSessionSource, SourceTools>> = {
 };
 
 /**
- * Rewrites one foreign transcript's tool calls and results into OMP's tools, call before result.
+ * Rewrites one foreign transcript's tool calls and results into Shob's tools, call before result.
  * Stateful: a result is translated by the call it answers, so one translator serves one transcript.
  */
 export class ForeignToolTranslator {
 	readonly #source: SourceTools;
-	/** Every call seen, by id: its OMP translation, or its own name when it has none. */
+	/** Every call seen, by id: its Shob translation, or its own name when it has none. */
 	readonly #calls = new Map<string, NativeCall | string>();
 
 	constructor(source: ForeignSessionSource) {
@@ -923,7 +923,7 @@ export class ForeignToolTranslator {
 	}
 
 	/**
-	 * The message with its tool calls, or its tool result, in OMP's tools; other messages pass through.
+	 * The message with its tool calls, or its tool result, in Shob's tools; other messages pass through.
 	 * A result is named after its call. `extra` is the structured data the source keeps beside a result
 	 * (Claude's `toolUseResult`, Codex's `patch_apply_end` changes).
 	 */

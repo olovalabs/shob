@@ -128,8 +128,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, isFsError, logger } from "@oh-my-pi/pi-utils";
-import { assertNotHeldOpen } from "@oh-my-pi/pi-utils/held-file";
+import { isEnoent, isFsError, logger } from "@shob/utils";
+import { assertNotHeldOpen } from "@shob/utils/held-file";
 import type { BunFile } from "bun";
 import type { ExtensionContext } from "../extensibility/extensions/types";
 import { resolveSyscallTarget } from "./path-utils";

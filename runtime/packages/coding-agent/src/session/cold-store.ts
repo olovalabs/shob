@@ -18,7 +18,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 
 /** Fields shorter than this, as JSON, stay in memory: their accessor would cost about as much. */
 const MIN_STOW_CHARS = 2048;

@@ -1562,7 +1562,7 @@ mod tests {
 
 	fn scratch() -> (tempfile::TempDir, Tree) {
 		let dir = tempfile::tempdir().unwrap();
-		let tree = Tree::open(&omp_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap();
+		let tree = Tree::open(&shob_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap();
 		(dir, tree)
 	}
 

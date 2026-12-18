@@ -1,4 +1,4 @@
-import type { ToolLoadMode } from "@oh-my-pi/pi-agent-core";
+import type { ToolLoadMode } from "@shob/agent-core";
 
 /**
  * Built-in tools whose classes declare `loadMode = "essential"`: always top-level (`bash` carries tool

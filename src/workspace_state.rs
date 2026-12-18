@@ -105,7 +105,7 @@ pub struct SavedChat {
     /// Provider that produced the first assistant text in this conversation.
     pub first_response_provider: Option<String>,
     /// True when `selected_model` is a deliberate choice, so `None` can mean
-    /// "Automatic (Pi)" instead of "never picked one".
+    /// "Automatic" instead of "never picked one".
     #[serde(default)]
     pub model_explicit: bool,
     /// Conversation name reported by the agent itself, when it generates one.

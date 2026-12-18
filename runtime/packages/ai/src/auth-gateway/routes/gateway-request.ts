@@ -2,7 +2,7 @@
  * Steps every model-backed gateway route repeats: answering a client abort, resolving the
  * credential for a model, logging the accepted request, and mapping an upstream failure.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { ResolvedApiKey } from "../../auth-retry";
 import { classifyGatewayError } from "../../error/gateway";
 import type { Api, Model } from "../../types";

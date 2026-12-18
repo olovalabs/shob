@@ -1,4 +1,4 @@
-import type { WebSearchGrounding } from "@oh-my-pi/pi-catalog/types";
+import type { WebSearchGrounding } from "@shob/catalog/types";
 import type { SearchProviderId, SearchResponse } from "./provider-types";
 
 export * from "./provider-types";

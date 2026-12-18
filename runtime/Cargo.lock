@@ -5711,15 +5711,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-ast"
+name = "shob-ast"
 version = "19.6.0"
 dependencies = [
  "anyhow",
  "ast-grep-core",
  "async-trait",
  "futures",
- "omp-vfs",
- "omp-xfs",
+ "shob-vfs",
+ "shob-xfs",
  "parking_lot",
  "phf",
  "serde",
@@ -5752,7 +5752,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-builtins"
+name = "shob-builtins"
 version = "19.6.0"
 dependencies = [
  "anyhow",
@@ -5804,11 +5804,11 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "omp-ast",
- "omp-diff",
- "omp-iso",
- "omp-vfs",
- "omp-xfs",
+ "shob-ast",
+ "shob-diff",
+ "shob-iso",
+ "shob-vfs",
+ "shob-xfs",
  "onig",
  "os_display",
  "parking_lot",
@@ -5846,20 +5846,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-diff"
+name = "shob-diff"
 version = "19.6.0"
 dependencies = [
  "xutf",
 ]
 
 [[package]]
-name = "omp-edit"
+name = "shob-edit"
 version = "19.6.0"
 dependencies = [
  "async-trait",
- "omp-ast",
- "omp-diff",
- "omp-xfs",
+ "shob-ast",
+ "shob-diff",
+ "shob-xfs",
  "parking_lot",
  "regex",
  "serde_json",
@@ -5873,12 +5873,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-iso"
+name = "shob-iso"
 version = "19.6.0"
 dependencies = [
  "async-trait",
  "libc",
- "omp-diff",
+ "shob-diff",
  "parking_lot",
  "tokio",
  "windows-sys 0.61.2",
@@ -5886,7 +5886,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-natives"
+name = "shob-natives"
 version = "19.6.0"
 dependencies = [
  "aho-corasick",
@@ -5920,18 +5920,18 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation",
- "omp-ast",
- "omp-builtins",
- "omp-diff",
- "omp-edit",
- "omp-iso",
- "omp-predict",
- "omp-shell",
- "omp-vcs",
- "omp-vfs",
- "omp-voice",
- "omp-web",
- "omp-xfs",
+ "shob-ast",
+ "shob-builtins",
+ "shob-diff",
+ "shob-edit",
+ "shob-iso",
+ "shob-predict",
+ "shob-shell",
+ "shob-vcs",
+ "shob-vfs",
+ "shob-voice",
+ "shob-web",
+ "shob-xfs",
  "parking_lot",
  "pdf-inspector",
  "phf",
@@ -5970,7 +5970,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-predict"
+name = "shob-predict"
 version = "19.6.0"
 dependencies = [
  "anyhow",
@@ -5988,7 +5988,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-shell"
+name = "shob-shell"
 version = "19.6.0"
 dependencies = [
  "anyhow",
@@ -6004,9 +6004,9 @@ dependencies = [
  "jiff",
  "libc",
  "libm",
- "omp-builtins",
- "omp-vcs",
- "omp-vfs",
+ "shob-builtins",
+ "shob-vcs",
+ "shob-vfs",
  "parking_lot",
  "pcre2-sys",
  "postcard",
@@ -6026,7 +6026,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-vcs"
+name = "shob-vcs"
 version = "19.6.0"
 dependencies = [
  "futures",
@@ -6034,7 +6034,7 @@ dependencies = [
  "gix-utils",
  "jj-lib",
  "libc",
- "omp-iso",
+ "shob-iso",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -6044,7 +6044,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-vfs"
+name = "shob-vfs"
 version = "19.6.0"
 dependencies = [
  "async-trait",
@@ -6058,7 +6058,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-voice"
+name = "shob-voice"
 version = "19.6.0"
 dependencies = [
  "async-trait",
@@ -6074,7 +6074,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-web"
+name = "shob-web"
 version = "19.6.0"
 dependencies = [
  "base64 0.23.1",
@@ -6093,7 +6093,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omp-xfs"
+name = "shob-xfs"
 version = "19.6.0"
 dependencies = [
  "async-trait",
@@ -6107,7 +6107,7 @@ dependencies = [
  "ignore",
  "libc",
  "memchr",
- "omp-vfs",
+ "shob-vfs",
  "parking_lot",
  "pcre2-sys",
  "regex",

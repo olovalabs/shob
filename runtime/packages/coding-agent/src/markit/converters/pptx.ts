@@ -1,6 +1,6 @@
 // Adapted from markit-ai (MIT). See ../NOTICE.
 import * as path from "node:path";
-import { ZipPackage } from "@oh-my-pi/pi-utils/ar";
+import { ZipPackage } from "@shob/utils/ar";
 import { type ConversionResult, type Converter, type StreamInfo, streamMatches } from "../types";
 import { childElements, firstChild, nodeText, readRelationships, readXmlPart } from "./xml";
 

@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Shell } from "@oh-my-pi/pi-natives";
-import { isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { Shell } from "@shob/natives";
+import { isEnoent, logger } from "@shob/utils";
 import { cfgBashDirenvLoadTimeoutMs } from "./settings";
 
 const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -228,7 +228,7 @@ async function allowedFile(
 	return found?.allowed === 0 && typeof found.path === "string" && path.isAbsolute(found.path) ? found.path : null;
 }
 
-/** Load a project environment with omp-shell's native direnv builtin. */
+/** Load a project environment with shob-shell's native direnv builtin. */
 export async function loadDirenvEnv(
 	cwd: string,
 	opts?: { timeoutMs?: number; signal?: AbortSignal },

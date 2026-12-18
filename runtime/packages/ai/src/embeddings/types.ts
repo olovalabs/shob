@@ -1,4 +1,4 @@
-import type { Usage } from "@oh-my-pi/pi-catalog/types";
+import type { Usage } from "@shob/catalog/types";
 
 export interface EmbeddingRequest {
 	input: string | string[] | number[] | number[][];

@@ -1,5 +1,5 @@
-import { pdfToMarkdown } from "@oh-my-pi/pi-natives";
-import { prompt } from "@oh-my-pi/pi-utils";
+import { pdfToMarkdown } from "@shob/natives";
+import { prompt } from "@shob/utils";
 import pdfTextIncompleteTemplate from "../../../prompts/tools/pdf-text-incomplete.md" with { type: "text" };
 import { type ConversionResult, type Converter, type StreamInfo, streamMatches } from "../../types";
 

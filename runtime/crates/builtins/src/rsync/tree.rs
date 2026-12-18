@@ -56,7 +56,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use omp_vfs::{BlockingFs, DirOptions, FileTime, Metadata, NodeKind, OpenOptions, Permissions};
+use shob_vfs::{BlockingFs, DirOptions, FileTime, Metadata, NodeKind, OpenOptions, Permissions};
 
 use crate::rsync::consts::MAXPATHLEN;
 use crate::rsync::paths::{self, is_absolute_bytes, is_separator};
@@ -443,13 +443,13 @@ impl Tree {
 	// ----- path-based resolution --------------------------------------------
 
 	fn join_raw(&self, rel: &Path) -> PathBuf {
-		omp_vfs::join_path(&self.inner.root, rel)
+		shob_vfs::join_path(&self.inner.root, rel)
 	}
 
 	fn build_path<B: AsRef<[u8]>>(&self, resolved: &[B]) -> io::Result<PathBuf> {
 		let mut path = self.inner.root.clone();
 		for el in resolved {
-			path = omp_vfs::join_path(&path, Path::new(paths::bytes_os(el.as_ref())?));
+			path = shob_vfs::join_path(&path, Path::new(paths::bytes_os(el.as_ref())?));
 		}
 		Ok(path)
 	}
@@ -585,7 +585,7 @@ impl Tree {
 	/// Opens `rel` for reading. Without `follow` a final symlink is refused
 	/// (`ELOOP`) and a directory is `EISDIR`; with it (`-L`, `-k`,
 	/// `--copy-unsafe-links`) the final symlink is followed wherever it leads.
-	pub(crate) fn open_read(&self, rel: &Path, follow: bool) -> io::Result<omp_vfs::File> {
+	pub(crate) fn open_read(&self, rel: &Path, follow: bool) -> io::Result<shob_vfs::File> {
 		#[cfg(unix)]
 		if let Some(root) = self.native_root() {
 			let at = self.locate(root, rel)?;
@@ -597,7 +597,7 @@ impl Tree {
 			if !follow && sys::is_dir(&sys::fstat(fd.as_fd())?) {
 				return Err(err::is_dir());
 			}
-			return Ok(omp_vfs::File::from(std::fs::File::from(fd)));
+			return Ok(shob_vfs::File::from(std::fs::File::from(fd)));
 		}
 		let path = self.path_of(rel)?;
 		if !follow {
@@ -619,7 +619,7 @@ impl Tree {
 		rel: &Path,
 		create: bool,
 		truncate: bool,
-	) -> io::Result<omp_vfs::File> {
+	) -> io::Result<shob_vfs::File> {
 		#[cfg(unix)]
 		if let Some(root) = self.native_root() {
 			let at = self.locate(root, rel)?;
@@ -631,7 +631,7 @@ impl Tree {
 				flags |= libc::O_TRUNC;
 			}
 			let fd = sys::openat(at.dir.some(), &at.name, flags, 0o600)?;
-			return Ok(omp_vfs::File::from(std::fs::File::from(fd)));
+			return Ok(shob_vfs::File::from(std::fs::File::from(fd)));
 		}
 		let path = self.path_of(rel)?;
 		if let Ok(meta) = self.inner.fs.symlink_metadata(&path)
@@ -656,7 +656,7 @@ impl Tree {
 		name: &OsStr,
 		mode: u32,
 		dotted: bool,
-	) -> io::Result<(PathBuf, omp_vfs::File)> {
+	) -> io::Result<(PathBuf, shob_vfs::File)> {
 		let dir_bytes = paths::os_bytes(dir.as_os_str())?;
 		let dir_len = if dir_bytes.is_empty() { 0 } else { dir_bytes.len() + 1 };
 		let mut template = temp_template(paths::os_bytes(name)?, dir_len, dotted)?;
@@ -673,7 +673,7 @@ impl Tree {
 				match sys::openat(parent.some(), &name, flags, perms) {
 					Ok(fd) => {
 						let _ = sys::fchmod(fd.as_fd(), perms);
-						let file = omp_vfs::File::from(std::fs::File::from(fd));
+						let file = shob_vfs::File::from(std::fs::File::from(fd));
 						return Ok((dir.join(paths::bytes_os(&template)?), file));
 					},
 					Err(error) if error.raw_os_error() == Some(libc::EEXIST) => {},
@@ -689,7 +689,7 @@ impl Tree {
 			let leaf = paths::bytes_os(&template)?;
 			let mut options = OpenOptions::new();
 			options.read(true).write(true).create_new(true).mode(perms);
-			match self.inner.fs.open_with(omp_vfs::join_path(&parent, Path::new(leaf)), &options) {
+			match self.inner.fs.open_with(shob_vfs::join_path(&parent, Path::new(leaf)), &options) {
 				Ok(file) => {
 					let _ = file.set_permissions(Permissions::from_mode(perms));
 					return Ok((dir.join(leaf), file));

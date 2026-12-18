@@ -1,8 +1,8 @@
-import { summarizeHtmlErrorBody } from "@oh-my-pi/pi-ai/error";
-import { decodeJwtPayload, jwtExpiryMs } from "@oh-my-pi/pi-ai/registry/engine/common";
-import { getRetryAfterMsFromHeaders } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { isRecord, logger, USER_AGENT } from "@oh-my-pi/pi-utils";
-import { DEFAULT_SPOTLIGHT_URL, MAX_SPOTLIGHT_BODY_BYTES } from "@oh-my-pi/pi-wire";
+import { summarizeHtmlErrorBody } from "@shob/ai/error";
+import { decodeJwtPayload, jwtExpiryMs } from "@shob/ai/registry/engine/common";
+import { getRetryAfterMsFromHeaders } from "@shob/ai/utils/retry-after";
+import { isRecord, logger, USER_AGENT } from "@shob/utils";
+import { DEFAULT_SPOTLIGHT_URL, MAX_SPOTLIGHT_BODY_BYTES } from "@shob/wire";
 import type { AgentStorageApi } from "../session/agent-storage";
 import { StencilCredential } from "../stencil/credential";
 import { DEFAULT_SPOTLIGHT_MODEL, type SpotlightThinking } from "./types";

@@ -7,8 +7,8 @@
  * after that response, so the transcript matches what the model saw; anything
  * it declined is injected at the next boundary like ordinary steering.
  */
-import type { LiveSteerClaim, LiveSteering, UserMessage } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { LiveSteerClaim, LiveSteering, UserMessage } from "@shob/ai";
+import { logger } from "@shob/utils";
 import type { AgentMessage } from "./types";
 
 /** Steering-queue access for one provider call, supplied by the agent loop. */

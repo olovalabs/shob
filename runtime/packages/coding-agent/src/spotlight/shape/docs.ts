@@ -4,7 +4,7 @@
  * sections are structure (`s`), sections kept on rank `a`, folded ones `f`.
  */
 import type { SpotlightReason } from "../../tools/details/spotlight";
-import { countNewlines } from "@oh-my-pi/pi-utils";
+import { countNewlines } from "@shob/utils";
 import { DOC_FILE, fileLines, readTargets, resolveTarget } from "./command";
 import { words } from "./lines";
 import { bump, noteRank, noteWhy, type Origin, type Run, scoreLines, shifted, spanShares } from "./run";

@@ -25,8 +25,8 @@ import {
 	type SessionEntry,
 	shakeRegionKey,
 	type Tokenizer,
-} from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@shob/agent-core";
+import { logger } from "@shob/utils";
 import compactFollowupProbe from "../../prompts/spotlight/compact-followup-probe.md" with { type: "text" };
 import compactStateProbe from "../../prompts/spotlight/compact-state-probe.md" with { type: "text" };
 import { SpotlightError, type SpotlightReply, type SpotlightRequest } from "../../spotlight/client";

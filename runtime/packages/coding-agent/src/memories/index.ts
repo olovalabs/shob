@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type * as fsNode from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@shob/agent-core";
 import {
 	type ApiKey,
 	type AssistantMessage,
@@ -11,8 +11,8 @@ import {
 	Effort,
 	type Model,
 	retryTransientCompletion,
-} from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
+} from "@shob/ai";
+import { clampThinkingLevelForModel } from "@shob/catalog/model-thinking";
 import {
 	getAgentDbPath,
 	getMemoriesDir,
@@ -21,7 +21,7 @@ import {
 	parseJsonlLenient,
 	peekFile,
 	prompt,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";

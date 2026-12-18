@@ -13,10 +13,10 @@ import {
 	type TokenizerThis,
 	type Tokens,
 	type TokensList,
-} from "@oh-my-pi/pi-utils/marked";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import { mathBlockInContext, mathSpanInContext, mathStartIndex } from "@oh-my-pi/pi-utils/math-delimiters";
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+} from "@shob/utils/marked";
+import { LRUCache } from "@shob/utils/lru";
+import { mathBlockInContext, mathSpanInContext, mathStartIndex } from "@shob/utils/math-delimiters";
+import { escapeLength } from "@shob/utils/ansi-escape";
 
 /** A math span or block. */
 export interface MathToken {

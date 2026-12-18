@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import { sessionShellEnv } from "../../exec/bash-executor";
 import { ToolError } from "../../tools/tool-errors";
 import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../../eval/preludes";

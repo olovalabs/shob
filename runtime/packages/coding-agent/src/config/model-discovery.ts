@@ -5,18 +5,18 @@
  * `discoverModelsByProviderType` with a `DiscoveryContext`; built-in provider
  * discovery lives in pi-catalog's provider-models.
  */
-import { type ApiKey, withAuth } from "@oh-my-pi/pi-ai/auth-retry";
-import { classifyNetworkCause } from "@oh-my-pi/pi-ai/error";
-import { getAppleFoundationModelsAvailability } from "@oh-my-pi/pi-ai/providers/apple-foundation-models";
-import type { Api, FetchImpl, Model, RemoteCompactionConfig } from "@oh-my-pi/pi-ai/types";
-import { buildDiscoveredModel, buildModel } from "@oh-my-pi/pi-catalog/build";
-import { AmbiguousIdentityError } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+import { type ApiKey, withAuth } from "@shob/ai/auth-retry";
+import { classifyNetworkCause } from "@shob/ai/error";
+import { getAppleFoundationModelsAvailability } from "@shob/ai/providers/apple-foundation-models";
+import type { Api, FetchImpl, Model, RemoteCompactionConfig } from "@shob/ai/types";
+import { buildDiscoveredModel, buildModel } from "@shob/catalog/build";
+import { AmbiguousIdentityError } from "@shob/catalog/compat/taxonomy";
 import {
 	getBundledModelReferenceIndex,
 	inheritReferenceThinking,
 	resolveModelReference,
 	stripBracketedModelIdAffixes,
-} from "@oh-my-pi/pi-catalog/identity";
+} from "@shob/catalog/identity";
 import {
 	fetchLiteLLMRichModels,
 	fetchLmStudioNativeModelMetadata,
@@ -27,21 +27,21 @@ import {
 	OPENROUTER_BASE_URL,
 	perTokenPricingCost,
 	resolveLiteLLMApi,
-} from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+} from "@shob/catalog/provider-models/openai-compat";
 import {
 	type AdvertisedReasoning,
 	withAdvertisedEfforts,
-} from "@oh-my-pi/pi-catalog/provider-models/advertised-reasoning";
+} from "@shob/catalog/provider-models/advertised-reasoning";
 import {
 	type KindApiKind,
 	type ModelKind,
 	type ModelSpec,
 	type OpenAICompat,
 	runnerApiKind,
-} from "@oh-my-pi/pi-catalog/types";
-import { Effort, STANDARD_EFFORTS, type StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { parseServiceTierIds } from "@oh-my-pi/pi-catalog/utils";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/types";
+import { Effort, STANDARD_EFFORTS, type StandardEffort } from "@shob/catalog/effort";
+import { parseServiceTierIds } from "@shob/catalog/utils";
+import { isRecord, logger } from "@shob/utils";
 import type { ProviderDiscovery } from "./models-config-schema";
 import { resolveProviderEndpointType } from "./provider-endpoint-type";
 

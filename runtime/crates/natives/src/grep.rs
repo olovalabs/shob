@@ -4,7 +4,7 @@
 //! - `search()` for in-memory content search.
 //! - `grep()` for filesystem search with glob/type filtering.
 //!
-//! `omp_xfs::grep` owns compilation, scanning, walking, and result selection;
+//! `shob_xfs::grep` owns compilation, scanning, walking, and result selection;
 //! this module decodes options and converts results.
 
 use std::path::Path;
@@ -16,8 +16,8 @@ use napi::{
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
 };
 use napi_derive::napi;
-use omp_vfs::Fs;
-use omp_xfs::grep::Engine;
+use shob_vfs::Fs;
+use shob_xfs::grep::Engine;
 use tokio::sync::mpsc;
 
 use crate::{shell::vfs::ShellFilesystem, task, utils::clamp_u32};
@@ -224,11 +224,11 @@ pub struct GrepResult {
 	pub binary_matches:     Option<Vec<String>>,
 }
 
-const fn to_mode(mode: Option<GrepOutputMode>) -> omp_xfs::grep::Mode {
+const fn to_mode(mode: Option<GrepOutputMode>) -> shob_xfs::grep::Mode {
 	match mode {
-		None | Some(GrepOutputMode::Content) => omp_xfs::grep::Mode::Content,
-		Some(GrepOutputMode::Count) => omp_xfs::grep::Mode::Count,
-		Some(GrepOutputMode::FilesWithMatches) => omp_xfs::grep::Mode::FilesWithMatches,
+		None | Some(GrepOutputMode::Content) => shob_xfs::grep::Mode::Content,
+		Some(GrepOutputMode::Count) => shob_xfs::grep::Mode::Count,
+		Some(GrepOutputMode::FilesWithMatches) => shob_xfs::grep::Mode::FilesWithMatches,
 	}
 }
 
@@ -248,7 +248,7 @@ fn resolve_context(
 	(before as usize, after as usize)
 }
 
-fn to_context_lines(lines: Vec<omp_xfs::grep::ContextLine>) -> Option<Vec<ContextLine>> {
+fn to_context_lines(lines: Vec<shob_xfs::grep::ContextLine>) -> Option<Vec<ContextLine>> {
 	(!lines.is_empty()).then(|| {
 		lines
 			.into_iter()
@@ -257,8 +257,8 @@ fn to_context_lines(lines: Vec<omp_xfs::grep::ContextLine>) -> Option<Vec<Contex
 	})
 }
 
-impl From<omp_xfs::grep::Match> for Match {
-	fn from(matched: omp_xfs::grep::Match) -> Self {
+impl From<shob_xfs::grep::Match> for Match {
+	fn from(matched: shob_xfs::grep::Match) -> Self {
 		Self {
 			line_number:    clamp_u32(matched.line),
 			line:           matched.text,
@@ -270,8 +270,8 @@ impl From<omp_xfs::grep::Match> for Match {
 	}
 }
 
-impl From<omp_xfs::grep::Match> for GrepMatch {
-	fn from(matched: omp_xfs::grep::Match) -> Self {
+impl From<shob_xfs::grep::Match> for GrepMatch {
+	fn from(matched: shob_xfs::grep::Match) -> Self {
 		Self {
 			path:           matched.path,
 			line_number:    clamp_u32(matched.line),
@@ -298,7 +298,7 @@ fn search_sync(content: &[u8], options: SearchOptions) -> SearchResult {
 		};
 	let (before, after) =
 		resolve_context(options.context, options.context_before, options.context_after);
-	let opts = omp_xfs::grep::SearchOptions {
+	let opts = shob_xfs::grep::SearchOptions {
 		multiline,
 		mode: to_mode(options.mode),
 		before,
@@ -307,7 +307,7 @@ fn search_sync(content: &[u8], options: SearchOptions) -> SearchResult {
 		offset: options.offset.map_or(0, u64::from),
 		max_count: options.max_count.map(u64::from),
 	};
-	match omp_xfs::grep::search(&engine, content, &opts) {
+	match shob_xfs::grep::search(&engine, content, &opts) {
 		Ok(result) => SearchResult {
 			matches:       result.matches.into_iter().map(Match::from).collect(),
 			match_count:   clamp_u32(result.match_count),
@@ -328,7 +328,7 @@ struct GrepRequest {
 	exclude:            Vec<String>,
 	recursive:          bool,
 	file_type:          Option<String>,
-	mode:               omp_xfs::grep::Mode,
+	mode:               shob_xfs::grep::Mode,
 	before:             usize,
 	after:              usize,
 	max_columns:        Option<usize>,
@@ -344,7 +344,7 @@ struct GrepRequest {
 /// callback's pace back-pressures the search.
 async fn forward_matches(
 	callback: GrepStreamCallback,
-	mut batches: mpsc::Receiver<Vec<omp_xfs::grep::Match>>,
+	mut batches: mpsc::Receiver<Vec<shob_xfs::grep::Match>>,
 ) -> Result<()> {
 	// Per-file batches already queued ride along in one call, up to
 	// `STREAM_BATCH` entries.
@@ -372,9 +372,9 @@ async fn grep_async(
 	stream: Option<GrepStreamCallback>,
 	on_match: Option<ThreadsafeFunction<GrepMatch>>,
 ) -> Result<GrepResult> {
-	let root = omp_xfs::fs::absolute(Path::new(&request.path))
+	let root = shob_xfs::fs::absolute(Path::new(&request.path))
 		.map_err(|err| Error::from_reason(format!("Failed to resolve cwd: {err}")))?;
-	let fs = omp_xfs::Fs::new(&filesystem, &root);
+	let fs = shob_xfs::Fs::new(&filesystem, &root);
 	let (sink, batches) = match stream {
 		Some(callback) => {
 			let (sender, receiver) = mpsc::channel(GREP_STREAM_QUEUE);
@@ -382,7 +382,7 @@ async fn grep_async(
 		},
 		None => (None, None),
 	};
-	let opts = omp_xfs::grep::GrepOptions {
+	let opts = shob_xfs::grep::GrepOptions {
 		glob: request.glob,
 		recursive: request.recursive,
 		exclude: request.exclude,
@@ -394,17 +394,17 @@ async fn grep_async(
 		offset: request.offset,
 		max_count: request.max_count,
 		max_count_per_file: request.max_count_per_file,
-		walk: omp_xfs::walk::Options {
+		walk: shob_xfs::walk::Options {
 			hidden: request.hidden,
 			gitignore: request.gitignore,
 			follow_links: request.follow_links,
 			..Default::default()
 		},
 		sink,
-		..omp_xfs::grep::GrepOptions::compile(request.pattern, request.ignore_case, request.multiline)
+		..shob_xfs::grep::GrepOptions::compile(request.pattern, request.ignore_case, request.multiline)
 			.map_err(Error::from_reason)?
 	};
-	let search = omp_xfs::grep::grep(&fs, &root, opts);
+	let search = shob_xfs::grep::grep(&fs, &root, opts);
 	let result = match batches {
 		Some((callback, receiver)) => {
 			let (result, forwarded) = tokio::join!(search, forward_matches(callback, receiver));
@@ -416,7 +416,7 @@ async fn grep_async(
 		None => search.await,
 	}
 	.map_err(|err| match err {
-		omp_xfs::grep::GrepError::Walk(err) => task::walk_failure(err),
+		shob_xfs::grep::GrepError::Walk(err) => task::walk_failure(err),
 		err => Error::from_reason(err.to_string()),
 	})?;
 	let matches: Vec<GrepMatch> = result.matches.into_iter().map(GrepMatch::from).collect();
@@ -555,7 +555,7 @@ pub fn grep<'env>(
 	} = options;
 
 	let mode = to_mode(mode);
-	let (before, after) = if mode == omp_xfs::grep::Mode::Content {
+	let (before, after) = if mode == shob_xfs::grep::Mode::Content {
 		resolve_context(context, context_before, context_after)
 	} else {
 		(0, 0)

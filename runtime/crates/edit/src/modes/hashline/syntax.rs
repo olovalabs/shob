@@ -6,7 +6,7 @@ use std::{
 	sync::{LazyLock, Mutex},
 };
 
-use omp_ast::{
+use shob_ast::{
 	SupportLang,
 	block::{
 		BlockRangeOptions, EnclosingBoundaryOptions, LineRange, NodeSpan, enclosing_block_boundaries,

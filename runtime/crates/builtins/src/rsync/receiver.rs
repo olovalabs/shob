@@ -38,7 +38,7 @@ use std::{
 	},
 };
 
-use omp_vfs::{File, Metadata};
+use shob_vfs::{File, Metadata};
 
 use self::data::{Source, Target};
 use crate::rsync::{

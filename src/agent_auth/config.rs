@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
-use super::{ID_TAKEN, client::Request, omp_provider, validate_key};
+use super::{ID_TAKEN, client::Request, native_provider, validate_key};
 
 pub(crate) const EFFORT_LEVELS: [&str; 7] =
     ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -32,7 +32,7 @@ impl CompatibleCapabilities {
         if self.reasoning != Some(true) {
             return Ok(fields);
         }
-        // OMP models Off separately from the positive effort ladder and maps
+        // Shob models Off separately from the positive effort ladder and maps
         // the latter to wire values via thinking.effortMap.
         let mut efforts = Vec::new();
         let mut mapping = Map::new();
@@ -108,7 +108,7 @@ pub(crate) fn add_openai_compatible_provider(
             "Use a provider ID with 1–128 letters, numbers, hyphens, or underscores.".into(),
         );
     }
-    if omp_provider(id) != id
+    if native_provider(id) != id
         || crate::acp_agents::by_id(id).is_some()
         || matches!(id, "__proto__" | "constructor" | "prototype")
     {
@@ -147,7 +147,7 @@ pub(crate) fn add_openai_compatible_provider(
         .iter()
         .filter(|id| seen.insert(id.as_str()))
         .collect();
-    // OMP's `oauth` route resolves through AuthStorage (including stored
+    // Shob's `oauth` route resolves through AuthStorage (including stored
     // API keys) without requiring a plaintext apiKey in models.yml.
     Request::Add {
         provider: id,

@@ -1,4 +1,4 @@
-import { parseStreamingJsonThrottled } from "@oh-my-pi/pi-utils/json-parse";
+import { parseStreamingJsonThrottled } from "@shob/utils/json-parse";
 
 /** Stores streamed tool-call argument JSON for live renderers and parser recovery. */
 export const kStreamingPartialJson = Symbol("provider.block.partialJson");

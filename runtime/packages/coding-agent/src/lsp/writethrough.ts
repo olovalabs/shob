@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { isEnoent, isRecord, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { isEnoent, isRecord, logger, untilAborted } from "@shob/utils";
 import type { BunFile } from "bun";
 import { isPermissionDeniedError, writeFileWithFallback } from "../tools/file-write-fallback";
 import {

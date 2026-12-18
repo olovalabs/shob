@@ -7,7 +7,7 @@
  * {@link KeyEvent} for keys its widget did not consume.
  */
 
-import type { TspPicture } from "@oh-my-pi/pi-wire";
+import type { TspPicture } from "@shob/wire";
 
 /** A semantic UI event, addressed to the node it names (`key` is that node's keypath in its root). */
 export type UiEvent =

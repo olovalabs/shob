@@ -5,7 +5,7 @@
  * agy credential directory; inference always runs through the official CLI.
  */
 import * as path from "node:path";
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
+import type { StandardEffort } from "@shob/catalog/effort";
 import * as AIError from "../error";
 import type { Context, Model, ProviderSessionState, StreamFunction, StreamOptions } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";

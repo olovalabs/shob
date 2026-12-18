@@ -37,7 +37,7 @@ graph TD
     end
 
     subgraph Integrations ["Agent Integrations"]
-        Hooks[Claude / Codex / Pi / OMP Hooks]
+        Hooks[External agent hooks]
         ShobCompat[Command Code Shob Compatibility]
         ScreenDetect[Manifest Regex Screen Scanner]
     end
@@ -177,7 +177,7 @@ Local and release builds compile the same private worker and Rust native addon f
 
 The provider picker and sign-in flow run the worker’s provider service outside
 the project directory. Keys travel through stdin, not command-line arguments.
-Native sessions retain the legacy `~/.omp` configuration, extension imports and session format so upgrades keep working. ACP probes stay independent
+New native sessions use Shob paths and package names. Existing profiles, extension imports, and session formats still resolve for upgrades. ACP probes stay independent
 of native catalog discovery and use the selected installed CLI's credentials.
 
 ### 2.8 Streaming presentation and diagnostics

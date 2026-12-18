@@ -7,7 +7,7 @@ use std::{
 
 use napi::{JsString, bindgen_prelude::*};
 use napi_derive::napi;
-use omp_web::{Hidden, reader, remote, render};
+use shob_web::{Hidden, reader, remote, render};
 use parking_lot::Mutex;
 
 use crate::{js::into_string, task};

@@ -13,8 +13,8 @@
  *   one only when its syntax says so (`@m:`, `^`, `#123`, a path, the files lock): a clear winner
  *   takes the list over without becoming the scope.
  */
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspPickerColumn, TspPickerGroup, TspPickerItem } from "@oh-my-pi/pi-wire";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
+import type { TspPickerColumn, TspPickerGroup, TspPickerItem } from "@shob/wire";
 import { type MentionNamespace, mentionTypedPart } from "./parse";
 import { MENTION_SCOPES, type MentionScopeDef, mentionScopeOf } from "./scopes";
 import {

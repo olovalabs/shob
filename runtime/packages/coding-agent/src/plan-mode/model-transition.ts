@@ -11,8 +11,8 @@
  * (current model, resolved role, streaming) triple implies — so the branching
  * is testable without a live session. Each mode host applies the transition.
  */
-import type { Model } from "@oh-my-pi/pi-ai";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
+import type { Model } from "@shob/ai";
+import { routedModelsAreEqual } from "@shob/catalog/models";
 import type { ResolvedModelRoleValue } from "../config/model-resolver";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 

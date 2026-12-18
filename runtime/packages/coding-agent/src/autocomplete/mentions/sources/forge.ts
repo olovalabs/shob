@@ -11,9 +11,9 @@
  * - Tier 2 (gated async): 250ms-debounced `gh` search/view ONLY when locked to Git
  *   and local SQLite has fewer than 5 matches.
  */
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { TspTone } from "@shob/wire";
+import * as vcs from "@shob/natives/vcs";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 import { tryResolveCurrentRepo } from "../../../tools/gh-common";
 import {
 	type ForgeIndexEntry,

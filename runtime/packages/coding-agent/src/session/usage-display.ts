@@ -5,7 +5,7 @@ import {
 	type UsageReport,
 	type UsageResetCreditDetail,
 	type UsageResetCredits,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import { sanitizeDisplayLine } from "../extensibility/inventory/display-text";
 import { previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
 

@@ -44,8 +44,8 @@ import type {
 	UsageApi,
 	UsageProvider,
 	UsageReport,
-} from "@oh-my-pi/pi-ai";
-import { DEFAULT_USAGE_PROVIDERS } from "@oh-my-pi/pi-ai/usage/registry";
+} from "@shob/ai";
+import { DEFAULT_USAGE_PROVIDERS } from "@shob/ai/usage/registry";
 import type {
 	AnthropicSlowModeHookOptions,
 	AnthropicSlowModeLane,

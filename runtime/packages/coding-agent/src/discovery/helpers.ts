@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { FileType, glob } from "@oh-my-pi/pi-natives";
+import { FileType, glob } from "@shob/natives";
 import {
 	CONFIG_DIR_NAME,
+	getProjectAgentDir,
 	getAgentDir,
 	getBaseConfigRoot,
 	getConfigDirName,
@@ -16,7 +17,7 @@ import {
 	pathIsWithin,
 	relativePathWithinNormalizedRoot,
 	tryParseJson,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import type { ContextFile } from "../capability/context-file";
 import { invalidate as invalidateFsCache, readDirEntries, readFile } from "../capability/fs";
 import {
@@ -54,7 +55,8 @@ export type SourceId = keyof typeof SOURCE_PATHS;
  * Get project-level path for a source (cwd only).
  */
 export function getProjectPath(ctx: LoadContext, source: SourceId, subpath: string): string {
-	return path.join(ctx.cwd, SOURCE_PATHS[source].projectDir, subpath);
+	return source === "native" ? path.join(getProjectAgentDir(ctx.cwd), subpath) :
+		path.join(ctx.cwd, SOURCE_PATHS[source].projectDir, subpath);
 }
 
 /**
@@ -849,8 +851,8 @@ async function readExtensionModuleManifest(
 	const content = await readFile(packageJsonPath);
 	if (!content) return null;
 
-	const pkg = tryParseJson<{ omp?: ExtensionModuleManifest; pi?: ExtensionModuleManifest }>(content);
-	const manifest = pkg?.omp ?? pkg?.pi;
+	const pkg = tryParseJson<{ shob?: ExtensionModuleManifest; omp?: ExtensionModuleManifest; pi?: ExtensionModuleManifest }>(content);
+	const manifest = pkg?.shob ?? pkg?.omp ?? pkg?.pi;
 	if (manifest && typeof manifest === "object") {
 		return manifest;
 	}
@@ -988,7 +990,7 @@ export interface ClaudePluginEntry {
 }
 
 /**
- * Plugin registry format (Claude Code `installed_plugins.json` shape, used by OMP's registries).
+ * Plugin registry format (Claude Code `installed_plugins.json` shape, used by Shob's registries).
  */
 export interface ClaudePluginsRegistry {
 	version: number;
@@ -1045,7 +1047,7 @@ export function getProjectDiscoveryCeilings(): ReadonlySet<string> {
 
 /** The current user's config roots are never project anchors. */
 export function isUserConfigRoot(root: string): boolean {
-	const configDir = normalizePathForComparison(path.join(root, SOURCE_PATHS.native.projectDir));
+	const configDir = normalizePathForComparison(getProjectAgentDir(root));
 	return (
 		configDir === normalizePathForComparison(getBaseConfigRoot()) ||
 		configDir === normalizePathForComparison(path.dirname(getPluginsDir()))
@@ -1108,12 +1110,13 @@ async function resolveProjectRegistryPath(cwd: string, ceilings: ReadonlySet<str
 	}
 
 	// Existing .omp/ directories still win, even above the git root, except foreign user roots.
-	const configDirName = SOURCE_PATHS.native.projectDir;
 	let aboveGitRoot = nearestGitRoot === null;
 	dir = path.resolve(cwd);
 	while (!ceilings.has(normalizePathForComparison(dir))) {
 		try {
-			const stat = await fs.promises.stat(path.join(dir, configDirName));
+			const configDir = getProjectAgentDir(dir);
+			const configDirName = path.basename(configDir);
+			const stat = await fs.promises.stat(configDir);
 			if (
 				stat.isDirectory() &&
 				!isUserConfigRoot(dir) &&
@@ -1141,7 +1144,7 @@ function projectRegistryIn(configDir: string): string {
 
 /** `<root>/.omp`, unless only a pre-relocation project config dir holds install state (see {@link legacyProjectConfigDir}). */
 async function projectConfigDir(root: string): Promise<string> {
-	const current = path.join(root, SOURCE_PATHS.native.projectDir);
+	const current = getProjectAgentDir(root);
 	if (await hasProjectInstallState(current)) return current;
 	return (await legacyProjectConfigDir(root)) ?? current;
 }
@@ -1186,7 +1189,7 @@ export async function resolveOrDefaultProjectRegistryPath(cwd: string): Promise<
 	const ceilings = getProjectDiscoveryCeilings();
 	const resolved = await resolveProjectRegistryPath(cwd, ceilings);
 	if (resolved) return resolved;
-	const configDirName = SOURCE_PATHS.native.projectDir;
+	const configDirName = path.basename(getProjectAgentDir(cwd));
 	// A cwd containing .omp/ at or below a git root already resolved above.
 	if (
 		ceilings.has(normalizePathForComparison(cwd)) ||
@@ -1304,7 +1307,7 @@ export async function isSupersededPluginPath(filePath: string, home: string, cwd
  * List installed plugin roots from ~/.omp/plugins/installed_plugins.json, the nearest project
  * registry when present, and --plugin-dir roots.
  *
- * Results are cached per OMP registry and project registry.
+ * Results are cached per Shob registry and project registry.
  */
 export function listClaudePluginRoots(
 	home: string,
@@ -1347,7 +1350,7 @@ async function readPluginRoots(home: string, cwd: string | undefined, revalidate
 }
 
 /**
- * Append a registry's enabled installs to `into` as OMP plugin roots, warning on malformed IDs and
+ * Append a registry's enabled installs to `into` as Shob plugin roots, warning on malformed IDs and
  * entries. `scope` pins every root's scope (else each entry's own, default user);
  * `dedupeInstallPaths` skips an installPath already listed under the same ID.
  */
@@ -1394,22 +1397,22 @@ async function loadClaudePluginRoots(
 	const warnings: string[] = [];
 	const projectRoots: ClaudePluginRoot[] = [];
 
-	// ── OMP installed plugins registry ───────────────────────────────────────
+	// ── Shob installed plugins registry ───────────────────────────────────────
 	// In production `home` is `os.homedir()`, so `getPluginsDir(home)` resolves to the
 	// same XDG-aware path the marketplace writer uses (reads and writes always agree).
 	// Tests pass a temp dir, which short-circuits the resolver for deterministic isolation.
-	// Computed before the cache lookup because isolated SDK homes select distinct OMP registries.
+	// Computed before the cache lookup because isolated SDK homes select distinct Shob registries.
 	const ompContent = await readFile(ompRegistryPath);
 	if (ompContent) {
 		const ompRegistry = parseClaudePluginsRegistry(ompContent);
 		if (ompRegistry) {
 			pushRegistryRoots(ompRegistry, roots, warnings, { dedupeInstallPaths: true });
 		} else {
-			warnings.push(`Failed to parse OMP plugin registry: ${ompRegistryPath}`);
+			warnings.push(`Failed to parse the Shob plugin registry: ${ompRegistryPath}`);
 		}
 	}
 
-	// ── Project-scoped OMP registry ────────────────────────────────────────
+	// ── Project-scoped Shob registry ────────────────────────────────────────
 	// Loaded from the nearest .omp/plugins/installed_plugins.json relative to cwd.
 	// Project entries take precedence over user entries for the same plugin ID.
 	if (resolvedProjectPath) {

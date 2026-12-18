@@ -9,7 +9,7 @@ use std::{
 
 use jiff::tz::TimeZone;
 use parking_lot::Mutex;
-use omp_xfs::watch::{Backend, Flags};
+use shob_xfs::watch::{Backend, Flags};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -687,7 +687,7 @@ async fn a_watch_into_a_file_delivers_as_it_goes_and_ends_with_130_when_cancelle
 	let mut invocation = Invocation::new(
 		argv.iter().map(OsString::from).collect(),
 		dir.path().to_path_buf(),
-		omp_vfs::Fs::native(),
+		shob_vfs::Fs::native(),
 	);
 	invocation.stdio = [
 		Fd::Closed,

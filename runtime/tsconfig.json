@@ -41,13 +41,13 @@
 			"path": "./packages/metaharness/src/web"
 		},
 		{
-			"path": "./packages/mnemopi"
+			"path": "./packages/memory"
 		},
 		{
 			"path": "./packages/natives"
 		},
 		{
-			"path": "./packages/omptype"
+			"path": "./packages/types"
 		},
 		{
 			"path": "./packages/snapcompact"

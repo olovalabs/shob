@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import http2 from "node:http2";
-import { cursorModelParameters } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { isCursorMaxModeWireId } from "@oh-my-pi/pi-catalog/compat/collapse";
-import { classifyModel, collapseVariantId } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import * as proto from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
+import { cursorModelParameters } from "@shob/catalog/compat/behavior";
+import { isCursorMaxModeWireId } from "@shob/catalog/compat/collapse";
+import { classifyModel, collapseVariantId } from "@shob/catalog/compat/taxonomy";
+import * as proto from "@shob/catalog/discovery/cursor-proto";
 import {
 	CURSOR_BIDI_APPEND_PATH,
 	CURSOR_CLIENT_VERSION,
@@ -11,7 +11,7 @@ import {
 	CURSOR_RUN_PATH,
 	CURSOR_RUN_SSE_PATH,
 	cursorClientHeaders,
-} from "@oh-my-pi/pi-catalog/wire/cursor";
+} from "@shob/catalog/wire/cursor";
 import {
 	create,
 	decodeJsonValue,
@@ -20,9 +20,9 @@ import {
 	type JsonValue,
 	toBinary,
 	toJson,
-} from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
+} from "@shob/catalog/discovery/protobuf";
+import { STANDARD_EFFORTS } from "@shob/catalog/effort";
+import { calculateCost } from "@shob/catalog/models";
 import {
 	$env,
 	asRecord,
@@ -33,9 +33,9 @@ import {
 	parseStreamingJsonThrottled,
 	prompt,
 	sanitizeText,
-} from "@oh-my-pi/pi-utils";
-import { classifyJsonPrefix } from "@oh-my-pi/pi-utils/json-parse";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@shob/utils";
+import { classifyJsonPrefix } from "@shob/utils/json-parse";
+import { LRUCache } from "@shob/utils/lru";
 import * as AIError from "../error";
 import { jsonSchemaToTypeScript } from "../utils/schema/typescript";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";

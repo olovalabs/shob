@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::File;
+use shob_vfs::File;
 use uucore::{display::Quotable, i18n::charmap::mb_char_len};
 
 use crate::host::{Host, Stdin, Utility, format_usage, matches_parser, os_bytes, strip_errno};

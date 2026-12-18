@@ -5,7 +5,7 @@
  * and pointer-cursor elements that hold none, plus the items of closed menus), and acts on the pick through
  * `tab.ref()`, opening a closed menu's items first.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import type { ToolSession } from "../../sdk";
 import { loadImageInput } from "../../utils/image-loading";
 import { type ActCandidate, actCandidates, type ActRoles, MENU_SEPARATOR } from "../act/candidates";

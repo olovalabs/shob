@@ -1,5 +1,5 @@
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import type { ImageContent, TextContent } from "@shob/ai";
+import { flattenRichText, type RichTextPart } from "@shob/wire";
 import type { BuiltSkillPromptMessage } from "../extensibility/skills";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../session/messages";
 

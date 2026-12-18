@@ -4,14 +4,14 @@
  * `Settings` migrates and merges them into its overlay layer.
  */
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import { expandTilde } from "@oh-my-pi/pi-utils/path";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isEnoent } from "@shob/utils/fs-error";
+import { expandTilde } from "@shob/utils/path";
+import { isRecord } from "@shob/utils/type-guards";
 import { YAML } from "bun";
 
 /** Overlay files in merge order: `PI_CONFIG_FILES` entries, then `files` (the `--config` values), resolved against `cwd`. */
 export function configOverlayPaths(cwd: string, files: readonly string[] = []): string[] {
-	const env = process.env.PI_CONFIG_FILES?.split(path.delimiter).filter(Boolean) ?? [];
+	const env = (process.env.SHOB_CONFIG_FILES ?? process.env.PI_CONFIG_FILES)?.split(path.delimiter).filter(Boolean) ?? [];
 	return [...env, ...files].map(file => path.resolve(cwd, expandTilde(file)));
 }
 

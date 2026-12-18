@@ -12,7 +12,7 @@ use std::{
 
 #[cfg(any(feature = "util.cp", feature = "util.mv"))]
 use clap::ArgMatches;
-use omp_vfs::{BlockingFs, child_path, file_name, parent_path, with_file_name};
+use shob_vfs::{BlockingFs, child_path, file_name, parent_path, with_file_name};
 use uucore::backup_control::BackupMode;
 #[cfg(any(feature = "util.cp", feature = "util.mv"))]
 use uucore::{backup_control, display::Quotable};

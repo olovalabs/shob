@@ -3,7 +3,7 @@
 //! its parent's, not the subshell's.
 #![cfg(unix)]
 
-use omp_shell::{Shell, ShellRunOptions, cancel::CancelToken};
+use shob_shell::{Shell, ShellRunOptions, cancel::CancelToken};
 
 /// Runs each script in a fresh shell and asserts the expected output and
 /// exit status 0, reporting every row that differs.
@@ -87,7 +87,7 @@ wait "$p" && [ "$p" -ge 1073741824 ] && printf 'in-process\n'"#,
 #[tokio::test(flavor = "multi_thread")]
 async fn background_path_preference_falls_back_to_the_extra() {
 	// A child `sh` writes each file the script runs, for the reason
-	// `omp_shell::testkit::program` gives.
+	// `shob_shell::testkit::program` gives.
 	assert_shell_outputs(&[(
 		r#"dir=$(/usr/bin/mktemp -d) || exit
 trap 'rm -rf "$dir"' EXIT

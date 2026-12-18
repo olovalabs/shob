@@ -18,9 +18,9 @@
  * a bounded-parallel dispatcher and drains fully before the next begins.
  */
 import * as path from "node:path";
-import type { Judge, JudgmentResult, NoulQuestion } from "@oh-my-pi/pi-ai";
+import type { Judge, JudgmentResult, NoulQuestion } from "@shob/ai";
 import type { FindCoverage, FindHit, FindLexicalMatch, FindStats, FindTimeout } from "../details/find";
-import { formatBytes, ptree, untilAborted } from "@oh-my-pi/pi-utils";
+import { formatBytes, ptree, untilAborted } from "@shob/utils";
 import { ToolError } from "../tool-errors";
 import type { InternalUrlFilesystem } from "../../internal-urls/url-filesystem";
 import { type SpotlightClient, SpotlightError } from "../../spotlight/client";

@@ -44,8 +44,8 @@ pub fn logical(cwd: &[u8], dir: &[u8]) -> BString {
 		&& (matches!(cwd.components().next(), Some(std::path::Component::Prefix(_)))
 			|| matches!(dir.components().next(), Some(std::path::Component::Prefix(_))))
 	{
-		let path = omp_vfs::absolute_path(cwd, dir);
-		return omp_vfs::normalize_lexically(&path)
+		let path = shob_vfs::absolute_path(cwd, dir);
+		return shob_vfs::normalize_lexically(&path)
 			.into_os_string()
 			.into_encoded_bytes()
 			.into();

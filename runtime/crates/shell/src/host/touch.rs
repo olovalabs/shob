@@ -1,7 +1,7 @@
 //! Touch routes: what a launched program or a daemon acting for it changes.
 //!
 //! The filesystem reports what the shell's own builtins and redirections
-//! change ([`omp_vfs::Fs::begin_changes`]); launched programs report writes
+//! change ([`shob_vfs::Fs::begin_changes`]); launched programs report writes
 //! through the daemon under the run's route ([`ID`]). The host registers the
 //! route's collector on first launch, and Linux syscall tracking uses the
 //! same collector. When the last external exits the host flushes the changes,
@@ -16,7 +16,7 @@ use std::{
 };
 
 use bstr::ByteSlice;
-use omp_vfs::{ChangeCollector, TouchRoute};
+use shob_vfs::{ChangeCollector, TouchRoute};
 use parking_lot::Mutex;
 
 use crate::bash::{EnvView, ExitStatus, ExtProc, ProcEvent, ProcUsage, Signal, SpawnSpec};
@@ -126,7 +126,7 @@ pub(super) struct TouchLog {
 impl TouchLog {
 	/// Tracks this launch when its touch route (`PI_TOUCH_ID`) has a collector
 	/// or `fs` can supply one.
-	pub(super) fn start(env: &EnvView, fs: omp_vfs::Fs, active: &Arc<TouchActive>) -> Option<Self> {
+	pub(super) fn start(env: &EnvView, fs: shob_vfs::Fs, active: &Arc<TouchActive>) -> Option<Self> {
 		let id = env.get(ID).filter(|id| !id.is_empty())?.to_str().ok()?;
 		let id = active.enter_route(id, || fs.change_collector())?;
 		Some(Self { id, active: Arc::clone(active) })
@@ -207,7 +207,7 @@ mod tests {
 	use std::path::{Path, PathBuf};
 
 	use bstr::BString;
-	use omp_vfs::report_touch;
+	use shob_vfs::report_touch;
 
 	use super::*;
 
@@ -224,7 +224,7 @@ mod tests {
 	fn socket_without_a_route_does_not_track_externals() {
 		let active = Arc::default();
 		let command = env(&[("PI_TOUCH_SOCK", "daemon-endpoint")]);
-		let fs = omp_vfs::Fs::native().with_change_sink(Arc::new(Heard::default()));
+		let fs = shob_vfs::Fs::native().with_change_sink(Arc::new(Heard::default()));
 		assert!(TouchLog::start(&command, fs, &active).is_none());
 	}
 
@@ -234,7 +234,7 @@ mod tests {
 	#[derive(Default)]
 	struct Heard(Mutex<Vec<RecordedChange>>);
 
-	impl omp_vfs::ChangeSink for Heard {
+	impl shob_vfs::ChangeSink for Heard {
 		fn wants(&self, _: &Path) -> bool {
 			true
 		}
@@ -249,11 +249,11 @@ mod tests {
 	#[test]
 	fn shares_a_touch_route_across_pipeline_stages() {
 		let scratch = tempfile::tempdir().expect("scratch directory");
-		let file = omp_vfs::change_path(&scratch.path().join("notes.md"));
+		let file = shob_vfs::change_path(&scratch.path().join("notes.md"));
 		std::fs::write(&file, "one\n").expect("write");
 		let id = "shell-test-pipeline";
 		let heard = Arc::new(Heard::default());
-		let fs = omp_vfs::Fs::native().with_change_sink(heard.clone());
+		let fs = shob_vfs::Fs::native().with_change_sink(heard.clone());
 		let command = env(&[("PI_TOUCH_ID", id)]);
 		let active: Arc<TouchActive> = Arc::default();
 		let launch = || TouchLog::start(&command, fs.clone(), &active).expect("a touch route");

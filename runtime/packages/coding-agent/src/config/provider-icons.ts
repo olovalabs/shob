@@ -5,10 +5,10 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { providerLogo } from "@oh-my-pi/pi-catalog/compat/auth";
-import { signal } from "@oh-my-pi/pi-tui/reactive";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { expandTilde, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { providerLogo } from "@shob/catalog/compat/auth";
+import { signal } from "@shob/text-ui/reactive";
+import { registerBlob } from "@shob/text-ui/native/blobs";
+import { expandTilde, isEnoent, logger } from "@shob/utils";
 import { isMap, isScalar, parseDocument } from "yaml";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { icoLargestImage } from "../utils/ico";

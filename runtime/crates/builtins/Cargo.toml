@@ -8,7 +8,7 @@
 # the shell (see `src/host.rs`). See LICENSE for the third-party notices that
 # come with the ported code.
 [package]
-name = "omp-builtins"
+name = "shob-builtins"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -25,7 +25,7 @@ autotests = false
 autobenches = false
 
 [lib]
-name = "omp_builtins"
+name = "shob_builtins"
 path = "src/lib.rs"
 bench = false
 
@@ -40,7 +40,7 @@ parking_lot = "0.12.5"
 thiserror = "2.0.21"
 
 # ── Utility builtin dependencies ──────────────────────────────────────────────
-# `ast-grep scan`: YAML rules on the ast-grep-core version omp-ast uses, and
+# `ast-grep scan`: YAML rules on the ast-grep-core version shob-ast uses, and
 # their diagnostics in ast-grep's codespan layout.
 ast-grep-config = { version = "0.41.1", optional = true }
 ast-grep-core = { workspace = true, optional = true }
@@ -74,10 +74,10 @@ num-traits = "0.2"
 onig = { version = "6.5", default-features = false }
 os_display = "0.1.4"
 parse_datetime = "0.17"
-omp-ast = { workspace = true, optional = true }
-omp-diff.workspace = true
-omp-xfs.workspace = true
-omp-vfs.workspace = true
+shob-ast = { workspace = true, optional = true }
+shob-diff.workspace = true
+shob-xfs.workspace = true
+shob-vfs.workspace = true
 rand = { version = "0.10.4", features = ["std_rng"] }
 rayon = "1.12"
 regex = "1.13"
@@ -143,8 +143,8 @@ features = [
 ]
 
 [target."cfg(any(unix, windows))".dependencies]
-# `cp`'s copy-on-write clones (`omp_iso::cow`).
-omp-iso.workspace = true
+# `cp`'s copy-on-write clones (`shob_iso::cow`).
+shob-iso.workspace = true
 # `rsync`: strong checksums, daemon auth digests, token compression.
 base64.workspace = true
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
@@ -218,7 +218,7 @@ default = ["utils"]
 # One feature per ported utility so a single utility can be built (and checked)
 # in isolation. `utils` turns on the whole set and is part of `default`.
 "util.ast-grep" = [
-  "dep:omp-ast",
+  "dep:shob-ast",
   "dep:ast-grep-config",
   "dep:ast-grep-core",
   "dep:serde",

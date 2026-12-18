@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
-import { planRequirementFor, quotaTierFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { slugify, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { planRequirementFor, quotaTierFor } from "@shob/catalog/compat/behavior";
+import { toNumber } from "@shob/catalog/utils";
+import { slugify, USER_AGENT } from "@shob/utils";
 import { ProviderHttpError } from "../error";
 import type {
 	CredentialRankingContext,

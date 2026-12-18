@@ -1,6 +1,6 @@
-import type { AxNode, DesktopRosterWindow } from "@oh-my-pi/pi-natives";
-import { createDesktopSession, desktopWindowRoster } from "@oh-my-pi/pi-natives/desktop";
-import { isRecord, prompt, withTimeout } from "@oh-my-pi/pi-utils";
+import type { AxNode, DesktopRosterWindow } from "@shob/natives";
+import { createDesktopSession, desktopWindowRoster } from "@shob/natives/desktop";
+import { isRecord, prompt, withTimeout } from "@shob/utils";
 import type { Browser, Page } from "puppeteer-core";
 import nativeWindowNotice from "../../prompts/tools/browser-native-window.md" with { type: "text" };
 import { probeCdpResponse } from "./attach";

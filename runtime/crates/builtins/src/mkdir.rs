@@ -11,8 +11,8 @@ use std::{
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser, parser::ValuesRef};
 #[cfg(target_os = "linux")]
-use omp_vfs::BlockingFs;
-use omp_vfs::{DirOptions, is_virtual_path, parent_path};
+use shob_vfs::BlockingFs;
+use shob_vfs::{DirOptions, is_virtual_path, parent_path};
 use uucore::{display::Quotable, fs};
 #[cfg(not(windows))]
 use uucore::mode;
@@ -218,7 +218,7 @@ fn chmod(
 	mode: u32,
 ) -> Result<(), MkdirError> {
 	filesystem
-		.set_permissions(fs_path, omp_vfs::Permissions::from_mode(mode))
+		.set_permissions(fs_path, shob_vfs::Permissions::from_mode(mode))
 		.map_err(|source| {
 			MkdirError::io_with_context(
 				source,
@@ -330,7 +330,7 @@ fn create_single_dir(
 			#[cfg(unix)]
 			if filesystem.is_native_local(&fs_path) && create_mode & host.umask() != 0 {
 				filesystem
-					.set_permissions(&fs_path, omp_vfs::Permissions::from_mode(create_mode))
+					.set_permissions(&fs_path, shob_vfs::Permissions::from_mode(create_mode))
 					.map_err(|source| MkdirError::Io {
 						context: Some(format!("cannot set permissions {}", path.quote())),
 						source,

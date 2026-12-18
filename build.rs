@@ -1,6 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    bundle_omp();
+    bundle_shob_worker();
     pin_cleanup_worker();
     println!("cargo:rustc-check-cfg=cfg(embedded_browser)");
     if matches!(
@@ -74,7 +74,7 @@ END
     }
 }
 
-fn bundle_omp() {
+fn bundle_shob_worker() {
     use sha2::{Digest, Sha256};
     use std::io::{self, Read};
     use std::{env, fs, path::PathBuf};
@@ -86,7 +86,7 @@ fn bundle_omp() {
         "shob-worker"
     };
     let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
-        .join("target/omp-desktop")
+        .join("target/shob-desktop")
         .join(&target);
     let source = dir.join(executable);
     let checksum = source.with_extension("sha256");
@@ -146,10 +146,10 @@ fn bundle_omp() {
     let version = manifest["version"]
         .as_str()
         .expect("Missing runtime version");
-    println!("cargo:rustc-env=SHOB_OMP_VERSION={version}");
-    println!("cargo:rustc-env=SHOB_OMP_BYTES={size}");
-    println!("cargo:rustc-env=SHOB_OMP_DIGEST={digest}");
-    println!("cargo:rustc-env=SHOB_OMP_ARCHIVE={}", archive.display());
+    println!("cargo:rustc-env=SHOB_RUNTIME_VERSION={version}");
+    println!("cargo:rustc-env=SHOB_RUNTIME_BYTES={size}");
+    println!("cargo:rustc-env=SHOB_RUNTIME_DIGEST={digest}");
+    println!("cargo:rustc-env=SHOB_RUNTIME_ARCHIVE={}", archive.display());
     println!("cargo:rerun-if-changed={}", archive.display());
 }
 

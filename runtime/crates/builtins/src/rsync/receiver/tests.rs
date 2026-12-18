@@ -615,7 +615,7 @@ fn partial_dir_basis_is_consumed_and_removed() {
 pub(crate) mod hooks {
 	use std::{cell::RefCell, io};
 
-	use omp_vfs::File;
+	use shob_vfs::File;
 
 	thread_local! {
 		static AFTER_INPLACE_OPEN: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);

@@ -4,10 +4,10 @@
 
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { ToolExample, TSchema } from "@oh-my-pi/pi-ai";
-import { type InbandTool, renderToolInventory } from "@oh-my-pi/pi-ai/dialect";
-import type { DelegationBias } from "@oh-my-pi/pi-catalog/compat/delegation";
+import type { AgentTool } from "@shob/agent-core";
+import type { ToolExample, TSchema } from "@shob/ai";
+import { type InbandTool, renderToolInventory } from "@shob/ai/dialect";
+import type { DelegationBias } from "@shob/catalog/compat/delegation";
 import {
 	$env,
 	getAgentDir,
@@ -17,7 +17,7 @@ import {
 	isInteractiveHost,
 	logger,
 	prompt,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import { contextFileCapability } from "./capability/context-file";
 import { systemPromptCapability } from "./capability/system-prompt";
 import { findConfigFile } from "./config";

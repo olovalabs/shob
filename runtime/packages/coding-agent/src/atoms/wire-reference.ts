@@ -1,4 +1,4 @@
-import { escapeXmlAttribute } from "@oh-my-pi/pi-utils";
+import { escapeXmlAttribute } from "@shob/utils";
 
 const KINDS = "IMG|VID|AUD|ATT|MDL|SEC";
 const NUMBER = "[1-9][0-9]*";

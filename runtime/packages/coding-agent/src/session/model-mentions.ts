@@ -1,6 +1,6 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import type { Model } from "@shob/ai";
+import { getSupportedEfforts } from "@shob/catalog/model-thinking";
+import { isRecord, prompt } from "@shob/utils";
 import type { ModelRegistry } from "../config/model-registry";
 import { formatModelString } from "../config/model-resolver";
 import modelMentionDescription from "../prompts/agents/model-mention.md" with { type: "text" };

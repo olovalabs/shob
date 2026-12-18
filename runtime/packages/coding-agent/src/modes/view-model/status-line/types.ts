@@ -1,5 +1,5 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import type { SessionState } from "@oh-my-pi/pi-wire";
+import type { Model } from "@shob/ai";
+import type { SessionState } from "@shob/wire";
 import type {
 	ContextLineMode,
 	StatusLinePreset,

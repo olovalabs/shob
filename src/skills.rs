@@ -106,7 +106,7 @@ fn shob_skills_dir() -> Option<std::path::PathBuf> {
         .filter(|root| root.is_dir())
 }
 
-/// Both OMP and external Pi sessions support explicit skill directories.
+/// Both Shob and external Pi sessions support explicit skill directories.
 pub(crate) fn add_shob_skills(command: &mut Command) {
     if let Some(root) = shob_skills_dir() {
         command.arg("--skill").arg(root);
@@ -147,7 +147,7 @@ async fn read_json(cwd: &Path, mut command: Command) -> Result<Value, String> {
 }
 
 async fn list_skills(cwd: &Path) -> Result<Catalog, String> {
-    let mut command = smol::unblock(crate::omp_runtime::command).await?;
+    let mut command = smol::unblock(crate::shob_runtime::command).await?;
     command.arg("skills");
     add_shob_skills(&mut command);
     Catalog::from_listing(&read_json(cwd, command).await?)
@@ -166,7 +166,7 @@ pub fn mention(prompt: &str) -> bool {
     if let Some(rest) = prompt.strip_prefix("/skill:") {
         return rest.starts_with(|c: char| !c.is_whitespace());
     }
-    // OMP also accepts an inline skill token unless another command owns the draft.
+    // Shob also accepts an inline skill token unless another command owns the draft.
     if prompt.starts_with(['/', '!']) {
         return false;
     }

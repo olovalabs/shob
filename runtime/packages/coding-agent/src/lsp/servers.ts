@@ -1,4 +1,4 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { throwIfAborted } from "../tools/tool-errors";
 import {
 	getActiveClients,

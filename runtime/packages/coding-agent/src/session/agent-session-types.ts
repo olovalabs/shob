@@ -6,7 +6,7 @@ import type {
 	StreamFn,
 	ThinkingLevel,
 	ToolCallContext,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import type {
 	AssistantMessage,
 	AudioContent,
@@ -19,8 +19,8 @@ import type {
 	ServiceTierByFamily,
 	SimpleStreamOptions,
 	ToolChoice,
-} from "@oh-my-pi/pi-ai";
-import type { postmortem } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import type { postmortem } from "@shob/utils";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import type { AsyncJob, AsyncJobDeliveryState, AsyncJobManager, AsyncJobManagerApi } from "../async";
 import type { EffectiveExtensionRoots } from "../capability/types";
@@ -51,7 +51,7 @@ import type { ImageDescriptions } from "../utils/image-vision-fallback";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { ShellStream } from "../tools/shell-steps";
 import type { JobWidgetView } from "../tools/details/job-widget";
-import type { RichText, RichTextPart, ShellTrace } from "@oh-my-pi/pi-wire";
+import type { RichText, RichTextPart, ShellTrace } from "@shob/wire";
 import type { SystemPromptSources } from "./context-usage";
 import type { ToolSession } from "../tools";
 import type { RenderedToolCatalog } from "../system-prompt";

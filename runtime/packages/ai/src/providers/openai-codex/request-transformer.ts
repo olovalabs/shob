@@ -1,6 +1,6 @@
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { minimumSupportedEffort, requireSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { $env } from "@oh-my-pi/pi-utils";
+import { Effort } from "@shob/catalog/effort";
+import { minimumSupportedEffort, requireSupportedEffort } from "@shob/catalog/model-thinking";
+import { $env } from "@shob/utils";
 import type { Model, ReasoningSummary } from "../../types";
 import { stripOpenAIResponsesInternalMetadataForReplay } from "../../utils";
 import {

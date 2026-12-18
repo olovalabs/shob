@@ -7,9 +7,9 @@ import {
 	BLOB_PREFIX,
 	isBlobRef,
 	parseBlobRef as parseCanonicalBlobRef,
-} from "@oh-my-pi/pi-ai/utils/blob-ref";
-import { isEexist, isEnoent, logger, Snowflake } from "@oh-my-pi/pi-utils";
-import type { LazyFrameData } from "@oh-my-pi/snapcompact";
+} from "@shob/ai/utils/blob-ref";
+import { isEexist, isEnoent, logger, Snowflake } from "@shob/utils";
+import type { LazyFrameData } from "@shob/snapcompact";
 
 export { BLOB_HASH_RE, isBlobRef };
 
@@ -301,7 +301,7 @@ export class BlobStore {
  * single choke point that keeps every resolution path confined to the blob dir:
  * `get`/`getSync` feed this value into `path.join(this.dir, hash)`, so an
  * unvalidated `../` suffix would otherwise escape the store and read arbitrary files.
- * The prefix and hash grammar come from `@oh-my-pi/pi-ai/utils/blob-ref`.
+ * The prefix and hash grammar come from `@shob/ai/utils/blob-ref`.
  */
 export function parseBlobRef(data: string): string | null {
 	if (!isBlobRef(data)) return null;

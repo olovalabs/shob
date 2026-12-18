@@ -4,7 +4,7 @@
  * Hosts come from the `ssh` capability (`ssh.json` files and `~/.ssh/config`
  * aliases), loaded once per cwd and cached; keystrokes rank the cached list.
  */
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 import type { SSHHost } from "../../../capability/ssh";
 import { hostAddress, loadConfiguredHosts } from "../../../internal-urls/ssh-protocol";
 import {

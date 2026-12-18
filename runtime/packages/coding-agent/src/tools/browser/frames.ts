@@ -1,4 +1,4 @@
-import { sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
+import { sanitizeText, untilAborted } from "@shob/utils";
 import type { ElementHandle, ElementScreenshotOptions, Frame, Page } from "puppeteer-core";
 import { redactUrlForLog } from "../../utils/redact-url";
 import { PREVIEW_LIMITS, shortenPath, TRUNCATE_LENGTHS } from "../../utils/render-utils";

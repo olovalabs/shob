@@ -8,7 +8,7 @@
 //!   file. Binary entries surface as `diff: None`.
 //! - **Plain mode.** No `.git`; we walk both trees in parallel, short-circuit
 //!   on `(size, mtime-truncated-to-seconds)` equality, and emit a unified diff
-//!   for each surviving pair via `omp-diff`. NUL within the first 8 KiB
+//!   for each surviving pair via `shob-diff`. NUL within the first 8 KiB
 //!   classifies the file as binary → `diff: None`.
 //!
 //! Per the PAL contract: for binary files we don't materialize the bytes
@@ -461,7 +461,7 @@ fn render_unified(
 fn push_unified_body(out: &mut String, old: &str, new: &str, from_label: &str, to_label: &str) {
 	use std::fmt::Write;
 
-	use omp_diff::{HunkLine, diff_line_tokens, line_tokens_str, structured_patch_hunk_rows};
+	use shob_diff::{HunkLine, diff_line_tokens, line_tokens_str, structured_patch_hunk_rows};
 
 	let old_tokens = line_tokens_str(old);
 	let new_tokens = line_tokens_str(new);

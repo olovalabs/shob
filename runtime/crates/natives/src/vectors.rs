@@ -3,7 +3,7 @@
 //! Every export processes an entire candidate batch per N-API crossing so the
 //! crossing cost is amortized over the whole recall operation. Semantics
 //! mirror the TypeScript reference implementations in
-//! `packages/mnemopi/src/core` exactly — same accumulation order, same
+//! `packages/memory/src/core` exactly — same accumulation order, same
 //! non-finite handling, same tie-breaking — so float scores are
 //! bit-identical to the TS versions and integer results are exactly equal.
 

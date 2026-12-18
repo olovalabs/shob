@@ -1,4 +1,4 @@
-import { preferredDialect } from "@oh-my-pi/pi-catalog/identity";
+import { preferredDialect } from "@shob/catalog/identity";
 import { getDialectDefinition } from "./factory";
 
 /**

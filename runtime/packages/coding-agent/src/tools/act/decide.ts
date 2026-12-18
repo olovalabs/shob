@@ -17,7 +17,7 @@ import {
 	type ChoiceQuestion,
 	type ImageContent,
 	judgeQuestions,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import { sessionJudge } from "../../eval/judgment-bridge";
 import { judgeAnswersBoxes, judgeGateOpen, nativeJudgeRejection } from "../../judgment";
 import questionFile from "../../prompts/judge/act.json" with { type: "json" };

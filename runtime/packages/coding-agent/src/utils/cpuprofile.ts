@@ -15,7 +15,7 @@
  * `:raw` and line selectors read the original JSON.
  */
 
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import { formatPct, mergeInto, type ProfileNode, type RenderTreeContext, renderProfileNode } from "./profile-tree";
 
 /** Matches paths the read tool should treat as V8 CPU profiles. */

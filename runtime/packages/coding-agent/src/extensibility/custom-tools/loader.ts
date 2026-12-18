@@ -7,10 +7,10 @@
  * user directories need no workspace module resolution.
  */
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import * as zod from "@oh-my-pi/omptype/zod";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import * as zod from "@shob/types/zod";
+import type { AgentToolResult } from "@shob/agent-core";
+import { logger } from "@shob/utils";
 import { toolCapability } from "../../capability/tool";
 import type { EffectiveExtensionRoots } from "../../capability/types";
 import { type CustomTool, loadCapability } from "../../discovery";
@@ -18,7 +18,7 @@ import type { ExecOptions } from "../../exec/exec";
 import { execCommand } from "../../exec/exec";
 import type { HookUIContext } from "../../extensibility/hooks/types";
 import { getAllPluginToolPaths } from "../../extensibility/plugins/loader";
-import { loadLegacyPiModule } from "../plugins/legacy-pi-compat";
+import { loadLegacyPiModule } from "../plugins/legacy-extension-compat";
 import { getCodingAgentApi } from "../host-api";
 import * as typebox from "../legacy-typebox";
 import { createNoOpUIContext, resolvePath, withHostGuard } from "../utils";

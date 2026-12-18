@@ -1,5 +1,5 @@
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { bold, inverse, strikethrough, underline } from "@oh-my-pi/pi-tui/theme/theme";
+import type { Theme } from "@shob/text-ui/theme/contract";
+import { bold, inverse, strikethrough, underline } from "@shob/text-ui/theme/theme";
 import type { ExtensionTheme } from "./render-types";
 
 const kExtensionTheme = Symbol("omp.extensionTheme");

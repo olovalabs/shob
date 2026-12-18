@@ -4,9 +4,9 @@
  * dispatch and reports the split (`suggest`) or returns it as a hidden delegation hint for the
  * caller to deliver with the prompt (`on`). See `auto-parallel/planner.ts` for how prompts split.
  */
-import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage, AgentTool } from "@shob/agent-core";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import { logger, prompt } from "@shob/utils";
 import type { ParallelPlan } from "../auto-parallel/planner";
 import type { Settings } from "../config/settings";
 import autoParallelPrompt from "../prompts/system/auto-parallel.md" with { type: "text" };

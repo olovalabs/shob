@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import type { OutputMeta } from "../output-meta-format";
 import type { TruncationResult } from "../streaming-output";
 

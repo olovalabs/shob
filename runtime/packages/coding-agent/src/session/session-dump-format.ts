@@ -7,11 +7,11 @@
  * args), `### Tool Result: <name>`, and the execution/summary sections.
  * `/dump all` renders each persisted subagent as its own `# Subagent: <path>` document.
  */
-import type { AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model, ToolExample, TSchema } from "@oh-my-pi/pi-ai";
-import { renderDelimitedThinking, renderToolInventory } from "@oh-my-pi/pi-ai/dialect";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import type { AgentMessage, ThinkingLevel } from "@shob/agent-core";
+import type { AssistantMessage, Model, ToolExample, TSchema } from "@shob/ai";
+import { renderDelimitedThinking, renderToolInventory } from "@shob/ai/dialect";
+import { formatDuration } from "@shob/utils";
+import { INTENT_FIELD } from "@shob/wire";
 import { YAML } from "bun";
 import { canonicalizeMessage } from "./transcript/thinking-display";
 import {

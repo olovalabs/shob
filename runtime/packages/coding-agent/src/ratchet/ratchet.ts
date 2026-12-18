@@ -12,12 +12,13 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
-import type { ModelCost, Usage } from "@oh-my-pi/pi-catalog/types";
-import { isEnoent, isRecord, pathExists } from "@oh-my-pi/pi-utils";
-import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
+import { getProjectAgentDir } from "@shob/utils/dirs";
+import { calculateUsageCost } from "@shob/catalog/models";
+import type { ModelCost, Usage } from "@shob/catalog/types";
+import { isEnoent, isRecord, pathExists } from "@shob/utils";
+import { seededRandom } from "@shob/utils/seeded-random";
 
-export const RATCHET_ROOT = path.join(".omp", "ratchet");
+const RATCHET_SUBDIR = "ratchet";
 export const RATCHET_STAGES = ["inputs", "grader", "plan"] as const;
 export type RatchetStage = (typeof RATCHET_STAGES)[number];
 export type Direction = "higher" | "lower";
@@ -146,7 +147,7 @@ export function flowDir(cwd: string, flow: string): string {
 	if (!FLOW_NAME.test(flow)) {
 		throw new RatchetError(`Invalid flow name ${JSON.stringify(flow)}: use lowercase letters, digits, "-" or "_"`);
 	}
-	return path.join(cwd, RATCHET_ROOT, flow);
+	return path.join(getProjectAgentDir(cwd), RATCHET_SUBDIR, flow);
 }
 
 function toPosix(value: string): string {

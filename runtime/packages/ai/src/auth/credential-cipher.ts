@@ -23,7 +23,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { acquireFileLock, type FileLockHandle, getBaseConfigRoot, isBunTestRuntime, logger } from "@oh-my-pi/pi-utils";
+import { acquireFileLock, type FileLockHandle, getBaseConfigRoot, isBunTestRuntime, logger } from "@shob/utils";
 
 /** The master key's vault entry, shared by every agent dir and profile on this machine. */
 const VAULT_ENTRY = { service: "sh.omp.agent", name: "credential-key" } as const;

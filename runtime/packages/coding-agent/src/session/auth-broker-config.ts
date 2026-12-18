@@ -2,7 +2,7 @@
  * Resolve auth-broker connection configuration for the local omp client.
  *
  * This is a thin coding-agent wrapper around the shared resolver in
- * `@oh-my-pi/pi-ai/auth-broker/discover` that preserves the process-lifetime
+ * `@shob/ai/auth-broker/discover` that preserves the process-lifetime
  * memoization expected by the CLI and injects the full `resolveConfigValue`
  * (including `!command` config indirection) from coding-agent's config layer.
  *
@@ -20,7 +20,7 @@
  */
 
 import * as path from "node:path";
-import { AuthBrokerError } from "@oh-my-pi/pi-ai/error";
+import { AuthBrokerError } from "@shob/ai/error";
 import {
 	type AuthAccountPolicyConfig,
 	type AuthBrokerClientConfig,
@@ -34,12 +34,12 @@ import {
 	type PersistedAuthSettings,
 	readPersistedAuthSettings,
 	resolveAuthBrokerConfig as resolveAuthBrokerConfigShared,
-} from "@oh-my-pi/pi-ai/auth-broker/discover";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { MissingApiKeyError } from "@oh-my-pi/pi-ai/error";
-import { setUnpausedProviders } from "@oh-my-pi/pi-ai/oauth";
-import { providerDeviceBound } from "@oh-my-pi/pi-catalog/compat/auth";
-import { getAgentDbPath, getAgentDir, isInteractiveHost, logger } from "@oh-my-pi/pi-utils";
+} from "@shob/ai/auth-broker/discover";
+import { SqliteAuthCredentialStore } from "@shob/ai/auth-storage";
+import { MissingApiKeyError } from "@shob/ai/error";
+import { setUnpausedProviders } from "@shob/ai/oauth";
+import { providerDeviceBound } from "@shob/catalog/compat/auth";
+import { getAgentDbPath, getAgentDir, isInteractiveHost, logger } from "@shob/utils";
 import type { ModelRegistry } from "../config/model-registry";
 import { combine, effectsSettings, type ScopeLike } from "../config/registry";
 import { resolveConfigValue } from "../config/resolve-config-value";
@@ -444,9 +444,9 @@ export async function describeAuthBrokerStartupError(error: unknown): Promise<st
 	const target = error instanceof AuthBrokerStartupError ? ` at ${error.url}` : "";
 	return (
 		`Auth broker${target} is unreachable (${error.message}). ` +
-		"omp is configured to use this broker for credentials and will not fall back to local credentials automatically.\n" +
-		"Start the broker with `omp auth-broker serve`, or disable it with " +
-		"`omp config reset auth.broker.url` and `omp config reset auth.broker.token` " +
+		"Shob is configured to use this broker for credentials and will not fall back to local credentials automatically.\n" +
+		"Start the configured broker, or disable it by removing " +
+		"`auth.broker.url` and `auth.broker.token` " +
 		"(or unset OMP_AUTH_BROKER_URL / OMP_AUTH_BROKER_TOKEN)."
 	);
 }

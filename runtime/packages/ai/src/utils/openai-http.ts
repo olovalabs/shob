@@ -20,7 +20,7 @@ import {
 	isRecord,
 	readSseJsonOrText,
 	type SseEventObserver,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import * as AIError from "../error";
 import { OpenAIHttpError } from "../error";
 

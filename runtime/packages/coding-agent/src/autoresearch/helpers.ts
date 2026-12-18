@@ -1,4 +1,4 @@
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@shob/natives/vcs";
 import type { ASIData, ASIValue, NumericMetricMap } from "./tool-details";
 
 export const METRIC_LINE_PREFIX = "METRIC";

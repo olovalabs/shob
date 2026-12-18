@@ -28,7 +28,7 @@
  * 	fetch: async key => ({ access, expires, email }),
  * });
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import * as AIError from "../error";
 import { refreshProviderOAuthToken } from "../registry/oauth";
 import type { OAuthCredentials } from "../registry/oauth/types";

@@ -1,4 +1,4 @@
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
+import { calculateCost } from "@shob/catalog/models";
 import { generateImage } from "../../images";
 import { validateImageInput } from "../../images/shared";
 import * as imagesServer from "../../providers/images-server";

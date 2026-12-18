@@ -1,4 +1,4 @@
-use crate::{AppState, agent_auth, agent_model_selector, pi_tasks, theme};
+use crate::{AppState, agent_auth, agent_model_selector, agent_tasks, theme};
 use gpui::{
     AnyView, App, AppContext as _, ClipboardItem, Context, Div, Entity, IntoElement, Render,
     SharedString, Subscription, Task, WeakEntity, Window, div, prelude::*, px, uniform_list,
@@ -183,7 +183,7 @@ impl Compare {
             let Some(model) = model else { continue };
             let model = model.to_string();
             let prompt = prompt.clone();
-            let job = smol::spawn(async move { pi_tasks::compare(model, &prompt).await });
+            let job = smol::spawn(async move { agent_tasks::compare(model, &prompt).await });
             self.responses[side] = Some(Response::Waiting {
                 _task: cx.spawn(async move |this, cx| {
                     let result = job.await;

@@ -1,6 +1,6 @@
-import { renderHtml } from "@oh-my-pi/pi-natives";
-import type * as DomNs from "@oh-my-pi/pi-utils/dom";
-import type * as ReadabilityNs from "@oh-my-pi/pi-utils/readability";
+import { renderHtml } from "@shob/natives";
+import type * as DomNs from "@shob/utils/dom";
+import type * as ReadabilityNs from "@shob/utils/readability";
 
 export type ReadableFormat = "text" | "markdown";
 
@@ -277,7 +277,7 @@ export async function extractReadableFromHtml(
 	// An article cannot retain any visible text when the whole-page rendering is empty.
 	if (pageMarkdown !== undefined && !/\S/.test(pageMarkdown)) return null;
 
-	modules ??= Promise.all([import("@oh-my-pi/pi-utils/dom"), import("@oh-my-pi/pi-utils/readability")]);
+	modules ??= Promise.all([import("@shob/utils/dom"), import("@shob/utils/readability")]);
 	const [{ parseHTML, Element }, { Readability }] = await modules;
 	const { document } = parseHTML(html);
 	const selected = options.selector ? document.querySelector(options.selector) : null;

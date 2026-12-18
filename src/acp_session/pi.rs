@@ -186,7 +186,7 @@ pub(super) async fn clean_up_dictation(
             args.extend(["--thinking".into(), "off".into()]);
             args
         }
-        DictationCleanup::OmpRpc => {
+        DictationCleanup::WorkerRpc => {
             let mut args: Vec<_> = [
                 "--mode=rpc",
                 "--no-session",
@@ -216,7 +216,7 @@ pub(super) async fn clean_up_dictation(
     }
     let prompt = format!(
         "{}\n\nRaw transcript:\n{transcript}",
-        crate::pi_tasks::DICTATION_CLEANUP_INSTRUCTIONS,
+        crate::agent_tasks::DICTATION_CLEANUP_INSTRUCTIONS,
     );
     wire.write(json!({"type": "prompt", "id": "cleanup", "message": prompt}))
         .await?;
@@ -241,7 +241,7 @@ pub(super) async fn clean_up_dictation(
                         && let Some(part) = block["text"].as_str()
                     {
                         if text.len().saturating_add(part.len())
-                            > crate::pi_tasks::MAX_DICTATION_BYTES
+                            > crate::agent_tasks::MAX_DICTATION_BYTES
                         {
                             return Err("Pi's cleanup response was too long.".into());
                         }

@@ -1,8 +1,8 @@
-import { toClinePassWireModelId } from "@oh-my-pi/pi-catalog/cline-pass-model-id";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { toFirepassWireModelId, toFireworksWireModelId } from "@oh-my-pi/pi-catalog/fireworks-model-id";
-import { minimumSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
+import { toClinePassWireModelId } from "@shob/catalog/cline-pass-model-id";
+import type { Effort } from "@shob/catalog/effort";
+import { toFirepassWireModelId, toFireworksWireModelId } from "@shob/catalog/fireworks-model-id";
+import { minimumSupportedEffort } from "@shob/catalog/model-thinking";
+import { calculateCost } from "@shob/catalog/models";
 import type {
 	CatalogPolicyInputs,
 	OpenAICompat,
@@ -13,19 +13,19 @@ import type {
 	ResolvedOpenAIResponsesCompat,
 	ResolvedOpenAISharedCompat,
 	VercelGatewayRouting,
-} from "@oh-my-pi/pi-catalog/types";
-import { parseAlibabaTokenPlanCredential } from "@oh-my-pi/pi-catalog/wire/alibaba-token-plan";
-import { parseOtariCredential } from "@oh-my-pi/pi-catalog/wire/otari";
+} from "@shob/catalog/types";
+import { parseAlibabaTokenPlanCredential } from "@shob/catalog/wire/alibaba-token-plan";
+import { parseOtariCredential } from "@shob/catalog/wire/otari";
 import { resolveXiaomiRequestBaseUrl } from "../registry/oauth/xiaomi";
 import {
 	COREWEAVE_PROJECT_HEADER,
 	coreWeaveProjectHeaders,
 	hasCoreWeaveProjectHeader,
 	removeBlankCoreWeaveProjectHeaders,
-} from "@oh-my-pi/pi-catalog/wire/coreweave";
-import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { resolveOpenAISamplingParameters } from "@oh-my-pi/pi-catalog/compat/resolve";
+} from "@shob/catalog/wire/coreweave";
+import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@shob/catalog/wire/github-copilot";
+import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
+import { resolveOpenAISamplingParameters } from "@shob/catalog/compat/resolve";
 import {
 	$env,
 	classifyJsonPrefix,
@@ -37,7 +37,7 @@ import {
 	type ServerSentEvent,
 	stringifyJson,
 	USER_AGENT,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import * as AIError from "../error";
 import { parseToolCallArguments, replayableToolCallArguments } from "../utils/tool-call-arguments";

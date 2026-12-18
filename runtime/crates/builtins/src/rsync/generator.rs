@@ -46,7 +46,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_vfs::Metadata;
+use shob_vfs::Metadata;
 
 use crate::rsync::{
 	flists::lock,
@@ -1387,7 +1387,7 @@ impl<'a> Gen<'a> {
 				&& !meta::same_mtime(&file, &st, &self.meta)
 			{
 				let mtime =
-					system_time(file.mtime, i64::from(file.mtime_nsec)).map(omp_vfs::FileTime::At);
+					system_time(file.mtime, i64::from(file.mtime_nsec)).map(shob_vfs::FileTime::At);
 				if let Err(err) = self.trees.dest.set_times(&rel, None, mtime, false) {
 					let text = [&b"failed to set times on "[..], &meta::full_fname(&self.trees.dest, &rel)].concat();
 					self.log.rsyserr(LogCode::ErrorXfer, &err, &text);

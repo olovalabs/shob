@@ -1,5 +1,5 @@
-import { judgeQuestions } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { judgeQuestions } from "@shob/ai";
+import { isRecord } from "@shob/utils";
 import { combine, register } from "../config/registry";
 import { cfgAutolearnEnabled } from "../autolearn/settings";
 import { cfgBashEnabled } from "../exec/settings";
@@ -667,7 +667,7 @@ export const cfgTodoEager = register({
 	},
 });
 
-/** `todo.backend` value for omp's own todo list, with no extension backend. */
+/** `todo.backend` value for Shob's own todo list, with no extension backend. */
 export const NATIVE_TODO_BACKEND = "native";
 
 export const cfgTodoBackend = register({
@@ -1084,13 +1084,13 @@ export const cfgComputerTakeover = register({
 				value: "foreground",
 				label: "Foreground",
 				description:
-					"omp, never the agent, decides: take over input to a window already in front of you, and a call whose background route is unavailable; stay in the background otherwise",
+					"Shob, never the agent, decides: take over input to a window already in front of you, and a call whose background route is unavailable; stay in the background otherwise",
 			},
 			{
 				value: "always",
 				label: "Always",
 				description:
-					"omp, never the agent, decides: take over every window and element input call, bringing the target forward for that call and then returning focus to your app",
+					"Shob, never the agent, decides: take over every window and element input call, bringing the target forward for that call and then returning focus to your app",
 			},
 			{
 				value: "refuse",

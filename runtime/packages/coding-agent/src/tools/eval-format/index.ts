@@ -1,4 +1,4 @@
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import { LRUCache } from "@shob/utils/lru";
 import type { EvalLanguage } from "../details/eval";
 import { formatJavaScriptForDisplay } from "./javascript";
 import { formatPythonForDisplay } from "./python";

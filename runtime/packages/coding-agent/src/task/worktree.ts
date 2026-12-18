@@ -3,10 +3,10 @@ import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { VcsCommitAuthor, VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as natives from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { errorMessage, formatBytes, getWorktreeDir, isEnoent, isEnotdir, logger, Snowflake } from "@oh-my-pi/pi-utils";
+import type { VcsCommitAuthor, VcsGitRepo } from "@shob/natives";
+import * as natives from "@shob/natives";
+import * as vcs from "@shob/natives/vcs";
+import { errorMessage, formatBytes, getWorktreeDir, isEnoent, isEnotdir, logger, Snowflake } from "@shob/utils";
 import type { SettingValueOf } from "../config/registry";
 
 import { patchSectionPaths, splitPatchSections } from "../utils/git-diff-paths";
@@ -310,7 +310,7 @@ async function writeSyntheticTree(
 	patches: readonly string[],
 	options: SyntheticTreeOptions = {},
 ): Promise<string> {
-	const tempIndex = path.join(os.tmpdir(), `omp-task-index-${Snowflake.next()}`);
+	const tempIndex = path.join(os.tmpdir(), `shob-task-index-${Snowflake.next()}`);
 	const repo = vcs.requireGit(repoDir);
 	try {
 		await repo.readTree(baseTreeish, tempIndex);
@@ -565,7 +565,7 @@ export async function applyNestedPatches(
 			// Preserve any pre-existing dirty state (tracked + untracked) so we
 			// commit only the agent delta, not the user's in-flight work.
 			const stashed = (await repository.isDirty())
-				? await repository.stashPush(`omp-isolation-${Snowflake.next()}`)
+				? await repository.stashPush(`shob-isolation-${Snowflake.next()}`)
 				: false;
 			try {
 				for (const { patch } of repoPatches) {
@@ -1059,7 +1059,7 @@ async function replayFilteredAgentCommits(opts: FilteredAgentReplayOptions): Pro
 
 /**
  * Capture task-only changes from the isolation worktree onto a parent-repo
- * branch named `omp/task/${taskId}`. Only root-repo changes go on the branch;
+ * branch named `shob/task/${taskId}`. Only root-repo changes go on the branch;
  * nested-repo patches are returned separately because the parent git can't
  * track files inside gitlinks.
  *
@@ -1101,7 +1101,7 @@ export async function commitToBranch(
 
 	const repoRoot = baseline.root.repoRoot;
 	const repo = vcs.requireGit(repoRoot);
-	const branchName = `omp/task/${taskId}`;
+	const branchName = `shob/task/${taskId}`;
 	const fallbackMessage = description || taskId;
 
 	let tip: string;

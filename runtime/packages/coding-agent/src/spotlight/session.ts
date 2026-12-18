@@ -1,5 +1,5 @@
-import { logger } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { logger } from "@shob/utils";
+import { VERSION } from "@shob/utils/dirs";
 import type { Settings } from "../config/settings";
 import type { CustomEntry } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
@@ -76,7 +76,7 @@ export const NO_CREDENTIAL_NOTICE =
 
 /** The warning a session shows when Stencil Cloud refuses the account Spotlight access (`waitlisted`/`forbidden`). */
 export function accessDeniedNotice(reason: string): string {
-	return `Spotlight ranking is off: ${reason} Tool output is cut by the unranked fallback rules; omp asks again in a few hours, or as soon as you sign in to another Stencil account.`;
+	return `Spotlight ranking is off: ${reason} Tool output is cut by the unranked fallback rules; Shob asks again in a few hours, or as soon as you sign in to another Stencil account.`;
 }
 
 /**

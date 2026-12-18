@@ -1,5 +1,5 @@
-import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
-import { getProjectDir, logger, setProjectDir } from "@oh-my-pi/pi-utils";
+import { agentPauseGate } from "@shob/agent-core";
+import { getProjectDir, logger, setProjectDir } from "@shob/utils";
 import { localAgentSessions } from "../thread/session-directory";
 import type { Settings } from "../config/settings";
 import { AgentRegistry } from "../registry/agent-registry";

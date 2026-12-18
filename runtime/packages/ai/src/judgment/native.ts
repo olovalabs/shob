@@ -26,12 +26,12 @@ import {
 	type JudgmentImageInput,
 	judgmentImagePatches,
 	resolveJudgmentImageInput,
-} from "@oh-my-pi/pi-catalog/compat/judgment-images";
-import { resolveJudgmentBasePath, resolveJudgmentQuestionsMax } from "@oh-my-pi/pi-catalog/compat/judgment-questions";
-import { TYPESAFE_DEFAULT_BASE_URL } from "@oh-my-pi/pi-catalog/discovery";
-import type { Api, FetchImpl } from "@oh-my-pi/pi-catalog/types";
-import { parseGitHubCopilotApiKey } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { $env, isRecord, parseImageMetadata, tryParseJson } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/compat/judgment-images";
+import { resolveJudgmentBasePath, resolveJudgmentQuestionsMax } from "@shob/catalog/compat/judgment-questions";
+import { TYPESAFE_DEFAULT_BASE_URL } from "@shob/catalog/discovery";
+import type { Api, FetchImpl } from "@shob/catalog/types";
+import { parseGitHubCopilotApiKey } from "@shob/catalog/wire/github-copilot";
+import { $env, isRecord, parseImageMetadata, tryParseJson } from "@shob/utils";
 import { type ApiKey, withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { validateImageInput } from "../images/shared";

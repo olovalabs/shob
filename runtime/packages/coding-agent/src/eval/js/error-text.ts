@@ -3,7 +3,7 @@ import { walkUpForPackageDir } from "../../config";
 
 /**
  * The tree omp's code runs from: the `node_modules` holding an installed omp, or a source checkout's root, so
- * frames in omp's own code and in its dependencies both fall under it. Taken from this module's location, not
+ * frames in Shob's own code and in its dependencies both fall under it. Taken from this module's location, not
  * `getPackageDir()`, whose `PI_PACKAGE_DIR` override names an asset folder. Compiled binaries run from `$bunfs`.
  */
 const OMP_ROOT = (() => {
@@ -27,7 +27,7 @@ export interface CellErrorSource {
 }
 
 /**
- * The text a failed cell prints for an uncaught error: its stack without the frames from omp's own runtime,
+ * The text a failed cell prints for an uncaught error: its stack without the frames from Shob's own runtime,
  * its dependencies and engine internals, which say nothing about the cell. Message lines, the cell's frames,
  * functions the cell sent to a page or worker, and the user's own code are kept, and one line counts the hidden
  * frames; the error's own `stack` is left whole, so a cell that catches it can print them.

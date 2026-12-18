@@ -15,7 +15,7 @@
  * scheme is write-only. On where it is {@link outRepliesActive} (by default the
  * top-level TUI session, terminal or Tern) and never for subagents.
  */
-import type { ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
+import type { ToolApprovalDecision } from "@shob/agent-core";
 import { ToolError } from "../tools/tool-errors";
 import type { Settings } from "../config/settings";
 import outPromptDoc from "../prompts/internal-urls/out.md" with { type: "text" };

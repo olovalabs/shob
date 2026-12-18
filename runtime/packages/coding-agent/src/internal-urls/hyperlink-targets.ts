@@ -3,7 +3,7 @@ import * as path from "node:path";
 import * as url from "node:url";
 import { extractUriScheme, InternalUrlRouter, parseInternalUrl, type ResolveContext } from "./index";
 import { expandPath } from "../tools/path-utils";
-import { terminalIdentity } from "@oh-my-pi/pi-tui/driver/session";
+import { terminalIdentity } from "@shob/text-ui/driver/session";
 import { fileUriForTerminal } from "../utils/file-links";
 
 /**

@@ -31,7 +31,7 @@ pub(crate) fn rpc_session(
     id: Option<&str>,
     installed_pi: bool,
 ) -> io::Result<(PathBuf, Option<PathBuf>)> {
-    let engine = if installed_pi { "pi" } else { "omp" };
+    let engine = if installed_pi { "pi" } else { "shob" };
     rpc_session_in(&crate::paths::shob_sessions_dir(), cwd, id, engine, true)
 }
 
@@ -40,7 +40,7 @@ pub(crate) fn parked_rpc_session(
     cwd: &Path,
     id: Option<&str>,
 ) -> io::Result<(PathBuf, Option<PathBuf>)> {
-    let session = rpc_session_in(&crate::paths::shob_sessions_dir(), cwd, id, "omp", false)?;
+    let session = rpc_session_in(&crate::paths::shob_sessions_dir(), cwd, id, "shob", false)?;
     if id.is_some() && session.1.is_none() {
         // Defer a missing or legacy session to normal startup on send.
         return Err(io::ErrorKind::NotFound.into());
@@ -63,22 +63,25 @@ fn rpc_session_in(
             "invalid agent session id",
         ));
     }
-    match fs::read_dir(&dir) {
-        Ok(entries) => {
-            for entry in entries {
-                let entry = entry?;
-                if entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| session_file(name, id))
-                    && entry.file_type()?.is_file()
-                {
-                    return Ok((dir, Some(entry.path())));
+    let legacy = (engine == "shob").then(|| root.join(format!("omp{}", project_dir(cwd))));
+    for candidate in std::iter::once(dir.clone()).chain(legacy) {
+        match fs::read_dir(&candidate) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry?;
+                    if entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| session_file(name, id))
+                        && entry.file_type()?.is_file()
+                    {
+                        return Ok((candidate, Some(entry.path())));
+                    }
                 }
             }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
     }
     if import_legacy {
         copy_legacy_session_to(cwd, id, root)?;
@@ -169,7 +172,9 @@ fn delete_sessions_in(root: &Path, ids: &[String]) -> io::Result<()> {
                 session_file(base, id)
             }) {
                 if name.ends_with(".jsonl")
-                    && dir.file_name().to_string_lossy().starts_with("omp--")
+                    && ["shob--", "omp--"]
+                        .iter()
+                        .any(|prefix| dir.file_name().to_string_lossy().starts_with(prefix))
                 {
                     match fs::remove_dir_all(path.with_extension("")) {
                         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -206,7 +211,7 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("date_abc.jsonl"), "old").unwrap();
         fs::write(old.join("date_abc.jsonl.progress.jsonl"), "progress").unwrap();
-        let probe = |id| rpc_session_in(&root, &project, Some(id), "omp", false);
+        let probe = |id| rpc_session_in(&root, &project, Some(id), "shob", false);
         assert!(probe("abc").unwrap().1.is_none());
         assert!(!root.exists(), "prewarming must never import legacy files");
         let session = |id, engine| rpc_session_in(&root, &project, Some(id), engine, true);
@@ -228,6 +233,15 @@ mod tests {
         fs::write(workers.join("worker.jsonl"), "child").unwrap();
         assert_eq!(probe("omp-id").unwrap().1, Some(omp_file.clone()));
         assert!(probe("pi-id").unwrap().1.is_none());
+        assert!(
+            session("new", "shob")
+                .unwrap()
+                .0
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("shob--")
+        );
         assert_eq!(session("omp-id", "omp").unwrap().1, Some(omp_file.clone()));
         assert!(session("omp-id", "pi").unwrap().1.is_none());
         delete_sessions_in(&root, &["pi-id".into()]).unwrap();

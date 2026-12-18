@@ -16,9 +16,9 @@
 //! # Example
 //!
 //! ```ignore
-//! match omp_iso::cow::clone_file(src, dst) {
+//! match shob_iso::cow::clone_file(src, dst) {
 //!     Ok(()) => {},
-//!     Err(err) if omp_iso::cow::is_unsupported(&err) => drop(std::fs::copy(src, dst)?),
+//!     Err(err) if shob_iso::cow::is_unsupported(&err) => drop(std::fs::copy(src, dst)?),
 //!     Err(err) => return Err(err),
 //! }
 //! ```

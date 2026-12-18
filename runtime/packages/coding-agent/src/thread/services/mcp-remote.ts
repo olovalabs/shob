@@ -4,7 +4,7 @@
  * {@link MCP_MANAGER_KIND}). Workers never own MCP connections: every tool call,
  * resource read and change subscription runs on main.
  */
-import type { TSchema } from "@oh-my-pi/pi-ai";
+import type { TSchema } from "@shob/ai";
 import type { MCPToolDetails } from "../../tools/details/mcp";
 import type { CustomTool } from "../../extensibility/custom-tools/types";
 import type {

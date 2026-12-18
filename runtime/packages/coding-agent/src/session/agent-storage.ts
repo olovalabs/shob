@@ -6,7 +6,7 @@ import {
 	SqliteAuthCredentialStore,
 	type ServiceTier,
 	type StoredAuthCredential,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import {
 	AsyncDrain,
 	checkpointWal,
@@ -23,7 +23,7 @@ import {
 	registerSqliteQuarantineRelease,
 	type SqliteFileIdentity,
 	sqliteFileIdentity,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import type { RawSettings as Settings } from "../config/settings";
 
 /** Row shape for settings table queries */

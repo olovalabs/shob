@@ -1,7 +1,7 @@
 /** `o2ctl mcp`: mount, inspect, reconnect, and unmount MCP servers from the embedded shell. */
 import * as path from "node:path";
-import type { ShellCommandRequest, ShellCommandResult } from "@oh-my-pi/pi-natives";
-import { getMCPConfigPath, logger } from "@oh-my-pi/pi-utils";
+import type { ShellCommandRequest, ShellCommandResult } from "@shob/natives";
+import { getMCPConfigPath, logger } from "@shob/utils";
 import type { McpUpstreamStatus } from "../mcp/host/contract";
 import { MCPManager, type MCPManagerApi, type MCPServerDetail, type MCPServerSummary } from "../mcp/manager";
 import { hasMcpAuthorizationHeader } from "../mcp/oauth-credentials";

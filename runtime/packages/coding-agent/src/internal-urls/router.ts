@@ -10,7 +10,7 @@
  * through {@link InternalUrlRouter.normalize}.
  */
 import * as path from "node:path";
-import type { ToolApprovalDecision, ToolTier } from "@oh-my-pi/pi-agent-core";
+import type { ToolApprovalDecision, ToolTier } from "@shob/agent-core";
 import { splitUrlScheme } from "./url-scheme";
 import { ToolError } from "../tools/tool-errors";
 import type { ToolSession } from "../tools";
@@ -27,7 +27,7 @@ import { LocalProtocolHandler } from "./local-protocol";
 import { McpProtocolHandler } from "./mcp-protocol";
 import { MemoryProtocolHandler } from "./memory-protocol";
 import { MrProtocolHandler } from "./mr-protocol";
-import { OmpProtocolHandler } from "./omp-protocol";
+import { ShobProtocolHandler } from "./shob-protocol";
 import { OutProtocolHandler } from "./out-protocol";
 import { extractUriScheme, parseInternalUrl } from "./parse";
 import { ProcProtocolHandler } from "./proc-protocol";
@@ -99,7 +99,7 @@ export class InternalUrlRouter {
 	#handlers = new Map<string, ProtocolHandler>();
 	/** Scheme whose handler resolves resources of unregistered custom schemes (MCP resource URIs). */
 	readonly #resourceFallbackScheme: string;
-	/** Schemes the constructor registers: OMP-owned, never replaced by hosts. */
+	/** Schemes the constructor registers: Shob-owned, never replaced by hosts. */
 	readonly #builtinSchemes: ReadonlySet<string>;
 
 	constructor() {
@@ -117,7 +117,7 @@ export class InternalUrlRouter {
 		this.register(new ProcProtocolHandler());
 		this.register(new CfgProtocolHandler());
 		this.register(new SshProtocolHandler());
-		// Reserved OMP-owned security-analysis namespace; vendor adapters normalize into its store.
+		// Reserved Shob-owned security-analysis namespace; vendor adapters normalize into its store.
 		this.register(new SecurityProtocolHandler());
 		this.register(new VaultProtocolHandler());
 		this.register(new IssueProtocolHandler());
@@ -125,7 +125,7 @@ export class InternalUrlRouter {
 		this.register(new MrProtocolHandler());
 		this.register(new GitProtocolHandler());
 		this.register(resourceFallback);
-		this.register(new OmpProtocolHandler());
+		this.register(new ShobProtocolHandler());
 		this.register(new HelpProtocolHandler());
 		this.register(new AttachmentProtocolHandler());
 		this.register(new ConflictProtocolHandler());
@@ -183,7 +183,7 @@ export class InternalUrlRouter {
 		this.#handlers.set(scheme.toLowerCase(), handler);
 	}
 
-	/** Whether the router constructor registered `scheme` (case-insensitive): an OMP-owned scheme hosts may not replace. */
+	/** Whether the router constructor registered `scheme` (case-insensitive): an Shob-owned scheme hosts may not replace. */
 	isBuiltin(scheme: string): boolean {
 		return this.#builtinSchemes.has(scheme.toLowerCase());
 	}
@@ -195,12 +195,12 @@ export class InternalUrlRouter {
 
 	/** Registered handler for `scheme` (case-insensitive). */
 	getHandler(scheme: string): ProtocolHandler | undefined {
-		return this.#handlers.get(scheme.toLowerCase());
+		return this.#handlers.get(scheme.toLowerCase() === "omp" ? "shob" : scheme.toLowerCase());
 	}
 
 	/** Declared spec of a registered scheme (case-insensitive). */
 	spec(scheme: string): SchemeSpec | undefined {
-		return this.#handlers.get(scheme.toLowerCase())?.spec;
+		return this.getHandler(scheme)?.spec;
 	}
 
 	/** Specs of every registered scheme, in registration order. */
@@ -217,6 +217,7 @@ export class InternalUrlRouter {
 	 * (`/home/me/repo/local://x`). Other inputs pass through.
 	 */
 	normalize(input: string): string {
+		input = input.replace(/^omp:\/\//i, "shob://");
 		if (!URL_PREFIX_RE.test(input)) {
 			// The first eligible scheme wins: later `local://` text belongs to the URL's own path.
 			for (const segment of input.matchAll(PREFIXED_URL_SEGMENT_RE)) {

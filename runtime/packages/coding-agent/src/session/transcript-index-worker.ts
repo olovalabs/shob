@@ -1,11 +1,11 @@
 /**
  * Transcript index worker thread: runs {@link syncTranscriptIndex} off its
  * host's event loop. Spawned by {@link TranscriptIndexer} through the CLI
- * host's `__omp_worker_transcript_index` selector, or loaded directly outside
+ * host's `__shob_worker_transcript_index` selector, or loaded directly outside
  * a CLI host.
  */
 import { parentPort } from "node:worker_threads";
-import { consumeWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+import { consumeWorkerInbox } from "@shob/utils/worker-host";
 import { syncTranscriptIndex, type TranscriptSyncResult } from "./transcript-index";
 
 /** The store a sync updates and the sessions it reads; explicit, since a daemon-hosted worker serves every profile. */

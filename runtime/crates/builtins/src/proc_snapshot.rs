@@ -4,8 +4,8 @@
 //! One `ProcInfo` per platform, each exposing the same accessors so the
 //! builtins above stay platform-agnostic. The platform queries themselves —
 //! procfs parsing, pidfds, libproc, Toolhelp, process handles — live in
-//! [`sys`], which `omp-shell`'s identity-pinned process references
-//! (`omp_shell::proctree`) are built on too, so each query has one
+//! [`sys`], which `shob-shell`'s identity-pinned process references
+//! (`shob_shell::proctree`) are built on too, so each query has one
 //! implementation and a platform fix lands once.
 
 // Consumers (`ps`, `top`, `pgrep`, `pkill`, `pidwait`, `kill`) are each
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// Whether a process reference is still live.
 ///
-/// Shared by the process-table snapshots here and by `omp-shell`'s own
+/// Shared by the process-table snapshots here and by `shob-shell`'s own
 /// session/teardown process management, which re-exports this type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProcessStatus {
@@ -99,7 +99,7 @@ pub(crate) async fn process_test_output(argv: &[&str]) -> String {
 	let mut invocation = Invocation::new(
 		argv.iter().map(OsString::from).collect(),
 		std::env::current_dir().expect("current dir"),
-		omp_vfs::Fs::native(),
+		shob_vfs::Fs::native(),
 	);
 	invocation.stdio = [Fd::Closed, Fd::from(out), Fd::from(err)];
 	let code = run(invocation).await;

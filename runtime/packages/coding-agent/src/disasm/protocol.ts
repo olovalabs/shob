@@ -5,7 +5,7 @@
  * daemon (so it shows up in `omp ps`). The unit owns the database lock and one Python worker;
  * omp processes speak NDJSON {@link HostRequest}s to it over an attached daemon tunnel.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import { ToolError } from "../tools/tool-errors";
 import { DISASM_BACKEND_IDS, type DisasmBackendId } from "./backend";
 

@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 
 export interface OwnerPrivateDirStat {
 	isSymlink: boolean;

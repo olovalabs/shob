@@ -20,7 +20,7 @@
 //! external's own pid: TERM at once, KILL after the grace; its children are
 //! outside the engine's reach, as they are outside bash's.
 //!
-//! Run: `cango test -p omp-shell --lib sys::suites::cancel_externals --
+//! Run: `cango test -p shob-shell --lib sys::suites::cancel_externals --
 //! --nocapture --test-threads 1`. Each test prints its measured times.
 
 #![cfg(unix)]

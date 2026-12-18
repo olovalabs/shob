@@ -1,4 +1,4 @@
-import { buildLiteralDetector, compileLiteralTest } from "@oh-my-pi/pi-utils/regex/literal-test";
+import { buildLiteralDetector, compileLiteralTest } from "@shob/utils/regex/literal-test";
 import { SECRET_ID_RE } from "./id";
 import { isReservedWireReferenceBase } from "../atoms/wire-reference";
 import {

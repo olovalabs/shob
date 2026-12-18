@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@shob/utils";
 import { ANNOTATION_DRAFTS_DIR } from "../../../../session/artifacts-dir-entries";
 
 const DRAFT_FILE = /^draft-([0-9a-f]{64})\.json$/;

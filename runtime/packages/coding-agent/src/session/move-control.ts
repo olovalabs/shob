@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { relativePathWithinNormalizedRoot } from "@oh-my-pi/pi-utils";
+import { relativePathWithinNormalizedRoot } from "@shob/utils";
 
 export const SESSION_LEASES_KIND = "session-leases";
 

@@ -1,4 +1,4 @@
-import { errorMessage, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, isEnoent, logger } from "@shob/utils";
 import type { Settings } from "../config/settings";
 import { CwdLookupMemo } from "../utils/forge-cli";
 import { gitlab, gitlabHostFromEnv } from "../utils/gitlab";

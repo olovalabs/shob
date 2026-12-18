@@ -22,13 +22,13 @@ import {
 	type Tool,
 	type ToolChoice,
 	type ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { openAIResponsesReplaysNativeHistory } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import type { HarmonyAuditEvent } from "@oh-my-pi/pi-ai/utils/harmony-leak";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Laps, logger } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import type { Dialect } from "@shob/ai/dialect";
+import * as AIError from "@shob/ai/error";
+import { openAIResponsesReplaysNativeHistory } from "@shob/ai/providers/openai-responses-state";
+import type { HarmonyAuditEvent } from "@shob/ai/utils/harmony-leak";
+import { getBundledModel } from "@shob/catalog/models";
+import { Laps, logger } from "@shob/utils";
 import {
 	AgentLoopError,
 	abortReasonText,

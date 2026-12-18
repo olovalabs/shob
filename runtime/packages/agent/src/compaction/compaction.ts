@@ -25,23 +25,23 @@ import {
 	type Tool,
 	type Usage,
 	withAuth,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createOpenAICodexCompactionRequestContext } from "@oh-my-pi/pi-ai/providers/openai-codex-compaction";
-import type { OpenAICodexCompactionBody } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import type { InputItem as CodexInputItem } from "@oh-my-pi/pi-ai/providers/openai-codex/request-transformer";
-import type { OpenAIResponsesOptions } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import { calculateOpenAIUsageAccounting } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { isSurvivingAssistant } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { normalizeSystemPrompts, stripOpenAIResponsesOutputOnlyStatusesForReplay } from "@oh-my-pi/pi-ai/utils";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { preferredDialect } from "@oh-my-pi/pi-catalog/identity";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { isRecord, logger, prompt, withLoopPhase } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { createOpenAICodexCompactionRequestContext } from "@shob/ai/providers/openai-codex-compaction";
+import type { OpenAICodexCompactionBody } from "@shob/ai/providers/openai-codex-responses";
+import type { InputItem as CodexInputItem } from "@shob/ai/providers/openai-codex/request-transformer";
+import type { OpenAIResponsesOptions } from "@shob/ai/providers/openai-responses";
+import { joinTextContent } from "@shob/ai/utils/text-content";
+import { calculateOpenAIUsageAccounting } from "@shob/ai/providers/openai-shared";
+import { isSurvivingAssistant } from "@shob/ai/providers/transform-messages";
+import { normalizeSystemPrompts, stripOpenAIResponsesOutputOnlyStatusesForReplay } from "@shob/ai/utils";
+import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
+import type { StandardEffort } from "@shob/catalog/effort";
+import { calculateCost } from "@shob/catalog/models";
+import { preferredDialect } from "@shob/catalog/identity";
+import { clampThinkingLevelForModel } from "@shob/catalog/model-thinking";
+import { isRecord, logger, prompt, withLoopPhase } from "@shob/utils";
+import * as snapcompact from "@shob/snapcompact";
 import { countContextOverrun } from "../output-budget";
 import { type AgentTelemetry, instrumentedCompleteSimple } from "../telemetry";
 import { ThinkingLevel } from "../thinking";
@@ -1757,7 +1757,7 @@ async function buildCompactionV2TurnBody(
 	// Serializers load only when building a native compaction request, not at session policy setup.
 	// The wire model id is resolved when the body is wrapped for transport.
 	if (api === "azure-openai-responses") {
-		const azure = await import("@oh-my-pi/pi-ai/providers/azure-openai-responses");
+		const azure = await import("@shob/ai/providers/azure-openai-responses");
 		const params = azure.buildAzureResponsesParams(
 			model as Model<"azure-openai-responses">,
 			context,
@@ -1767,7 +1767,7 @@ async function buildCompactionV2TurnBody(
 		return { ...params, model: model.id };
 	}
 	const codexInstructions = api === "openai-codex-responses";
-	const responses = await import("@oh-my-pi/pi-ai/providers/openai-responses");
+	const responses = await import("@shob/ai/providers/openai-responses");
 	const { params } = responses.buildParams(
 		model as Model<"openai-responses">,
 		codexInstructions ? { ...context, systemPrompt: undefined } : context,
@@ -2114,7 +2114,7 @@ export async function compact(
 			if (isCodex) {
 				// Load the serializer only when building a Codex compaction request, not session policy setup.
 				const { buildTransformedCodexRequestBody } =
-					await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+					await import("@shob/ai/providers/openai-codex-responses");
 				const previousCodexInput: CodexInputItem[] = [];
 				for (const item of historyBase ?? []) {
 					if (!isCodexInputItem(item)) {

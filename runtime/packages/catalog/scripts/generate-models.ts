@@ -11,10 +11,10 @@ const COPILOT_PREMIUM_MULTIPLIERS: Record<string, number> = {
 
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { discoverAuthStorage } from "@oh-my-pi/pi-ai/auth-broker/discover";
-import { getGitLabDuoModels } from "@oh-my-pi/pi-ai/providers/gitlab-duo";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { $env } from "@oh-my-pi/pi-utils";
+import { discoverAuthStorage } from "@shob/ai/auth-broker/discover";
+import { getGitLabDuoModels } from "@shob/ai/providers/gitlab-duo";
+import { getProviderDefinition } from "@shob/ai/registry";
+import { $env } from "@shob/utils";
 import { buildModel } from "../src/build";
 import { isExcludedModel, isRetiredProvider } from "../src/compat/behavior";
 import { collapseVariants } from "../src/compat/collapse";

@@ -1,4 +1,4 @@
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
+import type { ToolTier } from "@shob/agent-core";
 import { extractUriScheme } from "../internal-urls/parse";
 import { type LineRange } from "./line-ranges";
 import { splitPathAndSel, isReadableUrlPath } from "./details/read";
@@ -11,7 +11,7 @@ import {
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as url from "node:url";
-import { glob } from "@oh-my-pi/pi-natives";
+import { glob } from "@shob/natives";
 import {
 	expandTilde,
 	hasFsCode,
@@ -22,7 +22,7 @@ import {
 	prompt,
 	stripWindowsExtendedLengthPathPrefix,
 	windowsPathToWslMount,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import { InternalUrlRouter } from "../internal-urls";
 import rootSearchRefusedTemplate from "../prompts/tools/root-search-refused.md" with { type: "text" };
 import { type InternalUrlFilesystem, joinUrlPath, UrlFsError } from "../internal-urls/url-filesystem";
@@ -821,7 +821,7 @@ export async function splitDelimitedPathEntry(
 
 /**
  * Split a `;` list that names URLs alongside local paths
- * (`https://x;src/a.ts:1-20`, `omp://;Makefile:1-3`). Engages only when URL
+ * (`https://x;src/a.ts:1-20`, `shob://;Makefile:1-3`). Engages only when URL
  * detection would otherwise claim the whole entry; everything else keeps the
  * normal image/sqlite/archive/literal ordering. Every part must be a URL (per
  * `isUrl`) or an existing literal path without glob characters, so a URL that

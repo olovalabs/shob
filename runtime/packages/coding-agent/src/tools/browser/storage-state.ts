@@ -1,7 +1,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { isRecord, untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { isRecord, untilAborted } from "@shob/utils";
 import type { Cookie, CookieParam, Page } from "puppeteer-core";
 import { resolveToCwd } from "../path-utils";
 import { ToolError, throwIfAborted } from "../tool-errors";

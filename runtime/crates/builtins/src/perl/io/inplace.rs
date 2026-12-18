@@ -1,6 +1,6 @@
 use std::{cell::RefCell, io, path::{Path, PathBuf}, rc::Rc};
 
-use omp_vfs::{BlockingFs, TempOptions, absolute_path, parent_path};
+use shob_vfs::{BlockingFs, TempOptions, absolute_path, parent_path};
 
 use crate::{atomic_write, host::Host};
 
@@ -108,7 +108,7 @@ fn backup_name(spelling: &[u8], ext: &[u8]) -> Option<Vec<u8>> {
 
 /// Backup creation mustn't write through an existing symlink or hard link at
 /// the backup path, nor destroy a previous backup on a failed copy.
-fn backup_file(fs: &BlockingFs, source: &Path, backup: &Path, permissions: omp_vfs::Permissions) -> io::Result<()> {
+fn backup_file(fs: &BlockingFs, source: &Path, backup: &Path, permissions: shob_vfs::Permissions) -> io::Result<()> {
 	let dir = parent_path(backup).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
 	let options = TempOptions::new().prefix(".perl-backup.").random_len(16).mode(0o600);
 	let (temp_path, mut temp) = fs.create_temp(dir, &options)?;

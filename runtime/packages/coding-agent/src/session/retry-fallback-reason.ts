@@ -1,5 +1,5 @@
-import type { AssistantMessage, ModelUsageHealth } from "@oh-my-pi/pi-ai";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage, ModelUsageHealth } from "@shob/ai";
+import { formatDuration } from "@shob/utils";
 import type { ModelFallbackCause } from "./session-entries";
 
 /** A fallback cause before the switch adds the model it leaves. */

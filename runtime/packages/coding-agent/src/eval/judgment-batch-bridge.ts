@@ -16,8 +16,8 @@
  * batch survives kernel resets (`attach(id)`) until `close()` or its owner
  * session releases it.
  */
-import type { ImageContent, JudgmentState, Question } from "@oh-my-pi/pi-ai";
-import { isRecord, logger, Snowflake } from "@oh-my-pi/pi-utils";
+import type { ImageContent, JudgmentState, Question } from "@shob/ai";
+import { isRecord, logger, Snowflake } from "@shob/utils";
 import { formatCost } from "../modes/view-model/overlays/agent-hub-renderer";
 import type { ChainJudge } from "../judgment";
 import { MAIN_AGENT_ID } from "../registry/agent-registry";

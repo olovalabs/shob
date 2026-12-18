@@ -35,7 +35,7 @@ use std::{
 	path::PathBuf,
 };
 
-use omp_shell::{
+use shob_shell::{
 	bash::{
 		Budget, Cx, Engine, EngineConfig, EventMask, ExtError, ExternalizeReport, Lost, MemStore,
 		Platform, RestoreError, RestoreOpts, RunId, Shell, SigSet, Signal, Step, StoreError, Vpid,
@@ -777,7 +777,7 @@ impl Injector {
 			run,
 			events: mask.bits(),
 			depth: self.depth,
-			clock_ns: omp_shell::bash::Host::now_ns(&*host),
+			clock_ns: shob_shell::bash::Host::now_ns(&*host),
 			ignored: bits_of_set(host.entry_ignored()),
 			sigmask: self.held.unwrap_or(0),
 			stats: self.stats,
@@ -985,7 +985,7 @@ mod os {
 			if unsafe { libc::sigaction(n, &raw const default, ptr::null_mut()) } != 0 {
 				return Err(io::Error::last_os_error());
 			}
-			omp_shell::sys::dispositions_changed();
+			shob_shell::sys::dispositions_changed();
 		}
 		Ok(())
 	}
@@ -1070,7 +1070,7 @@ mod os {
 
 #[cfg(test)]
 mod tests {
-	use omp_shell::bash::{Lost, NativeRef, RunId, SigSet, Signal, Vpid};
+	use shob_shell::bash::{Lost, NativeRef, RunId, SigSet, Signal, Vpid};
 
 	use super::{Resume, Stats, bits_of_set, parse_fault, set_of_bits};
 
@@ -1138,7 +1138,7 @@ mod tests {
 		stats.skip(&[
 			Lost::Ext { vpid: Vpid(2), pid: 10 },
 			Lost::Ext { vpid: Vpid(3), pid: 11 },
-			Lost::Fd { vpid: Vpid(2), fd: 3, kind: omp_shell::bash::FileKind::Pipe },
+			Lost::Fd { vpid: Vpid(2), fd: 3, kind: shob_shell::bash::FileKind::Pipe },
 		]);
 		stats.skip(&[Lost::Task { vpid: Vpid(2), native: NativeRef(1) }]);
 		assert_eq!(

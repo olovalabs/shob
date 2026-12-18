@@ -259,7 +259,7 @@ impl AppState {
             .flex_col()
             .gap(px(7.0))
             .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::BOLD).text_color(tokens.sidebar_fg).child("Agent integrations"))
-            .child(div().text_size(px(10.5)).text_color(tokens.sidebar_muted).child("Claude Code · Codex · OpenCode · Pi · OMP · Command Code"))
+            .child(div().text_size(px(10.5)).text_color(tokens.sidebar_muted).child("Claude Code · Codex · OpenCode · Pi · Oh My Pi · Command Code"))
             .child(div().text_size(px(10.0)).text_color(tokens.sidebar_muted).child("Versions and hook trust: shob integration doctor"))
             .child(div().text_size(px(10.0)).text_color(tokens.sidebar_muted).child(self.integration_feedback.clone()))
             .child(self.render_enable_integrations_button(tokens, cx))

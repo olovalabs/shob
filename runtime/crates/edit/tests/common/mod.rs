@@ -33,7 +33,7 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use omp_edit::{
+use shob_edit::{
 	ApplyOutcome, ApplyRequest, EditError, EditMode, EditResult, EditStore, EditWriter, FileOp,
 	PathPolicy, Session, WriteRequest, WriteResponse, session::SessionConfig, store::Clipboard,
 };
@@ -144,10 +144,10 @@ impl Workspace {
 
 	/// Record a snapshot (LF-normalized) and return its tag.
 	pub fn snapshot(&self, rel: &str, text: &str, seen: Option<&[u32]>) -> String {
-		let key = omp_edit::path_policy::canonical_key(&self.cwd().join(rel));
+		let key = shob_edit::path_policy::canonical_key(&self.cwd().join(rel));
 		self
 			.store
-			.record(&key.into(), &omp_edit::text::normalize_to_lf(text), seen)
+			.record(&key.into(), &shob_edit::text::normalize_to_lf(text), seen)
 	}
 
 	pub fn session(&self) -> Session {

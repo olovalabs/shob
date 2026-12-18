@@ -15,7 +15,7 @@
  * provider-specific extension fields so they round-trip through the broker
  * instead of being dropped (see below).
  */
-import { type FluentType, type Type, type } from "@oh-my-pi/omptype";
+import { type FluentType, type Type, type } from "@shob/types";
 import {
 	type ApiKeyCredential,
 	type AuthCredential,

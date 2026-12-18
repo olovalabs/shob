@@ -4,7 +4,7 @@
 
 import { type HeapStats, heapStats } from "bun:jsc";
 import type { Profiler } from "node:inspector";
-import { holdLoopSampling } from "@oh-my-pi/pi-tui/diag/loop-sampler";
+import { holdLoopSampling } from "@shob/text-ui/diag/loop-sampler";
 import { isRegExpFrame, REGEXP_FRAME } from "../utils/cpuprofile";
 
 export interface CpuProfile {

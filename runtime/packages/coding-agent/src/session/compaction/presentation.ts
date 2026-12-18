@@ -1,5 +1,5 @@
-import type { CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { CompactionResult } from "@shob/agent-core/compaction";
+import { isRecord } from "@shob/utils";
 import type { IdleCompactionTrigger } from "./labels";
 import type { CompactionMethod } from "./types";
 

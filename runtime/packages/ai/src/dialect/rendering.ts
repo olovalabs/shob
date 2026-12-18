@@ -1,4 +1,4 @@
-import { stringifyJson as stringifyJsonValue } from "@oh-my-pi/pi-utils";
+import { stringifyJson as stringifyJsonValue } from "@shob/utils";
 import type { AssistantMessage, Message, ToolCall, ToolResultMessage } from "../types";
 import { buildArgShapes, type ToolArgShape } from "./coercion";
 import type { DialectRenderOptions, DialectToolResult } from "./types";

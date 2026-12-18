@@ -47,7 +47,7 @@ impl Worker {
 }
 
 fn start(root: PathBuf) -> Result<Child, String> {
-    let mut command = crate::omp_runtime::command()?;
+    let mut command = crate::shob_runtime::command()?;
     command.current_dir(root).arg("devtools");
     #[cfg(windows)]
     {

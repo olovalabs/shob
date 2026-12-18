@@ -1,4 +1,4 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 
 const pendingCleanups = new Set<Promise<void>>();
 

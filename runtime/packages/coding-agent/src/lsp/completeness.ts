@@ -5,7 +5,7 @@
  * location without saying so; these checks name what looks missing or off.
  */
 import * as path from "node:path";
-import { grep, type GrepMatch } from "@oh-my-pi/pi-natives";
+import { grep, type GrepMatch } from "@shob/natives";
 import { formatPathRelativeToCwd } from "../tools/path-utils";
 import { foreignCheckout, realPathOf } from "./client";
 import type { Location, LspClient } from "./types";

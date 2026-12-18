@@ -1,5 +1,5 @@
-import { type CompactionSettings, resolveThresholdTokens } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Model } from "@oh-my-pi/pi-ai";
+import { type CompactionSettings, resolveThresholdTokens } from "@shob/agent-core/compaction";
+import type { Model } from "@shob/ai";
 import {
 	computeCompactionBoundaries,
 	computeContextBreakdown,
@@ -7,7 +7,7 @@ import {
 	type ContextBreakdown,
 	type ContextSavingsEstimate,
 } from "./context-usage";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { ScopeLike } from "../config/registry";
 import type { AgentSession } from "./agent-session";
 import { resolveSpeculationMethod } from "./compaction";

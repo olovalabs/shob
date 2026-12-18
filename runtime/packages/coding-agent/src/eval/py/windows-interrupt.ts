@@ -11,7 +11,7 @@
  * in-process, which reaches the cell like a console Ctrl+C.
  */
 import { dlopen, FFIType } from "bun:ffi";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 
 /** Environment variable naming the event to the runner; `runner.py` reads and removes it at startup. */
 export const PYTHON_INTERRUPT_EVENT_ENV = "PI_PYTHON_INTERRUPT_EVENT";

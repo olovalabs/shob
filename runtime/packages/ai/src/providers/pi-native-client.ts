@@ -16,7 +16,7 @@
  * itself stays credential-free.
  */
 import * as os from "node:os";
-import { getAppName, getInstallId, readSseJson } from "@oh-my-pi/pi-utils";
+import { getAppName, getInstallId, readSseJson } from "@shob/utils";
 import { WIRE_OPTION_KEYS } from "../auth-gateway/caller-options";
 import * as AIError from "../error";
 import type {

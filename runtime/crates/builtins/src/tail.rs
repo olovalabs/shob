@@ -1347,7 +1347,7 @@ mod follow {
 			path::{Path, PathBuf},
 		};
 		
-		use omp_vfs::{BlockingFs, File, Metadata};
+		use shob_vfs::{BlockingFs, File, Metadata};
 		
 		use crate::tail::{
 			TailResult,
@@ -1524,7 +1524,7 @@ mod follow {
 	#[cfg(not(target_os = "wasi"))]
 	mod watch {
 		//! The follow loop: GNU `tail_forever` checks of every operand once per
-		//! `--sleep-interval`, woken early by [`omp_xfs::watch`] for the native
+		//! `--sleep-interval`, woken early by [`shob_xfs::watch`] for the native
 		//! operands it reports changed.
 		use std::{
 			io::{self, BufReader, ErrorKind, Seek, SeekFrom, Write},
@@ -1537,8 +1537,8 @@ mod follow {
 			time::{Duration, Instant},
 		};
 
-		use omp_vfs::{BlockingFs, File};
-		use omp_xfs::watch::{Backend, Config, Root, Watcher};
+		use shob_vfs::{BlockingFs, File};
+		use shob_xfs::watch::{Backend, Config, Root, Watcher};
 		use uucore::display::Quotable;
 
 		use crate::{
@@ -2033,7 +2033,7 @@ mod follow {
 		use std::{io::BufReader, path::Path};
 	
 		use crate::openfile::OpenFile;
-		use omp_vfs::File;
+		use shob_vfs::File;
 	
 		use crate::tail::{TailError, TailResult, args::Settings};
 	
@@ -2222,7 +2222,7 @@ mod paths {
 	};
 	
 	use crate::openfile::{DescriptorPath, STDIN_FD};
-	use omp_vfs::{BlockingFs, File, Metadata};
+	use shob_vfs::{BlockingFs, File, Metadata};
 
 	use crate::{host::Host, tail::text};
 	
@@ -2282,7 +2282,7 @@ mod paths {
 			let InputKind::File(path) = &mut self.kind else {
 				return;
 			};
-			let absolute = omp_vfs::absolute_path(host.cwd(), path);
+			let absolute = shob_vfs::absolute_path(host.cwd(), path);
 			*path = if DescriptorPath::parse(&absolute) == Some(DescriptorPath::Fd(STDIN_FD)) {
 				PathBuf::from(text::DEV_STDIN)
 			} else {
@@ -2976,7 +2976,7 @@ fn tail_file(
 		return Ok(());
 	}
 
-	if md.as_ref().is_ok_and(omp_vfs::Metadata::is_dir) {
+	if md.as_ref().is_ok_and(shob_vfs::Metadata::is_dir) {
 		host.fail(1);
 
 		header_printer.print_input(input, &mut observer.stdout);
@@ -3068,10 +3068,10 @@ fn tail_file(
 /// filesystem does not declare native open through the provider unchanged.
 #[cfg(unix)]
 fn open_file(
-	fs: &omp_vfs::BlockingFs,
+	fs: &shob_vfs::BlockingFs,
 	path: &Path,
 	nonblocking_fifo: bool,
-) -> io::Result<omp_vfs::File> {
+) -> io::Result<shob_vfs::File> {
 	use std::os::fd::AsFd;
 
 	use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -3079,12 +3079,12 @@ fn open_file(
 	if nonblocking_fifo && fs.is_native_local(path) {
 		let file = fs.open_with(
 			path,
-			omp_vfs::OpenOptions::new()
+			shob_vfs::OpenOptions::new()
 				.read(true)
 				.custom_flags(libc::O_NONBLOCK),
 		)?;
 		let Some(native) = file.native() else {
-			return Err(omp_vfs::unsupported("clearing O_NONBLOCK on a non-native FIFO handle"));
+			return Err(shob_vfs::unsupported("clearing O_NONBLOCK on a non-native FIFO handle"));
 		};
 
 		// Clear O_NONBLOCK so reads block normally

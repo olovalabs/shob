@@ -1326,7 +1326,7 @@ fn agent_title_labels_the_sidebar_session() {
 
 #[test]
 fn automatic_title_updates_header_sidebar_and_saved_chat_but_never_a_rename() {
-    use crate::pi_tasks::SessionTitleRequest;
+    use crate::agent_tasks::SessionTitleRequest;
 
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);

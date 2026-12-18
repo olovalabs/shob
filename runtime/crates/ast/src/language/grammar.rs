@@ -199,7 +199,7 @@ impl WasmGrammar {
 		#[cfg(not(feature = "wasm"))]
 		{
 			let _ = bytes;
-			Err(invalid("omp-ast was built without its `wasm` feature".to_owned()))
+			Err(invalid("shob-ast was built without its `wasm` feature".to_owned()))
 		}
 	}
 

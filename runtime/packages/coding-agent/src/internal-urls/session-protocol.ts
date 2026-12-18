@@ -10,8 +10,8 @@
  *   and `?turns=-5|1,3`.
  */
 import * as fs from "node:fs/promises";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
-import { readerIncludesThinking } from "@oh-my-pi/snapcompact";
+import { getSessionsDir } from "@shob/utils/dirs";
+import { readerIncludesThinking } from "@shob/snapcompact";
 import sessionPromptDoc from "../prompts/internal-urls/session.md" with { type: "text" };
 import {
 	listAllSessionsForPicker,

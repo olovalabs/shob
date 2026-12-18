@@ -377,7 +377,7 @@ impl Logger {
 
 	/// log_init: opens `config().log_file` for appending through the operator-file walk.
 	/// On failure prints upstream's two messages and falls back to syslog.
-	pub(crate) fn open_log_file(&self, fs: &omp_vfs::BlockingFs, insecure: bool) {
+	pub(crate) fn open_log_file(&self, fs: &shob_vfs::BlockingFs, insecure: bool) {
 		let Some(path) = self.inner.cfg.log_file.clone() else {
 			return;
 		};

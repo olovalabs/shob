@@ -138,20 +138,20 @@ impl WorkspaceResults {
 	}
 }
 
-fn workspace_tree_options(config: &WorkspaceConfig) -> omp_xfs::walk::TreeOptions {
-	omp_xfs::walk::TreeOptions {
+fn workspace_tree_options(config: &WorkspaceConfig) -> shob_xfs::walk::TreeOptions {
+	shob_xfs::walk::TreeOptions {
 		hidden: config.include_hidden,
 		gitignore: config.use_gitignore,
 		skip_git: config.prune_excluded_dirs,
 		skip_node_modules: config.prune_excluded_dirs,
-		follow: omp_xfs::walk::Follow::Never,
-		detail: omp_xfs::Detail::Full,
+		follow: shob_xfs::walk::Follow::Never,
+		detail: shob_xfs::Detail::Full,
 		// Entries past `max_depth` are walked only to find AGENTS.md, so they
 		// need names, not per-entry metadata syscalls.
 		detail_max_depth: Some(config.max_depth),
 		// File-level ignore rules must not hide AGENTS.md.
 		unignored_name: config.collect_agents_md.then_some(AGENTS_MD_FILENAME),
-		order: omp_xfs::walk::Order::Names,
+		order: shob_xfs::walk::Order::Names,
 		emit_root: false,
 		min_depth: 1,
 		max_depth: Some(config.walk_max_depth),
@@ -209,14 +209,14 @@ fn probe_agents_md_at_walk_limit(
 }
 
 async fn run_list_workspace(
-	fs: &omp_vfs::Fs,
+	fs: &shob_vfs::Fs,
 	config: WorkspaceConfig,
 ) -> Result<ListWorkspaceResult> {
 	let mut results = WorkspaceResults::default();
 	let mut unreadable_directories = Vec::new();
 	let mut fatal = None;
-	let mut tree = omp_xfs::walk::Tree::new(
-		&omp_xfs::Fs::new(fs, &config.root),
+	let mut tree = shob_xfs::walk::Tree::new(
+		&shob_xfs::Fs::new(fs, &config.root),
 		&config.root,
 		&workspace_tree_options(&config),
 	)
@@ -224,7 +224,7 @@ async fn run_list_workspace(
 	.map_err(task::walk_failure)?;
 	while let Some(event) = tree.next().await {
 		let prune = match event {
-			omp_xfs::walk::Event::Entry(entry) => {
+			shob_xfs::walk::Event::Entry(entry) => {
 				let relative = String::from_utf8_lossy(entry.path);
 				let file_type = FileType::from(entry.file_type);
 				if is_excluded_workspace_entry(&relative, file_type, config.prune_excluded_dirs) {
@@ -254,7 +254,7 @@ async fn run_list_workspace(
 					false
 				}
 			},
-			omp_xfs::walk::Event::Error(error) => {
+			shob_xfs::walk::Event::Error(error) => {
 				if config.report_directory_errors {
 					let relative = error
 						.path
@@ -316,7 +316,7 @@ pub fn list_workspace<'env>(
 	} = options;
 
 	let ct = task::CancelToken::new(timeout_ms, signal);
-	task::filesystem_future(env, "listWorkspace", ct, omp_vfs::Fs::native(), move |fs| async move {
+	task::filesystem_future(env, "listWorkspace", ct, shob_vfs::Fs::native(), move |fs| async move {
 		let max_depth = max_depth as usize;
 		let collect_agents_md = collect_agents_md.unwrap_or(false);
 		let report_directory_errors = report_directory_errors.unwrap_or(false);
@@ -330,7 +330,7 @@ pub fn list_workspace<'env>(
 		} else {
 			max_depth
 		};
-		let root = omp_xfs::fs::resolve_dir(&fs, Path::new(&path))
+		let root = shob_xfs::fs::resolve_dir(&fs, Path::new(&path))
 			.await
 			.map_err(task::walk_failure)?;
 		run_list_workspace(&fs, WorkspaceConfig {

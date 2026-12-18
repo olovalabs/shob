@@ -4,7 +4,7 @@
  * Guest promise rejections are attributed to the run whose guest file appears in their stack.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { logger, postmortem } from "@oh-my-pi/pi-utils";
+import { logger, postmortem } from "@shob/utils";
 import { JsRuntime, type RuntimeHooks } from "../../eval/js/shared/runtime";
 import { callSessionTool } from "../../eval/js/tool-bridge";
 import type { ToolSession } from "../index";

@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import { type BtwHistoryRecord, type BtwHistoryTurn, getBtwLatestTurn } from "./btw-history-model";
-import { acquireFileLock, type FileLockHandle, isEnoent, logger, toError } from "@oh-my-pi/pi-utils";
+import { acquireFileLock, type FileLockHandle, isEnoent, logger, toError } from "@shob/utils";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { BTW_HISTORY_DIR } from "./artifacts-dir-entries";
 

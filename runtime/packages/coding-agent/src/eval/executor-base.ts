@@ -1,4 +1,4 @@
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { logger, toError } from "@shob/utils";
 import { Settings } from "../config/settings";
 import {
 	type ArtifactAllocator,

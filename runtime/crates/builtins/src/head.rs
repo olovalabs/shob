@@ -11,7 +11,7 @@ use std::{
 
 use clap::ArgMatches;
 use memchr::memrchr_iter;
-use omp_vfs::File;
+use shob_vfs::File;
 use thiserror::Error;
 use uucore::{display::Quotable, line_ending::LineEnding};
 

@@ -1,5 +1,5 @@
-import { type } from "@oh-my-pi/omptype";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { sanitizeText } from "@shob/utils";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { shortenEmbeddedPaths, shortenPath, TRUNCATE_LENGTHS } from "../utils/render-utils";
 

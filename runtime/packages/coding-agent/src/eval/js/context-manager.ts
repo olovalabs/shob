@@ -10,7 +10,7 @@ function workerThreads(): typeof WorkerThreads {
 	if (!workerThreadsCache) workerThreadsCache = require("node:worker_threads") as typeof WorkerThreads;
 	return workerThreadsCache;
 }
-import { isRecord, logger, Snowflake, workerHostEntry } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, Snowflake, workerHostEntry } from "@shob/utils";
 import {
 	createWorkerHandle,
 	createWorkerSubprocess,
@@ -189,7 +189,7 @@ const lostSessions = new Map<string, Set<string>>();
 // SIGILL/SIGSEGV. Callers that pass a larger per-cell budget still dominate.
 const WORKER_INIT_TIMEOUT_MS = 15_000;
 const WORKER_CLOSE_TIMEOUT_MS = 1_000;
-const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
+const JS_EVAL_PROCESS_ARG = "__shob_worker_js_eval_process";
 const productionWorkerFactories: JsEvalWorkerFactories = {
 	spawnProcess: spawnJsProcess,
 	spawnWorker: spawnBunWorker,
@@ -1031,7 +1031,7 @@ function spawnBunWorker(): JsEvalWorkerHandle {
 		// Both variants run model code under `jsKernelEnv`: the compiled binary's `bun` stub (kernel-env.ts).
 		const env = jsKernelEnv(workerEnvFromParent());
 		const worker = hostEntry
-			? new Worker(hostEntry, { type: "module", argv: ["__omp_worker_js_eval"], env })
+			? new Worker(hostEntry, { type: "module", argv: ["__shob_worker_js_eval"], env })
 			: new Worker(SOURCE_WORKER_ENTRY.href, { type: "module", env });
 		const { MessageChannel } = workerThreads();
 		const channel = new MessageChannel();

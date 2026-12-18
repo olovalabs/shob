@@ -1,12 +1,12 @@
-# Developing `@oh-my-pi/pi-coding-agent`
+# Developing `@shob/coding-agent`
 
-This package is the `omp` CLI. This file is a **developer's map**: where things live
+This package contains the private Shob desktop worker and its runtime services. This file is a **developer's map**: where things live
 in `src/`, how to run the local loops, and — for each subsystem — which document in
 the repo [`docs/`](../../docs/) tree is the authoritative reference.
 
 The long architecture walkthrough that used to live here drifted out of date faster
 than anyone re-read it. The `docs/` tree is kept current (and indexed for the
-in-agent `omp://` docs surface), so this file links there instead of
+in-agent `shob://` docs surface), so this file links there instead of
 duplicating prose that goes stale.
 
 ## Local development
@@ -20,7 +20,7 @@ Run from `packages/coding-agent/` (or add `--cwd=packages/coding-agent`):
 | Lint only                      | `bun run lint`        |
 | Tests                          | `bun run test`        |
 | Autofix: lint + format prompts | `bun run fix`         |
-| Build the `dist/omp` binary    | `bun run build`       |
+| Build the Shob worker | From the repository root: `bun scripts/build-desktop-runtime.ts` |
 
 Type checks use Bun's built-in checker (`bun check --no-script`); the explicit
 flag bypasses each package's `check` script. Stable TypeScript is retained only
@@ -50,7 +50,7 @@ before real socket listeners are started. Bun's mocked clock can defer
 `server.listen` callbacks, leaving registry publication and teardown waiting.
 
 Tests that call `setAgentDir()` or `setProfile()` must save the whole resolver
-state with `__saveDirsForTests()` from `@oh-my-pi/pi-utils` and call the function
+state with `__saveDirsForTests()` from `@shob/utils` and call the function
 it returns afterwards. Restoring `PI_CODING_AGENT_DIR`, `OMP_PROFILE` and
 `PI_PROFILE` and then calling `__resetDirsFromEnvForTests()` is not enough there:
 it activates an `OMP_PROFILE` that was only in the environment, and it loses a
@@ -84,7 +84,7 @@ createAgentSession(...)        ── src/sdk.ts → AgentSession
 ```
 
 `cli.ts` doubles as the worker host: it declares itself via `declareWorkerHostEntry()`
-and dispatches the hidden `__omp_worker_*` argv selectors before loading the command
+and dispatches the hidden `__shob_worker_*` argv selectors before loading the command
 registry (see `AGENTS.md` → _Worker scripts_).
 
 ## Source layout (`src/`)
@@ -109,7 +109,7 @@ Top-level entry modules: `cli.ts`, `main.ts`, `sdk.ts`, `index.ts` (SDK barrel),
 | `capability/`, `discovery/`                              | Capability registry + provider discovery modules             | [extension-loading.md](../../docs/extension-loading.md), [context-files.md](../../docs/context-files.md)                                                     |
 | `advisor/`, `autolearn/`, `autoresearch/`                | Advisor/watchdog, managed skills, background research        | [advisor-watchdog.md](../../docs/advisor-watchdog.md), [autoresearch.md](../../docs/autoresearch.md)                                                         |
 | `memories/`, `memory-backend/`, `mnemopi/`, `hindsight/` | Memory subsystems and backends                               | [memory.md](../../docs/memory.md), [mnemosyne-memory-backend.md](../../docs/mnemosyne-memory-backend.md)                                                     |
-| `internal-urls/`                                         | Router + handlers (`agent://`, `omp://`, `rule://`, …)       | [tools/read.md](../../docs/tools/read.md#internal-urls), [tools/write.md](../../docs/tools/write.md#writable-internal-resources-and-tool-devices)            |
+| `internal-urls/`                                         | Router + handlers (`agent://`, `shob://`, `rule://`, …)       | [tools/read.md](../../docs/tools/read.md#internal-urls), [tools/write.md](../../docs/tools/write.md#writable-internal-resources-and-tool-devices)            |
 | `collab/`                                                | Live session sharing                                         | [collab.md](../../docs/collab.md)                                                                                                                            |
 | `tts/`, `stt/`                                           | Text-to-speech / speech-to-text                              | —                                                                                                                                                            |
 | `tiny/`, `auto-thinking/`                                | Embedded tiny-model experiments, auto thinking level         | [local-models.md](../../docs/local-models.md)                                                                                                                |
@@ -193,7 +193,7 @@ Top-level entry modules: `cli.ts`, `main.ts`, `sdk.ts`, `index.ts` (SDK barrel),
 
 - [macos-signing-notarization.md](../../docs/macos-signing-notarization.md)
 
-## Extending omp
+## Extending Shob
 
 | To add…                     | Start here                                                                                                                                                                                                                                                                                       |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

@@ -120,8 +120,8 @@ async fn builtins_read_process_substitution_fds() {
 #[tokio::test(flavor = "multi_thread")]
 async fn fifo_redirect_waits_for_a_late_writer() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(5),
@@ -146,8 +146,8 @@ async fn fifo_redirect_waits_for_a_late_writer() {
 fn fifo_redirects_do_not_hold_the_worker_their_other_end_needs() {
 	let root = tempfile::tempdir().expect("scratch directory");
 	for name in ["f", "g"] {
-		omp_vfs::BlockingFs::native()
-			.make_node(root.path().join(name), omp_vfs::NodeKind::Fifo, 0o600)
+		shob_vfs::BlockingFs::native()
+			.make_node(root.path().join(name), shob_vfs::NodeKind::Fifo, 0o600)
 			.expect("create FIFO");
 	}
 	let (result, output) = capture_on_runtime(
@@ -195,8 +195,8 @@ async fn session_runs_pipelines_on_a_current_thread_runtime() {
 #[tokio::test(flavor = "multi_thread")]
 async fn background_external_command_opens_its_fifo_redirect_itself() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -230,8 +230,8 @@ async fn killed_job_leaves_no_reader_on_its_fifo() {
 	use std::os::unix::fs::OpenOptionsExt;
 	let root = tempfile::tempdir().expect("scratch directory");
 	let fifo = root.path().join("f");
-	omp_vfs::BlockingFs::native()
-		.make_node(&fifo, omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(&fifo, shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -266,8 +266,8 @@ async fn killed_job_leaves_no_reader_on_its_fifo() {
 #[tokio::test(flavor = "multi_thread")]
 async fn killed_job_releases_its_fifo_before_the_next_command() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(30),
@@ -297,8 +297,8 @@ async fn killed_job_releases_its_fifo_before_the_next_command() {
 #[tokio::test(flavor = "multi_thread")]
 async fn deferred_redirects_keep_descriptor_paths_and_the_environment() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -325,8 +325,8 @@ async fn deferred_redirects_keep_descriptor_paths_and_the_environment() {
 #[tokio::test(flavor = "multi_thread")]
 async fn later_redirects_of_a_deferred_descriptor_stay_in_the_child() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -358,8 +358,8 @@ async fn later_redirects_of_a_deferred_descriptor_stay_in_the_child() {
 #[tokio::test(flavor = "multi_thread")]
 async fn deferred_duplications_read_the_descriptors_the_parent_holds() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -386,8 +386,8 @@ async fn deferred_duplications_read_the_descriptors_the_parent_holds() {
 #[tokio::test(flavor = "multi_thread")]
 async fn builtins_waiting_on_a_fifo_see_its_writer_close() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	shob_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), shob_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -1766,7 +1766,7 @@ async fn quoted_heredoc_in_chain_runs_via_single_path() {
 
 /// Regression: a `&&` / `;` chain whose later pipeline stage is a compound
 /// command (`while … done`) must execute instead of failing with
-/// "omp-natives:command: syntax error at end of input". The segmented chain
+/// "shob-natives:command: syntax error at end of input". The segmented chain
 /// runner rebuilt each segment by re-printing the parsed AST, but only
 /// validated the *first* pipeline stage — so a compound later stage was
 /// reconstructed without its terminator and re-run as invalid shell. Such a
@@ -1905,7 +1905,7 @@ async fn embedded_external_command_runs_in_its_own_session() {
 	let host_sid = unsafe { libc::getsid(0) };
 	assert!(host_sid >= 0, "getsid(0) failed: {}", std::io::Error::last_os_error());
 
-	// Build the same kind of session omp-natives uses in production.
+	// Build the same kind of session shob-natives uses in production.
 	let mut session = default_session().await;
 
 	// Output pipe shared between the child and a concurrent reader. The

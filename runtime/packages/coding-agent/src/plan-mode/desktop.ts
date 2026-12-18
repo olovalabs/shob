@@ -2,7 +2,7 @@ import { LSP_READONLY_ACTIONS } from "../lsp/servers";
 import { unwrapHashlineHeaderPath } from "../tools/hashline-header-path";
 
 // Only trusted built-ins are available in desktop Plan. File mutation tools still
-// use OMP's canonical-path/symlink checks against the session artifact sandbox.
+// use Shob's canonical-path/symlink checks against the session artifact sandbox.
 const planTools = new Set(["read", "find", "grep", "ls", "glob", "lsp", "write", "edit", "ask", "propose"]);
 export const isDesktopPlanTool = (name: string): boolean => planTools.has(name);
 

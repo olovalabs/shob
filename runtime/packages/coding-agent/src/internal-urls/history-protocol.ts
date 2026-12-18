@@ -20,12 +20,12 @@
  *   bare history://current reads the same unless an agent is named `current`. With
  *   `?detail=`, `?budget=` or `?turns=` either reads as a `history://<id>` transcript.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@shob/agent-core";
+import type { AssistantMessage, Model } from "@shob/ai";
+import { LRUCache } from "@shob/utils/lru";
+import { isRecord } from "@shob/utils";
 import { PROVIDER_REFUSAL_CUSTOM_TYPE } from "../session/provider-refusal";
-import { readerIncludesThinking, textWithoutThinking } from "@oh-my-pi/snapcompact";
+import { readerIncludesThinking, textWithoutThinking } from "@shob/snapcompact";
 import type { AgentRef } from "../registry/agent-registry";
 import { AgentRegistry } from "../registry/agent-registry";
 import { ensurePersistedRoster } from "../registry/persisted-agents";

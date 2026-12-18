@@ -1,4 +1,4 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@shob/agent-core";
 import type {
 	AnthropicCompactionPayload,
 	AssistantMessage,
@@ -6,9 +6,9 @@ import type {
 	Message,
 	ProviderPayload,
 	UserContentBlock,
-} from "@oh-my-pi/pi-ai";
-import { dropReasoningDetailsEnvelopes } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { isRecord } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { dropReasoningDetailsEnvelopes } from "@shob/ai/utils/reasoning-source";
+import { isRecord } from "@shob/utils";
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { collectJsonRegexSecretValues, mapJsonStrings } from "./placeholder-scan";
 import { SecretValueSet } from "./placeholder";

@@ -1,7 +1,7 @@
 //! N-API bindings for microphone capture and speaker playback.
 //!
 //! The engine — device discovery, format conversion, mixing, drain semantics —
-//! lives in `omp_voice::audio`; these classes adapt its mono `f32` contract to
+//! lives in `shob_voice::audio`; these classes adapt its mono `f32` contract to
 //! TypeScript callbacks and `Float32Array` buffers.
 
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use napi::{
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
 };
 use napi_derive::napi;
-use omp_voice::audio::{CaptureStream, PlaybackState, PlaybackStream};
+use shob_voice::audio::{CaptureStream, PlaybackState, PlaybackStream};
 use parking_lot::Mutex;
 
 type CaptureCallback = ThreadsafeFunction<Float32Array, UnknownReturnValue>;

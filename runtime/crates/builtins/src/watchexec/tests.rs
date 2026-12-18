@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::Parser as _;
-use omp_xfs::watch::Flags;
+use shob_xfs::watch::Flags;
 
 use super::{
 	TimeSpan, Watchexec, attach_optional_values,
@@ -208,7 +208,7 @@ fn passes(filterer: &Filterer, root: &Path, name: &str) -> bool {
 #[test]
 fn filters_ignores_and_extensions_decide_as_watchexec_does() {
 	let (_dir, root) = project(&[]);
-	let fs = omp_vfs::BlockingFs::native();
+	let fs = shob_vfs::BlockingFs::native();
 
 	let plain = Filterer::new(&fs, settings(&root));
 	assert!(passes(&plain, &root, "src/main.rs"));
@@ -272,7 +272,7 @@ fn ignore_files_apply_from_the_origin_down_and_can_be_switched_off() {
 		("home/.watchexec/ignore", "mine.txt\n"),
 		("extra.ignore", "extra.txt\n"),
 	]);
-	let fs = omp_vfs::BlockingFs::native();
+	let fs = shob_vfs::BlockingFs::native();
 	let home = root.join("home").to_string_lossy().into_owned();
 	let with = |discovery, ignore_files| {
 		Filterer::new(&fs, Settings {
@@ -331,7 +331,7 @@ fn ignore_files_apply_from_the_origin_down_and_can_be_switched_off() {
 #[test]
 fn project_origin_is_the_marked_directory_above_the_watched_paths() {
 	let (_dir, root) = project(&[("crates/a/Cargo.toml", ""), ("crates/a/src/lib.rs", "")]);
-	let fs = omp_vfs::BlockingFs::native();
+	let fs = shob_vfs::BlockingFs::native();
 	let origin = |paths: &[PathBuf]| super::filter::project_origin(&fs, paths, None, Path::new("/elsewhere"));
 	// The topmost marked directory; whatever lies above the temporary
 	// directory may be marked too.
@@ -387,7 +387,7 @@ mod running {
 				.chain(args.iter().copied())
 				.map(OsString::from)
 				.collect();
-			let mut invocation = Invocation::new(argv, root.clone(), omp_vfs::Fs::native());
+			let mut invocation = Invocation::new(argv, root.clone(), shob_vfs::Fs::native());
 			let cancel = CancellationToken::new();
 			invocation.commands = Some(Box::new(
 				TestRunner::new(env.clone(), root.clone(), out.try_clone().unwrap(), err.try_clone().unwrap())

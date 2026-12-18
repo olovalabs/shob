@@ -1,9 +1,9 @@
 /** Session relocation and exit policy for worktrees created by `/wt`. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@shob/natives/vcs";
 import { sanitizeDisplayLines, sanitizeDisplayWarnings, shortenPath } from "../utils/render-utils";
-import { $which, logger } from "@oh-my-pi/pi-utils";
+import { $which, logger } from "@shob/utils";
 import type { SettingValueOf } from "../config/registry";
 import type { Settings } from "../config/settings";
 import { cfgWorktreeCleanSource, type cfgWorktreeOnExit } from "../task/settings";
@@ -311,7 +311,7 @@ export async function removeExitWorktrees(plan: readonly WorktreeExitPlan[]): Pr
 			if (holdsCwd) {
 				const commits = state.moved ? `; its commits are on branch ${worktree.branch}` : "";
 				messages.push(
-					`Removed worktree ${shortenPath(worktree.path)}. Resuming opens in the directory you launch omp from${commits}.`,
+					`Removed worktree ${shortenPath(worktree.path)}. Resuming opens in the directory you opened in Shob${commits}.`,
 				);
 			}
 		} catch (err) {

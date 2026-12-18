@@ -29,7 +29,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use omp_vfs::{
+use shob_vfs::{
 	CanonicalizeOptions, DirEntry, DirOptions, File, FileSystem, FileTime, Metadata, NodeKind,
 	OpenOptions, Permissions, ReadDir, StatFs, SymlinkKind,
 };
@@ -86,7 +86,7 @@ impl fmt::Debug for Mounts {
 /// `..` resolved; `Err(Outside)` when `..` climbs above the scheme's root or
 /// a segment hides a separator behind an escape.
 fn parse_url(text: &str) -> Result<(String, Vec<String>), MountError> {
-	let scheme = omp_vfs::url_scheme(Path::new(text)).ok_or(MountError::NotUrl)?;
+	let scheme = shob_vfs::url_scheme(Path::new(text)).ok_or(MountError::NotUrl)?;
 	let mut segments: Vec<String> = Vec::new();
 	for part in text[scheme.len() + 3..].split('/') {
 		match part {
@@ -95,7 +95,7 @@ fn parse_url(text: &str) -> Result<(String, Vec<String>), MountError> {
 				segments.pop().ok_or(MountError::Outside)?;
 			},
 			_ => {
-				let name = omp_vfs::decode_segment(OsStr::new(part));
+				let name = shob_vfs::decode_segment(OsStr::new(part));
 				let name = name.to_str().ok_or(MountError::Outside)?;
 				if matches!(name, "." | "..") || name.contains(['/', '\\', '\0']) {
 					return Err(MountError::Outside);
@@ -143,7 +143,7 @@ impl Mounts {
 			if at > 0 {
 				spelled.push('/');
 			}
-			spelled.push_str(&omp_vfs::encode_segment(OsStr::new(segment)).to_string_lossy());
+			spelled.push_str(&shob_vfs::encode_segment(OsStr::new(segment)).to_string_lossy());
 		}
 		let mount = Mount { url: spelled, host, read_only, exact, scheme, segments };
 		let mut table = self.0.write();
@@ -173,7 +173,7 @@ impl Mounts {
 	/// What `path` names: only a URL path of a scheme with mounts can be
 	/// anything but a [`Resolved::Miss`].
 	pub fn resolve(&self, path: &Path) -> Resolved {
-		let Some(scheme) = omp_vfs::url_scheme(path) else {
+		let Some(scheme) = shob_vfs::url_scheme(path) else {
 			return Resolved::Miss;
 		};
 		let table = self.0.read();
@@ -207,14 +207,14 @@ impl Mounts {
 	/// that answers mounted URL paths from the host and leaves every other
 	/// path to `fs`'s own. `fs` itself while nothing is mounted.
 	#[must_use]
-	pub fn over(&self, fs: &omp_vfs::Fs) -> omp_vfs::Fs {
+	pub fn over(&self, fs: &shob_vfs::Fs) -> shob_vfs::Fs {
 		if self.is_empty() {
 			return fs.clone();
 		}
 		fs.with_provider(Arc::new(MountFs {
 			mounts: self.clone(),
 			inner:  fs.provider().cloned(),
-			native: omp_vfs::Fs::native(),
+			native: shob_vfs::Fs::native(),
 		}))
 	}
 }
@@ -225,7 +225,7 @@ struct MountFs {
 	mounts: Mounts,
 	/// The wrapped filesystem's provider; `None` when it is the host's.
 	inner:  Option<Arc<dyn FileSystem>>,
-	native: omp_vfs::Fs,
+	native: shob_vfs::Fs,
 }
 
 /// Where an operation on a path runs.
@@ -243,7 +243,7 @@ impl MountFs {
 			Resolved::Outside => Err(io::ErrorKind::NotFound.into()),
 			Resolved::Miss => match &self.inner {
 				Some(inner) => Ok(Target::Inner(inner)),
-				None if omp_vfs::is_virtual_path(path) => Err(omp_vfs::no_provider(path)),
+				None if shob_vfs::is_virtual_path(path) => Err(shob_vfs::no_provider(path)),
 				None => Ok(Target::Host(path.to_path_buf(), false)),
 			},
 		}
@@ -253,7 +253,7 @@ impl MountFs {
 	/// under a read-only mount.
 	fn changed(&self, path: &Path) -> io::Result<Target<'_>> {
 		match self.target(path)? {
-			Target::Host(_, true) => Err(omp_vfs::read_only_filesystem()),
+			Target::Host(_, true) => Err(shob_vfs::read_only_filesystem()),
 			target => Ok(target),
 		}
 	}
@@ -269,7 +269,7 @@ impl MountFs {
 		match (source, self.changed(to)?) {
 			(Target::Host(from, _), Target::Host(to, _)) => Ok(Pair::Host(from, to)),
 			(Target::Inner(inner), Target::Inner(_)) => Ok(Pair::Inner(inner)),
-			_ => Err(omp_vfs::crosses_devices()),
+			_ => Err(shob_vfs::crosses_devices()),
 		}
 	}
 
@@ -291,7 +291,7 @@ enum Pair<'a> {
 /// A host listing entry under the URL spelling of the directory listed.
 fn rebase_entry(dir: &Path, entry: DirEntry) -> DirEntry {
 	let name: OsString = entry.file_name();
-	let rebased = DirEntry::new(omp_vfs::child_path(dir, &name), name, entry.file_type().ok());
+	let rebased = DirEntry::new(shob_vfs::child_path(dir, &name), name, entry.file_type().ok());
 	// One local `lstat` now instead of a lookup through the mounts per entry
 	// later.
 	match entry.metadata() {
@@ -303,7 +303,7 @@ fn rebase_entry(dir: &Path, entry: DirEntry) -> DirEntry {
 #[async_trait]
 impl FileSystem for MountFs {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!shob_vfs::is_virtual_path(path)
 			&& self
 				.inner
 				.as_ref()
@@ -336,7 +336,7 @@ impl FileSystem for MountFs {
 			Target::Host(_, true)
 				if options.is_writable() || options.is_truncate() || options.is_create() =>
 			{
-				Err(omp_vfs::read_only_filesystem())
+				Err(shob_vfs::read_only_filesystem())
 			},
 			Target::Host(host, _) => self.native.open_with(&host, options).await,
 			Target::Inner(inner) => inner.open(path, options).await,
@@ -492,7 +492,7 @@ impl FileSystem for MountFs {
 
 	async fn access(&self, path: &Path, read: bool, write: bool, execute: bool) -> io::Result<()> {
 		match self.target(path)? {
-			Target::Host(_, true) if write => Err(omp_vfs::read_only_filesystem()),
+			Target::Host(_, true) if write => Err(shob_vfs::read_only_filesystem()),
 			Target::Host(host, _) => self.native.access(&host, read, write, execute).await,
 			Target::Inner(inner) => inner.access(path, read, write, execute).await,
 		}
@@ -628,15 +628,15 @@ mod tests {
 		}
 
 		async fn open(&self, _path: &Path, _options: &OpenOptions) -> io::Result<File> {
-			Err(omp_vfs::permission_denied())
+			Err(shob_vfs::permission_denied())
 		}
 
 		async fn metadata(&self, _path: &Path) -> io::Result<Metadata> {
-			Err(omp_vfs::permission_denied())
+			Err(shob_vfs::permission_denied())
 		}
 
 		async fn read_dir(&self, _path: &Path) -> io::Result<ReadDir> {
-			Err(omp_vfs::permission_denied())
+			Err(shob_vfs::permission_denied())
 		}
 	}
 
@@ -646,7 +646,7 @@ mod tests {
 	async fn a_mount_shadows_the_provider_for_its_prefix_only() {
 		let dir = tempfile::tempdir().expect("mounted directory");
 		std::fs::write(dir.path().join("a.txt"), "from the host\n").expect("mounted file");
-		let provided = omp_vfs::Fs::new(Arc::new(Notes));
+		let provided = shob_vfs::Fs::new(Arc::new(Notes));
 		let mounts = Mounts::default();
 		assert!(mounts.over(&provided).ptr_eq(&provided), "no mount leaves the filesystem as it is");
 		mounts
@@ -665,7 +665,7 @@ mod tests {
 			.write("note://mapped/b.txt", b"x")
 			.await
 			.expect_err("read-only mount");
-		assert_eq!(refused.kind(), omp_vfs::read_only_filesystem().kind());
+		assert_eq!(refused.kind(), shob_vfs::read_only_filesystem().kind());
 		assert!(!dir.path().join("b.txt").exists());
 
 		assert_eq!(

@@ -1,5 +1,5 @@
-import { type Accessor, signal } from "@oh-my-pi/pi-tui/reactive";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type Accessor, signal } from "@shob/text-ui/reactive";
+import { logger } from "@shob/utils";
 import { maskNonProse } from "./markdown-prose";
 import { isProseWord, lineContext, ProseSource } from "./prose-gate";
 

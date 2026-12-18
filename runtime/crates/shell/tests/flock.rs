@@ -11,7 +11,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_shell::{Shell, ShellOptions, ShellRunOptions, cancel::CancelToken};
+use shob_shell::{Shell, ShellOptions, ShellRunOptions, cancel::CancelToken};
 
 /// Runs `script` in a fresh shell in `dir`, returning its exit status and
 /// everything it wrote. `timeout_ms` cancels the run.

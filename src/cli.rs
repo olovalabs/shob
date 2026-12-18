@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn verify_shob_runtime(mut args: impl Iterator<Item = String>) -> Result<()> {
-    let mut command = crate::omp_runtime::command().map_err(anyhow::Error::msg)?;
+    let mut command = crate::shob_runtime::command().map_err(anyhow::Error::msg)?;
     let probe = args.next();
     anyhow::ensure!(args.next().is_none(), "Unexpected runtime probe argument");
     match probe.as_deref() {

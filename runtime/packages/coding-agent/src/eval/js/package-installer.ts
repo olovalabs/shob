@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getAgentCacheDir, isEnoent, ptree, withFileLock, writeRuntimeManifest } from "@oh-my-pi/pi-utils";
+import { getAgentCacheDir, isEnoent, ptree, withFileLock, writeRuntimeManifest } from "@shob/utils";
 import { ToolError } from "../../tools/tool-errors";
 import { trackDownload } from "../../downloads/activity";
 import { resolveExecutablePath } from "../../subprocess/worker-client";
@@ -62,7 +62,7 @@ export function resolveJsPackageEnvironment(
 	}
 	const key = Bun.hash(project).toString(16).padStart(16, "0");
 	const root = path.join(getAgentCacheDir(), "eval-js", "environments", key);
-	return { mode, root, packageRoot: root, description: `OMP-managed environment at ${root}` };
+	return { mode, root, packageRoot: root, description: `Shob-managed environment at ${root}` };
 }
 
 async function ensureManagedManifest(

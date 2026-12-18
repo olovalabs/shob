@@ -1,6 +1,6 @@
 //! Word-completion engines exposed to JavaScript.
 //!
-//! [`TextPredictor`] owns one [`omp_predict::Predictor`] on a dedicated engine
+//! [`TextPredictor`] owns one [`shob_predict::Predictor`] on a dedicated engine
 //! thread, so inference, learning, and persistence never block the JS thread
 //! and each engine keeps a stable thread identity (required by `AppKit` for the
 //! `apple` method). The constructor only spawns the thread (the engine opens
@@ -9,7 +9,7 @@
 
 use napi::{Error, Result, Status};
 use napi_derive::napi;
-use omp_predict::{Config, Method, Predictor, Query};
+use shob_predict::{Config, Method, Predictor, Query};
 
 /// Options for [`TextPredictor::new`].
 #[napi(object)]
@@ -44,7 +44,7 @@ fn open_engine(options: &TextPredictorOptions) -> Engine {
 		show_threshold: options.show_threshold.map(|value| value as f32),
 	};
 	let opened =
-		Method::parse(&options.method).and_then(|method| omp_predict::open(method, &config));
+		Method::parse(&options.method).and_then(|method| shob_predict::open(method, &config));
 	opened.map_err(|error| format!("{error:#}"))
 }
 

@@ -10,7 +10,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { IpcConnection, spawnBreakaway } from "@oh-my-pi/pi-natives";
+import { IpcConnection, spawnBreakaway } from "@shob/natives";
 import {
 	filterChildShellEnv,
 	hasFsCode,
@@ -22,8 +22,8 @@ import {
 	postmortem,
 	toError,
 	withTimeout,
-} from "@oh-my-pi/pi-utils";
-import { getDotenvProjectDir } from "@oh-my-pi/pi-utils/dotenv-pin";
+} from "@shob/utils";
+import { getDotenvProjectDir } from "@shob/utils/dotenv-pin";
 import { resolveWorkerHostCommand, resolveWorkerSpawnCmd } from "../subprocess/worker-client";
 import { daemonBuildId } from "./build";
 import { claimDaemonLaunch, liveHandover } from "./launch";
@@ -284,7 +284,7 @@ function handshake(conn: IpcConnection, token: string, handlers: LinkHandlers): 
 	let welcomed = false;
 	const timer = setTimeout(() => {
 		conn.destroy();
-		reject(new DaemonTimeoutError("The omp daemon did not answer the hello"));
+		reject(new DaemonTimeoutError("The Shob runtime daemon did not answer the hello"));
 	}, HELLO_TIMEOUT_MS);
 	conn.start(
 		line => {
@@ -320,7 +320,7 @@ function handshake(conn: IpcConnection, token: string, handlers: LinkHandlers): 
 				// Accepted, then dropped by a daemon that is closing its transport.
 				reject(
 					new DaemonTransientError(
-						`The omp daemon closed the connection during the hello${reason ? `: ${reason}` : ""}`,
+						`The Shob runtime daemon closed the connection during the hello${reason ? `: ${reason}` : ""}`,
 					),
 				);
 				return;
@@ -713,7 +713,7 @@ class DaemonConnection implements DaemonClient {
 		} else {
 			// Never create anything for a daemon that may not exist.
 			const existing = await readToken();
-			if (!existing && !this.#options.strictProbe) throw new Error("No omp daemon is running");
+			if (!existing && !this.#options.strictProbe) throw new Error("No Shob runtime daemon is running");
 			token = existing ?? "";
 		}
 		let link = await this.#establish(token, this.#options.spawn ? "start" : "probe");
@@ -796,7 +796,7 @@ class DaemonConnection implements DaemonClient {
 
 	/** Ask an older daemon to re-exec into this build, then dial its successor. */
 	async #upgrade(link: Link, token: string): Promise<Link> {
-		logger.debug("Upgrading the omp daemon", { from: link.welcome.daemon.build, to: daemonBuildId() });
+		logger.debug("Upgrading the Shob runtime daemon", { from: link.welcome.daemon.build, to: daemonBuildId() });
 		let accepted = false;
 		try {
 			// This upgrade is part of connecting; waiting for a connection here would await itself.
@@ -816,7 +816,7 @@ class DaemonConnection implements DaemonClient {
 			await withTimeout(
 				link.closed,
 				START_TIMEOUT_MS,
-				"The omp daemon did not restart after an upgrade request; keeping the older build",
+				"The Shob runtime daemon did not restart after an upgrade request; keeping the older build",
 			);
 		} catch (error) {
 			logger.warn(toError(error).message, { build: link.welcome.daemon.build });
@@ -837,7 +837,7 @@ class DaemonConnection implements DaemonClient {
 			}
 		}
 		if (isOlderBuild(next.welcome.daemon.build)) {
-			logger.warn("The omp daemon is still an older build after an upgrade", {
+			logger.warn("The Shob runtime daemon is still an older build after an upgrade", {
 				build: next.welcome.daemon.build,
 				client: daemonBuildId(),
 			});
@@ -857,7 +857,7 @@ class DaemonConnection implements DaemonClient {
 		if (this.#upgradeRetryLink !== link) {
 			this.#upgradeRetryLink = link;
 			this.#upgradeRetryDelayMs = UPGRADE_RETRY_MIN_MS;
-			logger.warn("The omp daemon deferred its upgrade while tool steps track file changes; retrying", {
+			logger.warn("The Shob runtime daemon deferred its upgrade while tool steps track file changes; retrying", {
 				build: link.welcome.daemon.build,
 				client: daemonBuildId(),
 			});
@@ -871,7 +871,7 @@ class DaemonConnection implements DaemonClient {
 				result => {
 					if (result.reexec) {
 						// The daemon closes this link; the next connection meets the successor.
-						logger.debug("The omp daemon accepted a deferred upgrade", { from: link.welcome.daemon.build });
+						logger.debug("The Shob runtime daemon accepted a deferred upgrade", { from: link.welcome.daemon.build });
 					} else if (upgradeIsDeferred(result.reason)) {
 						this.#deferUpgrade(link);
 					}
@@ -1168,7 +1168,7 @@ export async function openTunnel(
 	}
 }
 
-/** What {@link registerOnBoard} lists: a process this omp process owns and the daemon only displays. */
+/** What {@link registerOnBoard} lists: a process this Shob process owns and the daemon only displays. */
 export interface BoardEntryInit {
 	kind: string;
 	scope: UnitScope;
@@ -1257,7 +1257,7 @@ function unregisterBoardUnit(client: DaemonConnection, unitId: string): void {
 }
 
 /**
- * List a process this omp process owns on the daemon board (an `external`
+ * List a process this Shob process owns on the daemon board (an `external`
  * unit) until {@link BoardEntry.dispose}. Fire-and-forget: it never spawns
  * the daemon or waits for it. It uses the shared {@link daemonClient} only
  * once that is connected, now or later in this process, and re-registers

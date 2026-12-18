@@ -14,7 +14,7 @@ rust_library(
         "prompts/*.md",
         "grammars/*.lark",
     ]),
-    crate_name = "omp_edit",
+    crate_name = "shob_edit",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "18.1.5",

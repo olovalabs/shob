@@ -23,7 +23,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
+import type { ToolTier } from "@shob/agent-core";
 import {
 	type ShellAccess,
 	type ShellFileChange,
@@ -35,8 +35,8 @@ import {
 	type ShellFsRequest,
 	ShellFsResolve,
 	type ShellFsResponse,
-} from "@oh-my-pi/pi-natives";
-import { isFsError } from "@oh-my-pi/pi-utils";
+} from "@shob/natives";
+import { isFsError } from "@shob/utils";
 import { getFileChangePrivacy } from "../exec/file-change-privacy";
 import { TIER_RANK } from "../tools/approval";
 import { type ParsedSelector, parseSel, resolveTailSelector } from "../tools/read-selector";
@@ -154,7 +154,7 @@ function encodeSegment(name: string): string {
 
 /**
  * `base` URL followed by a `/`-separated path of raw entry names (a native
- * walk's root-relative result), each name percent-encoded as `omp_vfs::child_path` does.
+ * walk's root-relative result), each name percent-encoded as `shob_vfs::child_path` does.
  */
 export function joinUrlPath(base: string, relative: string): string {
 	return appendSegments(

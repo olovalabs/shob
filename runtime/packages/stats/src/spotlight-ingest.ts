@@ -23,8 +23,8 @@ import {
 	spillFileName,
 	spillUrl,
 	spillUrlIds,
-} from "@oh-my-pi/pi-utils";
-import { patchInputDialect, patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
+} from "@shob/utils";
+import { patchInputDialect, patchInputPaths } from "@shob/utils/edit-input-paths";
 import { visitSloppyHistory } from "./sloppy-history";
 
 /**

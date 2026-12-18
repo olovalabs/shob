@@ -1,9 +1,9 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult, ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
-import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
+import { type } from "@shob/types";
+import type { AgentToolResult, ToolApprovalDecision } from "@shob/agent-core";
+import type { ModelCost } from "@shob/catalog/types";
 import type { ExtensionAskDialogResult } from "../modes/view-model/overlays/ask-dialog";
 import { ToolError } from "../tools/tool-errors";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@shob/utils";
 import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../eval/preludes";
 import { cfgRatchetEnabled } from "../tools/settings";
 import ratchetDocumentation from "../prompts/tools/ratchet.md" with { type: "text" };

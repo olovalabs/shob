@@ -54,7 +54,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_shell::{
+use shob_shell::{
 	bash::{TermFlag, TtyInfo},
 	sys::tty,
 };
@@ -668,7 +668,7 @@ impl Pty {
 	/// # Errors
 	///
 	/// When they cannot be read.
-	pub fn termios(&self) -> io::Result<omp_shell::bash::Termios> {
+	pub fn termios(&self) -> io::Result<shob_shell::bash::Termios> {
 		tty::attrs(self.master.as_raw_fd())
 	}
 

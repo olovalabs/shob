@@ -19,8 +19,8 @@
  * status 400 with the `id` it carried, if any. Serving ends once input ends
  * and every request has been answered.
  */
-import { logger, readLines } from "@oh-my-pi/pi-utils";
-import { MAX_SPOTLIGHT_BODY_BYTES } from "@oh-my-pi/pi-wire";
+import { logger, readLines } from "@shob/utils";
+import { MAX_SPOTLIGHT_BODY_BYTES } from "@shob/wire";
 
 /** Request ids are opaque to the transport: echoed back as received. */
 type StdioId = string | number;

@@ -29,11 +29,11 @@
  * serves them over HTTP behind bearer auth, `stdio.ts` over JSON lines.
  */
 
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { clampThinkingLevelForModel, getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { type PiNativeModelsResponse, toPiNativeModelSpec } from "@oh-my-pi/pi-catalog/discovery/pi-native";
-import { type ModelKind, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { logger } from "@oh-my-pi/pi-utils";
+import { Effort } from "@shob/catalog/effort";
+import { clampThinkingLevelForModel, getSupportedEfforts } from "@shob/catalog/model-thinking";
+import { type PiNativeModelsResponse, toPiNativeModelSpec } from "@shob/catalog/discovery/pi-native";
+import { type ModelKind, modelKind } from "@shob/catalog/types";
+import { logger } from "@shob/utils";
 import * as AIError from "../error";
 import { classifyGatewayError } from "../error/gateway";
 import * as anthropicMessages from "../providers/anthropic-messages-server";

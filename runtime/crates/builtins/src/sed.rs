@@ -5434,7 +5434,7 @@ use std::{
 
 #[cfg(unix)]
 use memchr::memchr;
-use omp_vfs::BlockingFs;
+use shob_vfs::BlockingFs;
 use crate::host::Host;
 use crate::sed::error_handling::{SedResult, read_error};
 
@@ -7541,8 +7541,8 @@ use std::{
 };
 
 #[cfg(unix)]
-use omp_vfs::Permissions;
-use omp_vfs::{BlockingFs, File, TempOptions};
+use shob_vfs::Permissions;
+use shob_vfs::{BlockingFs, File, TempOptions};
 use uucore::display::Quotable;
 
 use crate::openfile::OpenFile;
@@ -7678,7 +7678,7 @@ impl InPlace {
 		}
 
 		// URL-aware: the parent of `local://out` is `local://`, not `local:`.
-		let dir = omp_vfs::parent_path(file_name).unwrap_or_else(|| Path::new("."));
+		let dir = shob_vfs::parent_path(file_name).unwrap_or_else(|| Path::new("."));
 		let temp_file = TempFile::create_in(&self.fs, dir)
 			.map_err_context(|| format!("error creating temporary file in {}", dir.quote()))?;
 
@@ -7723,10 +7723,10 @@ impl InPlace {
 
 		// Backup original if suffix is provided
 		if let Some(suffix) = &self.in_place_suffix {
-			let file_name = omp_vfs::file_name(&orig).expect("Missing file name for backup");
+			let file_name = shob_vfs::file_name(&orig).expect("Missing file name for backup");
 			let mut backup_name = file_name.to_os_string();
 			backup_name.push(suffix);
-			let backup_path = omp_vfs::with_file_name(&orig, backup_name);
+			let backup_path = shob_vfs::with_file_name(&orig, backup_name);
 
 			#[cfg(windows)]
 			// Try to remove to ensure the rename won't fail on Windows.
@@ -7923,7 +7923,7 @@ use std::{
 };
 
 use crate::openfile::{DescriptorPath, STDERR_FD, STDOUT_FD};
-use omp_vfs::{File, OpenOptions};
+use shob_vfs::{File, OpenOptions};
 use crate::host::{Host, ShellPaths, strip_errno};
 use crate::sed::{
 	command::ProcessingContext,
@@ -8265,7 +8265,7 @@ mod tests {
 	}
 
 	#[async_trait::async_trait]
-	impl omp_vfs::FileHandle for ShortThenFailing {
+	impl shob_vfs::FileHandle for ShortThenFailing {
 		async fn read(&self, _buf: &mut [u8]) -> io::Result<usize> {
 			Ok(0)
 		}
@@ -8284,7 +8284,7 @@ mod tests {
 			Err(io::ErrorKind::Unsupported.into())
 		}
 
-		async fn metadata(&self) -> io::Result<omp_vfs::Metadata> {
+		async fn metadata(&self) -> io::Result<shob_vfs::Metadata> {
 			Err(io::ErrorKind::Unsupported.into())
 		}
 	}
@@ -8552,7 +8552,7 @@ fn shell_command(cmd: &[u8], host: &Host) -> io::Result<ProcessCommand> {
 // Fallback if the target OS is neither Windows nor UNIX-like
 #[cfg(not(any(unix, windows)))]
 fn shell_command(_cmd: &[u8], _host: &Host) -> io::Result<ProcessCommand> {
-	Err(omp_vfs::unsupported("the 'e' command requires a platform shell"))
+	Err(shob_vfs::unsupported("the 'e' command requires a platform shell"))
 }
 
 /// Run `cmd` through the platform shell for `e` or `s///e` and return its standard output.
@@ -11575,7 +11575,7 @@ mod tests {
 		// filesystems), `./d/o` has written nothing when `d/o` closes, and then
 		// writes all of `big`.
 		let probe = tempfile::tempfile().unwrap();
-		let block = named_writer::block_size(omp_vfs::Metadata::from_file(&probe).unwrap().blksize());
+		let block = named_writer::block_size(shob_vfs::Metadata::from_file(&probe).unwrap().blksize());
 		let big_written =
 			if block < big.len() { format!("ZZZZ\n{}ZZZZ\n", "aaaa\n".repeat(998)) } else { big.clone() };
 		for (args, written) in [

@@ -56,7 +56,7 @@ use std::{
 };
 
 use bstr::BString;
-use omp_builtins::read_process_umask as process_umask;
+use shob_builtins::read_process_umask as process_umask;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::{Dir, Leftover, Sessions, Shared, SpawnChanges, child_end};
@@ -1751,7 +1751,7 @@ struct UnixProc {
 	/// Collects the files the process tree changed (seccomp supervisor);
 	/// flushed at the exit, before the next command runs.
 	#[cfg(target_os = "linux")]
-	collector: Option<omp_vfs::ChangeCollector>,
+	collector: Option<shob_vfs::ChangeCollector>,
 }
 
 impl UnixProc {

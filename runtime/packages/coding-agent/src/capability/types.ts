@@ -150,7 +150,7 @@ export interface SourceMeta {
 	level: "user" | "project" | "native";
 	/**
 	 * Registry or CLI source that supplied a plugin root, when the provider
-	 * tracks it (currently `claude-plugins`: `"omp"` for omp's own registry,
+	 * tracks it (currently `claude-plugins`: `"omp"` for Shob's own registry,
 	 * `"plugin-dir"` for `--plugin-dir`).
 	 */
 	origin?: string;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AxNode, DesktopWindow } from "@oh-my-pi/pi-natives";
+import type { AxNode, DesktopWindow } from "@shob/natives";
 import { runLocalDesktop, type LocalSession } from "./desktop-local";
 
 function fixture() {

@@ -4,7 +4,7 @@
  * prompt before releasing its MCP response; the actual late result is sent
  * only in a subsequent prompt. Failed drains kill the process and reseed.
  */
-import { $which, isRecord, logger, stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { $which, isRecord, logger, stableStringifyJson } from "@shob/utils";
 import {
 	type ContentBlock,
 	type ClientSideConnection,
@@ -13,7 +13,7 @@ import {
 	type SessionConfigOption,
 	type SessionNotification,
 	type Usage as AgyUsage,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@shob/utils/acp";
 import type {
 	AntigravityCliCheckpoint,
 	Context,

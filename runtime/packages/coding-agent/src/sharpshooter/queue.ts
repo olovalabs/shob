@@ -11,7 +11,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@shob/utils";
 import { sharpshooterQueueDir } from "./paths";
 import type { SharpshooterDelta } from "./types";
 

@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 
-use omp_xfs::watch::Backend;
+use shob_xfs::watch::Backend;
 
 /// The fswatch release this command line follows; `--version` reports it.
 pub(super) const VERSION: &str = "1.22.0";
@@ -428,7 +428,7 @@ fn event_filter(text: &str, accepted: &mut Vec<u32>) -> Result<(), Exit> {
 		accepted.extend((0..15).map(|bit| 1u32 << bit).filter(|&flag| mask & u64::from(flag) != 0));
 		return Ok(());
 	}
-	match omp_xfs::watch::Flags::from_name(text) {
+	match shob_xfs::watch::Flags::from_name(text) {
 		Some(flag) => {
 			accepted.push(flag.bits());
 			Ok(())

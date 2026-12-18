@@ -1,6 +1,6 @@
-import type { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { formatDuration, logger, prompt } from "@oh-my-pi/pi-utils";
+import type { Agent } from "@shob/agent-core";
+import type { Message } from "@shob/ai";
+import { formatDuration, logger, prompt } from "@shob/utils";
 import type { AsyncJob, AsyncJobManagerApi } from "../async";
 import { heldShellProcesses } from "../exec/bash-executor";
 import { shellJobController } from "../exec/shell-job-controller";

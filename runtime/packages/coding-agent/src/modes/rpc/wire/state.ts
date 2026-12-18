@@ -110,7 +110,7 @@ export const stateDefs = {
 		),
 		"thinkingLevels?": doc(
 			"ConfiguredThinkingLevel[]",
-			"Selectors the active model accepts, as omp's thinking selector lists them: `off`, `auto`, then its efforts.",
+			"Selectors the active model accepts, as Shob's thinking selector lists them: `off`, `auto`, then its efforts.",
 		),
 		isStreaming: absentAs("boolean", false),
 		isCompacting: absentAs("boolean", false),
@@ -119,7 +119,7 @@ export const stateDefs = {
 		interruptMode: absentAs("InterruptMode", "immediate"),
 		"continueShortcuts?": doc(
 			"string[]",
-			"Texts that, submitted alone, are omp's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`.",
+			"Texts that, submitted alone, are Shob's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`.",
 		),
 		"sessionFile?": "string",
 		sessionId: "string",
@@ -293,7 +293,7 @@ export const stateDefs = {
 			"overContext?": doc("boolean", "The session's context exceeds the model's window."),
 			"current?": doc("boolean", "The session runs this row: its model, or under `@` its active quick role."),
 		},
-		"One row of omp's session model picker.",
+		"One row of Shob's session model picker.",
 	),
 	ModelPickerResult: {
 		rows: "ModelPickerRow[]",
@@ -402,7 +402,7 @@ export const stateDefs = {
 	},
 	SessionEntries: doc(
 		{ entries: `${JSON_OBJECT}[]`, leafId: "string | null" },
-		"OMP-native session entries in append order.",
+		"Native session entries in append order.",
 	),
 	SessionTree: doc({ tree: `${JSON_OBJECT}[]`, leafId: "string | null" }, "Raw session tree roots."),
 	SubagentSnapshot: {

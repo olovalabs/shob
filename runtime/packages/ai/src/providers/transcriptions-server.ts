@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import * as AIError from "../error";
 import { readBoundedRequestBody } from "../utils/request-body";
 import type {

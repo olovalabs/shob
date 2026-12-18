@@ -1,4 +1,4 @@
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@shob/utils";
 import type { Protocol } from "devtools-protocol";
 import type { ElementHandle, Page } from "puppeteer-core";
 import { ToolError } from "../tool-errors";

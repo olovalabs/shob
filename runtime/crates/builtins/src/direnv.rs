@@ -33,7 +33,7 @@ use std::{
 };
 
 use base64::Engine as _;
-use omp_vfs::{FileTime as SetTime, OpenOptions};
+use shob_vfs::{FileTime as SetTime, OpenOptions};
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -544,7 +544,7 @@ fn shell_path(path: &str) -> std::borrow::Cow<'_, str> {
 
 /// `base/name`, lexically cleaned.
 fn join(base: &str, name: &str) -> String {
-	lossy(&omp_vfs::normalize_lexically(&Path::new(base).join(name)))
+	lossy(&shob_vfs::normalize_lexically(&Path::new(base).join(name)))
 }
 
 /// The directory of `path`: `.` for a bare name, the root for the root.
@@ -892,12 +892,12 @@ impl Run<'_> {
 	/// lexically cleaned.
 	fn abs(&self, path: &str) -> String {
 		let given = Path::new(path);
-		let absolute = if given.is_relative() && !omp_vfs::is_virtual_path(given) {
+		let absolute = if given.is_relative() && !shob_vfs::is_virtual_path(given) {
 			Path::new(&self.work_dir).join(given)
 		} else {
 			self.host.resolve(given)
 		};
-		lossy(&omp_vfs::normalize_lexically(&absolute))
+		lossy(&shob_vfs::normalize_lexically(&absolute))
 	}
 
 	fn is_regular(&self, path: &str) -> bool {
@@ -1422,7 +1422,7 @@ impl Run<'_> {
 		let Some(first) = args.first() else {
 			return Err("missing DIR and COMMAND arguments".to_owned());
 		};
-		let given = lossy(&omp_vfs::normalize_lexically(Path::new(first)));
+		let given = lossy(&shob_vfs::normalize_lexically(Path::new(first)));
 		let target = self.abs(&given);
 		let meta = self.host.fs().metadata(&target).map_err(|err| path_error("stat", &given, &err))?;
 		// A file in place of DIR is the command itself, loaded from its own

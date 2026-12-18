@@ -12,12 +12,12 @@ use std::{
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use omp_shell::{
+use shob_shell::{
 	ShellExecuteOptions, StreamSinks,
 	cancel::{AbortReason, CancelToken},
 	execute_shell_streams,
 };
-use omp_vfs::{
+use shob_vfs::{
 	DirEntry, File, FileHandle, FileSystem, FileTime, Fs, Metadata, OpenOptions, Permissions,
 	ReadDir, join_path,
 };
@@ -48,7 +48,7 @@ async fn delay() {
 #[async_trait]
 impl FileSystem for DelayedFilesystem {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!shob_vfs::is_virtual_path(path)
 	}
 
 	async fn backing_path(&self, path: &Path) -> io::Result<Option<PathBuf>> {
@@ -75,7 +75,7 @@ impl FileSystem for DelayedFilesystem {
 				.to_str()
 				.is_some_and(|path| path.starts_with("virtual://frozen"))
 		{
-			return Err(omp_vfs::read_only_filesystem());
+			return Err(shob_vfs::read_only_filesystem());
 		}
 		Fs::native()
 			.access(self.path(path)?, read, write, execute)
@@ -132,7 +132,7 @@ impl FileSystem for DelayedFilesystem {
 
 	async fn create_dir(&self, path: &Path, mode: Option<u32>) -> io::Result<()> {
 		delay().await;
-		let mut options = omp_vfs::DirOptions::new();
+		let mut options = shob_vfs::DirOptions::new();
 		if let Some(mode) = mode {
 			options = options.mode(mode);
 		}
@@ -145,8 +145,8 @@ impl FileSystem for DelayedFilesystem {
 	/// `mv` between the two must fall back to copying.
 	async fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
 		delay().await;
-		if !omp_vfs::is_virtual_path(from) || !omp_vfs::is_virtual_path(to) {
-			return Err(omp_vfs::crosses_devices());
+		if !shob_vfs::is_virtual_path(from) || !shob_vfs::is_virtual_path(to) {
+			return Err(shob_vfs::crosses_devices());
 		}
 		Fs::native().rename(self.path(from)?, self.path(to)?).await
 	}
@@ -244,7 +244,7 @@ impl FileHandle for DelayedFile {
 
 	async fn seek(&self, position: SeekFrom) -> io::Result<u64> {
 		if !self.seekable {
-			return Err(omp_vfs::unsupported("seeking"));
+			return Err(shob_vfs::unsupported("seeking"));
 		}
 		delay().await;
 		self.file.seek_async(position).await
@@ -590,7 +590,7 @@ async fn omp_receives_its_url_arguments_as_written() {
 	fs::write(docs.join("a.txt"), b"alpha\n").expect("document");
 	let bin = tempfile::tempdir().expect("program directory");
 	let omp = bin.path().join("omp");
-	omp_shell::testkit::program::write(
+	shob_shell::testkit::program::write(
 		&omp,
 		"#!/bin/sh\nprintf '%s\\n' \"$@\" \"ref=$REF\"\n",
 		0o755,
@@ -674,7 +674,7 @@ async fn external_commands_start_in_backed_working_directories_only() {
 async fn an_executable_url_runs_as_the_file_it_aliases() {
 	let directory = tempfile::tempdir().expect("isolated provider filesystem");
 	let tool = directory.path().join("tool");
-	omp_shell::testkit::program::write(&tool, "#!/bin/sh\nprintf tool-ran\n", 0o755);
+	shob_shell::testkit::program::write(&tool, "#!/bin/sh\nprintf tool-ran\n", 0o755);
 	let run = run_virtual(directory.path(), "virtual://tool").await;
 	assert_eq!(run.status, Some(0), "{}", run.stderr);
 	assert_eq!(run.stdout, "tool-ran");
@@ -1044,11 +1044,11 @@ impl FileHandle for StalledFile {
 	}
 
 	async fn seek(&self, _position: SeekFrom) -> io::Result<u64> {
-		Err(omp_vfs::unsupported("seeking"))
+		Err(shob_vfs::unsupported("seeking"))
 	}
 
 	async fn metadata(&self) -> io::Result<Metadata> {
-		Err(omp_vfs::unsupported("metadata"))
+		Err(shob_vfs::unsupported("metadata"))
 	}
 }
 

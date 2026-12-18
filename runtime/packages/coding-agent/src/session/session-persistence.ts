@@ -1,7 +1,7 @@
-import type { CursorHistoryPayload } from "@oh-my-pi/pi-ai";
-import { isAnthropicServerToolHistoryBlock } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import { countNewlines, isRecord, stringifyJson } from "@oh-my-pi/pi-utils";
-import { PRESERVE_KEY as SNAPCOMPACT_PRESERVE_KEY } from "@oh-my-pi/snapcompact";
+import type { CursorHistoryPayload } from "@shob/ai";
+import { isAnthropicServerToolHistoryBlock } from "@shob/ai/providers/anthropic-wire";
+import { countNewlines, isRecord, stringifyJson } from "@shob/utils";
+import { PRESERVE_KEY as SNAPCOMPACT_PRESERVE_KEY } from "@shob/snapcompact";
 import {
 	type BlobStore,
 	externalizeImageDataSync,

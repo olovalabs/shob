@@ -1,7 +1,7 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { $env, getSessionsDir, pathIsWithin, workerHostEntry } from "@oh-my-pi/pi-utils";
-import { textWithoutThinking } from "@oh-my-pi/snapcompact";
+import type { AgentMessage } from "@shob/agent-core";
+import type { AssistantMessage } from "@shob/ai";
+import { $env, getSessionsDir, pathIsWithin, workerHostEntry } from "@shob/utils";
+import { textWithoutThinking } from "@shob/snapcompact";
 import { INTERRUPTED_THINKING_MESSAGE_TYPE } from "./messages";
 
 /** True for a recorded session inspected by an SDK script running as an agent tool, not the user's CLI. */

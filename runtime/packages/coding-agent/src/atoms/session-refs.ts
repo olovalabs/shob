@@ -1,7 +1,7 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AudioContent, ImageContent, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@shob/agent-core";
+import type { AudioContent, ImageContent, UserContentBlock } from "@shob/ai";
+import { isRecord } from "@shob/utils";
+import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@shob/wire";
 import type { ModelMention } from "../session/model-mention-syntax";
 import type { SessionEntry } from "../session/session-entries";
 import { imageAttachmentSource } from "../utils/image-source";

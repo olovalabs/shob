@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { errorMessage, getTinyModelsCacheDir } from "@oh-my-pi/pi-utils";
+import { errorMessage, getTinyModelsCacheDir } from "@shob/utils";
 import type {
 	AutomaticSpeechRecognitionOutput,
 	AutomaticSpeechRecognitionPipeline,
@@ -836,7 +836,7 @@ export function startSttWorker(transport: SttTransport): void {
 	});
 }
 
-/** Process entry of `__omp_worker_stt`: serve the daemon `speech` module over stdio frames. */
+/** Process entry of `__shob_worker_stt`: serve the daemon `speech` module over stdio frames. */
 export function runSttWorker(): Promise<void> {
 	return runFramedStdioWorker<SttWorkerInbound, SttWorkerOutbound>(startSttWorker);
 }

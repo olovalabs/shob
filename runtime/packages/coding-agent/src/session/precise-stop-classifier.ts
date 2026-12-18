@@ -3,15 +3,15 @@
  * against a predicted next user message using atomic Jev questions, gating
  * auto-continuation to high-precision defect/gap catches with zero side effects.
  */
-import type { AgentMessage, AgentTelemetryConfig } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage, AgentTelemetryConfig } from "@shob/agent-core";
 import {
 	type AssistantMessage,
 	type JudgmentState,
 	judgeQuestions,
 	type Model,
 	type TextContent,
-} from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { logger } from "@shob/utils";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
 import { type JudgmentUsage, resolveJudge, sharedJudgmentCache } from "../judgment";

@@ -21,8 +21,8 @@ import type {
 	ProviderRetry,
 	RawSseEvent,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@shob/ai";
+import { logger } from "@shob/utils";
 
 /** Silence (ms) a settled reply keeps as `longestSilenceMs`. */
 export const SILENCE_RECORD_MS = 60_000;

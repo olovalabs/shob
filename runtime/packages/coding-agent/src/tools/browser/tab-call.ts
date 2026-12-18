@@ -1,4 +1,4 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import { ToolError } from "../tool-errors";
 import { CELL_BUDGET_SLACK_MS } from "../run-scope";
 import { compileRunFunction, materializeRunArg, renderCallChain, renderRunArg } from "../run-code";

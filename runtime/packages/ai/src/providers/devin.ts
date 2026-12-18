@@ -1,7 +1,7 @@
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+import { classifyModel } from "@shob/catalog/compat/taxonomy";
 import {
 	AssignModelRequestSchema,
 	AssignModelResponseSchema,
@@ -26,13 +26,13 @@ import {
 	type ModelAssignment,
 	PromptCacheOptionsSchema,
 	StopReason,
-} from "@oh-my-pi/pi-catalog/discovery/devin-proto";
-import { create, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
-import { DEVIN_DEFAULT_BASE_URL, devinCliMetadata } from "@oh-my-pi/pi-catalog/wire/devin";
-import { decodeDevinUnaryMessage } from "@oh-my-pi/pi-catalog/wire/devin-proto";
-import { isRecord, logger, parseStreamingJsonThrottled, sanitizeText } from "@oh-my-pi/pi-utils";
-import { asUnsharedBytes } from "@oh-my-pi/pi-utils/bytes";
+} from "@shob/catalog/discovery/devin-proto";
+import { create, fromBinary, toBinary } from "@shob/catalog/discovery/protobuf";
+import { calculateUsageCost } from "@shob/catalog/models";
+import { DEVIN_DEFAULT_BASE_URL, devinCliMetadata } from "@shob/catalog/wire/devin";
+import { decodeDevinUnaryMessage } from "@shob/catalog/wire/devin-proto";
+import { isRecord, logger, parseStreamingJsonThrottled, sanitizeText } from "@shob/utils";
+import { asUnsharedBytes } from "@shob/utils/bytes";
 import * as AIError from "../error";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
 

@@ -2,11 +2,11 @@
  * Custom model/provider config file handle and validation.
  */
 
-import type { FluentType } from "@oh-my-pi/omptype";
-import type { Api, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { AXES } from "@oh-my-pi/pi-catalog/compat/axes";
-import { type ModelKind, servedKinds } from "@oh-my-pi/pi-catalog/types";
-import { isRecord, once } from "@oh-my-pi/pi-utils";
+import type { FluentType } from "@shob/types";
+import type { Api, ModelSpec } from "@shob/ai/types";
+import { AXES } from "@shob/catalog/compat/axes";
+import { type ModelKind, servedKinds } from "@shob/catalog/types";
+import { isRecord, once } from "@shob/utils";
 import { ConfigFile } from "./config-file";
 import type { ModelsConfig, ProviderAuthMode, ProviderDiscovery } from "./models-config-schema";
 import {

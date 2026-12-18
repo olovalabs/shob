@@ -5,7 +5,7 @@ use std::{
 	path::Path,
 };
 
-use omp_vfs::NodeKind;
+use shob_vfs::NodeKind;
 
 use super::{Code, Ftype, Gen, Loc, Sx, ftype_of, is_not_found};
 use crate::rsync::{
@@ -199,7 +199,7 @@ impl Gen<'_> {
 		if statret == 0
 			&& sx.mode() & 0o200 == 0
 			&& !self.am_root()
-			&& sx.st.as_ref().and_then(omp_vfs::Metadata::uid).is_some_and(|uid| Some(uid) == self.our_uid)
+			&& sx.st.as_ref().and_then(shob_vfs::Metadata::uid).is_some_and(|uid| Some(uid) == self.our_uid)
 		{
 			del_opts |= DEL_NO_UID_WRITE;
 		}
@@ -519,7 +519,7 @@ impl Gen<'_> {
 		}
 
 		if file.flags & FLAG_TOP_DIR != 0 && self.opts.one_file_system > 0 {
-			if let Some(dev) = real_st.as_ref().and_then(omp_vfs::Metadata::dev) {
+			if let Some(dev) = real_st.as_ref().and_then(shob_vfs::Metadata::dev) {
 				self.deleter.set_filesystem_dev(dev);
 			}
 		}
@@ -664,7 +664,7 @@ impl Gen<'_> {
 			&& sx
 				.st
 				.as_ref()
-				.and_then(omp_vfs::Metadata::mtime)
+				.and_then(shob_vfs::Metadata::mtime)
 				.is_some_and(|mtime| file.mtime - mtime < i64::from(self.opts.modify_window))
 		{
 			if self.info(Info::Skip) >= 1 {
@@ -711,7 +711,7 @@ impl Gen<'_> {
 		let real_ret = statret;
 
 		// --partial-dir basis.
-		let mut partial: Option<(Loc, omp_vfs::Metadata)> = None;
+		let mut partial: Option<(Loc, shob_vfs::Metadata)> = None;
 		if let Some(ploc) = self.partial_loc(fname) {
 			if let Ok(st) = self.stat_loc(&ploc.tree, &ploc.rel, false)
 				&& st.is_file()
@@ -722,7 +722,7 @@ impl Gen<'_> {
 		let mut fuzzy_name: Option<Vec<u8>> = None;
 		let mut basis_len: i64 = sx.st.as_ref().map_or(0, |st| st.len() as i64);
 
-		let mut early: Option<omp_vfs::File> = None;
+		let mut early: Option<shob_vfs::File> = None;
 		// A missing file with a partial-dir copy goes straight to the transfer.
 		if !(statret != 0 && partial.is_some()) {
 			if statret != 0 && !self.fuzzy_dirlist.is_empty() {
@@ -829,8 +829,8 @@ impl Gen<'_> {
 		mut fnamecmp_type: u8,
 		fuzzy_name: Option<Vec<u8>>,
 		mut basis_len: i64,
-		partial: Option<(Loc, omp_vfs::Metadata)>,
-		early: Option<omp_vfs::File>,
+		partial: Option<(Loc, shob_vfs::Metadata)>,
+		early: Option<shob_vfs::File>,
 		itemizing: bool,
 		code: Code,
 	) -> Result<(), RsyncError> {
@@ -903,7 +903,7 @@ impl Gen<'_> {
 		};
 
 		let mut backup_info: Option<BackupInfo> = None;
-		let mut copy: Option<omp_vfs::File> = None;
+		let mut copy: Option<shob_vfs::File> = None;
 		if self.opts.inplace && make_backups && fnamecmp_type == FNAMECMP_FNAME {
 			match self.inplace_backup_target(fname, loc)? {
 				Backup::Skip => return Ok(()),
@@ -985,8 +985,8 @@ impl Gen<'_> {
 		fnamecmp_type: u8,
 		xname: Option<&[u8]>,
 		basis_len: i64,
-		fd: Option<omp_vfs::File>,
-		copy: Option<&mut omp_vfs::File>,
+		fd: Option<shob_vfs::File>,
+		copy: Option<&mut shob_vfs::File>,
 		itemizing: bool,
 		code: Code,
 	) -> Result<(), RsyncError> {
@@ -1266,7 +1266,7 @@ pub(super) struct BackupInfo {
 	pub(super) fname: Vec<u8>,
 	pub(super) display: Vec<u8>,
 	/// The backup being written block by block while sums are generated.
-	pub(super) file: Option<omp_vfs::File>,
+	pub(super) file: Option<shob_vfs::File>,
 }
 
 const CAN_HARDLINK: bool = super::CAN_HARDLINK_SYMLINK;
@@ -1297,7 +1297,7 @@ fn node_kind(mode: u32, rdev: u64) -> NodeKind {
 }
 
 /// A local stat as a file-list entry (upstream make_file for a backup's attributes).
-pub(super) fn entry_from_stat(name: &[u8], st: &omp_vfs::Metadata) -> FileEntry {
+pub(super) fn entry_from_stat(name: &[u8], st: &shob_vfs::Metadata) -> FileEntry {
 	let (dirname, basename) = paths::split_name(name);
 	FileEntry {
 		dirname: std::sync::Arc::from(dirname),

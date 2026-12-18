@@ -14,14 +14,14 @@ import {
 	resolveTelemetry,
 	type StreamFn,
 	type ThinkingLevel,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import {
 	CompactionCancelledError,
 	generateHandoffFromContext,
 	renderHandoffPrompt,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, Message, Model, ServiceTier, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { logger, ptree, Snowflake } from "@oh-my-pi/pi-utils";
+} from "@shob/agent-core/compaction";
+import type { AssistantMessage, Message, Model, ServiceTier, SimpleStreamOptions } from "@shob/ai";
+import { logger, ptree, Snowflake } from "@shob/utils";
 import type { ModelRegistry } from "../../config/model-registry";
 import type { Settings } from "../../config/settings";
 import { obfuscateProviderContext } from "../../secrets/message-transform";

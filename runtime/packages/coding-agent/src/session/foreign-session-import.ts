@@ -1,4 +1,4 @@
-import { directoryExists, normalizePathForComparison } from "@oh-my-pi/pi-utils";
+import { directoryExists, normalizePathForComparison } from "@shob/utils";
 import type * as AgyStore from "./agy-session-store";
 import type * as ClaudeStore from "./claude-session-store";
 import type * as CodexStore from "./codex-session-store";
@@ -85,7 +85,7 @@ export function recordForeignSessionImport(
 	});
 }
 
-/** Import and persist one foreign session under a fresh OMP session identity. */
+/** Import and persist one foreign session under a fresh Shob session identity. */
 export async function persistForeignSession(
 	store: ForeignSessionStore,
 	info: ForeignSessionInfo,

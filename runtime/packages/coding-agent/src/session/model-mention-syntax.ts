@@ -1,5 +1,5 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import type { Model } from "@shob/ai";
+import type { Effort } from "@shob/catalog/effort";
 import { formatWireXmlTag, modelAgentRefNumber } from "../atoms/wire-reference";
 import { type ModelSpeed, parseModelSpeed } from "../config/service-tier";
 import { AUTO_THINKING, parseEffort } from "../thinking/levels";

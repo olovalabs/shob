@@ -3,7 +3,7 @@
  * than a fixed variable list (Foundry mode, AWS credential chains, Vertex ADC).
  */
 import * as fs from "node:fs";
-import { $env, $pickenv } from "@oh-my-pi/pi-utils";
+import { $env, $pickenv } from "@shob/utils";
 import { userAdcPath } from "../../providers/google-auth";
 import { isFoundryEnabled } from "../../utils/foundry";
 import { resolveAwsRegistryApiKey } from "../aws";

@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { hasFsCode, isEnoent, isRecord, toError, untilAborted } from "@oh-my-pi/pi-utils";
+import { hasFsCode, isEnoent, isRecord, toError, untilAborted } from "@shob/utils";
 import type { Browser, CDPSession, Connection, HTTPResponse, Page } from "puppeteer-core";
 import { ToolError } from "../tool-errors";
 import { replaceFileAcrossDevices, replaceFileAtomically } from "../../utils/atomic-file";
@@ -562,14 +562,14 @@ export class DownloadManager {
 		if (target === download.path) return download;
 		if (!(await savedFileAppears(download.path))) {
 			this.#tell(
-				`Chrome saved ${download.filename} at ${download.path}, which is not on this machine, so omp could not move it to ${target}.`,
+				`Chrome saved ${download.filename} at ${download.path}, which is not on this machine, so Shob could not move it to ${target}.`,
 			);
 			return download;
 		}
 		try {
 			await moveDownload(download.path, target);
 		} catch (error) {
-			this.#tell(`omp could not move ${download.path} to ${target}: ${toError(error).message}`);
+			this.#tell(`Shob could not move ${download.path} to ${target}: ${toError(error).message}`);
 			return download;
 		}
 		// The listed entry is the same object: `downloads()` shows where the file is now.

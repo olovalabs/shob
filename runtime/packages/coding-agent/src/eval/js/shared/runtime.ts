@@ -8,9 +8,9 @@ import * as util from "node:util";
 import * as vm from "node:vm";
 
 // Subpath imports only: the computer worker's readiness graph includes this runtime and must not
-// load pi_natives (verified under `--no-addons`); the `@oh-my-pi/pi-utils` barrel loads it eagerly.
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+// load shob_natives (verified under `--no-addons`); the `@shob/utils` barrel loads it eagerly.
+import * as logger from "@shob/utils/logger";
+import { isRecord } from "@shob/utils/type-guards";
 
 import type { EvalTableColumn } from "../../../tools/details/eval";
 import { type EvalDisplayOutput, evalImageMetadata } from "../../types";

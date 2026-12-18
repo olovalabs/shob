@@ -5,9 +5,11 @@ use std::path::PathBuf;
 pub(crate) const TOOL: &str = "propose_plan";
 
 pub(crate) fn native_revision(id: &str) -> bool {
-    id.strip_prefix("omp-plan-").is_some_and(|suffix| {
-        suffix.len() == 64 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
+    id.strip_prefix("shob-plan-")
+        .or_else(|| id.strip_prefix("omp-plan-"))
+        .is_some_and(|suffix| {
+            suffix.len() == 64 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
 }
 pub(crate) const PLACEHOLDER: &str = "Describe your task to generate a plan…";
 pub(crate) const REVISION_PLACEHOLDER: &str = "No, and tell Shob what to do differently";

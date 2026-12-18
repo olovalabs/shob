@@ -5,7 +5,7 @@
  *
  * @example
  * ```ts
- * import { isEnoent, isFsError } from "@oh-my-pi/pi-utils";
+ * import { isEnoent, isFsError } from "@shob/utils";
  *
  * try {
  *     return await Bun.file(path).text();

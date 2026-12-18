@@ -1,0 +1,21 @@
+{
+	"name": "@shob/types",
+	"version": "19.6.0",
+	"private": true,
+	"description": "ArkType-compatible runtime schema validation with lazy JIT compilation",
+	"license": "MIT",
+	"type": "module",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"import": "./src/index.ts"
+		},
+		"./*": {
+			"types": "./src/*.ts",
+			"import": "./src/*.ts"
+		},
+		"./*.js": "./src/*.ts"
+	}
+}

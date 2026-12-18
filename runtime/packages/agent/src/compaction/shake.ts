@@ -32,14 +32,14 @@
  * Layering mirrors `pruning.ts`: no I/O here.
  */
 
-import type { AssistantMessage, TextContent, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, TextContent, ToolCall, ToolResultMessage } from "@shob/ai";
 import {
 	compactShakeText,
 	shakeBlockRanges,
 	shakeCompactFooter,
 	shakePlaceholder,
-} from "@oh-my-pi/pi-utils/shake-text";
-import { patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
+} from "@shob/utils/shake-text";
+import { patchInputPaths } from "@shob/utils/edit-input-paths";
 import type { Tokenizer } from "../tokenizer";
 import type { AgentMessage } from "../types";
 import type { CustomMessageEntry, SessionEntry, SessionMessageEntry } from "./entries";

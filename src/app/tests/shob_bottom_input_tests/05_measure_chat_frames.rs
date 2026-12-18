@@ -569,7 +569,7 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
     let restored = conversations::restore(&transcript);
     // Parallel reads can finish in any order. Check the live calls and
     // restored read cards by ID. The fixture server verifies denied write/edit
-    // tool results at the OMP boundary, even when a call never starts in chat.
+    // tool results at the Shob boundary, even when a call never starts in chat.
     for (tool, path, expected) in [
         ("read", "alpha.txt", "113"),
         ("read", "beta.txt", "127"),
@@ -744,7 +744,7 @@ fn loopback_tool_latency_benchmark() {
             assert_eq!(answer, "x".repeat(16), "{workload}");
             match workload {
                 "short_shell" | "long_shell" => {
-                    // OMP appends a wall-time notice to runs of at least one second.
+                    // Shob appends a wall-time notice to runs of at least one second.
                     let output = results[0].trim();
                     let body = if let Some((body, timing)) = output.rsplit_once("\n[took ") {
                         let seconds = timing.strip_suffix("s]").unwrap().parse::<f64>().unwrap();
@@ -897,7 +897,7 @@ fn loopback_tool_workflow_benchmark() {
 }
 
 #[test]
-#[ignore = "requires an authorized Antigravity test account in the OMP credential store"]
+#[ignore = "requires an authorized Antigravity test account in the Shob credential store"]
 fn live_native_antigravity_smoke() {
     use agent_bridge::AgentEvent;
     use std::time::{Duration, Instant};

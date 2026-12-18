@@ -1,14 +1,14 @@
-import type { ResolvedThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+import type { ResolvedThinkingLevel } from "@shob/agent-core/thinking";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import { Effort, STANDARD_EFFORTS, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import { ThinkingLevel } from "@shob/agent-core/thinking";
+import { Effort, STANDARD_EFFORTS, THINKING_EFFORTS } from "@shob/catalog/effort";
 import {
 	clampThinkingLevelForModel,
 	getSupportedEfforts,
 	getSupportedStandardEfforts,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
+} from "@shob/catalog/model-thinking";
+import { routedModelsAreEqual } from "@shob/catalog/models";
+import type { Model } from "@shob/catalog/types";
 
 /**
  * Metadata used to render thinking selector values in the coding-agent UI.

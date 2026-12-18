@@ -26,7 +26,7 @@
 //! # Example
 //!
 //! ```
-//! use omp_shell::bash::syntax::{CommandKind, Features, parse_all};
+//! use shob_shell::bash::syntax::{CommandKind, Features, parse_all};
 //!
 //! let prog = parse_all(b"for i in 1 2; do echo $i; done\n", Features::NONE).unwrap();
 //! let list = prog.commands[0].list();
@@ -101,7 +101,7 @@ pub fn parse_all(src: &[u8], feat: Features) -> Result<Program, ParseError> {
 /// # Example
 ///
 /// ```
-/// use omp_shell::bash::syntax::repair_heredoc_continuations;
+/// use shob_shell::bash::syntax::repair_heredoc_continuations;
 ///
 /// let src = b"git commit -F - <<'EOF' && \\\nfix(js): x\nEOF\ngit push\n";
 /// let fixed = repair_heredoc_continuations(src).unwrap();

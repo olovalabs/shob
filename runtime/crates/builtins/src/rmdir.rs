@@ -152,7 +152,7 @@ fn reject_trimmed_component(dir: &OsStr, resolved: &Path) -> io::Result<()> {
 	if operand.starts_with(br"\\?\") || operand.starts_with(br"\??\") {
 		return Ok(());
 	}
-	if omp_vfs::is_virtual_path(resolved) {
+	if shob_vfs::is_virtual_path(resolved) {
 		return Ok(());
 	}
 	let joined = resolved.as_os_str().as_encoded_bytes();
@@ -160,7 +160,7 @@ fn reject_trimmed_component(dir: &OsStr, resolved: &Path) -> io::Result<()> {
 	if !trimmable(operand) && (verbatim || !trimmable(joined)) {
 		return Ok(());
 	}
-	Err(omp_vfs::invalid_argument())
+	Err(shob_vfs::invalid_argument())
 }
 
 /// Whether a component of `path` would lose a trailing dot or space to Win32
@@ -182,7 +182,7 @@ fn reject_dot_component(host: &Host, dir: &OsStr) -> io::Result<()> {
 	let trimmed = &bytes[..end];
 	let start = trimmed.iter().rposition(is_separator).map_or(0, |i| i + 1);
 	let refusal = match &trimmed[start..] {
-		b"." => omp_vfs::invalid_argument(),
+		b"." => shob_vfs::invalid_argument(),
 		b".." => io::Error::new(io::ErrorKind::DirectoryNotEmpty, "Directory not empty"),
 		_ => return Ok(()),
 	};
@@ -194,7 +194,7 @@ fn reject_dot_component(host: &Host, dir: &OsStr) -> io::Result<()> {
 		unsafe { OsStr::from_encoded_bytes_unchecked(&trimmed[..start]) }
 	};
 	if !host.fs().metadata(host.resolve(parent))?.is_dir() {
-		return Err(omp_vfs::not_a_directory());
+		return Err(shob_vfs::not_a_directory());
 	}
 	Err(refusal)
 }

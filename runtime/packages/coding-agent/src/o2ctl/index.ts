@@ -1,5 +1,5 @@
 /** `o2ctl`: the embedded shell's control command, dispatching to its enabled namespaces. */
-import type { ShellCommandRequest, ShellCommandResult } from "@oh-my-pi/pi-natives";
+import type { ShellCommandRequest, ShellCommandResult } from "@shob/natives";
 import type { ToolSession } from "../tools";
 import { MCP_USAGE, runMcpCommand } from "./mcp";
 import { canManageServices, runServicesCommand, SERVICES_USAGE } from "./services";

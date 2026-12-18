@@ -16,13 +16,13 @@ import {
 	type FetchImpl,
 	type Usage,
 	withOAuthAccess,
-} from "@oh-my-pi/pi-ai";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { $env, asRecord, readSseJson, tryParseJson } from "@oh-my-pi/pi-utils";
-import { chromeUserAgent } from "@oh-my-pi/pi-utils/headers";
+} from "@shob/ai";
+import { streamOpenAICompletions } from "@shob/ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@shob/ai/providers/openai-responses";
+import { buildModel } from "@shob/catalog/build";
+import type { Model, ModelSpec } from "@shob/catalog/types";
+import { $env, asRecord, readSseJson, tryParseJson } from "@shob/utils";
+import { chromeUserAgent } from "@shob/utils/headers";
 import type { PerplexityRequest, PerplexitySearchResult } from "../../../web/search/types";
 import type { SearchCitation, SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";

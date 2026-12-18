@@ -1,6 +1,6 @@
-import type { Context, Model, Tool } from "@oh-my-pi/pi-ai";
-import { stopsOutputAtContextWindow } from "@oh-my-pi/pi-catalog/compat/output-limits";
-import { stringifyJson } from "@oh-my-pi/pi-utils";
+import type { Context, Model, Tool } from "@shob/ai";
+import { stopsOutputAtContextWindow } from "@shob/catalog/compat/output-limits";
+import { stringifyJson } from "@shob/utils";
 import { findRequestUsageAnchor, usageTailStart } from "./compaction/transcript-tokens";
 import type { Tokenizer } from "./tokenizer";
 

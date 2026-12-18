@@ -1,6 +1,6 @@
 mod common;
 
-use omp_edit::{
+use shob_edit::{
 	EditMode,
 	modes::apply_patch::{parse_apply_patch, parse_apply_patch_streaming},
 };

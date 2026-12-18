@@ -6,8 +6,8 @@
  * top while letting explicit namespaces (`@m:`, `@chat:`, …)
  * and unambiguous strong matches shine cleanly.
  */
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { RichTextAtom, TspPickerColumn, TspPickerGroup, TspPickerItem } from "@oh-my-pi/pi-wire";
+import type { Effort } from "@shob/catalog/effort";
+import type { RichTextAtom, TspPickerColumn, TspPickerGroup, TspPickerItem } from "@shob/wire";
 import type { ModelSpeed } from "../../config/service-tier";
 import type { ModelMentionModifier } from "../../session/model-mention-syntax";
 import type { AutocompleteItem } from "../autocomplete";

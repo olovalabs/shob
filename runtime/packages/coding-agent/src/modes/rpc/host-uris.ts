@@ -1,4 +1,4 @@
-import { Snowflake } from "@oh-my-pi/pi-utils";
+import { Snowflake } from "@shob/utils";
 import { type HostRequestHandlers, registerHostRequest } from "./host-request";
 import { InternalUrlRouter, posixCksum, RemoteEditConflictError } from "../../internal-urls";
 import type {
@@ -124,7 +124,7 @@ export class RpcHostUriBridge {
 			if (!/^[a-z][a-z0-9+.-]*$/.test(scheme)) {
 				throw new Error(`Host URI scheme contains invalid characters: ${raw.scheme}`);
 			}
-			// Built-in schemes are OMP-owned: a host shadowing one would change its semantics for
+			// Built-in schemes are Shob-owned: a host shadowing one would change its semantics for
 			// the whole process, and `clear()` would then delete it for later sessions.
 			if (this.#router.isBuiltin(scheme)) {
 				throw new Error(`Host URI scheme is reserved by OMP: ${scheme}://`);

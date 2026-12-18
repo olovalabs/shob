@@ -11,7 +11,7 @@ on:
 
 jobs:
   runtime-drift:
-    name: Check for OMP updates
+    name: Check for upstream runtime updates
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -27,9 +27,9 @@ jobs:
           read -r head _ <<< "$remote"
           [[ $head =~ ^[0-9a-f]{40}$ ]]
           if [[ $head == "${pin[1]}" ]]; then
-            echo "Shob is pinned to OMP's current HEAD (\`$head\`)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Shob is pinned to the upstream runtime HEAD (\`$head\`)." >> "$GITHUB_STEP_SUMMARY"
           else
-            printf 'OMP update available: [%s…%s](%s/compare/%s...%s)\n' \
+            printf 'Upstream update available: [%s…%s](%s/compare/%s...%s)\n' \
               "${pin[1]:0:12}" "${head:0:12}" "$upstream" "${pin[1]}" "$head" >> "$GITHUB_STEP_SUMMARY"
           fi
 

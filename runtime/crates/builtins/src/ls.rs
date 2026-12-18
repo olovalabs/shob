@@ -23,7 +23,7 @@ use clap::{
 	Arg, ArgAction, ArgMatches, Command,
 	builder::{NonEmptyStringValueParser, PossibleValue, ValueParser},
 };
-use omp_vfs::{BlockingFs, DirEntry, FileId, FileType, Metadata, ReadDir};
+use shob_vfs::{BlockingFs, DirEntry, FileId, FileType, Metadata, ReadDir};
 #[cfg(unix)]
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
@@ -49,7 +49,7 @@ use std::{
 	path::Path,
 };
 
-use omp_vfs::{BlockingFs, FileType, Metadata};
+use shob_vfs::{BlockingFs, FileType, Metadata};
 use rustc_hash::FxHashMap;
 
 use super::PathData;
@@ -563,9 +563,9 @@ impl<'a> StyleManager<'a> {
 		let fs = path.fs();
 		let mut target = fs.read_link(&path.fs_path).ok()?;
 		if target.is_relative()
-			&& let Some(parent) = omp_vfs::parent_path(&path.fs_path)
+			&& let Some(parent) = shob_vfs::parent_path(&path.fs_path)
 		{
-			target = omp_vfs::join_path(parent, &target);
+			target = shob_vfs::join_path(parent, &target);
 		}
 
 		match fs.metadata(&target) {
@@ -2651,7 +2651,7 @@ mod tests {
 mod file_flags {
 	use std::os::darwin::fs::MetadataExt;
 
-	use omp_vfs::Metadata;
+	use shob_vfs::Metadata;
 
 	/// Whether `-O` exists here: this target's `stat` reports `st_flags`.
 	pub(super) const SUPPORTED: bool = true;
@@ -2760,7 +2760,7 @@ mod file_flags {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod file_flags {
-	use omp_vfs::Metadata;
+	use shob_vfs::Metadata;
 
 	/// `-O` needs `st_flags` in `stat`: no other target's `uu_app` defines the
 	/// option, so `Config::file_flags` never becomes true.
@@ -2792,7 +2792,7 @@ use std::{
 
 use glob::MatchOptions;
 
-use omp_vfs::{DirEntry, Metadata};
+use shob_vfs::{DirEntry, Metadata};
 #[cfg(unix)]
 use rustc_hash::FxHashMap;
 #[cfg(unix)]
@@ -3623,8 +3623,8 @@ fn display_item_name(
 					// We get the absolute path to be able to construct PathData with valid
 					// Metadata. This is because relative symlinks will fail to get_metadata.
 					let absolute_target = if target_path.is_relative() {
-						match omp_vfs::parent_path(path.path()) {
-							Some(p) => &omp_vfs::join_path(p, &target_path),
+						match shob_vfs::parent_path(path.path()) {
+							Some(p) => &shob_vfs::join_path(p, &target_path),
 							None => &target_path,
 						}
 					} else {
@@ -4078,7 +4078,7 @@ fn create_hyperlink(name: &OsStr, path: &PathData) -> OsString {
 
 	let absolute_path = path.fs().canonicalize(&path.fs_path).unwrap_or_default();
 	// A virtual path is already a URL; host `file://` links name local files.
-	let is_virtual = omp_vfs::is_virtual_path(&absolute_path);
+	let is_virtual = shob_vfs::is_virtual_path(&absolute_path);
 	let mut ret = OsString::with_capacity(
 		osc_8_head.len()
 			+ file_scheme.len()
@@ -5719,7 +5719,7 @@ fn depth_first_list(
 				// preopened root.  Fall back to "." so the entry still
 				// appears with valid metadata instead of an error.
 				{
-					let dotdot = omp_vfs::join_path(path_data.path(), Path::new(".."));
+					let dotdot = shob_vfs::join_path(path_data.path(), Path::new(".."));
 					#[cfg(target_os = "wasi")]
 					let dotdot = if fs.metadata(config.runtime.paths.resolve(&dotdot)).is_err() {
 						path_data.path().into()
@@ -5745,7 +5745,7 @@ fn depth_first_list(
 			Ok(dir_entry) => {
 				if should_display(&dir_entry, config) {
 					buf.push(PathData::new(
-						omp_vfs::join_path(path_data.path(), Path::new(&dir_entry.file_name())).into(),
+						shob_vfs::join_path(path_data.path(), Path::new(&dir_entry.file_name())).into(),
 						Some(dir_entry),
 						None,
 						config,

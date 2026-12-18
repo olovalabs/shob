@@ -8,8 +8,8 @@
  * later request.
  */
 import { basename } from "node:path";
-import type { AssistantMessage, Usage } from "@oh-my-pi/pi-ai";
-import { rawHttpRequestDumpPath } from "@oh-my-pi/pi-ai/utils/http-inspector";
+import type { AssistantMessage, Usage } from "@shob/ai";
+import { rawHttpRequestDumpPath } from "@shob/ai/utils/http-inspector";
 import type { SessionEntry } from "./session-entries";
 
 export const PROVIDER_REFUSAL_CUSTOM_TYPE = "provider_refusal";
@@ -102,7 +102,7 @@ export function formatRefusalReport(message: AssistantMessage): string {
 	const dump = rawHttpRequestDumpPath(message.errorMessage ?? "");
 	const timing = refusalTiming(message);
 	const lines = [
-		"omp refusal report",
+		"Shob refusal report",
 		`request-id: ${message.requestId?.trim() || "not reported by the provider"}`,
 		...(message.responseId ? [`message-id: ${message.responseId}`] : []),
 		`client call start (UTC): ${new Date(message.timestamp).toISOString()}`,

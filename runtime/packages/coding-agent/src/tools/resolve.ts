@@ -1,8 +1,8 @@
 /** Staged-action commands, as bash commands (`resolve "<reason>"`) or tools: `resolve`/`reject` apply/discard the pending
  *  preview, `propose` submits the plan; the preview reminder and plan-mode prompt teach the call shape, not the system prompt. */
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolResult, CustomMessage } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, isRecord, prompt } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import type { AgentTool, AgentToolResult, CustomMessage } from "@shob/agent-core";
+import { errorMessage, isRecord, prompt } from "@shob/utils";
 import resolveReminderPrompt from "../prompts/system/resolve-reminder.md" with { type: "text" };
 import resolveUnsatisfiedPrompt from "../prompts/system/resolve-unsatisfied.md" with { type: "text" };
 import type { Tool, ToolSession } from ".";

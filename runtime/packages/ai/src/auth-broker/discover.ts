@@ -19,7 +19,7 @@ import {
 	logger,
 	MAIN_CONFIG_FILENAMES,
 	parseFlag,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import { YAML } from "bun";
 import {
 	type AuthAccountPolicies,

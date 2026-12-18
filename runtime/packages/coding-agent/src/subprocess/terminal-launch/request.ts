@@ -3,7 +3,7 @@ import {
 	type Env,
 	isHerdrDesktopTerminal,
 	type MultiplexerId,
-} from "@oh-my-pi/pi-tui/driver/mux/detect";
+} from "@shob/text-ui/driver/mux/detect";
 import { terminalLaunchCapabilities } from "./providers";
 import type {
 	TerminalLaunchMultiplexer,

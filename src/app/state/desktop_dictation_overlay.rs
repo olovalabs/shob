@@ -471,7 +471,7 @@ impl AppState {
                                     )
                                     .await
                                 } else {
-                                    crate::pi_tasks::clean_up_dictation(
+                                    crate::agent_tasks::clean_up_dictation(
                                         cwd,
                                         agent.provider,
                                         agent.id,

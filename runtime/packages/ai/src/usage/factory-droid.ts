@@ -1,7 +1,7 @@
-import { quotaTierFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { factoryDroidApiBaseUrl, factoryDroidClientHeaders } from "@oh-my-pi/pi-catalog/wire/factory-droid";
+import { quotaTierFor } from "@shob/catalog/compat/behavior";
+import type { FetchImpl } from "@shob/catalog/types";
+import { toNumber } from "@shob/catalog/utils";
+import { factoryDroidApiBaseUrl, factoryDroidClientHeaders } from "@shob/catalog/wire/factory-droid";
 import { ProviderHttpError } from "../error";
 import type {
 	CredentialRankingContext,

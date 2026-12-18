@@ -8,8 +8,8 @@
  * invalidates everything captured before it: timers, the settling check and an in-flight recap, so
  * a late reply can never be announced.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@shob/agent-core";
+import { logger, prompt } from "@shob/utils";
 import { combine } from "../config/registry";
 import { cfgRecap } from "../modes/settings";
 import idleRecapPrompt from "../prompts/system/recap-user.md" with { type: "text" };

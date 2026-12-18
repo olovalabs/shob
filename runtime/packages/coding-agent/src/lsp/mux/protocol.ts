@@ -10,7 +10,7 @@
  * methods below.
  */
 import type { UnitScope } from "../../daemon/daemon-types";
-import { stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { stableStringifyJson } from "@shob/utils";
 import { TOOL_TIMEOUTS } from "../../tools/tool-timeouts";
 
 /** Daemon unit kind and `call` module name. */

@@ -6,7 +6,7 @@
  * catalog not loaded yet is fetched in the async pass (never waiting on
  * servers still connecting). URI templates are skipped: they need arguments.
  */
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 import { MENTIONABLE_PRELUDES, preludeMentionUrl } from "../../../eval/mentionable-preludes";
 import { MCPManager, type MCPManagerApi } from "../../../mcp/manager";
 import { FuzzyQuery, FuzzyText } from "../../../utils/fuzzy";

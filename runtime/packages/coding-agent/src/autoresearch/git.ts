@@ -1,6 +1,6 @@
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { slugify } from "@oh-my-pi/pi-utils";
+import type { VcsGitRepo } from "@shob/natives";
+import * as vcs from "@shob/natives/vcs";
+import { slugify } from "@shob/utils";
 import type { ExtensionAPI } from "../extensibility/extensions";
 import { normalizePathSpec } from "./helpers";
 

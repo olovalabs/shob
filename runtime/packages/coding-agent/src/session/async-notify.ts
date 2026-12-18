@@ -10,7 +10,7 @@
  * {@link buildAsyncNotifyBatchMessage} folds whatever queued between two
  * injections into one message.
  */
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@shob/utils";
 import { ASYNC_NOTIFY_MESSAGE_TYPE, type AsyncNotifyDetails, type AsyncNotifyReport } from "./transcript/messages";
 import { NOTIFY_MAX_LINES, type NotifyBatch } from "../async/notify";
 import asyncNotifyTemplate from "../prompts/tools/async-notify.md" with { type: "text" };

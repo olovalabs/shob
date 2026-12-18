@@ -34,8 +34,8 @@ pub enum Fd {
 	/// An operating-system handle: a regular file, either end of a pipe, a
 	/// terminal, a socket, or the null device.
 	File(std::fs::File),
-	/// A file owned by a `omp_vfs` provider, with no native handle.
-	Vfs(omp_vfs::File),
+	/// A file owned by a `shob_vfs` provider, with no native handle.
+	Vfs(shob_vfs::File),
 }
 
 impl Fd {
@@ -66,10 +66,10 @@ impl From<std::fs::File> for Fd {
 	}
 }
 
-impl From<omp_vfs::File> for Fd {
+impl From<shob_vfs::File> for Fd {
 	/// A provider file reporting a native handle becomes [`Fd::File`], so
 	/// the extras see what that handle is; anything else stays virtual.
-	fn from(file: omp_vfs::File) -> Self {
+	fn from(file: shob_vfs::File) -> Self {
 		match file.into_native() {
 			Ok(native) => Self::File(native),
 			Err(file) => Self::Vfs(file),
@@ -126,8 +126,8 @@ pub(crate) trait Stream: Read + Write + Send {
 pub(crate) enum OpenFile {
 	/// A native handle (regular file, pipe end, terminal, device).
 	File(Arc<std::fs::File>),
-	/// A `omp_vfs` provider file without a native handle.
-	Vfs(Arc<omp_vfs::File>),
+	/// A `shob_vfs` provider file without a native handle.
+	Vfs(Arc<shob_vfs::File>),
 	/// An in-process stream.
 	Stream(SharedStream),
 }
@@ -190,7 +190,7 @@ impl OpenFile {
 	}
 
 	/// The provider file behind this open file, if any.
-	pub fn as_vfs(&self) -> Option<&omp_vfs::File> {
+	pub fn as_vfs(&self) -> Option<&shob_vfs::File> {
 		if let Self::Vfs(file) = self { Some(file) } else { None }
 	}
 
@@ -329,9 +329,9 @@ impl From<std::fs::File> for OpenFile {
 	}
 }
 
-impl From<omp_vfs::File> for OpenFile {
+impl From<shob_vfs::File> for OpenFile {
 	/// A provider file that turns out to be a native handle is kept as one.
-	fn from(file: omp_vfs::File) -> Self {
+	fn from(file: shob_vfs::File) -> Self {
 		match file.into_native() {
 			Ok(native) => native.into(),
 			Err(file) => Self::Vfs(Arc::new(file)),
@@ -453,7 +453,7 @@ pub(crate) fn is_pipe(file: &std::fs::File) -> bool {
 }
 
 /// Whether `file` is a Windows pipe, so a read of it can block with no
-/// pollable descriptor (see [`omp_vfs::wait_pipe_readable`]).
+/// pollable descriptor (see [`shob_vfs::wait_pipe_readable`]).
 ///
 /// `GetFileType` answers `FILE_TYPE_PIPE` for sockets too; that misclassification
 /// is harmless because the readiness probe treats any peek failure as ready.

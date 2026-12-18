@@ -1,5 +1,5 @@
-import { type AgentMessage, ASIDE_MESSAGE_COMMIT, ASIDE_MESSAGE_DISCARD } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, logger, toError } from "@oh-my-pi/pi-utils";
+import { type AgentMessage, ASIDE_MESSAGE_COMMIT, ASIDE_MESSAGE_DISCARD } from "@shob/agent-core";
+import { errorMessage, logger, toError } from "@shob/utils";
 
 /** Rejection message for a queued entry whose dispatcher's `isStale` dropped it. */
 export function yieldQueueStaleMessage(kind: string): string {

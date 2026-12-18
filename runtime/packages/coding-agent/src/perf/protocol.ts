@@ -37,7 +37,7 @@ export interface PerfStall {
 export interface PerfWindow {
 	v: 1;
 	pid: number;
-	/** `main`, or the worker's CLI selector without `__omp_worker_` (`subagent`, `js_eval`, …). */
+	/** `main`, or the worker's CLI selector without `__shob_worker_` (`subagent`, `js_eval`, …). */
 	thread: string;
 	/** omp version of the sampled process. */
 	build: string;

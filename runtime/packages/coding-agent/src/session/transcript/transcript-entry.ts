@@ -1,6 +1,6 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { createCustomMessage } from "@oh-my-pi/pi-agent-core/compaction/messages";
-import type { ImageContent, MessageAttribution, UserContentBlock } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@shob/agent-core";
+import { createCustomMessage } from "@shob/agent-core/compaction/messages";
+import type { ImageContent, MessageAttribution, UserContentBlock } from "@shob/ai";
 import {
 	type CustomMessage,
 	type CustomMessageContent,

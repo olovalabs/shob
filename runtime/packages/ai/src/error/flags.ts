@@ -1,5 +1,5 @@
-import { STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import { isTransientErrnoCode, isUnexpectedSocketCloseMessage } from "@oh-my-pi/pi-utils/fetch-retry";
+import { STANDARD_EFFORTS } from "@shob/catalog/effort";
+import { isTransientErrnoCode, isUnexpectedSocketCloseMessage } from "@shob/utils/fetch-retry";
 import type { Api, AssistantMessage, Usage } from "../types";
 import { AwsCredentialsError } from "./aws";
 import {

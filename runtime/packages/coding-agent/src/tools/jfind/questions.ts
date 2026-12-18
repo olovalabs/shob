@@ -6,10 +6,10 @@
  * State objects are built with alphabetically ordered keys, so the wire bytes
  * are deterministic.
  */
-import { type JsonValue, judgeQuestions, type NoulQuestion, renderQuestion } from "@oh-my-pi/pi-ai";
-import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
-import { prompt } from "@oh-my-pi/pi-utils";
-import { MAX_SPOTLIGHT_BODY_BYTES } from "@oh-my-pi/pi-wire";
+import { type JsonValue, judgeQuestions, type NoulQuestion, renderQuestion } from "@shob/ai";
+import { countTokens, Encoding } from "@shob/natives";
+import { prompt } from "@shob/utils";
+import { MAX_SPOTLIGHT_BODY_BYTES } from "@shob/wire";
 import questionFile from "../../prompts/judge/find.json" with { type: "json" };
 import spotlightProbe from "../../prompts/tools/find-spotlight-probe.md" with { type: "text" };
 import spotlightTask from "../../prompts/tools/find-spotlight-task.md" with { type: "text" };

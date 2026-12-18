@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { InternalUrlRouter } from "../internal-urls";
 
 /** Minimal session contract needed to keep and locate session-owned media files under `local://`. */

@@ -150,7 +150,7 @@ write_file(
 # `:syntax_set` genrule output are separate targets embedded as compile data.
 # index.js/index.d.ts are committed, so artifact builds never need the napi CLI.
 rust_shared_library(
-    name = "pi_natives",
+    name = "shob_natives",
     lint_config = "//bazel/lints:workspace_lints",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
@@ -264,7 +264,7 @@ rust_test(
 
 rust_test(
     name = "pi_natives_test",
-    crate = ":pi_natives",
+    crate = ":shob_natives",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro_dev = True),
     deps = all_crate_deps(normal_dev = True) + [

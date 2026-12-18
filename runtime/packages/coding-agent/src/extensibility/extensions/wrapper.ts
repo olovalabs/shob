@@ -7,10 +7,10 @@ import {
 	type AgentToolResult,
 	type AgentToolUpdateCallback,
 	type ToolLoadMode,
-} from "@oh-my-pi/pi-agent-core";
-import type { ComputerSafetyCheck, Static, TSchema, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { prompt, sanitizeText, untilAborted, toError } from "@oh-my-pi/pi-utils";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+} from "@shob/agent-core";
+import type { ComputerSafetyCheck, Static, TSchema, UserContentBlock } from "@shob/ai";
+import { prompt, sanitizeText, untilAborted, toError } from "@shob/utils";
+import type { Theme } from "@shob/text-ui/theme/contract";
 import { extensionTheme } from "./theme";
 import nativeDelegationTemplate from "../../prompts/tools/native-delegation.md" with { type: "text" };
 import {

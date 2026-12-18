@@ -2,7 +2,7 @@
  * Session-event forwarding for RPC mode: stamps message lifecycle frames with a
  * `messageId` and applies the host's `set_event_filter` selection.
  */
-import type { AssistantMessage, AssistantMessageEvent } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent } from "@shob/ai";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { toWireEvent, type WireSessionEvent } from "../../session/loop-end-wire";
 import type {

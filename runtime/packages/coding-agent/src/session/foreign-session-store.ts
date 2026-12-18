@@ -1,7 +1,7 @@
-import type { Usage } from "@oh-my-pi/pi-ai";
+import type { Usage } from "@shob/ai";
 import type { SessionManager } from "./session-manager";
 
-/** Zero usage for imported assistant messages: foreign transcripts do not record token accounting OMP can trust. */
+/** Zero usage for imported assistant messages: foreign transcripts do not record token accounting Shob can trust. */
 export function emptyForeignUsage(): Usage {
 	return {
 		input: 0,
@@ -36,6 +36,6 @@ export interface ForeignSessionStore {
 	readonly source: ForeignSessionSource;
 	/** Lists source sessions without parsing complete transcripts. */
 	list(): Promise<ForeignSessionInfo[]>;
-	/** Converts one source session into a non-persistent OMP session. */
+	/** Converts one source session into a non-persistent Shob session. */
 	load(session: ForeignSessionInfo): Promise<SessionManager>;
 }

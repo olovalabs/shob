@@ -3,7 +3,7 @@ mod common;
 use std::{collections::HashMap, path::Path};
 
 use common::Workspace;
-use omp_edit::{
+use shob_edit::{
 	EditMode,
 	diff_string::{CompactDiffOptions, build_compact_diff_preview},
 	modes::{
@@ -188,7 +188,7 @@ fn check_apply(source: &str, case_name: &str, call: &Value) {
 fn legacy_parser_and_applier_cases_match_byte_for_byte() {
 	// The Lua boundary-repair cases need a grammar; Lua's is downloaded on
 	// demand in production, so link the native crate instead.
-	omp_ast::language::wasm_grammars::LUA.register(tree_sitter_lua::LANGUAGE.into());
+	shob_ast::language::wasm_grammars::LUA.register(tree_sitter_lua::LANGUAGE.into());
 	let mut covered_names = 0_usize;
 	let mut calls = 0_usize;
 	// Every mismatch is collected, so one run reports all of them.
@@ -290,8 +290,8 @@ fn compact_diff_preview_matches_all_diff_preview_cases() {
 
 #[test]
 fn snapshot_store_matches_snapshot_contract_cases() {
-	let path = omp_edit::Location::Disk("/tmp/__hashline-snapshots__.ts".into());
-	let other = omp_edit::Location::Disk("/tmp/__hashline-other__.ts".into());
+	let path = shob_edit::Location::Disk("/tmp/__hashline-snapshots__.ts".into());
+	let other = shob_edit::Location::Disk("/tmp/__hashline-other__.ts".into());
 
 	let store = EditStore::new();
 	let text = "L1\nL2\nL3\n";
@@ -344,7 +344,7 @@ fn snapshot_store_matches_snapshot_contract_cases() {
 	let early = wide.record(&path, "first\n", None);
 	for index in 0..100 {
 		wide.record(
-			&omp_edit::Location::Disk(format!("/w/other-{index}.ts").into()),
+			&shob_edit::Location::Disk(format!("/w/other-{index}.ts").into()),
 			&format!("content {index}\n"),
 			None,
 		);
@@ -369,7 +369,7 @@ fn snapshot_store_matches_snapshot_contract_cases() {
 	assert!(mutating.by_hash(&other, &keep).is_none());
 
 	let relocating = EditStore::new();
-	let destination = omp_edit::Location::Disk("/tmp/__hashline-dest__.ts".into());
+	let destination = shob_edit::Location::Disk("/tmp/__hashline-dest__.ts".into());
 	let moved = relocating.record(&path, "A\n", Some(&[1]));
 	relocating.relocate(&path, &destination);
 	assert!(
@@ -1350,7 +1350,7 @@ fn preview_for(
 	workspace: &Workspace,
 	input: String,
 	finished: bool,
-) -> omp_edit::session::PreviewBatch {
+) -> shob_edit::session::PreviewBatch {
 	let mut session = workspace.session();
 	session.set_args_json(&json!({ "input": input }).to_string());
 	if finished {

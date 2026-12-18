@@ -1,7 +1,7 @@
 import { type ElidedRange, formatSingleLine } from "./details/read";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { countNewlines } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@shob/agent-core";
+import { countNewlines } from "@shob/utils";
 import { getEditStore } from "../edit/store";
 import { formatHashlineHeader, formatNumberedLines, splitAddressableFileLines } from "./hashline-format";
 import { normalizeToLF } from "../edit/normalize";
@@ -27,7 +27,7 @@ import { formatPathRelativeToCwd } from "./path-utils";
 import { type LineRange } from "./line-ranges";
 import type { ReadToolDetails, ReadTruncationStats } from "./details/read";
 import { isRawSelector, type ParsedSelector, resolveTailSelector, selToOffsetLimit } from "./read-selector";
-import { formatBytes } from "@oh-my-pi/pi-utils";
+import { formatBytes } from "@shob/utils";
 import { shortenPath } from "../utils/render-utils";
 import { ToolError } from "./tool-errors";
 import { resolveArtifactSpillThreshold, resolveInlineByteCapBudget, type TruncationMetaInput } from "./output-meta";

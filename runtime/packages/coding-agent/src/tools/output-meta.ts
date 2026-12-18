@@ -10,9 +10,9 @@ import type {
 	AgentToolExecFn,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@oh-my-pi/pi-agent-core";
-import type { UserContentBlock } from "@oh-my-pi/pi-ai";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+} from "@shob/agent-core";
+import type { UserContentBlock } from "@shob/ai";
+import { isRecord, logger } from "@shob/utils";
 import type { Setting } from "../config/registry";
 import type { Settings } from "../config/settings";
 

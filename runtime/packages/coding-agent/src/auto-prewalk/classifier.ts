@@ -4,8 +4,8 @@
  * throughout (`primary`), or nowhere (`direct`). Not a difficulty classifier (see `auto-thinking/classifier.ts`); it
  * trusts only calibrated native probabilities, so no prompted or on-device model stands in for the native judge.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type ChoiceAnswer, judgeQuestions } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@shob/agent-core";
+import { type ChoiceAnswer, judgeQuestions } from "@shob/ai";
 import { titleTextFromSkillPrompt } from "../session/transcript/skill-title-input";
 import { textContent } from "../session/transcript/transcript-entry";
 import { assistantText } from "../modes/view-model/overlays/copy-targets";

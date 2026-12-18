@@ -1,4 +1,4 @@
-import type { ToolChoice } from "@oh-my-pi/pi-ai";
+import type { ToolChoice } from "@shob/ai";
 
 // ── Callback types ──────────────────────────────────────────────────────────
 

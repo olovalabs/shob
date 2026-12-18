@@ -1,14 +1,14 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import {
 	BINARY_SNIFF_BYTES,
 	errorMessage,
@@ -19,7 +19,7 @@ import {
 	prompt,
 	untilAborted,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
+} from "@shob/utils";
 import {
 	type ArchiveMemberContent,
 	archiveFormatFromPath,
@@ -29,8 +29,8 @@ import {
 	parseArchivePathCandidates,
 	readArchiveEntries,
 	writeArchive,
-} from "@oh-my-pi/pi-utils/ar";
-import { assertNotHeldOpen } from "@oh-my-pi/pi-utils/held-file";
+} from "@shob/utils/ar";
+import { assertNotHeldOpen } from "@shob/utils/held-file";
 import { readSnapshot } from "../commit/selective/journal";
 import { detectLineEnding, normalizeToLF, restoreLineEndings } from "../edit/normalize";
 import { InternalUrlRouter, sessionResolveContext, sessionWriteContext } from "../internal-urls";
@@ -210,7 +210,7 @@ function readProjectionPayloadLength(content: string): number | undefined {
 }
 
 /**
- * Refuse content that ends in an omp read truncation/column-cap notice when it would create an
+ * Refuse content that ends in a Shob read truncation/column-cap notice when it would create an
  * incomplete file or replace the source (`readCurrent`, `undefined` when absent) with less of it.
  */
 async function assertCompleteReadProjection(
@@ -227,7 +227,7 @@ async function assertCompleteReadProjection(
 	if (currentContent === undefined) {
 		// No source to discard, but the new file would be a silently incomplete copy ending in the notice.
 		throw new ToolError(
-			`Refusing to create '${displayPath}' from an incomplete read projection: the content ends with an omp read truncation notice, so the new file would be missing the omitted content and contain the notice. Re-read the omitted ranges and write the complete file.`,
+			`Refusing to create '${displayPath}' from an incomplete read projection: the content ends with a Shob read truncation notice, so the new file would be missing the omitted content and contain the notice. Re-read the omitted ranges and write the complete file.`,
 		);
 	}
 	// A column-cap notice (or a truncation notice carrying the column clause) proves the page lossy
@@ -239,8 +239,8 @@ async function assertCompleteReadProjection(
 	}
 	throw new ToolError(
 		columnCut
-			? `Refusing to overwrite '${displayPath}' with an incomplete read projection: the content ends with an omp read column-cap notice, so its cut lines would replace the full ones. Re-read the cut lines in raw mode and write the complete file, or use edit for a partial change.`
-			: `Refusing to overwrite '${displayPath}' with an incomplete read projection: the content ends with an omp read truncation notice and covers less than the current source, so it would discard unseen content. Re-read the omitted ranges and write the complete file, or use edit for a partial change.`,
+			? `Refusing to overwrite '${displayPath}' with an incomplete read projection: the content ends with a Shob read column-cap notice, so its cut lines would replace the full ones. Re-read the cut lines in raw mode and write the complete file, or use edit for a partial change.`
+			: `Refusing to overwrite '${displayPath}' with an incomplete read projection: the content ends with a Shob read truncation notice and covers less than the current source, so it would discard unseen content. Re-read the omitted ranges and write the complete file, or use edit for a partial change.`,
 	);
 }
 
@@ -819,7 +819,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 				};
 			};
 
-			// Editor-visible paths go through the ACP bridge; internal artifacts (local:// plans) are OMP's.
+			// Editor-visible paths go through the ACP bridge; internal artifacts (local:// plans) are Shob's.
 			const bridgeWrite = await routeWriteThroughBridge(this.session, path, absolutePath, cleanContent, signal);
 			if (bridgeWrite) {
 				// Key the header and executable bit on the verified post-write content so a drifted

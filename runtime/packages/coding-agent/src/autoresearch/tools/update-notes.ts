@@ -1,5 +1,5 @@
 import { type UpdateNotesDetails } from "../tool-details";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 
 import type { ToolDefinition } from "../../extensibility/extensions";
 

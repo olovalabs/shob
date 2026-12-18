@@ -7,8 +7,8 @@
  * it to the agent instead of listing it as Unrecorded.
  */
 import * as path from "node:path";
-import { TouchSession } from "@oh-my-pi/pi-natives";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { TouchSession } from "@shob/natives";
+import { isRecord } from "@shob/utils";
 import { getFileChangePrivacy } from "../exec/file-change-privacy";
 import type { ToolSession } from "../tools";
 import { ToolError } from "../tools/tool-errors";

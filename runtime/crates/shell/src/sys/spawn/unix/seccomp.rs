@@ -45,7 +45,7 @@ use std::{
 	thread,
 };
 
-use omp_vfs::ChangeCollector;
+use shob_vfs::ChangeCollector;
 
 use self::arch::{AUDIT_ARCH, TRACED};
 use super::errno;
@@ -771,7 +771,7 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use omp_vfs::{ChangeCollector, ChangeSink, Fs};
+	use shob_vfs::{ChangeCollector, ChangeSink, Fs};
 	use tempfile::TempDir;
 
 	use super::{ChildSetup, supported};

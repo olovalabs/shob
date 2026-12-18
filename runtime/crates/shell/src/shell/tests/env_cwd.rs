@@ -459,7 +459,7 @@ async fn lookups_find_exe_files_and_git_root_paths() {
 	let lines: Vec<&str> = output.lines().map(str::trim_end).collect();
 	assert_eq!(lines, ["exec", "file", "ran", "tool", "tool.exe"], "{output}");
 
-	if omp_vfs::msys::git_roots().is_empty() {
+	if shob_vfs::msys::git_roots().is_empty() {
 		return;
 	}
 	let (result, output) =

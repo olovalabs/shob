@@ -1,6 +1,6 @@
 [package]
-name = "omp-shell"
-description = "pi's embedded bash: the bash 5.3 engine, its OS and omp-vfs hosts, persistent sessions, and the shell API omp-natives exports"
+name = "shob-shell"
+description = "pi's embedded bash: the bash 5.3 engine, its OS and shob-vfs hosts, persistent sessions, and the shell API shob-natives exports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -40,9 +40,9 @@ libm.workspace = true
 parking_lot.workspace = true
 # zsh/pcre (`pcre_compile`, `pcre_match`, `-pcre-match`).
 pcre2-sys.workspace = true
-omp-builtins.workspace = true
-omp-vcs.workspace = true
-omp-vfs.workspace = true
+shob-builtins.workspace = true
+shob-vcs.workspace = true
+shob-vfs.workspace = true
 postcard.workspace = true
 regex.workspace = true
 serde = { workspace = true, features = ["rc"] }

@@ -886,7 +886,7 @@ mod sys {
 		io,
 	};
 
-	use omp_vfs::OpenOptions;
+	use shob_vfs::OpenOptions;
 
 	use super::{Access, Api, Operation, Range};
 
@@ -1009,7 +1009,7 @@ mod sys {
 mod sys {
 	use std::{fs::File, io, os::windows::io::AsRawHandle as _};
 
-	use omp_vfs::OpenOptions;
+	use shob_vfs::OpenOptions;
 	use windows_sys::Win32::{
 		Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION, ERROR_NOT_LOCKED},
 		Storage::FileSystem::{
@@ -1162,7 +1162,7 @@ mod tests {
 		let mut invocation = Invocation::new(
 			std::iter::once("flock").chain(args.iter().copied()).map(OsString::from).collect(),
 			cwd.to_path_buf(),
-			omp_vfs::Fs::native(),
+			shob_vfs::Fs::native(),
 		);
 		invocation.commands = Some(Box::new(crate::host::TestRunner::new(
 			env.clone(),

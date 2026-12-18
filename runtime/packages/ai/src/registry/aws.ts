@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { $env, $flag } from "@oh-my-pi/pi-utils";
+import { $env, $flag } from "@shob/utils";
 import { awsSharedFilePaths, hasConfiguredAwsProfile } from "../utils/aws-profile";
 import { AUTHENTICATED_SENTINEL } from "./types";
 

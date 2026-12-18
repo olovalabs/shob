@@ -1,18 +1,18 @@
 /**
  * Agent discovery from filesystem.
  *
- * Discovers agent definitions from OMP-native task-agent roots:
+ * Discovers agent definitions from Shob-native task-agent roots:
  *   - ~/.omp/agent/agents/*.md (user-level)
  *   - .omp/agents/*.md (project-level)
- *   - <ext>/agents/*.md for every OMP extension package wired through
- *     `listOmpExtensionRoots` (CLI `--extension` roots, `extensions:` in
+ *   - <ext>/agents/*.md for every Shob extension package wired through
+ *     `listNativeExtensionRoots` (CLI `--extension` roots, `extensions:` in
  *     settings, and enabled npm/link plugins under `<plugins>/node_modules/`).
  *     Mirrors the same sub-discovery convention applied to `skills/`,
- *     `hooks/`, `tools/`, etc. by `discovery/omp-plugins.ts`.
+ *     `hooks/`, `tools/`, etc. by `discovery/native-plugins.ts`.
  *
  * Claude Code marketplace plugin agents are discovered separately via the
  * claude-plugins provider. Direct cross-harness roots such as .claude/agents
- * are intentionally skipped because their frontmatter schema is not the OMP
+ * are intentionally skipped because their frontmatter schema is not the Shob
  * task-agent contract.
  *
  * Agent files use markdown with YAML frontmatter.
@@ -20,14 +20,14 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getAgentDir, getTaskAgentsCachePath, logger } from "@oh-my-pi/pi-utils";
-import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
+import { getAgentDir, getTaskAgentsCachePath, logger } from "@shob/utils";
+import { isBunTestRuntime } from "@shob/utils/env";
 import { isProviderEnabled } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import { findAllNearestProjectConfigDirs } from "../config";
 import { pluginUsesClaudeModelDialect } from "../discovery/agent-plugin-format";
 import { listClaudePluginRoots } from "../discovery/helpers";
-import { listOmpExtensionRoots } from "../discovery/omp-extension-roots";
+import { listNativeExtensionRoots } from "../discovery/native-extension-roots";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import { normalizeClaudeCodeToolName, normalizeToolNames } from "../tools/builtin-names";
 import { loadBundledAgents } from "./agents";
@@ -37,14 +37,14 @@ import type { AgentDefinition } from "./types";
 
 const enum PluginAgentSources {
 	None = 0,
-	OmpPackages = 1,
+	NativePackages = 1,
 	ClaudeMarketplace = 2,
 }
 
 /** Snapshot the provider switches that affect the task agent roster. */
 export function getAgentDiscoverySources(): PluginAgentSources {
 	return (
-		(isProviderEnabled("omp-plugins") ? PluginAgentSources.OmpPackages : PluginAgentSources.None) |
+		(isProviderEnabled("omp-plugins") ? PluginAgentSources.NativePackages : PluginAgentSources.None) |
 		(isProviderEnabled("claude-plugins") ? PluginAgentSources.ClaudeMarketplace : PluginAgentSources.None)
 	);
 }
@@ -67,8 +67,8 @@ interface AgentDirectory {
 	 */
 	pluginRoot?: string;
 	/**
-	 * Root of the OMP extension package supplying these agents. Their fields keep
-	 * the OMP dialect, except that a package whose manifest declares the Claude
+	 * Root of the Shob extension package supplying these agents. Their fields keep
+	 * the Shob dialect, except that a package whose manifest declares the Claude
 	 * format drops Claude Code's `skills`, as a Claude plugin root does.
 	 */
 	packageRoot?: string;
@@ -89,7 +89,7 @@ async function loadAgentsFromDir(
 
 	// The manifest, not the registry, determines the dialect. Agents of a Claude
 	// plugin root get the model, tools and skills handling below; those of an
-	// extension package keep OMP models and tools and drop only `skills`.
+	// extension package keep Shob models and tools and drop only `skills`.
 	// Do not wait for another plugin's manifest (or probe roots with no agents).
 	const manifestRoot = pluginRoot ?? packageRoot;
 	const [claudeDialect, loaded] = await Promise.all([
@@ -109,7 +109,7 @@ async function loadAgentsFromDir(
 	const agents: AgentDefinition[] = [];
 	for (const parsed of loaded) {
 		if (!parsed) continue;
-		// Claude Code's `skills` preloads the skills it names (OMP's `autoloadSkills`) and limits none.
+		// Claude Code's `skills` preloads the skills it names (Shob's `autoloadSkills`) and limits none.
 		const fields = claudeDialect && parsed.skills !== undefined ? { ...parsed, skills: undefined } : parsed;
 		if (pluginRoot === undefined) {
 			agents.push(fields.source === source ? fields : { ...fields, source });
@@ -131,7 +131,7 @@ async function loadAgentsFromDir(
 /**
  * Discover agents from filesystem and merge with bundled agents.
  * Precedence (highest wins): project `.omp/agents`, user `.omp/agents`,
- * OMP extension-package agents from the effective `extensions` setting,
+ * Shob extension-package agents from the effective `extensions` setting,
  * installed npm/link plugins, Claude marketplace plugin agents (project scope
  * before user), then bundled.
  * @param cwd - Current working directory for project agent discovery
@@ -160,8 +160,8 @@ export async function discoverAgents(
 	// regardless of which provider or directory finishes first.
 	const [native, packages, marketplace] = await Promise.all([
 		Promise.all(nativeDirs.map(load)),
-		sources & PluginAgentSources.OmpPackages
-			? listOmpExtensionRoots({ cwd: resolvedCwd, home, repoRoot: null, extensionRoots }).then(roots =>
+		sources & PluginAgentSources.NativePackages
+			? listNativeExtensionRoots({ cwd: resolvedCwd, home, repoRoot: null, extensionRoots }).then(roots =>
 					Promise.all(
 						roots.map(root =>
 							load({ dir: path.join(root.path, "agents"), source: root.level, packageRoot: root.path }),

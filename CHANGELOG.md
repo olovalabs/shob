@@ -38,10 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added native Rust API-key and browser/device OAuth flows, request-time renewal and vendor-specific inference transports; providers supporting both methods expose both. No OMP executable or runtime is required.
 - Added an auto-focused, theme-matched model search field with a search icon, clear button, case-insensitive model/provider filtering, and a no-results state.
 - Antigravity model catalog now exposes Claude Sonnet 4.6 and Gemini 3.5/3.1/2.5 Flash-Lite alongside Gemini 3.8 Flash, with the same Fast/Deep reasoning controls, so chat can use a responsive route while the 3.8 Cloud Code endpoint is congested.
-- Native OMP approval, selection, confirmation, text/editor and structured-question dialogs with cancellation, expiry and stale-session guards; interaction responses stay out of transcript persistence.
-- Explicit, confirmed workspace-scoped OMP trust: protected `write` by default, opt-in `yolo`, canonical-path checks and safe deferred authority changes during active turns.
-- Per-pane explicit OMP reasoning effort without changing models, alongside Fast/Deep presets.
-- Metadata-only OMP provider/argument/tool-cycle timings and `scripts/bench-omp-tools.py`, an isolated loopback fixture exercising real batched reads, local shell steps and approvals.
+- Native approval, selection, confirmation, text/editor and structured-question dialogs with cancellation, expiry and stale-session guards; interaction responses stay out of transcript persistence.
+- Explicit, confirmed workspace-scoped runtime trust: protected `write` by default, opt-in `yolo`, canonical-path checks and safe deferred authority changes during active turns.
+- Per-pane explicit reasoning effort without changing models, alongside Fast/Deep presets.
+- Metadata-only runtime provider/argument/tool-cycle timings and `scripts/bench-runtime-tools.py`, an isolated loopback fixture exercising real batched reads, local shell steps and approvals.
 - Center the empty focused Agent screen's input with the Shob wordmark directly above it; keep the input at the bottom once a conversation starts.
 - Zed-style per-platform app data directories (`src/paths.rs`): workspace, scrollback, agent conversations and backups under the OS data dir; user settings under the OS config dir. Missing folders are created on launch.
 - Full session restoration: projects, sidebar tabs, nested split layouts, focused pane, per-pane working directories, tab titles/logos, input drafts, command history, sidebar width and window geometry are saved and restored after a restart.
@@ -86,8 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced the embedded `grep` tool's custom matching loop and full-tree snapshot with ripgrep's Rust matcher/searcher: streaming native file reads, incremental ignore-aware traversal, early result/output limits, binary detection and merged context windows. No external `rg` executable is required.
 - Hide anonymous/keyless provider entries from the authentication list without removing their backend support.
 - Restyled model selection with compact rows, trailing selection checks, free-model badges, and a two-column provider card section matching the OpenCode reference. Model selection and provider authentication now share one narrower 520px modal with theme-derived backgrounds, text, borders, and hover colors, plus consistent close and back navigation.
-- Compact streamed OMP text, worker deltas and cumulative tool snapshots before enqueue with bounded backpressure, preserving tool lifecycle order and complete results.
-- Favor independent read/search batches and deterministic multi-step local execution while keeping OMP's shared/exclusive scheduling and full tool/extension discovery.
+- Compact streamed runtime text, worker deltas and cumulative tool snapshots before enqueue with bounded backpressure, preserving tool lifecycle order and complete results.
+- Favor independent read/search batches and deterministic multi-step local execution while keeping the runtime's shared/exclusive scheduling and full tool/extension discovery.
 - Redesigned the project sidebar with compact, smaller session titles without per-session logos, reduced left padding, subtle selection styling, and project/session remove buttons shown only while hovering their row. Each project initially shows the five newest sessions; each "Show more" click reveals ten more, and "Show less" collapses back to five. Expanded lists scroll while the toolbar and Settings footer remain visible.
 - Poll active agent streams at approximately frame cadence while retaining the lower idle polling rate.
 - Migrated the application and terminal renderer to GPUI Fast.
@@ -98,7 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep Agent input text uniformly colored instead of treating the first word as a shell command; terminal mode retains Bash highlighting.
 - Deliver the terminal's trailing throttled search refresh even when output stops; coalesce resize and visibility rescans.
 - Fix duplicate Antigravity model-route registration causing false ambiguous-model errors; host-declared transports now replace bundled routes for the same model identity.
-- Keep Markdown agent replies updating during continuous streams and reduce OMP streaming payloads.
+- Keep Markdown agent replies updating during continuous streams and reduce worker streaming payloads.
 - Display streamed agent thinking text instead of leaving the chat blank while a model is reasoning.
 - `/model` opens model selection instead of authentication; selecting an already authenticated provider no longer starts another login.
 - System appearance changes now update existing terminal panes and application chrome; theme changes preserve the configured component fonts.

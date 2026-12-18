@@ -9,7 +9,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{BlockingFs, CanonicalizeOptions, MissingHandling, ResolveMode};
+use shob_vfs::{BlockingFs, CanonicalizeOptions, MissingHandling, ResolveMode};
 use uucore::{display::Quotable, libc::EINVAL, line_ending::LineEnding};
 
 use crate::host::{Host, Utility, format_usage, matches_parser, os_bytes};

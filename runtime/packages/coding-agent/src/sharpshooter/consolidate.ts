@@ -1,16 +1,16 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { completeSimple, Effort, type Model, retryTransientCompletion } from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { errorMessage, prompt, withFileLock } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { Tokenizer } from "@shob/agent-core";
+import { completeSimple, Effort, type Model, retryTransientCompletion } from "@shob/ai";
+import { clampThinkingLevelForModel } from "@shob/catalog/model-thinking";
+import { errorMessage, prompt, withFileLock } from "@shob/utils";
 
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
 import { redactMemorySecrets as redactSecrets } from "../memory-backend/redact";
-import { truncateApproxTokens } from "../mnemopi/config";
+import { truncateApproxTokens } from "../native-memory/config";
 import consolidateInputTemplate from "../prompts/memories/sharpshooter-consolidate-input.md" with { type: "text" };
 import consolidateSystemTemplate from "../prompts/memories/sharpshooter-consolidate-system.md" with { type: "text" };
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";

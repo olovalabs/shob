@@ -1,9 +1,9 @@
 import * as net from "node:net";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import type { ReaderHeader, ReaderResponse } from "@oh-my-pi/pi-natives";
-import { errorMessage, sleepLong, untilAborted } from "@oh-my-pi/pi-utils";
-import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
-import { BROWSER_ACCEPT_ENCODING } from "@oh-my-pi/pi-utils/headers";
+import type { FetchImpl } from "@shob/ai";
+import type { ReaderHeader, ReaderResponse } from "@shob/natives";
+import { errorMessage, sleepLong, untilAborted } from "@shob/utils";
+import { readBoundedBody } from "@shob/utils/bounded-json";
+import { BROWSER_ACCEPT_ENCODING } from "@shob/utils/headers";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;

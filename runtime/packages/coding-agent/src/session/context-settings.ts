@@ -8,7 +8,7 @@ import {
 	DEFAULT_COMPACTION_METHOD_ORDER,
 	DEFAULT_IDLE_COMPACTION_METHOD_ORDER,
 } from "./compaction/registry";
-import { SHAPE_VARIANT_NAMES } from "@oh-my-pi/snapcompact";
+import { SHAPE_VARIANT_NAMES } from "@shob/snapcompact";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 const EMPTY_MODEL_COMPACTION_THRESHOLDS: Record<string, AgentCompactionThresholdOverride> = {};

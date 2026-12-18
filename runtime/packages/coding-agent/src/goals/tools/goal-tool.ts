@@ -1,13 +1,13 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@shob/types";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@shob/utils";
 
 import goalDescription from "../../prompts/tools/goal.md" with { type: "text" };
 

@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import * as vcs from "@shob/natives/vcs";
+import { errorMessage } from "@shob/utils";
 import { parseReviewDiffSnapshot, type ReviewDiffSnapshot } from "./diff";
 
 export type LocalReviewKind = "base-branch" | "uncommitted" | "commit";

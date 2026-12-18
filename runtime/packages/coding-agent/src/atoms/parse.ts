@@ -1,4 +1,4 @@
-import type { RichTextAtom, RichTextPart } from "@oh-my-pi/pi-wire";
+import type { RichTextAtom, RichTextPart } from "@shob/wire";
 import { mentionedPrelude } from "../eval/mentionable-preludes";
 import { allowsSkillTokens, isLocalExecutionDraft, SKILL_TOKEN_RE } from "../extensibility/skill-tokens";
 import { MODEL_MENTION_RE, resolveModelMentionToken } from "../session/model-mention-syntax";

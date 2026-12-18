@@ -7,7 +7,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::DirOptions;
+use shob_vfs::DirOptions;
 
 use super::DestTrees;
 use crate::rsync::{

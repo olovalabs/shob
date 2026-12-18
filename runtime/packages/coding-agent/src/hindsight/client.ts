@@ -8,7 +8,7 @@
  * tests to spy on.
  */
 
-import { USER_AGENT, truncate, tryParseJson } from "@oh-my-pi/pi-utils";
+import { USER_AGENT, truncate, tryParseJson } from "@shob/utils";
 import { isTimeoutError, withTimeoutSignal } from "../utils/fetch-timeout";
 import type { HindsightConfig } from "./config";
 

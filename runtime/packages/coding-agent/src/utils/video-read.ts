@@ -11,8 +11,8 @@
  */
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import type { VideoMetadataWireOutput, VideoReadFrameOptions, VideoReadMediaWireOutput } from "@oh-my-pi/pi-ai";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import type { VideoMetadataWireOutput, VideoReadFrameOptions, VideoReadMediaWireOutput } from "@shob/ai";
+import { TempDir } from "@shob/utils/temp";
 import { inlineDataUrlLength } from "./audio";
 import { parseFrameRate, requireMediaBinary, VideoError, waitForMediaProcess } from "./video";
 

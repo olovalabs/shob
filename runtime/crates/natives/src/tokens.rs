@@ -34,7 +34,7 @@ use napi::{
 	bindgen_prelude::{Array, Either},
 };
 use napi_derive::napi;
-use omp_shell::rayon_global_pool_available;
+use shob_shell::rayon_global_pool_available;
 use rayon::prelude::*;
 
 use crate::{js, utok};

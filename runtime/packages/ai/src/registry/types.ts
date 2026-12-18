@@ -2,13 +2,13 @@
  * Single-source provider auth model. Every provider — model providers,
  * gateways, search/tool credentials, and login-only flows — is described by
  * one {@link ProviderDefinition}, built by `./build.ts` from the compiled
- * `rules/auth/<id>.kdl` policy in `@oh-my-pi/pi-catalog` plus optional
+ * `rules/auth/<id>.kdl` policy in `@shob/catalog` plus optional
  * TypeScript transport hooks. The legacy scattered structures
  * (`serviceProviderMap`, `builtInOAuthProviders`, the refresh/login
  * switches, and the CLI callback maps) are all *derived* from
  * the registry of these definitions. Adding a provider is one new
  * `auth/<id>.kdl`. Model-catalog metadata (default model, model-manager
- * factory, catalog discovery) lives in `@oh-my-pi/pi-catalog`'s descriptor
+ * factory, catalog discovery) lives in `@shob/catalog`'s descriptor
  * table.
  */
 

@@ -1,5 +1,5 @@
 [package]
-name = "omp-natives"
+name = "shob-natives"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ homepage.workspace = true
 repository.workspace = true
 
 [lib]
-# Keeps the cdylib and shipped `pi_natives.<platform>.node` addon names stable.
-name = "pi_natives"
+# Keeps the cdylib and shipped `shob_natives.<platform>.node` addon names stable.
+name = "shob_natives"
 crate-type = ["cdylib"]
 
 [lints]
@@ -25,10 +25,10 @@ fontdue.workspace = true
 ttf-parser.workspace = true
 grep-matcher.workspace = true
 futures.workspace = true
-# Already in the graph via omp-builtins; git-ignore rules for the shell's file change reports.
+# Already in the graph via shob-builtins; git-ignore rules for the shell's file change reports.
 ignore.workspace = true
 image = { workspace = true, features = ["bmp"] }
-# Already in the graph via omp-shell; transcript timestamps and local days for archive scans.
+# Already in the graph via shob-shell; transcript timestamps and local days for archive scans.
 jiff.workspace = true
 resvg.workspace = true
 # Feature activation only (see workspace manifest): zune-jpeg needs `log` to compile.
@@ -36,24 +36,24 @@ zune-jpeg.workspace = true
 napi.workspace = true
 napi-derive.workspace = true
 log = "0.4"
-# Already in the graph via omp-builtins; SIMD newline search for IPC line framing.
+# Already in the graph via shob-builtins; SIMD newline search for IPC line framing.
 memchr = "2.8.3"
-omp-vcs.workspace = true
+shob-vcs.workspace = true
 parking_lot.workspace = true
 pdf-inspector.workspace = true
 phf.workspace = true
 flume.workspace = true
-omp-ast = { workspace = true, features = ["wasm"] }
-omp-builtins.workspace = true
-omp-diff.workspace = true
-omp-edit.workspace = true
-omp-xfs.workspace = true
-omp-iso.workspace = true
-omp-predict.workspace = true
-omp-shell.workspace = true
-omp-vfs.workspace = true
-omp-voice.workspace = true
-omp-web.workspace = true
+shob-ast = { workspace = true, features = ["wasm"] }
+shob-builtins.workspace = true
+shob-diff.workspace = true
+shob-edit.workspace = true
+shob-xfs.workspace = true
+shob-iso.workspace = true
+shob-predict.workspace = true
+shob-shell.workspace = true
+shob-vfs.workspace = true
+shob-voice.workspace = true
+shob-web.workspace = true
 ptts.workspace = true
 png.workspace = true
 prost.workspace = true

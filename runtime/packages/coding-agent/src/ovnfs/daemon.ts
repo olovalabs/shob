@@ -10,7 +10,7 @@
  * const daemon = await startDaemon("ovnfs");
  * await callSocket(daemon.socket, "ls", {});
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 import { PROTOCOL_VERSION } from "./client";
 
 /** A running ovnfs daemon. */
@@ -48,7 +48,7 @@ async function start(command: string): Promise<Daemon> {
 	const status: unknown = JSON.parse(stdout);
 	const version = isRecord(status) ? status.version : undefined;
 	if (!isRecord(status) || version !== PROTOCOL_VERSION || typeof status.socket !== "string") {
-		throw new Error(`${command} speaks admin protocol ${version}; omp needs ${PROTOCOL_VERSION}: update ovnfs`);
+		throw new Error(`${command} speaks admin protocol ${version}; Shob needs ${PROTOCOL_VERSION}: update ovnfs`);
 	}
 	return { socket: status.socket };
 }

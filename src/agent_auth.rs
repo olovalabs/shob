@@ -1,4 +1,4 @@
-//! Provider discovery and authentication via the bundled Oh My Pi runtime.
+//! Provider discovery and authentication via the bundled Shob runtime.
 
 mod client;
 mod config;
@@ -36,7 +36,7 @@ pub enum ModelBackend {
 
 impl<'de> Deserialize<'de> for ModelBackend {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Preserve the workspace wire names; both non-ACP variants now use OMP.
+        // Preserve the workspace wire names; both non-ACP variants now use Shob.
         let name = String::deserialize(deserializer)?;
         Ok(match name.as_str() {
             "Shob" | "Omp" => Self::Shob,
@@ -46,7 +46,7 @@ impl<'de> Deserialize<'de> for ModelBackend {
     }
 }
 
-fn omp_provider(id: &str) -> &str {
+fn native_provider(id: &str) -> &str {
     match id {
         "azure-openai-responses" => "azure",
         "opencode" => "opencode-zen",
@@ -67,10 +67,10 @@ pub(crate) fn restore_efforts(efforts: &HashMap<String, String>) -> HashMap<Stri
             level.as_str()
         };
         if let Some((provider, model)) = parts
-            && provider != omp_provider(provider)
+            && provider != native_provider(provider)
         {
             restored
-                .entry(format!("{}/{model}", omp_provider(provider)))
+                .entry(format!("{}/{model}", native_provider(provider)))
                 .or_insert_with(|| level.to_owned());
         } else {
             restored.insert(selector.clone(), level.to_owned());
@@ -81,7 +81,7 @@ pub(crate) fn restore_efforts(efforts: &HashMap<String, String>) -> HashMap<Stri
 
 fn deserialize_provider<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let provider = String::deserialize(d)?;
-    let canonical = omp_provider(&provider);
+    let canonical = native_provider(&provider);
     if canonical == provider {
         Ok(provider)
     } else {

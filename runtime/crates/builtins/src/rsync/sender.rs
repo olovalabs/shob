@@ -132,7 +132,7 @@ pub(crate) trait Source {
 	/// The write-direction ndx codec of this connection.
 	fn ndx_codec(&mut self) -> &mut NdxCodec;
 	/// Opens the source of `ndx` (confined to its root).
-	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(omp_vfs::File, omp_vfs::Metadata)>;
+	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(shob_vfs::File, shob_vfs::Metadata)>;
 	/// --remove-source-files after MSG_SUCCESS.
 	fn remove_source(&mut self, ndx: i32, flists: &Flists, dest: Option<(u64, u64)>) -> Result<(), RsyncError>;
 	/// The xattr cache the file list was sent with.
@@ -158,7 +158,7 @@ impl Source for Scanner {
 		Scanner::ndx_codec(self)
 	}
 
-	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(omp_vfs::File, omp_vfs::Metadata)> {
+	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(shob_vfs::File, shob_vfs::Metadata)> {
 		Scanner::open_file(self, ndx, flists)
 	}
 
@@ -999,7 +999,7 @@ impl Sender<'_> {
 }
 
 /// Size of a device opened for --copy-devices (upstream get_device_size: seek to end).
-fn device_size(file: &mut omp_vfs::File) -> u64 {
+fn device_size(file: &mut shob_vfs::File) -> u64 {
 	let size = file.seek(SeekFrom::End(0)).unwrap_or(0);
 	let _ = file.seek(SeekFrom::Start(0));
 	size

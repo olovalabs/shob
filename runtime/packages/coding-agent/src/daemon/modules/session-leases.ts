@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { errorMessage, isRecord, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, isRecord, logger } from "@shob/utils";
 import {
 	type MoveControl,
 	type ProjectPathMove,

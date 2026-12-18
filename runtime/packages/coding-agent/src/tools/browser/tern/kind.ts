@@ -1,10 +1,10 @@
 /**
  * Tern mode: when omp runs inside a Tern pane (Tern exports `TERN_PANE_SOCKET`
  * and `TERN_PANE` into every pane), browser tabs open as browser
- * picture-in-pictures floating over omp's own pane and every tab helper drives
+ * picture-in-pictures floating over Shob's own pane and every tab helper drives
  * that PiP's native web view through the Tern daemon (`wire.ts`).
  */
-import { parseFlag } from "@oh-my-pi/pi-utils";
+import { parseFlag } from "@shob/utils";
 
 /** The Tern pane omp runs in. */
 export interface TernPane {

@@ -32,7 +32,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import { callOvnfs, checkoutStem, type NewReply, newCheckout, removeCheckout } from "../ovnfs/checkouts";
 import { OvnfsError, socketFeatures } from "../ovnfs/client";
 import { startDaemon } from "../ovnfs/daemon";
@@ -70,7 +70,7 @@ async function releaseCheckoutRecord(dir: string, command: string, checkout: str
 	try {
 		if (!(await releaseOvnfsCheckout(dir))) await removeCheckout(command, checkout);
 	} catch (err) {
-		logger.warn("ovnfs checkout removal failed; `omp worktree clear` retries it", {
+		logger.warn("ovnfs checkout removal failed; the worktree cleanup can retry it", {
 			dir,
 			checkout,
 			error: err instanceof Error ? err.message : String(err),
@@ -143,7 +143,7 @@ class OvnfsWorkspace implements IsolationWorkspace {
 				await removeCheckout(this.command, start);
 				await Bun.write(recordPath, JSON.stringify(record));
 			} catch (err) {
-				logger.warn("ovnfs start checkout removal failed; `omp worktree clear` retries it", {
+				logger.warn("ovnfs start checkout removal failed; the worktree cleanup can retry it", {
 					checkout: start,
 					error: err instanceof Error ? err.message : String(err),
 				});
@@ -224,7 +224,7 @@ export function ovnfsWorkspace(command: string, session?: string): OpenWorkspace
 						error: message,
 					});
 					throw new Error(
-						`ovnfs isolation failed: could not release the previous checkout (${message}); its record was kept for \`omp worktree clear\` (set isolation.backend to a native backend to bypass ovnfs)`,
+						`ovnfs isolation failed: could not release the previous checkout (${message}); its record was kept for later cleanup (set isolation.backend to a native backend to bypass ovnfs)`,
 					);
 				}
 				logger.warn("moved a stale ovnfs checkout record aside after removal failed", {

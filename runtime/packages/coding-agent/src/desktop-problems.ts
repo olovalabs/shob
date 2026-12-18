@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { ptree } from "@oh-my-pi/pi-utils";
+import { ptree } from "@shob/utils";
 import { detectProjectTypes, type ProjectType } from "./lsp/workspace-diagnostics";
 
 const OUTPUT_LIMIT = 2 * 1024 * 1024;

@@ -1,4 +1,4 @@
-import type { FetchImpl, SpeechFormat, Usage } from "@oh-my-pi/pi-catalog/types";
+import type { FetchImpl, SpeechFormat, Usage } from "@shob/catalog/types";
 import type { ApiKey } from "../auth-retry";
 
 export type { SpeechFormat };

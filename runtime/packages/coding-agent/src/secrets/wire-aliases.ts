@@ -1,5 +1,5 @@
-import type { AssistantMessage, Context, Message } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage, Context, Message } from "@shob/ai";
+import { isRecord } from "@shob/utils";
 import {
 	formatWireReference,
 	formatWireXmlTag,

@@ -11,7 +11,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_shell::{
+use shob_shell::{
 	SessionCommandFuture, SessionCommandHandler, SessionCommandRequest, SessionCommandResult,
 	SessionCommands, Shell, ShellRunOptions, ShellRunResult, cancel::CancelToken,
 	reserved_command_names,
@@ -227,7 +227,7 @@ async fn session_commands_resolve_between_builtins_and_path() {
 	let bin = root.path().join("bin");
 	std::fs::create_dir(&bin).expect("mkdir bin");
 	let program = bin.join("probe");
-	omp_shell::testkit::program::write(&program, "#!/bin/sh\necho from-path\n", 0o755);
+	shob_shell::testkit::program::write(&program, "#!/bin/sh\necho from-path\n", 0o755);
 	let on_path = "PATH=\"$PWD/bin:$PATH\"; probe";
 
 	let shell = Shell::new(None);

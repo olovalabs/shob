@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CompactionCancelledError, ManualCompactionNoOpError } from "@oh-my-pi/pi-agent-core/compaction";
-import { errorMessage, logger, setProjectDir } from "@oh-my-pi/pi-utils";
+import { CompactionCancelledError, ManualCompactionNoOpError } from "@shob/agent-core/compaction";
+import { errorMessage, logger, setProjectDir } from "@shob/utils";
 import { type CwdRescopeOptions, rescopeSessionToCwd } from "../session/cwd-rescope";
 import { memoryStatsUnavailableMessage, resolveMemoryBackend } from "../memory-backend";
 import {

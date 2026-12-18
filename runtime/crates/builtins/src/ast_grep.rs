@@ -1,7 +1,7 @@
 //! `ast-grep` / `sg` builtin: ast-grep 0.50's `run` (structural search and
 //! rewrite), `scan` (YAML rules, `sgconfig.yml` projects), `test` (rule test
 //! cases and snapshots), `new` (project scaffolding) and `outline` (symbol
-//! outlines) commands as an in-process shell utility on top of the `omp_ast`
+//! outlines) commands as an in-process shell utility on top of the `shob_ast`
 //! search engine, with ast-grep's piped (non-terminal) output: no colors and
 //! no file headings unless `--heading always`.
 
@@ -20,7 +20,7 @@ use ast_grep_config::{
 use ast_grep_core::tree_sitter::LanguageExt;
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use futures::StreamExt;
-use omp_ast::{
+use shob_ast::{
 	SupportLang, debug, ops,
 	outline::{self, SymbolType},
 	search::{
@@ -28,8 +28,8 @@ use omp_ast::{
 		Page, Query, Rewrite, Span,
 	},
 };
-use omp_xfs::glob::Selector;
-use omp_diff::{HunkLine, diff_line_tokens, line_tokens_str, structured_patch_hunk_rows};
+use shob_xfs::glob::Selector;
+use shob_diff::{HunkLine, diff_line_tokens, line_tokens_str, structured_patch_hunk_rows};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -2134,7 +2134,7 @@ fn span_of_range(source: &str, range: std::ops::Range<usize>) -> Span {
 	let position = |offset: usize| {
 		let before = &source[..offset];
 		let line_start = before.rfind('\n').map_or(0, |index| index + 1);
-		omp_ast::search::Pos { line: before.matches('\n').count(), column: source[line_start..offset].chars().count() }
+		shob_ast::search::Pos { line: before.matches('\n').count(), column: source[line_start..offset].chars().count() }
 	};
 	Span { start: range.start, end: range.end, start_pos: position(range.start), end_pos: position(range.end) }
 }

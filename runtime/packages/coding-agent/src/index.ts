@@ -1,9 +1,9 @@
 // Core session management
 
-export * as zod from "@oh-my-pi/omptype/zod";
-export { z } from "@oh-my-pi/omptype/zod";
+export * as zod from "@shob/types/zod";
+export { z } from "@shob/types/zod";
 // Logging
-export { getAgentDir, logger, VERSION } from "@oh-my-pi/pi-utils";
+export { getAgentDir, logger, VERSION } from "@shob/utils";
 export {
 	type AppKeybinding,
 	getDefaultPasteImageKeys,
@@ -17,7 +17,7 @@ export {
 } from "./config/keybindings/config-file";
 export { canonicalKeyId, type KeyId } from "./config/keybindings/key-id";
 export * from "./config/keybindings/keybindings";
-export { keyHintPlatform, setKeyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
+export { keyHintPlatform, setKeyHintPlatform } from "@shob/text-ui/theme/keys";
 export { formatDoubleTap, formatKeyHint, formatKeyHints, formatTooltipKey } from "./ui/keys/hints";
 export type { ResolvedRoleModel } from "./modes/view-model/overlays/model-picker";
 export type { ContextUsage } from "./modes/view-model/status-line/types";

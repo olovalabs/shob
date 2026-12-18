@@ -4,7 +4,7 @@
  * under each `endpoint-type` in `rules/providers/<id>.kdl`, plus the cached
  * outcome per provider endpoint.
  */
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isRecord } from "@shob/utils/type-guards";
 import { type EndpointTypeCacheKey, readCachedEndpointType, writeCachedEndpointType } from "../model-cache";
 import rules from "./rules.json";
 import type { EndpointDetectRule } from "./types";

@@ -2,7 +2,7 @@
 //!
 //! The TypeScript host owns authenticated signaling and the sideband protocol;
 //! this module owns the realtime WebRTC peer, Opus media, and speaker
-//! playback. The N-API class in omp-natives is a thin adapter over
+//! playback. The N-API class in shob-natives is a thin adapter over
 //! [`LivePeerCore`].
 //!
 //! The `webrtc` peer runs its own driver task and reports connection and

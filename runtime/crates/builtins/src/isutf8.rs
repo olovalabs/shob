@@ -99,7 +99,7 @@ impl Utility for Isutf8 {
 				let verdict = match result {
 					// A cancelled provider operation is the shell abort itself,
 					// not an I/O failure of this operand.
-					Err(err) if omp_vfs::is_cancelled(&err) => return 130,
+					Err(err) if shob_vfs::is_cancelled(&err) => return 130,
 					Err(err) => {
 						host.error(format!("{display}: {err}"), 2);
 						io_error = true;

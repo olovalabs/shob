@@ -2,7 +2,7 @@
  * The `JSX` namespace TypeScript checks TSX against, and what a JSX
  * expression evaluates to.
  */
-import type { TspKind, TspProps } from "@oh-my-pi/pi-wire";
+import type { TspKind, TspProps } from "@shob/wire";
 import type { CanvasProps, Reveal, RevealAt, ScrollRequest, UiHandlers, UiNode } from "./node";
 import type { Reactive } from "./reactive";
 

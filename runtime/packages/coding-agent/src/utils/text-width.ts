@@ -2,8 +2,8 @@ import {
 	Ellipsis,
 	truncateToWidth as nativeTruncateToWidth,
 	wrapTextWithAnsi as nativeWrapTextWithAnsi,
-} from "@oh-my-pi/pi-natives";
-import { DEFAULT_TAB_WIDTH } from "@oh-my-pi/pi-utils";
+} from "@shob/natives";
+import { DEFAULT_TAB_WIDTH } from "@shob/utils";
 
 const SGR_SEQUENCE = /\x1b\[([0-9:;]*)m/g;
 

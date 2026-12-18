@@ -3,7 +3,7 @@ mod common;
 use std::collections::HashMap;
 
 use common::run_fixture;
-use omp_edit::{
+use shob_edit::{
 	EditMode, Location, PathPolicy,
 	fuzzy::{FindMatchOptions, find_match},
 	path_policy::canonical_key,
@@ -147,7 +147,7 @@ fn canonical_snapshot_key_resolves_missing_tail_against_existing_ancestor() {
 #[cfg(unix)]
 #[test]
 fn canonical_snapshot_keys_fuse_symlink_equivalent_paths() {
-	use omp_edit::EditStore;
+	use shob_edit::EditStore;
 
 	let root = tempfile::tempdir().expect("tempdir");
 	let real = root.path().join("real");

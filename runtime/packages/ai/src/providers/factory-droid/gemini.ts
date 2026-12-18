@@ -1,9 +1,9 @@
-import { resolveFactoryDroidPolicy } from "@oh-my-pi/pi-catalog/compat/factory-droid";
-import type { RequestPolicy } from "@oh-my-pi/pi-catalog/compat/types";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { readSseJson } from "@oh-my-pi/pi-utils";
+import { resolveFactoryDroidPolicy } from "@shob/catalog/compat/factory-droid";
+import type { RequestPolicy } from "@shob/catalog/compat/types";
+import type { Effort } from "@shob/catalog/effort";
+import { clampThinkingLevelForModel } from "@shob/catalog/model-thinking";
+import { calculateCost } from "@shob/catalog/models";
+import { readSseJson } from "@shob/utils";
 import * as AIError from "../../error";
 import type {
 	AssistantMessage,

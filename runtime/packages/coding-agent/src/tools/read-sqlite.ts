@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, openSqliteReader } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@shob/agent-core";
+import { errorMessage, openSqliteReader } from "@shob/utils";
 import type { ToolSession } from "../sdk";
 import type { ReadToolDetails } from "./details/read";
 import { applyListLimit } from "./list-limit";

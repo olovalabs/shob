@@ -1,7 +1,7 @@
 /**
  * Client side of LSP file watching (`workspace/didChangeWatchedFiles`).
  *
- * OMP advertises dynamic registration for watched files, so language servers
+ * Shob advertises dynamic registration for watched files, so language servers
  * hand watching to the client instead of running their own watchers (whose
  * failure modes, such as tsgo's re-arm loop on SMB drives, the client cannot
  * contain). A forwarder belongs to whoever owns the server process: the mux
@@ -17,9 +17,9 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { DirectoryChangeAction, type DirectoryChanges, DirectoryWatcher } from "@oh-my-pi/pi-natives";
-import { hasFsCode, logger, relativePathWithinNormalizedRoot } from "@oh-my-pi/pi-utils";
+import { type } from "@shob/types";
+import { DirectoryChangeAction, type DirectoryChanges, DirectoryWatcher } from "@shob/natives";
+import { hasFsCode, logger, relativePathWithinNormalizedRoot } from "@shob/utils";
 import { mapWithConcurrencyLimit, Semaphore } from "../task/parallel";
 import { FileChangeType, type FileEvent } from "./types";
 import { fileToUri, uriToFile } from "./uri";

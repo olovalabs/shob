@@ -1,5 +1,5 @@
 /** MCP progress, apart from `./details/mcp` so daemon-side transports skip the TUI stack. */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@shob/utils";
 
 /** Server-reported progress of an in-flight MCP request. */
 export interface MCPProgress {

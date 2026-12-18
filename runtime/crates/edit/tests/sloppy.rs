@@ -1,7 +1,7 @@
 mod common;
 
 use common::{DiskWriter, Workspace, run_fixture};
-use omp_edit::{
+use shob_edit::{
 	EditMode, ModeEngine,
 	files::FileCache,
 	modes::sloppy::{SloppyEngine, apply::normalize_text, parse::extract_inline_sloppy_regions},

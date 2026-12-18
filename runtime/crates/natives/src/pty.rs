@@ -28,7 +28,7 @@ use napi::{
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
 };
 use napi_derive::napi;
-use omp_shell::output_decode::OutputDecoder;
+use shob_shell::output_decode::OutputDecoder;
 use parking_lot::Mutex;
 
 use crate::{
@@ -632,7 +632,7 @@ mod input_wait {
 			os::unix::fs::{FileExt, MetadataExt},
 		};
 
-		use omp_shell::proctree::Process;
+		use shob_shell::proctree::Process;
 
 		/// The terminal's foreground process group and the device its slave is.
 		pub struct Foreground {
@@ -1103,7 +1103,7 @@ fn run_pty_sync(
 	// the terminal's `git` rediscovers the repository from `cwd`, while a
 	// caller-supplied value still wins.
 	let mut env = env::Env::inherited();
-	env.remove(&omp_shell::shell::GIT_REPO_LOCATION_ENV_VARS);
+	env.remove(&shob_shell::shell::GIT_REPO_LOCATION_ENV_VARS);
 	for (key, value) in config.env.iter().flatten() {
 		env.set(key, value);
 	}
@@ -1120,8 +1120,8 @@ fn run_pty_sync(
 
 	#[cfg(unix)]
 	let (master, mut child) = {
-		let size = omp_shell::bash::TtyInfo { rows: config.rows, cols: config.cols };
-		let (master, slave, _) = omp_shell::sys::tty::open_pty(Some(size))
+		let size = shob_shell::bash::TtyInfo { rows: config.rows, cols: config.cols };
+		let (master, slave, _) = shob_shell::sys::tty::open_pty(Some(size))
 			.map_err(|err| Error::from_reason(format!("Failed to open PTY: {err}")))?;
 		ct.heartbeat()
 			.map_err(|err| Error::from_reason(format!("PTY setup cancelled before spawn: {err}")))?;
@@ -1327,7 +1327,7 @@ fn drive_pty(
 	if let Some(pgid) = master.process_group_leader().filter(|pgid| *pgid > 0) {
 		targets.add_pgid(pgid);
 	}
-	let pinned_child = child_pid.and_then(omp_shell::proctree::Process::from_pid);
+	let pinned_child = child_pid.and_then(shob_shell::proctree::Process::from_pid);
 	if let Some(process) = &pinned_child {
 		targets.add_process(process.clone());
 	}

@@ -1,4 +1,4 @@
-import { $which, isRecord } from "@oh-my-pi/pi-utils";
+import { $which, isRecord } from "@shob/utils";
 import { ToolError } from "../tools/tool-errors";
 import { FORGE_NON_INTERACTIVE_ENV, type ForgeCliResult, type ForgeCliSpec, runForgeCli } from "./forge-cli";
 

@@ -63,7 +63,7 @@ pub(crate) fn parse_terminal_list(
 #[cfg(unix)]
 fn resolve_terminal(value: &str, paths: &ShellPaths) -> Option<u64> {
 	use std::path::{Path, PathBuf};
-	let virtual_path = omp_vfs::is_virtual_path(Path::new(value));
+	let virtual_path = shob_vfs::is_virtual_path(Path::new(value));
 	let primary = if value.starts_with('/') || virtual_path {
 		PathBuf::from(value)
 	} else {

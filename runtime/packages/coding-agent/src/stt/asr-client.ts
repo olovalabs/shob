@@ -67,7 +67,7 @@ interface StreamState {
  * Hidden subcommand on the main CLI that boots the speech-recognition worker
  * (spawned by the daemon `speech` module). Kept in sync with the dispatch in `cli.ts`.
  */
-export const STT_WORKER_ARG = "__omp_worker_stt";
+export const STT_WORKER_ARG = "__shob_worker_stt";
 
 export class SttClient {
 	#streams = new Map<string, StreamState>();

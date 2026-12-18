@@ -1,4 +1,4 @@
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
+import type { ToolResultMessage } from "@shob/ai";
 import type { AgentMessage, AgentToolCallingOptions } from "./types";
 
 /**

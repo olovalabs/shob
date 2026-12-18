@@ -1,6 +1,6 @@
-import type { Context, ImageContent, Model } from "@oh-my-pi/pi-ai";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import type { Shape } from "@oh-my-pi/snapcompact";
+import type { Context, ImageContent, Model } from "@shob/ai";
+import * as logger from "@shob/utils/logger";
+import type { Shape } from "@shob/snapcompact";
 import type { Settings } from "../config/settings";
 import type { ProviderFileCredentialResolver } from "./provider-file-credential";
 import type * as Broker from "./service";

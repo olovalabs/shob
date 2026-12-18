@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { getTinyModelsCacheDir } from "@oh-my-pi/pi-utils";
+import { getTinyModelsCacheDir } from "@shob/utils";
 import type { TinyModelDtype } from "../tiny/dtype";
 
 /**

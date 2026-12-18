@@ -9,7 +9,7 @@
  * dropped once the last local listener unsubscribes; events arrive
  * asynchronously after the main-side change.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@shob/utils";
 import type { AgentAwaitsApi } from "../../registry/agent-awaits";
 import type { AgentLifecycleApi, PersistedSubagentReviverFactory } from "../../registry/agent-lifecycle";
 import type { AgentRegistryApi, RegistryEvent, RegistryListener } from "../../registry/agent-registry";

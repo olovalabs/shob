@@ -7,7 +7,7 @@
  * sequence is not an escape; its bytes stay ordinary text.
  */
 
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+import { escapeLength } from "@shob/utils/ansi-escape";
 
 /** Call `visit` with the start and length of each complete escape sequence in `text`, in order. */
 export function forEachEscape(text: string, visit: (at: number, length: number) => void): void {

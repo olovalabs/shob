@@ -7,8 +7,8 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
-import { isEnoent, isFsError, logger, prompt, ptree, untilAborted } from "@oh-my-pi/pi-utils";
+} from "@shob/agent-core";
+import { isEnoent, isFsError, logger, prompt, ptree, untilAborted } from "@shob/utils";
 import { earlierCalls, OBSERVED_BY } from "../tools/earlier-calls";
 import { findRepoRoot } from "../capability/fs";
 import lspDescription from "../prompts/tools/lsp.md" with { type: "text" };
@@ -126,8 +126,8 @@ import { runWorkspaceDiagnostics } from "./workspace-diagnostics";
 
 import { cfgToolsMaxTimeout } from "../tools/settings";
 import { cfgLspRequestTimeout, cfgOperatorLspSources, cfgOperatorLspWorkspaceDiagnostics } from "./settings";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { type Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { type Theme } from "@shob/text-ui/theme/contract";
 
 const MAX_RENAME_PAIRS = 1000;
 
@@ -323,7 +323,7 @@ function describeLocation(location: Location, cwd: string): LspLocationRow | und
 	};
 }
 
-/** Match OMP's document-symbol display: when a container matches, keep its subtree. */
+/** Match Shob's document-symbol display: when a container matches, keep its subtree. */
 function documentSymbolRows(
 	symbols: DocumentSymbol[],
 	uri: string,
@@ -687,7 +687,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 						const client = await getOrCreateClient(serverConfig, this.session.cwd, undefined, signal);
 						// Sync open dependencies, then make the server compute the target's
 						// diagnostics against current disk state. A report cached from an earlier
-						// call cannot be trusted: a dependency OMP never opened may have changed.
+						// call cannot be trusted: a dependency Shob never opened may have changed.
 						await reconcileOpenFilesFromDisk(client, signal, uri);
 						const minVersion = client.diagnosticsVersion;
 						// Set when clangd was asked to rebuild: its report is final only once its
@@ -1449,7 +1449,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 						nonProviders.push(workspaceServerName);
 						continue;
 					}
-					// Results point into every open document, so sync those edited outside OMP first.
+					// Results point into every open document, so sync those edited outside Shob first.
 					await reconcileOpenFilesFromDisk(workspaceClient, signal, undefined, "close");
 					const workspaceResult = (await sendRequest(
 						workspaceClient,
@@ -1693,7 +1693,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			}
 
 			// Answers that span files are computed from every open document, and one
-			// edited outside OMP still holds its stale overlay: references and
+			// edited outside Shob still holds its stale overlay: references and
 			// definitions then point at old lines, and a rename or code action
 			// writes its edits onto them. Sync them all after the waits, right
 			// before the request. An action that writes edits fails on an open file

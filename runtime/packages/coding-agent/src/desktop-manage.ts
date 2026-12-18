@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { getMCPConfigPath } from "@oh-my-pi/pi-utils";
-import { SKILL_LIMITS } from "@oh-my-pi/pi-wire/skillshare";
+import { getMCPConfigPath } from "@shob/utils";
+import { SKILL_LIMITS } from "@shob/wire/skillshare";
 import { cfgSkillsRegistryUrl } from "./extensibility/settings";
 import { isMcpServerEnabled, mcpServerOverrideLists } from "./mcp/config";
 import {

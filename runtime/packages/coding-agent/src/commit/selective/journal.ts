@@ -18,8 +18,8 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { ShellFileChange } from "@oh-my-pi/pi-natives";
-import { isEnoent, logger, parseJsonlLenient } from "@oh-my-pi/pi-utils";
+import type { ShellFileChange } from "@shob/natives";
+import { isEnoent, logger, parseJsonlLenient } from "@shob/utils";
 import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE } from "../../session/artifacts-dir-entries";
 import { changedRegionsWithin, fromLines, toLines } from "./attribution";
 

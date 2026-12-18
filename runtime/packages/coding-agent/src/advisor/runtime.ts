@@ -1,9 +1,9 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, UserContentBlock } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { raceWithSignal } from "@oh-my-pi/pi-ai/utils/abort";
-import { dropReasoningDetailsEnvelopes } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { extractRetryHint, logger } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@shob/agent-core";
+import type { AssistantMessage, UserContentBlock } from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { raceWithSignal } from "@shob/ai/utils/abort";
+import { dropReasoningDetailsEnvelopes } from "@shob/ai/utils/reasoning-source";
+import { extractRetryHint, logger } from "@shob/utils";
 import { isEvalStateContext } from "../eval/state";
 import {
 	collectNativeReplayRegexSecretValues,

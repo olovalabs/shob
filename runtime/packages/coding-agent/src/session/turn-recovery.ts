@@ -7,7 +7,7 @@ import {
 	isSyntheticToolResultMessage,
 	lastContextIndex,
 	type ThinkingLevel,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import type {
 	AssistantMessage,
 	AssistantRetryRecovery,
@@ -19,22 +19,22 @@ import type {
 	TextContent,
 	ToolChoice,
 	AnthropicFallbackCreditHandle,
-} from "@oh-my-pi/pi-ai";
-import { calculateRateLimitBackoffMs, isBillingCapUsageLimit, parseRateLimitReason } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { shouldDropTruncatedThinkingOnlyAssistant } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { fallbackCreditTargets } from "@oh-my-pi/pi-catalog/compat/fallback-credit";
-import { resolveModelPolicy } from "@oh-my-pi/pi-catalog/compat/resolve";
-import { isFireworksFastModelId, toFireworksBaseModelId } from "@oh-my-pi/pi-catalog/fireworks-model-id";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
+} from "@shob/ai";
+import { calculateRateLimitBackoffMs, isBillingCapUsageLimit, parseRateLimitReason } from "@shob/ai";
+import * as AIError from "@shob/ai/error";
+import { shouldDropTruncatedThinkingOnlyAssistant } from "@shob/ai/providers/transform-messages";
+import { extractProviderRetryHint } from "@shob/ai/utils/retry-after";
+import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
+import { fallbackCreditTargets } from "@shob/catalog/compat/fallback-credit";
+import { resolveModelPolicy } from "@shob/catalog/compat/resolve";
+import { isFireworksFastModelId, toFireworksBaseModelId } from "@shob/catalog/fireworks-model-id";
+import { routedModelsAreEqual } from "@shob/catalog/models";
 import {
 	getSupportedEfforts,
 	mapEffortToAnthropicAdaptiveEffort,
 	minimumSupportedEffort,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import { isUnexpectedSocketCloseMessage, logger, prompt, sleepLong, sleepUntil } from "@oh-my-pi/pi-utils";
+} from "@shob/catalog/model-thinking";
+import { isUnexpectedSocketCloseMessage, logger, prompt, sleepLong, sleepUntil } from "@shob/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import { formatModelStringWithRouting, resolveModelOverride } from "../config/model-resolver";

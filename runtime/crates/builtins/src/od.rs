@@ -13,7 +13,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser, parser::ValueSource};
-use omp_vfs::File;
+use shob_vfs::File;
 use uucore::{
 	display::Quotable,
 	parser::{

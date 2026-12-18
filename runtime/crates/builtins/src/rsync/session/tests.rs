@@ -69,7 +69,7 @@ fn mtime(p: &Path) -> std::time::SystemTime {
 /// The physical path of `dir`, resolved like `realpath`: `fs::canonicalize`
 /// spells Windows paths `\\?\…`, where `/` is not a separator.
 fn physical(dir: &Path) -> PathBuf {
-	omp_vfs::BlockingFs::native().canonicalize_with(dir, &omp_vfs::CanonicalizeOptions::default()).unwrap()
+	shob_vfs::BlockingFs::native().canonicalize_with(dir, &shob_vfs::CanonicalizeOptions::default()).unwrap()
 }
 
 #[test]

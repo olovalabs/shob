@@ -11,8 +11,8 @@
  */
 
 import * as path from "node:path";
-import { getMemoriesDir } from "@oh-my-pi/pi-utils";
-import { projectBankSegment } from "../mnemopi/config";
+import { getMemoriesDir } from "@shob/utils";
+import { projectBankSegment } from "../native-memory/config";
 import type { SharpshooterState } from "./types";
 
 /** Root for every sharpshooter bank. */

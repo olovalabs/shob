@@ -1,5 +1,5 @@
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { replaceTabs } from "@shob/text-ui/text/width";
+import { currentTheme } from "@shob/text-ui/theme/runtime";
 import {
 	flattenRichText,
 	type RichText,
@@ -8,7 +8,7 @@ import {
 	type TspPropNode,
 	type TspSpan,
 	type TspTrayStatus,
-} from "@oh-my-pi/pi-wire";
+} from "@shob/wire";
 import { mentionStyle } from "../autocomplete/mentions/style";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import { PLACEHOLDER_RE } from "../secrets/placeholder";

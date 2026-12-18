@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { AxNode, DesktopCapabilities, DesktopScreenState, DesktopWindow } from "@oh-my-pi/pi-natives";
-import { createDesktopSession } from "@oh-my-pi/pi-natives/desktop";
+import type { AxNode, DesktopCapabilities, DesktopScreenState, DesktopWindow } from "@shob/natives";
+import { createDesktopSession } from "@shob/natives/desktop";
 
 // No eval, images, simulated input or provider graph on this entry point.
 export interface LocalSession {

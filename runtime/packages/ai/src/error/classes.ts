@@ -1,4 +1,4 @@
-import { formatBytes, formatDuration } from "@oh-my-pi/pi-utils";
+import { formatBytes, formatDuration } from "@shob/utils";
 import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { AbortError } from "./abort";
 import { isHtmlErrorBody, summarizeHtmlErrorBody } from "./html-body";

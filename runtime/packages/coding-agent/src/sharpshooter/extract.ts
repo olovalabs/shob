@@ -1,9 +1,9 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { completeSimple, Effort, type Model, retryTransientCompletion } from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { type } from "@shob/types";
+import type { AgentMessage } from "@shob/agent-core";
+import { completeSimple, Effort, type Model, retryTransientCompletion } from "@shob/ai";
+import { clampThinkingLevelForModel } from "@shob/catalog/model-thinking";
+import { logger, prompt } from "@shob/utils";
+import { segmentGraphemes } from "@shob/utils/graphemes";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import { getModelMatchPreferences, resolveModelRoleValue, resolveRoleSelection } from "../config/model-resolver";

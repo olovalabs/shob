@@ -1,6 +1,6 @@
 //! N-API bindings for cross-platform process tree management.
 //!
-//! The platform-specific implementation lives in [`omp_shell::proctree`]; this
+//! The platform-specific implementation lives in [`shob_shell::proctree`]; this
 //! module is a thin shim that exposes that crate's `Process` surface to
 //! JavaScript and re-exports the termination primitives used by other native
 //! modules (e.g. [`crate::pty`]).
@@ -12,8 +12,8 @@ use napi::{
 	bindgen_prelude::{PromiseRaw, Unknown},
 };
 use napi_derive::napi;
-use omp_shell::proctree::{self as core_process, ProcessStatus as CoreProcessStatus};
-pub use omp_shell::proctree::{KILL_SIGNAL, TERM_SIGNAL, TerminationTargets, kill_process_group};
+use shob_shell::proctree::{self as core_process, ProcessStatus as CoreProcessStatus};
+pub use shob_shell::proctree::{KILL_SIGNAL, TERM_SIGNAL, TerminationTargets, kill_process_group};
 
 use crate::{js::into_string, task};
 
@@ -226,11 +226,11 @@ impl Process {
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(target_os = "linux")]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	Some(start_to_epoch_ms()?(omp_builtins::proc_sys::start_time(pid)?))
+	Some(start_to_epoch_ms()?(shob_builtins::proc_sys::start_time(pid)?))
 }
 
 /// Converts a kernel start time (`/proc/<pid>/stat` clock ticks since boot,
-/// the unit of `omp_shell::sys::proc::ProcInfo::start`) to milliseconds since
+/// the unit of `shob_shell::sys::proc::ProcInfo::start`) to milliseconds since
 /// the Unix epoch.
 #[cfg(target_os = "linux")]
 fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
@@ -277,7 +277,7 @@ fn boot_secs_from_clock() -> Option<f64> {
 }
 
 /// Converts a kernel start time (µs since the epoch on macOS, the unit of
-/// `omp_shell::sys::proc::ProcInfo::start`) to milliseconds since the epoch.
+/// `shob_shell::sys::proc::ProcInfo::start`) to milliseconds since the epoch.
 #[cfg(target_os = "macos")]
 #[allow(clippy::unnecessary_wraps, reason = "matches the Linux conversion, which can fail")]
 fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
@@ -287,14 +287,14 @@ fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(target_os = "macos")]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	let info = omp_builtins::proc_sys::bsdinfo(pid)?;
+	let info = shob_builtins::proc_sys::bsdinfo(pid)?;
 	Some((info.pbi_start_tvsec as f64).mul_add(1000.0, info.pbi_start_tvusec as f64 / 1000.0))
 }
 
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(windows)]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	use omp_builtins::proc_sys as sys;
+	use shob_builtins::proc_sys as sys;
 	/// FILETIME ticks (100 ns) between 1601-01-01 and 1970-01-01.
 	const EPOCH_DELTA_TICKS: u64 = 116_444_736_000_000_000;
 	let handle =
@@ -380,8 +380,8 @@ pub fn kill_process_family(pids: Vec<i32>) -> Result<u32> {
 mod scan {
 	use std::io;
 
-	use omp_builtins::proc_sys;
-	use omp_shell::sys::proc::{self, ProcInfo, ProcState};
+	use shob_builtins::proc_sys;
+	use shob_shell::sys::proc::{self, ProcInfo, ProcState};
 
 	use super::TaggedProcess;
 
@@ -501,7 +501,7 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use omp_shell::sys::proc::{self, ProcState};
+	use shob_shell::sys::proc::{self, ProcState};
 
 	use super::{
 		TaggedProcess, kill_process_family, list_processes_with_env_prefix, process_info,

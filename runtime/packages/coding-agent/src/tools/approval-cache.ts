@@ -2,8 +2,8 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
-import { getAgentDir, logger, resolveEquivalentPath } from "@oh-my-pi/pi-utils";
+import type { ToolTier } from "@shob/agent-core";
+import { getAgentDir, logger, resolveEquivalentPath } from "@shob/utils";
 
 export const APPROVAL_CACHE_FILENAME = "approval-cache.db";
 

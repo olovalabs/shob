@@ -1,7 +1,7 @@
 /** Daemon-side client of the judgment cache migration worker (`./cache-worker`), plus its smoke probe. */
 import { Database } from "bun:sqlite";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import { TempDir } from "@shob/utils/temp";
+import { workerHostEntry } from "@shob/utils/worker-host";
 import { JUDGMENT_CACHE_WORKER_ARG } from "../cli/worker-selectors";
 
 /** Disk-heavy compression and VACUUM run off the daemon event loop; terminating rolls back the active batch. */

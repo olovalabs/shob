@@ -43,17 +43,17 @@ export function loadNative() {
 		throw new Error(`Rebuild the Shob desktop worker for ${platform} with its matching native addon`);
 	}
 	const { file } = embeddedAddon;
-	const override = process.env.PI_NATIVES_DIR;
-	const root = override && path.isAbsolute(override) ? override : path.join(os.homedir(), ".omp", "natives");
+	const override = process.env.SHOB_NATIVES_DIR ?? process.env.PI_NATIVES_DIR;
+	const root = override && path.isAbsolute(override) ? override : path.join(os.homedir(), ".shob", "natives");
 	const target = extract(path.join(root, embeddedAddon.version, `embedded-${file.hash}`), file);
 	const addon = { exports: {} };
 	process.dlopen(addon, target);
-	if (addon.exports.__piNativesBuildVersion() !== embeddedAddon.version) {
+	if (addon.exports.__shobNativesBuildVersion() !== embeddedAddon.version) {
 		throw new Error("Shob native addon version mismatch");
 	}
 	// Installing Tokio under the dynamic loader lock can deadlock on Windows.
-	addon.exports.__ompInstallTokioRuntime();
-	addon.exports.__ompSetGrammarDir(path.join(root, "grammars"));
+	addon.exports.__shobInstallTokioRuntime();
+	addon.exports.__shobSetGrammarDir(path.join(root, "grammars"));
 	bindings = addon.exports;
 	return bindings;
 }

@@ -4,8 +4,8 @@
  * {@link EventBus}es, {@link ArtifactManager}, and main's {@link AgentStorage}.
  * The main-side halves live in `./runtime`.
  */
-import type { AssistantMessageEventStream, ServiceTier, StoredAuthCredential } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AssistantMessageEventStream, ServiceTier, StoredAuthCredential } from "@shob/ai";
+import { logger } from "@shob/utils";
 import { type ArtifactManagerApi, writeArtifact } from "../../session/artifacts";
 import { type ProjectPathMove, remapMovePath } from "../../session/move-control";
 import { ProjectMoveWriter } from "../../session/project-move-writer";

@@ -1,9 +1,9 @@
-import { type } from "@oh-my-pi/omptype";
-import type { Usage } from "@oh-my-pi/pi-ai";
-import type { AgentProgress as WireAgentProgress } from "@oh-my-pi/pi-wire";
+import { type } from "@shob/types";
+import type { Usage } from "@shob/ai";
+import type { AgentProgress as WireAgentProgress } from "@shob/wire";
 import type { HandedOffJob } from "../session/agent-session-types";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { sanitizeText } from "@shob/utils";
 
 /** Formats sanitized task identifiers as hierarchy breadcrumbs. */
 export function formatTaskId(id: string): string {

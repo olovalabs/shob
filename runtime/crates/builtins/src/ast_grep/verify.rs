@@ -11,7 +11,7 @@ use std::{
 use ast_grep_config::{LabelStyle, RuleCollection, RuleConfig, Severity};
 use ast_grep_core::tree_sitter::LanguageExt;
 use clap::Args;
-use omp_ast::SupportLang;
+use shob_ast::SupportLang;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 

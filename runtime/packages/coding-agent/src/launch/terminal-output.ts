@@ -12,7 +12,7 @@
  * replay.read().lines; // ["build done"]
  * ```
  */
-import { type BufferCell, type BufferLine, Terminal } from "@oh-my-pi/pi-utils/vterm";
+import { type BufferCell, type BufferLine, Terminal } from "@shob/utils/vterm";
 import { DAEMON_PTY_COLUMNS, DAEMON_PTY_ROWS } from "../daemon/protocol";
 
 /**

@@ -1,5 +1,5 @@
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import type { ImageTokenization } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
+import type { ImageContent, TextContent } from "@shob/ai";
+import type { ImageTokenization } from "@shob/catalog/compat/image-tokenization";
 import { ToolError } from "../tool-errors";
 import type { Viewport } from "puppeteer-core";
 import type { FrontTabSource, NativeTabWindow } from "./native-windows";
@@ -86,7 +86,7 @@ export function ownsPage(payload: WorkerInitPayload): boolean {
 	return payload.mode === "headless" || payload.page.kind !== "borrowed";
 }
 
-/** Globals every page has and omp's Bun runtime lacks: run code that cannot find one was written for the page. */
+/** Globals every page has and Shob's bundled runtime lacks: run code that cannot find one was written for the page. */
 export const PAGE_ONLY_GLOBAL_RE =
 	/^(document|window|location|history|localStorage|sessionStorage|customElements|getComputedStyle|CSS|HTML\w*Element|Element|Node) is not defined$/;
 
@@ -134,7 +134,7 @@ interface WorkerInitCommon {
 export type WorkerInitPayload =
 	| (WorkerInitCommon & {
 			mode: "headless";
-			/** Keep the page tied to an OMP-owned worker without pinning a visible window's layout viewport. */
+			/** Keep the page tied to an Shob-owned worker without pinning a visible window's layout viewport. */
 			emulateViewport?: boolean;
 	  })
 	| (WorkerInitCommon & {
@@ -150,7 +150,7 @@ export type WorkerInitPayload =
 			 * The user drives this browser (connected, relay): downloads keep its one browser-wide folder and real file
 			 * names, since the user's own downloads land there too. The page, borrowed user tabs included, is also
 			 * focus-emulated so a background tab takes trusted input without being selected; the emulation ends with
-			 * the CDP session (on the relay, with the bridge's last session of the tab). Unset means an OMP-launched
+			 * the CDP session (on the relay, with the bridge's last session of the tab). Unset means an Shob-launched
 			 * browser.
 			 */
 			userDriven?: boolean;
@@ -216,7 +216,7 @@ export interface RunErrorPayload {
 	/** The page's renderer crashed; the worker runs nothing more and must be recycled. */
 	rendererCrashed?: boolean;
 	/**
-	 * Chrome ended the debugger attachment the page is driven through (omp browser relay) `during` this run, after
+	 * Chrome ended the debugger attachment the page is driven through (Shob browser relay) `during` this run, after
 	 * its code started, or `before` it, so nothing ran; the worker runs nothing more. `reason` is Chrome's
 	 * (`target_closed`, `canceled_by_user`): after a user cancel the relay hides the tab, otherwise it is re-adopted.
 	 */

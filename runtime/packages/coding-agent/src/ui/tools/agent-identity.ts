@@ -19,9 +19,9 @@
  * come next, farthest from everything taken first; a fixed fallback set
  * fills what remains.
  */
-import { hexToOklch, oklabDistance, oklchCusp, oklchToHex, relativeLuminance } from "@oh-my-pi/pi-utils";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { hexToOklch, oklabDistance, oklchCusp, oklchToHex, relativeLuminance } from "@shob/utils";
+import { fgSgr } from "@shob/text-ui/theme/color";
+import type { Theme } from "@shob/text-ui/theme/contract";
 import { type AgentHubRegistry, MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import { accentAtHue, DARK_MAX_LIGHTNESS, isHueClear, majorThemeHues } from "../theme/accent-hue";
 

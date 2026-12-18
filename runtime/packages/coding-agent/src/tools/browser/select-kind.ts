@@ -1,4 +1,4 @@
-import { getWebKitHostPath } from "@oh-my-pi/pi-utils";
+import { getWebKitHostPath } from "@shob/utils";
 import type { ToolSession } from "../registry";
 import { resolveToCwd } from "../path-utils";
 import { ToolError } from "../tool-errors";
@@ -89,7 +89,7 @@ export function selectBrowserKind(
 			const webkitKind = resolveWebKitKind({ settingEnabled: true, settingPath }, env);
 			if (webkitKind) return webkitKind;
 			throw new ToolError(
-				`app: "webkit" requires omp's WebKit engine, and none is installed: its host executable must be ${getWebKitHostPath()}, or be named by PI_BROWSER_WEBKIT_PATH or the browser.webkitPath setting, with PI_BROWSER_WEBKIT not set to 0.`,
+				`app: "webkit" requires Shob's WebKit engine, and none is installed: its host executable must be ${getWebKitHostPath()}, or be named by PI_BROWSER_WEBKIT_PATH or the browser.webkitPath setting, with PI_BROWSER_WEBKIT not set to 0.`,
 			);
 		}
 		case "chromium":
@@ -147,7 +147,7 @@ export async function resolveBrowserKind(
 }
 
 /**
- * omp's own browser: its WebKit host when that backend is on (`browser.webkit`, `PI_BROWSER_WEBKIT`)
+ * Shob's own browser: its WebKit host when that backend is on (`browser.webkit`, `PI_BROWSER_WEBKIT`)
  * and installed (`PI_BROWSER_WEBKIT_PATH`, `browser.webkitPath`, else `~/.o2/lib/abkit/ABHost`);
  * managed Chromium otherwise, and for a visible window the engine has no viewer to show.
  */
@@ -167,7 +167,7 @@ export function ownBrowserKind(
 	return webkit;
 }
 
-/** The Chromium browser an open launches when no attach/app mode applies and omp's WebKit host does not take it. */
+/** The Chromium browser an open launches when no attach/app mode applies and Shob's WebKit host does not take it. */
 export function chromiumKind(
 	params: BrowserParams,
 	session: ToolSession,

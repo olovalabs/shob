@@ -1,6 +1,6 @@
-import { type FetchImpl, wrapFetchForExtraCa } from "@oh-my-pi/pi-utils";
+import { type FetchImpl, wrapFetchForExtraCa } from "@shob/utils";
 
-export { isRecord } from "@oh-my-pi/pi-utils";
+export { isRecord } from "@shob/utils";
 
 /**
  * Fetch implementation for catalog discovery probes: the caller's override

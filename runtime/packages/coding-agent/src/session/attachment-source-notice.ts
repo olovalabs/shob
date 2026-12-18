@@ -1,5 +1,5 @@
-import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
-import { prompt } from "@oh-my-pi/pi-utils";
+import type { AudioContent, ImageContent } from "@shob/ai";
+import { prompt } from "@shob/utils";
 import { formatWireReference } from "../atoms/wire-reference";
 import audioAttachmentPrompt from "../prompts/system/audio-attachment.md" with { type: "text" };
 import imageAttachmentPrompt from "../prompts/system/image-attachment.md" with { type: "text" };

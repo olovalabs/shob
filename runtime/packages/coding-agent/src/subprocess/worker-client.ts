@@ -11,8 +11,8 @@ import {
 	postmortem,
 	stripWindowsExtendedLengthPathPrefix,
 	workerHostEntry,
-} from "@oh-my-pi/pi-utils";
-import { stripGitRepoLocationEnv } from "@oh-my-pi/pi-utils/env";
+} from "@shob/utils";
+import { stripGitRepoLocationEnv } from "@shob/utils/env";
 import type { Subprocess } from "bun";
 
 /**

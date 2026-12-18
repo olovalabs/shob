@@ -2,8 +2,8 @@
  * Client side of the browser relay: waiting for it to drive a browser, and asking an outdated one to restart. Nothing
  * on the port means no browser with the extension runs (or its next host is starting); a 503 means no hello yet.
  */
-import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { untilAborted, withTimeout } from "@shob/utils";
+import { VERSION } from "@shob/utils/dirs";
 import { ToolError, throwIfAborted } from "../../tool-errors";
 import { probeCdpResponse } from "../attach";
 import type { RelayKind } from "./kind";
@@ -122,7 +122,7 @@ export async function resolveWslRelay(local: RelayKind, signal?: AbortSignal, bo
 	if (windows && discovered.cdpUrl === windows.cdpUrl && discovered.windowsInstance === windows.windowsInstance) {
 		// Windows can still see its relay when WSL's loopback no longer reaches it.
 		throw new ToolError(
-			`The bound Windows omp browser relay at ${windows.cdpUrl} did not answer from WSL. Retry or close the tab before reopening it.`,
+			`The bound Windows Shob browser relay at ${windows.cdpUrl} did not answer from WSL. Retry or close the tab before reopening it.`,
 		);
 	}
 	return discovered;
@@ -140,7 +140,7 @@ function readyOutcome(parsed: VersionBody | null, windowsRelay: boolean): RelayW
 	const protocol = String(DISCARDED_TABS_PROTOCOL_VERSION);
 	if (parsed?.ompRelayDiscardedTabsProtocol !== protocol) return "outdated-relay";
 	if (parsed.ompExtensionDiscardedTabsProtocol !== protocol) {
-		// A local relay from another OMP version is the likelier culprit than the extension.
+		// A local relay from another Shob version is the likelier culprit than the extension.
 		return !windowsRelay && relayVersionOf(parsed) !== VERSION ? "outdated-relay" : "outdated-extension";
 	}
 	if (!windowsRelay && isOlderOmpVersion(relayVersionOf(parsed), VERSION) && relayCdpClientsOf(parsed) === 0)

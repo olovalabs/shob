@@ -1,8 +1,8 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { isArrayBufferBacked } from "@oh-my-pi/pi-utils/bytes";
+import { isRecord } from "@shob/utils";
+import { isArrayBufferBacked } from "@shob/utils/bytes";
 
 /**
- * High-performance, zero-builder protobuf wire codecs for @oh-my-pi/pi-catalog.
+ * High-performance, zero-builder protobuf wire codecs for @shob/catalog.
  *
  * Schemas are declared as static IR descriptors with near-zero module load overhead
  * and lazy compilation on first encode/decode/create invocation.

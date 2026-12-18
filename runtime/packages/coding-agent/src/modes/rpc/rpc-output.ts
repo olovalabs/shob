@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import type { Writable } from "node:stream";
-import { isRecord, logger, TempDir, toError } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, TempDir, toError } from "@shob/utils";
 import type { BunFile } from "bun";
 
 const READ_BYTES = 64 * 1024;
@@ -235,7 +235,7 @@ export class RpcOutputWriter {
 			throw new Error(`RPC output spool limit of ${this.#maxSpoolBytes} undelivered bytes exceeded`);
 		let spool = this.#spools.at(-1);
 		if (!spool || spool.written >= this.#segmentBytes) {
-			const dir = TempDir.createSync("omp-rpc-output-");
+			const dir = TempDir.createSync("shob-rpc-output-");
 			try {
 				const file = dir.join("output");
 				const handle = Bun.file(file);

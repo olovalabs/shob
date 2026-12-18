@@ -1,6 +1,6 @@
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { prompt, sanitizeText } from "@oh-my-pi/pi-utils";
+import type { ThinkingLevel } from "@shob/agent-core";
+import type { Model } from "@shob/ai";
+import { prompt, sanitizeText } from "@shob/utils";
 import composerPredictionPrompt from "../prompts/system/composer-prediction-user.md" with { type: "text" };
 import { PLACEHOLDER_RE } from "../secrets/placeholder";
 import { shouldDisableReasoning, takesPerMessageEffort } from "../thinking/levels";

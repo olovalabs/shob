@@ -74,7 +74,7 @@ fn live_tail(output: &SharedString) -> SharedString {
 }
 
 fn mcp_call(name: &str) -> Option<(&str, &str)> {
-    // OMP mints mcp__server_tool; other bridges use mcp__server__tool.
+    // Shob mints mcp__server_tool; other bridges use mcp__server__tool.
     if let Some(rest) = name.strip_prefix("mcp__") {
         rest.split_once("__").or_else(|| rest.split_once('_'))
     } else {

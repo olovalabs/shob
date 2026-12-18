@@ -1,5 +1,5 @@
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
+import type { Effort } from "@shob/catalog/effort";
+import { untilAborted } from "@shob/utils/abortable";
 import type { Keybinding } from "../config/keybindings/app-keybindings";
 import type { KeybindingsManager } from "../config/keybindings/keybindings";
 import {

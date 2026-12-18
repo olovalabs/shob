@@ -4,11 +4,11 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
+} from "@shob/agent-core";
 import { pushLine } from "./gh-format";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";
-import { formatBytes, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { formatBytes, prompt, untilAborted } from "@shob/utils";
 import gitlabDescription from "../prompts/tools/gitlab.md" with { type: "text" };
 import { gitlab } from "../utils/gitlab";
 import { forgeFileContentResult } from "./forge-file-result";

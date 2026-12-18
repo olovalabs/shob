@@ -1,4 +1,4 @@
-import { PhononTts } from "@oh-my-pi/pi-natives";
+import { PhononTts } from "@shob/natives";
 import { errorText, replayCachedReady, sendLog } from "../subprocess/worker-runtime";
 import { ensureTtsCheckpoint } from "./checkpoint";
 import {
@@ -286,7 +286,7 @@ export function startTtsWorker(transport: TtsTransport): void {
 	});
 }
 
-/** Process entry of `__omp_worker_tts`: serve the daemon `speech` module over stdio frames. */
+/** Process entry of `__shob_worker_tts`: serve the daemon `speech` module over stdio frames. */
 export function runTtsWorker(): Promise<void> {
 	return runFramedStdioWorker<TtsWorkerInbound, TtsWorkerOutbound>(startTtsWorker);
 }

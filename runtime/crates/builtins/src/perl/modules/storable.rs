@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, io::{self, Read as _, Write as _}, rc::Rc};
 
-use omp_vfs::OpenOptions;
+use shob_vfs::OpenOptions;
 
 use crate::perl::{
 	interp::{Cx, Interp, PResult, Ret},

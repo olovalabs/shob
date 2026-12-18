@@ -1,10 +1,10 @@
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { mapOpenAIReasoningEffort } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
+import type { Api, Model } from "@shob/ai";
+import { mapOpenAIReasoningEffort } from "@shob/ai/providers/openai-shared";
+import { clampThinkingLevelForModel } from "@shob/catalog/model-thinking";
 import { type ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { concreteThinkingLevel, toReasoningEffort } from "../../../thinking/levels";
-import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
-import { debug } from "@oh-my-pi/pi-utils/logger";
+import { readBoundedBody } from "@shob/utils/bounded-json";
+import { debug } from "@shob/utils/logger";
 import type { AgentStorageApi } from "../../../session/agent-storage";
 import { DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS, SearchProviderError } from "../../../web/search/types";
 import { SEARCH_PROVIDER_LABELS, type SearchProviderId, type SearchSource } from "../types";

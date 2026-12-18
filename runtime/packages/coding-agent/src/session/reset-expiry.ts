@@ -9,10 +9,10 @@ import type {
 	UsageResetCredit,
 	UsageResetCreditDetail,
 	UsageResetCredits,
-} from "@oh-my-pi/pi-ai";
+} from "@shob/ai";
 import { truncateToWidth } from "../utils/text-width";
 import { bankedResetCreditExpiryMs } from "./usage-display";
-import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
+import { formatDuration, sanitizeText } from "@shob/utils";
 import type { Settings } from "../config/settings";
 import { formatActiveAccountLabel, usageReportIdentity } from "../slash-commands/helpers/active-oauth-account";
 import { formatResetProviderName } from "../slash-commands/helpers/reset-usage";

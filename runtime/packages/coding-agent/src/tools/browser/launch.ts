@@ -12,9 +12,9 @@ import {
 	toError,
 	untilAborted,
 	withTimeout,
-} from "@oh-my-pi/pi-utils";
-import type * as BrowsersNs from "@oh-my-pi/pi-utils/browsers";
-import { chromeUserAgent } from "@oh-my-pi/pi-utils/headers";
+} from "@shob/utils";
+import type * as BrowsersNs from "@shob/utils/browsers";
+import { chromeUserAgent } from "@shob/utils/headers";
 import type { BunFile } from "bun";
 import type {
 	Browser,
@@ -371,7 +371,7 @@ export function loadedNetworkConditions(): Readonly<Record<string, NetworkCondit
 let browsersModule: typeof BrowsersNs | undefined;
 async function loadBrowsers(): Promise<typeof BrowsersNs> {
 	if (!browsersModule) {
-		browsersModule = await import("@oh-my-pi/pi-utils/browsers");
+		browsersModule = await import("@shob/utils/browsers");
 	}
 	return browsersModule;
 }
@@ -740,9 +740,9 @@ export interface LaunchHeadlessResult {
 	/** Browser-level WebSocket endpoint for other CDP clients, such as tab workers. */
 	wsEndpoint: string;
 	/**
-	 * OMP-owned temporary Chromium profile directory to remove after the browser
+	 * Shob-owned temporary Chromium profile directory to remove after the browser
 	 * process tree exits, or `undefined` when the caller supplied its own
-	 * `--user-data-dir` (which OMP must not delete).
+	 * `--user-data-dir` (which Shob must not delete).
 	 */
 	userDataDir?: string;
 }
@@ -929,7 +929,7 @@ async function readActivePort(file: BunFile): Promise<string | undefined> {
 }
 
 /**
- * Pin automation-safe preferences in a Chromium profile OMP owns. Password leak
+ * Pin automation-safe preferences in a Chromium profile Shob owns. Password leak
  * detection answers a password form submit with a tab-modal "Change your
  * password" dialog; while it is open Chromium drops `Input.dispatchMouseEvent`
  * input for the tab, and a hidden browser offers no way to close it. A page's
@@ -978,7 +978,7 @@ async function writeOwnedProfilePreferences(file: string): Promise<void> {
 }
 
 /**
- * Discard Chromium's session-restore state in a persistent profile OMP owns.
+ * Discard Chromium's session-restore state in a persistent profile Shob owns.
  * When the first window of a new Chromium process opens, it reopens every page
  * recorded in `Default/Sessions`, however the previous process exited. On the
  * project-shared browser that resurrects whatever was open when its
@@ -1035,7 +1035,7 @@ export async function resolveSharedBrowserLaunchSpec(opts: {
 }
 
 /**
- * Remove an OMP-owned headless Chromium profile directory, tolerating the brief
+ * Remove an Shob-owned headless Chromium profile directory, tolerating the brief
  * window on Windows in which Chromium (or an orphaned browser subprocess) still
  * holds the profile lock. The shared temp remover centralizes retry handling
  * for EBUSY/EPERM/ENOTEMPTY; if the directory is still busy afterwards we warn

@@ -1,6 +1,6 @@
-import { providerBaseUrl, providerBaseUrlEnv } from "@oh-my-pi/pi-catalog/compat/providers";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { $env } from "@oh-my-pi/pi-utils";
+import { providerBaseUrl, providerBaseUrlEnv } from "@shob/catalog/compat/providers";
+import { toNumber } from "@shob/catalog/utils";
+import { $env } from "@shob/utils";
 import { getKimiCommonHeaders } from "../registry/oauth/kimi";
 import type {
 	CredentialRankingStrategy,

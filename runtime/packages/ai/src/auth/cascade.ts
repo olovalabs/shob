@@ -1,5 +1,5 @@
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
-import { $env, $envExact, logger } from "@oh-my-pi/pi-utils";
+import { authPolicyFor } from "@shob/catalog/compat/auth";
+import { $env, $envExact, logger } from "@shob/utils";
 import {
 	type ApiKeyResolver,
 	createOAuthProvenance,
@@ -37,7 +37,7 @@ type StoredApiKeyChoice = { selection: ApiKeySelection; serviceTierUnavailable: 
 
 /**
  * Default config value resolver that checks env vars and treats as literal.
- * Does NOT support "!command" syntax (that requires omp-natives).
+ * Does NOT support "!command" syntax (that requires shob-natives).
  */
 async function defaultConfigValueResolver(config: string): Promise<string | undefined> {
 	const envValue = $envExact(config);

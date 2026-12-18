@@ -6,7 +6,7 @@
  */
 import { PERF_CHANNEL, type PerfChannelMessage } from "./protocol";
 
-const WORKER_SELECTOR_PREFIX = "__omp_worker_";
+const WORKER_SELECTOR_PREFIX = "__shob_worker_";
 
 /** Listen for sampling windows on this worker thread, labelled by its CLI `selector`. */
 export function listenForPerfWindows(selector: string): void {

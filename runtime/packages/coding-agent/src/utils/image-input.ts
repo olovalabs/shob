@@ -1,5 +1,5 @@
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { decodeBase64ImageData, formatBytes, parseImageMetadata, SUPPORTED_IMAGE_MIME_TYPES } from "@oh-my-pi/pi-utils";
+import type { ImageContent, Model } from "@shob/ai";
+import { decodeBase64ImageData, formatBytes, parseImageMetadata, SUPPORTED_IMAGE_MIME_TYPES } from "@shob/utils";
 import { convertImageToPng } from "./png-conversion";
 
 export const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;

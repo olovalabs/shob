@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc, time::{Duration, UNIX_EPOCH}};
 
-use omp_vfs::{DirOptions, FileTime, Metadata, Permissions};
+use shob_vfs::{DirOptions, FileTime, Metadata, Permissions};
 
 use crate::perl::{
 	ast::{Builtin, Call, Expr, ExprKind, Sigil}, interp::{Cx, Interp, PResult, Ret},

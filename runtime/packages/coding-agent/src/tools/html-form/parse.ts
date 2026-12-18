@@ -1,4 +1,4 @@
-import { Comment, type Document, Element, type Node, parseHTML, Text } from "@oh-my-pi/pi-utils/dom";
+import { Comment, type Document, Element, type Node, parseHTML, Text } from "@shob/utils/dom";
 
 /** Inline emphasis a span keeps from `<code>`, `<strong>`/`<b>`, `<em>`/`<i>` and `<mark>`. */
 export type FormSpanStyle = "code" | "strong" | "em" | "mark";

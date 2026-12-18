@@ -2,7 +2,7 @@
  * Source transforms for Markdown that is still arriving: what a renderer
  * should draw for a prefix of a document so later text only adds to it.
  */
-import { mathCloserEnd, mathSpanAt } from "@oh-my-pi/pi-utils/math-delimiters";
+import { mathCloserEnd, mathSpanAt } from "@shob/utils/math-delimiters";
 
 const FENCE_LINE = /^((?:[ \t]*>)*)([ \t]*)(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM = /^(?:[ \t]*>)*([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)\S/;

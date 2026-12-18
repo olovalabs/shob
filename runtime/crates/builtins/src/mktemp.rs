@@ -15,7 +15,7 @@ use clap::{
 	Arg, ArgAction, ArgMatches, Command,
 	builder::{TypedValueParser, ValueParserFactory},
 };
-use omp_vfs::{BlockingFs, TempOptions};
+use shob_vfs::{BlockingFs, TempOptions};
 use rand::{
 	RngExt as _, SeedableRng as _,
 	rngs::{self, SmallRng},
@@ -216,7 +216,7 @@ impl Params {
 		let prefix = prefix.to_owned();
 		let directory = match tmpdir {
 			Some(tmpdir) if template_dir.is_empty() => tmpdir,
-			Some(tmpdir) => omp_vfs::join_path(&tmpdir, Path::new(template_dir)),
+			Some(tmpdir) => shob_vfs::join_path(&tmpdir, Path::new(template_dir)),
 			None => PathBuf::from(template_dir),
 		};
 
@@ -512,14 +512,14 @@ fn exec(
 	// the spelling implied by the user's operands, which scripts consume.
 	let resolved_dir = host.resolve(dir);
 	let created = make_temp(host.fs(), &resolved_dir, dir, prefix, rand, suffix, make_dir)?;
-	let filename = omp_vfs::file_name(&created).expect("temporary path has a file name");
+	let filename = shob_vfs::file_name(&created).expect("temporary path has a file name");
 	Ok(display_join(dir, &filename.to_string_lossy()))
 }
 
 /// Path of `name` inside `dir` as printed: separators `/`, as GNU mktemp
 /// concatenates them, except where Windows requires native spelling.
 fn display_join(dir: &Path, name: &str) -> PathBuf {
-	let joined = omp_vfs::join_path(dir, Path::new(name));
+	let joined = shob_vfs::join_path(dir, Path::new(name));
 	forward_slash_display(&joined).unwrap_or(joined)
 }
 

@@ -2,7 +2,7 @@
  * What a JS eval cell changes, reported over the cell's touch channel (`PI_TOUCH_SOCK`) for the host
  * to record as the agent's edits (`eval/touch-log.ts`).
  *
- * - Its own file I/O: the touch hook's logger (`eval/touch-hook/_omp_touch.cjs`, loaded from the staged
+ * - Its own file I/O: the touch hook's logger (`eval/touch-hook/_shob_touch.cjs`, loaded from the staged
  *   hook directory) wraps the realm's `node:fs` and `Bun` writes, reporting to the running cell's channel.
  * - The programs it starts: they get the hook's environment (`eval/touch-hook/env.ts`), so every
  *   Python, Node or Bun among them reports to the cell's channel too. `Bun.spawn`, `Bun.spawnSync` and
@@ -24,7 +24,7 @@ import * as path from "node:path";
 import { TOUCH_ID_ENV, TOUCH_SOCK_ENV, TOUCH_SYNC_ENV, TOUCH_TRACKER, touchHookEnv } from "../../touch-hook/env";
 import type { RunTouchLog } from "../worker-protocol";
 
-/** The touch hook's logger (`_omp_touch.cjs`). */
+/** The touch hook's logger (`_shob_touch.cjs`). */
 interface Tracker {
 	install(getRoute: () => RunTouchLog | undefined): void;
 	trackedBuiltin(specifier: string, namespace: unknown): unknown;

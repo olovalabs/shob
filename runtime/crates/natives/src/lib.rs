@@ -7,7 +7,7 @@
 //!
 //! # Example
 //! ```ignore
-//! use pi_natives::text::visible_width;
+//! use shob_natives::text::visible_width;
 //!
 //! let width = visible_width("hello");
 //! assert_eq!(width, 5);
@@ -72,7 +72,7 @@ pub mod svg;
 pub mod utok;
 pub mod vcs;
 pub mod web;
-pub use omp_ast::language;
+pub use shob_ast::language;
 
 pub mod power;
 
@@ -234,12 +234,12 @@ fn configure_rayon_pool() {
 			.num_threads(threads)
 			.build_global(),
 		RayonPoolPlan::SkipGlobalPool => {
-			omp_shell::set_rayon_global_pool_available(false);
+			shob_shell::set_rayon_global_pool_available(false);
 			return;
 		},
 	};
 	if result.is_ok() {
-		omp_shell::set_rayon_global_pool_available(true);
+		shob_shell::set_rayon_global_pool_available(true);
 	}
 }
 
@@ -272,8 +272,8 @@ fn create_windows_napi_tokio_runtime() -> Option<tokio::runtime::Runtime> {
 }
 
 /// Identity of the workspace that built the embedded desktop addon.
-#[napi(js_name = "__piNativesBuildVersion")]
-pub fn pi_natives_build_version() -> Option<String> {
+#[napi(js_name = "__shobNativesBuildVersion")]
+pub fn shob_natives_build_version() -> Option<String> {
 	option_env!("CARGO_PKG_VERSION").map(str::to_owned)
 }
 
@@ -281,7 +281,7 @@ pub fn pi_natives_build_version() -> Option<String> {
 /// invoke a panicking or allocating native call. This runs during `.node`
 /// load, while the dynamic-loader lock is held, so it MUST NOT spawn threads —
 /// the Tokio runtime is installed afterwards on Windows by
-/// [`omp_install_tokio_runtime`], which the JS loader calls once `dlopen` has
+/// [`shob_install_tokio_runtime`], which the JS loader calls once `dlopen` has
 /// returned.
 ///
 /// On Windows, the custom Tokio runtime is host-sized to prevent aborts under
@@ -294,7 +294,7 @@ fn install_native_crash_handler() {
 	crash_handler::install();
 }
 
-/// Guards [`omp_install_tokio_runtime`] so the runtime is built at most once
+/// Guards [`shob_install_tokio_runtime`] so the runtime is built at most once
 /// per process even if the loader invokes it more than once.
 #[cfg(target_os = "windows")]
 static TOKIO_RUNTIME_INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -322,9 +322,9 @@ static TOKIO_RUNTIME_INSTALLED: AtomicBool = AtomicBool::new(false);
 /// spawnable, patched Rayon callsites stay sequential rather than registering a
 /// current-thread-only global pool that cannot steal work from later native
 /// calls. Idempotent.
-#[napi(js_name = "__ompInstallTokioRuntime")]
+#[napi(js_name = "__shobInstallTokioRuntime")]
 #[allow(clippy::missing_const_for_fn, reason = "napi macro is incompatible with const fn")]
-pub fn omp_install_tokio_runtime() {
+pub fn shob_install_tokio_runtime() {
 	#[cfg(target_os = "windows")]
 	if TOKIO_RUNTIME_INSTALLED.swap(true, Ordering::SeqCst) {
 		return;

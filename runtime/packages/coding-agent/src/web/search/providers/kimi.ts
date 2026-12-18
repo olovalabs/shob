@@ -9,9 +9,9 @@
  * base is `https://api.kimi.ai/coding/v1` (global) or
  * `https://api.kimi.com/coding/v1` (mainland China).
  */
-import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@oh-my-pi/pi-ai";
-import { $env } from "@oh-my-pi/pi-utils";
-import { providerBaseUrl } from "@oh-my-pi/pi-catalog/compat/providers";
+import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@shob/ai";
+import { $env } from "@shob/utils";
+import { providerBaseUrl } from "@shob/catalog/compat/providers";
 
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";

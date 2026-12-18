@@ -1,4 +1,4 @@
-/** Routes file writes through an ACP client's `fs.writeTextFile` so open editor buffers update; OMP artifacts stay on disk. */
+/** Routes file writes through an ACP client's `fs.writeTextFile` so open editor buffers update; Shob artifacts stay on disk. */
 import { InternalUrlRouter } from "../internal-urls";
 import { notifyWorkspaceWatchedFiles } from "../lsp/client";
 import { FileChangeType } from "../lsp/types";

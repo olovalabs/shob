@@ -5,8 +5,8 @@
  * of custom theme files.
  */
 import * as fs from "node:fs";
-import { pollFile } from "@oh-my-pi/pi-natives/file-poll";
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
+import { pollFile } from "@shob/natives/file-poll";
+import { errorMessage, logger } from "@shob/utils";
 import type { TerminalCapabilities } from "../driver/contract";
 import { type Accessor, signal } from "../reactive";
 import { type ColorDepth, depthOf } from "./color";
