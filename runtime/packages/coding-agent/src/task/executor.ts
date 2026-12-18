@@ -1943,7 +1943,6 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 			: Promise.resolve();
 	};
 
-	// Handle abort signal
 	if (signal) {
 		signal.addEventListener(
 			"abort",
@@ -2466,13 +2465,11 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 					progress.inflightTaskDetails = undefined;
 				}
 
-				// Check for registered subagent tool handler
 				const handler = subprocessToolRegistry.getHandler(event.toolName);
 				const eventRecord: unknown = event;
 				const eventArgs = isRecord(eventRecord) && isRecord(eventRecord.args) ? eventRecord.args : {};
 				let endsRun = false;
 				if (handler) {
-					// Extract data using handler
 					if (handler.extractData) {
 						const data = handler.extractData({
 							toolName: event.toolName,

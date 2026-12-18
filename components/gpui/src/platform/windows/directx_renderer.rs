@@ -403,7 +403,6 @@ impl DirectXRenderer {
         }
         self.resources.ensure_path_intermediates(&self.devices)?;
 
-        // Clear intermediate MSAA texture
         unsafe {
             self.devices.device_context.ClearRenderTargetView(
                 self.resources.path_intermediate_msaa_view[0]
@@ -411,7 +410,6 @@ impl DirectXRenderer {
                     .unwrap(),
                 &[0.0; 4],
             );
-            // Set intermediate MSAA texture as render target
             self.devices
                 .device_context
                 .OMSetRenderTargets(Some(&self.resources.path_intermediate_msaa_view), None);
@@ -494,7 +492,6 @@ impl DirectXRenderer {
             &sprites,
         )?;
 
-        // Draw the sprites with the path texture
         self.pipelines.path_sprite_pipeline.draw_with_texture(
             &self.devices.device_context,
             &self.resources.path_intermediate_srv,

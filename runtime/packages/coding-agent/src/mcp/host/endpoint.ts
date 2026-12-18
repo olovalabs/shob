@@ -606,8 +606,6 @@ export class McpEndpoint implements ModuleUnit {
 		return snapshot;
 	}
 
-	// ── links ────────────────────────────────────────────────────────────────
-
 	#detach(link: Link): void {
 		if (link.closed) return;
 		link.closed = true;
@@ -682,8 +680,6 @@ export class McpEndpoint implements ModuleUnit {
 			listen.upstream?.close();
 		}
 	}
-
-	// ── requests ─────────────────────────────────────────────────────────────
 
 	async #serve(link: Link, id: RequestId, method: string, params: Record<string, unknown> | undefined): Promise<void> {
 		const meta = params && isRecord(params._meta) ? params._meta : undefined;
@@ -844,8 +840,6 @@ export class McpEndpoint implements ModuleUnit {
 		return encodeHostError(failure, failure[kExit]);
 	}
 
-	// ── host-owned work ──────────────────────────────────────────────────────
-
 	/**
 	 * Open the abort scope of one piece of work the host does for itself. It
 	 * is aborted after the spec's timeout, when the upstream is retired and
@@ -900,8 +894,6 @@ export class McpEndpoint implements ModuleUnit {
 			if (entry && entry.receivedAt < before) this.#refetch(method, { _meta: meta }, FIRST_PAGE);
 		}
 	}
-
-	// ── shared fetches and the store ─────────────────────────────────────────
 
 	/**
 	 * The in-flight fetch of a cacheable result, joined when `shared` and one
@@ -1015,8 +1007,6 @@ export class McpEndpoint implements ModuleUnit {
 		}
 		if (differs && change) this.#fanOut(change, "host");
 	}
-
-	// ── upstream lifecycle ───────────────────────────────────────────────────
 
 	/**
 	 * The running upstream, starting it once for all concurrent callers. A
@@ -1298,8 +1288,6 @@ export class McpEndpoint implements ModuleUnit {
 		for (const change of LIST_CHANGES) this.#fanOut(change, "host");
 		await this.#stopPeer("restart requested");
 	}
-
-	// ── subscriptions ────────────────────────────────────────────────────────
 
 	/**
 	 * A notification on the host's own subscription. List changes and resource

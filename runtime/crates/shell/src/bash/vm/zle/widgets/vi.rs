@@ -76,8 +76,6 @@ pub(super) fn at(line: &[char], i: usize) -> char {
 	line.get(i).copied().unwrap_or('\0')
 }
 
-// ---- core hooks -------------------------------------------------------------
-
 /// A byte read from the terminal or the input pushed back (zsh
 /// `getbyte`): recorded while a vi change is.
 pub fn record_byte(zle: &mut Zle, b: u8) {
@@ -146,8 +144,6 @@ pub fn line_init(zle: &mut Zle, ed: &mut Editor) {
 		startvitext(&mut zle.vi, &zle.keymaps, ed, -2);
 	}
 }
-
-// ---- starting changes -------------------------------------------------------
 
 /// zsh `startvichange(im)`: `im` >= 0 sets insert (1) or overwrite (0)
 /// mode, -1 leaves it, -2 is the line start (a change synthesised from
@@ -253,8 +249,6 @@ where
 		}
 	})
 }
-
-// ---- ranges -----------------------------------------------------------------
 
 /// The continuation of [`getvirange`]: the end of the range (the cursor
 /// at its start), `None` when there is none.
@@ -482,8 +476,6 @@ fn dovilinerange(ed: &mut Editor, r: &mut Range) -> bool {
 	false
 }
 
-// ---- insert mode ------------------------------------------------------------
-
 /// Widget `vi-add-next` (zsh `viaddnext`): insert after the cursor.
 pub fn viaddnext(zw: &mut Zw<'_, '_>) -> WResult {
 	if zw.ed.cs != utils::findeol(zw.ed) {
@@ -563,8 +555,6 @@ pub fn vicmdmode(zw: &mut Zw<'_, '_>) -> WResult {
 	}
 	WResult::Done(0)
 }
-
-// ---- operators --------------------------------------------------------------
 
 /// Widget `vi-delete` (zsh `videlete`): delete the range; whole lines
 /// take their newline with them.

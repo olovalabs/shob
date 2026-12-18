@@ -244,10 +244,6 @@ async function loadIgnoreRules(dir: string): Promise<IgnoreRule[]> {
 	return parseIgnoreRules([...SKILL_DEFAULT_IGNORES, ...custom]);
 }
 
-// ---------------------------------------------------------------------------
-// Walk
-// ---------------------------------------------------------------------------
-
 interface WalkedFile extends PackedFile {
 	absolute: string;
 }
@@ -292,10 +288,6 @@ async function walk(state: WalkState, relDir: string): Promise<void> {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Secret scan
-// ---------------------------------------------------------------------------
-
 const SECRET_PATTERNS = CREDENTIAL_PATTERNS.map(pattern => ({
 	kind: pattern.name,
 	regex: new RegExp(pattern.source, pattern.flags?.includes("g") ? pattern.flags : `${pattern.flags ?? ""}g`),
@@ -323,10 +315,6 @@ function scanSecrets(filePath: string, content: Uint8Array, findings: SecretFind
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Pack
-// ---------------------------------------------------------------------------
 
 /** Validate and pack the skill at `dir` into a publishable `.tgz`. Throws with a user-facing message on any violation. */
 export async function packSkill(dir: string): Promise<PackResult> {
@@ -371,10 +359,6 @@ export async function packSkill(dir: string): Promise<PackResult> {
 		secrets,
 	};
 }
-
-// ---------------------------------------------------------------------------
-// Version bump
-// ---------------------------------------------------------------------------
 
 function nextVersion(current: string | undefined, kind: string): string {
 	if (kind !== "patch" && kind !== "minor" && kind !== "major") {

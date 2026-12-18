@@ -1250,8 +1250,6 @@ pub const fn module_of(id: IntrinsicId) -> Option<&'static str> {
 	})
 }
 
-// ---- store access ------------------------------------------------------
-
 /// The module tables as `vp` sees them.
 ///
 /// # Errors
@@ -1363,8 +1361,6 @@ fn emit_ex(ex: &mut Expander<'_, '_>, msgs: Vec<Msg>) -> X<()> {
 		None => Ok(()),
 	}
 }
-
-// ---- module hooks ------------------------------------------------------
 
 /// The modules loaded in `after` but not in `before` (booted), and the
 /// other way round (finished), each in `modulestab` creation order.
@@ -1522,8 +1518,6 @@ fn run_hooks_ex(ex: &mut Expander<'_, '_>, before: &Tables, after: &Tables) -> X
 	}
 	Ok(())
 }
-
-// ---- gates -------------------------------------------------------------
 
 /// Whether builtin `id` exists now (a module's real builtin or its
 /// autoload stub); builtins of no module always do. Command lookup calls
@@ -2065,8 +2059,6 @@ pub fn ensure_loaded(
 	save(k, cx.store, vp, &t);
 	Ok(())
 }
-
-// ---- zmodload ------------------------------------------------------------
 
 /// The `quotedzputs` of `s` for listings.
 fn q(s: &[u8], cs: Charset) -> Vec<u8> {

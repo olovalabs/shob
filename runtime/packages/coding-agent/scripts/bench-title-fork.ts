@@ -221,10 +221,6 @@ function parseArgs(argv: string[]): Config {
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Sampling
-// ---------------------------------------------------------------------------
-
 /** Map session id → top-level session file under every project directory. */
 async function indexSessionFiles(sessionsDir: string): Promise<Map<string, string>> {
 	const index = new Map<string, string>();
@@ -320,10 +316,6 @@ async function loadOrDrawSample(config: Config): Promise<SampleEntry[]> {
 	console.info(`Drew ${sample.length} sessions → ${samplePath}`);
 	return sample;
 }
-
-// ---------------------------------------------------------------------------
-// Running
-// ---------------------------------------------------------------------------
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -634,10 +626,6 @@ async function runPending(
 	};
 	await Promise.all(Array.from({ length: Math.max(1, config.concurrency) }, worker));
 }
-
-// ---------------------------------------------------------------------------
-// Report
-// ---------------------------------------------------------------------------
 
 function percentile(values: number[], q: number): number {
 	if (values.length === 0) return 0;

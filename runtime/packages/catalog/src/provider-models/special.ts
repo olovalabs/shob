@@ -23,10 +23,6 @@ import { unionAccountCatalogs } from "./account-access";
 import { toModelSpec } from "./bundled-references";
 import { resolveModelCacheProviderId } from "./cache-provider-id";
 
-// ---------------------------------------------------------------------------
-// OpenAI Codex
-// ---------------------------------------------------------------------------
-
 /** One Codex OAuth account to fetch a catalog for. */
 export interface OpenAICodexAccount {
 	/** OAuth access token used for `Authorization: Bearer ...`. */
@@ -123,10 +119,6 @@ function unionCodexModels(
 	return catalogs.length > 0 ? unionAccountCatalogs(catalogs) : null;
 }
 
-// ---------------------------------------------------------------------------
-// Auth gateway (pi-native transport)
-// ---------------------------------------------------------------------------
-
 /** A provider whose traffic rides `transport: "pi-native"` through an auth gateway. */
 export interface PiNativeModelManagerConfig extends PiNativeModelDiscoveryOptions {
 	/** Namespace from {@link resolvePiNativeModelCacheProviderId}. */
@@ -148,10 +140,6 @@ export function piNativeModelManagerOptions(config: PiNativeModelManagerConfig):
 		fetchDynamicModels: () => fetchPiNativeModels(discovery),
 	};
 }
-
-// ---------------------------------------------------------------------------
-// Cursor
-// ---------------------------------------------------------------------------
 
 export interface CursorModelManagerConfig {
 	apiKey?: string;
@@ -177,10 +165,6 @@ export function cursorModelManagerOptions(config: CursorModelManagerConfig = {})
 }
 
 const cursorDiscovery = once(() => import("../discovery/cursor"));
-
-// ---------------------------------------------------------------------------
-// GitLab Duo Chat
-// ---------------------------------------------------------------------------
 
 const GITLAB_DUO_ANTHROPIC_BASE_URL = "https://cloud.gitlab.com/ai/v1/proxy/anthropic/";
 const GITLAB_DUO_OPENAI_BASE_URL = "https://cloud.gitlab.com/ai/v1/proxy/openai/v1";
@@ -303,10 +287,6 @@ export function getGitLabDuoModels(): Model<Api>[] {
 	return models;
 }
 
-// ---------------------------------------------------------------------------
-// GitLab Duo Workflow
-// ---------------------------------------------------------------------------
-
 export interface GitLabDuoWorkflowModelManagerConfig {
 	apiKey?: string;
 	baseUrl?: string;
@@ -398,10 +378,6 @@ export function devinModelManagerOptions(config: DevinModelManagerConfig = {}): 
 
 const devinDiscovery = once(() => import("../discovery/devin"));
 
-// ---------------------------------------------------------------------------
-// Factory Droid
-// ---------------------------------------------------------------------------
-
 export function factoryDroidModelManagerOptions(
 	config: FactoryDroidModelDiscoveryOptions = {},
 ): ModelManagerOptions<"factory-droid-agent"> {
@@ -416,10 +392,6 @@ export function factoryDroidModelManagerOptions(
 		alwaysRefetchDynamicModels: true,
 	};
 }
-
-// ---------------------------------------------------------------------------
-// Synthetic role providers
-// ---------------------------------------------------------------------------
 
 export function localModelManagerOptions(): ModelManagerOptions<"local-inference"> {
 	return {
@@ -499,9 +471,6 @@ export function typesafeModelManagerOptions(config: TypeSafeModelManagerConfig =
 			: undefined),
 	};
 }
-// ---------------------------------------------------------------------------
-// Kiro
-// ---------------------------------------------------------------------------
 
 export interface KiroDiscoveryAccount {
 	apiKey: string;

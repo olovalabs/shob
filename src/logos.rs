@@ -31,7 +31,6 @@ impl LogoRegistry {
     pub fn discover() -> Self {
         let mut stems = HashMap::new();
 
-        // 1. Scan embedded assets
         for path in AppAssets::iter() {
             let path_str = path.as_ref();
             if path_str.starts_with("logos/") || path_str.starts_with("assets/logos/") {
@@ -42,7 +41,7 @@ impl LogoRegistry {
             }
         }
 
-        // 2. Debug-only: scan the working-tree directory so newly added files
+        // Debug-only: scan the working-tree directory so newly added files
         // show up without a rebuild. Release builds use the embedded assets.
         #[cfg(debug_assertions)]
         {
@@ -101,21 +100,16 @@ impl LogoRegistry {
             return self.stems.get("cmd").map(String::as_str);
         }
 
-        // 1. Exact match on stem (e.g. "claude", "openclaw", "omp", "freebuff", "agy", "herdr", "cursor")
         if let Some(path) = self.stems.get(key) {
             return Some(path.as_str());
         }
 
-        // 2. Match via agent detection manifests / aliases
-        // (e.g. "antigravity" -> "agy", "claude-code" -> "claude", "cursor-agent" -> "cursor",
-        //       "kilo-code" -> "kilo", "grok-build" -> "grok", "open-code" -> "opencode")
         if let Some(agent_id) = agent_rules::identify_normalized(key)
             && let Some(path) = self.stems.get(agent_id)
         {
             return Some(path.as_str());
         }
 
-        // 3. Suffix-stripped name (e.g. "herdr-cli" -> "herdr", "pi-code" -> "pi")
         for suffix in ["-cli", "_cli", "-agent", "_agent", "-code", "_code"] {
             if let Some(stripped) = key.strip_suffix(suffix) {
                 if let Some(path) = self.stems.get(stripped) {
@@ -140,7 +134,6 @@ fn file_stem(path: &str) -> Option<&str> {
 
 fn normalize_cmd_name(name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name).trim();
-    // Strip trailing script/binary extensions
     let without_ext = if let Some(idx) = base.rfind('.') {
         let ext = &base[idx + 1..];
         if ["exe", "bin", "sh", "py", "js", "mjs", "ts", "cjs"]
@@ -183,24 +176,20 @@ pub fn resolve_session_logo(
         lowered.push(normalize_cmd_name(name));
     }
 
-    // Priority 1: non-generic process candidates
     for key in lowered.iter().filter(|key| !is_generic_name(key)) {
         if let Some(path) = reg.find_logo_normalized(key) {
             return SharedString::from(path.to_string());
         }
     }
 
-    // Priority 2: all foreground process candidates
     for key in &lowered {
         if let Some(path) = reg.find_logo_normalized(key) {
             return SharedString::from(path.to_string());
         }
     }
 
-    // 2. Check title (OSC title or terminal title)
     if let Some(title) = title {
         let clean = title.trim();
-        // Check tokens in title
         for word in clean.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_') {
             if word.is_empty() {
                 continue;
@@ -215,12 +204,10 @@ pub fn resolve_session_logo(
         }
     }
 
-    // 3. Preserve agent logo while status is sticky Done
     if status == SessionStatus::Done && current_logo != DEFAULT_LOGO && !current_logo.is_empty() {
         return SharedString::from(current_logo.to_string());
     }
 
-    // 4. Default fallback: a neutral terminal icon.
     default_logo()
 }
 

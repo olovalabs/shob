@@ -26,7 +26,6 @@ function migrateV1ToV2(entries: FileEntry[]): void {
 		entry.parentId = prevId;
 		prevId = entry.id;
 
-		// Convert firstKeptEntryIndex to firstKeptEntryId for compaction
 		if (entry.type === "compaction") {
 			const comp = entry as CompactionEntry & { firstKeptEntryIndex?: number };
 			if (typeof comp.firstKeptEntryIndex === "number") {

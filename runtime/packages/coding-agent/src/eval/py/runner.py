@@ -67,10 +67,6 @@ import tokenize
 from pathlib import Path
 from typing import Any, Callable
 
-# ---------------------------------------------------------------------------
-# Frame writer
-# ---------------------------------------------------------------------------
-
 # Frames travel on a private dup of the original stdout. fd 1 itself is then
 # repointed at a capture pipe: child processes spawned by user code without
 # stdout=PIPE inherit fd 1, and their output is forwarded to the host as
@@ -121,10 +117,6 @@ def _emit(frame: dict) -> None:
         _RAW_STDOUT.write("\n")
         _RAW_STDOUT.flush()
 
-
-# ---------------------------------------------------------------------------
-# User stdout/stderr proxies
-# ---------------------------------------------------------------------------
 
 
 class _StreamProxy(io.TextIOBase):
@@ -199,10 +191,6 @@ def _flush_stream_proxies(rid: str) -> None:
         if isinstance(stream, _StreamProxy):
             stream.flush_rid(rid)
 
-
-# ---------------------------------------------------------------------------
-# Runner state
-# ---------------------------------------------------------------------------
 
 
 class _RunnerState:
@@ -287,10 +275,6 @@ def _start_capture_drain() -> None:
     )
     thread.start()
 
-
-# ---------------------------------------------------------------------------
-# Magic source transformer
-# ---------------------------------------------------------------------------
 
 
 _MAGIC_LINE_RE = re.compile(
@@ -518,10 +502,6 @@ def _split_magic_head(text: str) -> tuple[tuple[str, str], str]:
         return ("", text), ""
     return (m.group(1), (m.group(2) or "").rstrip()), ""
 
-
-# ---------------------------------------------------------------------------
-# Magic registry
-# ---------------------------------------------------------------------------
 
 
 _LINE_MAGICS: dict[str, Callable[[str], Any]] = {}
@@ -1808,10 +1788,6 @@ def _echo_value(value: Any) -> None:
         _emit_rich(text, parts)
 
 
-# ---------------------------------------------------------------------------
-# Matplotlib post-cell flush
-# ---------------------------------------------------------------------------
-
 
 def _flush_matplotlib_figures() -> None:
     plt = sys.modules.get("matplotlib.pyplot")
@@ -1839,10 +1815,6 @@ def _flush_matplotlib_figures() -> None:
 # environ default so the user can still override it explicitly.
 os.environ.setdefault("MPLBACKEND", "Agg")
 
-
-# ---------------------------------------------------------------------------
-# Builtin injection
-# ---------------------------------------------------------------------------
 
 
 # Genuine prelude helpers that are synchronous in Python but awaited in JS,
@@ -2306,10 +2278,6 @@ def _asyncio_run(main: Any, **kwargs: Any) -> Any:
 asyncio.run = _asyncio_run
 
 
-# ---------------------------------------------------------------------------
-# Signal handling
-# ---------------------------------------------------------------------------
-
 
 def _install_idle_sigint() -> None:
     try:
@@ -2515,10 +2483,6 @@ def _start_parent_watchdog() -> None:
     thread.start()
 
 
-# ---------------------------------------------------------------------------
-# Request dispatch
-# ---------------------------------------------------------------------------
-
 
 _TOOL_LOOP: asyncio.AbstractEventLoop | None = None
 _TOOL_LOOP_LOCK = threading.Lock()
@@ -2648,10 +2612,6 @@ def _handle_tool_request(req: dict) -> None:
         )
         _CURRENT_RID.reset(token)
 
-
-# ---------------------------------------------------------------------------
-# Memory requests
-# ---------------------------------------------------------------------------
 
 _LRU_CACHE_WRAPPER = type(functools.lru_cache(maxsize=None)(lambda: None))
 
@@ -2989,10 +2949,6 @@ def _emit_error(rid: str, exc: BaseException, source_filename: str | None = None
         }
     )
 
-
-# ---------------------------------------------------------------------------
-# Main loop
-# ---------------------------------------------------------------------------
 
 
 def _parse_request(line: str) -> dict | None:

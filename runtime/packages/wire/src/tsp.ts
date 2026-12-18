@@ -46,10 +46,6 @@ export interface TspStylesheet {
 	css: string | null;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Vocabulary
-// ═══════════════════════════════════════════════════════════════════════════
-
 /** Every component kind in the v1 vocabulary. */
 export const TSP_KINDS = [
 	"col",
@@ -1592,10 +1588,6 @@ export type TspNode = {
 
 /** Fixed ids of a surface's three regions. */
 export const TSP_REGION_IDS = { main: "main", dock: "dock", layer: "layer" } as const;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Ops and messages
-// ═══════════════════════════════════════════════════════════════════════════
 
 export type TspOp =
 	| readonly [op: "add", id: string, parent: string, before: string | null, node: TspNode]

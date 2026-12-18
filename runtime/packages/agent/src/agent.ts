@@ -2302,7 +2302,6 @@ export class Agent {
 				this.#emit(event);
 			}
 
-			// Handle any remaining partial message
 			if (partial && partial.role === "assistant" && Array.isArray(partial.content) && partial.content.length > 0) {
 				const onlyEmpty = !partial.content.some(
 					c =>

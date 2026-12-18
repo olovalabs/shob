@@ -171,10 +171,6 @@ export interface MCPConfigFile {
 	enabledServers?: string[];
 }
 
-// =============================================================================
-// MCP Protocol Types
-// =============================================================================
-
 /** Optionally-sized icon for MCP UI metadata (implementation, tools, resources). */
 export interface MCPIcon {
 	src: string;
@@ -290,10 +286,6 @@ export interface MCPToolCallResult {
 	_meta?: Record<string, unknown>;
 }
 
-// =============================================================================
-// Transport Types
-// =============================================================================
-
 export interface MCPRequestOptions {
 	/** Abort signal (e.g. Escape-to-interrupt) */
 	signal?: AbortSignal;
@@ -365,10 +357,6 @@ export interface MCPTransport {
 /** Transport factory function */
 export type TransportFactory = (config: MCPServerConfig) => Promise<MCPTransport>;
 
-// =============================================================================
-// MCP Client Types
-// =============================================================================
-
 /** A filesystem root a session exposes to MCP servers. */
 export interface MCPRoot {
 	uri: string;
@@ -416,10 +404,6 @@ export interface MCPToolWithServer {
 	server: MCPServerConnection;
 	tool: MCPToolDefinition;
 }
-
-// =============================================================================
-// MCP Resource Types
-// =============================================================================
 
 /** Annotations for resources, templates, and content blocks */
 export interface MCPAnnotations {
@@ -484,10 +468,6 @@ export interface MCPResourceSubscribeParams {
 	uri: string;
 }
 
-// =============================================================================
-// MCP Prompt Types
-// =============================================================================
-
 /** An argument definition for an MCP prompt */
 export interface MCPPromptArgument {
 	name: string;
@@ -529,10 +509,6 @@ export interface MCPGetPromptResult {
 	description?: string;
 	messages: MCPPromptMessage[];
 }
-
-// =============================================================================
-// MCP Notification Method Names
-// =============================================================================
 
 /** MCP server notification method names */
 export const MCPNotificationMethods = {

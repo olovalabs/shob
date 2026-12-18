@@ -7,7 +7,6 @@
 
 // Client
 export * from "./client";
-// Config
 export * from "./config";
 export * from "./config-writer";
 // JSON-RPC (lightweight HTTP-based MCP calls)
@@ -27,7 +26,6 @@ export * from "./transforms";
 // Protocol (MCP 2026-07-28) and the session ↔ host contract
 export * from "./host/contract";
 export * from "./protocol";
-// Types
 export * from "./types";
 
 export type {

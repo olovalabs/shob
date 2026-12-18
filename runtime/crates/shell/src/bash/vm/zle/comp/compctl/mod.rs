@@ -115,9 +115,6 @@ pub(crate) mod cct {
 	pub const QUOTE: u8 = 13;
 }
 
-// ---- definitions
-// -------------------------------------------------------------
-
 /// One `[…]` of a `compctl -x` condition (zsh `compcond.u`). Strings are
 /// metafied, as zsh keeps them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1051,8 +1048,6 @@ fn name_pat(ctx: &mut Ctx<'_, '_>, name: &[u8]) -> Result<Result<BString, BStrin
 	}
 }
 
-// ---- printing --------------------------------------------------------------
-
 /// What printing needs from the shell: quoting options.
 struct Out {
 	rc:       bool,
@@ -1319,8 +1314,6 @@ fn emit(ctx: &mut Ctx<'_, '_>, o: &mut Out, s: Option<&[u8]>, c: &Cc, ispat: boo
 	printcompctl(o, &mut out, s, c, ispat, which);
 	ctx.out(&out);
 }
-
-// ---- the builtin -----------------------------------------------------------
 
 /// zsh `bin_compctl`: define, remove and list compctls, or set the
 /// global match specifications (`compctl -M spec…`).

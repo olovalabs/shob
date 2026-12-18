@@ -100,7 +100,6 @@ impl ThemeRegistry {
     {
         Self::global_mut(cx).themes_dir = themes_dir.clone();
 
-        // Load theme in the background.
         cx.spawn(async move |cx| {
             _ = cx.update(|cx| {
                 if let Err(err) = Self::_watch_themes_dir(themes_dir, cx) {

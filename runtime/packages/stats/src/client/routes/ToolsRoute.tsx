@@ -251,10 +251,6 @@ export function ToolsRoute({ active, range }: ToolsRouteProps) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// View model
-// ---------------------------------------------------------------------------
-
 interface ToolTotals {
 	calls: number;
 	errors: number;
@@ -469,10 +465,6 @@ function buildToolColumns(
 		},
 	];
 }
-
-// ---------------------------------------------------------------------------
-// Tool × model breakdown
-// ---------------------------------------------------------------------------
 
 interface ToolModelRow extends ToolModelStats {
 	errorRate: number;

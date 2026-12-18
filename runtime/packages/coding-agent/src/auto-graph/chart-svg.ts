@@ -496,8 +496,6 @@ function drawChart(spec: ChartSpec): Layer {
 	}
 }
 
-// ── Horizontal bars: bar, grouped, paired, diverging, progress ───────────────
-
 /**
  * Row and bar heights for `count` categories: few rows get thick, airy bars,
  * many get thin ones so the chart stays a glance. Grouped bars stack one thin
@@ -982,8 +980,6 @@ function whisker(scale: Scale, point: ChartPoint, y: number, half: number, strok
 	].join("");
 }
 
-// ── Dots and intervals on a positional axis ──────────────────────────────────
-
 /**
  * A Cleveland dot plot: one row per category, one dot per series in its color
  * on a shared axis (logarithmic once values span {@link SPAN_LOG}×), a faint
@@ -1432,8 +1428,6 @@ function referenceLines(
 	return parts.join("");
 }
 
-// ── Distributions: quantile ladders and histograms ───────────────────────────
-
 /** Height of a ladder row: room for the marks and, over the row they label, the quantile names. */
 const LADDER_ROW = 34;
 /** Fill opacity of a ladder's body, from its middle quantile to the next one up. */
@@ -1658,8 +1652,6 @@ function drawHistogram(spec: ChartSpec): Layer {
 		notes: [...(single ? [series[0]!.name] : []), ...(spec.normalized ? ["each as shares of its total"] : [])],
 	};
 }
-
-// ── Stacked parts of a whole ─────────────────────────────────────────────────
 
 /**
  * Each category's parts as touching segments of one bar, in series order and
@@ -1986,8 +1978,6 @@ function calloutTexts(spec: ChartSpec): Map<number, string> {
 	return texts;
 }
 
-// ── Values against their targets ─────────────────────────────────────────────
-
 /** Furthest past its target a bullet axis reaches (2 = twice it); a value beyond runs off the axis' end, the break marked. */
 const TARGET_REACH = 2;
 /** Least reach of a bullet axis (in targets) where a value runs off it, so the overrun shows past the target. */
@@ -2164,8 +2154,6 @@ function drawBullet(spec: ChartSpec): Layer {
 		labelWidth: column.width,
 	};
 }
-
-// ── Runs of steps: waterfall and timeline ────────────────────────────────────
 
 /**
  * Each step a floating bar from the running sum before it to the one after
@@ -2636,8 +2624,6 @@ function clockText(seconds: number): string {
 	return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
 }
 
-// ── Sankey: flows between named states ─────────────────────────────────────
-
 /** Keep the ribbons nearly horizontal where they meet their nodes and carry counts. */
 const SANKEY_BEND = 0.46;
 const SANKEY_NODE_WIDTH = 10;
@@ -2775,8 +2761,6 @@ function drawSankey(spec: ChartSpec): Layer {
 		notes: [`ribbon width = ${entry.name || "amount"}`],
 	};
 }
-
-// ── Grids: heatmap and small multiples ──────────────────────────────────────
 
 /** The most weeks across a band before the day cells become too small to distinguish. */
 const CALENDAR_BAND_WEEKS = 52;
@@ -3433,8 +3417,6 @@ function drawPanels(spec: ChartSpec): Layer {
 	};
 }
 
-// ── Change against a baseline ───────────────────────────────────────────────
-
 /** Factor within which every move of a `change` reads as a percent on a linear axis (−67% … +200%). */
 const PERCENT_REACH = 3;
 /** Least reach of a percent axis (in percent) toward each side its moves take, so a few percent never fill it. */
@@ -3627,8 +3609,6 @@ function compactFactor(factor: number): string {
 	return Number(factor.toFixed(factor >= 2 ? 1 : 2)).toString();
 }
 
-// ── Slope: values across ordered stages ──────────────────────────────────────
-
 /** Plot height a slope chart gives each category, and the least and most it takes in all. */
 const SLOPE_ROW = 26;
 const MIN_SLOPE_HEIGHT = 150;
@@ -3811,8 +3791,6 @@ function drawSlope(spec: ChartSpec): Layer {
 	};
 }
 
-// ── Butterfly: opposing amounts back to back ─────────────────────────────────
-
 /**
  * Two opposing amounts per category as bars from one spine: the first series
  * (the losing side: removed, losses) leftward in the error tone, the second
@@ -3901,8 +3879,6 @@ function drawButterfly(spec: ChartSpec): Layer {
 	return { height: bottom + 8, body: parts.join(""), labelWidth: column.width };
 }
 
-// ── Two conditions, metric by metric ────────────────────────────────────────
-
 /** Widest a stat tile grows, so one or two metrics stay a compact card rather than a banner. */
 const MAX_TILE = 300;
 /** Space between stat tiles, a hairline divider in its middle. */
@@ -3974,8 +3950,6 @@ function drawStat(spec: ChartSpec): Layer {
 		],
 	};
 }
-
-// ── Share of a whole ─────────────────────────────────────────────────────────
 
 /**
  * One bar split into the categories' shares, in table order, keyed below with
@@ -4165,8 +4139,6 @@ function treemapName(name: string, room: number, size: number, shown: Set<string
 	}
 	return "";
 }
-
-// ── Line over an ordered axis ────────────────────────────────────────────────
 
 /** A line's value label at its end, nudged clear of its neighbours by {@link spreadLabels}. */
 interface EndLabel {
@@ -4442,8 +4414,6 @@ function spreadLabels(labels: EndLabel[], top: number, bottom: number): string {
 		.join("");
 }
 
-// ── Scatter ──────────────────────────────────────────────────────────────────
-
 function drawScatter(spec: ChartSpec): Layer {
 	const entry = spec.series[0]!;
 	const xs = spec.x!;
@@ -4650,8 +4620,6 @@ function drawScatter(spec: ChartSpec): Layer {
 	}
 	return { height, body: parts.join("") + leaders.join("") + dots.join("") + labels.join(""), legend };
 }
-
-// ── Shared pieces ────────────────────────────────────────────────────────────
 
 /**
  * A value axis over `values` from `from` to `to`: logarithmic when every

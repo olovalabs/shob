@@ -224,7 +224,6 @@ export class RpcWordPredictor {
 	}
 }
 
-// Re-export types for consumers
 export type * from "./rpc-types";
 
 export type PendingExtensionRequest = {
@@ -2447,7 +2446,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		builtinCommandAborts.clear();
 	};
 
-	// Handle a single command
 	const handleCommandImpl = async (command: RpcCommand): Promise<RpcResponse> => {
 		const id = command.id;
 
@@ -2458,10 +2456,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					return error(id, "negotiate_protocol", `Unsupported RPC protocol version: ${command.protocolVersion}`);
 				return success(id, "negotiate_protocol", { protocolVersion: 2 });
 			}
-
-			// =================================================================
-			// Prompting
-			// =================================================================
 
 			case "shob_plan": {
 				if (!desktopPlan || (command.enabled !== undefined && typeof command.enabled !== "boolean")) {
@@ -2771,10 +2765,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				return success(id, "open_session", result);
 			}
 
-			// =================================================================
-			// State
-			// =================================================================
-
 			case "get_context_breakdown":
 				return success(id, command.type, session.getContextBreakdown() ?? null);
 
@@ -3065,10 +3055,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				return failure ? error(id, "steer_subagent", failure) : success(id, "steer_subagent");
 			}
 
-			// =================================================================
-			// Model
-			// =================================================================
-
 			case "set_model": {
 				const model = await findRpcModel(session, command.provider, command.modelId);
 				if (!model) {
@@ -3102,10 +3088,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				return success(id, "get_model_picker", modelPicker.query(command.query ?? "", limit));
 			}
 
-			// =================================================================
-			// Thinking
-			// =================================================================
-
 			case "set_thinking_level": {
 				session.setThinkingLevel(command.level);
 				return success(id, "set_thinking_level");
@@ -3129,10 +3111,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				});
 			}
 
-			// =================================================================
-			// Queue Modes
-			// =================================================================
-
 			case "set_steering_mode": {
 				applyRpcQueueModeCommand(session, command);
 				return success(id, "set_steering_mode");
@@ -3148,10 +3126,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				return success(id, "set_interrupt_mode");
 			}
 
-			// =================================================================
-			// Compaction
-			// =================================================================
-
 			case "compact": {
 				const result = await session.compact(command.customInstructions);
 				return success(id, "compact", result);
@@ -3162,10 +3136,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				return success(id, "set_auto_compaction");
 			}
 
-			// =================================================================
-			// Cache warming
-			// =================================================================
-
 			case "set_cache_warming": {
 				if (!CACHE_WARMING_MODES.includes(command.mode)) {
 					return error(id, "set_cache_warming", `Invalid cache warming mode: ${String(command.mode)}`);
@@ -3173,10 +3143,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				const mode = session.setCacheWarmingMode(command.mode);
 				return success(id, "set_cache_warming", { mode });
 			}
-
-			// =================================================================
-			// Retry
-			// =================================================================
 
 			case "set_auto_retry": {
 				session.setAutoRetryEnabled(command.enabled);
@@ -3187,10 +3153,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				session.abortRetry();
 				return success(id, "abort_retry");
 			}
-
-			// =================================================================
-			// Bash
-			// =================================================================
 
 			case "bash": {
 				if (desktopPlan?.enabled) return error(id, command.type, "This command is disabled during Plan Mode.");
@@ -3208,10 +3170,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				session.abortBash();
 				return success(id, "abort_bash");
 			}
-
-			// =================================================================
-			// Session
-			// =================================================================
 
 			case "get_session_stats": {
 				// A resumed session's persisted subagents count toward its credits from the first call.
@@ -3260,10 +3218,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				return success(id, "handoff", {});
 			}
 
-			// =================================================================
-			// Messages
-			// =================================================================
-
 			case "get_messages": {
 				return success(id, "get_messages", { messages: session.messages });
 			}
@@ -3295,10 +3249,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					);
 				}
 			}
-
-			// =================================================================
-			// Login
-			// =================================================================
 
 			case "get_login_providers": {
 				const providers = getOAuthProviders()
@@ -3411,10 +3361,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 			case "get_btw_history":
 				return success(id, "get_btw_history", { records: await btw.history() });
-
-			// =================================================================
-			// Word prediction
-			// =================================================================
 
 			case "predict_word": {
 				if (!isTextCursor(command.text, command.cursor)) {

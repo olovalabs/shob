@@ -70,10 +70,6 @@ export const cfgContextFilesExtra = register({
 	},
 });
 
-// ────────────────────────────────────────────────────────────────────────
-// Context
-// ────────────────────────────────────────────────────────────────────────
-
 // Context promotion
 export const cfgContextPromotionEnabled = register({
 	id: "contextPromotion.enabled",

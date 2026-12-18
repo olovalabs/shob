@@ -14,10 +14,6 @@
 import type { RichTextPart } from "./rich-text";
 import type { TspTapeCommand } from "./tsp";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Content blocks
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface TextContent {
 	type: "text";
 	text: string;
@@ -61,10 +57,6 @@ export interface WireUsage {
 	totalTokens: number;
 	cost: { total: number };
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Messages
-// ═══════════════════════════════════════════════════════════════════════════
 
 export interface UserMessage {
 	role: "user";
@@ -190,10 +182,6 @@ export interface CollabPromptDetails {
 	from?: string;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Events (handled subset)
-// ═══════════════════════════════════════════════════════════════════════════
-
 export type AgentEvent =
 	| { type: "agent_start" }
 	| { type: "agent_end" }
@@ -220,10 +208,6 @@ export type AgentEvent =
 	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
 	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
 	| { type: "thinking_level_changed"; thinkingLevel?: string };
-
-// ═══════════════════════════════════════════════════════════════════════════
-// State & agents
-// ═══════════════════════════════════════════════════════════════════════════
 
 export interface WireModel {
 	id: string;
@@ -502,10 +486,6 @@ export function toolIntentLabel(intent: string): string {
 	const separator = intent.search(/:(?=\s|$)/);
 	return separator > 0 ? intent.slice(0, separator).trim() || intent : intent;
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Envelope & link constants
-// ═══════════════════════════════════════════════════════════════════════════
 
 /** Plaintext envelope prefix: `[4B uint32 BE peerId][sealed payload]`. */
 export const ENVELOPE_HEADER_LENGTH = 4;

@@ -146,7 +146,6 @@ fn sidebar_renders_collapsed_and_expanded_projects() {
     });
     cx.draw_frame().expect("frame with two expanded projects");
 
-    // Collapse the first project while the second stays expanded.
     let folder = cx.debug_bounds("sidebar-project-folder-1").unwrap();
     cx.simulate_click(folder.center(), Modifiers::none());
     cx.draw_frame().expect("frame with one collapsed project");
@@ -646,16 +645,13 @@ fn project_rename_flow() {
 
     let project_id = app_state.read_with(&cx, |state, _| state.projects[0].id);
 
-    // Start rename
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.start_renaming_project(project_id, window, cx);
     });
     assert!(app_state.read_with(&cx, |state, _| state.renaming_project.is_some()));
 
-    // Frame should render the inline input cleanly
     cx.draw_frame().expect("frame while renaming project");
 
-    // Finish rename
     cx.update_window_entity(&app_state, |state, _, cx| {
         state.finish_renaming_project(project_id, SharedString::from("renamed-project"), cx);
     });
@@ -669,7 +665,6 @@ fn project_rename_flow() {
     assert_eq!(name, "renamed-project");
     assert!(!is_renaming);
 
-    // Frame renders with new project name
     cx.draw_frame().expect("frame with renamed project");
 }
 
@@ -688,15 +683,12 @@ fn project_menu_and_remove_flow() {
         app_state.read_with(&cx, |state, _| (state.projects.len(), state.projects[1].id));
     assert_eq!(count, 2);
 
-    // Open 3-dot dropdown menu
     cx.update_window_entity(&app_state, |state, _, cx| {
         state.project_menu = Some(project_id);
         cx.notify();
     });
-    // Frame renders menu popover and backdrop
     cx.draw_frame().expect("frame with project menu open");
 
-    // Close/Remove the project
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.close_project(1, window, cx);
     });

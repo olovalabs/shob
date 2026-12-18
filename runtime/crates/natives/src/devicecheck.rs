@@ -40,10 +40,6 @@ pub fn device_check_generate_token() -> task::Promise<DeviceCheckTokenResult> {
 	task::blocking("devicecheck.generate_token", (), move |_| Ok(platform::generate_token()))
 }
 
-// ---------------------------------------------------------------------------
-// macOS implementation
-// ---------------------------------------------------------------------------
-
 #[cfg(target_os = "macos")]
 mod platform {
 	use std::{
@@ -375,10 +371,6 @@ mod platform {
 		result
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Non-macOS stub
-// ---------------------------------------------------------------------------
 
 #[cfg(not(target_os = "macos"))]
 mod platform {

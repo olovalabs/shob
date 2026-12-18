@@ -153,9 +153,6 @@ function getProfileAgentDir(profile: string): string {
 function isProfileDerivedAgentDir(profile: string | undefined, agentDirEnv: string | undefined): boolean {
 	return profile !== undefined && agentDirEnv === getProfileAgentDir(profile);
 }
-// =============================================================================
-// Project directory
-// =============================================================================
 
 /**
  * On macOS, strip /private prefix only when both paths resolve to the same location.
@@ -638,10 +635,6 @@ export function refreshDirsFromEnv(): void {
 		profile: activeProfile,
 	});
 }
-
-// =============================================================================
-// Root directories
-// =============================================================================
 
 /** Get the config root directory (~/.shob). */
 export function getConfigRootDir(): string {
@@ -1411,10 +1404,6 @@ export function getProjectPluginOverridesPath(cwd: string = getProjectDir()): st
 	return path.join(getProjectAgentDir(cwd), "plugin-overrides.json");
 }
 
-// =============================================================================
-// MCP config paths
-// =============================================================================
-
 /** Get the primary MCP config file path (first candidate). */
 export function getMCPConfigPath(scope: "user" | "project", cwd: string = getProjectDir()): string {
 	if (scope === "user") {
@@ -1430,10 +1419,6 @@ export function getSSHConfigPath(scope: "user" | "project", cwd: string = getPro
 	}
 	return path.join(getProjectAgentDir(cwd), "ssh.json");
 }
-
-// =============================================================================
-// Install identity
-// =============================================================================
 
 let cachedInstallId: string | null = null;
 

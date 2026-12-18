@@ -60,7 +60,6 @@ pub(crate) struct Options {
 	/// `--info`/`--debug` levels with `-v`, `--stats`, `--progress` implications applied.
 	pub levels: OutLevels,
 
-	// ---- roles ----
 	/// `--server`: we are the remote half.
 	pub am_server: bool,
 	/// `--sender` (server only): we send files.
@@ -80,7 +79,6 @@ pub(crate) struct Options {
 	/// Daemon-mode `--bwlimit=N`.
 	pub daemon_bwlimit: i32,
 
-	// ---- output ----
 	/// `-v` count (`--no-v` resets).
 	pub verbose: u32,
 	/// `-q` count.
@@ -124,7 +122,6 @@ pub(crate) struct Options {
 	/// Informational lines upstream prints (FINFO) while parsing, e.g. ignored batch options.
 	pub notices: Vec<String>,
 
-	// ---- what to transfer ----
 	/// `-n`.
 	pub dry_run: bool,
 	/// False under `--dry-run` (upstream `do_xfers`).
@@ -158,7 +155,6 @@ pub(crate) struct Options {
 	/// `--qsort`.
 	pub use_qsort: bool,
 
-	// ---- symlinks / devices ----
 	/// `-l`.
 	pub preserve_links: bool,
 	/// `-L`.
@@ -190,7 +186,6 @@ pub(crate) struct Options {
 	/// `--confine-root=DIR` (normalized absolute path).
 	pub confine_root: Option<OsString>,
 
-	// ---- attributes ----
 	/// `-p`.
 	pub preserve_perms: bool,
 	/// `-E`.
@@ -236,7 +231,6 @@ pub(crate) struct Options {
 	/// `--copy-as=USER[:GROUP]`.
 	pub copy_as: Option<OsString>,
 
-	// ---- quick check / deltas ----
 	/// `-I`.
 	pub ignore_times: bool,
 	/// `--size-only`.
@@ -276,7 +270,6 @@ pub(crate) struct Options {
 	/// `COMPARE_DEST`/`COPY_DEST`/`LINK_DEST`, 0 when none.
 	pub alt_dest_type: u8,
 
-	// ---- compression ----
 	/// `CPRES_*` after finalization; `-z` count before.
 	pub do_compression: i32,
 	/// `--compress-choice` (normalized: Some("none") when choice resolves to none).
@@ -288,7 +281,6 @@ pub(crate) struct Options {
 	/// `--skip-compress=LIST`.
 	pub skip_compress: Option<OsString>,
 
-	// ---- updating ----
 	/// `--sparse`.
 	pub sparse_files: bool,
 	/// `--preallocate`.
@@ -312,7 +304,6 @@ pub(crate) struct Options {
 	/// `--fsync`.
 	pub do_fsync: bool,
 
-	// ---- deletion ----
 	/// Any `--delete*` (finalized).
 	pub delete_mode: bool,
 	/// `--delete-before`.
@@ -334,7 +325,6 @@ pub(crate) struct Options {
 	/// Set by `--remove-source-files`.
 	pub need_messages_from_generator: bool,
 
-	// ---- filters ----
 	/// Filter rules in command-line order (including -F and implied rules).
 	pub filter_rules: Vec<FilterOpt>,
 	/// `-F` count.
@@ -342,7 +332,6 @@ pub(crate) struct Options {
 	/// `-C`.
 	pub cvs_exclude: bool,
 
-	// ---- backups ----
 	/// `-b` (implied by `--backup-dir`).
 	pub make_backups: bool,
 	/// `--backup-dir` with leading "./" removed (no trailing slash added).
@@ -350,7 +339,6 @@ pub(crate) struct Options {
 	/// `--suffix` (finalized: "~" or "" with a backup dir).
 	pub backup_suffix: Option<OsString>,
 
-	// ---- batch ----
 	/// `--read-batch`/`--write-batch`/`--only-write-batch` name.
 	pub batch_name: Option<OsString>,
 	/// 1 `--write-batch`, -1 `--only-write-batch`.
@@ -358,7 +346,6 @@ pub(crate) struct Options {
 	/// `--read-batch`.
 	pub read_batch: bool,
 
-	// ---- connection ----
 	/// `-e COMMAND` (RSYNC_RSH is not folded in).
 	pub shell_cmd: Option<OsString>,
 	/// `--rsync-path` (default "rsync").
@@ -404,7 +391,6 @@ pub(crate) struct Options {
 	/// `--bwlimit` normalized to plain digits of bytes.
 	pub bwlimit_arg: Option<String>,
 
-	// ---- time limits ----
 	/// `--stop-after`/`--stop-at` as a Unix time (0 = none).
 	pub stop_at_utime: i64,
 }
@@ -811,9 +797,6 @@ pub(crate) fn alt_dest_opt(kind: u8) -> &'static str {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// popt-compatible scanner
-
 /// Whether an option takes a value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -1077,8 +1060,6 @@ impl<'e> Parser<'e> {
 			_ => Ok(Val::Str(v.to_vec())),
 		}
 	}
-
-	// ---- option actions needing more than a field store ----
 
 	fn output_words(&mut self, debug: bool, v: &Val) -> Step {
 		let words = String::from_utf8_lossy(v.as_bytes()).into_owned();
@@ -1712,9 +1693,6 @@ impl<'e> Parser<'e> {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// value parsers
-
 /// popt's POPT_ARG_INT conversion (strtoll base 0, then an int range check).
 fn popt_int(v: &[u8]) -> Result<i32, &'static str> {
 	const BAD: &str = "invalid numeric value";
@@ -2100,9 +2078,6 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 	Some(val)
 }
 
-// ---------------------------------------------------------------------------
-// helpers
-
 /// Upstream log_format_has(): does `format` use the `%<esc>` escape?
 pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 	const LOG_FMT_SIZE: usize = 32;
@@ -2205,9 +2180,6 @@ fn check_for_hostspec(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 		i += 1;
 	}
 }
-
-// ---------------------------------------------------------------------------
-// server argv
 
 /// How [`safe_arg`] treats a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

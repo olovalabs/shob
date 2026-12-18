@@ -539,7 +539,6 @@ impl AppState {
                             )
                             .child(svg().path("icons/chevron-down.svg").size(px(10.0)).text_color(tokens.text_secondary)),
                     ))
-                    // Badge 2: Git branch
                     .when_some(git_branch, |this, branch| {
                         this.child(
                             div()
@@ -569,9 +568,7 @@ impl AppState {
                         )
                     })
             ))
-            // Row 2: Staged image attachments
             .children(attachment_strip)
-            // Row 3: Input Row
             .child(if let Some(revision) = plan_decision {
                 self.render_plan_feedback(pane_id, revision, input_element, tokens, cx)
             } else {

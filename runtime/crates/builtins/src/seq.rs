@@ -115,7 +115,6 @@ fn compute_num_digits(input: &str, ebd: ExtendedBigDecimal) -> PreciseNumber {
 		};
 	}
 
-	// Split the exponent part, if any
 	let parts: Vec<&str> = input.split('e').collect();
 	debug_assert!(parts.len() <= 2);
 
@@ -167,7 +166,6 @@ impl FromStr for PreciseNumber {
 	fn from_str(input: &str) -> Result<Self, Self::Err> {
 		let ebd = match ExtendedBigDecimal::extended_parse(input) {
 			Ok(ebd) => match ebd {
-				// Handle special values
 				ExtendedBigDecimal::BigDecimal(_) | ExtendedBigDecimal::MinusZero => {
 					// TODO: GNU `seq` treats small numbers < 1e-4950 as 0, we could do the same
 					// to avoid printing senselessly small numbers.
@@ -723,7 +721,6 @@ fn fast_print_seq(
 	// this case.
 	let loop_cnt = ((last - first) / increment).to_u64().unwrap_or(u64::MAX);
 
-	// Format the first number.
 	let first_str = first.to_string();
 
 	// Makeshift log10.ceil

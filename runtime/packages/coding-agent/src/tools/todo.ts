@@ -47,10 +47,6 @@ export function committedTodoPhases(result: AgentToolResult): TodoPhase[] | unde
 	return phases;
 }
 
-// =============================================================================
-// Schema
-// =============================================================================
-
 const TodoOp = type('"init" | "start" | "done" | "rm" | "drop" | "append" | "view"');
 
 const InitListEntry = type({
@@ -75,10 +71,6 @@ type TodoParams = TodoSchema;
 type TodoSchema = typeof todoSchema.infer;
 /** A single todo op entry (the params object itself). */
 type TodoOpEntryValue = TodoParams;
-
-// =============================================================================
-// State helpers
-// =============================================================================
 
 function findTaskByContent(phases: TodoPhase[], content: string): { task: TodoItem; phase: TodoPhase } | undefined {
 	for (const phase of phases) {
@@ -603,10 +595,6 @@ export function applyOpsToPhases(
 	return { phases: next, errors };
 }
 
-// =============================================================================
-// Markdown round-trip
-// =============================================================================
-
 const STATUS_TO_MARKER: Record<TodoStatus, string> = {
 	pending: " ",
 	in_progress: "/",
@@ -778,10 +766,6 @@ export function formatTodoSummary(phases: TodoPhase[], errors: string[], readOnl
 	}
 	return lines.join("\n");
 }
-
-// =============================================================================
-// Tool Class
-// =============================================================================
 
 export class TodoTool implements AgentTool<typeof todoSchema, TodoToolDetails>, FileTouchingTool {
 	readonly name = "todo";

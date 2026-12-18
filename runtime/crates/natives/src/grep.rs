@@ -437,10 +437,6 @@ async fn grep_async(
 	})
 }
 
-// ---------------------------------------------------------------------------
-// N-API exports
-// ---------------------------------------------------------------------------
-
 /// Search content for a pattern (one-shot, compiles pattern each time).
 /// For repeated searches with the same pattern, use [`grep`] with file filters.
 ///

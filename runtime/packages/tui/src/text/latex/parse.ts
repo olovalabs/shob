@@ -59,8 +59,6 @@ export interface EnvNode {
 	readonly spec: string | undefined;
 }
 
-// ─── Tokens ─────────────────────────────────────────────────────────────────
-
 type Token =
 	| { readonly kind: "cmd"; readonly name: string; readonly start: number; readonly end: number }
 	| {
@@ -111,8 +109,6 @@ function tokenize(source: string): Token[] {
 	}
 	return out;
 }
-
-// ─── Parser ─────────────────────────────────────────────────────────────────
 
 interface Stops {
 	/** Inside an environment: `&`, `\\` and `\end` end a cell. */

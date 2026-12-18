@@ -36,7 +36,6 @@ import "./skillshare";
 import "./ssh";
 import "./ssh-config";
 
-// Re-export the main API from capability registry
 export {
 	cacheStats,
 	// Provider management
@@ -49,7 +48,6 @@ export {
 	getCapabilityInfo,
 	getDisabledProviders,
 	getProviderInfo,
-	// Initialization
 	initializeWithSettings,
 	invalidate,
 	isProviderEnabled,
@@ -65,7 +63,6 @@ export type { ContextFile } from "../capability/context-file";
 export type { ExtensionModule } from "../capability/extension-module";
 export type { Hook } from "../capability/hook";
 export type { Instruction } from "../capability/instruction";
-// Re-export capability item types
 export type { MCPServer } from "../capability/mcp";
 export type { Prompt } from "../capability/prompt";
 export type { Rule, RuleFrontmatter } from "../capability/rule";
@@ -75,5 +72,4 @@ export type { SlashCommand } from "../capability/slash-command";
 export type { SSHHost } from "../capability/ssh";
 export type { SystemPrompt } from "../capability/system-prompt";
 export type { CustomTool } from "../capability/tool";
-// Re-export types
 export type * from "../capability/types";

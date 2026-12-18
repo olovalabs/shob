@@ -35,8 +35,6 @@ export interface Segment {
 
 export const PLAIN: Frame = {};
 
-// ─── Colors ─────────────────────────────────────────────────────────────────
-
 type Rgb = readonly [number, number, number];
 
 /** xcolor's base colors (where they differ from or extend CSS). */
@@ -152,8 +150,6 @@ export function applyStyle(frame: Frame, style: StyleChange, options: LatexOptio
 	return next;
 }
 
-// ─── Serializing ────────────────────────────────────────────────────────────
-
 /** SGR moving from frame `from` to `to`: closes first, then opens, in attribute order. */
 function transition(from: Frame, to: Frame): string {
 	let closes = "";
@@ -213,8 +209,6 @@ export function trimSegments(segments: readonly Segment[]): Segment[] {
 	out[last] = { t: out[last]!.t.trimEnd(), f: out[last]!.f };
 	return out;
 }
-
-// ─── Rendering ──────────────────────────────────────────────────────────────
 
 /** `segments` as unicode scripts when all are in `frame` and every character has a script form. */
 export function scriptGlyphs(segments: readonly Segment[], frame: Frame, kind: "sub" | "sup"): string | undefined {

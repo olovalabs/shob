@@ -406,7 +406,6 @@ mod tests {
         assert_eq!(search.current_index(), Some(1));
         search.advance(Direction::Left, &state);
         assert_eq!(search.current_index(), Some(0));
-        // Wraps around backwards.
         search.advance(Direction::Left, &state);
         assert_eq!(search.current_index(), Some(2));
     }
@@ -439,7 +438,6 @@ mod tests {
     fn search_refresh_cost_over_full_scrollback() {
         let (tx, _rx) = channel();
         let mut state = TerminalState::new(120, 40, GpuiEventProxy::new(tx));
-        // Default config keeps 10_000 lines of scrollback.
         for i in 0..20_000 {
             state.process_bytes(
                 format!("line {i}: the quick brown fox jumps over the lazy dog\r\n").as_bytes(),

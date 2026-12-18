@@ -91,10 +91,6 @@ const PLAIN_CAP_BYTES: Readonly<Record<string, number>> = { read: 50 * 1024, bas
 const SIZE_BIN_BOUNDS: readonly number[] = [1000, 2000, 4000];
 const GAP_BINS: readonly SpotlightGapBin[] = ["1", "2", "3", "4–6", "7–12"];
 
-// ---------------------------------------------------------------------------
-// Rows
-// ---------------------------------------------------------------------------
-
 export interface SessionRow {
 	session_file: string;
 	folder: string;
@@ -163,10 +159,6 @@ interface RequestRow {
 	cost_cache_write: number;
 	cost_total: number;
 }
-
-// ---------------------------------------------------------------------------
-// Per-session analysis
-// ---------------------------------------------------------------------------
 
 export interface Result {
 	timestamp: number;
@@ -586,10 +578,6 @@ class SessionLoader {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Recovery detection
-// ---------------------------------------------------------------------------
-
 function overlaps(ranges: readonly [number, number][], hidden: readonly [number, number][]): boolean {
 	for (const [a, b] of ranges) {
 		for (const [h1, h2] of hidden) if (a <= h2 && h1 <= b) return true;
@@ -840,10 +828,6 @@ function detectRecoveries(analysis: SessionAnalysis): void {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Compounding
-// ---------------------------------------------------------------------------
-
 /**
  * Carry each shortened result's saving and each recovery's tokens through the session's later requests until the
  * next compaction, pricing them at those requests' own cache rates.
@@ -888,10 +872,6 @@ function compound(analysis: SessionAnalysis): void {
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Range aggregation
-// ---------------------------------------------------------------------------
 
 function emptyToolTotals(): SpotlightToolTotals {
 	return { results: 0, shaped: 0, inTokens: 0, plainTokens: 0, outTokens: 0, savedTokens: 0, fullSavedTokens: 0 };
@@ -1421,10 +1401,6 @@ export function buildSpotlightDashboard(
 	return stats;
 }
 
-// ---------------------------------------------------------------------------
-// Fetch-backs, economics, gaps, overhead
-// ---------------------------------------------------------------------------
-
 /** An evaluated result in the range. */
 export interface Evaluated {
 	call: Call;
@@ -1792,10 +1768,6 @@ function contextPoints(analysis: SessionAnalysis): SpotlightContextPoint[] {
 	}
 	return points;
 }
-
-// ---------------------------------------------------------------------------
-// Entry points
-// ---------------------------------------------------------------------------
 
 /** The dashboard for a `?range=` and `?agent=`; an unknown `agent` measures every transcript. */
 export function spotlightDashboard(

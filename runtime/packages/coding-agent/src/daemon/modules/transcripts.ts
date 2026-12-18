@@ -58,8 +58,6 @@ export const transcriptsModule: DaemonModule = {
 	},
 };
 
-// ── Client half ──────────────────────────────────────────────────────
-
 /** This process's indexer, used only when the daemon cannot serve it; its worker exits with each sync. */
 let localIndexer: TranscriptIndexer | undefined;
 

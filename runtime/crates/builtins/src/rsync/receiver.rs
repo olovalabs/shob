@@ -347,8 +347,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		}
 	}
 
-	// ----- small helpers -------------------------------------------------------
-
 	fn who(&self) -> &'static str {
 		self.log.role().name()
 	}
@@ -537,8 +535,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		seg as i32 + i32::from(self.ctx.inc_recurse)
 	}
 
-	// ----- progress ------------------------------------------------------------
-
 	fn progress_start(&mut self, ndx: i32, seg: usize, size: u64) {
 		self.cur_index = ndx - self.flist_num(seg);
 		if let Some(progress) = &self.ctx.progress {
@@ -570,8 +566,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		p.end_file(size, xferred.max(0) as u32, to_check as u32, num_files.max(0) as u32);
 	}
 
-	// ----- logging -------------------------------------------------------------
-
 	fn log_entry(&self, code: Option<LogCode>, file: &FileEntry, iflags: u32, hlink: Option<&[u8]>) {
 		let name = file.name();
 		let always = self.ctx.opts.always_checksum;
@@ -599,8 +593,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 			None => self.log.maybe_log_item(&item, self.itemizing),
 		}
 	}
-
-	// ----- the main loop -------------------------------------------------------
 
 	fn recv_files(&mut self, fr: &mut FlistReceiver, input: &mut MuxReader) -> Result<(), RsyncError> {
 		if self.log.levels().debug(Debug::Recv) >= 1 {
@@ -760,8 +752,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		Ok(())
 	}
 
-	// ----- one file ------------------------------------------------------------
-
 	fn recv_one(&mut self, input: &mut MuxReader, item: Item) -> Result<(), RsyncError> {
 		let ctx = self.ctx;
 		let opts = &*ctx.opts;
@@ -873,7 +863,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		let mut partialptr: Option<Loc> =
 			if partial_set { self.partial_loc(&fname) } else { Some(fname_loc.clone()) };
 
-		// ---- basis selection ----
 		let alt_count = self.trees.alt_dirs.len();
 		let dirname = file.dirname.clone();
 		let (mut kind, mut cmp): (Kind, Option<Loc>) = match ftype {
@@ -967,7 +956,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 			file.mode = meta::dest_mode_with(file.mode, existing, exists, dflt, &ctx.meta);
 		}
 
-		// ---- the output ----
 		let (target_loc, out_file) = if opts.inplace || one_inplace {
 			let target = if one_inplace { partialptr.clone().unwrap_or_else(|| fname_loc.clone()) } else { fname_loc.clone() };
 			// The in-place partial output resolves through the ownership walk.
@@ -1017,7 +1005,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 			return Err(RsyncError::bare(RERR_FILEIO).at("receiver.c", 1299));
 		}
 
-		// ---- finishing ----
 		let mut status: i32 = i32::from(recv_ok);
 		let delay = opts.delay_updates;
 		if (recv_ok && (!delay || partialptr.is_none())) || opts.inplace {
@@ -1269,8 +1256,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		}
 		opened
 	}
-
-	// ----- finishing -----------------------------------------------------------
 
 	fn set_attrs(&self, loc: &Loc, file: &FileEntry, basis: Option<&Loc>, flags: u32) -> Result<(), RsyncError> {
 		let mut hooks = Hooks { ctx: self.ctx, xattrs: &self.xattrs, acls: &self.acls, basis };
@@ -1567,8 +1552,6 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		}
 		let _ = pending.tmp.tree.unlink(&pending.tmp.rel);
 	}
-
-	// ----- --read-batch ----------------------------------------------------------
 
 	fn batch_read_int(&mut self) -> Result<i32, RsyncError> {
 		let Some(batch) = self.batch.as_mut() else { return Ok(-1) };

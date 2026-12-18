@@ -274,10 +274,6 @@ export const cfgImagesDescribeForTextModels = register({
 	},
 });
 
-// ────────────────────────────────────────────────────────────────────────
-// Model
-// ────────────────────────────────────────────────────────────────────────
-
 // Reasoning and prompts
 export const cfgDefaultThinkingLevel = register({
 	id: "defaultThinkingLevel",

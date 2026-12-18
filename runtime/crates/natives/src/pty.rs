@@ -1452,7 +1452,6 @@ fn drive_pty(
 	let exit_code = status
 		.transpose()
 		.map_err(|err| Error::from_reason(format!("Failed waiting PTY process: {err}")))?;
-	// --- Teardown ---
 
 	// Step 1: Close the ConPTY input pipe first.
 	// Per Microsoft docs, close the input handle before calling

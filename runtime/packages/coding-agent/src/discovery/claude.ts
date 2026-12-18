@@ -29,10 +29,6 @@ function isMissingDirectoryError(error: unknown): boolean {
 	return hasFsCode(error, "ENOENT") || hasFsCode(error, "ENOTDIR");
 }
 
-// =============================================================================
-// MCP Servers
-// =============================================================================
-
 async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> {
 	const projectBase = path.join(ctx.cwd, CONFIG_DIR);
 	const candidates = [path.join(projectBase, ".mcp.json"), path.join(projectBase, "mcp.json")];
@@ -90,10 +86,6 @@ async function loadContextFiles(ctx: LoadContext): Promise<LoadResult<ContextFil
 	return { items, warnings: [] };
 }
 
-// =============================================================================
-// Skills
-// =============================================================================
-
 async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	// Walk up from cwd finding .claude/skills/ in ancestors. Skip $HOME:
 	// `~/.claude` is Claude Code's user config, not a project directory.
@@ -128,10 +120,6 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 
 	return { items, warnings };
 }
-
-// =============================================================================
-// Slash Commands
-// =============================================================================
 
 /**
  * Read the project command-loading toggle. Falls back to true when settings
@@ -189,10 +177,6 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 		warnings: projectResult.warnings ?? [],
 	};
 }
-
-// =============================================================================
-// Provider Registration
-// =============================================================================
 
 registerProvider<MCPServer>(mcpCapability.id, {
 	id: PROVIDER_ID,

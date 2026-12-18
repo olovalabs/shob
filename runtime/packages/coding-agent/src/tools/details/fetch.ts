@@ -14,10 +14,6 @@ export interface ReadUrlToolDetails {
 	meta?: OutputMeta;
 }
 
-// =============================================================================
-// TUI Rendering
-// =============================================================================
-
 /** Restore the double slash in a collapsed HTTP URL scheme. */
 export function repairCollapsedScheme(value: string): string {
 	const m = value.match(/^(https?):\/(?!\/)/i);

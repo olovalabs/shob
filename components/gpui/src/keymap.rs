@@ -694,12 +694,10 @@ mod tests {
         default_binding.set_meta(KeyBindingMetaIndex(3)); // Default source
         keymap.add_bindings([default_binding]);
 
-        // Add a user keymap binding
         let mut user_binding = KeyBinding::new("cmd-r", ActionBeta {}, Some("Editor"));
         user_binding.set_meta(KeyBindingMetaIndex(0)); // User source
         keymap.add_bindings([user_binding]);
 
-        // Test with Editor context stack
         let (result, _) = keymap.bindings_for_input(
             &[Keystroke::parse("cmd-r").unwrap()],
             &[KeyContext::parse("Editor").unwrap()],

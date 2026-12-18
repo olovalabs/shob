@@ -498,7 +498,6 @@ fn foreground_process_names_inner(pid: Option<u32>) -> Arc<[String]> {
                 ];
                 let interpreter = basename(argv0).to_ascii_lowercase();
                 if INTERPRETERS.contains(&interpreter.as_str()) {
-                    // Find first non-flag argument
                     for arg in &args[1..] {
                         if !arg.starts_with(b"-") {
                             push(basename(arg));

@@ -26,10 +26,6 @@ import type {
 import { cfgDisabledExtensions } from "../extensibility/settings";
 import { cfgDisabledProviders } from "../config/model-settings";
 
-// =============================================================================
-// Registry State
-// =============================================================================
-
 /** Registry of all capabilities */
 const capabilities = new Map<string, Capability<unknown>>();
 
@@ -117,10 +113,6 @@ function disabledProviders(): ReadonlySet<string> {
 	return settings ? cfgDisabledProviderSet.get(settings) : unboundDisabledProviders;
 }
 
-// =============================================================================
-// Registration API
-// =============================================================================
-
 /**
  * Define a new capability.
  */
@@ -165,10 +157,6 @@ export function registerProvider<T>(capabilityId: string, provider: Provider<T>)
 		providers.splice(idx, 0, provider);
 	}
 }
-
-// =============================================================================
-// Loading API
-// =============================================================================
 
 /**
  * Async loading logic shared by loadCapability().
@@ -382,10 +370,6 @@ export async function loadCapability<T>(
 	return await loadImpl(capability, providers, ctx, options);
 }
 
-// =============================================================================
-// Provider Enable/Disable API
-// =============================================================================
-
 /**
  * Bind the capability system to `activeSettings`: provider switches are read live
  * from its `disabledProviders` (settings UI, `set()` from any
@@ -447,10 +431,6 @@ export function setDisabledProviders(providerIds: string[]): void {
 	unboundDisabledProviders = providerSet(providerIds);
 	notifySwitchListeners();
 }
-
-// =============================================================================
-// Introspection API
-// =============================================================================
 
 /**
  * Get a capability definition (for introspection).
@@ -537,15 +517,10 @@ export function getAllProvidersInfo(): ProviderInfo[] {
 		}
 	}
 
-	// Sort by priority (highest first)
 	providers.sort((a, b) => b.priority - a.priority);
 
 	return providers;
 }
-
-// =============================================================================
-// Cache Management
-// =============================================================================
 
 /**
  * Reset all caches. Call after chdir or filesystem changes.
@@ -580,9 +555,5 @@ export function invalidate(filePath: string, cwd?: string): void {
 export function cacheStats(): { content: number; dir: number } {
 	return fsCacheStats();
 }
-
-// =============================================================================
-// Re-exports
-// =============================================================================
 
 export type * from "./types";

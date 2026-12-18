@@ -77,10 +77,6 @@ import { INTENT_FIELD } from "@shob/wire";
 import fileOperationsTemplate from "./prompts/file-operations.md" with { type: "text" };
 import snapcompactSummaryPrompt from "./prompts/snapcompact-summary.md" with { type: "text" };
 
-// ============================================================================
-// Shapes
-// ============================================================================
-
 /** One frame shape: cell geometry, ink, repetition, and size. */
 export interface Shape {
 	/** Target cell advance in pixels. */
@@ -464,10 +460,6 @@ export async function resolveShapeAndScan(
 	return { shape: resolveShapeForText(text, model, variant), ...(await scanRenderability(text)) };
 }
 
-// ============================================================================
-// Constants
-// ============================================================================
-
 /** Legacy frame edge in pixels (the 5x8 shape's eval-validated size). New
  *  shapes carry their own `frameSize`. */
 export const FRAME_SIZE = 2576;
@@ -595,10 +587,6 @@ export function readerTakesArchiveText(model: Model): boolean {
 /** Key under `CompactionEntry.preserveData` holding the frame archive. */
 export const PRESERVE_KEY = "snapcompact";
 
-// ============================================================================
-// Types
-// ============================================================================
-
 /** One developed snapcompact frame: a base64 PNG plus its reading geometry. */
 export interface Frame {
 	/** Base64-encoded PNG. */
@@ -684,10 +672,6 @@ export interface RenderedFrame {
 	chars: number;
 }
 
-// ============================================================================
-// Compaction data contracts
-// ============================================================================
-
 export interface FileOperations {
 	read: Set<string>;
 	written: Set<string>;
@@ -729,10 +713,6 @@ export type ConvertToLlm<TMessage = Message> = (messages: TMessage[]) => Message
 function defaultConvertToLlm<TMessage>(messages: TMessage[]): Message[] {
 	return messages as unknown as Message[];
 }
-
-// ============================================================================
-// File operation helpers
-// ============================================================================
 
 export function createFileOps(): FileOperations {
 	return {
@@ -802,10 +782,6 @@ export function upsertFileOperations(
 	if (!baseSummary) return fileOperations;
 	return `${baseSummary}\n\n${fileOperations}`;
 }
-
-// ============================================================================
-// Message serialization
-// ============================================================================
 
 /** Default per-tool-result character cap in serialized history. */
 export const TOOL_RESULT_MAX_CHARS = 2000;
@@ -1138,10 +1114,6 @@ export function serializeConversation(messages: Message[], options?: SerializeOp
 	return parts.join("\n\n");
 }
 
-// ============================================================================
-// Preserve-data helpers
-// ============================================================================
-
 /** Provider-native compaction payloads a snapcompact pass supersedes. */
 const PROVIDER_COMPACTION_PRESERVE_KEYS = ["openaiRemoteCompaction", "anthropicCompaction"] as const;
 
@@ -1154,10 +1126,6 @@ function stripProviderCompactionPreserveData(
 	const { openaiRemoteCompaction: _openai, anthropicCompaction: _anthropic, ...rest } = preserveData;
 	return Object.keys(rest).length > 0 ? rest : undefined;
 }
-
-// ============================================================================
-// Text normalization
-// ============================================================================
 
 /** Punctuation and symbol folds applied before the NFKD fallback in
  *  {@link normalize}: quotes, dashes, bullets, arrows, and dot leaders that
@@ -1457,10 +1425,6 @@ export async function scanRenderability(text: string): Promise<RenderabilityScan
 	return { isSafe: fit.fallbackRatio <= MAX_FALLBACK_RATIO, unrenderableRatio: fit.fallbackRatio };
 }
 
-// ============================================================================
-// Stopword dimming
-// ============================================================================
-
 /** High-frequency function words a reader can reconstruct from context; the
  *  dim shapes render them in light gray so content words carry the contrast
  *  (verbatim from `research/bdf.py` `_STOPWORDS`). */
@@ -1658,10 +1622,6 @@ function docPages(normalized: string, geo: Geometry, wideCells: boolean): string
 	return pages;
 }
 
-// ============================================================================
-// Rendering
-// ============================================================================
-
 export function geometry(shape: Shape, size: number = shape.frameSize): Geometry {
 	const gridCols = Math.floor(size / shape.cellWidth);
 	const rows = Math.floor(size / shape.cellHeight / shape.lineRepeat);
@@ -1810,10 +1770,6 @@ export async function frames(
 	if (shape.columns === 2) return Math.ceil(wrap(normalized, geo.cols, wideCells).length / (2 * geo.rows));
 	return paginateCells(normalized, geo.capacity, geo.cols, wideCells).length;
 }
-
-// ============================================================================
-// Archive helpers
-// ============================================================================
 
 /** Validate one persisted archive object (frames, counters, text regions). */
 function validateArchive(candidate: unknown): Archive | undefined {
@@ -2140,10 +2096,6 @@ export function capFrameDataBytes(blocks: UserContentBlock[], maxFrameDataBytes:
 	flushOmitted();
 	return capped;
 }
-
-// ============================================================================
-// Compaction entry point
-// ============================================================================
 
 /** Denser companion of `high` for the foveated archive middle: same family and
  *  frame size (identical per-frame bill) but a tighter cell. Returns `high`

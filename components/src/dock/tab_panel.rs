@@ -194,7 +194,6 @@ impl TabPanel {
             if panel.visible(cx) {
                 Some(panel.clone())
             } else {
-                // Return the first visible panel
                 self.visible_panels(cx).next()
             }
         } else {
@@ -265,7 +264,6 @@ impl TabPanel {
 
         panel.on_added_to(cx.entity().downgrade(), window, cx);
         self.panels.push(panel);
-        // set the active panel to the new panel
         if active {
             self.set_active_ix(self.panels.len() - 1, window, cx);
         }

@@ -205,7 +205,6 @@ export class CustomToolLoader {
 			this.errors.push(...errors);
 
 			for (const loadedTool of loadedTools) {
-				// Check for name conflicts
 				if (this.#seenNames.has(loadedTool.tool.name)) {
 					this.errors.push({
 						path: toolPath,

@@ -503,7 +503,6 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 				}
 			}
 			if nl || pp.len() < 2 {
-				// Count the lines.
 				gr.flags |= cgf::LINES;
 				for s in &pp {
 					let mut sp: &[u8] = s;

@@ -90,9 +90,6 @@ fn compare(labels: &[String], ours: &[Vec<String>], real: Option<&[Vec<String>]>
 	assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), labels.len(), bad.join("\n"));
 }
 
-// ---- the builtins
-// ------------------------------------------------------------------
-
 /// The rc file of the builtin cases.
 const UNIT_RC: &str = r#"bindkey -e
 export LC_COLLATE=C
@@ -406,9 +403,6 @@ fn compvalues_sub_options() {
 		"v5 ab,b\x02\x02",
 	]);
 }
-
-// ---- _arguments
-// ------------------------------------------------------------------
 
 /// `comptest`'s setup (`Test/comptest`), without `zsh/complist` and
 /// `list-colors`.

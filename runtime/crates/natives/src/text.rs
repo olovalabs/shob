@@ -48,10 +48,6 @@ fn build_utf16_string(mut data: Vec<u16>) -> Utf16String {
 	Utf16String::from(data)
 }
 
-// ============================================================================
-// Results
-// ============================================================================
-
 /// Visible slice of a line after ANSI-aware column selection
 /// (`sliceWithWidth`).
 #[napi(object)]
@@ -411,10 +407,6 @@ fn write_u32_u16(out: &mut Vec<u16>, mut val: u32) {
 	out[start..].reverse();
 }
 
-// ============================================================================
-// ANSI Sequence Detection - UTF-16
-// ============================================================================
-
 #[inline]
 fn ansi_seq_len_u16(data: &[u16], pos: usize) -> Option<usize> {
 	if pos >= data.len() || data[pos] != ESC {
@@ -646,10 +638,6 @@ const fn is_ascii_grapheme_extender_u16(u: u16) -> bool {
 			| 0xfe00..=0xfe0f
 	)
 }
-
-// ============================================================================
-// Grapheme / Width
-// ============================================================================
 
 #[inline]
 const fn ascii_cell_width_u16(u: u16, tab_width: usize) -> usize {
@@ -978,10 +966,6 @@ fn flush_pending_ansi(
 	}
 	pending.clear();
 }
-
-// ============================================================================
-// wrapTextWithAnsi
-// ============================================================================
 
 #[inline]
 fn write_active_codes(state: &WrapState, out: &mut Vec<u16>) {
@@ -1494,10 +1478,6 @@ pub fn wrap_text_with_ansi(text: JsString, width: u32, tab_width: u32) -> Result
 		.collect())
 }
 
-// ============================================================================
-// truncateToWidth
-// ============================================================================
-
 /// Truncate text to a visible width, preserving ANSI codes.
 ///
 /// Pads with spaces when requested.
@@ -1681,10 +1661,6 @@ fn truncate_to_width_impl<'env>(
 	Either::B(build_utf16_string(out))
 }
 
-// ============================================================================
-// sliceWithWidth
-// ============================================================================
-
 fn slice_with_width_impl(
 	line: &[u16],
 	start_col: usize,
@@ -1844,10 +1820,6 @@ pub fn slice_with_width(
 		slice_with_width_impl(&line, start_col as usize, length as usize, strict, tab_width);
 	Ok(SliceResult { text: build_utf16_string(out), width: crate::utils::clamp_u32(width as u64) })
 }
-
-// ============================================================================
-// extractSegments
-// ============================================================================
 
 fn extract_segments_impl(
 	line: &[u16],
@@ -2070,10 +2042,6 @@ pub fn extract_segments(
 		after_width:  crate::utils::clamp_u32(after_width as u64),
 	})
 }
-
-// ============================================================================
-// visibleWidth
-// ============================================================================
 
 /// Calculate visible width of text, excluding ANSI escape sequences.
 ///

@@ -62,10 +62,6 @@ export const cfgGitChildRepoDiscovery = register({
 	},
 });
 
-// ────────────────────────────────────────────────────────────────────────
-// Appearance
-// ────────────────────────────────────────────────────────────────────────
-
 // Theme
 export const cfgThemeDark = register({
 	id: "theme.dark",
@@ -1086,10 +1082,6 @@ export const cfgTuiImeSafeCursor = register({
 			"Move the prompt's bottom border to a separate row so macOS IME preedit cannot displace it. Requires Show Hardware Cursor.",
 	},
 });
-
-// ────────────────────────────────────────────────────────────────────────
-// Interaction
-// ────────────────────────────────────────────────────────────────────────
 
 // Conversation flow
 export const cfgSteeringMode = register({

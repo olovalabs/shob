@@ -8,10 +8,6 @@ import {
 	SecretValueSet,
 } from "./placeholder";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Helpers
-// ═══════════════════════════════════════════════════════════════════════════
-
 // Like the untracked walk, but threads a parallel `origin` tag string through:
 // preserved placeholder spans keep their existing origin tag (so a
 // same-call-fresh "F" placeholder is never relabeled prior-call "I", and vice

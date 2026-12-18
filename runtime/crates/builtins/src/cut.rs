@@ -474,7 +474,6 @@ fn cut_fields_explicit_out_delim<R: Read, W: Write, M: Matcher>(
 				}
 
 				if let Some((first, last)) = delim_search.next() {
-					// print the current field up to the next field delim
 					let segment = &line[low_idx..first];
 
 					out.write_all(segment)?;

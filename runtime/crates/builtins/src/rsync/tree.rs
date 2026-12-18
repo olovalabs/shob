@@ -396,8 +396,6 @@ impl Tree {
 		Ok(parts)
 	}
 
-	// ----- native resolution -------------------------------------------------
-
 	#[cfg(unix)]
 	fn native_root(&self) -> Option<BorrowedFd<'_>> {
 		match &self.inner.backend {
@@ -439,8 +437,6 @@ impl Tree {
 		walk.walk(&parts)?;
 		Ok(walk.into_dir())
 	}
-
-	// ----- path-based resolution --------------------------------------------
 
 	fn join_raw(&self, rel: &Path) -> PathBuf {
 		shob_vfs::join_path(&self.inner.root, rel)
@@ -531,8 +527,6 @@ impl Tree {
 		Ok(())
 	}
 
-	// ----- queries ------------------------------------------------------------
-
 	/// Metadata of `rel` itself (a final symlink is not followed).
 	pub(crate) fn lstat(&self, rel: &Path) -> io::Result<Metadata> {
 		#[cfg(unix)]
@@ -579,8 +573,6 @@ impl Tree {
 		}
 		self.inner.fs.read_link(self.path_of(rel)?)
 	}
-
-	// ----- file opens ---------------------------------------------------------
 
 	/// Opens `rel` for reading. Without `follow` a final symlink is refused
 	/// (`ELOOP`) and a directory is `EISDIR`; with it (`-L`, `-k`,
@@ -735,8 +727,6 @@ impl Tree {
 		}
 		Err(err::exists())
 	}
-
-	// ----- creation -----------------------------------------------------------
 
 	/// Creates the directory `rel` (mode subject to the creation mask).
 	pub(crate) fn mkdir(&self, rel: &Path, mode: u32) -> io::Result<()> {
@@ -938,8 +928,6 @@ impl Tree {
 		self.inner.fs.remove_dir(self.path_of(rel)?)
 	}
 
-	// ----- attributes ---------------------------------------------------------
-
 	/// Sets the permission bits of `rel`, which is not a symlink. A symlink in
 	/// its place (a `-K` directory symlink, or one swapped in) is refused with
 	/// `ELOOP` and never followed, as upstream's `do_chmod_atfd` refuses it.
@@ -1047,8 +1035,6 @@ impl Tree {
 		};
 		Ok(meta.created().ok().map(|time| split_time(time).0))
 	}
-
-	// ----- extended attributes ------------------------------------------------
 
 	/// Runs `f` on an xattr handle for `rel` pinned without following the
 	/// final element (unless `follow`): the inode is held by an fd, or on

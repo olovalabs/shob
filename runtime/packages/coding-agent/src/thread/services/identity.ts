@@ -37,10 +37,6 @@ export const AGENT_SESSION_CODEC = "agent-session";
 /** Wire kind of registry refs. */
 export const AGENT_REF_CODEC = "agent-ref";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Sessions
-// ─────────────────────────────────────────────────────────────────────────────
-
 /** Whether `value` is a session handle this thread can name by token. */
 function isBridgedSession(value: unknown): value is AgentSessionHandle {
 	return value instanceof RemoteAgentSession || value instanceof PeerAgentSession || isRegisteredLocalSession(value);
@@ -86,10 +82,6 @@ const sessionCodec: RpcCodec<AgentSessionHandle> = {
 		return resolveSessionToken(data);
 	},
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Refs
-// ─────────────────────────────────────────────────────────────────────────────
 
 /** Main → worker: everything a worker reads on a ref. */
 interface RefSnapshot {

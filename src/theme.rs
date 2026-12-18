@@ -49,7 +49,6 @@ impl ThemePreference {
 pub struct ThemeTokens {
     pub is_dark: bool,
 
-    // Window & background
     pub window_bg: Hsla,
     pub text_primary: Hsla,
     pub text_secondary: Hsla,
@@ -81,13 +80,11 @@ pub struct ThemeTokens {
     pub terminal_scrollbar: Hsla,
     pub switch_thumb_off: Hsla,
 
-    // Titlebar
     pub titlebar_bg: Hsla,
     pub titlebar_border: Hsla,
     pub titlebar_fg: Hsla,
     pub titlebar_btn_hover: Hsla,
 
-    // Sidebar
     pub sidebar_bg: Hsla,
     pub sidebar_bg_start: Hsla,
     pub sidebar_bg_end: Hsla,
@@ -104,7 +101,6 @@ pub struct ThemeTokens {
     pub sidebar_footer_bg: Hsla,
     pub sidebar_footer_border: Hsla,
 
-    // Terminal Panes
     pub pane_bg: Hsla,
     pub pane_border: Hsla,
     pub pane_border_focused: Hsla,
@@ -114,7 +110,6 @@ pub struct ThemeTokens {
     pub pane_header_icon: Hsla,
     pub pane_header_icon_hover: Hsla,
 
-    // Controls & Buttons
     pub primary_btn_bg: Hsla,
     pub primary_btn_hover: Hsla,
     pub primary_btn_fg: Hsla,
@@ -122,7 +117,6 @@ pub struct ThemeTokens {
     pub secondary_btn_hover: Hsla,
     pub secondary_btn_fg: Hsla,
 
-    // Cards & Panels (Settings page & Dialogs)
     pub card_bg: Hsla,
     pub card_border: Hsla,
     pub card_hover: Hsla,
@@ -134,7 +128,6 @@ pub struct ThemeTokens {
     pub pill_inactive_fg: Hsla,
     pub ring: Hsla,
 
-    // Command blocks (Warp style)
     pub block_bg: Hsla,
     pub block_bg_hover: Hsla,
     pub block_border: Hsla,

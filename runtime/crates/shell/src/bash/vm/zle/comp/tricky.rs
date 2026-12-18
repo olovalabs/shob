@@ -439,8 +439,6 @@ fn done() -> K<i32> {
 	Box::new(|_, ret| WResult::Done(ret))
 }
 
-// ---- widgets ------------------------------------------------------------
-
 /// zsh `usetab`: the key was a lone TAB with only blanks before the
 /// cursor on its line: insert it (with a completion function: only note
 /// `wouldinstab`).
@@ -797,8 +795,6 @@ fn getcurcmd_pos(zw: &mut Zw<'_, '_>) -> Option<Vec<u8>> {
 	}
 	s
 }
-
-// ---- docomplete ---------------------------------------------------------
 
 /// zsh `hascompwidgets`: a completion widget (`zle -C`) is defined.
 fn hascompwidgets(zw: &Zw<'_, '_>) -> bool {

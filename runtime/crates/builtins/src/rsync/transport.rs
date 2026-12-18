@@ -328,9 +328,6 @@ fn map_status(status: ExitStatus) -> Result<(), RsyncError> {
 	Err(RsyncError::bare(status.code().unwrap_or(RERR_WAITCHILD)))
 }
 
-// ---------------------------------------------------------------------------
-// Streams.
-
 /// A socket the transport owns: TCP everywhere, Unix-domain on unix.
 enum Sock {
 	Tcp(std::net::TcpStream),
@@ -875,9 +872,6 @@ impl Write for ChildWriter {
 		self.pipe.flush()
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Remote shell.
 
 /// Splits a -e / RSYNC_RSH command like upstream: words are separated by
 /// spaces only; single or double quotes group (a doubled quote character

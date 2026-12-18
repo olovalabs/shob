@@ -1010,10 +1010,6 @@ mod tests {
 		assert!(out.contains("Found 2 errors."), "got: {out}");
 	}
 
-	// -----------------------------------------------------------------
-	// Regression: blocking-issue fixes
-	// -----------------------------------------------------------------
-
 	#[test]
 	fn js_lint_numeric_summary_line_is_not_gutter_stripped() {
 		// BLOCKING 1 regression: a JS-lint summary/content line that BEGINS with

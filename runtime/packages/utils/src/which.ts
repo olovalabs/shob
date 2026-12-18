@@ -44,7 +44,6 @@ const XCODE_BINS = new Set([
 	"lipo",
 	"install_name_tool",
 	"codesign_allocate",
-	// Build utilities
 	"make",
 	"gnumake",
 	"m4",

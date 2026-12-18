@@ -796,7 +796,6 @@ export async function formatContent(
 				return { content, failed: false, unsupported: false };
 			}
 
-			// Apply edits in-memory and return
 			return { content: applyTextEditsToString(content, edits), failed: false, unsupported: false };
 		} catch {
 			// A formatter was available but the request failed;

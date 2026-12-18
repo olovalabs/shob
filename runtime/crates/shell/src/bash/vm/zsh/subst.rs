@@ -44,8 +44,6 @@ use crate::bash::{
 	zshopt::ZshOpt,
 };
 
-// ---- flags -------------------------------------------------------------
-
 /// `PREFORK_TYPESET`: `~`/`=` after `=` and `:` (typeset, magic equals).
 pub const PREFORK_TYPESET: u32 = 0x01;
 /// `PREFORK_ASSIGN`: an assignment value.
@@ -120,8 +118,6 @@ fn bad_subst() -> Stop {
 	Stop::Fail(Diag::BadSubst { text: BString::default() })
 }
 
-// ---- the word list -------------------------------------------------
-
 /// zsh's `LinkList` of words in expansion, with its `LF_ARRAY` flag.
 #[derive(Clone, Debug, Default)]
 pub struct List {
@@ -168,8 +164,6 @@ impl List {
 		}
 	}
 }
-
-// ---- replay ------------------------------------------------------------
 
 /// The next logged atom when replaying.
 fn replay(ex: &mut Expander<'_, '_>) -> Option<Atom> {
@@ -451,8 +445,6 @@ pub(super) fn parse_subst_string(s: &[u8]) -> Result<Vec<u8>, Option<Vec<u8>>> {
 	}
 	Ok(out)
 }
-
-// ---- prefork -------------------------------------------------------------
 
 /// zsh `keyvalpairelement`: `[key]=value` (or `[key]+=value`) at node
 /// `n` becomes three nodes, `Marker` (`Marker+`), key, value, each
@@ -1124,8 +1116,6 @@ fn multsub(
 	Ok(MultSub { empty: l == 0, val, arr: None, isarr: 0 })
 }
 
-// ---- ~ and = -----------------------------------------------------------
-
 /// zsh `filesub`: `~`/`=` at the start of `s`, and with `assign` after
 /// `:` (and the first `=` for `PREFORK_TYPESET`).
 ///
@@ -1401,8 +1391,6 @@ pub fn equalsubstr(
 		None => Ok(None),
 	}
 }
-
-// ---- helpers of paramsubst ---------------------------------------------
 
 /// zsh `get_intarg`: the delimited math argument at `s[*pos]`, evaluated
 /// (its absolute value); `*pos` moves past the closing delimiter. Returns
@@ -1913,8 +1901,6 @@ pub(super) fn do_getmatch(
 	*vals = out;
 	Ok(keep)
 }
-
-// ---- paramsubst --------------------------------------------------------
 
 /// The state of one `paramsubst`.
 #[derive(Default)]
@@ -3995,8 +3981,6 @@ fn finish(
 	l.set(n, y);
 	Ok(Some((n, if p.eval { aptr } else { after })))
 }
-
-// ---- entry points --------------------------------------------------------
 
 /// zsh's `globlist` split: the words of `list` after substitution, quote
 /// nulls removed, unmetafied, into `out`; with `globs`, every word with

@@ -106,10 +106,6 @@ pub struct DiffStreamResult {
 	pub new_ends_newline: bool,
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Line diff
-// ═══════════════════════════════════════════════════════════════════════════
-
 /// Line diff with jsdiff `diffLines(oldText, newText)` semantics (default
 /// options). Change values keep line terminators, and common runs are joined
 /// from the new text.
@@ -177,10 +173,6 @@ fn diff_runs(runs: Vec<shob_diff::Run>) -> Vec<DiffRun> {
 		.map(|run| DiffRun { count: run.count, added: run.added, removed: run.removed })
 		.collect()
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Streaming line diff
-// ═══════════════════════════════════════════════════════════════════════════
 
 #[derive(Default)]
 struct StreamSide {
@@ -554,10 +546,6 @@ fn stream_result(old_text: &[u16], new_text: &[u16], context: Option<u32>) -> Di
 	}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Structured patch
-// ═══════════════════════════════════════════════════════════════════════════
-
 /// Unified-diff hunks with jsdiff
 /// `structuredPatch(_, _, oldText, newText, _, _, { context }).hunks`
 /// semantics. `context` defaults to 4 like jsdiff.
@@ -592,10 +580,6 @@ fn patch_hunk(hunk: shob_diff::Hunk) -> PatchHunk {
 		lines:     hunk.lines.into_iter().map(Utf16String::from).collect(),
 	}
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Word diff
-// ═══════════════════════════════════════════════════════════════════════════
 
 /// Word diff with jsdiff `diffWords(oldText, newText)` semantics (default
 /// options).

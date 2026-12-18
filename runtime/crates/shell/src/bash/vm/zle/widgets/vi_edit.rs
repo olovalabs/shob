@@ -508,8 +508,6 @@ pub fn vibackwardkillword(zw: &mut Zw<'_, '_>) -> WResult {
 	WResult::Done(vi_backward_kill_word(zw.zle, zw.ed))
 }
 
-// ---- puts -------------------------------------------------------------------
-
 /// The buffer a put takes: the selected register, else the cut buffer.
 const fn put_source(ed: &Editor) -> KctBuf {
 	if ed.zmod.flags & modflags::VIBUF != 0 {

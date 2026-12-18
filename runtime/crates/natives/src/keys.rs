@@ -221,9 +221,7 @@ static LEGACY_SEQUENCES: phf::Map<&'static [u8], &'static str> = phf_map! {
 	b"\x1b[H" => "home", b"\x1b[F" => "end",
 	b"\x1b[1~" => "home", b"\x1b[7~" => "home",
 	b"\x1b[4~" => "end", b"\x1b[8~" => "end",
-	// Clear
 	b"\x1b[E" => "clear", b"\x1bOE" => "clear", b"\x1bOe" => "ctrl+clear", b"\x1b[e" => "shift+clear",
-	// Insert/Delete
 	b"\x1b[2~" => "insert", b"\x1b[2$" => "shift+insert", b"\x1b[2^" => "ctrl+insert",
 	b"\x1b[3~" => "delete", b"\x1b[3$" => "shift+delete", b"\x1b[3^" => "ctrl+delete",
 	// Page Up/Down
@@ -331,10 +329,6 @@ static LETTERS: [&str; 26] = [
 	"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
 	"t", "u", "v", "w", "x", "y", "z",
 ];
-
-// =============================================================================
-// Public API
-// =============================================================================
 
 /// Match Kitty protocol input against a codepoint and modifier mask.
 ///
@@ -473,10 +467,6 @@ pub fn parse_kitty_sequence(data: JsString) -> Result<Option<ParsedKittyResult>>
 		event_type:      optional_kitty_event_type(parsed.event_type),
 	}))
 }
-
-// =============================================================================
-// Key Matching
-// =============================================================================
 
 struct ParsedKeyId<'a> {
 	key:      &'a str,
@@ -694,7 +684,6 @@ fn matches_key_inner(bytes: &[u8], key_id: &str, kitty_protocol_active: bool) ->
 		false
 	};
 
-	// Parse modifyOtherKeys once.
 	let mok = parse_modify_other_keys(bytes);
 	let mok_matches =
 		|keycode: i32, m: u32| -> bool { mok.is_some_and(|(mm, kk)| kk == keycode && mm == m) };
@@ -1071,10 +1060,6 @@ fn matches_legacy_modifier_sequence(bytes: &[u8], key: &str, modifier: u32) -> b
 	false
 }
 
-// =============================================================================
-// Core Parsing
-// =============================================================================
-
 #[inline]
 fn parse_key_inner(bytes: &[u8], kitty_protocol_active: bool) -> Option<Cow<'static, str>> {
 	// Fast path: single byte (most common for typing)
@@ -1191,10 +1176,6 @@ fn parse_esc_pair(code: u8, kitty_protocol_active: bool) -> Option<Cow<'static, 
 		_ => None,
 	}
 }
-
-// =============================================================================
-// Kitty Protocol Parsing
-// =============================================================================
 
 pub(crate) fn parse_kitty_sequence_bytes(bytes: &[u8]) -> Option<ParsedKittySequence> {
 	if bytes.len() < 3 || bytes[0] != 0x1b || bytes[1] != b'[' {
@@ -1440,10 +1421,6 @@ fn parse_functional(bytes: &[u8]) -> Option<ParsedKittySequence> {
 	})
 }
 
-// =============================================================================
-// Formatting
-// =============================================================================
-
 fn format_kitty_key(parsed: &ParsedKittySequence) -> Option<Cow<'static, str>> {
 	let effective_mod = parsed.modifier & !LOCK_MASK;
 	if effective_mod & !(MOD_SHIFT | MOD_CTRL | MOD_ALT | MOD_SUPER) != 0 {
@@ -1554,10 +1531,6 @@ fn format_with_mods(mods: u32, key_name: &str) -> String {
 	result.push_str(key_name);
 	result
 }
-
-// =============================================================================
-// Digit Parsing Helpers
-// =============================================================================
 
 #[inline]
 fn parse_digits(bytes: &[u8], mut idx: usize, end: usize) -> Option<(u32, usize)> {

@@ -1,9 +1,5 @@
 import { advanceRegexAfterEmptyMatch } from "./regex";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Deterministic replacement generation
-// ═══════════════════════════════════════════════════════════════════════════
-
 export const REPLACEMENT_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const NONMATCHING_REPLACEMENT_CHARS = `${REPLACEMENT_CHARS}!#$%&()*+,-./:;<=>?@[]^_{|}~`;
 // Whitespace bytes used to build last-resort redactions for a default replace

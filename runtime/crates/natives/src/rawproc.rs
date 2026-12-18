@@ -84,8 +84,6 @@ fn errno_code(error: &io::Error) -> String {
 	}
 }
 
-// --- spawnRaw -------------------------------------------------------------
-
 /// Options for `spawnRaw` and `spawnBreakaway`.
 #[napi(object)]
 pub struct SpawnRawOptions {
@@ -174,8 +172,6 @@ pub fn spawn_raw(env: &Env, options: SpawnRawOptions) -> Result<RawChild> {
 		})
 	}
 }
-
-// --- spawnBreakaway -------------------------------------------------------
 
 /// Start a detached process that does not belong to this process's tree.
 ///
@@ -298,8 +294,6 @@ fn set_nonblocking(fd: i32) -> io::Result<()> {
 	Ok(())
 }
 
-// --- reapChild ------------------------------------------------------------
-
 /// Exit status of a reaped child.
 #[napi(object, use_nullable = true)]
 pub struct RawExit {
@@ -391,8 +385,6 @@ fn wait_child(pid: i32) -> io::Result<RawExit> {
 	Ok(RawExit { exit_code: Some(code as i32), signal: None })
 }
 
-// --- execReplace ----------------------------------------------------------
-
 /// execve in place: clears CLOEXEC on keepFds, replaces the image, same PID.
 /// Throws ENOSYS on Windows.
 ///
@@ -465,8 +457,6 @@ pub fn exec_replace(
 		Err(coded_error(js_env, "ENOSYS", "execReplace is unsupported on this platform"))
 	}
 }
-
-// --- FdStream -------------------------------------------------------------
 
 /// Item delivered to JavaScript through the stream's event sink.
 enum Event {

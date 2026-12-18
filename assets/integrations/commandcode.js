@@ -1,4 +1,3 @@
-// Shob lifecycle adapter for Command Code's ModApi.
 import { spawnSync } from "node:child_process";
 
 export default function (cmd) {

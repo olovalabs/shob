@@ -300,7 +300,6 @@ impl Sequence {
 		}
 	}
 
-	// Hide all the nasty sh*t in here
 	pub fn solve_set_characters(
 		set1_str: &[u8],
 		set2_str: &[u8],
@@ -344,7 +343,6 @@ impl Sequence {
 			.count();
 
 		let star_compensate_len = set1_len.saturating_sub(set2_len);
-		//Replace CharStar with CharRepeat
 		set2 = set2
 			.iter()
 			.filter_map(|s| match s {
@@ -388,7 +386,6 @@ impl Sequence {
 
 		let set2_solved: Vec<_> = set2.iter().flat_map(Self::flatten).collect();
 
-		// Calculate the set of unique characters in set2
 		let mut set2_uniques = set2_solved.clone();
 		set2_uniques.sort_unstable();
 		set2_uniques.dedup();
@@ -691,7 +688,6 @@ impl ChunkProcessor for DeleteOperation {
 	fn process_chunk(&self, input: &[u8], output: &mut Vec<u8>) {
 		use super::simd::{find_single_change, process_single_delete};
 
-		// Check if this is single character deletion
 		if let Some((delete_char, _)) =
 			find_single_change(&self.delete_table, |_, &should_delete| should_delete)
 		{
@@ -715,11 +711,9 @@ pub struct TranslateOperation {
 
 impl TranslateOperation {
 	pub fn new(set1: Vec<u8>, set2: Vec<u8>) -> Result<Self, BadSequence> {
-		// Initialize translation table with identity mapping
 		let mut translation_table = std::array::from_fn(|i| i as u8);
 
 		if let Some(fallback) = set2.last().copied() {
-			// Apply translations from set1 to set2
 			for (from, to) in set1
 				.into_iter()
 				.zip(set2.into_iter().chain(std::iter::repeat(fallback)))
@@ -747,7 +741,6 @@ impl ChunkProcessor for TranslateOperation {
 	fn process_chunk(&self, input: &[u8], output: &mut Vec<u8>) {
 		use super::simd::{find_single_change, process_single_char_replace};
 
-		// Check if this is a simple single-character translation
 		if let Some((source, target)) =
 			find_single_change(&self.translation_table, |i, &val| val != i as u8)
 		{
@@ -809,7 +802,6 @@ where
 			Err(e) => return Err(format!("read error: {e}")),
 		};
 
-		// Process the buffer and collect translated chars to output
 		output_buf.clear();
 		for &byte in &buf[..length] {
 			if let Some(translated) = translator.translate(byte) {

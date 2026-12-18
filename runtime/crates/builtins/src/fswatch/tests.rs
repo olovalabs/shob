@@ -352,8 +352,6 @@ async fn what_keeps_the_monitor_from_starting_is_reported_with_status_5() {
 	}
 }
 
-// ── The running watch ───────────────────────────────────────────────────────
-
 /// Every test below ends well within this, or fails with what was printed.
 const LIMIT: Duration = Duration::from_secs(60);
 

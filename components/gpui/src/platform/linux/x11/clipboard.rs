@@ -139,7 +139,6 @@ struct Inner {
 
 impl XContext {
     fn new() -> Result<Self> {
-        // create a new connection to an X11 server
         let (conn, screen_num): (RustConnection, _) =
             RustConnection::connect(None).map_err(|_| {
                 Error::unknown("X11 server connection timed out because it was unreachable")
@@ -157,7 +156,6 @@ impl XContext {
             EventMask::PROPERTY_CHANGE |
             // To receive DestroyNotify event and stop the message loop.
             EventMask::STRUCTURE_NOTIFY;
-        // create the window
         conn.create_window(
             // copy as much as possible from the parent, because no other specific input is needed
             COPY_DEPTH_FROM_PARENT,

@@ -634,7 +634,6 @@ pub fn unlimit(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	with_state(ctx, |ctx, st| {
 		let mut ret = 0;
 		if args.is_empty() {
-			// Remove every limit.
 			for lim in 0..NLIMITS {
 				let (Ok(mut l), Ok(cur)) = (st.limits[lim], st.current[lim]) else {
 					ret += 1;

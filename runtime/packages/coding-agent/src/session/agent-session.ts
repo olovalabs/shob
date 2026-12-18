@@ -900,15 +900,8 @@ const EXPERIMENTAL_CONTEXT_REQUIRED_TOOLS: Record<string, true> = {
 };
 
 /** Internal marker for hook messages queued through the agent loop */
-// ============================================================================
-// Constants
-// ============================================================================
 
 const noOpUIContext = createNoOpUIContext(() => false);
-
-// ============================================================================
-// AgentSession Class
-// ============================================================================
 
 type AgentEndEvent = Extract<AgentEvent, { type: "agent_end" }>;
 
@@ -4928,10 +4921,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return preview;
 	}
 
-	// =========================================================================
-	// Event Subscription
-	// =========================================================================
-
 	/** Emit an event to all listeners */
 	#emit(event: AgentSessionEvent): void {
 		// Listener array is copy-on-write (see `subscribe`), so iterating the
@@ -6079,7 +6068,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 		if (await this.#ttsr.checkMessageUpdate(event)) return;
 
-		// Handle session persistence
 		if (event.type === "message_end") {
 			await messageEndPersistence;
 			if (this.#promptGeneration !== eventPromptGeneration) return;
@@ -10157,10 +10145,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#notifyCommandMetadataChanged();
 	}
 
-	// =========================================================================
-	// Prompting
-	// =========================================================================
-
 	/**
 	 * Build the approved-plan reference message re-injected after a history
 	 * rewrite (new session, compaction, edit). Inlines the plan body so the
@@ -10770,7 +10754,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			}
 		}
 
-		// Expand file-based prompt templates if requested
 		const templated = expandPromptTemplates ? expandPromptTemplate(text, [...this.#promptTemplates]) : text;
 		const preflightGeneration = this.#promptGeneration;
 		const input = await this.#prepareUserInput(
@@ -11541,7 +11524,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#resetPromptMaintenanceState();
 			this.#recovery.setAcceptTerminalEmptyStop(options?.acceptTerminalEmptyStop === true);
 
-			// Validate model
 			const model = this.model;
 			if (!model) {
 				throw new PromptPreflightError(
@@ -11850,7 +11832,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async #tryExecuteExtensionCommand(text: string, onRouted?: () => void): Promise<"ran" | "failed" | undefined> {
 		if (!this.#extensionRunner) return undefined;
 
-		// Parse command name and args
 		const spaceIndex = text.indexOf(" ");
 		const commandName = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
 		const args = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1);
@@ -11980,12 +11961,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async #tryExecuteCustomCommand(text: string): Promise<string | null> {
 		if (this.#customCommands.length === 0 && this.#mcpPromptCommands.length === 0) return null;
 
-		// Parse command name and args
 		const spaceIndex = text.indexOf(" ");
 		const commandName = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
 		const argsString = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1);
 
-		// Find matching command
 		const loaded =
 			this.#customCommands.find(c => c.command.name === commandName) ??
 			this.#mcpPromptCommands.find(c => c.command.name === commandName);
@@ -14949,7 +14928,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 			await copySessionArtifacts(forkResult.oldSessionFile, forkResult.newSessionFile);
 
-			// Update agent session ID
 			this.#freshProviderSessionId = undefined;
 			this.#adoptInheritedProviderPromptCacheKey();
 			this.#syncAgentSessionId();
@@ -15178,10 +15156,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#assertVibeSessionTransitionAllowed("move the session");
 		await this.sessionManager.moveTo(newCwd, targetSessionDir);
 	}
-
-	// =========================================================================
-	// Model Management
-	// =========================================================================
 
 	/**
 	 * Set model directly.
@@ -15576,10 +15550,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	getAvailableThinkingLevels(): ReadonlyArray<Effort> {
 		return this.#models.getAvailableThinkingLevels();
 	}
-
-	// =========================================================================
-	// Message Queue Mode Management
-	// =========================================================================
 
 	/**
 	 * Set steering mode. Persists to global config by default; pass
@@ -16078,10 +16048,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 	}
 
-	// =========================================================================
-	// Auto-Retry
-	// =========================================================================
-
 	/**
 	 * Cancel an in-progress retry. With the retried request already in flight, the
 	 * retry is that turn: stop it too, so one cancel ends both.
@@ -16181,10 +16147,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return restored;
 	}
 
-	// =========================================================================
-	// Bash Execution
-	// =========================================================================
-
 	/**
 	 * Execute a bash command and retain the session/branch that owned its start.
 	 * @param command The bash command to execute
@@ -16218,10 +16180,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	get hasPendingBashMessages(): boolean {
 		return this.#bash.hasPendingMessages;
 	}
-
-	// =========================================================================
-	// User-Initiated Python Execution
-	// =========================================================================
 
 	/**
 	 * Execute Python code in the shared kernel.
@@ -16280,10 +16238,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/**
 	 * Flush pending Python messages to agent state and session.
 	 */
-
-	// =========================================================================
-	// IRC Delivery
-	// =========================================================================
 
 	/** Whether a queued IRC message ends a `wait` (see {@link IrcBridge.hasInterrupts}). */
 	hasIrcInterrupts(): boolean {
@@ -16751,10 +16705,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		messages.push(sidePrompt);
 		return messages;
 	}
-
-	// =========================================================================
-	// Session Management
-	// =========================================================================
 
 	/**
 	 * Reload the current session from disk.
@@ -17604,10 +17554,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 	}
 
-	// =========================================================================
-	// Tree Navigation
-	// =========================================================================
-
 	/**
 	 * Navigate to a different node in the session tree, in the same session file (unlike
 	 * {@link branch} and {@link fork}, which move onto a new one); the path the leaf leaves
@@ -17748,7 +17694,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			summaryAnchorId,
 		);
 
-		// Prepare event data
 		const preparation: TreePreparation = {
 			targetId,
 			oldLeafId,
@@ -17757,7 +17702,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			userWantsSummary: options.summarize ?? false,
 		};
 
-		// Set up abort controller for summarization
 		this.#branchSummaryAbortController = new AbortController();
 		let hookSummary: { summary: string; details?: unknown } | undefined;
 		let fromExtension = false;
@@ -18897,10 +18841,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		});
 	}
 
-	// =========================================================================
-	// Utilities
-	// =========================================================================
-
 	/**
 	 * Get text content of last assistant message.
 	 * Consumed by the `/copy` command and the RPC `get_last_assistant_text` request.
@@ -19413,10 +19353,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	formatAdvisorHistoryAsText(options?: { compact?: boolean }): string | null {
 		return this.#advisors.formatAdvisorHistoryAsText(options);
 	}
-
-	// =========================================================================
-	// Extension System
-	// =========================================================================
 
 	/**
 	 * Check if extensions have handlers for a specific event type.

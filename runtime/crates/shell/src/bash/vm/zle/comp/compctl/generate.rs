@@ -71,9 +71,6 @@ const IN_MATH: i32 = 2;
 const IN_COND: i32 = 3;
 const IN_ENV: i32 = 4;
 
-// ---- state kept in the completion state
-// ---------------------------------------
-
 /// zsh/compctl's part of the completion state ([`Comp::cc`]).
 #[derive(Clone, Debug, Default)]
 pub struct CcRun {
@@ -125,9 +122,6 @@ impl From<Need> for Halt {
 
 type G<T> = Result<T, Halt>;
 
-// ---- the hooks
-// ------------------------------------------------------------------
-
 /// Whether zsh/compctl is loaded: its `compctl_make` hook is in place.
 pub fn loaded(zw: &mut Zw<'_, '_>) -> bool {
 	zsh_module::loaded(zw.cx.store, zw.vp, b"zsh/compctl").unwrap_or(false)
@@ -151,9 +145,6 @@ pub fn make(zw: &mut Zw<'_, '_>, s: BString, incmd: i32, lst: i32, k: K<i32>) ->
 pub fn cleanup(c: &mut Comp) {
 	c.cc.runs.clear();
 }
-
-// ---- compcall
-// ------------------------------------------------------------------
 
 /// The completion state of the vproc, taken out while the generation
 /// runs (shell code is not run meanwhile), put back by [`put`].
@@ -269,9 +260,6 @@ fn get_user_var(ctx: &mut Ctx<'_, '_>, nam: &[u8]) -> Result<Option<Vec<BString>
 		.flatten())
 }
 
-// ---- read -c / -l
-// ------------------------------------------------------------
-
 /// zsh `compctlread`: `read -l` and `read -c` in a function a compctl
 /// called (`args` are the names after `reply`). The `read` builtin calls
 /// it for `-l`/`-c`.
@@ -361,9 +349,6 @@ pub fn compctlread(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], reply: &[
 	done(0)
 }
 
-// ---- the compctls of a run
-// ------------------------------------------------------
-
 /// A compctl of the run (zsh `Compctl` pointer): its position in
 /// [`Arena::nodes`].
 type Id = usize;
@@ -430,9 +415,6 @@ impl Arena {
 		id
 	}
 }
-
-// ---- the generation
-// ---------------------------------------------------------------
 
 /// A pattern of the run (zsh `Patprog`).
 type Pat = Arc<Pattern>;
@@ -668,8 +650,6 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			cmdstr,
 		}
 	}
-
-	// ---- services ------------------------------------------------------------
 
 	/// Parameter and expansion code; `Err` of the inner result is a zsh
 	/// error (zsh's `errflag`), not reported (zsh's `noerrs`).
@@ -1148,8 +1128,6 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		}
 	}
 
-	// ---- ccmakehookfn / makecomplistctl --------------------------------------
-
 	/// zsh `ccmakehookfn`'s body: `dat->lst`.
 	fn ccmakehookfn(&mut self, os: &[u8], incmd: i32) -> G<i32> {
 		let onm = self.c.core.nmatches;
@@ -1336,9 +1314,6 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		c.tricky.clwpos = op;
 		ret
 	}
-
-	// ---- which compctls
-	// ---------------------------------------------------------
 
 	/// zsh `makecomplistglobal`.
 	fn makecomplistglobal(&mut self, os: &[u8], incmd: i32, flags: i32) -> G<i32> {
@@ -2022,9 +1997,6 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		self.c.tricky.inbackt = oib;
 		Ok(0)
 	}
-
-	// ---- makecomplistflags
-	// ---------------------------------------------------------
 
 	/// zsh `makecomplistflags`: the matches of the flags of `cc`.
 	#[allow(clippy::too_many_lines, reason = "one function, as zsh's")]
@@ -3016,9 +2988,6 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		r.map(|_| ())
 	}
 
-	// ---- gen_matches_files
-	// ------------------------------------------------------
-
 	/// zsh `gen_matches_files(dirs, execs, all)`: the files of directory
 	/// `prpre` (all, or directories and/or executables).
 	fn gen_matches_files(&mut self, mut dirs: bool, mut execs: bool, mut all: bool) -> G<()> {
@@ -3122,8 +3091,6 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		self.addwhat = aw;
 		Ok(())
 	}
-
-	// ---- addmatch ------------------------------------------------------------
 
 	/// zsh `addmatch(s, t)`: add `s` (metafied) if it matches the word;
 	/// `hn` is the hash node it came from.

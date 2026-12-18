@@ -809,10 +809,6 @@ fn encode_indexed_png(mut pixels: Vec<u8>, width: usize, height: usize) -> Resul
 	Ok(out)
 }
 
-// ============================================================================
-// Entry point
-// ============================================================================
-
 /// Shape options for one snapcompact frame.
 #[napi(object)]
 pub struct SnapcompactRenderOptions {

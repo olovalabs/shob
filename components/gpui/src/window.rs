@@ -3904,7 +3904,6 @@ impl Window {
 
         // Bubble phase
         for node_id in dispatch_path.iter().rev() {
-            // Handle low level key events
             let node = self.rendered_frame.dispatch_tree.node(*node_id);
             for key_listener in node.key_listeners.clone() {
                 key_listener(event, DispatchPhase::Bubble, self, cx);

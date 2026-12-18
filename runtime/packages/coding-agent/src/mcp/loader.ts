@@ -66,13 +66,11 @@ export async function discoverAndLoadMCPTools(cwd: string, options?: MCPToolsLoa
 		};
 	}
 
-	// Convert MCP tools to LoadedCustomTool format
 	const loadedTools: LoadedCustomTool[] = result.tools.map(tool => {
 		// MCPTool has these properties
 		const mcpTool = tool as { mcpServerName?: string };
 		const serverName = mcpTool.mcpServerName;
 
-		// Get provider info from manager's connection if available
 		const connection = serverName ? manager.getConnection(serverName) : undefined;
 		const source = serverName ? manager.getSource(serverName) : undefined;
 		const providerName =
@@ -89,7 +87,6 @@ export async function discoverAndLoadMCPTools(cwd: string, options?: MCPToolsLoa
 		};
 	});
 
-	// Convert error map to array format
 	const errors: Array<{ path: string; error: string }> = [];
 	for (const [serverName, errorMsg] of result.errors) {
 		errors.push({ path: `mcp:${serverName}`, error: errorMsg });

@@ -107,10 +107,8 @@ impl TaffyLayoutEngine {
         let mut count = 0;
 
         for child in self.taffy.children(parent.0)? {
-            // Count this child.
             count += 1;
 
-            // Count all of this child's children.
             count += self.count_all_children(LayoutId(child))?
         }
 

@@ -30,10 +30,6 @@ const DISPLAY_NAME = "OpenCode";
 const PRIORITY = 55;
 const CONFIG_FILENAMES = ["opencode.json", "opencode.jsonc"] as const;
 
-// =============================================================================
-// JSON Config Loading
-// =============================================================================
-
 async function loadJsonConfig(configPath: string): Promise<Record<string, unknown> | null> {
 	const content = await readFile(configPath);
 	if (!content) return null;
@@ -334,10 +330,6 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 		},
 	});
 }
-
-// =============================================================================
-// Provider Registration
-// =============================================================================
 
 registerProvider(mcpCapability.id, {
 	id: PROVIDER_ID,

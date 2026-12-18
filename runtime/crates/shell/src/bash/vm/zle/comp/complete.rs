@@ -316,9 +316,6 @@ pub fn comp_setunset(c: &mut super::Comp, rset: i32, runset: i32, kset: i32, kun
 	}
 }
 
-// ---- the special parameters
-// ----------------------------------------------------
-
 /// One completion special parameter (zsh `comprparams`, plus `compstate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cp {
@@ -744,9 +741,6 @@ pub fn unset(ex: &mut Expander<'_, '_>, cp: Cp) {
 	}
 }
 
-// ---- comp_wrapper
-// ----------------------------------------------------------------
-
 const WRAPPED: i32 = CP_WORDS
 	| CP_REDIRS
 	| CP_CURRENT
@@ -839,9 +833,6 @@ pub fn wrap_leave(vp: &mut Vproc) {
 		comp_setunset(c, CP_COMPSTATE, 0, !w.kunset & CP_RESTORE, w.kunset & CP_RESTORE);
 	}
 }
-
-// ---- compset and the conditions
-// ---------------------------------------------------
 
 /// zsh `CVT_*`: what `do_comp_vars` tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1341,9 +1332,6 @@ pub fn cond(ex: &mut Expander<'_, '_>, name: &[u8], args: &[BString]) -> X<bool>
 		})),
 	}
 }
-
-// ---- compadd
-// ---------------------------------------------------------------------
 
 /// zsh `orderopts`: `compadd -o` keywords, minimum abbreviation, flag.
 const ORDEROPTS: [(&str, usize, u32); 4] = [

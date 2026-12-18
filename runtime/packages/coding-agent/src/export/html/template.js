@@ -40,10 +40,6 @@
       let activeSessionKey = '';
       let sessionContext = { entries, prefix: '', idPrefix: 'entry-' };
 
-      // ============================================================
-      // URL PARAMETER HANDLING
-      // ============================================================
-
       // Parse URL parameters for deep linking: leafId and targetId
       // Check for injected params (when loaded in iframe via srcdoc) or use window.location
       const injectedParams = document.querySelector('meta[name="pi-url-params"]');
@@ -53,10 +49,6 @@
       const urlTargetId = urlParams.get('targetId');
       // Use URL leafId if provided, otherwise fall back to session default
       let leafId = urlLeafId || data.leafId;
-
-      // ============================================================
-      // DATA STRUCTURES
-      // ============================================================
 
       // Entry lookup by ID
       const byId = new Map();
@@ -102,7 +94,6 @@
         const nodeMap = new Map();
         const roots = [];
 
-        // Create nodes
         for (const entry of entries) {
           nodeMap.set(entry.id, { 
             entry, 
@@ -111,7 +102,6 @@
           });
         }
 
-        // Build parent-child relationships
         for (const entry of entries) {
           const node = nodeMap.get(entry.id);
           if (entry.parentId === null || entry.parentId === undefined || entry.parentId === entry.id) {
@@ -237,7 +227,6 @@
           // column-0 root. Linear continuations otherwise stay aligned.
           const childIndent = multipleChildren || isVirtualRootChild ? indent + 1 : indent;
 
-          // Build gutters for children
           const connectorDisplayed = showConnector && !isVirtualRootChild;
           const currentDisplayIndent = multipleRoots ? Math.max(0, indent - 1) : indent;
           const connectorPosition = Math.max(0, currentDisplayIndent - 1);
@@ -381,7 +370,6 @@
             if (!hasText && !isErrorOrAborted) return false;
           }
 
-          // Apply filter mode
           const isSettingsEntry = ['label', 'custom', 'model_change', 'thinking_level_change', 'mode_change', 'ttsr_injection', 'session_init', 'credential_pin'].includes(entry.type) && !(entry.type === 'custom' && compactionEntryLabel(entry));
           let passesFilter = true;
 
@@ -405,7 +393,6 @@
 
           if (!passesFilter) return false;
 
-          // Apply search filter
           if (searchTokens.length > 0) {
             const nodeText = getSearchableText(entry, label);
             if (!searchTokens.every(t => nodeText.includes(t))) return false;
@@ -828,10 +815,6 @@
         renderTree();
       }
 
-      // ============================================================
-      // MESSAGE RENDERING
-      // ============================================================
-
       function formatTokens(count) {
         if (count < 1000) return count.toString();
         if (count < 10000) return (count / 1000).toFixed(1) + 'k';
@@ -1067,7 +1050,6 @@
         // Find the gist ID (first query param without value, e.g., ?abc123)
         const gistId = Array.from(url.searchParams.keys()).find(k => !url.searchParams.get(k));
 
-        // Build the share URL
         const params = new URLSearchParams();
         params.set('leafId', currentLeafId);
         params.set('targetId', entryId);
@@ -1298,10 +1280,6 @@
         return '';
       }
 
-      // ============================================================
-      // HEADER / STATS
-      // ============================================================
-
       function computeStats(entryList) {
         let userMessages = 0, developerMessages = 0, assistantMessages = 0, toolResults = 0;
         let customMessages = 0, compactions = 0, branchSummaries = 0, toolCalls = 0;
@@ -1401,10 +1379,6 @@
         return html;
       }
 
-      // ============================================================
-      // NAVIGATION
-      // ============================================================
-
       // Cache for rendered entry DOM nodes
       const entryCache = new Map();
 
@@ -1413,7 +1387,6 @@
           return entryCache.get(entry.id).cloneNode(true);
         }
 
-        // Render to HTML string, then parse to node
         const html = renderEntry(entry, sctx);
         if (!html) return null;
 
@@ -1445,7 +1418,6 @@
 
         document.getElementById('header-container').innerHTML = renderHeader();
 
-        // Build messages using cached DOM nodes
         const messagesEl = document.getElementById('messages');
         const fragment = document.createDocumentFragment();
 
@@ -1466,7 +1438,6 @@
           messagesEl.appendChild(empty);
         }
 
-        // Attach click handlers for copy-link buttons
         messagesEl.querySelectorAll('.copy-link-btn').forEach(btn => {
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1495,10 +1466,6 @@
           }
         }, 0);
       }
-
-      // ============================================================
-      // INITIALIZATION
-      // ============================================================
 
       // Escape HTML tags in text (but not code blocks)
       function escapeHtmlTags(text) {
@@ -1555,7 +1522,6 @@
         forceTreeRerender();
       });
 
-      // Filter buttons
       document.querySelectorAll('.filter-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
@@ -1692,7 +1658,6 @@
       overlay.addEventListener('click', closeSidebar);
       document.getElementById('sidebar-close').addEventListener('click', closeSidebar);
 
-      // Toggle states
       let thinkingExpanded = false;
       let toolOutputsExpanded = false;
 

@@ -9,8 +9,6 @@
  * it uses `version: 2` (numeric) and `plugins: Record<string, ...[]>`.
  */
 
-// ── Plugin ID helpers ────────────────────────────────────────────────
-
 const NAME_RE = /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/;
 const MAX_NAME_LENGTH = 64;
 const MAX_ID_LENGTH = 128;
@@ -103,8 +101,6 @@ export interface MarketplacePluginEntry {
 	lspServers?: string | Record<string, unknown>;
 	dapAdapters?: string | Record<string, unknown>;
 }
-
-// ── Plugin source variants ───────────────────────────────────────────
 
 export type PluginSource =
 	| string // relative path "./plugins/foo", or bare name "foo" under metadata.pluginRoot

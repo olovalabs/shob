@@ -289,10 +289,6 @@ function resolveWindow(insights: readonly ProviderWindowInsight[], picked: Windo
 	return fallback ? { provider: fallback.provider, windowKey: fallback.windowKey } : null;
 }
 
-// ---------------------------------------------------------------------------
-// Provider totals
-// ---------------------------------------------------------------------------
-
 function ProviderTotalsTable({
 	providers,
 	colors,
@@ -466,10 +462,6 @@ function TokenMix({ provider }: { provider: ProviderAggregate }) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// Peak burn hours
-// ---------------------------------------------------------------------------
-
 const ALL_PROVIDERS = "";
 
 function PeakHoursCard({
@@ -568,10 +560,6 @@ function PeakHoursCard({
 		</Card>
 	);
 }
-
-// ---------------------------------------------------------------------------
-// Subscription window insights
-// ---------------------------------------------------------------------------
 
 function WindowInsightsTable({
 	insights,
@@ -691,10 +679,6 @@ const INSIGHT_COLUMNS: Column<ProviderWindowInsight>[] = [
 			),
 	},
 ];
-
-// ---------------------------------------------------------------------------
-// Window utilization
-// ---------------------------------------------------------------------------
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;

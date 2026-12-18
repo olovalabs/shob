@@ -1475,8 +1475,6 @@ mod tests {
 		assert_eq!(ere(r".\+"), r".+");
 	}
 
-	// ── ERE operand validation ───────────────────────────────────────────────
-
 	#[cfg(feature = "util.grep")]
 	#[test]
 	fn ere_rejects_repetition_with_no_operand() {

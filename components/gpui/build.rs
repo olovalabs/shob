@@ -255,7 +255,6 @@ mod windows {
     };
 
     pub(super) fn build() {
-        // Compile HLSL shaders
         #[cfg(not(debug_assertions))]
         compile_shaders();
 
@@ -284,10 +283,8 @@ mod windows {
 
         println!("cargo:rerun-if-changed={}", shader_path.display());
 
-        // Check if fxc.exe is available
         let fxc_path = find_fxc_compiler();
 
-        // Define all modules
         let modules = [
             "quad",
             "shadow",
@@ -328,7 +325,6 @@ mod windows {
 
     /// You can set the `GPUI_FXC_PATH` environment variable to specify the path to the fxc.exe compiler.
     fn find_fxc_compiler() -> String {
-        // Check environment variable
         if let Ok(path) = std::env::var("GPUI_FXC_PATH")
             && Path::new(&path).exists()
         {
@@ -364,7 +360,6 @@ mod windows {
         shader_path: &str,
         rust_binding_path: &str,
     ) {
-        // Compile vertex shader
         let output_file = format!("{}/{}_vs.h", out_dir, module);
         let const_name = format!("{}_VERTEX_BYTES", module.to_uppercase());
         compile_shader_impl(
@@ -377,7 +372,6 @@ mod windows {
         );
         generate_rust_binding(&const_name, &output_file, rust_binding_path);
 
-        // Compile fragment shader
         let output_file = format!("{}/{}_ps.h", out_dir, module);
         let const_name = format!("{}_FRAGMENT_BYTES", module.to_uppercase());
         compile_shader_impl(

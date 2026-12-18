@@ -72,10 +72,6 @@ export interface GoogleInteractionsOptions extends StreamOptions {
 	toolChoice?: GoogleSharedStreamOptions["toolChoice"];
 }
 
-// ---------------------------------------------------------------------------
-// Wire shapes
-// ---------------------------------------------------------------------------
-
 type InteractionText = { type: "text"; text: string };
 type InteractionImage = { type: "image"; mime_type: string; data: string };
 type InteractionContent = InteractionText | InteractionImage;
@@ -164,10 +160,6 @@ interface InteractionEvent {
 	interaction?: { status?: string; usage?: InteractionUsage };
 	error?: InteractionError;
 }
-
-// ---------------------------------------------------------------------------
-// Request
-// ---------------------------------------------------------------------------
 
 function userContent(content: string | readonly UserContentBlock[], supportsImages: boolean): InteractionContent[] {
 	if (typeof content === "string") {
@@ -305,10 +297,6 @@ export function buildInteractionsRequest(
 		input: convertInteractionSteps(model, context),
 	};
 }
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 /**
  * Google provisions a plan user's project on first use; for about a minute the
@@ -549,10 +537,6 @@ function streamError(error: InteractionError | undefined, provider: string): Err
 		? new AIError.GoogleApiError(text, status)
 		: new AIError.ProviderResponseError(text, { provider, kind: "output" });
 }
-
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
 
 type ToolCallBlock = ToolCall & { [kStreamingPartialJson]?: string };
 

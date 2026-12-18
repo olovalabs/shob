@@ -697,7 +697,6 @@ impl AppState {
             let _ = cancel.try_send(());
         }
 
-        // 1. Clear input state and draft
         if let Some(input_state) = &pane.input_state {
             input_state.update(cx, |state, cx| {
                 state.set_value("", window, cx);
@@ -707,12 +706,11 @@ impl AppState {
         pane.pending_draft.clear();
         pane.completion_menu = None;
 
-        // 2. Send \x03 (ETX/SIGINT) to PTY (interrupts process on Linux, macOS, and Windows ConPTY)
+        // Send \x03 (ETX/SIGINT) to PTY (interrupts process on Linux, macOS, and Windows ConPTY)
         pane.terminal.update(cx, |term, cx| {
             term.send_bytes(b"\x03", cx);
         });
 
-        // 3. On Unix: also directly signal the active foreground process group
         #[cfg(unix)]
         if let Some(pid) = pane.pid {
             smol::spawn(smol::unblock(move || {
@@ -728,7 +726,6 @@ impl AppState {
             .detach();
         }
 
-        // 4. If an agent/command was working, interrupt and return to Idle
         if pane.status == SessionStatus::Working {
             pane.status = SessionStatus::Idle;
             pane.bottom_input_visible = true;

@@ -1218,8 +1218,6 @@ fn is_data_aside(tree: &Tree, dropped: &[bool], tag: &Element) -> bool {
 	labels >= DATA_ASIDE_MIN_LABELS && 2 * count.link < count.text
 }
 
-// ── Controls ─────────────────────────────────────────────────────────────
-
 /// Drop controls everywhere: pipeline step 2 of [`reader`].
 fn drop_controls(tree: &Tree, dropped: &mut [bool]) {
 	let nodes = tree.nodes;
@@ -1999,8 +1997,6 @@ fn is_bracketed(nodes: &[Node], dropped: &[bool], link: &Element) -> bool {
 		.is_some_and(|text| text.len() > 2 && text.starts_with('[') && text.ends_with(']'))
 }
 
-// ── Regions and chrome ───────────────────────────────────────────────────
-
 /// Words of a class or id token, split at punctuation and camelCase humps
 /// (`signedOutBanner` → `signed`, `Out`, `Banner`).
 fn token_words(token: &str) -> impl Iterator<Item = &str> {
@@ -2489,8 +2485,6 @@ fn frames_content(nodes: &[Node], tag: &Element) -> bool {
 			if matches!(inner.name(), "main" | "article" | "h1") || has_role(inner, &["main"]))
 	})
 }
-
-// ── Title ────────────────────────────────────────────────────────────────
 
 /// Whitespace-collapsed text of the document `<title>`.
 fn document_title(nodes: &[Node]) -> Option<String> {

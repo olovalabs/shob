@@ -1,7 +1,5 @@
 import type { ToolChoice } from "@shob/ai";
 
-// ── Callback types ──────────────────────────────────────────────────────────
-
 export interface ResolveInfo {
 	/** The ToolChoice that was served to the LLM. */
 	choice: ToolChoice;
@@ -32,8 +30,6 @@ export interface DirectiveCallbacks {
 	onInvoked?: (input: unknown) => Promise<unknown> | unknown;
 }
 
-// ── Directive ───────────────────────────────────────────────────────────────
-
 export interface ToolChoiceDirective {
 	generator: Iterator<ToolChoice>;
 	/** Stable label for targeted removal and debugging (e.g. "user-force"). */
@@ -53,13 +49,9 @@ export interface PushOptions {
 	onInvoked?: DirectiveCallbacks["onInvoked"];
 }
 
-// ── Generators ──────────────────────────────────────────────────────────────
-
 export function* onceGen(choice: ToolChoice): Generator<ToolChoice, void, unknown> {
 	yield choice;
 }
-
-// ── In-flight state ─────────────────────────────────────────────────────────
 
 interface InFlight {
 	directive: ToolChoiceDirective;
@@ -82,8 +74,6 @@ interface PendingInvoker {
 	onInvoked: (input: unknown) => Promise<unknown> | unknown;
 }
 
-// ── Queue ───────────────────────────────────────────────────────────────────
-
 export class ToolChoiceQueue {
 	#queue: ToolChoiceDirective[] = [];
 	/**
@@ -104,8 +94,6 @@ export class ToolChoiceQueue {
 	 * lifecycle drives resolution without this queue forcing `tool_choice`.
 	 */
 	#pendingInvokers: PendingInvoker[] = [];
-
-	// ── Push ──────────────────────────────────────────────────────────────
 
 	pushOnce(choice: ToolChoice, options?: PushOptions): void {
 		this.push(onceGen(choice), options);
@@ -132,8 +120,6 @@ export class ToolChoiceQueue {
 		}
 	}
 
-	// ── Consume ───────────────────────────────────────────────────────────
-
 	/**
 	 * Advance the head directive and return its next yield. Records the value
 	 * as in-flight until resolve() or reject() is called.
@@ -151,8 +137,6 @@ export class ToolChoiceQueue {
 		}
 		return undefined;
 	}
-
-	// ── Lifecycle ─────────────────────────────────────────────────────────
 
 	/**
 	 * The in-flight yield completed normally. Directives with onInvoked are only
@@ -265,8 +249,6 @@ export class ToolChoiceQueue {
 		return head ? { id: head.id, sourceToolName: head.sourceToolName } : undefined;
 	}
 
-	// ── Cleanup ───────────────────────────────────────────────────────────
-
 	/** Remove all directives with the given label. Rejects in-flight if it matches. */
 	removeByLabel(label: string): void {
 		if (this.#inFlight?.directive.label === label) {
@@ -284,8 +266,6 @@ export class ToolChoiceQueue {
 		this.#pendingInvokers = [];
 		this.#lastResolvedLabel = undefined;
 	}
-
-	// ── Observation ───────────────────────────────────────────────────────
 
 	/** Return the label of the most recently resolved directive, then clear it. */
 	consumeLastServedLabel(): string | undefined {

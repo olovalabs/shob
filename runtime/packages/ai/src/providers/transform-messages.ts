@@ -1095,7 +1095,6 @@ export function transformMessages<TApi extends Api>(
 	// the history. Replaying them would 400 the target provider.
 	messages = sanitizeMalformedToolCalls(messages, model, declaredToolNames);
 
-	// Build a map of original tool call IDs to normalized IDs
 	const toolCallIdMap = new Map<string, string>();
 	// Responses-family assistant composite ids (`call_id|item_id`) normalized for
 	// a cross-provider target keyed by their `call_id` component, so a paired

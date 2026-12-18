@@ -158,8 +158,6 @@ macro_rules! impl_lang_expando {
 	};
 }
 
-// ── Customized languages with expando_char ──────────────────────────────
-
 impl_lang_expando!(C, '𐀀', native language_c);
 impl_lang_expando!(Cpp, '𐀀', native language_cpp);
 impl_lang_expando!(CSharp, 'µ', wasm CSHARP);
@@ -324,8 +322,6 @@ fn node_to_range<D: Doc>(node: &Node<D>) -> TSRange {
 	let ep = tree_sitter::Point::new(ep.0, ep.1);
 	TSRange { start_byte: r.start, end_byte: r.end, start_point: sp, end_point: ep }
 }
-
-// ── SupportLang enum ────────────────────────────────────────────────────
 
 /// All supported languages for ast-grep structural search/replace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -523,8 +519,6 @@ impl<'de> serde::Deserialize<'de> for SupportLang {
 	}
 }
 
-// ── Dispatch macro ──────────────────────────────────────────────────────
-
 macro_rules! execute_lang_method {
 	($me:expr, $method:ident, $($pname:tt),*) => {
 		use SupportLang as S;
@@ -644,8 +638,6 @@ impl LanguageExt for SupportLang {
 		}
 	}
 }
-
-// ── File extension mapping ──────────────────────────────────────────────
 
 const fn extensions(lang: SupportLang) -> &'static [&'static str] {
 	use SupportLang::*;

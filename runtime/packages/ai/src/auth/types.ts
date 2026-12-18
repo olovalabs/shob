@@ -266,10 +266,6 @@ export interface CheckCredentialsOptions {
 	excludeProviders?: ReadonlySet<string>;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Auth Broker Snapshot Types
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
  * Sentinel value placed in OAuth `refresh` fields when a credential is shared
  * via {@link AuthStorage.credentials.snapshot}. Refresh tokens never leave the broker;
@@ -306,8 +302,6 @@ export interface AuthCredentialSnapshot {
 	generatedAt: number;
 	credentials: AuthCredentialSnapshotEntry[];
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
 
 /**
  * Event payload describing a credential that was just soft-disabled.

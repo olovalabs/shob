@@ -88,7 +88,6 @@ impl<T: Clone> Stack<T> {
         // Use the natural key order for stacking
         let order: Vec<usize> = (0..m).collect();
 
-        // Initialize stacks with zeros
         let mut stacks: Vec<Vec<(f32, f32)>> = vec![vec![(0.0, 0.0); n]; m];
 
         // Compute the stacks based on order
@@ -101,7 +100,6 @@ impl<T: Clone> Stack<T> {
             }
         }
 
-        // Build the result series
         let mut result = Vec::with_capacity(m);
         for (i, key) in self.keys.iter().enumerate() {
             let points = self

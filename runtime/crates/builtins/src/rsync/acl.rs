@@ -235,9 +235,6 @@ impl AclIdMap for crate::rsync::ids::IdLists {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Linux POSIX ACL xattr format (pure conversions)
-
 #[cfg(any(target_os = "linux", target_os = "android", test))]
 mod posix {
 	use super::{IdAccess, NAME_IS_USER, NO_ENTRY, RsyncAcl};
@@ -417,9 +414,6 @@ pub(crate) fn decode_fake_acl(buf: &[u8], mode: u32) -> Option<RsyncAcl> {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Sender
-
 /// Sender caches (send_acl): an index for a repeated ACL, literal data otherwise.
 pub(crate) struct AclSender {
 	opts: AclOpts,
@@ -508,9 +502,6 @@ impl AclSender {
 fn wire_int(v: u64) -> io::Result<i32> {
 	i32::try_from(v).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "ACL value too large for the wire"))
 }
-
-// ---------------------------------------------------------------------------
-// Receiver
 
 /// Receiver caches (receive_acl); the indices go into `FileEntry::acl` / `def_acl`.
 pub(crate) struct AclReceiver {
@@ -685,9 +676,6 @@ impl AclReceiver {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Comparison and application
-
 /// set_acl without a file name: does `local` (as read) differ from `wanted`
 /// (as received) for a file of `new_mode`? Drives itemize's `a`.
 pub(crate) fn differs(local: &AclSet, wanted: &AclSet, new_mode: u32) -> bool {
@@ -848,9 +836,6 @@ fn log_syserr(logger: Option<&Logger>, err: &io::Error, text: String) {
 		logger.rsyserr(crate::rsync::log::LogCode::ErrorXfer, err, text.as_bytes());
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Platform access
 
 mod sys {
 	use std::io;

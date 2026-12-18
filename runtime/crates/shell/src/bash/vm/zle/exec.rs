@@ -222,8 +222,6 @@ impl Zw<'_, '_> {
 	}
 }
 
-// ---- the task stack ---------------------------------------------------------
-
 /// One entry of the editor's task stack.
 pub struct Slot {
 	/// Pushed by a driver ([`drive`]'s caller), identified by the frame
@@ -491,8 +489,6 @@ fn hooks_step(zw: &mut Zw<'_, '_>) -> Next {
 	Next::Finish(Got::Status(0))
 }
 
-// ---- shell functions --------------------------------------------------------
-
 /// A shell function frame the editor waits for.
 pub struct FrameTask {
 	/// The frame count before the hook frame was pushed: it has returned
@@ -595,8 +591,6 @@ fn function_task(zw: &mut Zw<'_, '_>, name: &[u8], args: &[BString]) -> Option<T
 	}
 	Some(Task::Frame(call_function(zw, name, args, false)))
 }
-
-// ---- execzlefunc ------------------------------------------------------------
 
 /// zsh `execzlefunc` of one widget.
 pub struct ExecTask {
@@ -1098,8 +1092,6 @@ fn exec_finish(zw: &mut Zw<'_, '_>, mut t: ExecTask) -> Next {
 	Next::Finish(Got::Status(t.ret))
 }
 
-// ---- key input --------------------------------------------------------------
-
 /// What a [`KeyTask`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyMode {
@@ -1566,8 +1558,6 @@ fn key_done(zw: &mut Zw<'_, '_>, mut t: KeyTask, eof: bool) -> Next {
 	}
 }
 
-// ---- zlecore ----------------------------------------------------------------
-
 /// zsh `zlecore`'s loop.
 pub struct CoreTask {
 	phase: CorePhase,
@@ -1729,8 +1719,6 @@ fn redrawhook(zw: &Zw<'_, '_>) -> Option<Task> {
 	Some(Task::Exec(Box::new(t)))
 }
 
-// ---- zleread ----------------------------------------------------------------
-
 /// zsh `zleread` after its set-up (the editor is made by the caller).
 pub struct ReadTask {
 	/// The hook widget run when the line starts (`zle-line-init`, or
@@ -1844,8 +1832,6 @@ fn read_step(zw: &mut Zw<'_, '_>, mut t: ReadTask) -> Next {
 		},
 	}
 }
-
-// ---- display ----------------------------------------------------------------
 
 /// zsh `zrefresh()`: bring the terminal up to date with the editor.
 pub fn refresh(zw: &mut Zw<'_, '_>) {

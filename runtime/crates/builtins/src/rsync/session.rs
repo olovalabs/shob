@@ -282,9 +282,6 @@ fn build_ctx(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Host plumbing
-
 /// A writer several owners share (stdout/stderr handed to several loggers).
 ///
 /// A server's descriptors may have been left O_NONBLOCK by an upstream client
@@ -503,9 +500,6 @@ fn report(logger: &Logger, err: &RsyncError) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Entry point
-
 /// Entry point used by the Utility impl. `argv[0]` is the program name.
 pub(crate) fn run(host: &mut Host, argv: Vec<OsString>) -> i32 {
 	let env: Arc<HashMap<String, String>> =
@@ -624,9 +618,6 @@ fn fold_exit(code: i32, io_error: i32, got_xfer_error: bool) -> i32 {
 	}
 	code
 }
-
-// ---------------------------------------------------------------------------
-// Failure bookkeeping and peer-message routing
 
 /// The first failure of a side.
 struct Failure {
@@ -838,9 +829,6 @@ fn check_for_d_option_error(logger: &Logger, msg: &[u8]) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Filters
-
 /// The `--delete-excluded` argv position, as a count of filter options before it
 /// (so the rules parsed before it keep no side, like upstream's in-order parse).
 fn delete_excluded_position(argv: &[OsString], total: usize) -> usize {
@@ -998,9 +986,6 @@ fn no_files(_: &Path) -> io::Result<Vec<u8>> {
 	Err(io::ErrorKind::NotFound.into())
 }
 
-// ---------------------------------------------------------------------------
-// --copy-as
-
 /// upstream `become_copy_as_user`. The builtin shares its process with the shell,
 /// so the identity switch itself is refused rather than performed; non-root users
 /// get the failure the kernel would report to upstream.
@@ -1078,9 +1063,6 @@ fn switch_identity(_uid: u32, _gid: u32, _logger: &Logger) -> Result<(), RsyncEr
 	Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Connections
-
 /// The streams of one side, before protocol setup.
 struct Streams {
 	reader: MuxReader,
@@ -1128,9 +1110,6 @@ fn open_files_from(io: &HostIo, opts: &Options) -> Result<Option<Box<dyn Read + 
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Client
 
 fn client_main(io: &HostIo, mut opts: Options, argv: &[OsString]) -> i32 {
 	// After option parsing upstream's who_am_i() says "Receiver" until the
@@ -1902,9 +1881,6 @@ fn socket_error_text(err: &io::Error, role: Role, what: &str) -> Option<String> 
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Server
-
 /// The server half of a local transfer.
 struct LocalServer {
 	conn: Connection,
@@ -2246,9 +2222,6 @@ fn server_setup_failed(
 	close();
 	err.code
 }
-
-// ---------------------------------------------------------------------------
-// The transfer, for either role
 
 /// One side's transfer after protocol setup.
 struct SideRun {

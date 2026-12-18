@@ -574,8 +574,6 @@ async function handleBatchRequest(
 	}
 }
 
-// ── Live streaming sessions ─────────────────────────────────────────
-
 /** State for one in-flight native-online or endpointer-driven streaming session. */
 interface StreamingSession {
 	id: string;

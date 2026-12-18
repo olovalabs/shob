@@ -28,7 +28,6 @@ export const DEFAULT_AUTH_GATEWAY_BIND = "127.0.0.1:4000";
 export type AuthGatewayToolChoice = "auto" | "none" | "required" | { name: string } | { type: "computer" };
 
 export interface AuthGatewayParsedRequestOptions {
-	// ── Sampling ──────────────────────────────────────────────────────────
 	maxOutputTokens?: number;
 	temperature?: number;
 	topP?: number;
@@ -50,13 +49,11 @@ export interface AuthGatewayParsedRequestOptions {
 	/** OpenAI `response_format` (text | json_object | json_schema). Opaque passthrough. */
 	responseFormat?: unknown;
 
-	// ── Tools ─────────────────────────────────────────────────────────────
 	toolChoice?: AuthGatewayToolChoice;
 	/** OpenAI `parallel_tool_calls`. */
 	parallelToolCalls?: boolean;
 	/** OpenAI Responses fields requested in the response payload. */
 	include?: OpenAIResponseInclude[];
-	// ── Reasoning ─────────────────────────────────────────────────────────
 	/** Effort-level reasoning request (OpenAI Responses / Chat `reasoning_effort`). */
 	reasoning?: Effort;
 	/** Force-disable reasoning (Anthropic `thinking: { type: "disabled" }`). */
@@ -84,7 +81,6 @@ export interface AuthGatewayParsedRequestOptions {
 	/** Anthropic preserved-thinking behavior for a changed conversation prefix. */
 	anthropicPrefixMismatchBehavior?: "drop_block" | "error";
 
-	// ── Service / routing ─────────────────────────────────────────────────
 	/** OpenAI service tier (auto|default|flex|scale|priority). */
 	serviceTier?: ServiceTier;
 	/** Cache retention hint derived from inbound `cache_control` markers. */
@@ -96,7 +92,6 @@ export interface AuthGatewayParsedRequestOptions {
 	/** OpenAI / abuse-tracking `user` field. */
 	user?: string;
 
-	// ── Passthrough ───────────────────────────────────────────────────────
 	/**
 	 * Provider-specific metadata. Anthropic uses `metadata.user_id`; OpenRouter
 	 * carries routing hints; xAI uses `search_parameters`; OpenAI accepts a

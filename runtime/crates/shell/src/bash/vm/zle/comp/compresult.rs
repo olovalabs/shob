@@ -64,9 +64,6 @@ pub struct State {
 	pub suffix:       suffix::Suffix,
 }
 
-// ---- line helpers
-// ------------------------------------------------------------
-
 /// zsh `zlemetacs`.
 fn cs(c: &Comp) -> i32 {
 	i32::try_from(c.line.cs).unwrap_or(i32::MAX)
@@ -110,9 +107,6 @@ fn clstr(s: Option<&BString>, len: i32) -> Vec<u8> {
 fn slen(s: &[u8]) -> i32 {
 	i32::try_from(s.len()).unwrap_or(i32::MAX)
 }
-
-// ---- the unambiguous string
-// ----------------------------------------------------
 
 /// zsh `cut_cline`: the cline list cut before the parts not worth
 /// inserting.
@@ -708,9 +702,6 @@ pub fn unambig_data(
 	c.result.scache.clone().unwrap_or_default()
 }
 
-// ---- inserting a match
-// ----------------------------------------------------------
-
 /// zsh `instmatch(m, scs)`: insert `m` at the cursor; the bytes
 /// inserted. `scs` gets where an automatic suffix goes.
 fn instmatch(c: &mut Comp, m: &Cmatch, scsp: Option<&mut i32>) -> i32 {
@@ -906,7 +897,6 @@ pub fn do_ambiguous(zw: &mut Zw<'_, '_>, k: K<i32>) -> WResult {
 	suffix::fixsuffix(&mut zw.zle.comp, zw.ed);
 	let c = &mut zw.zle.comp;
 
-	// Remove the old string from the line.
 	let mut tcs = cs(c);
 	set_cs(c, wb);
 	let old = line_part(c, wb, we);

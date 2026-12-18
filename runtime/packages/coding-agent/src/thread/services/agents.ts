@@ -88,10 +88,6 @@ function registerSessionErrors(): void {
 	registerRpcError("SessionBusyError", message => Object.assign(new SessionBusyError("continue"), { message }));
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Main side
-// ─────────────────────────────────────────────────────────────────────────────
-
 interface OpenSession {
 	readonly session: RemoteAgentSession;
 	readonly release: () => void;
@@ -432,10 +428,6 @@ function onWorkerExit(peer: WorkerPeer, reason: string): void {
 	bridges.delete(peer.threadId);
 	bridge?.exit(reason);
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Worker side
-// ─────────────────────────────────────────────────────────────────────────────
 
 function installWorker(link: WorkerThreadLink): void {
 	registerSessionErrors();

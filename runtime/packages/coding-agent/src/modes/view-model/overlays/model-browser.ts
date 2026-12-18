@@ -258,8 +258,6 @@ export function buildSearchAffinity(
 	};
 }
 
-// ─── Role assignments ───────────────────────────────────────────────────────
-
 // A new catalog/availability snapshot or role predicate gets a new filtered pool.
 // Reusing the pool also reuses the model resolver's indexes on that array.
 const kEligiblePools = Symbol("model-browser.eligiblePools");
@@ -436,8 +434,6 @@ export function recentBlockLength(
 	return end > 0 ? end : 0;
 }
 
-// ─── Display order ──────────────────────────────────────────────────────────
-
 /** The first version number of a model id (`gemini-2.5-pro` → 2.5, `claude-sonnet-4-6` → 4.6, `gpt-4o` → 4). */
 function versionNumber(id: string): number {
 	const dotted = id.match(/(?:^|[-_])(\d+\.\d+)/);
@@ -546,8 +542,6 @@ function modelItemComparator(
 		return a.id.localeCompare(b.id);
 	};
 }
-
-// ─── The session's model scope ──────────────────────────────────────────────
 
 /** The model hub and session picker share the same assignments, item objects, and display order. */
 export interface SessionModelScope {
@@ -722,8 +716,6 @@ export function* sessionModelScopeWork(
 	tagged[kSessionModelScope] = { key: snapshot, scope };
 	return scope;
 }
-
-// ─── Search ─────────────────────────────────────────────────────────────────
 
 /** Lowercased without punctuation: exact and contiguous matches form stable relevance tiers. */
 export function compactModelSearchText(value: string): string {
@@ -969,8 +961,6 @@ export function rankModelItems(
 ): ModelBrowserItem[] {
 	return new ModelItemRanker(items, options).rank(query);
 }
-
-// ─── Facts ──────────────────────────────────────────────────────────────────
 
 /** Non-rate pricing state; apply catalog policy to snapshots without a baked declaration. */
 function declaredPricingStatus(model: Model): Exclude<ModelPricingStatus, "fixed"> | undefined {

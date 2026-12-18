@@ -503,7 +503,6 @@ export class ModelControls {
 		const nextIndex = direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
 		const next = scopedModels[nextIndex];
 
-		// Apply model
 		this.#host.modelRegistry.clearSuppressedSelector(formatModelStringWithRouting(next.model));
 		this.#host.clearActiveRetryFallback();
 		await this.#host.setModelWithProviderSessionReset(next.model);
@@ -597,10 +596,6 @@ export class ModelControls {
 			return undefined;
 		}
 	}
-
-	// =========================================================================
-	// Thinking Level Management
-	// =========================================================================
 
 	#applyThinkingLevelToAgent(level: ThinkingLevel | undefined): void {
 		this.#host.agent.setThinkingLevel(toReasoningEffort(level));

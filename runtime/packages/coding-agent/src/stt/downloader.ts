@@ -15,8 +15,6 @@ export interface EnsureOptions {
 	onProgress?: (progress: DownloadProgress) => void;
 }
 
-// ── ONNX Whisper model ─────────────────────────────────────────────
-
 /**
  * Real-progress event for a speech-model download, surfaced to UI callers.
  * `percent` is an integer 0–100 aggregated across all model files (encoder +
@@ -124,8 +122,6 @@ export async function downloadSttModel(
 		throw new Error(`Speech model download finished without required files (${spec.repo}).`);
 	}
 }
-
-// ── Public API ─────────────────────────────────────────────────────
 
 export async function ensureSTTDependencies(options?: EnsureOptions): Promise<void> {
 	await downloadSttModel(

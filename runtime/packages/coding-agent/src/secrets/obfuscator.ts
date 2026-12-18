@@ -46,10 +46,6 @@ import {
 	regexRematchesInContext,
 } from "./replacement";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Types
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface SecretEntry {
 	type: "plain" | "regex";
 	content: string;
@@ -279,10 +275,6 @@ function probeDetector(regex: RegExp, probes: readonly string[]): RegExp {
 	return buildLiteralDetector(probes, regex.ignoreCase ? (isUnicode(regex) ? "iu" : "i") : undefined)!;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// SecretObfuscator
-// ═══════════════════════════════════════════════════════════════════════════
-
 /**
  * Invariant: every piece of state redaction reads either never changes after
  * construction (regex entries, a readonly field of a readonly array) or lives
@@ -481,7 +473,6 @@ export class SecretObfuscator {
 				this.#plainMappings.set(entry.content, placeholder);
 				hasConfiguredSecrets = true;
 			} else {
-				// replace mode
 				const replacement = entry.replacement ?? this.#generateSecretReplacement(entry.content);
 				this.#replaceMappings.set(entry.content, replacement);
 				hasConfiguredSecrets = true;

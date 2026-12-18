@@ -272,8 +272,6 @@ class PeerWire {
 	}
 }
 
-// ── x-mcp-header ───────────────────────────────────────────────────────────
-
 /** A tool argument a Streamable HTTP client must mirror into an `Mcp-Param-*` header. */
 interface ParamHeader {
 	/** The `x-mcp-header` value. */
@@ -378,8 +376,6 @@ function paramHeadersOf(inputSchema: unknown): ParamHeader[] | undefined {
 	if (!collectParamHeaders(inputSchema, [], found, new Set())) return undefined;
 	return countParamHeaders(inputSchema) === found.length ? found : undefined;
 }
-
-// ── modern peer ────────────────────────────────────────────────────────────
 
 /** The modern HTTP peer's own `tools/list` fetch, shared by the calls waiting on it. */
 interface ToolsLoad {
@@ -619,8 +615,6 @@ class ModernPeer implements McpPeer {
 		return base && { child: base.child, state: { transport: base.state, listens: [...this.#listens.keys()] } };
 	}
 }
-
-// ── legacy peer ────────────────────────────────────────────────────────────
 
 interface LegacyListen {
 	acknowledged: MCPSubscriptionFilter;
@@ -862,8 +856,6 @@ class LegacyPeer implements McpPeer {
 	}
 }
 
-// ── probe ──────────────────────────────────────────────────────────────────
-
 type Outcome<T = unknown> = { value: T } | { error: unknown };
 
 function outcomeOf<T>(request: Promise<T>): Promise<Outcome<T>> {
@@ -1028,8 +1020,6 @@ async function probeHandshake(spec: McpServerSpec, deps: McpPeerDeps, signal: Ab
 		await legacy.close();
 	}
 }
-
-// ── entry points ───────────────────────────────────────────────────────────
 
 /** How the MCP host reaches servers; see {@link McpUpstreams}. */
 export const mcpUpstreams: McpUpstreams = {

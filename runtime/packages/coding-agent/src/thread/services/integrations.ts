@@ -61,10 +61,6 @@ export interface IntegrationsThreadGlobals {
 	readonly mcp: MCPManagerGlobal;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Custom tool views
-// ─────────────────────────────────────────────────────────────────────────────
-
 /** On a tool: its cached cross-thread view. */
 const kWorkerToolView = Symbol("thread.integrations.toolView");
 /** On a view: the tool it was built from. */
@@ -119,10 +115,6 @@ export function toWorkerCustomTool<TParams extends TSchema, TDetails>(
 	return view;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Executor options
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
  * Main side: convert the integration fields of `options` that cannot cross as-is into forms that
  * behave identically in a worker. Call once on the options a main-thread caller hands to a
@@ -145,10 +137,6 @@ export function bridgeIntegrationOptions(options: ExecutorOptions): ExecutorOpti
 	if (options.parentTelemetry) bridged.parentTelemetry = toWorkerTelemetryConfig(options.parentTelemetry);
 	return bridged;
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Local protocol options
-// ─────────────────────────────────────────────────────────────────────────────
 
 type WireLocalProtocolOptions =
 	| { readonly mode: "live"; readonly artifactsDir?: () => string | null; readonly sessionId?: () => string | null }
@@ -206,10 +194,6 @@ const localProtocolOptionsCodec: RpcCodec<LocalProtocolOptions> = {
 	encode: encodeLocalProtocolOptions,
 	decode: decodeLocalProtocolOptions,
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Prepared extensions
-// ─────────────────────────────────────────────────────────────────────────────
 
 interface WirePreparedExtension {
 	readonly path: string;
@@ -293,10 +277,6 @@ const preparedExtensionCodec: RpcCodec<PreparedExtension> = {
 		};
 	},
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// MCP manager (main side)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /** An MCP tool view a worker opened on main and has not closed. */
 interface WorkerToolScope {
@@ -421,10 +401,6 @@ function mainGlobals(): IntegrationsThreadGlobals {
 		},
 	};
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Worker side
-// ─────────────────────────────────────────────────────────────────────────────
 
 function remoteManagerOrUndefined(value: unknown): MCPManagerApi | undefined {
 	if (value === undefined || value === null) return undefined;

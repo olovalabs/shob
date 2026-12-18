@@ -183,8 +183,6 @@ export function mcpUnitPolicy(spec: McpServerSpec, era: McpEra, idleMs: number):
 	};
 }
 
-// ── tunnel extensions ──────────────────────────────────────────────────────
-
 /** Private `_meta` keys on the tunnel; the host strips them before anything reaches an upstream. */
 export const OmpMeta = {
 	/**
@@ -254,8 +252,6 @@ export interface McpUpstreamStatus {
 /** Bytes of subprocess stderr kept for {@link McpUpstreamExit.stderr}. */
 export const MCP_STDERR_TAIL_BYTES = 4_096;
 
-// ── errors ─────────────────────────────────────────────────────────────────
-
 /**
  * JSON-RPC error code of failures the host reports about the upstream itself
  * (spawn failure, exit, HTTP status, timeout). Outside the range JSON-RPC and
@@ -315,8 +311,6 @@ export function decodeHostError(error: JsonRpcError): MCPTransportError | undefi
 	});
 }
 
-// ── framing ────────────────────────────────────────────────────────────────
-
 /** One JSON-RPC message as a tunnel or stdio line. */
 export function encodeJsonLine(message: unknown): string {
 	return `${JSON.stringify(message)}\n`;
@@ -345,8 +339,6 @@ export class JsonLineDecoder {
 		return this.#tail;
 	}
 }
-
-// ── host access ────────────────────────────────────────────────────────────
 
 /** Byte stream between one session and one unit. Satisfied by a daemon tunnel and by the in-process pipe. */
 export interface McpTunnel {

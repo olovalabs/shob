@@ -32,8 +32,6 @@ use crate::rsync::{
 const UNIT: u32 = 1 << 16;
 
 impl Gen<'_> {
-	// ----- alternate destination directories ---------------------------------------
-
 	/// Stats `name` in every alt dir; `ok` decides whether a stat is a candidate.
 	fn best_alt(
 		&mut self,
@@ -326,8 +324,6 @@ impl Gen<'_> {
 		}
 	}
 
-	// ----- --fuzzy ---------------------------------------------------------------
-
 	/// get_dirlist for every fuzzy directory: the entry's own directory, then the same
 	/// directory inside each alt dir (with -yy).
 	pub(super) fn load_fuzzy_dirlists(&mut self, file: &FileEntry) {
@@ -414,8 +410,6 @@ impl Gen<'_> {
 		out
 	}
 
-	// ----- sums ------------------------------------------------------------------
-
 	/// generate_and_send_sums: the sum header plus one (rolling, strong) pair per block;
 	/// `copy` receives the basis data (the in-place backup). False when the length cannot
 	/// be described (the caller warns and sends an empty header).
@@ -488,8 +482,6 @@ impl Gen<'_> {
 	pub(super) fn write_null_sum_head(&mut self) -> Result<(), RsyncError> {
 		SumHead::default().write(&mut self.out, self.ctx.proto).map_err(RsyncError::from_stream)
 	}
-
-	// ----- --inplace --backup ------------------------------------------------------
 
 	/// The whole-file variant: copy the current file to its backup name now.
 	pub(super) fn inplace_backup_copy(&mut self, fname: &[u8], loc: &Loc) -> Result<Backup, RsyncError> {

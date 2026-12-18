@@ -1248,7 +1248,6 @@ impl TerminalRenderer {
                     let italic = cell.flags.contains(Flags::ITALIC);
                     let strikethrough = cell.flags.contains(Flags::STRIKEOUT);
 
-                    // -- selection / search / link decorations -------------------
                     let is_selected = ctx
                         .selection
                         .as_ref()
@@ -1339,7 +1338,6 @@ impl TerminalRenderer {
                         ));
                     });
 
-                    // -- background ---------------------------------------------
                     if bg_color != default_bg {
                         if let Some(ref mut bg) = current_bg {
                             if bg.color == bg_color && bg.end_col == col_idx {
@@ -1370,7 +1368,6 @@ impl TerminalRenderer {
                         continue;
                     }
 
-                    // -- underline / strikethrough decorations -------------------
                     let underline_color = cell
                         .underline_color()
                         .map(|color| self.palette.resolve(color, colors));
@@ -1459,7 +1456,6 @@ impl TerminalRenderer {
                         }
                     }
 
-                    // -- box drawing --------------------------------------------
                     // Most terminal cells are plain text; avoid the geometry
                     // rasterizer's range checks and coordinate math for them.
                     if is_box_or_block(ch)
@@ -1815,10 +1811,8 @@ impl TerminalRenderer {
         }
         drop(scratch);
 
-        // -- cursor ----------------------------------------------------------
         self.paint_cursor(term, ctx, origin, display_offset, num_lines, colors, window);
 
-        // -- scrollbar --------------------------------------------------------
         let history_size = grid.history_size();
         if ctx.show_scrollbar && history_size > 0 {
             let total_lines = (history_size + num_lines) as f32;

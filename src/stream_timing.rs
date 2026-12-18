@@ -290,10 +290,6 @@ fn tool_painted(id: &str, label: &'static str, flag: impl FnOnce(&mut ToolTrace)
     }
 }
 
-// ---------------------------------------------------------------------------
-// Per-turn lifecycle
-// ---------------------------------------------------------------------------
-
 static NEXT_TRACE: AtomicU64 = AtomicU64::new(1);
 
 /// Allocate a metadata-only turn identity for one conversation.

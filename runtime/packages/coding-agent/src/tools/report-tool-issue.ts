@@ -238,10 +238,6 @@ export function isAutoQaEnabled(settings?: Settings): boolean {
 	return enabled && cfgDevAutoqaConsent.get(settings) !== "denied";
 }
 
-// ───────────────────────────────────────────────────────────────────────────
-// Consent gate
-// ───────────────────────────────────────────────────────────────────────────
-
 /**
  * Resolver for the user's "share grievances?" consent. It receives the
  * grievance that triggered the prompt — exactly the fields that get recorded
@@ -421,10 +417,6 @@ export function openAutoQaDb(): Database | null {
 		return null;
 	}
 }
-
-// ───────────────────────────────────────────────────────────────────────────
-// Backend push
-// ───────────────────────────────────────────────────────────────────────────
 
 export interface FlushResult {
 	/** Rows the collector accepted this flush. */

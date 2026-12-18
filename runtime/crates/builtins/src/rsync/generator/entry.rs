@@ -389,8 +389,6 @@ impl Gen<'_> {
 		loc.tree.mkdir(&loc.rel, mode)
 	}
 
-	// ----- directories -------------------------------------------------------------
-
 	#[allow(clippy::too_many_arguments, reason = "recv_generator's directory branch")]
 	fn gen_dir(
 		&mut self,
@@ -541,8 +539,6 @@ impl Gen<'_> {
 		Ok(())
 	}
 
-	// ----- devices and specials ------------------------------------------------------
-
 	#[allow(clippy::too_many_arguments, reason = "recv_generator's device branch")]
 	fn gen_node(
 		&mut self,
@@ -626,8 +622,6 @@ impl Gen<'_> {
 		}
 		Ok(())
 	}
-
-	// ----- regular files ---------------------------------------------------------
 
 	#[allow(clippy::too_many_arguments, reason = "recv_generator's regular-file branch")]
 	fn gen_regular(
@@ -1121,8 +1115,6 @@ impl Gen<'_> {
 			let _ = ploc.tree.rmdir(parent);
 		}
 	}
-
-	// ----- creating non-regular entries -------------------------------------------
 
 	/// atomic_create: creates a symlink, hard link, or node, replacing what is there via
 	/// a temp name and a rename when something had to be deleted.

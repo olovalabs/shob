@@ -56,8 +56,6 @@ def log(message):
     sys.stderr.flush()
 
 
-# ── Hub download ───────────────────────────────────────────────────
-
 
 def _request(url):
     headers = {"User-Agent": "omp-tiny-mlx"}
@@ -146,8 +144,6 @@ def download_repo(emit, request_id, model_key, repo, model_dir):
     emit({"type": "progress", "id": request_id, "event": {"modelKey": model_key, "status": "done", "name": repo}})
 
 
-# ── Model ──────────────────────────────────────────────────────────
-
 
 class Model:
     def __init__(self, model_key, repo, model_dir):
@@ -204,8 +200,6 @@ class Model:
         mx.clear_cache()
         return text
 
-
-# ── Stdio loop ─────────────────────────────────────────────────────
 
 
 def _claim_stdout():

@@ -95,8 +95,6 @@ function normalizeTinyTitleGenerateOptions(
 	return options;
 }
 
-// ── Device / dtype resolution ────────────────────────────────────────
-
 /** Setting value (its env var included); only the env var when settings are uninitialized (e.g. `omp --smoke-test`). */
 function readTinyModelSetting(setting: Setting<string>): string | undefined {
 	return isSettingsInitialized() ? setting.get(settings) : setting.envValue();
@@ -156,8 +154,6 @@ export function tinyWorkerUsesMlx(): boolean {
 		resolveTinyModelDevicePreference(tinyModelEnv().PI_TINY_DEVICE).device === MLX_DEVICE
 	);
 }
-
-// ── Worker launch ────────────────────────────────────────────────────
 
 /** Idle grace override from {@link TINY_WORKER_IDLE_MS_ENV}. */
 function tinyIdleMs(): number | undefined {
@@ -233,8 +229,6 @@ async function mlxOpenSpec(
 	};
 }
 
-// ── Prompt construction / output parsing ─────────────────────────────
-
 function buildTitleMessages(message: string, systemPrompt?: string): TinyChatMessage[] {
 	return [
 		{ role: "system", content: systemPrompt?.trim() || TINY_TITLE_SYSTEM_PROMPT },
@@ -259,8 +253,6 @@ function extractTinyTitle(text: string, sourceText: string): string | null {
 	const withoutTag = tagIndex >= 0 ? withoutClose.slice(0, tagIndex) : withoutClose;
 	return normalizeGeneratedTitle(withoutTag, sourceText);
 }
-
-// ── Client ───────────────────────────────────────────────────────────
 
 /** One daemon tunnel per model this process has used; the worker behind it is shared machine-wide. */
 interface ModelWorker {

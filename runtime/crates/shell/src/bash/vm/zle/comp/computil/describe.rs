@@ -286,7 +286,6 @@ impl CdState {
 						}
 						continue;
 					}
-					// Sort the group by decreasing width.
 					let mut gs = str;
 					self.strs[gs].kind = 2;
 					let mut gp = self.strs[str].other;

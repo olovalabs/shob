@@ -109,8 +109,6 @@
       padding: 0 12px 12px 0;
     }
 
-    /* ================= Sidebar ================= */
-
     #sidebar {
       width: var(--sidebar-width);
       min-width: var(--sidebar-width);
@@ -367,8 +365,6 @@
       background: color-mix(in srgb, var(--accent) 25%, transparent);
     }
 
-    /* ================= Main content ================= */
-
     #workspace {
       flex: 1;
       min-width: 0;
@@ -411,8 +407,6 @@
       width: 100%;
       max-width: var(--content-max-width);
     }
-
-    /* ================= Header card ================= */
 
     .header {
       padding: 0 0 24px;
@@ -466,8 +460,6 @@
       overflow-wrap: anywhere;
       font-variant-numeric: tabular-nums;
     }
-
-    /* ================= System prompt / tools panels ================= */
 
     .system-prompt {
       background: color-mix(in srgb, var(--container-bg) 45%, var(--body-bg));
@@ -579,8 +571,6 @@
     .tool-item-desc {
       color: var(--dim);
     }
-
-    /* ================= Messages ================= */
 
     #messages {
       display: flex;
@@ -726,8 +716,6 @@
       }
     }
 
-    /* ================= Thinking blocks ================= */
-
     .thinking-block {
       border-left: 2px solid var(--hairline-strong);
       padding: 1px 0 1px 12px;
@@ -747,8 +735,6 @@
       font-style: italic;
       font-size: 11px;
     }
-
-    /* ================= Tool executions (bash / js) ================= */
 
     .tool-execution {
       border: 1px solid var(--hairline);
@@ -875,8 +861,6 @@
       font-size: 10.5px;
     }
 
-    /* ================= Meta entries ================= */
-
     .model-change,
     .thinking-change {
       padding: 0 2px;
@@ -996,8 +980,6 @@
       margin: 0;
     }
 
-    /* ================= Markdown content ================= */
-
     .markdown-content {
       overflow-wrap: anywhere;
     }
@@ -1115,8 +1097,6 @@
       border: 1px solid var(--hairline);
     }
 
-    /* ================= Syntax highlighting ================= */
-
     .hljs { background: transparent; color: var(--text); }
     .hljs-comment, .hljs-quote { color: var(--syntaxComment); }
     .hljs-keyword, .hljs-selector-tag { color: var(--syntaxKeyword); }
@@ -1131,8 +1111,6 @@
     .hljs-operator { color: var(--syntaxOperator); }
     .hljs-punctuation { color: var(--syntaxPunctuation); }
     .hljs-subst { color: var(--text); }
-
-    /* ================= Image modal ================= */
 
     .image-modal {
       display: none;
@@ -1158,8 +1136,6 @@
       box-shadow: 0 16px 48px color-mix(in srgb, var(--text) 12%, transparent);
     }
 
-    /* ================= Footer ================= */
-
     .footer {
       margin-top: 48px;
       padding: 16px 0 8px;
@@ -1168,8 +1144,6 @@
       font-size: 10px;
       border-top: 1px solid var(--hairline-soft);
     }
-
-    /* ================= Mobile chrome ================= */
 
     #hamburger {
       display: none;
@@ -1263,8 +1237,6 @@
         max-width: 100%;
       }
     }
-
-    /* ================= Motion & print ================= */
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {

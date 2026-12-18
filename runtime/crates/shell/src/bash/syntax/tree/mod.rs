@@ -155,8 +155,6 @@ const fn flag(on: bool, bit: u8) -> u8 {
 	if on { bit } else { 0 }
 }
 
-// ─── typed handles ─────────────────────────────────────────────────────
-
 /// Node shapes: the type parameter of [`Id`] and [`Mark`].
 pub mod shape {
 	macro_rules! shapes {
@@ -314,8 +312,6 @@ impl<S> fmt::Debug for Run<S> {
 		write!(f, "kids[{}..{}]", self.0, self.0 + self.1)
 	}
 }
-
-// ─── the tree ──────────────────────────────────────────────────────────
 
 /// Nodes of one top-level command (or one run-time parsed word). Stored in
 /// a packed form of its own ([`stored`]).
@@ -606,8 +602,6 @@ impl Tree {
 		Id::new(self.copy_from(t, i.0))
 	}
 }
-
-// ─── views ─────────────────────────────────────────────────────────────
 
 /// A node of a tree.
 #[derive(Clone, Copy)]

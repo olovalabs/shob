@@ -888,8 +888,6 @@ impl Parser<'_> {
 		Ok(self.t.redir(Span::new(lo, self.last_hi), op, fd, target))
 	}
 
-	// ---- [[ … ]] ---------------------------------------------------------
-
 	fn cond_command(&mut self) -> PResult<Id<Cond>> {
 		self.cond_line = self.bash_line();
 		self.take()?;

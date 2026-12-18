@@ -401,10 +401,6 @@ impl AppState {
         }
     }
 
-    // ---------------------------------------------------------------------
-    // Sidebar: projects and their sessions
-    // ---------------------------------------------------------------------
-
     fn sidebar_docked(visible: bool, window_width: Pixels) -> bool {
         visible && window_width >= COMPACT_WINDOW_WIDTH
     }

@@ -446,10 +446,6 @@ function stampCapRetractions(
 	return stamped;
 }
 
-// ============================================================================
-// /context savings estimation
-// ============================================================================
-
 /**
  * Minimal structural view of a history message — both pi-ai `Message`s (the
  * outgoing context) and agent-core `AgentMessage`s (the live session) satisfy
@@ -721,10 +717,6 @@ export async function estimateInlineSavings(input: {
 		savedTokens,
 	};
 }
-
-// ============================================================================
-// Provider-request transform
-// ============================================================================
 
 interface FrameCacheEntry {
 	hash: number | bigint;

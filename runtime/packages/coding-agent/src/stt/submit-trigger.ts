@@ -47,7 +47,6 @@ export function evaluateSubmitTrigger(
 	}
 
 	if (trigger === "release") {
-		// Split by whitespace and count words
 		const words = trimmed.split(/\s+/).filter(Boolean);
 		const submit = words.length >= 2;
 		return { submit, trimTrailing: 0 };

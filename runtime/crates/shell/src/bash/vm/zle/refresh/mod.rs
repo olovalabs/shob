@@ -1841,7 +1841,6 @@ impl R<'_, '_> {
 			}
 		}
 
-		// Reset character attributes.
 		if self.d.clearf && self.i.postedit.is_some() {
 			let txtchange = if self.i.pmpt_attr != 0 {
 				self.i.pmpt_attr

@@ -188,8 +188,6 @@ export interface CompletionUsagePromptTokensDetails {
 	cached_tokens?: number;
 }
 
-// ─── Content parts ───────────────────────────────────────────────────────────
-
 /** Text content part. */
 export interface ChatCompletionContentPartText {
 	/** The text content. */
@@ -270,8 +268,6 @@ export type ChatCompletionContentPart =
 	| ChatCompletionContentPartInputAudio
 	| ChatCompletionContentPartFile;
 
-// ─── Tool calls ──────────────────────────────────────────────────────────────
-
 /** A call to a function tool created by the model. */
 export interface ChatCompletionMessageFunctionToolCall {
 	/** The ID of the tool call. */
@@ -310,8 +306,6 @@ export interface ChatCompletionMessageCustomToolCallCustom {
 
 /** Tool call union. */
 export type ChatCompletionMessageToolCall = ChatCompletionMessageFunctionToolCall | ChatCompletionMessageCustomToolCall;
-
-// ─── Message params ──────────────────────────────────────────────────────────
 
 /** Developer-provided instructions (o1 and newer replace `system`). */
 export interface ChatCompletionDeveloperMessageParam {
@@ -413,8 +407,6 @@ export type ChatCompletionMessageParam =
 	| ChatCompletionToolMessageParam
 	| ChatCompletionFunctionMessageParam;
 
-// ─── Tools ───────────────────────────────────────────────────────────────────
-
 /** A function tool that can be used to generate a response. */
 export interface ChatCompletionFunctionTool {
 	function: FunctionDefinition;
@@ -464,8 +456,6 @@ export interface ChatCompletionCustomToolCustomGrammarGrammar {
 
 /** Tool union. */
 export type ChatCompletionTool = ChatCompletionFunctionTool | ChatCompletionCustomTool;
-
-// ─── Tool choice ─────────────────────────────────────────────────────────────
 
 /** Constrains the tools available to the model to a pre-defined set. */
 export interface ChatCompletionAllowedTools {
@@ -520,8 +510,6 @@ export type ChatCompletionToolChoiceOption =
 	| ChatCompletionNamedToolChoice
 	| ChatCompletionNamedToolChoiceCustom;
 
-// ─── Token logprobs ──────────────────────────────────────────────────────────
-
 export interface ChatCompletionTokenLogprob {
 	/** The token. */
 	token: string;
@@ -542,8 +530,6 @@ export interface ChatCompletionTokenLogprobTopLogprob {
 	/** Log probability of this token; `-9999.0` when outside the top 20. */
 	logprob: number;
 }
-
-// ─── Streaming chunk ─────────────────────────────────────────────────────────
 
 /** A streamed chunk of a chat completion response. */
 export interface ChatCompletionChunk {
@@ -681,8 +667,6 @@ export interface ChatCompletionChunkModerationError {
 	/** Always `error`. */
 	type: "error";
 }
-
-// ─── Create params ───────────────────────────────────────────────────────────
 
 /** Audio output parameters; required with `modalities: ["audio"]`. */
 export interface ChatCompletionAudioParam {

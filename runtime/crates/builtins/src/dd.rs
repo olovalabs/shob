@@ -253,9 +253,6 @@ fn app() -> Command {
 		.arg(Arg::new(OPERANDS).num_args(1..).value_parser(clap::value_parser!(OsString)))
 }
 
-// ---------------------------------------------------------------------------
-// Operand parsing.
-
 /// Splits a `NAME=VALUE` operand at its first `=`.
 fn split_operand(operand: &OsStr) -> Option<(&str, &OsStr)> {
 	let bytes = operand.as_encoded_bytes();
@@ -573,9 +570,6 @@ fn parse_operands(host: &mut Host, operands: &[OsString]) -> Result<Settings, i3
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Descriptor helpers for the command's own streams.
-
 fn eoverflow() -> io::Error {
 	#[cfg(unix)]
 	{
@@ -737,9 +731,6 @@ fn try_zeroed(len: usize) -> Option<Vec<u8>> {
 	// bytes, all initialized (zeroed); capacity equals that allocation.
 	Some(unsafe { Vec::from_parts(ptr, len, len) })
 }
-
-// ---------------------------------------------------------------------------
-// The copy.
 
 /// How a run ends early: `Quit` still closes the files and prints the
 /// statistics (GNU `quit`), `Die` reports nothing more (GNU `error`/`die`).

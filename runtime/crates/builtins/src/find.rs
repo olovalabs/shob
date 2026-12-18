@@ -747,7 +747,6 @@ pub mod matchers {
 						.flatten();
 					self.run_command(full, dir, matcher_io).await;
 
-					// Reset command status.
 					let fitted = {
 						let mut slot = self.command.lock().unwrap_or_else(PoisonError::into_inner);
 						slot.get_or_insert_with(|| self.new_command())
@@ -769,7 +768,6 @@ pub mod matchers {
 			}
 
 			async fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
-				// Dispatch command for -execdir.
 				if self.exec_in_parent_dir {
 					let taken = self
 						.command
@@ -783,7 +781,6 @@ pub mod matchers {
 			}
 
 			async fn finished(&self, matcher_io: &mut MatcherIO) {
-				// Dispatch command for -exec.
 				if !self.exec_in_parent_dir {
 					let taken = self
 						.command
@@ -1166,7 +1163,6 @@ pub mod matchers {
 		impl GroupMatcher {
 			#[cfg(unix)]
 			pub fn from_group_name(group: &str) -> Option<Self> {
-				// get gid from group name
 				let group = Group::from_name(group).ok()??;
 				let gid = group.gid.as_raw();
 				Some(Self::from_gid(gid))
@@ -2269,7 +2265,6 @@ pub mod matchers {
 						format_time_in_zone(time, time_zone, CTIME_FORMAT)?
 					},
 					Self::Strftime(format) => {
-						// Handle a special case
 						let custom_format = format.replace("%+", "%Y-%m-%d+%H:%M:%S%.f0");
 						format_time_in_zone(time, time_zone, &custom_format)?
 					},
@@ -3799,7 +3794,6 @@ pub mod matchers {
 		impl UserMatcher {
 			#[cfg(unix)]
 			pub fn from_user_name(user: &str) -> Option<Self> {
-				// get uid from user name
 				let user = User::from_name(user).ok()??;
 				let uid = user.uid.as_raw();
 				Some(Self::from_uid(uid))
@@ -4747,7 +4741,6 @@ pub mod matchers {
 					if i >= args.len() - 1 {
 						return Err(From::from(format!("missing argument to {}", args[i])));
 					}
-					// check if the argument is a number
 					let uid = convert_arg_to_comparable_value(args[i], args[i + 1])?;
 					i += 1;
 					Some(UserMatcher::from_comparable(uid).into_box())
@@ -4774,7 +4767,6 @@ pub mod matchers {
 					if i >= args.len() - 1 {
 						return Err(From::from(format!("missing argument to {}", args[i])));
 					}
-					// check if the argument is a number
 					let gid = convert_arg_to_comparable_value(args[i], args[i + 1])?;
 					i += 1;
 					Some(GroupMatcher::from_comparable(gid).into_box())

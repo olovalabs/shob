@@ -1270,7 +1270,6 @@ export function generateProtoTs(
 	const protobufPath = options.protobufImportPath ?? "./protobuf";
 	const pkgPrefix = options.packagePrefix ?? "Cursor agent";
 
-	// Collect all flat enums and messages
 	const allEnums: ProtoEnum[] = [];
 	const allMessages: ProtoMessage[] = [];
 

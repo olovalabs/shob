@@ -816,10 +816,6 @@ impl TerminalView {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Builder-style callbacks
-    // -----------------------------------------------------------------------
-
     pub fn with_start_callback(mut self, callback: impl Fn() + Send + Sync + 'static) -> Self {
         self.start_callback = Some(Box::new(callback));
         self
@@ -1046,9 +1042,6 @@ impl TerminalView {
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
-    // -----------------------------------------------------------------------
-    // PTY plumbing
-    // -----------------------------------------------------------------------
 
     fn read_stdout_blocking<R: Read + Send + 'static>(
         mut stdout_reader: R,
@@ -1137,10 +1130,6 @@ impl TerminalView {
         self.state.set_capture_output(enabled);
     }
 
-    // -----------------------------------------------------------------------
-    // Geometry helpers
-    // -----------------------------------------------------------------------
-
     fn content_origin(&self) -> Point<Pixels> {
         let bounds = *self.last_bounds.lock();
         Point {
@@ -1213,10 +1202,6 @@ impl TerminalView {
         )
     }
 
-    // -----------------------------------------------------------------------
-    // Scrolling
-    // -----------------------------------------------------------------------
-
     pub fn scroll_lines(&mut self, lines: i32, cx: &mut Context<Self>) {
         if scroll_lines_if_changed(&self.state, lines) {
             cx.notify();
@@ -1270,10 +1255,6 @@ impl TerminalView {
         let delta = target_offset - self.state.display_offset() as i32;
         self.scroll_lines(delta, cx);
     }
-
-    // -----------------------------------------------------------------------
-    // Selection & clipboard
-    // -----------------------------------------------------------------------
 
     pub fn selected_text(&self) -> Option<String> {
         self.state.selection_text()
@@ -1348,10 +1329,6 @@ impl TerminalView {
         self.ensure_started();
         paste_payload(text, self.state.mode().contains(TermMode::BRACKETED_PASTE))
     }
-
-    // -----------------------------------------------------------------------
-    // Search
-    // -----------------------------------------------------------------------
 
     /// Set and validate a query; highlights are published asynchronously.
     pub fn search(&mut self, query: &str, use_regex: bool, cx: &mut Context<Self>) -> bool {
@@ -1504,10 +1481,6 @@ impl TerminalView {
         ));
     }
 
-    // -----------------------------------------------------------------------
-    // Vi mode
-    // -----------------------------------------------------------------------
-
     pub fn is_vi_mode(&self) -> bool {
         self.state.is_vi_mode()
     }
@@ -1617,10 +1590,6 @@ impl TerminalView {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Hyperlinks
-    // -----------------------------------------------------------------------
-
     fn link_modifier_held(modifiers: &Modifiers) -> bool {
         // Cmd on macOS, Ctrl elsewhere — matching Zed.
         if cfg!(target_os = "macos") {
@@ -1687,10 +1656,6 @@ impl TerminalView {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Keyboard
-    // -----------------------------------------------------------------------
-
     pub fn dispatch_key(
         &mut self,
         event: &KeyDownEvent,
@@ -1709,7 +1674,6 @@ impl TerminalView {
         self.cursor_visible = true;
 
         if !self.host_shortcuts {
-            // --- clipboard shortcuts -------------------------------------------
             if modifiers.control && modifiers.shift && !modifiers.alt {
                 match key.as_str() {
                     "c" => {
@@ -1784,7 +1748,6 @@ impl TerminalView {
                 return;
             }
 
-            // --- scrollback navigation -----------------------------------------
             if !modifiers.control && !modifiers.alt {
                 let scroll = match key.as_str() {
                     "pageup" => Some(GridScroll::PageUp),
@@ -1804,12 +1767,10 @@ impl TerminalView {
             }
         }
 
-        // --- vi mode --------------------------------------------------------
         if self.state.is_vi_mode() && self.handle_vi_keystroke(keystroke, cx) {
             return;
         }
 
-        // --- embedder hook ---------------------------------------------------
         if let Some(handler) = self.key_handler.clone() {
             if handler(event) {
                 self.scroll_to_bottom_on_input(cx);
@@ -1837,10 +1798,6 @@ impl TerminalView {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Mouse
-    // -----------------------------------------------------------------------
 
     fn on_mouse_down(
         &mut self,
@@ -2161,10 +2118,6 @@ impl TerminalView {
         self.scroll_lines(lines, cx);
     }
 
-    // -----------------------------------------------------------------------
-    // Cursor blink & focus
-    // -----------------------------------------------------------------------
-
     fn can_blink(&self) -> bool {
         !self.read_only
             && !self.exited
@@ -2221,10 +2174,6 @@ impl TerminalView {
         }
         self.write_to_pty(if focused { b"\x1b[I" } else { b"\x1b[O" });
     }
-
-    // -----------------------------------------------------------------------
-    // Events
-    // -----------------------------------------------------------------------
 
     fn process_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(event) = self.deferred_events.pop() {
@@ -2349,10 +2298,6 @@ impl TerminalView {
             cx.notify();
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Accessors / configuration
-    // -----------------------------------------------------------------------
 
     /// Live grid size, in cells. Read from the grid rather than tracked here,
     /// because the paint pass resizes the grid and a copy would lag it.

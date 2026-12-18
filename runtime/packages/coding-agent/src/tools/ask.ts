@@ -164,10 +164,6 @@ function deckProblems(form: HtmlForm): { fields: string[]; unnamed: string[]; du
 	return { fields, unnamed, duplicates: [...duplicates] };
 }
 
-// =============================================================================
-// Field-by-field fallback
-// =============================================================================
-
 /** The dialog primitives the fallback walks a form with. */
 type FallbackUI = Pick<ExtensionUIContext, "select" | "input" | "editor" | "timeoutStartsOnPresentation">;
 
@@ -478,10 +474,6 @@ async function askFieldByField(
 	}
 	return { data, timedOut: false };
 }
-
-// =============================================================================
-// Tool Class
-// =============================================================================
 
 /** Asks the user to fill in one HTML form and returns the submitted form data. */
 export class AskTool implements AgentTool<typeof askSchema, AskToolDetails>, FileTouchingTool {

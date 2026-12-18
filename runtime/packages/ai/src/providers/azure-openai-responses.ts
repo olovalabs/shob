@@ -89,7 +89,6 @@ const streamAzureOpenAIResponsesOnce = (
 ): AssistantMessageEventStream => {
 	const stream = new AssistantMessageEventStream();
 
-	// Start async processing
 	(async () => {
 		const startTime = performance.now();
 		let firstTokenTime: number | undefined;

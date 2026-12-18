@@ -39,10 +39,6 @@ export interface PiNativeParsedRequest {
 	stream: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// parseRequest
-// ---------------------------------------------------------------------------
-
 /**
  * Parse a pi-native request body. Validation is intentionally minimal — only
  * the shape the gateway itself reads is checked (`modelId`, `context.messages`
@@ -110,9 +106,6 @@ export function parseRequest(body: unknown, _headers?: Headers): PiNativeParsedR
 		stream,
 	};
 }
-// ---------------------------------------------------------------------------
-// encodeStream (SSE)
-// ---------------------------------------------------------------------------
 
 const SSE_ENCODER = new TextEncoder();
 const SSE_DONE = SSE_ENCODER.encode("data: [DONE]\n\n");

@@ -356,8 +356,6 @@ impl Deleter {
 		}
 	}
 
-	// ----- the engine ---------------------------------------------------------
-
 	/// The device of the directory being scanned (`-x`); an unreadable directory takes
 	/// the current file-system device, like upstream's generator.
 	fn dir_dev(&self, ctx: &Ctx, trees: &DestTrees, dir: &[u8]) -> u64 {

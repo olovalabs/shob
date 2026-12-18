@@ -90,8 +90,6 @@ function positiveInt(args: Args, key: string): number | undefined {
 	return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-// ─── bash ───────────────────────────────────────────────────────────────────
-
 /** A command's output and how it ended, as a foreign result reports them. */
 interface ShellOutcome {
 	readonly output: string;
@@ -160,8 +158,6 @@ function shellCommand(command: unknown): string | undefined {
 	return argv.map(arg => (PLAIN_ARGUMENT.test(arg) ? arg : quotePosixArgument(arg))).join(" ");
 }
 
-// ─── read ───────────────────────────────────────────────────────────────────
-
 /** Lines a read returned, as file text and the number of its first line. */
 interface FileLines {
 	readonly text: string;
@@ -212,8 +208,6 @@ function numberedLines(text: string, row: RegExp): FileLines | undefined {
 	}
 	return startLine === undefined ? undefined : { text: lines.join("\n"), startLine };
 }
-
-// ─── edit / write ───────────────────────────────────────────────────────────
 
 /** One search-and-replace, in the `replace` edit schema's names. */
 interface Replacement {
@@ -328,8 +322,6 @@ function replacementDetails(file: string, oldText: string, newText: string, star
 	};
 }
 
-// ─── search ─────────────────────────────────────────────────────────────────
-
 /** A directory and a file glob as one Shob search path; a bare file glob still matches at any depth under it. */
 function scopedPath(dir: string | undefined, glob: string | undefined): string | undefined {
 	if (!glob) return dir;
@@ -420,8 +412,6 @@ function todoStatus(value: unknown): TodoStatus {
 			return "pending";
 	}
 }
-
-// ─── Claude Code ────────────────────────────────────────────────────────────
 
 const CLAUDE_EXIT = /^Exit code (-?\d+)(?:\n|$)/;
 
@@ -530,8 +520,6 @@ function claudeMcpName(name: string): string | undefined {
 	const split = rest.indexOf("__");
 	return split > 0 ? createMCPToolName(rest.slice(0, split), rest.slice(split + 2)) : undefined;
 }
-
-// ─── Codex ──────────────────────────────────────────────────────────────────
 
 const CODEX_EXIT = /^(?:Exit code: |Process exited with code )(-?\d+)$/;
 const CODEX_WALL_TIME = /^Wall time: ([\d.]+) seconds$/;
@@ -819,8 +807,6 @@ function codexMcpName(name: string): string | undefined {
 	return split > 0 ? createMCPToolName(name.slice(0, split), name.slice(split + 1)) : undefined;
 }
 
-// ─── Antigravity ────────────────────────────────────────────────────────────
-
 /** A truncated agy command result leads with where the full output went, then a preview of the usual result. */
 const AGY_TRUNCATED =
 	/^The tool's output was truncated[^\n]*\n\nHere is a preview with the middle of the output truncated:\n/;
@@ -894,8 +880,6 @@ const AGY_TOOLS: Readonly<Record<string, CallTranslation>> = {
 		return task ? { name: "task", args: { agent: "task", task }, intent: stringField(args, "Role") } : undefined;
 	},
 };
-
-// ─── Translator ─────────────────────────────────────────────────────────────
 
 interface SourceTools {
 	readonly tools: Readonly<Record<string, CallTranslation>>;

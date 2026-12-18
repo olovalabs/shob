@@ -904,7 +904,6 @@ impl PopupMenu {
 
         cx.emit(DismissEvent);
 
-        // Focus back to the previous focused handle.
         if let Some(action_context) = self.action_context.as_ref() {
             window.focus(action_context, cx);
         }

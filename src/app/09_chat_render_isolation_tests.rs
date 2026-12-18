@@ -692,11 +692,9 @@ mod settings_and_theme_tests {
         let mut cx = TestAppContext::new();
         let (mut cx, app_state) = open_app(&mut cx);
 
-        // Initially on workspace
         let initial_view = app_state.read_with(&cx, |state, _| state.active_view);
         assert_eq!(initial_view, ActiveView::Workspace);
 
-        // Switch to settings
         cx.update_window_entity(&app_state, |state, _window, cx| {
             state.active_view = ActiveView::Settings;
             cx.notify();
@@ -705,7 +703,6 @@ mod settings_and_theme_tests {
         let in_settings = app_state.read_with(&cx, |state, _| state.active_view);
         assert_eq!(in_settings, ActiveView::Settings);
 
-        // Switch back to workspace
         cx.update_window_entity(&app_state, |state, _window, cx| {
             state.active_view = ActiveView::Workspace;
             cx.notify();
@@ -842,7 +839,6 @@ mod settings_and_theme_tests {
         let mut cx = TestAppContext::new();
         let (mut cx, app_state) = open_app(&mut cx);
 
-        // In settings, selecting session switches to workspace
         cx.update_window_entity(&app_state, |state, window, cx| {
             state.active_view = ActiveView::Settings;
             state.select_session(0, 0, window, cx);
@@ -852,7 +848,6 @@ mod settings_and_theme_tests {
             ActiveView::Workspace
         );
 
-        // In settings, focusing pane switches to workspace
         cx.update_window_entity(&app_state, |state, window, cx| {
             state.active_view = ActiveView::Settings;
             state.focus_pane(1, window, cx);

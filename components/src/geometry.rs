@@ -196,7 +196,6 @@ mod tests {
         assert!(right.is_right());
         assert!(!right.is_left());
 
-        // Test serialization
         assert_eq!(serde_json::to_string(&left).unwrap(), r#""left""#);
         assert_eq!(serde_json::to_string(&right).unwrap(), r#""right""#);
         assert_eq!(

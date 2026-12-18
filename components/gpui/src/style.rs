@@ -179,7 +179,6 @@ pub struct Style {
     /// style property to limit the potential blast radius.
     pub restrict_scroll_to_axis: bool,
 
-    // Position properties
     /// What should the `position` value of this struct use as a base offset?
     pub position: Position,
     /// How should the position of this element be tweaked relative to the layout defined?

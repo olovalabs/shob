@@ -102,10 +102,6 @@ pub struct RuleMatch {
     pub skip_state_update: bool,
 }
 
-// ---------------------------------------------------------------------------
-// TOML schema
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 struct RawManifest {
     id: String,
@@ -201,10 +197,6 @@ impl From<RawState> for RuleState {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Compiled form
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 struct CompiledGate {
@@ -323,10 +315,6 @@ fn normalize_name(name: &str) -> String {
         .trim()
         .to_ascii_lowercase()
 }
-
-// ---------------------------------------------------------------------------
-// Pack set
-// ---------------------------------------------------------------------------
 
 /// Every rule pack the binary carries.
 #[derive(Debug)]
@@ -620,9 +608,7 @@ fn gate_matches(gate: &CompiledGate, text: &str, lower_text: &str) -> bool {
     true
 }
 
-// ---------------------------------------------------------------------------
 // Regions — ported from upstream's `region` and its helpers
-// ---------------------------------------------------------------------------
 
 fn region<'a>(input: DetectionInput<'a>, spec: &str) -> &'a str {
     let trimmed = spec.trim();

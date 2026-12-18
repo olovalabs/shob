@@ -11,10 +11,8 @@ fn screen_input(screen: &str) -> DetectionInput<'_> {
 #[test]
 fn every_embedded_pack_parses_and_compiles() {
     let set = embedded();
-    // 22 agent packs ship in assets/agent-detection/.
     assert_eq!(set.packs.len(), 22, "expected all vendored packs to load");
     assert!(set.packs.iter().all(|pack| !pack.rules.is_empty()));
-    // The packs we care most about must be present under their real ids.
     for id in ["claude", "codex", "gemini", "opencode", "cursor", "copilot"] {
         assert!(
             set.packs.iter().any(|pack| pack.id == id),
@@ -26,16 +24,11 @@ fn every_embedded_pack_parses_and_compiles() {
 #[test]
 fn pack_names_cover_ids_aliases_and_file_stems() {
     let set = embedded();
-    // id
     assert_eq!(set.identify("claude"), Some("claude"));
-    // alias
     assert_eq!(set.identify("claude-code"), Some("claude"));
-    // file stem, where it differs from the id
     assert_eq!(set.identify("antigravity"), Some("agy"));
     assert_eq!(set.identify("github-copilot"), Some("copilot"));
-    // path-qualified argv0
     assert_eq!(set.identify("/usr/local/bin/opencode"), Some("opencode"));
-    // not agents
     assert_eq!(set.identify("fish"), None);
     assert_eq!(set.identify("sleep"), None);
 }

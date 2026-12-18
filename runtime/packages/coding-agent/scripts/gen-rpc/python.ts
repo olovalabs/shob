@@ -319,8 +319,6 @@ class PythonEmitter {
 		);
 	}
 
-	// --- Definitions -------------------------------------------------------------
-
 	#emitEnum(def: Extract<WireDef, { kind: "alias" }>, values: string[]): string {
 		this.#runtime.add("literal");
 		this.#runtime.add("Decoder");
@@ -488,8 +486,6 @@ class PythonEmitter {
 		return { name, doc: def.doc, kind: "object", fields, open: false };
 	}
 
-	// --- Client ---------------------------------------------------------------------
-
 	#commandMethod(command: RpcWireCommand): string {
 		const params = command.params ? this.#def(command.params) : undefined;
 		if (params && params.kind !== "object") throw new Error(`${command.name}: params must be an object`);
@@ -585,8 +581,6 @@ class PythonEmitter {
 		const summary = doc?.split("\n")[0];
 		return `    def ${name}(self, listener: Callable[[${className}], None]) -> Callable[[], None]:\n${docstring(summary ? `Subscribe to \`${frameType}\`: ${summary}` : `Subscribe to \`${frameType}\` frames.`, "        ")}        return self._listen(${pyString(frameType)}, listener)\n`;
 	}
-
-	// --- Module ---------------------------------------------------------------------
 
 	emit(): string {
 		const enums: string[] = [];

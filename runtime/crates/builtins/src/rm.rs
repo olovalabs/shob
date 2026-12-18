@@ -1529,7 +1529,6 @@ fn is_literal_root(path: &Path) -> bool {
 /// Check if a path resolves to a filesystem root.
 /// Returns the root it resolves to, if any.
 fn is_root_path(host: &mut Host, path: &Path) -> Option<PathBuf> {
-	// Check simple case: literal root path
 	if is_literal_root(path) {
 		return Some(path.to_path_buf());
 	}

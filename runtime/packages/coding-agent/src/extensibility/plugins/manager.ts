@@ -36,10 +36,6 @@ import type {
 	ProjectPluginOverrides,
 } from "./types";
 
-// =============================================================================
-// Validation
-// =============================================================================
-
 /** Valid npm package name pattern (scoped and unscoped, with optional version) */
 const VALID_PACKAGE_NAME = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(@[a-z0-9-._^~>=<]+)?$/i;
 
@@ -162,10 +158,6 @@ async function readPluginsBunLock(): Promise<string | null> {
 	}
 }
 
-// =============================================================================
-// Plugin Manager
-// =============================================================================
-
 export class PluginManager {
 	#runtimeConfig: PluginRuntimeConfig | null = null;
 	#cwd: string;
@@ -173,10 +165,6 @@ export class PluginManager {
 	constructor(cwd: string = getProjectDir()) {
 		this.#cwd = cwd;
 	}
-
-	// ==========================================================================
-	// Runtime Config Management
-	// ==========================================================================
 
 	async #readRuntimeConfigAt(lockPath: string): Promise<PluginRuntimeConfig> {
 		try {
@@ -214,10 +202,6 @@ export class PluginManager {
 			return {};
 		}
 	}
-
-	// ==========================================================================
-	// Directory Management
-	// ==========================================================================
 
 	async #ensurePluginsDir(): Promise<void> {
 		await fs.promises.mkdir(getPluginsDir(), { recursive: true });
@@ -491,10 +475,6 @@ export class PluginManager {
 		}
 	}
 
-	// ==========================================================================
-	// Install / Uninstall
-	// ==========================================================================
-
 	/**
 	 * Install a plugin with optional feature selection.
 	 *
@@ -660,14 +640,12 @@ export class PluginManager {
 			const manifest: PluginManifest = pkg.omp || pkg.pi || { version: pkg.version };
 			manifest.version = pkg.version;
 
-			// Resolve enabled features
 			let enabledFeatures: string[] | null = null;
 			if (spec.features === "*") {
 				// All features
 				enabledFeatures = manifest.features ? Object.keys(manifest.features) : null;
 			} else if (Array.isArray(spec.features)) {
 				if (spec.features.length > 0) {
-					// Validate requested features exist
 					if (manifest.features) {
 						for (const feat of spec.features) {
 							if (!(feat in manifest.features)) {
@@ -704,7 +682,6 @@ export class PluginManager {
 
 			await this.#validateInstalledExtensions(installedPlugin);
 
-			// Update runtime config
 			const config = await this.#ensureConfigLoaded();
 			config.plugins[pkg.name] = {
 				version: pkg.version,
@@ -807,7 +784,6 @@ export class PluginManager {
 		// remove. Clean the runtime path explicitly after Bun updates its lockfile.
 		await fs.promises.rm(path.join(getPluginsNodeModules(), name), { recursive: true, force: true });
 
-		// Remove from runtime config
 		const config = await this.#ensureConfigLoaded();
 		delete config.plugins[name];
 		delete config.settings[name];
@@ -921,7 +897,6 @@ export class PluginManager {
 
 		const linkPath = path.join(getPluginsNodeModules(), pkg.name);
 
-		// Handle scoped packages
 		if (pkg.name.startsWith("@")) {
 			const scopeDir = path.join(getPluginsNodeModules(), pkg.name.split("/")[0]);
 			await fs.promises.mkdir(scopeDir, { recursive: true });
@@ -935,7 +910,6 @@ export class PluginManager {
 		const manifest: PluginManifest = pkg.omp || pkg.pi || { version: pkg.version };
 		manifest.version = pkg.version;
 
-		// Add to runtime config
 		const config = await this.#ensureConfigLoaded();
 		config.plugins[pkg.name] = {
 			version: pkg.version,
@@ -954,10 +928,6 @@ export class PluginManager {
 		};
 	}
 
-	// ==========================================================================
-	// Enable / Disable
-	// ==========================================================================
-
 	/**
 	 * Enable or disable a plugin globally.
 	 */
@@ -969,10 +939,6 @@ export class PluginManager {
 		config.plugins[name].enabled = enabled;
 		await this.#saveRuntimeConfig();
 	}
-
-	// ==========================================================================
-	// Features
-	// ==========================================================================
 
 	/**
 	 * Get enabled features for a plugin.
@@ -1008,10 +974,6 @@ export class PluginManager {
 		config.plugins[name].enabledFeatures = features;
 		await this.#saveRuntimeConfig();
 	}
-
-	// ==========================================================================
-	// Settings
-	// ==========================================================================
 
 	/**
 	 * Get all settings for a plugin.
@@ -1049,17 +1011,12 @@ export class PluginManager {
 		}
 	}
 
-	// ==========================================================================
-	// Doctor
-	// ==========================================================================
-
 	/**
 	 * Run health checks on the plugin system.
 	 */
 	async doctor(options: DoctorOptions = {}): Promise<DoctorCheck[]> {
 		const checks: DoctorCheck[] = [];
 
-		// Check 1: Plugins directory exists
 		const pluginsDir = getPluginsDir();
 		const pluginsDirExists = fs.existsSync(pluginsDir);
 		checks.push({
@@ -1068,7 +1025,6 @@ export class PluginManager {
 			message: pluginsDirExists ? `Found at ${pluginsDir}` : "Not created yet",
 		});
 
-		// Check 2: package.json exists
 		const pkgJsonPath = getPluginsPackageJson();
 		let pkg: { dependencies?: Record<string, string> };
 		let hasPkgJson = true;
@@ -1088,7 +1044,6 @@ export class PluginManager {
 			message: hasPkgJson ? "Found" : "Not created yet",
 		});
 
-		// Check 3: node_modules exists
 		const nodeModulesPath = getPluginsNodeModules();
 		const hasNodeModules = fs.existsSync(nodeModulesPath);
 		checks.push({
@@ -1186,7 +1141,6 @@ export class PluginManager {
 					: `v${pluginPkg.version} - No compatible plugin manifest`,
 			});
 
-			// Check tools path exists if specified
 			if (manifest?.tools) {
 				const toolsPath = path.join(pluginPath, manifest.tools);
 				if (!fs.existsSync(toolsPath)) {
@@ -1198,7 +1152,6 @@ export class PluginManager {
 				}
 			}
 
-			// Check hooks path exists if specified
 			if (manifest?.hooks) {
 				const hooksPath = path.join(pluginPath, manifest.hooks);
 				if (!fs.existsSync(hooksPath)) {
@@ -1210,7 +1163,6 @@ export class PluginManager {
 				}
 			}
 
-			// Check extension entry paths exist if specified
 			if (manifest?.extensions) {
 				for (const extensionPath of manifest.extensions) {
 					const resolvedExtensionPath = path.join(pluginPath, extensionPath);
@@ -1224,7 +1176,6 @@ export class PluginManager {
 				}
 			}
 
-			// Check enabled features exist in manifest
 			const runtimeState = config.plugins[name];
 			if (runtimeState?.enabledFeatures && manifest?.features) {
 				for (const feat of runtimeState.enabledFeatures) {
@@ -1350,10 +1301,6 @@ export class PluginManager {
 		return true;
 	}
 }
-
-// =============================================================================
-// Setting Validation
-// =============================================================================
 
 export interface ValidationResult {
 	valid: boolean;

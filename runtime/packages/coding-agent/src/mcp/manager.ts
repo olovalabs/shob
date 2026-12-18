@@ -1107,7 +1107,6 @@ export class MCPManager implements MCPManagerApi {
 		const statusServerNames: string[] = [];
 		const validationFailures: Array<{ name: string; message: string }> = [];
 
-		// Prepare connection tasks
 		const connectionTasks: ConnectionTask[] = [];
 
 		for (const [name, config] of Object.entries(configs)) {
@@ -1138,7 +1137,6 @@ export class MCPManager implements MCPManagerApi {
 
 			statusServerNames.push(name);
 
-			// Validate config
 			const validationErrors = validateServerConfig(name, config);
 			if (validationErrors.length > 0) {
 				const message = validationErrors.join("; ");
@@ -2511,7 +2509,6 @@ export class MCPManager implements MCPManagerApi {
 		const connection = this.#connections.get(name);
 		if (!connection) return;
 
-		// Clear cached tools
 		connection.tools = undefined;
 
 		// Claimed before the request: only a list requested after a call's notice
@@ -2529,7 +2526,6 @@ export class MCPManager implements MCPManagerApi {
 		const customTools = MCPTool.fromTools(connection, serverTools, reconnect, this.#observeToolCall(name));
 		if (callProvoked) this.#scopeAddedTools(name, customTools);
 
-		// Replace tools from this server
 		this.#replaceServerTools(name, customTools);
 		await this.#notifyOwnerToolsChanged();
 	}
@@ -2553,7 +2549,6 @@ export class MCPManager implements MCPManagerApi {
 		if (existing && existing.connection === connection) return existing.promise;
 
 		const doRefresh = async (): Promise<void> => {
-			// Clear cached resources
 			connection.resources = undefined;
 			connection.resourceTemplates = undefined;
 

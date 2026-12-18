@@ -27,7 +27,6 @@ export type AnthropicHeaderOptions = {
 	omitClaudeCodeAppHeaders?: boolean;
 };
 
-// Build deduplicated beta header string
 export function buildBetaHeader(baseBetas: readonly string[], extraBetas: readonly string[]): string {
 	const seen = new Set<string>();
 	const result: string[] = [];

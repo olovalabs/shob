@@ -140,7 +140,6 @@ impl WindowExt for Window {
             root.active_dialogs.pop();
 
             if let Some(top_dialog) = root.active_dialogs.last() {
-                // Focus the next dialog.
                 top_dialog.focus_handle.focus(window, cx);
             } else {
                 // Restore focus if there are no more dialogs.

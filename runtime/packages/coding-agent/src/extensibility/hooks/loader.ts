@@ -149,7 +149,6 @@ async function loadHook(hookPath: string, cwd: string): Promise<{ hook: LoadedHo
 	const resolvedPath = resolvePath(hookPath, cwd);
 
 	try {
-		// Import the module using native Bun import
 		await assertBunCanImport(resolvedPath);
 		const module = await withHostGuard(() => import(resolvedPath));
 		const factory = module.default as HookFactory;
@@ -158,14 +157,12 @@ async function loadHook(hookPath: string, cwd: string): Promise<{ hook: LoadedHo
 			return { hook: null, error: "Hook must export a default function" };
 		}
 
-		// Create handlers map and API
 		const handlers = new Map<string, HandlerFn[]>();
 		const { api, messageRenderers, commands, setSendMessageHandler, setAppendEntryHandler } = await createHookAPI(
 			handlers,
 			cwd,
 		);
 
-		// Call factory to register handlers
 		await withHostGuard(async () => factory(api));
 
 		return {

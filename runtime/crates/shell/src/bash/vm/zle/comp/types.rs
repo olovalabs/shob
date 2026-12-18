@@ -14,8 +14,6 @@ use std::sync::Arc;
 
 use bstr::BString;
 
-// ---- explanations, matches, groups -----------------------------------------
-
 /// zsh `struct cexpl`: an explanation string (`compadd -X`, `-x`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cexpl {
@@ -297,8 +295,6 @@ impl Groups {
 	}
 }
 
-// ---- matchers ------------------------------------------------------------
-
 /// zsh `CMF_LINE` etc. (matcher flags, `cmatcher.flags`).
 pub mod cmatcher_flags {
 	/// Insert the string from the line, not from the word.
@@ -364,8 +360,6 @@ pub struct Cmlist {
 	/// The spec string.
 	pub str:     BString,
 }
-
-// ---- clines ---------------------------------------------------------------
 
 /// A cline in [`Clines`] (zsh `Cline` pointer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -455,8 +449,6 @@ impl Clines {
 		&mut self.slots[c.0 as usize]
 	}
 }
-
-// ---- ambiguous / menu / list state ---------------------------------------
 
 /// zsh `struct aminfo`: what the unambiguous string is made of (one for
 /// normal matches, one with fignore ignored).

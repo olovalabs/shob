@@ -118,7 +118,6 @@ export const mcpCapability = defineCapability<MCPServer>({
 		if (!server.name) return "Missing server name";
 		if (!server.command && !server.url) return "Must have command or url";
 
-		// Validate transport-endpoint pairing
 		if (server.transport === "stdio" && !server.command) {
 			return "stdio transport requires command field";
 		}

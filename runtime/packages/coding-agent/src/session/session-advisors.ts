@@ -1064,8 +1064,6 @@ export class SessionAdvisors {
 		await Promise.allSettled(this.#pendingAdvisorCardEvents);
 	}
 
-	// Advisor runtime lifecycle
-	// -------------------------------------------------------------------------
 	#advisorImmuneTurnLimit(): number {
 		const immuneTurns = cfgAdvisorImmuneTurns.get(this.#host.settings);
 		if (!Number.isFinite(immuneTurns) || immuneTurns <= 0) return 0;

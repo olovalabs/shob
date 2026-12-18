@@ -155,9 +155,6 @@ interface TrackScan {
 	lastActivity: number | undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Path containment + transcript IO
-
 /** Resolve a client-supplied transcript path, enforcing sessions-root containment. */
 function resolveSessionPath(fileParam: string): string {
 	const resolved = path.resolve(fileParam);
@@ -177,9 +174,6 @@ async function readTranscript(resolved: string): Promise<Uint8Array> {
 	const bytes = await Bun.file(resolved).bytes();
 	return resolved.endsWith(".gz") ? Bun.gunzipSync(bytes) : bytes;
 }
-
-// ---------------------------------------------------------------------------
-// Small pure helpers
 
 /** ISO string → ms epoch, undefined when absent/unparseable. */
 function toMs(iso: string | undefined): number | undefined {
@@ -229,9 +223,6 @@ function unionLength(intervals: Array<[number, number]>): number {
 	}
 	return total + (curEnd - curStart);
 }
-
-// ---------------------------------------------------------------------------
-// Single-transcript scan
 
 /** Keep only the active branch: the parentId chain walked back from the last entry. */
 function activeChain(views: readonly EntryView[]): EntryView[] {
@@ -672,9 +663,6 @@ function scanTranscript(
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Recursive track tree
-
 /** Strip the transcript extension (`.jsonl` / `.jsonl.gz`). */
 function transcriptStem(file: string): string {
 	return file.endsWith(".jsonl.gz") ? file.slice(0, -".jsonl.gz".length) : file.slice(0, -".jsonl".length);
@@ -791,9 +779,6 @@ function linkChildTracks(scan: TrackScan, childrenById: ReadonlyMap<string, Trac
 	}
 	scan.track.spans.sort((a, b) => a.start - b.start || a.end - b.end);
 }
-
-// ---------------------------------------------------------------------------
-// Public surface
 
 // Single-entry memo: the dashboard polls one open trace every 15s. Keyed on
 // the root file's mtime PLUS a fingerprint of the child-transcript SET under
@@ -1130,9 +1115,6 @@ export async function getTraceEntry(fileParam: string, entryId: string): Promise
 	}
 	return null;
 }
-
-// ---------------------------------------------------------------------------
-// Session list
 
 interface SessionMetadata {
 	title: string | null;

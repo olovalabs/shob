@@ -116,7 +116,6 @@ where
             vec![height, 10.],
         );
 
-        // Draw X axis
         let data_len = self.data.len();
         let x_label = self.data.iter().enumerate().filter_map(|(i, d)| {
             if (i + 1) % self.tick_margin == 0 {
@@ -145,14 +144,12 @@ where
             .stroke(cx.theme().border)
             .paint(&bounds, window, cx);
 
-        // Draw grid
         Grid::new()
             .y((0..=3).map(|i| height * i as f32 / 4.0).collect())
             .stroke(cx.theme().border)
             .dash_array(&[px(4.), px(2.)])
             .paint(&bounds, window);
 
-        // Draw line
         let stroke = self.stroke.unwrap_or(cx.theme().chart_2);
         let x_fn = x_fn.clone();
         let y_fn = y_fn.clone();

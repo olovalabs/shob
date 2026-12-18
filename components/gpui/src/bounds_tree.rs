@@ -78,7 +78,6 @@ where
         // We'll insert a new parent node above the leaf and attach our new leaf to it.
         let sibling = index;
 
-        // Check for collision with the located leaf node
         let Node::Leaf {
             bounds: sibling_bounds,
             order: sibling_ordering,
@@ -303,12 +302,10 @@ mod tests {
     fn test_random_iterations() {
         let max_bounds = 100;
         for seed in 1..=1000 {
-            // let seed = 44;
             let mut tree = BoundsTree::default();
             let mut rng = rand::rngs::StdRng::seed_from_u64(seed as u64);
             let mut expected_quads: Vec<(Bounds<f32>, u32)> = Vec::new();
 
-            // Insert a random number of random AABBs into the tree.
             let num_bounds = rng.random_range(1..=max_bounds);
             for _ in 0..num_bounds {
                 let min_x: f32 = rng.random_range(-100.0..100.0);
@@ -328,7 +325,6 @@ mod tests {
                     + 1;
                 expected_quads.push((bounds, expected_ordering));
 
-                // Insert the AABB into the tree and collect intersections.
                 let actual_ordering = tree.insert(bounds);
                 assert_eq!(actual_ordering, expected_ordering);
             }

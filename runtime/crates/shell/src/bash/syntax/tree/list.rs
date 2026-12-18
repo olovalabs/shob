@@ -37,8 +37,6 @@ view!(
 	Pipeline: Pipeline,
 );
 
-// ─── building ──────────────────────────────────────────────────────────
-
 impl Tree {
 	pub fn list(&mut self, items: &[Id<ItemS>]) -> Id<ListS> {
 		let run = self.run(items);
@@ -155,8 +153,6 @@ fn pipeline_node(span: Span, bang: bool, time: Option<Time>) -> Node {
 		| flag(time.is_some_and(|t| t.posix), TIME_POSIX);
 	Node { flags, ..Node::spanning(K::Pipeline, span) }
 }
-
-// ─── reading ───────────────────────────────────────────────────────────
 
 impl<'t> List<'t> {
 	pub fn items(self) -> Seq<'t, ListItem<'t>> {

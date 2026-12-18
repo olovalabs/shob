@@ -85,8 +85,6 @@ export const perfModule: DaemonModule = {
 	},
 };
 
-// ── Client half ──────────────────────────────────────────────────────
-
 /** Tell the daemon (starting it when none runs) that `dir` receives sampling windows; a daemon without the module is left alone. */
 export async function pingPerfDaemon(dir: string): Promise<void> {
 	const daemon = await daemonClient();

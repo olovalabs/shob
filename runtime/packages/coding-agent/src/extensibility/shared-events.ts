@@ -27,10 +27,6 @@ import type { GlobToolDetails } from "../tools/details/glob";
 import type { GrepToolDetails } from "../tools/details/grep";
 import type { ReadToolDetails } from "../tools/details/read";
 
-// ============================================================================
-// Session Events
-// ============================================================================
-
 /** Fired on initial session load */
 export interface SessionStartEvent {
 	type: "session_start";
@@ -196,10 +192,6 @@ export type SessionEvent =
 	| SessionTreeEvent
 	| GoalUpdatedEvent;
 
-// ============================================================================
-// Agent / Turn Events
-// ============================================================================
-
 /**
  * Fired before each LLM call.
  *
@@ -280,10 +272,6 @@ export interface TurnEndEvent {
 	message: AgentMessage;
 	toolResults: ToolResultMessage[];
 }
-
-// ============================================================================
-// Auto-compaction / Auto-retry Events
-// ============================================================================
 
 /** Fired when auto-compaction starts */
 export interface AutoCompactionStartEvent {
@@ -366,10 +354,6 @@ export interface TodoReminderEvent {
 	maxAttempts: number;
 }
 
-// ============================================================================
-// Tool Events
-// ============================================================================
-
 /** Identifies a tool invocation; shared by tool_call and tool_result payloads. */
 export interface ToolEventIdentity {
 	toolCallId: string;
@@ -441,10 +425,6 @@ export type ToolResultEvent =
 	| GrepToolResultEvent
 	| GlobToolResultEvent
 	| CustomToolResultEvent;
-
-// ============================================================================
-// Shared Event Result Shapes
-// ============================================================================
 
 /**
  * Return type for `tool_call` handlers.

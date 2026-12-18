@@ -36,10 +36,6 @@ export function normalizeEditMode(mode?: string | null): EditMode | undefined {
 	return EDIT_MODES.find(candidate => candidate === mode);
 }
 
-// ────────────────────────────────────────────────────────────────────────
-// Editing
-// ────────────────────────────────────────────────────────────────────────
-
 // Edit tool
 export const cfgEditMode = register({
 	id: "edit.mode",

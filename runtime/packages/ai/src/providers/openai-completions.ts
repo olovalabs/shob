@@ -516,7 +516,6 @@ function hasPositiveCacheReadTokenField(rawUsage: object): boolean {
  */
 function normalizeMistralToolId(id: string, isMistral: boolean): string {
 	if (!isMistral) return id;
-	// Remove non-alphanumeric characters
 	let normalized = id.replace(/[^a-zA-Z0-9]/g, "");
 	// Mistral requires exactly 9 characters
 	if (normalized.length < 9) {
@@ -2951,7 +2950,6 @@ export function convertMessages(
 					.join("");
 			}
 
-			// Handle thinking blocks
 			const thinkingBlocks = msg.content.filter(b => b.type === "thinking") as ThinkingContent[];
 			// Filter out empty thinking blocks to avoid API validation errors
 			const nonEmptyThinkingBlocks = thinkingBlocks.filter(b => b.thinking && b.thinking.trim().length > 0);
@@ -3210,7 +3208,6 @@ export function convertMessages(
 			for (; j < transformedMessages.length && transformedMessages[j].role === "toolResult"; j++) {
 				const toolMsg = transformedMessages[j] as ToolResultMessage;
 
-				// Extract text and image content
 				const textResult = toolMsg.content
 					.filter(c => c.type === "text")
 					.map(c => (c as TextContent).text)

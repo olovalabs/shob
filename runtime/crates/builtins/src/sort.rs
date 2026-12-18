@@ -2328,7 +2328,6 @@ fn merge_without_limit<M: MergeInput + 'static, F: Iterator<Item = SortResult<M>
 			.unwrap();
 	}
 
-	// Send the second chunk for each file
 	for file_number in 0..reader_files.len() {
 		request_sender
 			.send((file_number, RecycledChunk::new(8 * 1024)))
@@ -3172,12 +3171,10 @@ pub fn human_numeric_str_cmp(
 /// is needed to provide a fast path for most numbers.
 #[inline(always)]
 pub fn numeric_str_cmp((a, a_info): (&[u8], &NumInfo), (b, b_info): (&[u8], &NumInfo)) -> Ordering {
-	// check for a difference in the sign
 	if a_info.sign != b_info.sign {
 		return a_info.sign.cmp(&b_info.sign);
 	}
 
-	// check for a difference in the exponent
 	let ordering = if a_info.exponent != b_info.exponent && !a.is_empty() && !b.is_empty() {
 		a_info.exponent.cmp(&b_info.exponent)
 	} else {
@@ -4804,7 +4801,6 @@ impl FieldSelector {
 		let tokens = tokens.filter(|_| self.needs_tokens);
 		let mut range_str = &line[self.get_range(line, tokens)];
 		if self.settings.mode == SortMode::Numeric || self.settings.mode == SortMode::HumanNumeric {
-			// Parse NumInfo for this number.
 			let (info, num_range) = NumInfo::parse(
 				range_str,
 				&numeric_locale.num_info_settings(self.settings.mode == SortMode::HumanNumeric),
@@ -6460,7 +6456,6 @@ fn compare_by<'a>(
 
 		let cmp: Ordering = match settings.mode {
 			SortMode::Random => {
-				// check if the two strings are equal
 				if custom_str_cmp(
 					a_str,
 					b_str,
@@ -6572,7 +6567,6 @@ fn get_leading_gen(inp: &[u8], decimal_pt: u8) -> Range<usize> {
 	let trimmed = inp.trim_ascii_start();
 	let leading_whitespace_len = inp.len() - trimmed.len();
 
-	// check for inf, -inf and nan
 	const ALLOWED_PREFIXES: &[&[u8]] = &[b"inf", b"-inf", b"nan"];
 	for &allowed_prefix in ALLOWED_PREFIXES {
 		if trimmed.len() >= allowed_prefix.len()

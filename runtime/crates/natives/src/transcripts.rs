@@ -44,10 +44,6 @@ const CUT_MARK: &str = "\n…\n";
 /// Leading bytes of a message line searched for its role before a full parse.
 const ROLE_PROBE_BYTES: usize = 1024;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// N-API surface
-// ─────────────────────────────────────────────────────────────────────────────
-
 /// A transcript to scan.
 #[napi(object)]
 pub struct TranscriptFile {
@@ -535,10 +531,6 @@ pub fn transcript_messages(
 	}))
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Scanning
-// ─────────────────────────────────────────────────────────────────────────────
-
 /// A half-open `[since, until)` span of Unix milliseconds.
 #[derive(Clone, Copy)]
 struct Window {
@@ -768,10 +760,6 @@ fn grep_hit(
 		matched: text[found.start()..found.end()].to_owned(),
 	}
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Records
-// ─────────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TextRole {
@@ -1101,10 +1089,6 @@ fn record_output(record: &Record<'_>) -> TranscriptRecord {
 	}
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Text helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
 /// Unix milliseconds of an RFC 3339 timestamp; 0 when unparseable.
 fn parse_time(text: &str) -> i64 {
 	text
@@ -1205,10 +1189,6 @@ fn snippet(text: &str, start: usize, end: usize) -> String {
 	let trail = if to < text.len() { "…" } else { "" };
 	format!("{lead}{body}{trail}")
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Line shapes
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The fields of a `session` or `message` line scans read.
 #[derive(Deserialize)]

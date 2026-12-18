@@ -33,9 +33,6 @@ use crate::bash::{
 	zshopt::ZshOpt,
 };
 
-// ---- definitions
-// ------------------------------------------------------------------
-
 /// `-S`: `--` ends the options (zsh `CDF_SEP`).
 const CDF_SEP: u8 = 1;
 
@@ -253,9 +250,6 @@ struct Record {
 	states: Vec<Castate>,
 }
 
-// ---- helpers
-// ------------------------------------------------------------------
-
 /// `s` for a message.
 pub(super) fn lossy(s: &[u8]) -> String {
 	String::from_utf8_lossy(s).into_owned()
@@ -359,9 +353,6 @@ pub(super) fn xor_list(p: &[u8], mut k: usize, list: &mut Vec<BString>) -> Optio
 	}
 	(at(p, k) == b')').then_some(k + 1)
 }
-
-// ---- parsing the definitions
-// ------------------------------------------------------------------
 
 /// zsh `parse_caarg`: the description and action at `p[*k..]`; `mult`:
 /// more arguments may follow (the action ends at a colon, where `*k` is
@@ -865,9 +856,6 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 	Ok(sets)
 }
 
-// ---- looking things up
-// ------------------------------------------------------------------
-
 /// zsh `ca_get_opt`: the active option `line` is (`full`) or starts with;
 /// the option and the offset of its end in `line` (after an `=`).
 fn ca_get_opt(d: &Cadef, line: &[u8], full: bool) -> Option<(usize, usize)> {
@@ -1108,9 +1096,6 @@ fn own_word_arg(t: u8, line: &[u8], pe: usize) -> bool {
 const fn is_rest(t: u8) -> bool {
 	matches!(t, CAA_REST | CAA_RARGS | CAA_RREST)
 }
-
-// ---- parsing the line
-// ------------------------------------------------------------------
 
 /// The parsed definitions and zsh's `ca_doff` while `-i` parses the line.
 struct LineParser<'w> {
@@ -1578,9 +1563,6 @@ impl LineParser<'_> {
 	}
 }
 
-// ---- the results
-// ------------------------------------------------------------------
-
 /// The lists `-D` and `-L` return.
 #[derive(Default)]
 struct Data {
@@ -1745,9 +1727,6 @@ fn ca_colonlist(l: &[BString]) -> BString {
 	}
 	out
 }
-
-// ---- the builtin
-// ------------------------------------------------------------------
 
 /// `comparguments -i|-D|-O|-L|-s|-M|-a|-W|-n ARGS…` (zsh
 /// `bin_comparguments`): `_arguments`' parser of its specifications and

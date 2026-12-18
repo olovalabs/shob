@@ -2074,7 +2074,6 @@ impl App {
             _ = window.drop_image(image.clone());
         }
 
-        // remove the texture from the current window
         if let Some(window) = current_window {
             _ = window.drop_image(image);
         }

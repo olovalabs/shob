@@ -457,8 +457,6 @@ impl Config {
 	}
 }
 
-// ── Diagnostics ───────────────────────────────────────────────────────────────
-
 /// Reports a usage error the way GNU tar does and returns status 2.
 fn usage(host: &mut Host, message: impl Display) -> i32 {
 	host.error(message, 2);
@@ -569,8 +567,6 @@ impl Warnings {
 		}
 	}
 }
-
-// ── Names and patterns ────────────────────────────────────────────────────────
 
 #[cfg(unix)]
 fn bytes_to_os(bytes: &[u8]) -> OsString {
@@ -770,8 +766,6 @@ fn exclude_matches(pattern: &[u8], name: &[u8]) -> bool {
 	})
 }
 
-// ── Paths through the host ────────────────────────────────────────────────────
-
 /// Where a name operand lives: under the current `-C` directory unless it is
 /// absolute.
 fn operand_path(host: &Host, base: Option<&Path>, name: &OsStr) -> PathBuf {
@@ -818,8 +812,6 @@ fn read_name_list(host: &mut Host, list: &OsStr, null: bool) -> Result<Vec<OsStr
 		Err(err) => Err(fatal(host, format_args!("{}: Cannot open: {}", quote_os(list), strip_errno(&err)))),
 	}
 }
-
-// ── Listing ───────────────────────────────────────────────────────────────────
 
 /// GNU's ten-character mode column for a member.
 fn mode_string(type_char: u8, mode: u32) -> [u8; 10] {
@@ -975,8 +967,6 @@ impl Lister {
 		}
 	}
 }
-
-// ── Create ────────────────────────────────────────────────────────────────────
 
 /// Where the archive bytes go.
 enum Sink {
@@ -1537,8 +1527,6 @@ impl Creator<'_> {
 		append_named(&mut self.builder, header, name, link, data)
 	}
 }
-
-// ── List and extract ──────────────────────────────────────────────────────────
 
 /// Opens the decompressor `explicit` names, or the one the stream's magic
 /// bytes identify.

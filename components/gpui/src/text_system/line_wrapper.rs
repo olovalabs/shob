@@ -407,7 +407,6 @@ mod tests {
             ]
         );
 
-        // Test wrapping multiple text fragments
         assert_eq!(
             wrapper
                 .wrap_line(
@@ -425,7 +424,6 @@ mod tests {
             ],
         );
 
-        // Test wrapping with a mix of text and element fragments
         assert_eq!(
             wrapper
                 .wrap_line(
@@ -446,7 +444,6 @@ mod tests {
             ],
         );
 
-        // Test with element at the beginning and text afterward
         assert_eq!(
             wrapper
                 .wrap_line(
@@ -465,7 +462,6 @@ mod tests {
             ],
         );
 
-        // Test with a large element that forces wrapping by itself
         assert_eq!(
             wrapper
                 .wrap_line(

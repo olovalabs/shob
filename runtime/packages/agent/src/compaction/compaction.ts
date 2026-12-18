@@ -105,10 +105,6 @@ import {
 	serializeConversationForSummary,
 } from "./utils";
 
-// ============================================================================
-// File Operation Tracking
-// ============================================================================
-
 /** Details stored in CompactionEntry.details for file tracking */
 export interface CompactionDetails {
 	readFiles: string[];
@@ -133,7 +129,6 @@ function extractFileOperations(
 		}
 	}
 
-	// Extract from tool calls in messages
 	for (const msg of messages) {
 		extractFileOpsFromMessage(msg, fileOps);
 	}
@@ -159,10 +154,6 @@ export interface CompactionResult<T = unknown> {
 	 */
 	providerReplayThroughEntryId?: string;
 }
-
-// ============================================================================
-// Types
-// ============================================================================
 
 export interface CompactionSettings {
 	enabled: boolean;
@@ -284,10 +275,6 @@ export function shouldUseProviderNativeCompaction(
 		shouldUseAnthropicNativeCompaction(model)
 	);
 }
-
-// ============================================================================
-// Token calculation
-// ============================================================================
 
 /**
  * Calculate total context tokens from usage.
@@ -462,10 +449,6 @@ export function resolveThresholdTokens(contextWindow: number, settings: Compacti
 	return Math.floor(contextWindow * (clampedThresholdPercent / 100));
 }
 
-// ============================================================================
-// Cut point detection
-// ============================================================================
-
 /**
  * Find valid cut points: indices of user, assistant, custom, or bashExecution messages.
  * Never cut at tool results (they must follow their tool call).
@@ -632,10 +615,6 @@ export function findCutPoint(
 		isSplitTurn: !isTurnStart && turnStartIndex !== -1,
 	};
 }
-
-// ============================================================================
-// Summarization
-// ============================================================================
 
 const SUMMARIZATION_PROMPT = prompt.render(compactionSummaryPrompt);
 
@@ -1146,10 +1125,6 @@ async function summarizeConversationWindow(
 	return joinTextContent(response.content);
 }
 
-// ============================================================================
-// Handoff generation
-// ============================================================================
-
 export interface HandoffOptions {
 	/** Live agent system prompt — passed verbatim so providers hit the cached prefix. */
 	systemPrompt: string[];
@@ -1423,10 +1398,6 @@ async function generateShortSummary(
 	}
 }
 
-// ============================================================================
-// Compaction Preparation (for hooks)
-// ============================================================================
-
 export interface CompactionPreparation {
 	/** UUID of first entry to keep */
 	firstKeptEntryId: string;
@@ -1663,7 +1634,6 @@ function prepareCompactionUnlabeled(
 
 	const cutPoint = findCutPoint(compactionEntries, tokenizer, 0, compactionEntries.length, keepRecentTokens);
 
-	// Get ID of first kept entry
 	const firstKeptEntry = compactionEntries[cutPoint.firstKeptEntryIndex];
 	if (!firstKeptEntry?.id) {
 		return undefined; // Session needs migration
@@ -1687,7 +1657,6 @@ function prepareCompactionUnlabeled(
 		recentEntryIds.push(compactionEntries[i].id);
 	}
 
-	// Extract file operations from messages and previous compaction
 	const fileOps = extractFileOperations(messagesToSummarize, pathEntries, prevCompactionIndex);
 
 	// Also extract file ops from turn prefix if splitting
@@ -1713,10 +1682,6 @@ function prepareCompactionUnlabeled(
 		settings,
 	};
 }
-
-// ============================================================================
-// Main compaction function
-// ============================================================================
 
 const TURN_PREFIX_SUMMARIZATION_PROMPT = prompt.render(compactionTurnPrefixPrompt);
 function isCodexResponsesModel(model: Model): model is Model<"openai-codex-responses"> {
@@ -2539,10 +2504,8 @@ export async function compact(
 			await Promise.allSettled(requests);
 			throw error;
 		});
-		// Merge into single summary
 		summary = `${historyResult}\n\n---\n\n**Turn Context (split turn):**\n\n${turnPrefixResult}`;
 	} else if (messagesToSummarize.length > 0) {
-		// Generate history summary from messages to summarize
 		summary = await generateSummary(
 			messagesToSummarize,
 			model,
@@ -2565,7 +2528,6 @@ export async function compact(
 		? "Remote compaction"
 		: await generateShortSummary(recentMessages, summary, model, reserveTokens, apiKey, signal, summaryOptions);
 
-	// Compute file lists and append to summary
 	const { readFiles, modifiedFiles } = snapcompact.computeFileLists(fileOps);
 	summary = snapcompact.upsertFileOperations(summary, readFiles, modifiedFiles, fileOps.read);
 	if (nativeSummary !== undefined) {

@@ -183,10 +183,6 @@ function parseFrameText(text: string): { symbol: string; module?: string } {
 	return { symbol: s.trim() };
 }
 
-// ---------------------------------------------------------------------------
-// Demangling
-// ---------------------------------------------------------------------------
-
 const LEGACY_ESCAPES: ReadonlyArray<[string, string]> = [
 	["$LT$", "<"],
 	["$GT$", ">"],
@@ -267,10 +263,6 @@ function unescapeLegacy(ident: string): string {
 	for (const [from, to] of LEGACY_ESCAPES) out = out.replaceAll(from, to);
 	return out;
 }
-
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
 
 /** Fraction of a thread's on-CPU samples a subtree needs to stay visible. */
 const PRUNE_FRACTION = 0.02;

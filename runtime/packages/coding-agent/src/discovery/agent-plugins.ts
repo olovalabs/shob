@@ -92,10 +92,6 @@ function pluginDataDir(home: string, manifestName: string, instanceKey: string):
 	return path.join(getPluginsDir(home), "data", `${manifestName}-${digest}`);
 }
 
-// =============================================================================
-// Skills
-// =============================================================================
-
 /**
  * Discover skills per spec §7.1: each immediate child of `skills/` whose
  * `SKILL.md` resolves to a regular file inside the plugin root is one skill;
@@ -225,10 +221,6 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	return mergeLoadResults(results);
 }
 
-// =============================================================================
-// MCP Servers
-// =============================================================================
-
 async function loadPluginMCPServers(
 	realRoot: string,
 	manifest: AgentPluginManifest,
@@ -320,10 +312,6 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	);
 	return mergeLoadResults(results);
 }
-
-// =============================================================================
-// Provider Registration
-// =============================================================================
 
 registerProvider<Skill>(skillCapability.id, {
 	id: PROVIDER_ID,

@@ -215,10 +215,6 @@ async function resolvePluginDir(root: ClaudePluginRoot, options: ResolvePluginDi
 	return { dirs, declared: true, warnings };
 }
 
-// =============================================================================
-// Skills
-// =============================================================================
-
 async function pathExists(p: string): Promise<boolean> {
 	try {
 		await fs.stat(p);
@@ -312,10 +308,6 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	return { items, warnings };
 }
 
-// =============================================================================
-// Rules
-// =============================================================================
-
 async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 	return loadPerRoot(ctx, root =>
 		loadFilesFromDir<Rule>(ctx, path.join(root.path, "rules"), PROVIDER_ID, root.scope, {
@@ -326,10 +318,6 @@ async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 		}),
 	);
 }
-
-// =============================================================================
-// Slash Commands
-// =============================================================================
 
 async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashCommand>> {
 	return loadPerRoot(ctx, async root => {
@@ -387,10 +375,6 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 	});
 }
 
-// =============================================================================
-// Hooks
-// =============================================================================
-
 async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
 	const hookTypes = ["pre", "post"] as const;
 	return loadPerRoot(ctx, async root =>
@@ -417,10 +401,6 @@ async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
 	);
 }
 
-// =============================================================================
-// Custom Tools
-// =============================================================================
-
 async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 	return loadPerRoot(ctx, root =>
 		loadFilesFromDir<CustomTool>(ctx, path.join(root.path, "tools"), PROVIDER_ID, root.scope, {
@@ -439,10 +419,6 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 		}),
 	);
 }
-
-// =============================================================================
-// MCP Servers
-// =============================================================================
 
 /**
  * Unwrap a parsed MCP config file to its server map. Supports the nested
@@ -697,10 +673,6 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 
 	return { items, warnings };
 }
-
-// =============================================================================
-// Provider Registration
-// =============================================================================
 
 registerProvider<Skill>(skillCapability.id, {
 	id: PROVIDER_ID,

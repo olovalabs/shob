@@ -152,10 +152,6 @@ function resolveIdentity(spec: CatalogPolicyInputs): ModelIdentity {
 	return classifyModel(spec.provider, policyModelId(spec));
 }
 
-// ---------------------------------------------------------------------------
-// Axis application
-// ---------------------------------------------------------------------------
-
 interface AxisKeyInfo {
 	records: readonly CompatRecordName[];
 }
@@ -1065,10 +1061,6 @@ function resolveGooglePolicy(
 	return compat;
 }
 
-// ---------------------------------------------------------------------------
-// Thinking resolution
-// ---------------------------------------------------------------------------
-
 const DEFAULT_REASONING_EFFORTS: readonly Effort[] = [Effort.Minimal, Effort.Low, Effort.Medium, Effort.High];
 const DEFAULT_REASONING_EFFORTS_WITH_XHIGH: readonly Effort[] = [...DEFAULT_REASONING_EFFORTS, Effort.XHigh];
 
@@ -1440,10 +1432,6 @@ function fillExplicitThinking<TApi extends Api>(
 	if (needsEffortBudgets) filled.effortBudgets = rule.effortBudgets;
 	return filled;
 }
-
-// ---------------------------------------------------------------------------
-// Entry
-// ---------------------------------------------------------------------------
 
 function buildResolveTarget(
 	spec: CatalogPolicyInputs,

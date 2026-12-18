@@ -175,8 +175,6 @@ pub(super) fn mathevali(
 	zx(ctx, |ex| arith::mathevali(ex, &t))
 }
 
-// ---- syserror -------------------------------------------------------------
-
 /// zsh's `sys_errnames`: the `errno` names of this platform, by number
 /// from 1 (zsh 5.9 `errnames.c` as built here).
 #[cfg(target_os = "macos")]
@@ -478,8 +476,6 @@ fn syserror(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	done(0)
 }
 
-// ---- sysread / syswrite -----------------------------------------------------
-
 /// zsh `bin_sysread`: status 0 read (and written), 1 bad arguments, 2 read
 /// error, 3 write error, 4 timeout, 5 end of file.
 fn sysread(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
@@ -627,8 +623,6 @@ fn syswrite(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	done(if err.is_some() { 2 } else { 0 })
 }
-
-// ---- sysopen / sysseek / systell ------------------------------------------
 
 /// zsh `openopts[]`: the `-o` names and their flags, `None` for
 /// `cloexec` (a descriptor flag).
@@ -830,8 +824,6 @@ pub fn math_call(ex: &Expander<'_, '_>, name: &[u8], args: FuncArgs<'_>) -> X<Nu
 		.map_or(-1, |h| h.seek(SeekFrom::Current(0)).map_or(-1, |p| p as i64));
 	Ok(Number::Int(pos))
 }
-
-// ---- zsystem ----------------------------------------------------------------
 
 /// zsh `bin_zsystem`.
 fn zsystem(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
@@ -1037,8 +1029,6 @@ fn flock(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		_ => done(1),
 	}
 }
-
-// ---- parameters -------------------------------------------------------------
 
 /// `$sysparams` (zsh `scanpmsysparams`): `pid`, `ppid` and
 /// `procsubstpid` of the (virtual) process running.

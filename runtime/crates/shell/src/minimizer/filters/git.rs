@@ -2819,8 +2819,6 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
 		assert!(out.text.contains("hint:"));
 	}
 
-	// --- Status state detection ---
-
 	#[test]
 	fn status_detects_rebasing() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
@@ -2988,8 +2986,6 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
 		assert!(out.text.ends_with("\nDropped refs/stash@{0} (0123abcd)\n"), "{:?}", out.text);
 	}
 
-	// --- Pull summaries ---
-
 	#[test]
 	fn pull_up_to_date_compacted() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
@@ -3040,8 +3036,6 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
 		assert!(out.text.contains("CONFLICT"));
 		assert!(!out.text.contains("ok"));
 	}
-
-	// --- Fetch summaries ---
 
 	#[test]
 	fn fetch_up_to_date_compacted() {
@@ -3096,8 +3090,6 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
 		assert!(out.text.contains("fatal:"));
 		assert!(!out.text.contains("ok"));
 	}
-
-	// --- Stash improvements ---
 
 	#[test]
 	fn stash_push_success() {
@@ -3223,8 +3215,6 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
 		assert!(!out.changed);
 	}
 
-	// --- Log failure passthrough ---
-
 	#[test]
 	fn log_failure_keeps_diagnostics() {
 		// `git log` on a bad rev fails with exit 128.  The filter must not
@@ -3263,8 +3253,6 @@ commit abcdef1234567890\nAuthor: A <a@x.com>\nDate: today\n    feat: first\ncomm
 		assert!(!out.text.contains("Date:"), "date noise must be stripped");
 	}
 
-	// --- Merge/rebase error preservation ---
-
 	#[test]
 	fn merge_conflict_failure_keeps_diagnostics() {
 		// `git merge` that ends in conflicts must surface the conflict
@@ -3297,10 +3285,6 @@ error: could not apply abc1234... fix: something\nhint: Resolve all conflicts ma
 		assert!(out.text.contains("error:"), "error line must survive: {:?}", out.text);
 		assert!(out.text.contains("src/config.rs"), "conflict path must survive: {:?}", out.text);
 	}
-
-	// --- Push porcelain passthrough ---
-
-	// --- Worktree condense ---
 
 	#[test]
 	fn worktree_list_caps_and_abbreviates_home() {

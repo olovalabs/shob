@@ -472,7 +472,6 @@ export async function resolveStartupChangelogForDisplay(options: {
 	return startupChangelog.markdown ? startupChangelog : undefined;
 }
 
-// Re-export getChangelogPath from paths.ts for convenience
 export { getChangelogPath } from "../config";
 
 /**

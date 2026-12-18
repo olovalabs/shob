@@ -669,7 +669,6 @@ fn workspace_switcher_renders_context_strip_and_dropdown_only_in_one_mode() {
         assert!(cx.debug_bounds("workspace-option-local").is_some());
         assert!(cx.debug_bounds("workspace-option-new-worktree").is_some());
 
-        // Close menu before next layout iteration.
         cx.simulate_click(ws_btn.center(), Modifiers::none());
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("agent-workspace-menu").is_none());

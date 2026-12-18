@@ -252,8 +252,6 @@ fn compgroups_orders_groups() {
 	});
 }
 
-// ---- compsys end to end ----------------------------------------------------
-
 /// The rc file of the compsys cases.
 const COMPINIT: &str = "autoload -U compinit\ncompinit -u -D\n";
 

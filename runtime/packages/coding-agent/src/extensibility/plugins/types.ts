@@ -48,10 +48,6 @@ export interface PluginManifest {
 	settings?: Record<string, PluginSettingSchema>;
 }
 
-// =============================================================================
-// Plugin Settings Schema Types
-// =============================================================================
-
 export type PluginSettingType = "string" | "number" | "boolean" | "enum";
 
 interface PluginSettingBase {
@@ -91,10 +87,6 @@ export interface EnumSetting extends PluginSettingBase {
 }
 
 export type PluginSettingSchema = StringSetting | NumberSetting | BooleanSetting | EnumSetting;
-
-// =============================================================================
-// Installed Plugin Types
-// =============================================================================
 
 /**
  * Represents an installed plugin with full metadata.
@@ -145,10 +137,6 @@ export interface PluginRuntimeConfig {
 	settings: Record<string, Record<string, unknown>>;
 }
 
-// =============================================================================
-// Project Override Types
-// =============================================================================
-
 /**
  * Project-local plugin overrides (stored in .omp/plugin-overrides.json).
  * Allows per-project plugin configuration without modifying global state.
@@ -162,10 +150,6 @@ export interface ProjectPluginOverrides {
 	settings?: Record<string, Record<string, unknown>>;
 }
 
-// =============================================================================
-// Doctor Types
-// =============================================================================
-
 export interface DoctorCheck {
 	/** Check identifier */
 	name: string;
@@ -176,10 +160,6 @@ export interface DoctorCheck {
 	/** Whether --fix resolved this issue */
 	fixed?: boolean;
 }
-
-// =============================================================================
-// Install Options Types
-// =============================================================================
 
 export interface InstallOptions {
 	/** Overwrite existing without prompting */

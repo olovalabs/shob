@@ -47,10 +47,6 @@ export interface LimitsInput {
 	columnRawByteCap?: number;
 }
 
-// =============================================================================
-// OutputMetaBuilder - Fluent API for building OutputMeta
-// =============================================================================
-
 /** Metadata supplied when recording a truncated tool result. */
 export interface TruncationMetaInput {
 	direction: "head" | "tail" | "middle";
@@ -409,14 +405,6 @@ export function outputMeta(): OutputMetaBuilder {
 	return new OutputMetaBuilder();
 }
 
-// =============================================================================
-// Notice formatting
-// =============================================================================
-
-// =============================================================================
-// Tool wrapper
-// =============================================================================
-
 /**
  * Append output notice to tool result content if meta is present.
  */
@@ -438,10 +426,6 @@ function appendOutputNotice(content: UserContentBlock[], meta: OutputMeta | unde
 }
 
 const kUnwrappedExecute = Symbol("OutputMeta.UnwrappedExecute");
-
-// =============================================================================
-// Centralized artifact spill for large tool results
-// =============================================================================
 
 /** Resolved artifact spill config sourced from the session settings (or schema defaults). */
 function getSpillConfig(s: Settings | undefined) {
@@ -603,7 +587,6 @@ async function spillLargeResultToArtifact(
 	}
 	newContent.push({ type: "text", text: truncated.content });
 
-	// Build truncation meta
 	const outputLines = truncated.outputLines ?? truncated.totalLines;
 	const outputBytes = truncated.outputBytes ?? truncated.totalBytes;
 	let truncationMeta: TruncationMeta;
@@ -695,10 +678,6 @@ async function spillLargeResultToArtifact(
 	return { ...result, content: newContent, details: newDetails };
 }
 
-// =============================================================================
-// Tool wrapper
-// =============================================================================
-
 export async function postProcessToolResult(
 	result: AgentToolResult,
 	toolName: string,
@@ -732,7 +711,6 @@ async function wrappedExecute(
 		// Spill large results to artifact, truncate to tail
 		result = await spillLargeResultToArtifact(own, this.name, context);
 
-		// Append notices from meta
 		const meta: OutputMeta | undefined = result.details?.meta;
 		if (meta) {
 			result = {

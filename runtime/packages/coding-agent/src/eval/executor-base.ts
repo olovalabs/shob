@@ -202,10 +202,6 @@ export interface GenericKernel<TEnv> {
 	}>;
 }
 
-// ---------------------------------------------------------------------------
-// Cancellation helpers
-// ---------------------------------------------------------------------------
-
 export function getExecutionDeadlineMs(options?: { deadlineMs?: number; timeoutMs?: number }): number | undefined {
 	if (options?.deadlineMs !== undefined) return options.deadlineMs;
 	if (options?.timeoutMs === undefined) return undefined;
@@ -409,10 +405,6 @@ export function createCancelledKernelResult(output: string): KernelExecutionResu
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Managed environment helpers
-// ---------------------------------------------------------------------------
-
 export const MANAGED_KERNEL_ENV_KEYS = [
 	"PI_SESSION_FILE",
 	"PI_ARTIFACTS_DIR",
@@ -528,10 +520,6 @@ export interface DisposeByOwnerOptions {
 	/** Sessions with this (language-namespaced) session id keep their kernel and owner registration. */
 	keepSessionId?: string;
 }
-
-// ---------------------------------------------------------------------------
-// Base executor implementation
-// ---------------------------------------------------------------------------
 
 export interface ExecuteWithKernelBaseParams<
 	TOptions extends KernelExecutorBaseOptions,

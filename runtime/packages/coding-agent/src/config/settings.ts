@@ -71,10 +71,6 @@ import { parseConfiguredThinkingLevel } from "../thinking/levels";
 import { cfgShellPath } from "../exec/settings";
 import { isLightTheme } from "../ui/theme/service";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Types
-// ═══════════════════════════════════════════════════════════════════════════
-
 /** Settings layer that supplies an effective value; see {@link Settings.getProvenance}. */
 export type SettingProvenance = "env" | "runtime" | "overlay" | "project" | "global" | "default";
 
@@ -210,10 +206,6 @@ export interface SettingsOptions {
 	/** Extra config.yml-style overlays loaded after global/project settings */
 	configFiles?: string[];
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Path Utilities
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Get a nested value from an object by path segments.
@@ -836,10 +828,6 @@ async function assertSymlinkWalkDirectory(acc: string, filePath: string): Promis
 	}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Settings Class
-// ═══════════════════════════════════════════════════════════════════════════
-
 export class Settings {
 	#configPath: string | null;
 	/** A writable root's loaded global layer, or a read-only root's original disk snapshot. */
@@ -991,10 +979,6 @@ export class Settings {
 		}
 		return layer;
 	}
-
-	// ─────────────────────────────────────────────────────────────────────────
-	// Factory Methods
-	// ─────────────────────────────────────────────────────────────────────────
 
 	/**
 	 * Initialize the global singleton.
@@ -1276,10 +1260,6 @@ export class Settings {
 	async #forwardRefresh(mirror: SettingsMirrorSource, refresh: SettingsMirrorRefresh): Promise<void> {
 		this.applyMirrorState(await mirror.refresh(refresh));
 	}
-
-	// ─────────────────────────────────────────────────────────────────────────
-	// Core API
-	// ─────────────────────────────────────────────────────────────────────────
 
 	/**
 	 * Registry plumbing behind `Setting.get`: the configured value of `id` across all layers
@@ -2053,10 +2033,6 @@ export class Settings {
 		}
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// Accessors
-	// ─────────────────────────────────────────────────────────────────────────
-
 	getStorage(): AgentStorageApi | null {
 		return this.#storage;
 	}
@@ -2657,10 +2633,6 @@ export class Settings {
 			defaultThinkingLevel: typeof level === "string" ? parseConfiguredThinkingLevel(level) : level,
 		};
 	}
-
-	// ─────────────────────────────────────────────────────────────────────────
-	// Loading
-	// ─────────────────────────────────────────────────────────────────────────
 
 	async #load(): Promise<Settings> {
 		// Project settings discovery is independent of the persist chain, while
@@ -4423,10 +4395,6 @@ export class Settings {
 		}
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// Saving
-	// ─────────────────────────────────────────────────────────────────────────
-
 	async #writeYamlAtomically(filePath: string, content: string): Promise<void> {
 		await writeFileAtomically(filePath, content);
 	}
@@ -4743,10 +4711,6 @@ export class Settings {
 		this.#rebuildMerged();
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// Utilities
-	// ─────────────────────────────────────────────────────────────────────────
-
 	/** Re-merges after a change to this instance's own layers or scope, then tells {@link onLayersChange} observers. */
 	#rebuildMerged(): void {
 		this.#remerge();
@@ -4887,10 +4851,6 @@ export class Settings {
 	}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Global Singleton
-// ═══════════════════════════════════════════════════════════════════════════
-
 /**
  * Weak registry of every constructed instance except in-memory projections, so
  * `resetSettingsForTest` can disarm stray background saves on isolated
@@ -5013,7 +4973,3 @@ export const settings = new Proxy({} as Settings, {
 		return value;
 	},
 });
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Helpers
-// ═══════════════════════════════════════════════════════════════════════════

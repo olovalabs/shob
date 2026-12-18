@@ -157,10 +157,6 @@ export function sanitizeDisplayLines(text: string): string[] {
 	});
 }
 
-// =============================================================================
-// Code Frame Formatting
-// =============================================================================
-
 /** Marker displayed in the gutter of a code frame. */
 export type CodeFrameMarker = "" | " " | "*" | "+" | "-" | ">";
 
@@ -176,10 +172,6 @@ export function formatCodeFrameLine(
 	const gutterText = markerText && lineNumberText ? `${markerText}${lineNumberText}` : lineNumberText || markerText;
 	return `${gutterText.padStart(lineNumberWidth + 1, " ")}│${content}`;
 }
-
-// =============================================================================
-// Path Utilities
-// =============================================================================
 
 let cachedHomeDir: string | undefined;
 

@@ -139,10 +139,6 @@ export function metricDirection(goal: RatchetGoal, metric: string): Direction {
 	return goal.directions[metric] ?? (LOWER_BY_DEFAULT[metric] ? "lower" : "higher");
 }
 
-// ---------------------------------------------------------------------------
-// Paths and persistence
-// ---------------------------------------------------------------------------
-
 export function flowDir(cwd: string, flow: string): string {
 	if (!FLOW_NAME.test(flow)) {
 		throw new RatchetError(`Invalid flow name ${JSON.stringify(flow)}: use lowercase letters, digits, "-" or "_"`);
@@ -182,10 +178,6 @@ export async function requireState(cwd: string, flow: string): Promise<RatchetSt
 export async function saveState(cwd: string, state: RatchetState): Promise<void> {
 	await Bun.write(path.join(flowDir(cwd, state.flow), "_state.json"), `${JSON.stringify(state, null, 2)}\n`);
 }
-
-// ---------------------------------------------------------------------------
-// Setup: init, plan, split
-// ---------------------------------------------------------------------------
 
 export interface InitOptions {
 	cases: string[];
@@ -327,10 +319,6 @@ export function splitCases(
 	state.split_seed = seed;
 }
 
-// ---------------------------------------------------------------------------
-// Approvals
-// ---------------------------------------------------------------------------
-
 async function listFiles(absolute: string): Promise<string[]> {
 	const stat = await fs.stat(absolute);
 	if (!stat.isDirectory()) return [absolute];
@@ -424,10 +412,6 @@ export async function requireApprovals(cwd: string, state: RatchetState): Promis
 		);
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Results, metrics, cost
-// ---------------------------------------------------------------------------
 
 interface ResultRow {
 	prompt_id: string;
@@ -631,10 +615,6 @@ function paired(
 	}
 	return { ...summary, verdict };
 }
-
-// ---------------------------------------------------------------------------
-// Check and gate
-// ---------------------------------------------------------------------------
 
 function expectedVariant(state: RatchetState): string {
 	const last = state.rounds.at(-1);
@@ -914,10 +894,6 @@ export async function gateVariant(
 	await Bun.write(path.join(dir, "status.md"), `# ${state.flow}\n\n${table}\n`);
 	return { variant, decision, reasons, warnings, deltas, best: state.best, plateau, done, table };
 }
-
-// ---------------------------------------------------------------------------
-// Analyzer view
-// ---------------------------------------------------------------------------
 
 export interface TrainView {
 	variant: string;

@@ -42,10 +42,6 @@ import { $env, isUnexpectedSocketCloseMessage, logger, ptree, stringifyJson, toE
 import { appendAzureApiVersion, resolveAzureOpenAiBaseUrl } from "./azure-openai-endpoint";
 import { prepareBedrockCompactionRequest } from "./bedrock";
 
-// ============================================================================
-// Types & Configuration
-// ============================================================================
-
 /** Retained-message budget Codex uses after streamed V2 compaction. */
 export const V2_RETAINED_MESSAGE_TOKEN_BUDGET = 64_000;
 
@@ -99,10 +95,6 @@ export interface CompactionV2Response {
 	usage?: ResponsesCompactionUsage;
 	retainedImageCount: number;
 }
-
-// ============================================================================
-// Endpoint Resolution
-// ============================================================================
 
 /** Resolve the streaming Responses endpoint for a V2-capable model. */
 export function getCompactionV2Endpoint(model: Model): string | undefined {
@@ -196,10 +188,6 @@ export function remoteCompactionPolicyModel(model: Model): CatalogPolicyInputs {
 		: { ...base, id: overrideId };
 }
 
-// ============================================================================
-// Request Building
-// ============================================================================
-
 /** Clamp the retained-message budget to Codex's known-safe 64K ceiling. */
 export function resolveCompactionV2RetainedMessageBudget(value: number | undefined): number {
 	if (value === undefined || !Number.isFinite(value)) return V2_RETAINED_MESSAGE_TOKEN_BUDGET;
@@ -269,10 +257,6 @@ export function buildCompactionV2RequestFromBody(
 		promptCacheKey: options?.promptCacheKey,
 	};
 }
-
-// ============================================================================
-// Streaming Request Handler
-// ============================================================================
 
 /** Request V2 compaction over the normal OpenAI Responses streaming endpoint. */
 export async function requestCompactionV2Streaming(
@@ -724,10 +708,6 @@ function isRetryableCompactionError(error: Error): boolean {
 	);
 }
 
-// ============================================================================
-// Replacement History
-// ============================================================================
-
 /** Build Codex-style V2 replacement history from retention candidates plus compaction output. */
 export function buildCompactionV2ReplacementHistory(
 	input: unknown[],
@@ -864,10 +844,6 @@ function truncateTextToTokenBudget(text: string, maxTokens: number): string {
 function approxTokenCount(text: string): number {
 	return Math.ceil(text.length / 4);
 }
-
-// ============================================================================
-// Preserve Data
-// ============================================================================
 
 /** Store V2 replacement history in the OpenAI remote-compaction preserve slot. */
 export function storeCompactionV2PreserveData(response: CompactionV2Response, model: Model): Record<string, unknown> {

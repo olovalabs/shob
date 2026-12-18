@@ -242,7 +242,6 @@ if "__omp_prelude_loaded__" not in globals():
             selected_content = raw_content
             range_info: dict | None = None
 
-            # Handle query
             if query:
                 try:
                     json_value = json.loads(raw_content)
@@ -250,7 +249,6 @@ if "__omp_prelude_loaded__" not in globals():
                     _emit_status("output", id=output_id, error=f"Not valid JSON: {e}")
                     raise ValueError(f"Output {output_id} is not valid JSON: {e}")
 
-                # Apply jq-like query
                 result_value = _apply_query(json_value, query)
                 try:
                     selected_content = (
@@ -261,7 +259,6 @@ if "__omp_prelude_loaded__" not in globals():
                 except (TypeError, ValueError):
                     selected_content = str(result_value)
 
-            # Handle offset/limit
             elif offset is not None or limit is not None:
                 start_line = max(1, offset or 1)
                 if start_line > total_lines:
@@ -292,7 +289,6 @@ if "__omp_prelude_loaded__" not in globals():
 
                 selected_content = re.sub(r"\x1b\[[0-9;]*m", "", selected_content)
 
-            # Build result
             if format == "json":
                 result_data = {
                     "id": output_id,
@@ -324,7 +320,6 @@ if "__omp_prelude_loaded__" not in globals():
             _emit_status("output", not_found=not_found, available_count=len(available))
             raise FileNotFoundError(error_msg)
 
-        # Return format
         if len(ids) == 1:
             if format == "json":
                 _emit_status("output", id=ids[0], chars=results[0]["char_count"])
@@ -356,7 +351,6 @@ if "__omp_prelude_loaded__" not in globals():
         if not query:
             return data
 
-        # Parse query into tokens
         tokens = []
         current_token = ""
         i = 0
@@ -386,7 +380,6 @@ if "__omp_prelude_loaded__" not in globals():
         if current_token:
             tokens.append(("key", current_token))
 
-        # Apply tokens
         current = data
         for token_type, value in tokens:
             if token_type == "index":

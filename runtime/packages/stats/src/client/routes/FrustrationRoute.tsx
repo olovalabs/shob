@@ -126,10 +126,6 @@ function formatElapsed(ms: number): string {
 	return minutes > 0 ? `${minutes}m ${String(seconds).padStart(2, "0")}s` : `${seconds}s`;
 }
 
-// ---------------------------------------------------------------------------
-// Summary
-// ---------------------------------------------------------------------------
-
 function FrustrationSummary({ overall }: { overall: FrustrationCounts }) {
 	const regex = overall.messages - overall.judged;
 	return (
@@ -166,10 +162,6 @@ function FrustrationSummary({ overall }: { overall: FrustrationCounts }) {
 		</StatGrid>
 	);
 }
-
-// ---------------------------------------------------------------------------
-// Judge control
-// ---------------------------------------------------------------------------
 
 type EstimateState =
 	| { status: "loading" }
@@ -471,10 +463,6 @@ function JudgeResultLine({ job }: { job: FrustrationJobStatus }) {
 			);
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Per-model chart + table
-// ---------------------------------------------------------------------------
 
 /** Chart/filter identity of a model family: `class/family`. */
 function familyKey(row: FrustrationModelStats): string {

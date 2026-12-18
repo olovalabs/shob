@@ -717,7 +717,6 @@ impl StateInner {
             };
         }
 
-        // Measure items in the leading overdraw
         let mut leading_overdraw = scroll_top.offset_in_item;
         while leading_overdraw < self.overdraw {
             cursor.prev();
@@ -1215,12 +1214,10 @@ mod test {
             }
         }
 
-        // Paint
         cx.draw(point(px(0.), px(0.)), size(px(100.), px(20.)), |_, cx| {
             cx.new(|_| TestView(state.clone()))
         });
 
-        // Reset
         state.reset(5);
 
         // And then receive a scroll event _before_ the next paint
@@ -1257,28 +1254,22 @@ mod test {
             }
         }
 
-        // Paint
         cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, cx| {
             cx.new(|_| TestView(state.clone()))
         });
 
-        // Test positive distance: start at item 1, move down 30px
         state.scroll_by(px(30.));
 
-        // Should move to item 2
         let offset = state.logical_scroll_top();
         assert_eq!(offset.item_ix, 1);
         assert_eq!(offset.offset_in_item, px(10.));
 
-        // Test negative distance: start at item 2, move up 30px
         state.scroll_by(px(-30.));
 
-        // Should move back to item 1
         let offset = state.logical_scroll_top();
         assert_eq!(offset.item_ix, 0);
         assert_eq!(offset.offset_in_item, px(0.));
 
-        // Test zero distance
         state.scroll_by(px(0.));
         let offset = state.logical_scroll_top();
         assert_eq!(offset.item_ix, 0);

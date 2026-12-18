@@ -336,10 +336,6 @@ impl AppState {
         cx.notify();
     }
 
-    // ---------------------------------------------------------------------
-    // History search (Ctrl+R)
-    // ---------------------------------------------------------------------
-
     fn open_history_search(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.history_search.is_some() {
             return;

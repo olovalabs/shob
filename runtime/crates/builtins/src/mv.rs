@@ -894,7 +894,6 @@ fn is_empty_dir(host: &Host, path: &Path) -> bool {
 fn is_writable(host: &Host, path: &Path) -> (bool, Option<u32>) {
 	if let Ok(metadata) = host.fs().metadata(host.resolve(path)) {
 		let mode = metadata.permissions().mode();
-		// Check if user write bit is set
 		((mode & 0o200) != 0, Some(mode))
 	} else {
 		(false, None) // If we can't get metadata, prompt user to be safe

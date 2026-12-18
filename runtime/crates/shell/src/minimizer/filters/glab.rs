@@ -176,8 +176,6 @@ fn preserves_raw_mode(ctx: &MinimizerCtx<'_>) -> bool {
 	false
 }
 
-// ── CI trace filter ────────────────────────────────────────────────────
-
 /// Filter `glab ci trace` output: strip section markers, bare ANSI codes,
 /// and runner boilerplate. Keep warnings, errors, and build output.
 fn filter_ci_trace(input: &str) -> String {
@@ -228,8 +226,6 @@ fn filter_ci_trace(input: &str) -> String {
 
 	primitives::head_tail_lines(&primitives::dedup_consecutive_lines(&filtered), 120, 80)
 }
-
-// ── Release list filter ───────────────────────────────────────────────
 
 /// Parse `glab release list` tab-separated output into compact form.
 /// Returns `None` if no TAB-separated rows are found (caller falls through
@@ -309,8 +305,6 @@ fn filter_release_list(input: &str) -> Option<String> {
 	Some(filtered)
 }
 
-// ── Release view filter ───────────────────────────────────────────────
-
 /// Filter `glab release view` output: strip SOURCES block, image-only lines,
 /// `Image: name -> url` lines, HTML comments, horizontal rules, and collapse
 /// multiple blank lines.
@@ -388,8 +382,6 @@ mod tests {
 		MinimizerCtx { program: "glab", subcommand, command, config }
 	}
 
-	// ── CI trace tests ──────────────────────────────────────────────────
-
 	#[test]
 	fn ci_trace_strips_section_markers_and_runner_boilerplate() {
 		let input = include_str!("fixtures/glab/ci-trace.txt");
@@ -421,11 +413,9 @@ mod tests {
 		assert!(!out.text.contains("[31m"));
 		assert!(!out.text.contains("[33m"));
 		assert!(!out.text.contains("[0m"));
-		// Build output preserved
 		assert!(out.text.contains("npm ci"));
 		assert!(out.text.contains("npm run build"));
 		assert!(out.text.contains("npm test"));
-		// Test results preserved
 		assert!(out.text.contains("FAIL"));
 		assert!(out.text.contains("AssertionError"));
 		// Final error line preserved
@@ -469,8 +459,6 @@ section_end:1711234600:build_script[0K
 		assert_eq!(out.text, input);
 	}
 
-	// ── Release list tests ──────────────────────────────────────────────
-
 	#[test]
 	fn release_list_compacts_tab_separated() {
 		let input = include_str!("fixtures/glab/release-list.txt");
@@ -500,8 +488,6 @@ section_end:1711234600:build_script[0K
 		// Falls through to head_tail_dedup; output should still contain the text
 		assert!(out.text.contains("No releases available"));
 	}
-
-	// ── Release view tests ──────────────────────────────────────────────
 
 	#[test]
 	fn release_view_strips_sources_and_noise() {
@@ -551,8 +537,6 @@ section_end:1711234600:build_script[0K
 		assert!(!out.text.contains("archive/v2.0.0"));
 	}
 
-	// ── MR/issue view tests ─────────────────────────────────────────────
-
 	#[test]
 	fn mr_view_strips_markdown_noise() {
 		let input = [
@@ -586,8 +570,6 @@ section_end:1711234600:build_script[0K
 		assert!(out.text.contains("More content."));
 	}
 
-	// ── Passthrough tests ───────────────────────────────────────────────
-
 	#[test]
 	fn mr_list_passthrough_on_json_flag() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
@@ -611,8 +593,6 @@ section_end:1711234600:build_script[0K
 		assert!(!out.changed);
 		assert_eq!(out.text, input);
 	}
-
-	// ── Passthrough flag variations ─────────────────────────────────────
 
 	#[test]
 	fn passthrough_on_output_flag() {
@@ -649,8 +629,6 @@ section_end:1711234600:build_script[0K
 		assert!(!out.changed);
 		assert_eq!(out.text, input);
 	}
-
-	// ── Edge cases ──────────────────────────────────────────────────────
 
 	#[test]
 	fn release_list_name_differs_from_tag() {
