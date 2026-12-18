@@ -720,7 +720,6 @@ mod tests {
         assert!(double_not.eval(slice::from_ref(&editor_context)));
         assert!(!double_not.eval(slice::from_ref(&workspace_context)));
 
-        // Test complex descendant cases
         let workspace_context = KeyContext::try_from("Workspace").unwrap();
         let pane_context = KeyContext::try_from("Pane").unwrap();
         let editor_context = KeyContext::try_from("Editor").unwrap();

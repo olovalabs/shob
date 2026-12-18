@@ -122,8 +122,6 @@ export const mutexModule: DaemonModule = {
 	open: (_context, request) => new MutexUnit(request.key),
 };
 
-// ── Client half ──────────────────────────────────────────────────────
-
 /** What a {@link DaemonMutex} uses of the daemon connection. */
 export type MutexDaemon = Pick<DaemonClient, "welcome" | "open" | "release" | "attach" | "onReconnect">;
 

@@ -95,8 +95,6 @@ process.exit(exitCode ?? 1);
 
 const LINUX_SUBREAPER_SCRIPT = createLinuxSubreaperScript();
 
-// ── Exceptions ───────────────────────────────────────────────────────────────
-
 /**
  * Base for all exceptions representing child process nonzero exit, killed, or
  * cancellation.
@@ -146,8 +144,6 @@ export class TimeoutError extends AbortError {
 	}
 }
 
-// ── Wait / Exec types ────────────────────────────────────────────────────────
-
 /** Options for waiting for process exit and capturing output. */
 export interface WaitOptions {
 	allowNonZero?: boolean;
@@ -164,8 +160,6 @@ export interface ExecResult {
 	ok: boolean;
 	exitError?: Exception;
 }
-
-// ── ChildProcess ─────────────────────────────────────────────────────────────
 
 /**
  * ChildProcess wraps a managed subprocess, capturing stderr tail, providing
@@ -289,8 +283,6 @@ export class ChildProcess<In extends InMask = InMask> {
 				reject(ex);
 			});
 	}
-
-	// ── Properties ───────────────────────────────────────────────────────
 
 	get pid() {
 		return this.proc.pid;
@@ -507,8 +499,6 @@ export class ChildProcess<In extends InMask = InMask> {
 		}
 	}
 
-	// ── Output helpers ───────────────────────────────────────────────────
-
 	async #throwIfAborted(): Promise<void> {
 		// A kill() issued before Bun reports the root's exit only records the
 		// reason as pending; output readers that do not wait for exit must still see it.
@@ -615,8 +605,6 @@ export class ChildProcess<In extends InMask = InMask> {
 		return this.#readOutputBytes();
 	}
 
-	// ── Wait ─────────────────────────────────────────────────────────────
-
 	async wait(opts?: WaitOptions): Promise<ExecResult> {
 		const { allowNonZero = false, allowAbort = false, stderr: stderrMode = "buffer" } = opts ?? {};
 		const stderrChunks = this.#stderrChunks;
@@ -659,8 +647,6 @@ export class ChildProcess<In extends InMask = InMask> {
 
 		return { stdout, stderr, exitCode, ok, exitError };
 	}
-
-	// ── Signal / timeout ─────────────────────────────────────────────────
 
 	attachSignal(signal: AbortSignal): void {
 		this.#exited.catch(() => {});
@@ -738,8 +724,6 @@ export class ChildProcess<In extends InMask = InMask> {
 	}
 }
 
-// ── Spawn / exec ─────────────────────────────────────────────────────────────
-
 /** Options for child spawn. Always pipes stdout/stderr. */
 type ChildSpawnOptions<In extends InMask = InMask> = Omit<
 	Spawn.SpawnOptions<In, "pipe", "pipe">,
@@ -808,8 +792,6 @@ export async function exec(cmd: string[], opts?: ExecOptions): Promise<ExecResul
 	using child = spawnInternal(cmd, resolved, stderr === "full");
 	return await child.wait({ stderr, allowAbort, allowNonZero });
 }
-
-// ── Signal combinators ───────────────────────────────────────────────────────
 
 type SignalValue = AbortSignal | number | null | undefined;
 

@@ -285,8 +285,6 @@ impl<'e, 'c> Expander<'e, 'c> {
 		Ok(o)
 	}
 
-	// ---- atoms -------------------------------------------------------------
-
 	/// The next logged atom, when replaying.
 	fn replay(&mut self) -> Option<Atom> {
 		if !self.record || self.cursor >= self.log.len() {
@@ -331,8 +329,6 @@ impl<'e, 'c> Expander<'e, 'c> {
 		});
 		Ok(v)
 	}
-
-	// ---- entry points ------------------------------------------------------
 
 	/// Expand `w` to fields (splitting, quote removal).
 	pub fn fields(&mut self, unit: &Arc<Unit>, w: &Word, out: &mut Vec<BString>) -> X<()> {
@@ -765,8 +761,6 @@ impl<'e, 'c> Expander<'e, 'c> {
 		Ok(v)
 	}
 
-	// ---- words -------------------------------------------------------------
-
 	/// Expand the parts of `w` into `sink`. `quoted`: the word is inside
 	/// double quotes (the operator word of a quoted `${…}`); `rhs`: the
 	/// word of an unquoted `${p-w}` / `${p+w}`, whose unquoted text is split
@@ -1041,8 +1035,6 @@ impl<'e, 'c> Expander<'e, 'c> {
 			_ => Err(Stop::Sub { unit: Arc::clone(unit), entry, form, text }),
 		}
 	}
-
-	// ---- parameters --------------------------------------------------------
 
 	fn param(
 		&mut self,

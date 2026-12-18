@@ -6,7 +6,6 @@ pub mod providers;
 pub mod runtime;
 pub mod types;
 
-// Re-export common types and functions for ergonomic access
 pub use auth::storage::{disconnect_provider, save_api_key};
 pub use auth::{check_all_auth, check_auth};
 pub use catalog::{

@@ -71,10 +71,6 @@ pub(crate) const UNTRUSTED_SYMLINK_NOTICE: &str = "refusing to follow a symlink 
 #[cfg(unix)]
 const OPERATOR_MAX_SYMLINKS: u32 = 40;
 
-// ---------------------------------------------------------------------------
-// clean_fname / sanitize_path / unsafe_symlink
-// ---------------------------------------------------------------------------
-
 /// clean_fname: collapse "//", "./", trailing "/." (and ".." handling per flags).
 ///
 /// `collapse_dot_dot` selects `CFN_COLLAPSE_DOT_DOT_DIRS`; without it the
@@ -392,10 +388,6 @@ fn for_each_dir_element<'a>(path: &'a [u8], mut visit: impl FnMut(&'a [u8]) -> b
 	&path[pos..]
 }
 
-// ---------------------------------------------------------------------------
-// --confine-root
-// ---------------------------------------------------------------------------
-
 /// `p` names an fd-pin namespace (`/dev/fd`, `/dev/std{in,out,err}`,
 /// `/proc/{self,<pid>}/fd`): returns the part after the pin directory (empty
 /// for the directory itself, else starting with `/`).
@@ -637,10 +629,6 @@ fn read_pin(_pin: &[u8]) -> Option<Vec<u8>> {
 pub(crate) fn within_confine(path: &Path, confine: &Path) -> bool {
 	!outside_confinement(&path_bytes(path), &path_bytes(confine), true)
 }
-
-// ---------------------------------------------------------------------------
-// The trusted-owner walk
-// ---------------------------------------------------------------------------
 
 /// The error payload of a symlink refused by the trusted-owner walk. Its
 /// `io::Error` has ELOOP's kind; [`os_errno`] maps it back to `ELOOP`.

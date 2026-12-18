@@ -1410,10 +1410,6 @@ export async function findUniqueWorkspaceSuffixWithGlobForTest(
 	return findUniqueWorkspaceSuffixWithGlob(rawPath, cwd, signal, globImpl);
 }
 
-// =============================================================================
-// Tool-scope resolution (search/ast tools)
-// =============================================================================
-
 /** Local file materialized from a readable external URL for shared tool-scope resolution. */
 export interface ResolvedExternalSearchUrl {
 	/** Absolute or cwd-relative file path to search. */

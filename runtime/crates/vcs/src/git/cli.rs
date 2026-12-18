@@ -671,10 +671,6 @@ async fn terminate(child: &mut tokio::process::Child) {
 	let _ = tokio::time::timeout(TERMINATE_GRACE, child.wait()).await;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Network operations (public API)
-// ═══════════════════════════════════════════════════════════════════════════
-
 impl GitRepo {
 	/// Push the current branch (branch-scoped: never follows tags).
 	///

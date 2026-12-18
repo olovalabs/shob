@@ -277,8 +277,6 @@ fn bytes_to_os(bytes: &[u8]) -> OsString {
 	}
 }
 
-// ── Exclusion patterns ────────────────────────────────────────────────────────
-
 /// `--exclude`/`-X` patterns. As in GNU, a pattern excludes a file when it
 /// matches the whole path or any part of it after a `/`.
 #[derive(Default)]
@@ -311,8 +309,6 @@ impl Exclude {
 			.any(|pattern| suffixes.iter().any(|suffix| pattern.matches(suffix)))
 	}
 }
-
-// ── Traversal ─────────────────────────────────────────────────────────────────
 
 /// fts symlink handling: `-P`, `-D`/`-H`, `-L`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -811,8 +807,6 @@ fn show_date(out: &mut Vec<u8>, time: Option<(i64, i64)>, format: &str, zone: &T
 		out.extend_from_slice(seconds.format_into(&mut NumBuffer::new()).as_bytes());
 	}
 }
-
-// ── Main ──────────────────────────────────────────────────────────────────────
 
 /// Reads all of `name` (`-` is standard input) for `-X` and `--files0-from`.
 fn read_input(host: &mut Host, name: &OsStr) -> io::Result<Vec<u8>> {

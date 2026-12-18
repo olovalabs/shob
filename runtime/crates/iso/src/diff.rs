@@ -90,8 +90,6 @@ async fn is_git_tree(merged: &Path) -> bool {
 		.is_ok()
 }
 
-// ─── git mode ───────────────────────────────────────────────────────────────
-
 async fn git_diff(merged: &Path) -> IsoResult<Diff> {
 	// `--no-color`: keep ANSI out of patch text.
 	// No `--binary`: we *want* git's `Binary files … differ` placeholder
@@ -249,8 +247,6 @@ fn parse_git_diff(blob: &[u8]) -> Vec<FileChange> {
 	flush(&mut buf, &mut header_path, &mut header_kind, &mut header_binary, &mut out);
 	out
 }
-
-// ─── plain mode ─────────────────────────────────────────────────────────────
 
 async fn walk_diff(lower: &Path, merged: &Path) -> IsoResult<Diff> {
 	let lower = lower.to_path_buf();

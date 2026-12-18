@@ -111,7 +111,6 @@ export class HookToolWrapper<TParameters extends TSchema = TSchema, TDetails = u
 				context?.addAdditionalContext?.(pendingAdditionalContext);
 			}
 
-			// Apply modifications if any
 			if (resultResult?.content !== undefined || resultResult?.details !== undefined) {
 				return {
 					content: resultResult.content ?? result.content,

@@ -133,8 +133,6 @@ fn filter_kubectl(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> String
 	}
 }
 
-// ── kubectl JSON compaction ──────────────────────────────────────────────────
-
 /// Returns true when the `kubectl get` output is structured JSON or YAML
 /// (i.e. `-o json` single-object or `-o yaml`) rather than a tabular listing.
 /// Used to avoid rewriting manifests as a fake row-count table.
@@ -992,8 +990,6 @@ mod tests {
 		assert_eq!(filter(&helm_ctx, &input, 1).text, input);
 	}
 
-	// ── kubectl JSON tests ───────────────────────────────────────────────
-
 	#[test]
 	fn compacts_kubectl_get_pods_json() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
@@ -1146,8 +1142,6 @@ mod tests {
 		assert_eq!(out, input, "helm template output must be preserved verbatim");
 	}
 
-	// ── Attached -o format tests ────────────────────────────────────────────
-
 	#[test]
 	fn kubectl_get_ojson_attached_preserves_json() {
 		// `-ojson` (no space, no `=`) must be treated as `-o json`.
@@ -1230,8 +1224,6 @@ mod tests {
 		assert!(out.contains("rows"), "-owide is a table format and must be compacted, got: {out}");
 	}
 
-	// ── Global normalized log dedup tests ───────────────────────────────
-
 	#[test]
 	fn dedups_non_consecutive_log_lines_globally() {
 		let input = "ready\nstarting\nready\nstarting\nready\ndone\n";
@@ -1259,8 +1251,6 @@ mod tests {
 		);
 	}
 
-	// ── kubectl uncovered subcommands tests ───────────────────────────────
-
 	#[test]
 	fn kubectl_apply_output_condensed() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
@@ -1275,8 +1265,6 @@ mod tests {
 			"kubectl apply output should be head/tail condensed: {out}"
 		);
 	}
-
-	// ── helm glog strip tests ───────────────────────────────────────────
 
 	#[test]
 	fn helm_list_strips_glog_warning_lines() {
@@ -1303,8 +1291,6 @@ mod tests {
 		);
 		assert!(out.contains("NAME: my-release"), "release info should be preserved: {out}");
 	}
-
-	// ── Blocking-issue regression tests ─────────────────────────────────
 
 	#[test]
 	fn docker_logs_preserves_blank_lines() {

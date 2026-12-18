@@ -47,7 +47,6 @@ export async function collectSystemInfo(): Promise<SystemInfo> {
 		// Keep debug report collection best-effort when CPU probing fails.
 	}
 
-	// Try to get shell from environment
 	const shell = Bun.env.SHELL ?? Bun.env.ComSpec ?? "unknown";
 	const terminal = Bun.env.TERM_PROGRAM ?? Bun.env.TERM ?? undefined;
 

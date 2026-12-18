@@ -1321,8 +1321,6 @@ impl<'s> Ctx<'s> {
 		}
 	}
 
-	// ---- messages -------------------------------------------------------
-
 	/// zsh `zerr`: report unless an error is already pending; sets the
 	/// error flag.
 	pub(super) fn zerr(&mut self, msg: Vec<u8>) {

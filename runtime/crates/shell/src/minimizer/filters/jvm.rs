@@ -34,8 +34,6 @@ const fn max_mvn_failing_classes() -> usize {
 	CapClass::Warnings.lines()
 }
 
-// ── Maven line parsers ───────────────────────────────────────────────────────
-
 /// Maven messages with a recognized level prefix.
 #[derive(Clone, Copy)]
 enum MavenMessage<'a> {
@@ -194,8 +192,6 @@ fn normalize_java_diagnostic(payload: &str) -> Cow<'_, str> {
 	}
 }
 
-// ── Dispatch ─────────────────────────────────────────────────────────────────
-
 /// True for every Maven/Gradle program token, regardless of subcommand.
 ///
 /// The active phase is decided inside [`filter`] by re-tokenizing the raw
@@ -259,8 +255,6 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, _exit_code: i32) -> Minimizer
 	}
 }
 
-// ── Gradle dispatch ──────────────────────────────────────────────────────────
-
 /// Gradle/`gradlew` entry. Strips ANSI/`\r` progress first (gradle captures
 /// carry both), then routes by task. Verbose flags
 /// (`--stacktrace`/`--info`/`--debug`/`--full-stacktrace`) bypass filtering —
@@ -315,8 +309,6 @@ fn has_verbose_flag(command: &str) -> bool {
 fn is_quiet(command: &str) -> bool {
 	arg_tokens(command).any(|a| a == "-q" || a == "--quiet")
 }
-
-// ── Phase detection ─────────────────────────────────────────────────────────
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum MvnPhase {
@@ -424,8 +416,6 @@ pub fn detect_phase(command: &str) -> MvnPhase {
 	}
 }
 
-// ── Stack-frame deny-list ────────────────────────────────────────────────────
-
 const FRAMEWORK_FRAME_PREFIXES: &[&str] = &[
 	"at org.junit.",
 	"at junit.",
@@ -478,8 +468,6 @@ fn is_per_test_subline(message: MavenMessage<'_>) -> bool {
 	matches!(message, MavenMessage::Error(body) if body.contains("<<< FAILURE!") || body.contains("<<< ERROR!"))
 }
 
-// ── English-footer guard ────────────────────────────────────────────────────
-
 fn has_english_footer(stripped: &str) -> bool {
 	stripped.lines().any(|l| {
 		let t = l.trim();
@@ -531,8 +519,6 @@ fn keep_outside_block(line: &str, message: MavenMessage<'_>) -> bool {
 		_ => line.starts_with("[ERROR]"),
 	}
 }
-
-// ── Surefire block filter ───────────────────────────────────────────────────
 
 /// Shared state machine driving the inner Surefire block + failure-trail
 /// behaviour for `filter_surefire` and `filter_package`. Each filter wraps it
@@ -903,8 +889,6 @@ fn filter_maven_with_cap(raw: &str, cap: usize, goal: MavenGoal) -> String {
 	out
 }
 
-// ── Compile filter ──────────────────────────────────────────────────────────
-
 /// Buffered single-pass filter for `mvn compile` / `test-compile`.
 ///
 /// Keeps module banners, `[INFO] Building …`, `[INFO] BUILD …`, totals, finish
@@ -971,8 +955,6 @@ pub fn filter_compile(raw: &str) -> String {
 	out
 }
 
-// ── Package filter ──────────────────────────────────────────────────────────
-
 /// Buffered single-pass filter for `mvn package`/`install`/`verify`/`deploy`.
 ///
 /// Mode toggle: starts in compile mode, switches to Surefire when a
@@ -983,8 +965,6 @@ pub fn filter_compile(raw: &str) -> String {
 pub fn filter_package(raw: &str) -> String {
 	filter_maven_with_cap(raw, max_mvn_failing_classes(), MavenGoal::Package)
 }
-
-// ── Quiet-mode filter ───────────────────────────────────────────────────────
 
 /// Filter for `mvn -q` invocations.
 ///
@@ -1115,8 +1095,6 @@ fn is_info_dash_banner(line: &str) -> bool {
 // and `\r` progress redraws, so every entry point strips ANSI first.
 // ═══════════════════════════════════════════════════════════════════════════
 
-// ── Gradle shared patterns ───────────────────────────────────────────────────
-
 /// Recognizes Gradle task-progress lines starting with `> Task :`.
 fn is_gradle_task_line(line: &str) -> bool {
 	line.starts_with("> Task :")
@@ -1139,8 +1117,6 @@ fn is_gradle_build_status(line: &str) -> bool {
 fn is_gradle_actionable(line: &str) -> bool {
 	take_digits(line).is_some_and(|(_, rest)| rest.starts_with(" actionable task"))
 }
-
-// ── Task detection ───────────────────────────────────────────────────────────
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum GradleTask {
@@ -1862,8 +1838,6 @@ fn filter_gradle_dependencies(input: &str) -> String {
 	result.trim_end().to_string()
 }
 
-// ── Other-task filter (light Build-style strip) ──────────────────────────────
-
 /// Filter for gradle tasks that match no specialised category (rtk ran these as
 /// raw passthrough). A light Build-style daemon/progress/`> Task :` strip is
 /// strictly better than rtk's raw passthrough while keeping every non-noise
@@ -2110,8 +2084,6 @@ mod tests {
 		assert!(!is_quiet("mvn -quiet test"));
 		assert!(!is_quiet("mvn -B test"));
 	}
-
-	// ── Verbose bypass ───────────────────────────────────────────────────────
 
 	#[test]
 	fn verbose_flags_force_passthrough() {
@@ -2682,8 +2654,6 @@ mod tests {
 			"unclassified ERROR line preserved; got:\n{o}"
 		);
 	}
-
-	// ── Dispatch smoke tests ─────────────────────────────────────────────────
 
 	#[test]
 	fn dispatch_supports_all_jvm_programs() {
@@ -3326,8 +3296,6 @@ mod tests {
 		assert!(!o.contains("> Task :"), "tasks stripped; got:\n{o}");
 	}
 
-	// ── Gradle dispatch smoke tests ─────────────────────────────────────────
-
 	#[test]
 	fn gradle_dispatch_test_task_routes_to_test_filter() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
@@ -3340,10 +3308,6 @@ mod tests {
 		assert!(out.text.contains("t2 FAILED"), "failing test kept; got:\n{}", out.text);
 		assert!(!out.text.contains("PASSED"), "passing stripped; got:\n{}", out.text);
 	}
-
-	// ═══════════════════════════════════════════════════════════════════════
-	// SPRING BOOT RUN TESTS
-	// ═══════════════════════════════════════════════════════════════════════
 
 	#[test]
 	fn spring_boot_keeps_startup_summary_and_errors() {

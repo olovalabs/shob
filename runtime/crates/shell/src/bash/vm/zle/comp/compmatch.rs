@@ -78,8 +78,6 @@ pub(crate) const PP_UPPER: i32 = 12;
 /// zsh `PP_RANGE`: `a-z` in a class string.
 pub(crate) const PP_RANGE: u8 = 21;
 
-// ---- C-string helpers ------------------------------------------------------
-
 /// The byte at `i`, 0 outside `s` (zsh's NUL).
 const fn at(s: &[u8], i: isize) -> u8 {
 	if i < 0 { 0 } else { tok::at(s, i as usize) }
@@ -216,8 +214,6 @@ fn zlelineasstring(line: &[u32]) -> Vec<u8> {
 	tok::metafy(&raw)
 }
 
-// ---- matchers -------------------------------------------------------------
-
 /// zsh `cpatterns_same`: whether two pattern lists are the same.
 fn cpatterns_same(a: &[Cpattern], b: &[Cpattern]) -> bool {
 	a == b
@@ -288,8 +284,6 @@ pub fn update_bmatchers(c: &mut Comp) {
 		}
 	}
 }
-
-// ---- clines ----------------------------------------------------------------
 
 /// Allocate a cline, from `freecl` first (zsh's `get_cline`/`cp_cline`
 /// allocation).
@@ -452,9 +446,6 @@ fn set_llen(c: &mut Comp, x: Cl, v: i32) {
 		s.truncate(usize::try_from(v).unwrap_or(0));
 	}
 }
-
-// ---- building the match
-// ------------------------------------------------------
 
 /// zsh `start_match`.
 fn start_match(c: &mut Comp) {
@@ -631,9 +622,6 @@ fn add_match_sub(
 		}
 	}
 }
-
-// ---- match_str
-// ----------------------------------------------------------------
 
 /// zsh `match_str`: whether the line string `l` matches the word `w`
 /// with the matchers in `mstack` (from the ends backwards with `sfx`).
@@ -1467,9 +1455,6 @@ pub(crate) fn comp_match_word(
 	Some(r)
 }
 
-// ---- pattern matching
-// -----------------------------------------------------------
-
 /// zsh `pattern_match1`: whether `p` matches the character `c`; for an
 /// equivalence class 1 + the index into it. `mtp` gets the match type
 /// (0 or a `PP_*` code).
@@ -1590,9 +1575,6 @@ pub fn pattern_match_full(p: &[Cpattern], s: &[u8], wp: &[Cpattern], ws: &[u8]) 
 	}
 	true
 }
-
-// ---- bld_parts
-// --------------------------------------------------------------------
 
 /// zsh `bld_parts`: split the `len` bytes of `s` into clines at the
 /// anchors of `r:|x=*`-like `bmatchers`; `plen` line characters matched

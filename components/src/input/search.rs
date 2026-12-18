@@ -224,7 +224,6 @@ impl SearchPanel {
             let _subscriptions =
                 vec![
                     cx.subscribe(&search_input, |this: &mut Self, _, ev: &InputEvent, cx| {
-                        // Handle search input changes
                         match ev {
                             InputEvent::Change => {
                                 this.update_search_query(cx);

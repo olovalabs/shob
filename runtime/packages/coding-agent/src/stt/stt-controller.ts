@@ -290,8 +290,6 @@ export class STTController {
 		else await this.#stopStreaming(options);
 	}
 
-	// ── Buffered cloud transcription ────────────────────────────────
-
 	#startBuffered(editor: SttTarget, options: SttCallbacks, model: Model<Api>): void {
 		this.#streamEditor = editor;
 		this.#streamCallbacks = options;
@@ -428,8 +426,6 @@ export class STTController {
 		this.#streamAbort = null;
 		this.#streamUtterance = "";
 	}
-
-	// ── Live streaming ──────────────────────────────────────────────
 
 	/** Segment text gets a leading space once a prior segment is committed, so
 	 *  phrases join naturally; the first phrase is inserted at the cursor as-is. */

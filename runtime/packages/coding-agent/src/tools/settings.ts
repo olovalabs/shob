@@ -424,10 +424,6 @@ export const cfgReadToolResultPreview = register({
 	},
 });
 
-// ────────────────────────────────────────────────────────────────────────
-// Tools
-// ────────────────────────────────────────────────────────────────────────
-
 // Tool approval policies
 export const cfgToolsApproval = register({
 	id: "tools.approval",

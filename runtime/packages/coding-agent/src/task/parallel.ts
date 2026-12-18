@@ -65,7 +65,6 @@ export async function mapWithConcurrencyLimit<T, R>(
 		}
 	};
 
-	// Create worker pool
 	const workers = Array(limit)
 		.fill(null)
 		.map(() => worker());

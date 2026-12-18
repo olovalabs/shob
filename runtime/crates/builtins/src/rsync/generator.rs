@@ -581,8 +581,6 @@ impl<'a> Gen<'a> {
 		}
 	}
 
-	// ----- small helpers -------------------------------------------------------------
-
 	fn info(&self, flag: Info) -> u8 {
 		self.log.levels().info(flag)
 	}
@@ -847,8 +845,6 @@ impl<'a> Gen<'a> {
 		}
 	}
 
-	// ----- the receiver side channel -----------------------------------------------
-
 	/// wait_for_receiver: handles the next item from the receiver (one message, a
 	/// phase end, or one more file list). Pipe input already read is handled without
 	/// any I/O; otherwise the generator refills like upstream's `perform_io`.
@@ -1045,8 +1041,6 @@ impl<'a> Gen<'a> {
 		self.active_bytes += file.size as i64;
 		Ok(())
 	}
-
-	// ----- phases --------------------------------------------------------------------
 
 	fn check_for_finished_files(&mut self, check_redo: bool) -> Result<(), RsyncError> {
 		loop {
@@ -1340,8 +1334,6 @@ impl<'a> Gen<'a> {
 		}
 	}
 
-	// ----- directory touch-up ------------------------------------------------------
-
 	fn touch_up_all_dirs(&mut self) -> Result<(), RsyncError> {
 		if self.inc() {
 			for dir_idx in 0..self.flists.dir_count() {
@@ -1404,8 +1396,6 @@ impl<'a> Gen<'a> {
 		}
 		Ok(())
 	}
-
-	// ----- itemize -------------------------------------------------------------------
 
 	/// Upstream itemize(): computes the ITEM_REPORT_* bits against `sx` (statret >= 0)
 	/// and, when significant, sends ndx + iflags (+ basis type, xname, xattr request).

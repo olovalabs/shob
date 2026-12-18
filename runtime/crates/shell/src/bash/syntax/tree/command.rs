@@ -157,8 +157,6 @@ command_kinds!(
 	AnonFunc: AnonFunc => AnonFunc,
 );
 
-// ─── building ──────────────────────────────────────────────────────────
-
 impl Tree {
 	/// A command running `payload` with redirections `redirs`.
 	pub fn command(&mut self, span: Span, payload: Payload, redirs: &[Id<RedirS>]) -> Id<CommandS> {
@@ -472,8 +470,6 @@ impl Tree {
 const fn for_node(var_span: Span, has_words: bool) -> Node {
 	Node { flags: flag(has_words, HAS_WORDS), ..Node::spanning(K::For, var_span) }
 }
-
-// ─── reading ───────────────────────────────────────────────────────────
 
 impl<'t> Command<'t> {
 	pub fn id(self) -> NodeId {

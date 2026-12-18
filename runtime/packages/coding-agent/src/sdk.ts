@@ -682,7 +682,6 @@ function applyMCPEnvironment(result: { exaApiKeys: string[] }): void {
 	}
 }
 
-// Types
 export interface CreateAgentSessionOptions {
 	/** Working directory for project-local discovery. Default: getProjectDir() */
 	cwd?: string;
@@ -1313,8 +1312,6 @@ export {
 	WriteTool,
 };
 
-// Helper Functions
-
 // Discovery Functions
 
 export { discoverAuthStorage };
@@ -1484,8 +1481,6 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		tools: promptTools,
 	});
 }
-
-// Internal Helpers
 
 function createCustomToolContext(ctx: ExtensionContext): CustomToolContext {
 	return {
@@ -3400,7 +3395,6 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				}
 				applyMCPEnvironment(mcpResult);
 
-				// Log MCP errors
 				for (const { path, error } of mcpResult.errors) {
 					logger.error("MCP tool load failed", { path, error });
 				}

@@ -1791,8 +1791,6 @@ mod tests {
 		assert_eq!(find(&entries, "sub").flags & FLAG_CONTENT_DIR, FLAG_CONTENT_DIR);
 	}
 
-	// ---- encode/decode round trips across protocols ----
-
 	fn sample_entries(v: u32) -> Vec<FileEntry> {
 		let mut out = Vec::new();
 		let mut dir = entry(".", S_IFDIR | 0o755);
@@ -2262,8 +2260,6 @@ mod tests {
 		// "rel"; the root is stripped only after sorting.
 		assert_eq!(names(&list), ["rel", "tmp", "tmp/x"]);
 	}
-
-	// ---- ordering and cleaning ----
 
 	#[test]
 	fn sort_order_matches_reference() {

@@ -42,10 +42,6 @@ export class CliUsageError extends Error {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Flag & Arg descriptors
-// ---------------------------------------------------------------------------
-
 export interface FlagDescriptor<K extends "string" | "boolean" | "integer" = "string" | "boolean" | "integer"> {
 	kind: K;
 	description?: string;
@@ -128,10 +124,6 @@ export interface ParseOutput<
 	args: ArgValues<A>;
 	argv: string[];
 }
-
-// ---------------------------------------------------------------------------
-// Command base class
-// ---------------------------------------------------------------------------
 
 export interface CommandMetadata {
 	description?: string;
@@ -220,7 +212,6 @@ export abstract class Command {
 			}
 		})();
 
-		// Convert raw values to proper types and validate
 		const flags: Record<string, unknown> = {};
 		for (const [name, desc] of Object.entries(flagDefs)) {
 			const raw = rawValues[name];
@@ -240,7 +231,6 @@ export abstract class Command {
 			} else {
 				// string
 				const val = raw !== undefined && typeof raw !== "boolean" ? raw : (desc.default ?? undefined);
-				// Validate options constraint
 				if (val !== undefined && desc.options && !Array.isArray(val)) {
 					if (!desc.options.includes(val as string)) {
 						throw new CliUsageError(
@@ -250,7 +240,6 @@ export abstract class Command {
 				}
 				flags[name] = val;
 			}
-			// Validate required
 			if (desc.required && flags[name] === undefined) {
 				throw new CliUsageError(`Missing required flag: --${name}`);
 			}
@@ -269,11 +258,9 @@ export abstract class Command {
 				args[argName] = val;
 				posIdx++;
 			}
-			// Validate required
 			if (desc.required && args[argName] === undefined) {
 				throw new CliUsageError(`Missing required argument: ${argName}`);
 			}
-			// Validate options constraint
 			const argVal = args[argName];
 			if (argVal !== undefined && desc.options && typeof argVal === "string") {
 				if (!desc.options.includes(argVal)) {
@@ -287,10 +274,6 @@ export abstract class Command {
 		return { flags, args, argv: positionals } as never;
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Help rendering
-// ---------------------------------------------------------------------------
 
 /** Render full root help: header, default command details, subcommand list. */
 export function renderRootHelp(config: CliConfig<CommandMetadata>): void {
@@ -401,10 +384,6 @@ function renderCommandBody(lines: string[], command: CommandMetadata): void {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// CLI entry point
-// ---------------------------------------------------------------------------
-
 /** A lazily-loaded command: canonical name, loader, and optional aliases. */
 export interface CommandEntry {
 	name: string;
@@ -476,7 +455,6 @@ export async function run(opts: RunOptions): Promise<void> {
 		return;
 	}
 
-	// Find command by name or alias
 	const entry = findEntry(opts.commands, commandId);
 
 	if (!entry) {

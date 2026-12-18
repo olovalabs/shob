@@ -5,10 +5,6 @@
 import { configureCredentialRedaction } from "@shob/ai/providers/transform-messages";
 import { effect, register } from "../config/registry";
 
-// ────────────────────────────────────────────────────────────────────────
-// Providers
-// ────────────────────────────────────────────────────────────────────────
-
 export const SECRETS_MODES = ["auto", "on", "off"] as const;
 export type SecretsMode = (typeof SECRETS_MODES)[number];
 

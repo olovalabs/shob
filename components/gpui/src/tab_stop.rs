@@ -417,7 +417,6 @@ mod tests {
         let result = tab_index_map.next(Some(&tab_non_stop_1.id)).unwrap();
         assert_eq!(result.id, tab_stop_2.id);
 
-        // Check that we skip over non-stop tabs
         let tab_stop_0 = FocusHandle::new(&focus_map).tab_stop(true).tab_index(0);
         let tab_non_stop_0 = FocusHandle::new(&focus_map).tab_stop(false).tab_index(0);
         tab_index_map.insert(&tab_stop_0);

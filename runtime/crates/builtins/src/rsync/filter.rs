@@ -782,8 +782,6 @@ impl Filters {
 		if self.cfg.am_sender { Side::Sender } else { Side::Receiver }
 	}
 
-	// ----- diagnostics -----
-
 	fn who(&self) -> &'static str {
 		self.cfg.role.name()
 	}
@@ -860,8 +858,6 @@ impl Filters {
 			ListRef::Slot(i) => self.slots.get_mut(i).and_then(Option::as_mut).map(|s| &mut s.list),
 		}
 	}
-
-	// ----- parsing -----
 
 	/// Parses rule text (one rule, or several when the template splits words).
 	fn parse_str(
@@ -1496,8 +1492,6 @@ impl Filters {
 		Ok(())
 	}
 
-	// ----- per-directory merge files -----
-
 	/// Sets the absolute filter directory (always ending in `/`).
 	fn set_filter_dir(&mut self, dir: &[u8]) {
 		let joined = if dir.first() == Some(&b'/') {
@@ -1979,8 +1973,6 @@ fn describe_match(rule: &Rule, list_type: &[u8]) -> FilterMatch {
 	FilterMatch { verdict, pattern, list_type: list_type.to_vec() }
 }
 
-// ----- implied includes -----
-
 /// The receiver's record of what it asked the sender for (upstream
 /// `implied_filter_list`): every file-list name must match one of these, and directories
 /// that only lead to requested names are marked implied (never content).
@@ -2265,8 +2257,6 @@ impl ImpliedFilters {
 		parent_match
 	}
 }
-
-// ----- small helpers -----
 
 fn count_slashes(s: &[u8]) -> u32 {
 	s.iter().filter(|&&b| b == b'/').count() as u32

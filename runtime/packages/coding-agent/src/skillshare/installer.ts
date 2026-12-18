@@ -44,8 +44,6 @@ import { readTar } from "./tar";
 const EXACT_VERSION_RE = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
 const INFO_VERSION_LIMIT = 20;
 
-// ─── Resolution ───────────────────────────────────────────────────────────────
-
 export interface SkillResolution {
 	version: string;
 	summary: SkillVersionSummary;
@@ -86,8 +84,6 @@ function versionWarnings(id: string, summary: SkillVersionSummary): string[] {
 	if (summary.deprecated) warnings.push(`${id}@${summary.version} is deprecated: ${summary.deprecated}`);
 	return warnings;
 }
-
-// ─── Store ────────────────────────────────────────────────────────────────────
 
 /** SRI `sha512-<base64>` of a tarball. */
 export function computeIntegrity(bytes: Uint8Array): string {
@@ -187,8 +183,6 @@ async function pruneReleased(
 		}
 	}
 }
-
-// ─── Install / update / uninstall ─────────────────────────────────────────────
 
 export interface ScriptApprovalRequest {
 	id: string;
@@ -497,8 +491,6 @@ export async function listInstalledSkills(cwd: string): Promise<InstalledSkillIn
 	return out;
 }
 
-// ─── Formatting ───────────────────────────────────────────────────────────────
-
 /** Styling hooks so the same text renders colored in a terminal and plain in the TUI. */
 export interface SkillOutputPaint {
 	name(text: string): string;
@@ -610,8 +602,6 @@ export function formatInstalledSkills(skills: InstalledSkillInfo[], paint: Skill
 		})
 		.join("\n");
 }
-
-// ─── CLI entry points (exit codes) ────────────────────────────────────────────
 
 async function confirmScriptsOnTty(request: ScriptApprovalRequest): Promise<boolean> {
 	const listing = formatScriptApproval(request);

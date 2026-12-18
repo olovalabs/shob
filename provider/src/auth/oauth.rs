@@ -66,7 +66,6 @@ pub fn build_authorization_url(
         query_params.push(format!("code_challenge_method={}", pkce.method));
     }
 
-    // Provider-specific authorization parameters
     match spec.id.as_str() {
         "openai-codex" => {
             query_params.push("id_token_add_organizations=true".to_string());
@@ -215,10 +214,8 @@ pub fn run_interactive_oauth(
 
     on_auth_url(&auth_url, instructions);
 
-    // Try to open system browser automatically
     let _ = open_browser(&auth_url);
 
-    // Wait for the browser redirect callback
     let callback = callback_server.wait_for_callback(Duration::from_secs(300))?;
 
     if let Some(err) = callback.error {
@@ -230,7 +227,6 @@ pub fn run_interactive_oauth(
         .code
         .ok_or_else(|| "No authorization code returned from OAuth callback".to_string())?;
 
-    // Exchange authorization code for token
     let tokens = exchange_auth_code(
         spec,
         &code,

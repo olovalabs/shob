@@ -3,10 +3,6 @@ import { formatMoreItems } from "../../utils/render-utils";
 import { pluralize } from "@shob/utils";
 import { replaceTabs } from "../../utils/text-width";
 
-// =============================================================================
-// Types
-// =============================================================================
-
 /** Lifecycle state of a todo item. */
 export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
 

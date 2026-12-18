@@ -36,10 +36,6 @@ export function setCursorProviderModule(module: Pick<typeof CursorProvider, "str
 	cursorStreamOverride = module.streamCursor;
 }
 
-// ---------------------------------------------------------------------------
-// Stream forwarding / error helpers
-// ---------------------------------------------------------------------------
-
 const STREAM_IDLE_TIMEOUT_ERROR = "Provider stream stalled while waiting for the next event";
 const STREAM_FIRST_EVENT_TIMEOUT_ERROR = "Provider stream timed out while waiting for the first event";
 
@@ -198,10 +194,6 @@ function createProviderStreamError<TApi extends Api>(
 		timestamp: Date.now(),
 	};
 }
-
-// ---------------------------------------------------------------------------
-// Provider stream wrapper
-// ---------------------------------------------------------------------------
 
 /**
  * Wraps a provider stream whose module loads on first call.

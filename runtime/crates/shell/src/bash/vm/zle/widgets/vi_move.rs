@@ -56,8 +56,6 @@ fn negated(ed: &mut Editor, f: impl FnOnce(&mut Editor) -> i32) -> i32 {
 	r
 }
 
-// ---- characters and lines ---------------------------------------------------
-
 /// zsh `viforwardchar`: `zmult` characters right within the line (not
 /// onto its end in command mode, unless an operator reads its range).
 pub fn vi_forward_char(ed: &mut Editor) -> i32 {
@@ -282,8 +280,6 @@ pub fn vidownlineorhistory(zw: &mut Zw<'_, '_>) -> WResult {
 	WResult::Done(0)
 }
 
-// ---- finds ------------------------------------------------------------------
-
 /// zsh `vifindchar(repeat)`: to the `zmult`-th [`ViState::vfindchar`]
 /// in [`ViState::vfinddir`] on the line (before or after it per
 /// [`ViState::tailadd`]); a repeat of `t`/`T` first steps over the
@@ -400,8 +396,6 @@ pub fn virevrepeatfind(zw: &mut Zw<'_, '_>) -> WResult {
 	WResult::Done(vi_rev_repeat_find(&mut zw.zle.vi, zw.ed))
 }
 
-// ---- marks ------------------------------------------------------------------
-
 /// Widget `vi-set-mark` (zsh `visetmark`): mark `a`–`z` here.
 pub fn visetmark(_zw: &mut Zw<'_, '_>) -> WResult {
 	then(Await::Char, |zw, got| {
@@ -476,8 +470,6 @@ pub fn vigotomarkline(_zw: &mut Zw<'_, '_>) -> WResult {
 	})
 }
 
-// ---- visual mode ------------------------------------------------------------
-
 /// zsh `visualmode`: toggle the character-wise region (from the line-wise
 /// one); while an operator reads its range, force a character-wise one.
 pub const fn visual_mode(ed: &mut Editor) -> i32 {
@@ -526,8 +518,6 @@ pub const fn visualmode(zw: &mut Zw<'_, '_>) -> WResult {
 pub const fn visuallinemode(zw: &mut Zw<'_, '_>) -> WResult {
 	WResult::Done(visual_line_mode(zw.ed))
 }
-
-// ---- words ------------------------------------------------------------------
 
 /// zsh `viforwardword`: to the start of the `zmult`-th next word (with
 /// `wordflag`, the end of the last one); a blank line is a word.

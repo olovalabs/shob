@@ -85,8 +85,6 @@ fn iconv_support_matches_platform() {
 const PULL: bool = true;
 const PUSH: bool = false;
 
-// ---- popt semantics ----
-
 #[test]
 fn bundled_short_options_and_counts() {
 	let o = run(&["-avvvz", "a", "b"]);
@@ -237,8 +235,6 @@ fn daemon_options_switch_modes() {
 	assert_eq!(o.dparams, argv(&["a=b"]));
 }
 
-// ---- size arguments ----
-
 #[test]
 fn size_arg_suffixes_and_boundaries() {
 	let size = |s: &str| parse_size_arg(s.as_bytes(), b'b', "max-size", 0, -1, false);
@@ -298,8 +294,6 @@ fn long_size_errors_are_cut_like_err_buf() {
 	let text = msg(&[&format!("--max-size={long}"), "a", "b"]);
 	assert_eq!(text.len(), "rsync: ".len() + 198);
 }
-
-// ---- implications and conflicts ----
 
 #[test]
 fn archive_partial_progress_and_delete_implications() {
@@ -694,8 +688,6 @@ fn safe_arg_filename_rules() {
 	let o = run(&["-s", "a", "b"]);
 	assert_eq!(safe_arg(&o, false, SafeOpt::Filename, b"-a b"), b"./-a b");
 }
-
-// ---- server-side parsing ----
 
 #[test]
 fn server_argv_round_trips() {

@@ -92,28 +92,11 @@ mod tests {
 
             let _len: cocoa::foundation::NSUInteger = msg_send![attr_string, length];
 
-            ///////////////////////////////////////////////////
-            // pasteboard.clearContents();
-
             let rtfd_data = attr_string.RTFDFromRange_documentAttributes_(
                 NSRange::new(0, msg_send![attr_string, length]),
                 nil,
             );
             assert_ne!(rtfd_data, nil);
-            // if rtfd_data != nil {
-            //     pasteboard.setData_forType(rtfd_data, NSPasteboardTypeRTFD);
-            // }
-
-            // let rtf_data = attributed_string.RTFFromRange_documentAttributes_(
-            //     NSRange::new(0, attributed_string.length()),
-            //     nil,
-            // );
-            // if rtf_data != nil {
-            //     pasteboard.setData_forType(rtf_data, NSPasteboardTypeRTF);
-            // }
-
-            // let plain_text = attributed_string.string();
-            // pasteboard.setString_forType(plain_text, NSPasteboardTypeString);
         }
     }
 }

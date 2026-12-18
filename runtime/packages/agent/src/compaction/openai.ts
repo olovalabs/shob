@@ -85,10 +85,6 @@ import contextWindowTruncatedOutputPrompt from "./prompts/context-window-truncat
 
 export * from "./compaction-v2-streaming";
 
-// ============================================================================
-// Public types
-// ============================================================================
-
 export const OPENAI_REMOTE_COMPACTION_PRESERVE_KEY = "openaiRemoteCompaction";
 
 /**
@@ -405,10 +401,6 @@ export interface RemoteCompactionResponse {
 	shortSummary?: string;
 }
 
-// ============================================================================
-// OpenAI provider gating + endpoint resolution
-// ============================================================================
-
 export function shouldUseOpenAiRemoteCompaction(model: Model): boolean {
 	if (model.remoteCompaction?.enabled === false) return false;
 	const compactionApi = model.remoteCompaction?.api ?? model.api;
@@ -471,10 +463,6 @@ function normalizeOpenAiCompactionToolCallId(id: string): string {
 	return `${normalized.callId}|${normalized.itemId ?? normalized.callId}`;
 }
 
-// ============================================================================
-// Preserve-data helpers
-// ============================================================================
-
 export function getPreservedOpenAiRemoteCompactionData(
 	preserveData: Record<string, unknown> | undefined,
 ): OpenAiRemoteCompactionPreserveData | undefined {
@@ -516,10 +504,6 @@ export function withOpenAiRemoteCompactionPreserveData(
 	const { [OPENAI_REMOTE_COMPACTION_PRESERVE_KEY]: _removed, ...rest } = preserveData;
 	return Object.keys(rest).length > 0 ? rest : undefined;
 }
-
-// ============================================================================
-// Input/output filtering for OpenAI compact endpoint
-// ============================================================================
 
 function shouldKeepOpenAiCompactOutputItem(item: Record<string, unknown>): boolean {
 	if (item.type === "compaction" || item.type === "compaction_summary") return true;
@@ -669,10 +653,6 @@ function computerFailureNote(call: Record<string, unknown>, output: string): Rec
 		status: "completed",
 	};
 }
-
-// ============================================================================
-// Native history construction (responses-API shape)
-// ============================================================================
 
 /**
  * Build the OpenAI Responses-API native history array from LLM messages.
@@ -1084,9 +1064,6 @@ export function buildOpenAiNativeHistory(
 	return stripOpenAIResponsesOutputOnlyStatusesForReplay(hoistInterleavedResponsesToolBatchMessages(input));
 }
 
-// ============================================================================
-// Endpoint requests
-// ============================================================================
 export async function requestOpenAiRemoteCompaction(
 	model: Model,
 	apiKey: string,

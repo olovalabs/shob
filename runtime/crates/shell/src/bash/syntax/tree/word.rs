@@ -177,8 +177,6 @@ impl ParamCode {
 	}
 }
 
-// ─── building ──────────────────────────────────────────────────────────
-
 impl Tree {
 	/// A text part of kind `pk` holding `bytes`.
 	pub fn text_part(&mut self, pk: TextPk, bytes: &[u8]) -> Id<PartS> {
@@ -431,8 +429,6 @@ impl Tree {
 		Id::new(self.copy_over(src, p, kids))
 	}
 }
-
-// ─── reading ───────────────────────────────────────────────────────────
 
 impl<'t> Word<'t> {
 	pub fn id(self) -> NodeId {

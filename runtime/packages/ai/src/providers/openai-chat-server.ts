@@ -74,10 +74,6 @@ function rejectUnsupportedExplicitPromptCacheFields(body: unknown): void {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// parseRequest
-// ---------------------------------------------------------------------------
-
 export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 	// The gateway forwards allow-listed request headers (openai-organization,
 	// openai-project, openai-beta, x-stainless-*, …) itself, for the gateway
@@ -436,10 +432,6 @@ function normalizeToolChoice(value: OpenAIChatToolChoice | undefined): ParsedReq
 	return undefined;
 }
 
-// ---------------------------------------------------------------------------
-// encodeResponse (non-streaming)
-// ---------------------------------------------------------------------------
-
 export function encodeResponse(message: AssistantMessage, requestedModelId: string): Record<string, unknown> {
 	const { text, reasoning, toolCalls } = flattenAssistant(message);
 
@@ -562,10 +554,6 @@ function mapFinishReason(reason: StopReason, hasToolCalls: boolean): string {
 function makeId(): string {
 	return `chatcmpl-${randomUUID()}`;
 }
-
-// ---------------------------------------------------------------------------
-// encodeStream (SSE)
-// ---------------------------------------------------------------------------
 
 // Keepalive cadence for the SSE encoder. Some upstreams go silent for minutes
 // mid-stream (e.g. xAI emits a large tool call's arguments only when complete);
@@ -848,10 +836,6 @@ export function encodeStream(
 		},
 	});
 }
-
-// ---------------------------------------------------------------------------
-// formatError
-// ---------------------------------------------------------------------------
 
 /**
  * OpenAI chat-completions error envelope:

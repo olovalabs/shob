@@ -3,10 +3,6 @@ import type { SecretEntry } from "./obfuscator";
 import type { RegistryRevision } from "./registry-revision";
 import { ensureDistinctReplacement, generateDeterministicReplacement, REPLACEMENT_CHARS } from "./replacement";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Placeholder format
-// ═══════════════════════════════════════════════════════════════════════════
-
 const HASH_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 // Base length is sized for ~62 bits of entropy (64 bits of a keyed digest
 // rendered as 12 base36 chars) so unrelated secrets do not collide on a shared

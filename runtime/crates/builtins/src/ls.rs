@@ -758,7 +758,6 @@ pub(crate) fn color_name(
 	target_symlink: Option<&PathData>,
 	wrap: bool,
 ) -> OsString {
-	// Check if the file has capabilities
 	#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
 	{
 		// Skip checking capabilities if LS_COLORS=ca=:
@@ -2603,13 +2602,11 @@ mod tests {
 			line_offset:        0,
 		};
 
-		// Test with adjust = true
 		update_positions(&mut dired, 15, 20, 1);
 		let last_position = dired.dired_positions.last().unwrap();
 		assert_eq!(last_position.start, 25); // 15 + 10 (end of the previous position)
 		assert_eq!(last_position.end, 30); // 20 + 10 (end of the previous position)
 
-		// Test with adjust = false
 		update_positions(&mut dired, 30, 35, 1);
 		let last_position = dired.dired_positions.last().unwrap();
 		assert_eq!(last_position.start, 30);
@@ -2983,12 +2980,10 @@ fn push_basic_escape(buf: &mut String, byte: u8) {
 }
 
 pub fn should_display(entry: &DirEntry, config: &Config) -> bool {
-	// check if hidden
 	if config.files == Files::Normal && is_hidden(entry) {
 		return false;
 	}
 
-	// check if it is among ignore_patterns
 	let options = MatchOptions {
 		// setting require_literal_leading_dot to match behavior in GNU ls
 		require_literal_leading_dot: true,
@@ -4472,7 +4467,6 @@ pub fn uu_app() -> Command {
 				.help("Print help information.")
 				.action(ArgAction::Help),
 		)
-		// Format arguments
 		.arg(
 			Arg::new(options::FORMAT)
 				.long(options::FORMAT)
@@ -4740,7 +4734,6 @@ pub fn uu_app() -> Command {
 				.overrides_with_all([options::TIME, options::time::ACCESS, options::time::CHANGE])
 				.action(ArgAction::SetTrue),
 		)
-		// Hide and ignore
 		.arg(
 			Arg::new(options::HIDE)
 				.long(options::HIDE)
@@ -4763,7 +4756,6 @@ pub fn uu_app() -> Command {
 				.help("Ignore entries which end with ~.")
 				.action(ArgAction::SetTrue),
 		)
-		// Sort arguments
 		.arg(
 			Arg::new(options::SORT)
 				.long(options::SORT)
@@ -5690,9 +5682,7 @@ fn depth_first_list(
 			writeln!(state.out)?;
 			if config.dired {
 				let dir_len = path_data.path().as_os_str().len();
-				// add the //SUBDIRED// coordinates
 				dired::calculate_subdired(dired, dir_len);
-				// Add the padding for the dir name
 				dired::add_dir_name(dired, dir_len);
 			}
 		} else {
@@ -5739,7 +5729,6 @@ fn depth_first_list(
 		(Vec::new(), 0)
 	};
 
-	// Convert those entries to the PathData struct
 	for raw_entry in read_dir.by_ref() {
 		match raw_entry {
 			Ok(dir_entry) => {

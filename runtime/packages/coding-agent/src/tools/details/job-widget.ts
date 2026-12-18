@@ -116,10 +116,6 @@ export interface JobWidgetView {
 	updatedAt: number;
 }
 
-// =============================================================================
-// Glances: the HUD pill, the status line, tooltips
-// =============================================================================
-
 /** A running job's widget, as the HUD and the status line list them. */
 export interface JobWidgetEntry {
 	id: string;

@@ -408,7 +408,6 @@ async function callCodexSearch(
 		throw new SearchProviderError("codex", "Codex API returned no response body", 500);
 	}
 
-	// Parse SSE stream
 	const answerParts: string[] = [];
 	const streamedAnswerParts: string[] = [];
 	const sources: SearchSource[] = [];
@@ -460,7 +459,6 @@ async function callCodexSearch(
 					if (part.type === "output_text" && part.text) {
 						answerParts.push(part.text);
 
-						// Extract sources from url_citation annotations
 						if (part.annotations) {
 							for (const annotation of part.annotations) {
 								if (annotation.type === "url_citation" && annotation.url) {

@@ -46,17 +46,14 @@ fn pane_node_remove_collapses_tree() {
     tree.split(1, 2, 10, gpui::Axis::Horizontal);
     tree.split(2, 3, 11, gpui::Axis::Vertical);
 
-    // Remove 2: the vertical split (2, 3) should collapse to 3
     let tree = tree.remove(2).expect("tree remains");
     assert!(tree.contains(1));
     assert!(!tree.contains(2));
     assert!(tree.contains(3));
 
-    // Remove 3: the horizontal split (1, 3) should collapse to 1
     let tree = tree.remove(3).expect("tree remains");
     assert_eq!(tree, PaneNode::Leaf(1));
 
-    // Remove 1: tree becomes None
     assert!(tree.remove(1).is_none());
 }
 
@@ -66,7 +63,6 @@ fn visual_split_maximize_close_flow() {
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("initial frame");
 
-    // Split vertical
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.split_pane(1, gpui::Axis::Horizontal, window, cx);
     });
@@ -79,7 +75,6 @@ fn visual_split_maximize_close_flow() {
 
     let new_pane_id = app_state.read_with(&cx, |state, _| state.focused_pane_id.unwrap());
 
-    // Toggle maximize
     app_state.update(&mut cx, |state, cx| {
         state.toggle_maximize_pane(new_pane_id, cx);
     });
@@ -90,13 +85,11 @@ fn visual_split_maximize_close_flow() {
     });
     assert_eq!(is_max, Some(new_pane_id));
 
-    // Restore
     app_state.update(&mut cx, |state, cx| {
         state.toggle_maximize_pane(new_pane_id, cx);
     });
     cx.draw_frame().expect("frame restored");
 
-    // Close the new pane
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.close_pane(new_pane_id, window, cx);
     });
@@ -898,7 +891,6 @@ fn dragging_split_terminal_divider_resizes_without_panic() {
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("initial frame");
 
-    // Split vertical
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.split_pane(1, gpui::Axis::Horizontal, window, cx);
     });
@@ -925,20 +917,17 @@ fn reproduce_nested_split_bounds() {
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("initial frame");
 
-    // Split 1 vertically: Left: 1, Right: new (2)
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.split_pane(1, gpui::Axis::Horizontal, window, cx);
     });
     cx.draw_frame().expect("frame after vertical split");
 
-    // Split 1 horizontally: Top-left: 1, Bottom-left: new (3)
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.split_pane(1, gpui::Axis::Vertical, window, cx);
     });
     cx.run_until_parked();
     cx.draw_frame().expect("frame after horizontal split");
 
-    // Check terminal dimensions/bounds for all 3 panes
     let (term1, term2, term3) = app_state.read_with(&cx, |state, cx| {
         let session = &state.active_project().unwrap().sessions[0];
         let t1 = session.panes[0].terminal.read(cx).dimensions();
@@ -947,7 +936,6 @@ fn reproduce_nested_split_bounds() {
         (t1, t2, t3)
     });
 
-    // Ensure no terminal collapsed to height 0 / 1 row
     assert!(term1.1 > 5, "term1 collapsed: {:?}", term1);
     assert!(term2.1 > 5, "term2 collapsed: {:?}", term2);
     assert!(term3.1 > 5, "term3 collapsed: {:?}", term3);
@@ -959,7 +947,6 @@ fn horizontal_then_vertical_nested_split_does_not_collapse() {
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("initial frame");
 
-    // Split 1 horizontally: Top: 1, Bottom: 2
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.split_pane(1, gpui::Axis::Vertical, window, cx);
     });
@@ -967,7 +954,6 @@ fn horizontal_then_vertical_nested_split_does_not_collapse() {
 
     let bottom_id = app_state.read_with(&cx, |state, _| state.focused_pane_id.unwrap());
 
-    // Split bottom vertically: Bottom-left: 2, Bottom-right: 3
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.split_pane(bottom_id, gpui::Axis::Horizontal, window, cx);
     });
@@ -1016,10 +1002,8 @@ fn session_isolation_switch_tabs_keeps_screens_separate() {
         )
     });
     assert_eq!(first_pane_count, 2);
-    // The new session starts on its own full-size screen with one pane.
     assert!(matches!(second_tree, Some(PaneNode::Leaf(_))));
 
-    // Switch back to the first tab: the split is still there.
     app_state.update(&mut cx, |state, cx| {
         state.active_project_mut().unwrap().active_session_idx = 0;
         cx.notify();

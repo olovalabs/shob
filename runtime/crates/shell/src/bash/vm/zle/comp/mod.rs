@@ -145,9 +145,6 @@ pub fn quotestring(s: &[u8], qt: u8, o: crate::bash::vm::zsh::text::QuoteOpts) -
 	q(s, how, o)
 }
 
-// ---- display
-// -------------------------------------------------------------------
-
 /// zsh `listmatches()` as `zrefresh` calls it when a list is to be shown
 /// (the `list_matches` hook of zsh/complete): may wait for a key (the
 /// "do you wish to see all" question, `LISTPROMPT` scrolling), in which
@@ -168,9 +165,6 @@ pub fn listmatches(zw: &mut Zw<'_, '_>) -> WResult {
 		compresult::ilistmatches(zw)
 	}
 }
-
-// ---- shell access
-// -------------------------------------------------------------
 
 /// Run `f` with the shell (options, parameters: an [`Expander`] over the
 /// editing vproc) and the completion state, from a native widget. Inside
@@ -221,8 +215,6 @@ pub fn zterm_size(ex: &mut Expander<'_, '_>) -> (i32, i32) {
 	};
 	(get(ex, b"COLUMNS", 80), get(ex, b"LINES", 24))
 }
-
-// ---- the metafied line ------------------------------------------------------
 
 /// zsh `zlemetaline` with `zlemetacs` and the mark, while completion code
 /// edits the line (`zlemetall` is `s.len()`).

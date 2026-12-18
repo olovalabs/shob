@@ -430,7 +430,6 @@ impl SyntaxHighlighter {
             .compiled
             .as_ref()
             .and_then(|c| c.injection_content_capture_index);
-        // let language_capture_index = self.injection_language_capture_index;
 
         let mut language_name: Option<SharedString> = None;
         let mut content_node = None;
@@ -522,9 +521,7 @@ impl SyntaxHighlighter {
 
         let highlights = self.match_styles(range.clone());
 
-        // let mut iter_count = 0;
         for item in highlights {
-            // iter_count += 1;
             let node_range = &item.range;
             let name = &item.name;
 
@@ -537,7 +534,6 @@ impl SyntaxHighlighter {
             styles.push((node_range, theme.style(name.as_ref()).unwrap_or_default()));
         }
 
-        // If the matched styles is empty, return a default range.
         if styles.len() == 0 {
             return vec![(start_offset..range.end, HighlightStyle::default())];
         }

@@ -47,13 +47,11 @@ export class EpubConverter implements Converter {
 		}
 		const basePath = opfPath.slice(0, opfPath.lastIndexOf("/") + 1);
 		const sections: string[] = [];
-		// Add metadata header
 		const metaLines: string[] = [];
 		for (const key in metadata) {
 			if (metadata[key]) metaLines.push(`**${key}:** ${metadata[key]}`);
 		}
 		if (metaLines.length > 0) sections.push(metaLines.join("\n"));
-		// Convert spine files
 		for (const { attributes } of childElements(firstChild(opf, "spine"), "itemref")) {
 			const href = manifest.get(attributes.idref);
 			if (!href) continue;

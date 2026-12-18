@@ -35,15 +35,11 @@ export async function pruneAbandonedMarketplaceClones(cacheDir: string): Promise
 	}
 }
 
-// ── Types ─────────────────────────────────────────────────────────────
-
 export interface FetchResult {
 	catalog: MarketplaceCatalog;
 	/** For git sources: path to the cloned marketplace directory. */
 	clonePath?: string;
 }
-
-// ── classifySource ────────────────────────────────────────────────────
 
 /**
  * Detects Windows-style absolute paths cross-platform:
@@ -103,8 +99,6 @@ export function classifySource(source: string): MarketplaceSourceType {
 
 	throw new Error(`Unrecognized source format. Did you mean './${source}' (local) or 'owner/repo' (GitHub)?`);
 }
-
-// ── parseMarketplaceCatalog ───────────────────────────────────────────
 
 function assertField(condition: boolean, field: string, filePath: string): asserts condition {
 	if (!condition) {
@@ -176,7 +170,6 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 					filePath,
 				);
 			}
-			// Validate required fields for typed source variants
 			if (typeof p.source === "object" && p.source !== null) {
 				const src = p.source as Record<string, unknown>;
 				const variant = src.source as string;
@@ -221,8 +214,6 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 	// Extra fields are preserved — cast through unknown for type safety
 	return obj as unknown as MarketplaceCatalog;
 }
-
-// ── fetchMarketplace ──────────────────────────────────────────────────
 
 /**
  * Catalog paths tried in priority order: omp-namespaced override first, then
@@ -304,8 +295,6 @@ export async function fetchMarketplace(source: string, cacheDir: string): Promis
 
 	return { catalog };
 }
-
-// ── cloneAndReadCatalog ───────────────────────────────────────────────
 
 /**
  * Clone a git repository and read its marketplace catalog.

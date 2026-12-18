@@ -308,10 +308,6 @@ const fn known(n: u64) -> bool {
 	n < u64::MAX - 1
 }
 
-// ---------------------------------------------------------------------------
-// Columns.
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
 	Source,
@@ -380,10 +376,6 @@ enum HeaderMode {
 	Posix,
 	Output,
 }
-
-// ---------------------------------------------------------------------------
-// Mount table.
-// ---------------------------------------------------------------------------
 
 /// Device number of a mount directory, filled lazily like GNU's `me_dev`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -548,10 +540,6 @@ struct DevList {
 	/// Latest entry per device (`seen_last`).
 	last:    HashMap<Option<u64>, usize>,
 }
-
-// ---------------------------------------------------------------------------
-// Running.
-// ---------------------------------------------------------------------------
 
 /// What `stat` reported for an operand or directory.
 #[derive(Clone, Copy)]

@@ -33,10 +33,6 @@ function rememberCookies(cookies: CookieMap, response: Response): void {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// JWT helpers
-// ---------------------------------------------------------------------------
-
 /**
  * Extract expiry from a JWT. Perplexity tokens generally lack an `exp` claim
  * (their sessions are server-side and effectively non-expiring from the client's
@@ -69,10 +65,6 @@ function jwtToCredentials(jwt: string, email?: string): OAuthCredentials {
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Desktop app extraction
-// ---------------------------------------------------------------------------
-
 /** Read the legacy ai.perplexity.mac app's session; newer Mac apps use a restricted Keychain. */
 async function extractFromNativeApp(): Promise<string | null> {
 	if (os.platform() !== "darwin") return null;
@@ -87,10 +79,6 @@ async function extractFromNativeApp(): Promise<string | null> {
 		return null;
 	}
 }
-
-// ---------------------------------------------------------------------------
-// HTTP email OTP login
-// ---------------------------------------------------------------------------
 
 /**
  * Send email OTP and exchange it for a Perplexity JWT via HTTP endpoints.
@@ -267,10 +255,6 @@ async function httpEmailLogin(ctrl: OAuthController, email?: string): Promise<OA
 	return jwtToCredentials(token, trimmedEmail);
 }
 
-// ---------------------------------------------------------------------------
-// Browser SSO login
-// ---------------------------------------------------------------------------
-
 const SESSION_COOKIE_NAME = "__Secure-next-auth.session-token";
 const PERPLEXITY_BASE_URL = "https://www.perplexity.ai";
 
@@ -333,10 +317,6 @@ async function browserSsoLogin(ctrl: OAuthController): Promise<OAuthCredentials>
 	}
 	return jwtToCredentials(token, email.trim());
 }
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 /** Prefer legacy app borrowing, then offer browser SSO when the host supports it. */
 export async function loginPerplexity(ctrl: OAuthController): Promise<OAuthCredentials> {

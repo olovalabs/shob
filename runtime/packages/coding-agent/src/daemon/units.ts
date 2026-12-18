@@ -599,8 +599,6 @@ export class UnitTable {
 		return this.#starting.size > 0;
 	}
 
-	// ── ops ────────────────────────────────────────────────────────────────
-
 	list(operation: Op<"list">): DaemonResults["list"] {
 		const active: UnitSnapshot[] = [];
 		const terminal: UnitSnapshot[] = [];
@@ -1278,8 +1276,6 @@ export class UnitTable {
 		}
 	}
 
-	// ── creation ───────────────────────────────────────────────────────────
-
 	/** Throw unless the refreshed unit is attached and neither stopping nor terminal. */
 	#assertLive(entry: UnitEntry): void {
 		this.#assertNotDetached(entry);
@@ -1693,8 +1689,6 @@ export class UnitTable {
 		}
 	}
 
-	// ── leases & idle ──────────────────────────────────────────────────────
-
 	#addLease(entry: UnitEntry, connection: UnitConnection): string {
 		const leaseId = crypto.randomUUID();
 		this.#leases.set(leaseId, { entry, connection });
@@ -1810,8 +1804,6 @@ export class UnitTable {
 			);
 		}, at - now);
 	}
-
-	// ── proc supervision ───────────────────────────────────────────────────
 
 	async #launch(entry: UnitEntry): Promise<void> {
 		const runtime = entry.procRuntime!;
@@ -2413,8 +2405,6 @@ export class UnitTable {
 		}
 	}
 
-	// ── restore ────────────────────────────────────────────────────────────
-
 	async #restore(stored: StoredUnit): Promise<void> {
 		const entry = this.#newEntry({
 			id: stored.id,
@@ -2598,8 +2588,6 @@ export class UnitTable {
 		this.#persist(entry);
 		return true;
 	}
-
-	// ── plumbing ───────────────────────────────────────────────────────────
 
 	#context(module: DaemonModule): ModuleContext {
 		let context = this.#contexts.get(module.kind);

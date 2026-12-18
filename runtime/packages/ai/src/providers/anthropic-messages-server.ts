@@ -42,10 +42,6 @@ import type { AuthGatewayStreamControl, AuthGatewayParsedRequest as ParsedReques
 
 export type { ParsedRequest };
 
-// ---------------------------------------------------------------------------
-// Inbound parsing
-// ---------------------------------------------------------------------------
-
 type ImageContentPart = { type: "image"; data: string; mimeType: string };
 
 // Dedup noise from unknown-block-type warnings. Module-scoped so the warn
@@ -505,10 +501,6 @@ function emptyUsage(): AssistantMessage["usage"] {
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Outbound encoding
-// ---------------------------------------------------------------------------
-
 function newMessageId(): string {
 	const hex = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
 	return `msg_${hex}`;
@@ -652,10 +644,6 @@ export function encodeResponse(message: AssistantMessage, requestedModelId: stri
 		usage: encodeUsage(message),
 	};
 }
-
-// ---------------------------------------------------------------------------
-// Streaming encoder
-// ---------------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
 
@@ -1020,10 +1008,6 @@ export function encodeStream(
 		},
 	});
 }
-
-// ---------------------------------------------------------------------------
-// Error envelope
-// ---------------------------------------------------------------------------
 
 /**
  * Anthropic error envelope: `{ type: "error", error: { type, message } }`.

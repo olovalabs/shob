@@ -252,8 +252,6 @@ impl<'a> Writer<'a> {
 		self.out
 	}
 
-	// ── Lines and blocks ──────────────────────────────────────────────────
-
 	fn write_prefix(&mut self, depth: usize, blank: bool) {
 		for entry in &mut self.prefix[..depth] {
 			match entry {
@@ -386,8 +384,6 @@ impl<'a> Writer<'a> {
 		self.flush();
 		self.gap();
 	}
-
-	// ── Inline buffer ─────────────────────────────────────────────────────
 
 	const fn space(&mut self) {
 		if !self.pending_break {
@@ -561,8 +557,6 @@ impl<'a> Writer<'a> {
 			self.pending_space = false;
 		}
 	}
-
-	// ── Elements ──────────────────────────────────────────────────────────
 
 	fn children(&mut self, range: Range<usize>) {
 		self.children_in(range, false);
@@ -1616,8 +1610,6 @@ impl<'a> Writer<'a> {
 		}
 	}
 
-	// ── Admonitions ───────────────────────────────────────────────────────
-
 	/// Write an admonition as a blockquote opened by its bold label: the
 	/// title child when it has one, otherwise the admonition kind.
 	fn admonition(&mut self, el: &'a Element) {
@@ -1655,8 +1647,6 @@ impl<'a> Writer<'a> {
 		self.prefix.pop();
 		self.gap();
 	}
-
-	// ── Lists ─────────────────────────────────────────────────────────────
 
 	fn list(&mut self, el: &'a Element) {
 		let ordered = el.name() == "ol";
@@ -1785,8 +1775,6 @@ impl<'a> Writer<'a> {
 		self.gap();
 		self.write_notes();
 	}
-
-	// ── Tables ────────────────────────────────────────────────────────────
 
 	/// Write a table: as a GFM pipe table when its cells are inline and it is
 	/// rectangular once header column spans are expanded, as a text grid in a

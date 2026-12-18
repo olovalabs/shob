@@ -119,8 +119,6 @@ fn make_fifo(path: &Path) {
 	assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
 }
 
-// ----- in-memory search: rendering, context, limits ------------------------
-
 /// `search` results as `N:text` (match) and `N-text` (context) lines.
 fn lines(content: &str, pattern: &str, multiline: bool, opts: SearchOptions) -> Vec<String> {
 	let engine = Engine::compile(pattern, false, multiline).expect("compile");
@@ -453,8 +451,6 @@ fn scanner_matches_grep_searcher_in_line_mode() {
 	}
 }
 
-// ----- file roots -----------------------------------------------------------
-
 #[tokio::test(flavor = "multi_thread")]
 async fn named_nul_file_finds_text_before_and_after_nul() {
 	let dir = TempDir::new();
@@ -626,8 +622,6 @@ async fn missing_and_special_roots() {
 		assert_eq!(run(&fifo, &options(&engine)).await, GrepResult::default());
 	}
 }
-
-// ----- directory roots ------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn directory_counts_searched_files_and_skips_fifos() {

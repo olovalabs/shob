@@ -237,7 +237,6 @@ function initializeStatsDatabase(database: Database): void {
 	const messagesTableExisted =
 		database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get() !== undefined;
 
-	// Create tables
 	database.run(`
 		CREATE TABLE IF NOT EXISTS messages (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

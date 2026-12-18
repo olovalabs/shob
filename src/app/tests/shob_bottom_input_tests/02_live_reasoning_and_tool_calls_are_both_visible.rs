@@ -886,7 +886,6 @@ fn agent_dynamic_autoscroll_and_user_lock() {
         s.set_chat_mode(id, true, window, cx);
         let pane = s.pane_mut(id).unwrap();
         assert!(pane.chat.list_state.is_following_tail());
-        // Add several messages so the container has scrollable content
         for i in 0..15 {
             pane.chat.messages.push(Arc::new(ChatMessage::new(
                 if i % 2 == 0 {
@@ -909,7 +908,6 @@ fn agent_dynamic_autoscroll_and_user_lock() {
         );
     });
 
-    // Append more content while autoscroll is true
     cx.update_window_entity(&state, |s, _, cx| {
         let pane = s.pane_mut(id).unwrap();
         for i in 15..25 {

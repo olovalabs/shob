@@ -1,6 +1,5 @@
 // Core Agent
 export * from "./agent";
-// Loop functions
 export * from "./agent-loop";
 // Owner-worded tool descriptions a fork sends to share its owner's cached prefix
 export * from "./inherited-tool-descriptions";
@@ -32,5 +31,4 @@ export * from "./tool-context";
 export * from "./tokenizer";
 // Lenient-aware tool argument validation
 export * from "./tool-arguments";
-// Types
 export * from "./types";

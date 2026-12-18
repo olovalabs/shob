@@ -53,8 +53,6 @@ const MAX_GRID_ITEMS = 48;
 /** A letter or digit: what a grid status must not follow to start a word. */
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
-// ── Reading sources ─────────────────────────────────────────────────────────
-
 /** Complete lines a {@link SourceLineReader} read, and whether the source may grow. */
 export interface SourceLines {
 	lines: string[];
@@ -106,8 +104,6 @@ export class SourceLineReader {
 		return { lines, open: chunk.open, end: chunk.end };
 	}
 }
-
-// ── Values and series ───────────────────────────────────────────────────────
 
 /** One key's (or all keys') accumulated matches. */
 export interface WidgetSeries {

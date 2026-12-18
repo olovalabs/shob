@@ -92,8 +92,6 @@ export async function validatePluginSource(
 	}
 }
 
-// ── String sources ─────────────────────────────────────────────────
-
 function resolveRelativeSourcePath(
 	source: string,
 	context: Pick<ResolveContext, "marketplaceClonePath" | "catalogMetadata">,
@@ -145,8 +143,6 @@ async function resolveRelativeSourceDir(
 	}
 	throw new Error(`Plugin source directory does not exist: "${resolved}"`);
 }
-
-// ── Object source variants ──────────────────────────────────────────
 
 async function resolveObjectSource(
 	source: Exclude<PluginSource, string>,

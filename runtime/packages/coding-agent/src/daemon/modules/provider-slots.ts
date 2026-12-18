@@ -193,8 +193,6 @@ export const providerSlotsModule: DaemonModule = {
 	open: (_context, request) => new ProviderSlotsUnit(request.key),
 };
 
-// ── Client half ──────────────────────────────────────────────────────
-
 /** What a {@link DaemonProviderSlots} uses of the daemon connection. */
 export type ProviderSlotsDaemon = Pick<DaemonClient, "welcome" | "open" | "release" | "attach" | "onReconnect">;
 

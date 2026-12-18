@@ -173,10 +173,6 @@ export type { AppKeybinding, Keybinding } from "../../config/keybindings/app-key
 export type { ExecOptions, ExecResult } from "../../exec/exec";
 export type { AgentToolResult, AgentToolUpdateCallback };
 
-// ============================================================================
-// UI Context
-// ============================================================================
-
 export interface ExtensionUISelectOption {
 	label: string;
 	description?: string;
@@ -597,10 +593,6 @@ export interface ExtensionUIContext {
 	/** Set tool output expansion state. */
 	setToolsExpanded(expanded: boolean): void;
 }
-
-// ============================================================================
-// Extension Context
-// ============================================================================
 
 export type { ContextBreakdown, ContextUsage };
 
@@ -1230,10 +1222,6 @@ export interface ExtensionCommandContext extends ExtensionContext, SessionContro
 	compact(instructionsOrOptions?: string | CompactOptions): Promise<void>;
 }
 
-// ============================================================================
-// Tool Types
-// ============================================================================
-
 /** Rendering options for tool results */
 export interface ToolRenderResultOptions {
 	/** Whether the result view is expanded */
@@ -1383,10 +1371,6 @@ export interface ToolInfo {
 	mcpReadOnlyHint?: boolean;
 }
 
-// ============================================================================
-// Resource Events
-// ============================================================================
-
 /** Fired after session_start to allow extensions to provide additional resource paths. */
 export interface ResourcesDiscoverEvent {
 	type: "resources_discover";
@@ -1424,15 +1408,7 @@ export type {
 	TreePreparation,
 } from "../shared-events";
 
-// ============================================================================
-// Agent Events
-// ============================================================================
-
 export type { ContextEvent } from "../shared-events";
-
-// ============================================================================
-// Cache Warming Events
-// ============================================================================
 
 export type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from "../shared-events";
 export type {
@@ -1597,10 +1573,6 @@ export interface CredentialDisabledEvent {
 	orgName?: string;
 }
 
-// ============================================================================
-// MCP Events
-// ============================================================================
-
 /**
  * Fired for every JSON-RPC notification received from a connected MCP server,
  * AFTER the runtime's own handling of known list/update methods. Unknown or
@@ -1622,10 +1594,6 @@ export interface McpNotificationEvent {
 	params: unknown;
 }
 
-// ============================================================================
-// Link Activation Events
-// ============================================================================
-
 /**
  * The user picked a link whose scheme this extension registered with `pi.registerLinkScheme()`,
  * by its hint tag or a click. Interactive mode only; delivered to the owning extension only, and
@@ -1640,10 +1608,6 @@ export interface LinkActivateEvent {
 	scheme: string;
 }
 
-// ============================================================================
-// User Bash Events
-// ============================================================================
-
 /** Fired when user executes a bash command via ! or !! prefix */
 export interface UserBashEvent {
 	type: "user_bash";
@@ -1654,10 +1618,6 @@ export interface UserBashEvent {
 	/** Current working directory */
 	cwd: string;
 }
-
-// ============================================================================
-// User Python Events
-// ============================================================================
 
 /** Fired when user executes Python code via $ or $$ prefix */
 export interface UserPythonEvent {
@@ -1670,10 +1630,6 @@ export interface UserPythonEvent {
 	cwd: string;
 }
 
-// ============================================================================
-// Input Events
-// ============================================================================
-
 /** Fired when the user submits input (interactive mode only). */
 export interface InputEvent {
 	type: "input";
@@ -1681,10 +1637,6 @@ export interface InputEvent {
 	images?: ImageContent[];
 	source: "interactive" | "rpc" | "extension";
 }
-
-// ============================================================================
-// Tool Events
-// ============================================================================
 
 /**
  * A tool call is waiting for approval. `prompt` is the approval dialog's own text and choices, so an
@@ -1991,10 +1943,6 @@ export type ExtensionEvent =
 	| ModeChangedEvent
 	| AgentViewChangedEvent;
 
-// ============================================================================
-// Event Results
-// ============================================================================
-
 export interface ContextEventResult {
 	messages?: AgentMessage[];
 }
@@ -2068,14 +2016,6 @@ export type {
 	SessionCompactingResult,
 } from "../shared-events";
 
-// ============================================================================
-// Message Rendering
-// ============================================================================
-
-// ============================================================================
-// Command Registration
-// ============================================================================
-
 // fallow-ignore-next-line code-duplication
 // Parallel to HookAPI's RegisteredCommand: extensions add
 // `getArgumentCompletions` and bind handlers to ExtensionCommandContext.
@@ -2142,10 +2082,6 @@ export interface TodoBackendDefinition {
 	): TodoBackendApplyResult | void | Promise<TodoBackendApplyResult | void>;
 }
 
-// ============================================================================
-// Extension API
-// ============================================================================
-
 /** Handler function type for events */
 export type ExtensionHandler<E, R = undefined> = (event: E, ctx: ExtensionContext) => Promise<R | void> | R | void;
 
@@ -2176,10 +2112,6 @@ export type ShortcutConflict =
  * Methods retain their extension binding when destructured or passed as callbacks.
  */
 export interface ExtensionAPI {
-	// =========================================================================
-	// Module Access
-	// =========================================================================
-
 	/** File logger for error/warning/debug messages */
 	logger: typeof PiLogger;
 
@@ -2194,10 +2126,6 @@ export interface ExtensionAPI {
 
 	/** Injected pi-coding-agent exports for accessing SDK utilities */
 	pi: typeof PiCodingAgent;
-
-	// =========================================================================
-	// Event Subscription
-	// =========================================================================
 
 	on(event: "resources_discover", handler: ExtensionHandler<ResourcesDiscoverEvent, ResourcesDiscoverResult>): void;
 	on(event: "session_start", handler: ExtensionHandler<SessionStartEvent>): void;
@@ -2279,10 +2207,6 @@ export interface ExtensionAPI {
 	on(event: "mcp_notification", handler: ExtensionHandler<McpNotificationEvent>): void;
 	on(event: "link_activate", handler: ExtensionHandler<LinkActivateEvent>): void;
 
-	// =========================================================================
-	// Tool Registration
-	// =========================================================================
-
 	/** Register a tool that the LLM can call. */
 	registerTool<TParams extends TSchema = TSchema, TDetails = unknown>(tool: ToolDefinition<TParams, TDetails>): void;
 
@@ -2343,10 +2267,6 @@ export interface ExtensionAPI {
 	 */
 	registerFileDeleteFallback(handler: FileDeleteFallbackHandler): void;
 
-	// =========================================================================
-	// Command, Shortcut, Flag Registration
-	// =========================================================================
-
 	/** Register a custom command. */
 	registerCommand(
 		name: string,
@@ -2394,10 +2314,6 @@ export interface ExtensionAPI {
 
 	/** Get the value of a registered CLI flag. */
 	getFlag(name: string): boolean | string | undefined;
-
-	// =========================================================================
-	// Message Rendering
-	// =========================================================================
 
 	/** Register a custom renderer for CustomMessageEntry. */
 	registerMessageRenderer<T = unknown>(customType: string, renderer: MessageRenderer<T>): void;
@@ -2461,10 +2377,6 @@ export interface ExtensionAPI {
 	 * keeps it; once that id is selected, the others are reported as extension errors.
 	 */
 	registerTodoBackend(definition: TodoBackendDefinition): void;
-
-	// =========================================================================
-	// Actions
-	// =========================================================================
 
 	/**
 	 * Send a custom message to the session.
@@ -2546,10 +2458,6 @@ export interface ExtensionAPI {
 	/** Set the session name. Persists to the session file. */
 	setSessionName(name: string): Promise<void>;
 
-	// =========================================================================
-	// Provider Registration
-	// =========================================================================
-
 	/**
 	 * Register or override a model provider.
 	 *
@@ -2604,10 +2512,6 @@ export interface ExtensionAPI {
 	/** Shared event bus for extension communication. */
 	events: EventBus;
 }
-
-// ============================================================================
-// Provider Registration Types
-// ============================================================================
 
 /**
  * Configuration for registering a provider via pi.registerProvider().
@@ -2710,10 +2614,6 @@ export interface ProviderModelConfig {
 
 /** Extension factory function type. Supports both sync and async initialization. */
 export type ExtensionFactory = (pi: ExtensionAPI) => void | Promise<void>;
-
-// ============================================================================
-// Loaded Extension Types
-// ============================================================================
 
 export interface RegisteredTool<TParams extends TSchema = TSchema, TDetails = unknown> {
 	definition: ToolDefinition<TParams, TDetails>;
@@ -2913,10 +2813,6 @@ export interface LoadExtensionsResult {
 	/** Session-independent imported factories safe to rebind in child sessions. */
 	preparedExtensions?: PreparedExtension[];
 }
-
-// ============================================================================
-// Extension Error
-// ============================================================================
 
 export interface ExtensionError {
 	extensionPath: string;

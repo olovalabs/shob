@@ -98,7 +98,6 @@ export interface ProviderDefinition {
 	readonly signOut?: SignOutHook;
 	/** Store OAuth credentials under a different provider id (e.g. `openai-codex-device` ⇒ `openai-codex`). */
 	readonly storeCredentialsAs?: string;
-	// --- coding-agent login UX ---
 	/** Auth-broker local callback-server port. Presence ⇒ entry in `CALLBACK_PORTS`. */
 	readonly callbackPort?: number;
 	/** OAuth flow needs a pasted code/redirect URL rather than a callback server. */

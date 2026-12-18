@@ -495,8 +495,6 @@ impl<'a> Interp<'a> {
 		Ok(())
 	}
 
-	// ── Running the program ─────────────────────────────────────────────
-
 	/// Runs `BEGIN`, the main loop and `END`.
 	pub fn execute(&mut self) -> R<()> {
 		// SAFETY: interpreter recursion awaits one child directly to completion; it never selects, cancels, or polls those futures independently.
@@ -613,8 +611,6 @@ impl<'a> Interp<'a> {
 		let _ = self.host.stderr.flush();
 		result.and(flushed)
 	}
-
-	// ── Statements ──────────────────────────────────────────────────────
 
 	async fn exec_block(&mut self, stmts: &[Stmt]) -> R<Flow> {
 		for stmt in stmts {
@@ -956,8 +952,6 @@ impl<'a> Interp<'a> {
 			},
 		}
 	}
-
-	// ── Expressions ─────────────────────────────────────────────────────
 
 	async fn eval(&mut self, expr: &Expr) -> R<Value> {
 		Ok(match expr {
@@ -1322,8 +1316,6 @@ impl<'a> Interp<'a> {
 		})
 	}
 
-	// ── Variables and places ────────────────────────────────────────────
-
 	fn frame_base(&self) -> usize {
 		self.frames.last().map_or(0, |frame| frame.mark.scalars)
 	}
@@ -1474,8 +1466,6 @@ impl<'a> Interp<'a> {
 		Ok(())
 	}
 
-	// ── Records and fields ──────────────────────────────────────────────
-
 	/// Resets field state after `self.record` changed.
 	fn record_changed(&mut self, is_str: bool) {
 		self.record_str = is_str;
@@ -1574,8 +1564,6 @@ impl<'a> Interp<'a> {
 		self.record = record;
 		self.record_str = true;
 	}
-
-	// ── Input ───────────────────────────────────────────────────────────
 
 	/// Reads the next main-input record into `$0`; `false` at the end.
 	fn next_record(&mut self) -> R<bool> {
@@ -1782,8 +1770,6 @@ impl<'a> Interp<'a> {
 		self.warn(format!("can't run {}: commands are not supported on this platform", display(command)));
 		Ok(None)
 	}
-
-	// ── Functions ───────────────────────────────────────────────────────
 
 	/// A builtin's numeric argument, defaulting to 0 when absent.
 	async fn arg_num(&mut self, args: &[Expr], i: usize) -> R<f64> {

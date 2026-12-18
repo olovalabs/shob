@@ -216,10 +216,6 @@ function normalizeExplicitInterpreter(cwd: string, interpreter: string | undefin
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Cancellation plumbing
-// ---------------------------------------------------------------------------
-
 class PythonExecutionCancelledError extends Error {
 	readonly timedOut: boolean;
 
@@ -234,17 +230,9 @@ function requireRemainingTimeoutMs(deadlineMs?: number): number | undefined {
 	return requireRemainingKernelTimeoutMs(deadlineMs, PythonExecutionCancelledError);
 }
 
-// ---------------------------------------------------------------------------
-// Result formatting
-// ---------------------------------------------------------------------------
-
 const formatTimeoutAnnotation = formatTimeoutNotice;
 
 const formatKernelTimeoutAnnotation = formatSessionKernelTimeoutAnnotation;
-
-// ---------------------------------------------------------------------------
-// Kernel start helpers
-// ---------------------------------------------------------------------------
 
 /** The `eval.envPassthrough.*` environment each kernel started with, for kernels started with session settings. */
 const kernelEnvKeys = new WeakMap<PythonKernel, string>();
@@ -367,10 +355,6 @@ async function acquireLiveSessionKernel(
 	}
 	throw new PythonExecutionCancelledError(false);
 }
-
-// ---------------------------------------------------------------------------
-// Execution
-// ---------------------------------------------------------------------------
 
 function pythonPreludeSources(session: ToolSession | undefined): PythonPreludeSource[] {
 	const definitions = getEnabledEvalPreludes(session?.getEvalPreludes?.() ?? []);

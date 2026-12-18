@@ -14,9 +14,6 @@ use crate::bash::syntax::{
 	},
 };
 
-// ---- value tree and writer
-// ----------------------------------------------------
-
 enum V {
 	Null,
 	Bool(bool),
@@ -354,9 +351,6 @@ impl OffMap {
 		])
 	}
 }
-
-// ---- native
-// ---------------------------------------------------------------------
 
 mod native {
 	use super::*;
@@ -834,9 +828,6 @@ const fn special_char(sp: Special) -> u8 {
 		Special::LastBg => b'!',
 	}
 }
-
-// ---- shfmt
-// ------------------------------------------------------------------------
 
 mod shfmt {
 	use super::*;
@@ -2459,9 +2450,6 @@ mod shfmt {
 		}
 	}
 }
-
-// ---- part spans
-// ---------------------------------------------------------------------
 
 /// Source spans of `parts`, which lie in `src[lo..hi]` (re-scanning the
 /// source; transformed text such as re-printed command substitutions is

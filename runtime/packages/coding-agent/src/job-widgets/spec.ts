@@ -568,8 +568,6 @@ function checkReferences(spec: JobWidgetSpec, errors: string[]): Map<string, str
 	return numeric;
 }
 
-// ── Structural parsing ──────────────────────────────────────────────────────
-
 function parseSpec(value: unknown, errors: string[]): JobWidgetSpec | undefined {
 	if (!isRecord(value)) {
 		errors.push("spec: expected an object");

@@ -177,7 +177,6 @@ export function extractOAuthEndpoints(error: Error): OAuthEndpoints | null {
 		if (jsonMatch) {
 			const errorBody = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
 
-			// Check for OAuth endpoints in error body
 			if (errorBody.oauth || errorBody.authorization || errorBody.auth) {
 				const oauthData = (errorBody.oauth || errorBody.authorization || errorBody.auth) as Record<string, unknown>;
 				const endpoints = readEndpointsFromObject(oauthData);
@@ -280,7 +279,6 @@ export function analyzeAuthError(error: Error, serverUrl?: string): AuthDetectio
 		};
 	}
 
-	// Try to extract OAuth endpoints
 	const oauth = extractOAuthEndpoints(error);
 	const challengeScopes = extractOAuthChallengeScopes(error);
 

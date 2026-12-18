@@ -1180,7 +1180,6 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			if (winner.result.cancelled || winner.result.timedOut) controller.discard(executionShell, winner.result.jobs);
 			else published = controller.publish(executionShell, winner.result.jobs, launch, admission);
 		}
-		// Handle timeout
 		if (winner.result.timedOut) {
 			const annotation = formatTimeoutNotice(options?.timeout || undefined);
 			return {
@@ -1193,7 +1192,6 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			};
 		}
 
-		// Handle cancellation
 		if (winner.result.cancelled) {
 			return {
 				exitCode: undefined,

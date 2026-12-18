@@ -87,10 +87,6 @@ pub fn profile_region(region: &'static str) -> ProfileGuard {
 	ProfileGuard { region, start: Instant::now() }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Work Profile Results
-// ─────────────────────────────────────────────────────────────────────────────
-
 /// Profiling results returned to JavaScript.
 #[napi(object)]
 #[derive(Clone)]
@@ -169,10 +165,6 @@ fn generate_summary(samples: &[ProfileSample], window_ms: f64) -> String {
 
 	lines.join("\n")
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// N-API Exports
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// Get work profile data from the last N seconds.
 ///

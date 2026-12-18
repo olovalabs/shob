@@ -11,10 +11,6 @@ import { withHardTimeout } from "./search/providers/utils";
 
 const KAGI_SEARCH_URL = "https://kagi.com/api/v1/search";
 
-// ---------------------------------------------------------------------------
-// Request / Response Types
-// ---------------------------------------------------------------------------
-
 /** V1 search request body. */
 export interface KagiSearchRequest {
 	query: string;
@@ -82,10 +78,6 @@ export interface KagiErrorResponse {
 	message?: string;
 	detail?: string;
 }
-
-// ---------------------------------------------------------------------------
-// Error Handling
-// ---------------------------------------------------------------------------
 
 export class KagiApiError extends Error {
 	readonly statusCode?: number;
@@ -177,10 +169,6 @@ function parseKagiSuccessResponse(statusCode: number, responseText: string): Kag
 	}
 	return payload as KagiSearchResponse;
 }
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 export interface KagiSearchOptions {
 	limit?: number;

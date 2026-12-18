@@ -562,9 +562,6 @@ pub const ASSPM_ENV_IMPORT: u32 = 1 << 3;
 /// (`Marker`, key, value).
 pub const ASSPM_KEY_VALUE: u32 = 1 << 4;
 
-// ---- helpers
-// ------------------------------------------------------------------
-
 /// One zsh option for the vproc the expander runs in.
 ///
 /// # Errors
@@ -764,9 +761,6 @@ fn shadowed(ex: &mut Expander<'_, '_>, name: &[u8]) {
 	let what = format!("value of bash variable `{}' (shadowed by the zsh special)", name.as_bstr());
 	mode::report_lossy(ex.k, ex.cx, ex.vp, ex.line, LossyKind::Shadowed, what);
 }
-
-// ---- readers
-// ------------------------------------------------------------------
 
 /// zsh `paramtab->getnode`: the parameter `name` as zsh code sees it,
 /// specials included; a declared-but-unset one has [`PmFlags::UNSET`].
@@ -1036,9 +1030,6 @@ pub fn scan_names(ex: &mut Expander<'_, '_>) -> X<Vec<BString>> {
 	names.dedup();
 	Ok(names)
 }
-
-// ---- values
-// -------------------------------------------------------------------
 
 /// An association element a subscript selected (zsh replaces `v->pm` by the
 /// element's own parameter).
@@ -1756,9 +1747,6 @@ fn window_elem(ex: &mut Expander<'_, '_>, v: &mut Value) -> X<()> {
 	v.end = 1;
 	Ok(())
 }
-
-// ---- writers
-// ------------------------------------------------------------------
 
 /// Where a write of `name` lands: the scope that binds it, else global.
 const fn level_for(_pm: &Param) -> Level {
@@ -3685,8 +3673,6 @@ pub fn unsetparam(ex: &mut Expander<'_, '_>, name: &[u8]) -> X<()> {
 	}
 	Err(bad_subscript(format!("{}: invalid element for unset", BStr::new(&unmetafy(base)))))
 }
-
-// ---- typeset hooks --------------------------------------------------------
 
 /// zsh `createparam` with `typeset`'s flags: a new (or redeclared) empty
 /// parameter `name` (raw) of type `flags` at `level` (`Local`: the

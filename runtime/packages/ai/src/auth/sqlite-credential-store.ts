@@ -98,10 +98,6 @@ const USAGE_HISTORY_BUCKET_MS = 60 * 60_000;
  */
 const CLIENT_USAGE_BUCKET_MS = 5 * 60_000;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SqliteAuthCredentialStore
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
  * Row shape for auth_credentials table queries. `data` is the credential JSON;
  * a non-NULL `salt` marks it sealed (see {@link CredentialCipher}) until
@@ -1799,8 +1795,6 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			.immediate();
 	}
 
-	// ─── AuthCredentialStore interface ──────────────────────────────────────
-
 	listAuthCredentials(provider?: string): StoredAuthCredential[] {
 		const results: StoredAuthCredential[] = [];
 		for (const row of this.#activeRows(provider)) {
@@ -2522,8 +2516,6 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			})),
 		};
 	}
-
-	// ─── Convenience methods for CLI ────────────────────────────────────────
 
 	/**
 	 * Save OAuth credentials for a provider.

@@ -732,7 +732,6 @@ fn print_legacy_checksum(
 		escape_filename(filename)
 	};
 
-	// Print the sum
 	match (options.algo_kind, sum) {
 		(SizedAlgoKind::Sysv, DigestOutput::U16(sum)) => {
 			let _ = write!(
@@ -770,13 +769,10 @@ fn print_tagged_checksum(host: &mut Host, options: &ChecksumComputeOptions, file
 		escape_filename(filename)
 	};
 
-	// Print algo name and opening parenthesis.
 	let _ = write!(&mut host.stdout, "{prefix}{} (", options.algo_kind.to_tag());
 
-	// Print filename
 	let _dropped_result = &mut host.stdout.write_all(escaped_filename.as_bytes());
 
-	// Print closing parenthesis and sum
 	let _ = write!(&mut host.stdout, ") = {sum}");
 }
 
@@ -793,13 +789,11 @@ fn print_untagged_checksum(
 		escape_filename(filename)
 	};
 
-	// Print checksum and reading mode flag
 	let _ = write!(&mut host.stdout, "{prefix}{sum} {}", match reading_mode {
 		ReadingMode::Binary => '*',
 		ReadingMode::Text => ' ',
 	});
 
-	// Print filename
 	let _dropped_result = &mut host.stdout.write_all(escaped_filename.as_bytes());
 }
 
@@ -838,7 +832,6 @@ where
 			continue;
 		}
 
-		// Handle the file input
 		let mut file = BufReader::with_capacity(
 			READ_BUFFER_SIZE,
 			if filename == "-" {
@@ -1153,7 +1146,6 @@ impl LineFormat {
 		let mut algo_parts = algo_substring.splitn(2, |&b| b == b'-');
 		let algo = algo_parts.next()?;
 
-		// Parse algo_bits if present
 		let algo_bits = algo_parts
 			.next()
 			.and_then(|s| std::str::from_utf8(s).ok()?.parse::<usize>().ok());
@@ -1225,7 +1217,6 @@ impl LineFormat {
 	///
 	/// [untagged output format]: https://www.gnu.org/software/coreutils/manual/html_node/cksum-output-modes.html#cksum-output-modes-1
 	fn parse_single_space(line: &[u8]) -> Option<LineInfo> {
-		// Find first space
 		let space_idx = line.iter().position(|&b| b == b' ')?;
 		let checksum = &line[..space_idx];
 		if !checksum.iter().all(|&b| b.is_ascii_hexdigit()) || checksum.is_empty() {
@@ -2026,7 +2017,6 @@ mod tests {
     fn test_line_info() {
         let mut cached_line_format = None;
 
-        // Test algo-based parser
         let line_algo_based =
             OsString::from("MD5 (example.txt) = d41d8cd98f00b204e9800998ecf8427e");
         let line_info = LineInfo::parse(&line_algo_based, &mut cached_line_format).unwrap();
@@ -2037,7 +2027,6 @@ mod tests {
         assert_eq!(line_info.format, LineFormat::AlgoBased);
         assert!(cached_line_format.is_none());
 
-        // Test double-space parser
         let line_double_space = OsString::from("d41d8cd98f00b204e9800998ecf8427e  example.txt");
         let line_info = LineInfo::parse(&line_double_space, &mut cached_line_format).unwrap();
         assert!(line_info.algo_name.is_none());
@@ -2049,7 +2038,6 @@ mod tests {
 
         cached_line_format = None;
 
-        // Test single-space parser
         let line_single_space = OsString::from("d41d8cd98f00b204e9800998ecf8427e example.txt");
         let line_info = LineInfo::parse(&line_single_space, &mut cached_line_format).unwrap();
         assert!(line_info.algo_name.is_none());
@@ -2061,7 +2049,6 @@ mod tests {
 
         cached_line_format = None;
 
-        // Test invalid checksum line
         let line_invalid = OsString::from("invalid checksum line");
         assert!(LineInfo::parse(&line_invalid, &mut cached_line_format).is_none());
         assert!(cached_line_format.is_none());

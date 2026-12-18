@@ -52,8 +52,6 @@ fn cl100k_fixtures() {
 	check_fixture(Encoding::Cl100kBase, include_str!("../../../fixtures/cl100k_base.json"));
 }
 
-// ── differential vs tiktoken-rs ─────────────────────────────────────────
-
 /// splitmix64: tiny deterministic PRNG, no dev-dep needed.
 struct Rng(u64);
 

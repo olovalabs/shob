@@ -253,8 +253,6 @@ impl Utility for Od {
 	}
 }
 
-// ── Numbers ────────────────────────────────────────────────────────────────
-
 /// Parses a BYTES argument of `option` (`-j`, `-N`, `-S`): decimal, `0`
 /// octal, or `0x` hex, with GNU's multiplier suffixes, at most `i64::MAX`.
 fn parse_bytes(value: &str, option: &str) -> Result<i64, String> {
@@ -332,8 +330,6 @@ fn parse_offset_operand(arg: &str) -> Result<Option<i64>, ()> {
 		.map(Some)
 		.ok_or(())
 }
-
-// ── Format specs ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -479,8 +475,6 @@ const fn bits_strlen(bits: i64) -> i64 {
 	(bits * 146 + 484) / 485
 }
 
-// ── Value rendering ────────────────────────────────────────────────────────
-
 const fn is_print(c: u8) -> bool {
 	matches!(c, 0x20..=0x7e)
 }
@@ -607,8 +601,6 @@ const fn pad_at(fields: i64, i: i64, pad: i64) -> i64 {
 	pad / fields * i + (pad % fields) * i / fields
 }
 
-// ── Addresses ──────────────────────────────────────────────────────────────
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AddrStyle {
 	None,
@@ -658,8 +650,6 @@ impl Addr {
 		Ok(())
 	}
 }
-
-// ── Input ──────────────────────────────────────────────────────────────────
 
 enum Source {
 	Stdin,
@@ -853,8 +843,6 @@ impl Inputs {
 		Ok(ok)
 	}
 }
-
-// ── Option handling ────────────────────────────────────────────────────────
 
 struct Config {
 	specs:        Vec<Spec>,

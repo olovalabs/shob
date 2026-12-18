@@ -860,8 +860,6 @@ impl Run<'_> {
 		.map(|()| 0)
 	}
 
-	// ── output ───────────────────────────────────────────────────────────
-
 	fn print(&mut self, text: &str) {
 		let _ = self.host.stdout.write_all(text.as_bytes());
 	}
@@ -881,8 +879,6 @@ impl Run<'_> {
 		let (open, close) = if cfg.log_color { (ERROR_COLOR, CLEAR_COLOR) } else { ("", "") };
 		let _ = writeln!(self.host.stderr, "{open}direnv: {message}{close}");
 	}
-
-	// ── paths and files ──────────────────────────────────────────────────
 
 	fn var(&self, name: &str) -> &str {
 		self.env.get(name).map_or("", String::as_str)
@@ -1000,8 +996,6 @@ impl Run<'_> {
 		let names: &[&str] = if cfg.load_dotenv { &[".envrc", ".env"] } else { &[".envrc"] };
 		self.find_up(dir, names)
 	}
-
-	// ── configuration ────────────────────────────────────────────────────
 
 	/// direnv's XDG directory of `kind` (`config`, `cache`, `data`).
 	fn xdg_dir(&self, variable: &str, home_relative: &str, kind: &str) -> Outcome<String> {
@@ -1309,8 +1303,6 @@ impl Run<'_> {
 			diff => Ok(EnvDiff::load(diff)?.revert(&self.env)),
 		}
 	}
-
-	// ── commands ─────────────────────────────────────────────────────────
 
 	fn help(&mut self, show_private: bool) {
 		let mut text = format!(

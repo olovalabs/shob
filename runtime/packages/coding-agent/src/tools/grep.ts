@@ -819,7 +819,6 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					? Math.ceil(INTERNAL_TOTAL_CAP / (perFileMatchCap + 1)) * nativeMaxCountPerFile
 					: INTERNAL_TOTAL_CAP;
 
-				// Run grep
 				let result: GrepResult = {
 					matches: [],
 					totalMatches: 0,

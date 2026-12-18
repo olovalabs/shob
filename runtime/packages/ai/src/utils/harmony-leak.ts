@@ -375,8 +375,6 @@ export function createHarmonyAuditEvent(params: {
 	};
 }
 
-// ─── internals ──────────────────────────────────────────────────────────────
-
 function makeSignal(classes: HarmonySignalClass[], start: number, end: number, text: string): HarmonySignal {
 	if (classes[0] === "H") return { classes: ["H"], start, end, text };
 	const sorted: HarmonySignalClass[] = [];

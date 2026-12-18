@@ -254,7 +254,6 @@ async function createSnapshot(
 	const uid = process.getuid?.();
 	const snapshotDir = path.join(os.tmpdir(), uid === undefined ? "omp-shell-snapshots" : `omp-shell-snapshots-${uid}`);
 
-	// Generate unique snapshot path
 	const shellName = shell.includes("zsh") ? "zsh" : shell.includes("bash") ? "bash" : "sh";
 	const snapshotPath = path.join(snapshotDir, `snapshot-${shellName}-${crypto.randomUUID()}.sh`);
 
@@ -283,7 +282,6 @@ async function createSnapshot(
 		return null;
 	}
 
-	// Generate and execute snapshot script
 	const script = generateSnapshotScript(shell, snapshotPath, rcFile);
 
 	let succeeded = false;

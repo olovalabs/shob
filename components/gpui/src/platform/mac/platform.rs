@@ -1186,7 +1186,6 @@ impl Platform for MacPlatform {
             unsafe {
                 use security::*;
 
-                // Find any credentials for the given server URL.
                 let mut attrs = CFMutableDictionary::with_capacity(5);
                 attrs.set(kSecClass as *const _, kSecClassInternetPassword as *const _);
                 attrs.set(kSecAttrServer as *const _, url.as_CFTypeRef());

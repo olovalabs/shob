@@ -151,7 +151,6 @@ fn ctrl_c_cancels_draft_and_interrupts_running_process() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // 1. Typing draft and pressing Ctrl+C clears draft and sends SIGINT
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -176,7 +175,6 @@ fn ctrl_c_cancels_draft_and_interrupts_running_process() {
         );
     });
 
-    // 2. Pressing Ctrl+C while command is working interrupts and restores idle
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         pane.status = SessionStatus::Working;
@@ -205,7 +203,6 @@ fn native_terminal_readline_shortcuts_in_input() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Test Ctrl+U (clear line)
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -230,7 +227,6 @@ fn native_terminal_readline_shortcuts_in_input() {
         );
     });
 
-    // Test Ctrl+W (delete previous word)
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -264,14 +260,12 @@ fn autosuggestion_tab_and_right_arrow_completion() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Populate history
     cx.update_window_entity(&app_state, |state, _window, _cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         pane.command_history
             .push("docker compose up -d".to_string());
     });
 
-    // Type prefix "doc" and hit Tab
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -305,7 +299,6 @@ fn input_auto_grow_height_increases_with_characters_and_newlines() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Initially 1 line
     let initial_rows = app_state.read_with(&cx, |state, cx| {
         let pane = &state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -313,7 +306,6 @@ fn input_auto_grow_height_increases_with_characters_and_newlines() {
     });
     assert_eq!(initial_rows, 1, "Input should start with 1 row");
 
-    // Typing multi-line text increases row count automatically
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -333,7 +325,6 @@ fn input_auto_grow_height_increases_with_characters_and_newlines() {
         "Input row count must increase as characters/lines increase (auto-grow)"
     );
 
-    // Shift+Enter inserts another line
     cx.update_window_entity(&app_state, |state, window, cx| {
         let ev = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse("shift-enter").unwrap(),
@@ -363,14 +354,12 @@ fn enter_executes_command_and_does_not_insert_newline() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Type command "ls -la"
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
         input.update(cx, |inp, cx| {
             inp.set_value("ls -la", window, cx);
         });
-        // Simulate physical Enter keydown
         let ev = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse("enter").unwrap(),
             is_held: false,
@@ -380,7 +369,6 @@ fn enter_executes_command_and_does_not_insert_newline() {
     });
     wait_for_terminal_submission(&mut cx, &app_state, pane_id);
 
-    // Verify: Enter executed the command, cleared the input field, and did NOT insert newline into input!
     app_state.read_with(&cx, |state, cx| {
         let pane = &state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -395,7 +383,6 @@ fn enter_executes_command_and_does_not_insert_newline() {
         );
     });
 
-    // Also test dispatching Enter action directly (e.g. from GPUI action system)
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -411,7 +398,6 @@ fn enter_executes_command_and_does_not_insert_newline() {
         });
     });
 
-    // In auto-grow mode, enter() should NOT have inserted \n into the text
     app_state.read_with(&cx, |state, cx| {
         let pane = &state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -502,7 +488,6 @@ fn completion_menu_opens_navigates_and_accepts_with_tab() {
         assert_eq!(menu.selected, 0);
     });
 
-    // Move the highlight down, then accept with Tab.
     cx.update_window_entity(&app_state, |state, window, cx| {
         let ev = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse("down").unwrap(),

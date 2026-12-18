@@ -310,7 +310,6 @@ fn run(
 		return list(km, kmname, args, ops.isset(b'L'), ops.isset(b'p'), rep);
 	}
 
-	// Check the number of arguments.
 	if args.len() < min {
 		rep.warn(format!("not enough arguments for -{}", char::from(o)));
 		return 1;

@@ -208,8 +208,6 @@ impl AsyncUtility for Entr {
 	}
 }
 
-// ── Command line ──────────────────────────────────────────────────────────────
-
 /// entr's options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -357,8 +355,6 @@ fn engine_shell(shell: OsString) -> OsString {
 		_ => shell,
 	}
 }
-
-// ── The watch list ────────────────────────────────────────────────────────────
 
 /// One listed file or tracked directory.
 struct Entry {
@@ -653,8 +649,6 @@ async fn count_entries(fs: &shob_vfs::Fs, path: &Path, hidden: bool) -> io::Resu
 	Ok(count)
 }
 
-// ── The change source ─────────────────────────────────────────────────────────
-
 /// Where the watch loop learns of changes to the list.
 trait Changes: Send {
 	/// Appends the changes reported so far to `hits`, waiting for the first:
@@ -741,8 +735,6 @@ fn notes_of(flags: shob_xfs::watch::Flags) -> Notes {
 	}
 	notes
 }
-
-// ── The terminal ──────────────────────────────────────────────────────────────
 
 /// The terminal `entr` takes its commands from: the one its output goes to.
 #[cfg(unix)]
@@ -860,8 +852,6 @@ async fn key(terminal: &mut Option<Terminal>) -> Option<u8> {
 		_ => std::future::pending().await,
 	}
 }
-
-// ── The utility ───────────────────────────────────────────────────────────────
 
 /// A utility that was started and not waited for (`-r`, `-z`).
 struct Child {
@@ -990,8 +980,6 @@ fn system_awk(host: &Host) -> Option<PathBuf> {
 		)
 		.find(|awk| awk.is_file())
 }
-
-// ── The watch loop ────────────────────────────────────────────────────────────
 
 /// Where the loop stands between runs.
 #[derive(Clone, Copy)]

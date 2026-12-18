@@ -545,13 +545,11 @@ export class MCPOAuthFlow extends OAuthCallbackFlow {
 			params.set("client_id", this.#resolvedClientId);
 		}
 
-		// Add code verifier for PKCE
 		if (this.#codeVerifier) {
 			params.set("code_verifier", this.#codeVerifier);
 		}
 		this.#codeVerifier = undefined;
 
-		// Add client secret if provided
 		if (this.#resource) {
 			params.set("resource", this.#resource);
 		}
@@ -594,7 +592,6 @@ export class MCPOAuthFlow extends OAuthCallbackFlow {
 			throw new Error(`Token exchange returned no access token${providerError ? `: ${providerError}` : ""}`);
 		}
 
-		// Calculate expiry timestamp
 		this.#expiresInferred = data.expires_in == null;
 		const expiresIn = data.expires_in ?? 3600; // Default to 1 hour
 		const expires = Date.now() + expiresIn * 1000;

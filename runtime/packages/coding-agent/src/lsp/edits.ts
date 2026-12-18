@@ -19,10 +19,6 @@ import type {
 import { uriToFile } from "./uri";
 import { readTextFromDisk } from "./utils";
 
-// =============================================================================
-// Text Edit Application
-// =============================================================================
-
 /**
  * Apply text edits to a string in-memory.
  * Edits are applied in reverse order (bottom-to-top) to preserve line/character indices.
@@ -203,10 +199,6 @@ export async function applyEditsThenRename(
 		throw err;
 	}
 }
-
-// =============================================================================
-// Workspace Edit Application
-// =============================================================================
 
 type WorkspaceEditOp =
 	| { kind: "text"; uri: string; edits: TextEdit[] }

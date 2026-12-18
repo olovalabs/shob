@@ -66,10 +66,6 @@ fn reason(err: impl std::fmt::Display) -> napi::Error {
 	napi::Error::from_reason(err.to_string())
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Policy and result objects
-// ═══════════════════════════════════════════════════════════════════════════
-
 /// Session-wide policy; TypeScript builds it once per tool call.
 #[napi(object)]
 pub struct EditPolicy {
@@ -246,10 +242,6 @@ pub struct EditApplyOutcome {
 	pub error_kind: Option<String>,
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Store
-// ═══════════════════════════════════════════════════════════════════════════
-
 fn store_key(path: &str) -> Location {
 	Location::Disk(canonical_key(Path::new(path)))
 }
@@ -373,10 +365,6 @@ impl EditStore {
 		self.inner.close();
 	}
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Session
-// ═══════════════════════════════════════════════════════════════════════════
 
 type PreviewCallback = ThreadsafeFunction<EditPreviewBatch, UnknownReturnValue>;
 type WriterCallback = ThreadsafeFunction<EditWriteRequest, Promise<EditWriteResponse>>;
@@ -903,10 +891,6 @@ async fn settled_preview(shared: &Arc<Shared>) -> Option<PreviewBatch> {
 		}
 	}
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Pure helpers
-// ═══════════════════════════════════════════════════════════════════════════
 
 /// `(path, added-lines digest)` for stream matchers.
 #[napi(object)]

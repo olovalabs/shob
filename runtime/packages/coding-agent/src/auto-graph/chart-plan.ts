@@ -2125,8 +2125,6 @@ function assembleChart(table: TableAnalysis, plan: ChartPlan): ChartSpec | undef
 	);
 }
 
-// ── Daily calendars ──────────────────────────────────────────────────────────
-
 /** Milliseconds in a UTC calendar day, independent of the local clock. */
 export const CALENDAR_DAY_MS = 86_400_000;
 
@@ -2219,8 +2217,6 @@ function calendarChart(table: TableAnalysis, plan: ChartPlan, label: TableColumn
 		title: plan.title,
 	};
 }
-
-// ── Transitions: Sankey flows ────────────────────────────────────────────────
 
 type SankeyRoutes = Map<string, Map<string, number[]>>;
 
@@ -2388,8 +2384,6 @@ function sankeyChart(table: TableAnalysis, plan: ChartPlan): ChartSpec | undefin
 		title: plan.title,
 	};
 }
-
-// ── Distributions: quantile ladders and histograms ───────────────────────────
 
 /** A quantile a header names: `p50`, `p99.9`, `p999`, `median`, `min`, `max`. */
 const QUANTILE_WORD = String.raw`p\d{1,4}(?:\.\d+)?|median|med|min|minimum|max|maximum`;

@@ -376,8 +376,6 @@ impl<'c, 's> Wc<'c, 's> {
 		}
 	}
 
-	// ---- buffer ---------------------------------------------------------
-
 	/// `ecsoffs`.
 	const fn ecsoffs(&self) -> u32 {
 		self.strs.len() as u32
@@ -487,8 +485,6 @@ impl<'c, 's> Wc<'c, 's> {
 		Eprog { prog: self.ec, strs: self.strs, npats: self.ecnpats }
 	}
 
-	// ---- lexer ----------------------------------------------------------
-
 	/// `zshlex`, with zsh's `setheredoc` for the here-documents whose
 	/// bodies the lexer read at a newline.
 	fn lex(&mut self) {
@@ -557,8 +553,6 @@ impl<'c, 's> Wc<'c, 's> {
 		self.cx.lx.tok = T::Lexerr;
 		self.set_ecused(o);
 	}
-
-	// ---- lists ----------------------------------------------------------
 
 	/// zsh `set_list_code`.
 	fn set_list_code(&mut self, p: usize, ty: u32, cmplx: bool) {
@@ -766,8 +760,6 @@ impl<'c, 's> Wc<'c, 's> {
 		}
 		true
 	}
-
-	// ---- commands -------------------------------------------------------
 
 	/// zsh `par_cmd`.
 	fn par_cmd(&mut self, cmplx: &mut bool, zsh_construct: bool) -> bool {
@@ -1908,8 +1900,6 @@ impl<'c, 's> Wc<'c, 's> {
 		}
 		num
 	}
-
-	// ---- conditions -----------------------------------------------------
 
 	/// zsh `COND_SEP`: a newline inside `[[ … ]]`.
 	fn cond_sep(&self) -> bool {

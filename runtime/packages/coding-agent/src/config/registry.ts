@@ -27,10 +27,6 @@ import { logger, parseFlag } from "@shob/utils";
 import type { AnyUiMetadata, SubmenuOption, UiBase } from "./settings-defs";
 import type { SettingProvenance, Settings } from "./settings";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Definitions
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface UiBoolean extends UiBase {}
 
 export interface UiEnum<T extends readonly string[]> extends UiBase {
@@ -223,10 +219,6 @@ export type DefinitionValue<D> = D extends { type: "boolean"; default: undefined
 							? V
 							: never;
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Scopes
-// ═══════════════════════════════════════════════════════════════════════════
-
 /** Object carrying a settings instance, optionally owning the lifetime of listeners bound to it. */
 export interface SettingsScope {
 	readonly settings: Settings;
@@ -240,10 +232,6 @@ export type ScopeLike = Settings | SettingsScope;
 function settingsOf(scope: ScopeLike): Settings {
 	return "settings" in scope ? scope.settings : scope;
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Handles
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Memoized value of one handle/derivation within one settings instance, stored at
@@ -872,10 +860,6 @@ export type RecordEntryOf<T> = T extends Readonly<Record<string, infer V>> ? V :
 /** Handle of any registered setting (runtime/string-keyed surfaces: UI, CLI, `cfg://`). */
 export type AnySetting = Setting<unknown>;
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Registry
-// ═══════════════════════════════════════════════════════════════════════════
-
 const byId = new Map<string, AnySetting>();
 const ordered: AnySetting[] = [];
 
@@ -902,10 +886,6 @@ export function all(): readonly AnySetting[] {
 	return ordered;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Warn-once diagnostics
-// ═══════════════════════════════════════════════════════════════════════════
-
 /**
  * Warn-once diagnostics of one settings instance, stored at `Settings.warnState`: each is re-armed
  * only by that instance's own values, so instances reading different values never re-trigger each other.
@@ -928,10 +908,6 @@ export function inheritWarnings(target: Settings, source: Settings): void {
 	for (const [id, value] of source.warnState.invalid) invalid.set(id, value);
 	for (const [id, entries] of source.warnState.items) items.set(id, new Set(entries));
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Process-wide effects
-// ═══════════════════════════════════════════════════════════════════════════
 
 interface EffectEntry {
 	bind(settings: Settings): void;

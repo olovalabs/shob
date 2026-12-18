@@ -402,7 +402,6 @@ export async function searchExa(params: ExaSearchParams): Promise<SearchResponse
 		? await withAuth(keyOrResolver, key => callExaSearch(key, params), { signal: params.signal })
 		: await callExaMcpSearch(params);
 
-	// Convert to unified SearchResponse
 	const sources: SearchSource[] = [];
 
 	if (response.results) {
@@ -422,7 +421,6 @@ export async function searchExa(params: ExaSearchParams): Promise<SearchResponse
 		}
 	}
 
-	// Apply num_results limit if specified
 	const limitedSources = params.num_results ? sources.slice(0, params.num_results) : sources;
 
 	// Synthesize answer only from results that have a URL (same guard as sources loop)

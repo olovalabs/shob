@@ -207,10 +207,6 @@ const SESSIONS_PER_HOUR = 16;
 /** Above this many dirty transcripts, session reads use stale rows instead of scanning raw. */
 const EXACT_DIRTY_SESSIONS = 512;
 
-// ---------------------------------------------------------------------------
-// Schema
-// ---------------------------------------------------------------------------
-
 /**
  * Create (or rebuild after a version bump) the rollup tables and the triggers
  * that mark hours dirty. Called from `initDb` after the raw tables exist.
@@ -366,10 +362,6 @@ export function ensureRollupSchema(database: Database): void {
 		.immediate();
 }
 
-// ---------------------------------------------------------------------------
-// Refresh
-// ---------------------------------------------------------------------------
-
 /** Backlog of hours and transcripts whose rollups are stale. */
 export interface RollupStatus {
 	dirtyHours: number;
@@ -488,10 +480,6 @@ export async function refreshRollups(opts?: RefreshOptions): Promise<void> {
 		await Bun.sleep(0);
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Range sources
-// ---------------------------------------------------------------------------
 
 /** A range query's time window. `cutoff` null = all time. */
 export interface RangeWindow {
@@ -646,10 +634,6 @@ function epochBucket(bucketMs: number): string {
 function seriesTimestamp(bucket: number | string): number {
 	return typeof bucket === "string" ? Date.parse(`${bucket}T00:00:00`) : bucket;
 }
-
-// ---------------------------------------------------------------------------
-// Aggregates
-// ---------------------------------------------------------------------------
 
 const AGGREGATE_COLUMNS = `
 	SUM(f.requests) AS requests,
@@ -1040,10 +1024,6 @@ export function getProviderTimeSeries({ cutoff, bucketMs }: RangeWindow): Provid
 	}));
 }
 
-// ---------------------------------------------------------------------------
-// Sessions
-// ---------------------------------------------------------------------------
-
 /** Per-transcript-file rollup for the Traces session list. */
 export interface SessionRollupRow {
 	sessionFile: string;
@@ -1088,10 +1068,6 @@ export function getSessionRollups(): SessionRollupRow[] {
 		)
 		.all() as SessionRollupRow[];
 }
-
-// ---------------------------------------------------------------------------
-// Tools
-// ---------------------------------------------------------------------------
 
 const TOOL_AGGREGATE_COLUMNS = `
 	SUM(f.calls) AS calls,
@@ -1165,10 +1141,6 @@ export function getToolTimeSeries({ cutoff, bucketMs }: RangeWindow): ToolTimeSe
 		errors: row.errors,
 	}));
 }
-
-// ---------------------------------------------------------------------------
-// Context facts (Spotlight tool-output share)
-// ---------------------------------------------------------------------------
 
 /** Per-bucket context facts of every transcript of one agent type: tool-result characters and output tokens. */
 export interface ContextFactPoint {

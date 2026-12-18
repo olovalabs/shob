@@ -229,8 +229,6 @@ function bySoonest(a: ScheduledPrompt, b: ScheduledPrompt): number {
 	return a.dueAt - b.dueAt || a.id - b.id;
 }
 
-// ─── `/schedule` arguments ──────────────────────────────────────────────────
-
 export type ScheduleCommand =
 	| { readonly kind: "list" }
 	| { readonly kind: "cancel"; readonly target: string }
@@ -316,8 +314,6 @@ function invalidTime(when: string): ScheduleWhenError {
 	return { kind: "invalid", message: `"${sanitizeText(when)}" is not a valid clock time.` };
 }
 
-// ─── Rate-limit reset ───────────────────────────────────────────────────────
-
 /**
  * When the active account can send again. Known blocks (provider headers, a usage-limit error's
  * retry hint) and exhausted usage windows all have to lift, so the latest of them wins; with
@@ -346,8 +342,6 @@ export function resolveRateLimitResetAt(input: {
 	}
 	return blocked ?? soonest;
 }
-
-// ─── Display ────────────────────────────────────────────────────────────────
 
 function countdown(ms: number): string {
 	// Whole minutes above one, whole seconds below: the status refreshes on those edges.

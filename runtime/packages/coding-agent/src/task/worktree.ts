@@ -144,7 +144,6 @@ async function discoverNestedRepos(repoRoot: string, ownRepos: readonly string[]
 			if (!entry.isDirectory()) continue;
 			const full = path.join(dir, entry.name);
 			const rel = path.relative(repoRoot, full);
-			// Check if this directory is itself a git repo
 			const gitDir = path.join(full, ".git");
 			let hasGit = false;
 			try {
@@ -804,10 +803,6 @@ export async function cleanupIsolation(handle: IsolationHandle): Promise<void> {
 	}
 	await fs.rm(baseDir, { recursive: true, force: true });
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Branch-mode isolation
-// ═══════════════════════════════════════════════════════════════════════════
 
 export interface CommitToBranchResult {
 	branchName?: string;

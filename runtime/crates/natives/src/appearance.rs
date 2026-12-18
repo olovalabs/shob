@@ -26,10 +26,6 @@ pub enum MacOSAppearance {
 	Light,
 }
 
-// ---------------------------------------------------------------------------
-// macOS implementation
-// ---------------------------------------------------------------------------
-
 #[cfg(target_os = "macos")]
 mod platform {
 	use std::{
@@ -43,8 +39,6 @@ mod platform {
 	use parking_lot::Mutex;
 
 	use super::MacOSAppearance;
-
-	// -- CoreFoundation FFI types -------------------------------------------
 
 	type CFStringRef = *const c_void;
 	type CFTypeRef = *const c_void;
@@ -131,8 +125,6 @@ mod platform {
 	#[link(name = "Foundation", kind = "framework")]
 	unsafe extern "C" {}
 
-	// -- CoreFoundation helpers ---------------------------------------------
-
 	fn create_cf_string(s: &str) -> CFStringRef {
 		let Ok(c_str) = CString::new(s) else {
 			return ptr::null();
@@ -160,8 +152,6 @@ mod platform {
 			}
 		}
 	}
-
-	// -- Sync detection -----------------------------------------------------
 
 	/// Read `AppleInterfaceStyle` via CoreFoundation preferences.
 	pub fn detect_appearance() -> MacOSAppearance {
@@ -196,8 +186,6 @@ mod platform {
 			}
 		}
 	}
-
-	// -- Observer -----------------------------------------------------------
 
 	/// Opaque handle to a `CFRunLoop` — `Send + Sync` for cross-thread stop.
 	struct SendableRunLoop(CFRunLoopRef);
@@ -304,7 +292,6 @@ mod platform {
 					let ctx = Box::new(CallbackCtx { tsfn, last: Mutex::new(None) });
 					let ctx_ptr = Box::into_raw(ctx);
 
-					// -- Register for distributed notification ---------------
 					let center = CFNotificationCenterGetDistributedCenter();
 					let name = create_cf_string("AppleInterfaceThemeChangedNotification");
 
@@ -353,7 +340,6 @@ mod platform {
 					// Block until `CFRunLoopStop()` is called from `stop()`.
 					CFRunLoopRun();
 
-					// -- Cleanup ---------------------------------------------
 					CFRunLoopTimerInvalidate(timer);
 					CFRelease(timer);
 					CFNotificationCenterRemoveEveryObserver(center, ctx_ptr.cast());
@@ -392,10 +378,6 @@ mod platform {
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// N-API exports
-// ---------------------------------------------------------------------------
 
 /// Detect macOS system appearance via CoreFoundation.
 /// Returns `"dark"` or `"light"` on macOS, `null` on other platforms.

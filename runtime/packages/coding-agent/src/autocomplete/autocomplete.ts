@@ -814,7 +814,6 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		};
 	}
 
-	// Expand home directory (~/) to actual home path
 	#expandHomePath(filePath: string): string {
 		if (filePath.startsWith("~/")) {
 			const expandedPath = path.join(os.homedir(), filePath.slice(2));
@@ -912,7 +911,6 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		return entries;
 	}
 
-	// Get file/directory suggestions for a given path prefix
 	async #getFileSuggestions(prefix: string): Promise<AutocompleteItem[]> {
 		try {
 			let searchDir: string;
@@ -928,7 +926,6 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			// detect bare "~" and "~/" after #expandHomePath rewrites them.
 			const preExpand = expandedPrefix;
 
-			// Handle home directory expansion
 			if (expandedPrefix.startsWith("~")) {
 				expandedPrefix = this.#expandHomePath(expandedPrefix);
 			}
@@ -959,7 +956,6 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				}
 				searchPrefix = "";
 			} else {
-				// Split into directory and file prefix
 				const dir = path.dirname(expandedPrefix);
 				const file = path.basename(expandedPrefix);
 				if (expandedPrefix.startsWith("~") || path.isAbsolute(expandedPrefix)) {

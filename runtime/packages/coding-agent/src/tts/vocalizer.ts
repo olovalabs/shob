@@ -321,8 +321,6 @@ export class Vocalizer {
 		return this.#chain;
 	}
 
-	// --- Enhanced pipeline ---------------------------------------------------
-
 	#pushEnhanced(text: string): void {
 		if (!this.#enhanced) this.#enhanced = this.#newEnhancedUtterance();
 		const utterance = this.#enhanced;
@@ -415,8 +413,6 @@ export class Vocalizer {
 		if (next) next();
 		else this.#rewriteSlots++;
 	}
-
-	// --- Shared synthesis/playback tail --------------------------------------
 
 	/** Mechanical mode: feed ready segments, opening the session lazily. */
 	#pushSegments(segments: string[]): void {

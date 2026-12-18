@@ -573,7 +573,6 @@ export async function runMcpOAuthFlow(opts: McpOAuthFlowRunOptions): Promise<OAu
 				`OAuth login already in progress for ${pendingProvider}. Complete or cancel it before starting MCP OAuth.`,
 			);
 		}
-		// Create OAuth flow
 		const flow = new MCPOAuthFlow(
 			{
 				authorizationUrl: opts.authUrl,

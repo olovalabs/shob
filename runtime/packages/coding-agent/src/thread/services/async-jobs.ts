@@ -44,10 +44,6 @@ import { ignoreSettle, PeerCleanups } from "./support";
 
 registerRpcError("AsyncJobError", message => new AsyncJobError(message));
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Main side
-// ─────────────────────────────────────────────────────────────────────────────
-
 /** Main-side mirror of a worker job's process. */
 class MirroredProcess implements AsyncJobProcess {
 	constructor(

@@ -49,10 +49,6 @@ interface ProjectServers {
 	unresolved: Record<string, ServerConfig>;
 }
 
-// =============================================================================
-// Default Server Configuration Loading
-// =============================================================================
-
 const PID_TOKEN = "$PID";
 
 interface RawServerConfig extends Partial<ServerConfig> {
@@ -193,10 +189,6 @@ function applyRuntimeDefaults(servers: Record<string, ServerConfig>): Record<str
 	return updated;
 }
 
-// =============================================================================
-// Configuration Loading
-// =============================================================================
-
 /**
  * Check if any root marker file exists in the directory
  */
@@ -245,10 +237,6 @@ export function hasRootMarkerAncestor(filePath: string, markers: string[]): bool
 		dir = parent;
 	}
 }
-
-// =============================================================================
-// Local Binary Resolution
-// =============================================================================
 
 /**
  * Local bin directories to check before $PATH, ordered by priority.
@@ -334,10 +322,6 @@ export function resolveCommand(command: string, cwd: string, options?: ResolveCo
 	if (!options) return $which(command);
 	return $which(command, { cache: options.cache, PATH: options.PATH });
 }
-
-// =============================================================================
-// TypeScript Server Selection
-// =============================================================================
 
 /**
  * Directory of the package that owns a resolved `tsc`/`tsgo` launcher, or null
@@ -705,10 +689,6 @@ export function getIdleTimeoutMs(cwd: string): number | undefined {
 	}
 	return shortest ?? fallback;
 }
-
-// =============================================================================
-// Server Selection
-// =============================================================================
 
 /**
  * Find all servers that can handle a file based on extension.

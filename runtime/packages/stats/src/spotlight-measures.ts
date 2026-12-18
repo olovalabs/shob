@@ -56,10 +56,6 @@ function recoveredTokens(call: Call): number {
 	return tokens;
 }
 
-// ---------------------------------------------------------------------------
-// Holdout-adjusted net
-// ---------------------------------------------------------------------------
-
 /** One experiment session's share of the range's savings and costs, for the adjusted net's joint bootstrap. */
 export interface SessionMoney {
 	sessionFile: string;
@@ -399,10 +395,6 @@ function adjustedIntervals(list: readonly AdjustedSession[], tools: readonly Spo
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Ranking quality
-// ---------------------------------------------------------------------------
-
 type RankingGroup = SpotlightRankingCell["group"];
 const RANKING_GROUPS: readonly RankingGroup[] = ["applied", "holdout", "scoreFree"];
 
@@ -615,10 +607,6 @@ export function computeRanking(evaluated: readonly Evaluated[]): SpotlightRankin
 	return { cells: out, position, sources };
 }
 
-// ---------------------------------------------------------------------------
-// Step economics
-// ---------------------------------------------------------------------------
-
 function sizeBin(savedTokens: number): SpotlightSizeBin {
 	return (SIZE_BINS.find(({ below }) => savedTokens < below) ?? SIZE_BINS[SIZE_BINS.length - 1]).bin;
 }
@@ -714,10 +702,6 @@ export function computeSteps(
 			};
 		});
 }
-
-// ---------------------------------------------------------------------------
-// Time cost and coverage
-// ---------------------------------------------------------------------------
 
 /**
  * The requests that did nothing but recover output applied cuts hid (every call they made recovered one), each with

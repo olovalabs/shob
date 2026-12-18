@@ -55,8 +55,6 @@ import type {
 	UsageStaleResponse,
 } from "./types";
 
-// ─── Credential payloads ─────────────────────────────────────────────────────
-
 /** Real OAuth credential (broker-side) — refresh token is the actual upstream value. */
 export const oauthCredentialSchema: FluentType<OAuthCredential> = type({
 	"apiEndpoint?": "string",
@@ -143,8 +141,6 @@ function readEnumOrUnknown<t extends string>(known: Type<t>): FluentType<t | "un
 	return type("string").pipe(value => (known.allows(value) ? value : "unknown"));
 }
 
-// ─── Snapshot ────────────────────────────────────────────────────────────────
-
 export const credentialSnapshotEntrySchema: FluentType<AuthCredentialSnapshotEntry> = type({
 	id: "number.integer",
 	provider: type("string").atLeastLength(1),
@@ -183,8 +179,6 @@ export const snapshotResponseSchema: FluentType<SnapshotResponse> = type({
 	credentials: snapshotEntrySchema.array(),
 });
 
-// ─── Snapshot stream (SSE) ───────────────────────────────────────────────────
-
 /** First frame on connect — full snapshot embedded inline with a `kind` tag. */
 export const snapshotStreamSnapshotEventSchema: FluentType<SnapshotStreamSnapshotEvent> = type({
 	generation: "number.integer",
@@ -218,14 +212,10 @@ export const snapshotStreamEventSchema: FluentType<SnapshotStreamEvent> = snapsh
 	.or(snapshotStreamEntryEventSchema)
 	.or(snapshotStreamRemovedEventSchema);
 
-// ─── Healthz ─────────────────────────────────────────────────────────────────
-
 export const healthzResponseSchema: FluentType<HealthzResponse> = type({
 	ok: "boolean",
 	"version?": "string",
 });
-
-// ─── Usage ───────────────────────────────────────────────────────────────────
 
 const usageWindowSchema = type({
 	id: "string",
@@ -377,13 +367,9 @@ export const clientUsageSummaryResponseSchema: FluentType<ClientUsageSummaryResp
 	clients: clientUsageClientSummarySchema.array(),
 });
 
-// ─── Refresh ─────────────────────────────────────────────────────────────────
-
 export const credentialRefreshResponseSchema: FluentType<CredentialRefreshResponse> = type({
 	entry: credentialSnapshotEntrySchema,
 });
-
-// ─── Disable ─────────────────────────────────────────────────────────────────
 
 export const credentialDisableRequestSchema: FluentType<{ cause?: string }> = type({
 	"+": "reject",
@@ -419,8 +405,6 @@ export const disabledCredentialsResponseSchema: FluentType<DisabledCredentialsRe
 	disabled: disabledCredentialSummarySchema.array(),
 });
 
-// ─── Credential blocks ───────────────────────────────────────────────────────
-
 export const credentialBlockRequestSchema: FluentType<CredentialBlockRequest> =
 	credentialBlockSnapshotSchema.onUndeclaredKey("reject");
 
@@ -441,8 +425,6 @@ export const credentialBlocksDeleteResponseSchema: FluentType<CredentialBlocksDe
 export const usageStaleResponseSchema: FluentType<UsageStaleResponse> = type({
 	ok: "boolean",
 });
-
-// ─── Upload ──────────────────────────────────────────────────────────────────
 
 export const credentialUploadRequestSchema: FluentType<CredentialUploadRequest> = type({
 	"+": "reject",

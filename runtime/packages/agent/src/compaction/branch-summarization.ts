@@ -33,10 +33,6 @@ import {
 	toolResultSummaryText,
 } from "./utils";
 
-// ============================================================================
-// Types
-// ============================================================================
-
 export interface BranchSummaryResult {
 	summary?: string;
 	readFiles?: string[];
@@ -100,10 +96,6 @@ export interface GenerateBranchSummaryOptions {
 	) => Promise<AssistantMessage>;
 }
 
-// ============================================================================
-// Entry Collection
-// ============================================================================
-
 /**
  * Collect entries that should be summarized when navigating from one position to another.
  *
@@ -155,10 +147,6 @@ export function collectEntriesForBranchSummary(
 
 	return { entries, commonAncestorId };
 }
-
-// ============================================================================
-// Entry to Message Conversion
-// ============================================================================
 
 /**
  * Extract AgentMessage from a session entry.
@@ -261,7 +249,6 @@ export function prepareBranchEntries(
 		const message = getMessageFromEntry(entry);
 		if (!message) continue;
 
-		// Extract file ops from assistant messages (tool calls)
 		extractFileOpsFromMessage(message, fileOps);
 
 		const tokens = estimateBranchSummaryTokens(message, tokenizer);
@@ -285,10 +272,6 @@ export function prepareBranchEntries(
 
 	return { messages, fileOps, totalTokens };
 }
-
-// ============================================================================
-// Summary Generation
-// ============================================================================
 
 const BRANCH_SUMMARY_PREAMBLE = prompt.render(branchSummaryPreamble);
 
@@ -336,7 +319,6 @@ export async function generateBranchSummary(
 		resolveCatalogPolicy(model).classifierCotExtraction === true,
 	);
 
-	// Build prompt
 	const instructions = customInstructions || BRANCH_SUMMARY_PROMPT;
 	const promptText = `<conversation>\n${conversationText}\n</conversation>\n\n${instructions}`;
 
@@ -348,7 +330,6 @@ export async function generateBranchSummary(
 		},
 	];
 
-	// Call LLM for summarization
 	let response: AssistantMessage;
 	try {
 		response = await instrumentedCompleteSimple(
@@ -362,7 +343,6 @@ export async function generateBranchSummary(
 		throw error;
 	}
 
-	// Check if aborted or errored
 	if (response.stopReason === "aborted") {
 		return { aborted: true };
 	}
@@ -376,7 +356,6 @@ export async function generateBranchSummary(
 	// Prepend preamble to provide context about the branch summary
 	let summary = BRANCH_SUMMARY_PREAMBLE + joinTextContent(response.content);
 
-	// Compute file lists and append to summary
 	const { readFiles, modifiedFiles } = snapcompact.computeFileLists(fileOps);
 	summary = snapcompact.upsertFileOperations(summary, readFiles, modifiedFiles, fileOps.read);
 

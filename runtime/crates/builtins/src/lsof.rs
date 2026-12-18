@@ -223,8 +223,6 @@ fn execute(argv: &[String], paths: &ShellPaths, cancel: Option<&CancellationToke
 	outcome
 }
 
-// ── Open-file model shared with the platform scanners ───────────────────────
-
 /// What lsof's FD column names: a descriptor number or a special mapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code, reason = "each platform reports a subset")]
@@ -363,8 +361,6 @@ struct Listing {
 	entries: Vec<Entry>,
 	denied:  bool,
 }
-
-// ── Options ──────────────────────────────────────────────────────────────────
 
 enum Parsed {
 	Run(Box<Options>),
@@ -764,8 +760,6 @@ fn resolve_directory(
 	}
 	Ok(NameTarget::Tree(ids))
 }
-
-// ── Selection ────────────────────────────────────────────────────────────────
 
 struct CommandPattern {
 	text:  String,
@@ -1207,8 +1201,6 @@ impl Located {
 	}
 }
 
-// ── Scanning ─────────────────────────────────────────────────────────────────
-
 struct Listed {
 	processes: Vec<(ProcHead, Vec<Entry>)>,
 	located:   Located,
@@ -1257,8 +1249,6 @@ fn scan(options: &Options, cancel: Option<&CancellationToken>) -> Option<Listed>
 	}
 	Some(Listed { processes: listed, located })
 }
-
-// ── Names ────────────────────────────────────────────────────────────────────
 
 /// Host and service names from the hosts and services files.
 #[derive(Default)]
@@ -1495,8 +1485,6 @@ fn user_id(name: &str) -> Option<u32> {
 fn user_id(_name: &str) -> Option<u32> {
 	None
 }
-
-// ── Output ───────────────────────────────────────────────────────────────────
 
 /// Escapes control characters the way lsof prints names and commands.
 fn printable(text: &str) -> Cow<'_, str> {

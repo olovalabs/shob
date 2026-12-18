@@ -622,8 +622,6 @@ fn infer_level(message: &str) -> &str {
 	"-"
 }
 
-// ── AWS EC2 ──────────────────────────────────────────────────────────────────
-
 fn extract_aws_ec2_instances(root: &Value) -> Option<Vec<&Value>> {
 	let reservations = root.get("Reservations")?.as_array()?;
 	let mut instances = Vec::new();
@@ -682,8 +680,6 @@ fn compact_aws_ec2_instances(instances: &[&Value]) -> String {
 	let _ = writeln!(out, "{} instance(s)", instances.len());
 	out
 }
-
-// ── AWS CloudWatch ───────────────────────────────────────────────────────────
 
 fn extract_aws_cloudwatch_events(root: &Value) -> Option<Vec<&Value>> {
 	let events = root.get("events")?.as_array()?;
@@ -744,9 +740,6 @@ fn compact_aws_cloudwatch_events(events: &[&Value]) -> String {
 	let _ = writeln!(out, "{count} event(s)");
 	out
 }
-
-// ── AWS DynamoDB
-// ──────────────────────────────────────────────────────────────
 
 fn extract_aws_dynamodb_items(root: &Value) -> Option<Vec<&serde_json::Map<String, Value>>> {
 	if let Some(item) = root.get("Item").and_then(Value::as_object) {

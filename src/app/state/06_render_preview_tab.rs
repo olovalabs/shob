@@ -639,7 +639,6 @@ impl AppState {
             } else if panel_owner.is_none()
                 && let Some(session) = project.sessions.get(s_idx)
             {
-                // Focus the surviving first pane of this screen.
                 let next_leaf = session
                     .pane_tree
                     .as_ref()

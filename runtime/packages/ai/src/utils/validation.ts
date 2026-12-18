@@ -359,7 +359,6 @@ const BRACKET_CHARS = ["[", "]", "{", "}"] as const;
  * Returns the parsed value on success, undefined on failure.
  */
 function tryHealMalformedJson(value: string): unknown | undefined {
-	// Verify it actually fails to parse
 	try {
 		return JSON.parse(value) as unknown;
 	} catch {}
@@ -574,7 +573,6 @@ function setValueAtPointer(root: unknown, pointer: string, value: unknown): unkn
 		current = (current as Record<string, unknown>)[segment];
 	}
 
-	// Set the value at the final segment
 	const lastSegment = segments[segments.length - 1];
 	if (Array.isArray(current)) {
 		const arrayIndex = Number(lastSegment);
@@ -1652,10 +1650,6 @@ function coerceArgsFromIssues(
 
 	return { value: changed ? nextArgs : args, changed };
 }
-
-// ============================================================================
-// Public API
-// ============================================================================
 
 type ValidationContext =
 	| {

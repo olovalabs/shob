@@ -93,10 +93,6 @@ export interface SettingsThreadGlobals {
 
 const KIND = "settings";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Main side
-// ─────────────────────────────────────────────────────────────────────────────
-
 /** Unsubscribers of every push subscription a worker holds, by worker. */
 const peerSubscriptions = new Map<ThreadId, Set<() => void>>();
 
@@ -266,10 +262,6 @@ function mainGlobals(peer: WorkerPeer): SettingsThreadGlobals {
 		},
 	};
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Worker side
-// ─────────────────────────────────────────────────────────────────────────────
 
 function isSettingsOrNull(value: unknown): value is Settings | null {
 	return value === null || value instanceof Settings;

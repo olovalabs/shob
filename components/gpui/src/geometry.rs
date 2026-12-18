@@ -3900,13 +3900,10 @@ mod tests {
             },
         };
 
-        // Test Case 1: Intersecting bounds
         assert!(bounds1.intersects(&bounds2));
 
-        // Test Case 2: Non-Intersecting bounds
         assert!(!bounds1.intersects(&bounds3));
 
-        // Test Case 3: Bounds intersecting with themselves
         assert!(bounds1.intersects(&bounds1));
     }
 }

@@ -176,9 +176,6 @@ pub(crate) struct XattrApplied {
 	pub resolved: Vec<(usize, Vec<u8>)>,
 }
 
-// ---------------------------------------------------------------------------
-// Namespace rules
-
 /// Name-translation rules for one side of a transfer on one platform.
 #[derive(Clone, Copy, Debug)]
 struct Ns {
@@ -442,9 +439,6 @@ fn get_value(
 fn op_prefix(mode: u32) -> &'static [u8] {
 	if mode_is_reg(mode) || mode_is_dir(mode) { b"f" } else { b"l" }
 }
-
-// ---------------------------------------------------------------------------
-// Local read / apply / copy
 
 /// Reads `rel`'s xattrs (sorted by name) under the namespace rules for this side,
 /// given its `st_mode` when known (skips a stat), filter rules, and logging.
@@ -738,9 +732,6 @@ fn item_digest(set: &XattrSet, i: usize) -> [u8; XATTR_SUM_LEN] {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Set cache keys
-
 /// Comparable identity of an item: name, full length, value or digest.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct KeyItem {
@@ -819,9 +810,6 @@ fn abbrev_error(role: Role, fname: &[u8], name: &[u8], len: u64) -> RsyncError {
 	)
 	.at("xattrs.c", 771)
 }
-
-// ---------------------------------------------------------------------------
-// Sender
 
 struct SentSet {
 	key: Vec<KeyItem>,
@@ -960,9 +948,6 @@ impl XattrSender {
 		Ok(any)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Receiver
 
 struct RecvSet {
 	set: XattrSet,

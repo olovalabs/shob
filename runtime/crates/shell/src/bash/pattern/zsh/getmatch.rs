@@ -488,7 +488,6 @@ fn igetmatch(
 			let mut t = 0;
 			let mut ioff = 0;
 			loop {
-				// Loop over all matches for a global substitution.
 				let mut found = false;
 				while t <= send {
 					// The longest match from this position.

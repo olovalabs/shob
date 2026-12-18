@@ -153,7 +153,6 @@ where
     fn minify_node<'b>(&mut self, ctx: &'b Option<Context>, node: &'b Node) -> io::Result<()> {
         match &node.data {
             NodeData::Text { contents } => {
-                // Check if whitespace collapsing disabled
                 let contents = contents.borrow();
                 let contents = contents.as_ref();
 

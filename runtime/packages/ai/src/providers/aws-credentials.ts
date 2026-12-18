@@ -180,8 +180,6 @@ async function readIniFile(p: string): Promise<AwsIniFile | undefined> {
 	}
 }
 
-// ---------- Profile / SSO / role chaining ----------
-
 /** Shared-config view and resolution context threaded through role-chain recursion. */
 interface ProfileResolveContext {
 	credentialsIni: AwsIniFile | undefined;
@@ -626,8 +624,6 @@ async function writeSsoCachedToken(file: string, token: SsoCachedToken): Promise
 	}
 }
 
-// ---------- credential_process ----------
-
 /** JSON envelope emitted by an external credential process. Matches the
  * AWS CLI / SDK contract documented at
  * https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html */
@@ -861,8 +857,6 @@ function tokenizePosixCommand(cmd: string): string[] {
 	return tokens;
 }
 
-// ---------- Web identity ----------
-
 function xmlTag(xml: string, tag: string): string | undefined {
 	const value = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(xml)?.[1];
 	if (!value) return undefined;
@@ -956,8 +950,6 @@ async function assumeRoleWithWebIdentity(
 	return parseStsCredentials(xml, "AWS web identity", "web-identity");
 }
 
-// ---------- ECS/container credentials ----------
-
 interface ContainerCredentialResponse {
 	AccessKeyId?: string;
 	SecretAccessKey?: string;
@@ -1038,8 +1030,6 @@ async function readContainerCredentials(
 		expiresAt: requireDynamicCredentialExpiration(body.Expiration, "AWS container credential", "container"),
 	};
 }
-
-// ---------- IMDSv2 ----------
 
 const IMDS_IPV4_BASE_URL = "http://169.254.169.254/";
 const IMDS_IPV6_BASE_URL = "http://[fd00:ec2::254]/";

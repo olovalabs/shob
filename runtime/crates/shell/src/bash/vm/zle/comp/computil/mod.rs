@@ -43,9 +43,6 @@ pub use quote::compquote;
 pub use tags::{comptags, comptry};
 pub use values::compvalues;
 
-// ---- shared helpers
-// ------------------------------------------------------------------
-
 /// The builtin's status, abandoning the rest of the command line after a
 /// zsh error (`errflag`) it reported.
 #[allow(clippy::unnecessary_wraps, reason = "a handler's result")]
@@ -271,9 +268,6 @@ pub(super) fn rembslash(s: &[u8]) -> BString {
 	}
 	out.into()
 }
-
-// ---- state records
-// ------------------------------------------------------------------
 
 /// The state record `key` (`None` when absent or unreadable).
 pub(super) fn load<T: DeserializeOwned>(

@@ -26,10 +26,6 @@ export async function readTextFromDisk(filePath: string): Promise<string> {
 	return Bun.file(filePath).text();
 }
 
-// =============================================================================
-// Diagnostic Formatting
-// =============================================================================
-
 const SEVERITY_NAMES: Record<DiagnosticSeverity, string> = {
 	1: "error",
 	2: "warning",
@@ -180,10 +176,6 @@ export function summarizeDiagnosticMessages(messages: string[]): { summary: stri
 	};
 }
 
-// =============================================================================
-// Location Formatting
-// =============================================================================
-
 /**
  * Format a location as file:line:col relative to cwd.
  */
@@ -193,10 +185,6 @@ export function formatLocation(location: Location, cwd: string): string {
 	const col = location.range.start.character + 1;
 	return `${file}:${line}:${col}`;
 }
-
-// =============================================================================
-// WorkspaceEdit Formatting
-// =============================================================================
 
 /**
  * Format a workspace edit as a summary of changes.
@@ -238,10 +226,6 @@ export function formatWorkspaceEdit(edit: WorkspaceEdit, cwd: string): string[] 
 
 	return results;
 }
-
-// =============================================================================
-// Symbol Formatting
-// =============================================================================
 
 function getSymbolKindIcons(): Record<SymbolKind, string> {
 	const symbols = currentTheme().symbols;
@@ -517,9 +501,6 @@ async function resolveDiagnosticTarget(
 
 	return collectGlobMatches(file, cwd, maxMatches);
 }
-// =============================================================================
-// Hover Content Extraction
-// =============================================================================
 
 /**
  * Extract plain text from hover contents.
@@ -543,9 +524,6 @@ export function extractHoverText(
 
 	return String(contents);
 }
-
-// =============================================================================
-// General Utilities
 
 function firstNonWhitespaceColumn(lineText: string): number {
 	const match = lineText.match(/\S/);

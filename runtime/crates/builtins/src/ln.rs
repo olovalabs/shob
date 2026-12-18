@@ -76,7 +76,6 @@ enum LnError {
 
 mod options {
 	pub const FORCE: &str = "force";
-	//pub const DIRECTORY: &str = "directory";
 	pub const INTERACTIVE: &str = "interactive";
 	pub const NO_DEREFERENCE: &str = "no-dereference";
 	pub const SYMBOLIC: &str = "symbolic";
@@ -147,8 +146,6 @@ impl Utility for Ln {
 }
 
 fn ln_main(matches: &ArgMatches, host: &mut Host) -> LnResult<()> {
-	/* the list of files */
-
 	let paths: Vec<PathBuf> = matches
 		.get_many::<OsString>(ARG_FILES)
 		.unwrap()

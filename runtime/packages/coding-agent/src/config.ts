@@ -63,10 +63,6 @@ export function getChangelogPath(): string | undefined {
 	return packageDir ? path.resolve(packageDir, "CHANGELOG.md") : undefined;
 }
 
-// =============================================================================
-// Multi-Config Directory Helpers
-// =============================================================================
-
 /**
  * omp's config directories: user-level is the agent dir (`getAgentDir()`: profile,
  * `PI_CONFIG_DIR`, and `PI_CODING_AGENT_DIR` aware); project-level is `<cwd>/.omp`.

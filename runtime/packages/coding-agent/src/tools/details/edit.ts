@@ -13,10 +13,6 @@ import {
 /** Edit payload syntax selected by the caller. */
 export type EditMode = "replace" | "patch" | "hashline" | "apply_patch" | "sloppy";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Tool Details Types
-// ═══════════════════════════════════════════════════════════════════════════
-
 /** Filesystem operation represented by an edit. */
 export type Operation = "create" | "delete" | "update";
 
@@ -104,10 +100,6 @@ export function diffStats(diff: string): { added: number; removed: number } {
 	}
 	return { added, removed };
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// TUI Renderer
-// ═══════════════════════════════════════════════════════════════════════════
 
 interface HashlineInputEntry {
 	path: string;

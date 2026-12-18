@@ -10,7 +10,6 @@
  * sites only swap import paths.
  */
 
-// ─── Responses API ────────────────────────────────────────
 /**
  * Allows the assistant to create, delete, or update files using unified diffs.
  */

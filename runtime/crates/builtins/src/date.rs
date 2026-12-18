@@ -161,9 +161,7 @@ mod format_modifiers {
 			let base_format = format!("%{spec}");
 			let formatted = broken_down.to_string_with_config(config, &base_format)?;
 
-			// Check if this specifier has modifiers
 			if !flags.is_empty() || !width_str.is_empty() {
-				// Apply modifiers to the formatted value
 				let width: usize = width_str.parse().unwrap_or(0);
 				let explicit_width = !width_str.is_empty();
 				let modified = apply_modifiers(&formatted, flags, width, spec, explicit_width)?;
@@ -176,7 +174,6 @@ mod format_modifiers {
 			last_end = span.end;
 		}
 
-		// Add remaining text
 		result.push_str(&temp_format[last_end..]);
 
 		// Restore %% by converting placeholder to %
@@ -400,7 +397,6 @@ mod format_modifiers {
 			}
 		}
 
-		// Apply width padding
 		if effective_width > result.len() {
 			let padding = effective_width - result.len();
 			let has_sign = result.starts_with('+') || result.starts_with('-');
@@ -465,21 +461,17 @@ mod format_modifiers {
 			let date = make_test_date(1999, 6, 1, 0);
 			let config = get_config();
 
-			// Test basic width with zero padding
 			let result = format_with_modifiers(&date, "%10Y", &config).unwrap();
 			assert_eq!(result, "0000001999");
 
-			// Test large width
 			let result = format_with_modifiers(&date, "%20Y", &config).unwrap();
 			assert_eq!(result, "00000000000000001999");
 			assert_eq!(result.len(), 20);
 
-			// Test underscore (space) padding with month
 			let result = format_with_modifiers(&date, "%_10m", &config).unwrap();
 			assert_eq!(result, "         6");
 			assert_eq!(result.len(), 10);
 
-			// Test underscore padding with day
 			let date_day5 = make_test_date(1999, 6, 5, 0);
 			let result = format_with_modifiers(&date_day5, "%_10d", &config).unwrap();
 			assert_eq!(result, "         5");
@@ -795,7 +787,6 @@ use jiff::{
 };
 use uucore::{display::Quotable, parser::shortcut_value_parser::ShortcutValueParser};
 
-// Options
 const DATE: &str = "date";
 const HOURS: &str = "hours";
 const MINUTES: &str = "minutes";
@@ -1462,7 +1453,6 @@ fn date_main(host: &mut Host, matches: &ArgMatches) -> Result<(), DateError> {
 		DateSource::Now
 	};
 
-	// Check for extra operands (multiple positional arguments)
 	if operands.len() > 1 {
 		return Err(DateError::new(1, format!("extra operand '{}'", operands[1])));
 	}
@@ -1726,7 +1716,6 @@ fn date_main(host: &mut Host, matches: &ArgMatches) -> Result<(), DateError> {
 
 	let format_string = make_format_string(&settings);
 
-	// Format all the dates
 	let config = Config::new().custom(PosixCustom::new()).lenient(true);
 	for date in dates {
 		// host cancellation between lines.
@@ -2095,7 +2084,6 @@ fn parse_date<S: AsRef<str> + Clone>(
 	// Convert in-range results to the system timezone for display.
 	let result = parsed.timestamp().to_zoned(now.time_zone().clone());
 	if dbg_opts.debug {
-		// Show final parsed date and time
 		let err = &mut *error;
 		let _ = writeln!(
 			err,
@@ -2108,7 +2096,6 @@ fn parse_date<S: AsRef<str> + Clone>(
 			strtime::format("%H:%M:%S", &result).unwrap_or_default()
 		);
 
-		// Show timezone information
 		let _ = writeln!(err, "date: input timezone: system default");
 
 		// Check if time component was specified, if not warn about midnight usage

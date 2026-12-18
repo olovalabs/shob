@@ -59,8 +59,6 @@ import {
 
 export type { ParsedRequest };
 
-// ─── narrow guards ──────────────────────────────────────────────────────────
-
 const OPENAI_RESPONSE_INCLUDES: Record<NonNullable<ParsedRequest["options"]["include"]>[number], true> = {
 	"file_search_call.results": true,
 	"web_search_call.results": true,
@@ -118,8 +116,6 @@ function messageTextSignature(id: unknown, phase: unknown): string | undefined {
 	return encodeTextSignatureV1(makeMsgId(), parsedPhase);
 }
 
-// ─── id helpers ─────────────────────────────────────────────────────────────
-
 function uuidNoDashes(): string {
 	return crypto.randomUUID().replace(/-/g, "");
 }
@@ -143,8 +139,6 @@ function makeFuncCallId(): string {
 function makeCustomCallId(): string {
 	return `ctc_${uuidNoDashes()}`;
 }
-
-// ─── inbound parser helpers ─────────────────────────────────────────────────
 
 function extractReasoningTextFromItem(item: OpenAIResponsesReasoningItem): string {
 	// Prefer `summary[]` — mirrors real OpenAI and the openai-responses provider
@@ -345,8 +339,6 @@ function functionOutputContent(output: string | readonly unknown[] | undefined):
 	flushLegacyText();
 	return content.length > 0 ? content : [{ type: "text", text: "" }];
 }
-
-// ─── parseRequest ───────────────────────────────────────────────────────────
 
 export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 	// The gateway forwards allow-listed request headers itself, for the gateway
@@ -632,8 +624,6 @@ function findToolNameById(messages: Message[], callId: string): string {
 	return "";
 }
 
-// ─── formatError ────────────────────────────────────────────────────────────
-
 export const formatError = openAIErrorResponse;
 
 // ─── output item builders (shared by streaming + non-streaming encoders) ────
@@ -881,8 +871,6 @@ function buildResponseEnvelope(
 	};
 }
 
-// ─── encodeResponse (non-streaming) ─────────────────────────────────────────
-
 export function encodeResponse(message: AssistantMessage, requestedModelId: string): Record<string, unknown> {
 	const items = buildOutputItems(message);
 	return buildResponseEnvelope(
@@ -894,8 +882,6 @@ export function encodeResponse(message: AssistantMessage, requestedModelId: stri
 		buildUsage(message),
 	);
 }
-
-// ─── encodeStream ───────────────────────────────────────────────────────────
 
 interface OpenMessage {
 	kind: "message";

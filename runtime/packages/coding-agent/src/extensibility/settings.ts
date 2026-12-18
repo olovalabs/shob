@@ -123,8 +123,6 @@ export const cfgSkills = combine({
 /** Skill discovery options ({@link cfgSkills}); omitted fields fall back to the setting defaults. */
 export type SkillsSettings = Partial<SettingValueOf<typeof cfgSkills>>;
 
-// Commands
-
 export const cfgCommandsEnableClaudeProject = register({
 	id: "commands.enableClaudeProject",
 	type: "boolean",

@@ -18,8 +18,6 @@ import type {
 	Tool as ResponsesTool,
 } from "./openai-responses-wire";
 
-// ─── Input content blocks ───────────────────────────────────────────────────
-
 const inputTextSchema = type({
 	type: "'input_text'",
 	text: "string",
@@ -84,8 +82,6 @@ const functionCallOutputContentBlockSchema = inputTextSchema
 	.or(inputImageBlockSchema)
 	.or(outputTextSchema)
 	.or(outputRefusalSchema);
-
-// ─── Input items ────────────────────────────────────────────────────────────
 
 const userMessageItemSchema = type({
 	"type?": "'message'",
@@ -293,8 +289,6 @@ export type OpenAIResponsesComputerCallOutputItem = typeof computerCallOutputIte
 export type OpenAIResponsesInputImageBlock = typeof inputImageBlockSchema.infer;
 export type OpenAIResponsesInputFileBlock = typeof inputFileBlockSchema.infer;
 
-// ─── Tools ──────────────────────────────────────────────────────────────────
-
 export const toolSchema = type({
 	type: "'function'",
 	name: "string >= 1",
@@ -312,8 +306,6 @@ const BRIDGED_TOOL_TYPES: Record<string, true> = { function: true, computer: tru
 const builtinToolSchema = type({ type: "string" }).narrow((value, ctx) =>
 	value.type in BRIDGED_TOOL_TYPES ? ctx.mustBe("a valid bridged Responses tool") : true,
 );
-
-// ─── Tool choice ────────────────────────────────────────────────────────────
 
 const hostedToolType = type(
 	"'web_search_preview' | 'file_search' | 'computer' | 'computer_use_preview' | 'code_interpreter' | 'image_generation' | 'mcp'",
@@ -350,18 +342,12 @@ export const toolChoiceSchema = type("'auto' | 'none' | 'required'")
 		}),
 	);
 
-// ─── Reasoning config ───────────────────────────────────────────────────────
-
 export const reasoningConfigSchema = type({
 	"effort?": "string",
 	"summary?": "'auto' | 'concise' | 'detailed' | 'none' | null",
 });
 
-// ─── Stop ───────────────────────────────────────────────────────────────────
-
 export const stopSchema = type("string | string[] | null");
-
-// ─── Top-level request ──────────────────────────────────────────────────────
 
 export const openaiResponsesRequestSchema = type({
 	model: "string >= 1",

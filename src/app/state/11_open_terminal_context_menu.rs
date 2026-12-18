@@ -405,7 +405,6 @@ impl AppState {
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
-                        // Copy option
                         .child(
                             div()
                                 .id(("context-menu-copy", pane_id))
@@ -460,7 +459,6 @@ impl AppState {
                                     )
                                 }),
                         )
-                        // Paste option
                         .child(
                             div()
                                 .id(("context-menu-paste", pane_id))
@@ -506,9 +504,7 @@ impl AppState {
                                     }),
                                 ),
                         )
-                        // Separator
                         .child(div().my(px(2.0)).h(px(1.0)).w_full().bg(sep_bg))
-                        // Select All
                         .child(
                             div()
                                 .id(("context-menu-select-all", pane_id))
@@ -542,7 +538,6 @@ impl AppState {
                                     }),
                                 ),
                         )
-                        // Clear Screen
                         .child(
                             div()
                                 .id(("context-menu-clear", pane_id))

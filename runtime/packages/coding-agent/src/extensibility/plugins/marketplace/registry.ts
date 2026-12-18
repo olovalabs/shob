@@ -41,8 +41,6 @@ export function getPluginsCacheDir(): string {
 	return path.join(getPluginsDir(), "cache", "plugins");
 }
 
-// ── Atomic write ─────────────────────────────────────────────────────
-
 async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
 	const content = `${JSON.stringify(data, null, 2)}\n`;
 	const tmpPath = `${filePath}.tmp`;
@@ -72,8 +70,6 @@ async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
 	}
 }
 
-// ── Marketplaces registry ────────────────────────────────────────────
-
 function emptyMarketplacesRegistry(): MarketplacesRegistry {
 	return { version: 1, marketplaces: [] };
 }
@@ -96,8 +92,6 @@ export async function readMarketplacesRegistry(filePath: string): Promise<Market
 export async function writeMarketplacesRegistry(filePath: string, reg: MarketplacesRegistry): Promise<void> {
 	await atomicWriteJson(filePath, reg);
 }
-
-// ── Installed plugins registry ───────────────────────────────────────
 
 function emptyInstalledPluginsRegistry(): InstalledPluginsRegistry {
 	return { version: 2, plugins: {} };
@@ -129,8 +123,6 @@ export async function readInstalledPluginsRegistry(filePath: string): Promise<In
 export async function writeInstalledPluginsRegistry(filePath: string, reg: InstalledPluginsRegistry): Promise<void> {
 	await atomicWriteJson(filePath, reg);
 }
-
-// ── Project registries index ─────────────────────────────────────────
 
 /**
  * Path of the user-level index of project `installed_plugins.json` files.
@@ -190,8 +182,6 @@ export function removeMarketplaceEntry(reg: MarketplacesRegistry, name: string):
 export function getMarketplaceEntry(reg: MarketplacesRegistry, name: string): MarketplaceRegistryEntry | undefined {
 	return reg.marketplaces.find(m => m.name === name);
 }
-
-// ── Installed plugin CRUD ────────────────────────────────────────────
 
 export function addInstalledPlugin(
 	reg: InstalledPluginsRegistry,

@@ -3098,7 +3098,6 @@ fn copy_directory(
 		_ => target.clone(),
 	};
 
-	// check if root is a prefix of target
 	let logical = CanonicalizeOptions::new(MissingHandling::Normal, ResolveMode::Logical);
 	if let (Ok(root_canonical), Ok(dest_canonical)) = (
 		filesystem.canonicalize_with(host.resolve(root), &logical),

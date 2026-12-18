@@ -181,9 +181,7 @@ impl<P: LinuxClient + 'static> Platform for P {
     fn restart(&self, binary_path: Option<PathBuf>) {
         use std::os::unix::process::CommandExt as _;
 
-        // get the process id of the current process
         let app_pid = std::process::id().to_string();
-        // get the path to the executable
         let app_path = if let Some(path) = binary_path {
             path
         } else {
@@ -466,7 +464,6 @@ impl<P: LinuxClient + 'static> Platform for P {
     }
 
     fn app_path(&self) -> Result<PathBuf> {
-        // get the path of the executable of the current process
         let app_path = env::current_exe()?;
         Ok(app_path)
     }

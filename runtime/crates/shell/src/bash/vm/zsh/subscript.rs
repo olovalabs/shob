@@ -395,7 +395,6 @@ fn getarg(
 		}
 		arg.inv = f.ind;
 	}
-	// Find the end of the argument.
 	let mut t = s;
 	let mut depth = 0i32;
 	let mut inpar = 0i32;

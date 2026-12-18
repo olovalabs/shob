@@ -85,8 +85,6 @@ fn first_msg(e: &ParseError) -> Vec<u8> {
 	e.detail().map_or_else(|| e.bash_msg(), |d| d.bash_msg)
 }
 
-// ---- token strings ----------------------------------------------------------
-
 #[test]
 fn quotes_become_null_tokens_and_qstring() {
 	let w = words(b"echo 'a b' \"c $d\" e\\ f");
@@ -168,8 +166,6 @@ fn unquoted_here_document_drops_backslash_newline_quoted_keeps_it() {
 	assert_eq!(heredoc(p.cmd(), 1).text(), b"c\\\nd\n");
 }
 
-// ---- assignments ------------------------------------------------------------
-
 #[test]
 fn assignments_split_name_subscript_append_and_key_value_elements() {
 	let p = first_cmd(b"a=1 b+=2 c[3]=x d=(1 [k]=v [j]+=w) cmd");
@@ -211,9 +207,6 @@ fn typeset_arguments_keep_assignments_with_a_literal_equals() {
 	let w = words(b"builtin typeset x=1");
 	assert_eq!(w[2], [b'x', EQUALS, b'1']);
 }
-
-// ---- compound commands
-// --------------------------------------------------------
 
 #[test]
 fn repeat_long_and_short_forms() {
@@ -443,8 +436,6 @@ fn one_command_per_line_and_constructs_span_lines() {
 	assert_eq!(prog.commands[0].list().items().len(), 2);
 }
 
-// ---- node ids ---------------------------------------------------------------
-
 fn ids_list(l: List<'_>, out: &mut Vec<u32>) {
 	for it in l.items() {
 		out.push(it.and_or().id().0);
@@ -533,8 +524,6 @@ fn node_ids_are_a_dense_preorder() {
 	ids_list(unit.list(), &mut ids);
 	assert_eq!(ids, (0..unit.node_count).collect::<Vec<_>>());
 }
-
-// ---- errors -----------------------------------------------------------------
 
 #[test]
 fn zsh_parse_messages() {
@@ -686,8 +675,6 @@ fn cmdnames_are_zshs() {
 	);
 }
 
-// ---- aliases ----------------------------------------------------------------
-
 #[derive(Default)]
 struct Table {
 	reg:      Vec<(&'static [u8], &'static [u8])>,
@@ -821,9 +808,6 @@ fn alias_text_after_a_newline_resumes_in_a_new_parser() {
 	assert_eq!(s.words().len(), 2, "b x");
 }
 
-// ---- options
-// ------------------------------------------------------------------
-
 #[test]
 fn short_loops_and_short_repeat() {
 	let off = Features::ZSH | Features::ZSH_INTERACTIVE_COMMENTS;
@@ -890,8 +874,6 @@ fn csh_junkie_loops_multifuncdef_and_comments() {
 	assert_eq!(s.words().len(), 4, "`#` is a word without interactivecomments");
 }
 
-// ---- functions text ---------------------------------------------------------
-
 /// [`function_text`] of the function `src` defines, as `name`.
 fn text_of(name: &[u8], src: &[u8]) -> Vec<u8> {
 	let p = first_cmd(src);
@@ -935,8 +917,6 @@ fn function_names_with_specials_are_quoted() {
 	assert!(text_of(b"a b", b"f() { a }").starts_with(b"'a b' () {"));
 	assert!(text_of(b"it's", b"f() { a }").starts_with(b"'it'\\''s' () {"));
 }
-
-// ---- corpus -----------------------------------------------------------------
 
 #[test]
 fn every_ztst_chunk_parses_as_zsh_parses_it() {

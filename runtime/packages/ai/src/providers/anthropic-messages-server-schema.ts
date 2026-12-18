@@ -25,8 +25,6 @@ export const cacheControlSchema = type({
 	"ttl?": "'1h' | '5m'",
 });
 
-// ─── Sources / inner shapes ─────────────────────────────────────────────────
-
 export const base64ImageSourceSchema = type({
 	type: "'base64'",
 	data: "string >= 1",
@@ -107,8 +105,6 @@ function unknownContentBlockSchema(knownTypes: readonly string[]) {
 	});
 }
 
-// ─── System ────────────────────────────────────────────────────────────────
-
 const systemBlockSchema = type({
 	type: "'text'",
 	text: "string",
@@ -133,8 +129,6 @@ const toolRemovalBlockSchema = type({
 const systemMessageBlockSchema = systemBlockSchema.or(toolAdditionBlockSchema).or(toolRemovalBlockSchema);
 
 export const systemSchema = type("string").or(systemBlockSchema.array()).or("undefined");
-
-// ─── Messages ──────────────────────────────────────────────────────────────
 
 const userContentBlockSchema = textBlockSchema
 	.or(imageBlockSchema)
@@ -168,8 +162,6 @@ export const assistantMessageSchema = type({
 
 export const messageSchema = userMessageSchema.or(assistantMessageSchema).or(systemMessageSchema);
 
-// ─── Tools ─────────────────────────────────────────────────────────────────
-
 export const toolSchema = type({
 	name: "string >= 1",
 	"description?": "string",
@@ -177,8 +169,6 @@ export const toolSchema = type({
 	"cache_control?": cacheControlSchema,
 	"defer_loading?": "boolean",
 });
-
-// ─── Tool choice ───────────────────────────────────────────────────────────
 
 // `disable_parallel_tool_use` is accepted on every variant; the walker maps it
 // onto `options.parallelToolCalls = !disable_parallel_tool_use`.
@@ -199,8 +189,6 @@ export const toolChoiceSchema = type({
 		name: "string >= 1",
 		"disable_parallel_tool_use?": "boolean",
 	});
-
-// ─── Thinking ──────────────────────────────────────────────────────────────
 
 // Anthropic's three thinking shapes. `enabled` requires a budget; `disabled`
 // suppresses reasoning even on models that default it on; `adaptive` lets the
@@ -241,8 +229,6 @@ const outputConfigSchema = type({
 	"task_budget?": taskBudgetSchema,
 	"format?": "unknown",
 });
-
-// ─── Top-level request ─────────────────────────────────────────────────────
 
 export const anthropicMessagesRequestSchema = type({
 	model: "string >= 1",

@@ -82,10 +82,6 @@ const ALL_FILTERS: u8 = 2;
 /// `--munge-links` prefix.
 pub(crate) const SYMLINK_PREFIX: &[u8] = b"/rsyncd-munged/";
 
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-
 /// `base` joined with a (possibly absolute) entry name.
 fn join_name(base: &Path, name: &[u8]) -> io::Result<PathBuf> {
 	if is_absolute_bytes(name) {
@@ -275,10 +271,6 @@ fn sort_with_order<T>(entries: Vec<(FileEntry, T)>, proto: crate::rsync::wire::P
 	let sorted = idx.iter().filter_map(|&t| slots[t].take()).collect();
 	(sorted, order)
 }
-
-// ---------------------------------------------------------------------------
-// Sender
-// ---------------------------------------------------------------------------
 
 /// How the sender resolves paths below its bases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -517,8 +509,6 @@ impl Scanner {
 		&mut self.xattrs
 	}
 
-	// ----- small utilities --------------------------------------------------
-
 	fn logger(&self) -> &Logger {
 		&self.ctx.logger
 	}
@@ -656,8 +646,6 @@ impl Scanner {
 			},
 		}
 	}
-
-	// ----- stats ------------------------------------------------------------
 
 	/// link_stat: `follow_dirlinks` follows a symlink to a directory; `force_follow`
 	/// is upstream's temporary `copy_links = 1` (implied directories). Under
@@ -836,8 +824,6 @@ impl Scanner {
 		}
 	}
 
-	// ----- pathname contexts --------------------------------------------------
-
 	/// change_pathname(NULL, dir, -dirlen): switches the base, false on failure.
 	fn change_pathname(&mut self, dir: Option<&[u8]>) -> bool {
 		if let Some(i) = self.bases.iter().position(|b| b.dir.as_deref() == dir) {
@@ -940,8 +926,6 @@ impl Scanner {
 		}
 		Ok(())
 	}
-
-	// ----- entries ----------------------------------------------------------
 
 	/// make_file.
 	#[allow(clippy::too_many_arguments)]
@@ -1494,8 +1478,6 @@ impl Scanner {
 		Ok(())
 	}
 
-	// ----- list finishing ---------------------------------------------------
-
 	/// Sorts the list being built (keeping duplicates, marking duplicate dirs under
 	/// inc-recursion), returning it with its sorted aux data and the wire order.
 	fn take_sorted(&mut self) -> (FileList, Vec<Aux>, Vec<u32>) {
@@ -1618,8 +1600,6 @@ impl Scanner {
 		RsyncError::new(RERR_UNSUPPORTED, text).at("flist.c", 2554)
 	}
 
-	// ----- files-from ---------------------------------------------------------
-
 	/// read_line on the files-from stream; None at the end.
 	fn next_files_from(&mut self) -> Result<Option<Vec<u8>>, RsyncError> {
 		let remote = self.ctx.opts.filesfrom_host.is_some();
@@ -1638,8 +1618,6 @@ impl Scanner {
 		};
 		Ok(Some(paths::sanitize_path_flags(&line, Some(b""), 0, true)))
 	}
-
-	// ----- the initial list ---------------------------------------------------
 
 	/// send_file_list: initial list (+ id lists, ACL/xattr data, io_error end marker).
 	pub(crate) fn send_initial(&mut self, out: &MuxWriter, flists: &Flists) -> Result<(), RsyncError> {
@@ -1987,8 +1965,6 @@ impl Scanner {
 		Ok(())
 	}
 
-	// ----- extra lists --------------------------------------------------------
-
 	/// send_extra_file_list with upstream's `at_least` (negative: one more than queued).
 	pub(crate) fn send_extra_at_least(
 		&mut self,
@@ -2167,8 +2143,6 @@ impl Scanner {
 		}
 		Ok(())
 	}
-
-	// ----- transfer-time helpers ------------------------------------------------
 
 	/// The base and name of entry `ndx` (None: unknown index). A segment's gap index
 	/// (`ndx_start - 1`, how the generator addresses the directory a segment fills) is the

@@ -176,8 +176,6 @@ fn cur_match(c: &Comp) -> Option<Cmatch> {
 	c.core.minfo.cur.and_then(|r| c.groups.try_mat(r)).cloned()
 }
 
-// ---- complistmatches -------------------------------------------------------
-
 /// The enabled suffix aliases (zsh `sufaliastab` nodes not disabled).
 fn suffix_aliases(zw: &mut Zw<'_, '_>) -> Vec<BString> {
 	let off = match state::record(zw.cx.store, zw.vp, Key::Misc(MiscKey::ZshDisabledSuffixAliases)) {
@@ -479,8 +477,6 @@ fn cl_rest(zw: &mut Zw<'_, '_>, pe: Box<Penv>, oamatches: Option<GId>, k: K<i32>
 		}),
 	)
 }
-
-// ---- menu selection ---------------------------------------------------------
 
 /// zsh `adjust_mcol(wish, tabp, grp)`: move `*p` (and `*pg`) on its line
 /// to the selectable entry nearest column `wish`; true when there is

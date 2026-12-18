@@ -63,7 +63,6 @@ fn spawn(kind: AlertKind) -> std::io::Result<()> {
     {
         return Ok(());
     }
-    // Fall back to a stock file on common themes.
     let files: &[&str] = match kind {
         AlertKind::Blocked => &[
             "/usr/share/sounds/freedesktop/stereo/dialog-error.oga",

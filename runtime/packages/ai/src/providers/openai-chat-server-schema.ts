@@ -16,8 +16,6 @@ import type {
 	ChatCompletionToolChoiceOption,
 } from "./openai-chat-wire";
 
-// ─── User-message content parts ─────────────────────────────────────────────
-
 export const textPartSchema = type({
 	type: "'text'",
 	text: "string",
@@ -76,8 +74,6 @@ export const userContentPartSchema = textPartSchema
 	.or(refusalPartSchema)
 	.or(unknownPartSchema);
 
-// ─── Tool calls / tools ─────────────────────────────────────────────────────
-
 export const toolCallSchema = type({
 	id: "string",
 	"type?": "'function'",
@@ -98,8 +94,6 @@ export const toolSchema = type({
 	},
 });
 
-// ─── Tool choice ────────────────────────────────────────────────────────────
-
 export const toolChoiceSchema = type("'auto' | 'none' | 'required'")
 	.or({
 		type: "'function'",
@@ -109,8 +103,6 @@ export const toolChoiceSchema = type("'auto' | 'none' | 'required'")
 		type: "'tool'",
 		name: "string >= 1",
 	});
-
-// ─── Messages ───────────────────────────────────────────────────────────────
 
 const baseContent = type("string").or(userContentPartSchema.array());
 const assistantContent = baseContent.or("null");
@@ -170,8 +162,6 @@ export const messageSchema = systemMessageSchema
 	.or(toolMessageSchema)
 	.or(functionMessageSchema);
 
-// ─── Stream options ─────────────────────────────────────────────────────────
-
 /**
  * Permissive: the official OpenAI SDK sets `include_obfuscation: false` by
  * default. We only consume `include_usage`, so unknown keys are silently
@@ -182,12 +172,8 @@ export const streamOptionsSchema = type({
 	"include_usage?": "boolean",
 });
 
-// ─── Stop sequences ─────────────────────────────────────────────────────────
-
 // OpenAI rejects > 4 stop strings; mirror that at the gateway.
 export const stopSchema = type("string").or("string[] <= 4");
-
-// ─── Top-level request ──────────────────────────────────────────────────────
 
 export const openaiChatRequestSchema = type({
 	model: "string >= 1",

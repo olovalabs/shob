@@ -67,8 +67,6 @@ interface RemovedRuntimeState {
 	settings?: Record<string, unknown>;
 }
 
-// ── Options ──────────────────────────────────────────────────────────────────
-
 export interface MarketplaceManagerOptions {
 	marketplacesRegistryPath: string;
 	installedRegistryPath: string;
@@ -102,8 +100,6 @@ export function classifyVersionChange(from: string, to: string): VersionChange {
 	}
 }
 
-// ── Manager ──────────────────────────────────────────────────────────────────
-
 type InstallValidation = {
 	force: boolean;
 	scope: "user" | "project";
@@ -133,8 +129,6 @@ export class MarketplaceManager {
 			: undefined;
 		this.#opts.clearPluginRootsCache?.(extra);
 	}
-
-	// ── Marketplace lifecycle ─────────────────────────────────────────────────
 
 	async addMarketplace(source: string): Promise<MarketplaceRegistryEntry> {
 		const reg = await readMarketplacesRegistry(this.#opts.marketplacesRegistryPath);
@@ -262,8 +256,6 @@ export class MarketplaceManager {
 		return reg.marketplaces;
 	}
 
-	// ── Plugin discovery ──────────────────────────────────────────────────────
-
 	async listAvailablePlugins(marketplace?: string): Promise<MarketplacePluginEntry[]> {
 		const reg = await readMarketplacesRegistry(this.#opts.marketplacesRegistryPath);
 
@@ -288,8 +280,6 @@ export class MarketplaceManager {
 		const plugins = await this.listAvailablePlugins(marketplace);
 		return plugins.find(p => p.name === name) ?? null;
 	}
-
-	// ── Install / uninstall ───────────────────────────────────────────────────
 
 	async #validateInstall(
 		name: string,
@@ -666,8 +656,6 @@ export class MarketplaceManager {
 		logger.debug("Plugin uninstalled", { pluginId, scope: targetScope });
 	}
 
-	// ── Plugin state ──────────────────────────────────────────────────────────
-
 	async listInstalledPlugins(): Promise<InstalledPluginSummary[]> {
 		const userReg = await readInstalledPluginsRegistry(this.#opts.installedRegistryPath);
 		const projectReg = this.#opts.projectInstalledRegistryPath
@@ -730,8 +718,6 @@ export class MarketplaceManager {
 
 		logger.debug("Plugin enabled state changed", { pluginId, enabled, scope: targetScope });
 	}
-
-	// ── Update / upgrade ─────────────────────────────────────────────────────
 
 	// Refresh marketplace catalogs that haven't been updated in more than 24 h.
 	// Per-marketplace failures are silently swallowed — offline is fine.
@@ -954,8 +940,6 @@ export class MarketplaceManager {
 		}
 		return rows;
 	}
-
-	// ── Private helpers ───────────────────────────────────────────────────────
 
 	#runtimeRoot(scope: "user" | "project"): string {
 		return path.dirname(this.#registryPath(scope));

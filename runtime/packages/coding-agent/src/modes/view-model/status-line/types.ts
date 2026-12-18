@@ -72,10 +72,6 @@ export interface StatusResetExpiry {
 	expiresAtMs: number;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Preset Definition
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface PresetDef {
 	leftSegments: StatusLineSegmentId[];
 	rightSegments: StatusLineSegmentId[];

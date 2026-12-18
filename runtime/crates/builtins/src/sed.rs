@@ -2800,7 +2800,6 @@ mod tests {
 		assert!(second.next.is_none());
 	}
 
-	// compile
 	#[test]
 	fn test_compile_single_command() {
 		let scripts = vec![ScriptValue::StringVal("1q".to_string())];
@@ -3164,7 +3163,6 @@ mod tests {
 
 	// patch_block_endings
 
-	// Create a command with the specified code.
 	fn command_with_code(code: char) -> Rc<RefCell<Command>> {
 		let cmd = Rc::new(RefCell::new(Command::default()));
 		cmd.borrow_mut().code = code;
@@ -3485,7 +3483,6 @@ mod tests {
 		let rc = &context.range_commands[0];
 		assert!(Rc::ptr_eq(rc, &cmd));
 
-		// Verify addresses
 		let cmd_ref = rc.borrow();
 
 		assert!(matches!(cmd_ref.addr1, Some(Address::Line(3))));
@@ -4129,7 +4126,6 @@ fn parse_character_class(
 		}
 
 		if ch == '\\' {
-			// Handle escape sequence
 			line.advance();
 			if line.eol() {
 				break;
@@ -6210,22 +6206,18 @@ mod tests {
 		// Prepare the input buffer: two lines in one contiguous snapshot
 		let slice_data = b"line one\nline two\n";
 
-		// Write that into a temp file
 		let mut input = NamedTempFile::new()?;
 		input.write_all(slice_data)?;
 		input.flush()?;
 		let input_path = input.path().to_path_buf();
 
-		// Open the reader on that file
 		let mut reader = LineReader::open(&input_path)?;
 
-		// Prepare an output temp file and wrap it in our OutputBuffer
 		let output = NamedTempFile::new()?;
 		let output_path = output.path().to_path_buf();
 		let out_file = std::fs::File::create(&output_path)?;
 		let mut out = OutputBuffer::new(Box::new(Box::new(out_file)), false, b'\n');
 
-		// Drain reader → writer
 		while let Some(chunk) = reader.get_line()? {
 			out.write_chunk(&chunk)?;
 		}
@@ -6246,7 +6238,6 @@ mod tests {
 
 		use tempfile::NamedTempFile;
 
-		// Prepare an input file containing two lines: "zero\none\n"
 		let data = b"zero\none\n";
 		let mut input = NamedTempFile::new()?;
 		input.write_all(data)?;
@@ -6254,21 +6245,17 @@ mod tests {
 		let input_path = input.path().to_path_buf();
 		let mut reader = LineReader::open(&input_path)?;
 
-		// Prepare an empty output file
 		let output = NamedTempFile::new()?;
 		let output_path = output.path().to_path_buf();
 		let out_file = File::create(&output_path)?;
 		let mut out = OutputBuffer::new(Box::new(out_file), false, b'\n');
 
-		// Read the first snapshot line ("zero\n") and write it
 		if let Some(chunk) = reader.get_line()? {
 			out.write_chunk(&chunk)?;
 		}
 
-		// Write an owned line ("middle\n")
 		out.write_str("middle\n")?;
 
-		// Read the second snapshot line ("one\n") and write it
 		if let Some(chunk) = reader.get_line()? {
 			out.write_chunk(&chunk)?;
 		}
@@ -6278,7 +6265,6 @@ mod tests {
 		// Since all writes are small (<4K), we expect zero zero copy syscalls
 		assert_eq!(out.low_level_flushes, 0);
 
-		// Read both files back and compare
 		let expected = {
 			let mut v = Vec::new();
 			v.extend_from_slice(b"zero\n");
@@ -6295,7 +6281,6 @@ mod tests {
 	#[test]
 	#[cfg(unix)]
 	fn test_large_file_zero_copy() -> io::Result<()> {
-		// Create and fill the input temp file:
 		let mut input = NamedTempFile::new()?;
 		write!(input, "first line\nsecond line\n")?;
 		let dot_line = make_dot_line_4k();
@@ -6303,15 +6288,12 @@ mod tests {
 		input.flush()?;
 		let input_path = input.path().to_path_buf();
 
-		// Open reader on input file:
 		let mut reader = LineReader::open(&input_path)?;
 
-		// Create the output temp file (empty):
 		let output = NamedTempFile::new()?;
 		let output_path = output.path().to_path_buf();
 		let out_file = File::create(&output_path)?;
 
-		// Wrap it in your OutputBuffer and run the loop:
 		let mut out = OutputBuffer::new(Box::new(out_file), false, b'\n');
 		let mut nline = 0;
 		while let Some(chunk) = reader.get_line()? {
@@ -6323,7 +6305,6 @@ mod tests {
 		out.flush()?;
 		assert_eq!(out.low_level_flushes, 1);
 
-		// Verify that files match:
 		let expected = fs::read(&input_path)?;
 		let actual = fs::read(&output_path)?;
 		assert_eq!(actual, expected);
@@ -6333,7 +6314,6 @@ mod tests {
 	#[test]
 	#[cfg(unix)]
 	fn test_large_file_zero_copy_unterminated() -> io::Result<()> {
-		// Create and fill the input temp file:
 		let mut input = NamedTempFile::new()?;
 		write!(input, "first line\nsecond line\n")?;
 		let dot_line = make_dot_line_4k();
@@ -6342,15 +6322,12 @@ mod tests {
 		input.flush()?;
 		let input_path = input.path().to_path_buf();
 
-		// Open reader on input file:
 		let mut reader = LineReader::open(&input_path)?;
 
-		// Create the output temp file (empty):
 		let output = NamedTempFile::new()?;
 		let output_path = output.path().to_path_buf();
 		let out_file = File::create(&output_path)?;
 
-		// Wrap it in your OutputBuffer and run the loop:
 		let mut out = OutputBuffer::new(Box::new(out_file), false, b'\n');
 		let mut nline = 0;
 		while let Some(chunk) = reader.get_line()? {
@@ -6362,7 +6339,6 @@ mod tests {
 		out.flush()?;
 		assert_eq!(out.low_level_flushes, 1);
 
-		// Verify that files match:
 		let expected = fs::read(&input_path)?;
 		let actual = fs::read(&output_path)?;
 		assert_eq!(actual, expected);
@@ -6371,21 +6347,17 @@ mod tests {
 
 	#[test]
 	fn test_small_file_unterminated() -> io::Result<()> {
-		// Create and fill the input temp file:
 		let mut input = NamedTempFile::new()?;
 		write!(input, "first line\nsecond line\nlast line (unterminated)")?;
 		input.flush()?;
 		let input_path = input.path().to_path_buf();
 
-		// Open reader on input file:
 		let mut reader = LineReader::open(&input_path)?;
 
-		// Create the output temp file (empty):
 		let output = NamedTempFile::new()?;
 		let output_path = output.path().to_path_buf();
 		let out_file = File::create(&output_path)?;
 
-		// Wrap it in your OutputBuffer and run the loop:
 		let mut out = OutputBuffer::new(Box::new(out_file), false, b'\n');
 		let mut nline = 0;
 		while let Some(chunk) = reader.get_line()? {
@@ -6397,7 +6369,6 @@ mod tests {
 		out.flush()?;
 		assert_eq!(out.low_level_flushes, 0);
 
-		// Verify that files match:
 		let expected = fs::read(&input_path)?;
 		let actual = fs::read(&output_path)?;
 		assert_eq!(actual, expected);
@@ -6406,21 +6377,17 @@ mod tests {
 
 	#[test]
 	fn test_small_file_unterminated_stream() -> io::Result<()> {
-		// Create and fill the input temp file:
 		let mut input = NamedTempFile::new()?;
 		write!(input, "first line\nsecond line\nlast line (unterminated)")?;
 		input.flush()?;
 		let input_path = input.path().to_path_buf();
 
-		// Open reader on input file:
 		let mut reader = LineReader::open_stream(&input_path)?;
 
-		// Create the output temp file (empty):
 		let output = NamedTempFile::new()?;
 		let output_path = output.path().to_path_buf();
 		let out_file = File::create(&output_path)?;
 
-		// Wrap it in your OutputBuffer and run the loop:
 		let mut out = OutputBuffer::new(Box::new(out_file), false, b'\n');
 		let mut nline = 0;
 		while let Some(chunk) = reader.get_line()? {
@@ -6432,7 +6399,6 @@ mod tests {
 		out.flush()?;
 		assert_eq!(out.low_level_flushes, 0);
 
-		// Verify that files match:
 		let expected = fs::read(&input_path)?;
 		let actual = fs::read(&output_path)?;
 		assert_eq!(actual, expected);
@@ -6449,7 +6415,6 @@ mod tests {
 		let path = tmp.path().to_path_buf();
 		let mut reader = LineReader::open_stream(&path)?;
 
-		// Verify the reader's operation
 		if let Some(IOChunk {
 			content: IOChunkContent::Owned { content, terminated, .. },
 			utf8_valid,
@@ -6498,7 +6463,6 @@ mod tests {
 		let path = tmp.path().to_path_buf();
 		let mut reader = LineReader::open(&path)?;
 
-		// Verify the reader's operation
 		if let Some(IOChunk {
 			content: IOChunkContent::SliceInput { content, full_span, .. },
 			utf8_valid,
@@ -6667,10 +6631,6 @@ mod tests {
 		chunk.fields_mut().0.extend_from_slice(b"def");
 		assert_eq!(chunk.as_bytes(), b"abc\xffdef");
 	}
-
-	///////////////////////////////
-	// Unit tests for write_chunk()
-	///////////////////////////////
 
 	fn new_for_test() -> (OutputBuffer, std::fs::File) {
 		let file = tempfile().unwrap();
@@ -8825,7 +8785,6 @@ fn process_file(
 				commands.clone()
 			};
 
-		// Loop over script commands.
 		while let Some(command_rc) = current.take() {
 			let mut command = command_rc.borrow_mut();
 
@@ -8937,7 +8896,6 @@ fn process_file(
 					context.hold.terminated = pattern.is_terminated();
 				},
 				'i' => {
-					// Write text to standard output.
 					let text = extract_variant!(command, Text);
 					output.write_script_text(text)?;
 				},
@@ -9617,7 +9575,6 @@ impl ScriptLineProvider {
 		if let ScriptOrigin::File(_, file_line) = &mut self.origin {
 			*file_line = *line_number;
 		}
-		// Remove trailing newline
 		self.line_terminated = line.ends_with('\n');
 		if self.line_terminated {
 			line.pop();

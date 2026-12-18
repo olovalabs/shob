@@ -5,7 +5,6 @@ import { currentTheme } from "@shob/text-ui/theme/runtime";
 export async function runDoctorChecks(): Promise<DoctorCheck[]> {
 	const checks: DoctorCheck[] = [];
 
-	// Check external tools
 	const tools = [
 		{ name: "sd", description: "Find-replace" },
 		{ name: "sg", description: "AST-grep" },
@@ -21,7 +20,6 @@ export async function runDoctorChecks(): Promise<DoctorCheck[]> {
 		});
 	}
 
-	// Check API keys
 	const apiKeys = [
 		{ name: "ANTHROPIC_API_KEY", description: "Anthropic API" },
 		{ name: "OPENAI_API_KEY", description: "OpenAI API" },

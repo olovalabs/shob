@@ -38,13 +38,9 @@ const ONNX_RUNTIME_CUDA_PROVIDER_FILES = [
 ] as const;
 const LINUX_X64_ONNX_RUNTIME_CUDA_PROVIDER_DIR = path.join("bin", "napi-v6", "linux", "x64");
 
-// ── Error serialization ─────────────────────────────────────────────
-
 export function errorText(error: unknown): string {
 	return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
-
-// ── Structured logging ──────────────────────────────────────────────
 
 export type WorkerLogLevel = "debug" | "warn" | "error";
 
@@ -61,8 +57,6 @@ export function sendLog(
 ): void {
 	transport.send({ type: "log", level, msg, meta });
 }
-
-// ── Progress reporting ──────────────────────────────────────────────
 
 /**
  * Generic worker progress event. Each worker's protocol declares an identical
@@ -126,8 +120,6 @@ export function sendProgress<K>(
 	transport.send({ type: "progress", id, event: toProgressEvent(modelKey, info) });
 }
 
-// ── Model cache ─────────────────────────────────────────────────────
-
 /**
  * If a model is already warming/warm in `cache`, replay a `ready` progress
  * event for this request once it resolves and return the cached promise so the
@@ -150,8 +142,6 @@ export function replayCachedReady<K, M>(
 		.catch(() => undefined);
 	return cached;
 }
-
-// ── Side-runtime install scaffolding ────────────────────────────────
 
 /**
  * Stub `sharp` (the speech/text pipelines are not image codecs, so the native
@@ -245,8 +235,6 @@ async function prepareInstalledRuntime(runtimeDir: string, packageName: string):
 	if (!entry) throw new Error(`Unable to resolve ${packageName} in runtime at ${nodeModules}`);
 	return entry;
 }
-
-// ── Transformers runtime loader ─────────────────────────────────────
 
 /** The subset of the Transformers.js module surface {@link configureTransformers} touches. */
 interface ConfigurableTransformers {

@@ -5,10 +5,6 @@ import { sanitizeWithOptionalSixelPassthrough } from "../utils/sixel-passthrough
 import { formatRawOutputNotice } from "./output-meta-format";
 import type { ToolSession } from "./registry";
 
-// =============================================================================
-// Constants
-// =============================================================================
-
 /** Default maximum number of inline output lines. */
 export const DEFAULT_MAX_LINES = 3000;
 
@@ -38,10 +34,6 @@ const NL = "\n";
 const CR = "\r";
 
 const ELLIPSIS = "…";
-
-// =============================================================================
-// Interfaces
-// =============================================================================
 
 /** First failed artifact I/O operation; safe to persist without exposing filesystem errors. */
 export type OutputArtifactError = "open" | "write" | "flush" | "end";
@@ -198,10 +190,6 @@ export interface HeadTruncationNoticeOptions {
 	totalFileLines?: number;
 }
 
-// =============================================================================
-// Internal low-level helpers
-// =============================================================================
-
 /** Count newline characters via native substring search. */
 function countNewlines(text: string): number {
 	let count = 0;
@@ -269,9 +257,6 @@ function truncateBytesWindowed(
 		return sliceUtf8Window(Buffer.from(window, "utf-8"), maxBytes, mode);
 	}
 
-	// --------------------------
-	// Uint8Array / Buffer path
-	// --------------------------
 	const buf = asBuffer(data);
 	if (buf.length <= maxBytes) return { text: buf.toString("utf-8"), bytes: buf.length };
 	return sliceUtf8Window(buf, maxBytes, mode);
@@ -305,10 +290,6 @@ export function truncateTailBytes(data: string | Uint8Array, maxBytes: number): 
 export function truncateHeadBytes(data: string | Uint8Array, maxBytes: number): ByteTruncationResult {
 	return truncateBytesWindowed(data, maxBytes, "head");
 }
-
-// =============================================================================
-// Line-level utilities
-// =============================================================================
 
 /**
  * Truncate a single line to max characters, appending '…' if truncated.
@@ -836,8 +817,6 @@ export class TailBuffer {
 		this.#trimTo(max);
 		return this.#pos;
 	}
-
-	// -- private ---------------------------------------------------------------
 
 	/** Replace the whole buffer with a single chunk. */
 	#setHead(text: string, bytes: number, clean: boolean): void {
@@ -1758,10 +1737,6 @@ export class OutputSink {
 		await this.#finalizeFile();
 	}
 }
-
-// =============================================================================
-// Truncation notice formatting
-// =============================================================================
 
 /**
  * Format a truncation notice for tail-truncated output (bash, python, ssh).

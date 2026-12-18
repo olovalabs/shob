@@ -127,8 +127,6 @@ export async function buildWorkspaceTree(cwd: string, options: BuildWorkspaceTre
 	}
 }
 
-// ─── internals ──────────────────────────────────────────────────────────────
-
 interface Node {
 	name: string;
 	isDir: boolean;

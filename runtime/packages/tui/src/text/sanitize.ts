@@ -50,8 +50,6 @@ export function flattenLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
-// ─── Home-directory paths ───────────────────────────────────────────────────
-
 function isWindowsHome(home: string): boolean {
 	return /^[A-Za-z]:[\\/]/.test(home) || home.startsWith("\\\\");
 }

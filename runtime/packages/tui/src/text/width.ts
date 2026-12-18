@@ -31,8 +31,6 @@ export const TAB_WIDTH = DEFAULT_TAB_WIDTH;
 const TAB_SPACES = " ".repeat(TAB_WIDTH);
 const RESET = "\x1b[0m";
 
-// ─── Hangul Compatibility Jamo profile ──────────────────────────────────────
-
 /**
  * How wide the terminal draws Hangul Compatibility Jamo (U+3131–U+318E):
  * the platform default, plain Unicode width, or a probed 1 or 2 cells.
@@ -69,8 +67,6 @@ export function setJamoWidth(width: JamoWidth): boolean {
 export function widthEpoch(): number {
 	return widthConfig;
 }
-
-// ─── Measuring ──────────────────────────────────────────────────────────────
 
 /**
  * Text of single-unit characters the native engine draws one cell wide and never joins into a
@@ -159,8 +155,6 @@ export function pieces(text: string): Piece[] {
 	return out;
 }
 
-// ─── Slicing ────────────────────────────────────────────────────────────────
-
 /** A column slice of styled text. */
 export interface Slice {
 	readonly text: string;
@@ -183,8 +177,6 @@ export function sliceColumns(text: string, start: number, end: number): string {
 	const slice = sliceCells(text, start, end - start).text;
 	return slice.includes("\x1b[") && !new SgrState().feed(slice).plain ? `${slice}${RESET}` : slice;
 }
-
-// ─── Truncation ─────────────────────────────────────────────────────────────
 
 function nativeEllipsis(ellipsis: string): Ellipsis | undefined {
 	if (ellipsis === "…") return Ellipsis.Unicode;
@@ -258,8 +250,6 @@ export function truncateMiddle(text: string, width: number, ellipsis = "…"): s
 	return `${head}${ellipsis}${sliceCells(text, textWidth - tailWidth, tailWidth).text}`;
 }
 
-// ─── Padding and alignment ──────────────────────────────────────────────────
-
 /** Runs of spaces by length, built on first use (rows pad to the terminal width over and over). */
 const SPACE_RUNS: string[] = [""];
 const MAX_SPACE_RUN = 512;
@@ -291,8 +281,6 @@ export function align(text: string, width: number, alignment: "left" | "center" 
 export function replaceTabs(text: string): string {
 	return text.includes("\t") ? text.replaceAll("\t", TAB_SPACES) : text;
 }
-
-// ─── Wrapping ───────────────────────────────────────────────────────────────
 
 /**
  * Wrap styled text to `width` cells per row: by words, breaking between CJK

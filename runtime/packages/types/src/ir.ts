@@ -173,8 +173,6 @@ export interface PropIR {
 /** Definition input accepted by `type()` and object property values. */
 export type Def = string | RegExp | Date | EmbeddableSchema | readonly unknown[] | { readonly [k: string]: unknown };
 
-// ── tokenizer ────────────────────────────────────────────────────────────────
-
 type Tok =
 	| { t: "id"; v: string }
 	| { t: "num"; v: number }
@@ -290,8 +288,6 @@ function tokenize(src: string): Tok[] {
 	}
 	return toks;
 }
-
-// ── string-definition parser ─────────────────────────────────────────────────
 
 const CMP: Record<string, true> = { "<": true, "<=": true, ">": true, ">=": true };
 
@@ -955,8 +951,6 @@ function applyBound(node: IR, op: string, value: number | Date, src: string): IR
 function acceptsDate(node: IR): boolean {
 	return (node.k === "instance" && node.ctor === Date) || (node.k === "refine" && acceptsDate(node.base));
 }
-
-// ── definition parser ────────────────────────────────────────────────────────
 
 function isEmbedded(def: unknown): def is EmbeddableSchema {
 	return (typeof def === "function" || (typeof def === "object" && def !== null)) && IR_BRAND in def;

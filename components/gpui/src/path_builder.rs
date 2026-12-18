@@ -262,7 +262,6 @@ impl PathBuilder {
         let mut buf: VertexBuffers<lyon::math::Point, u16> = VertexBuffers::new();
         let mut tessellator = FillTessellator::new();
 
-        // Compute the tessellation.
         tessellator.tessellate_path(
             path,
             options,
@@ -308,7 +307,6 @@ impl PathBuilder {
         let mut buf: VertexBuffers<lyon::math::Point, u16> = VertexBuffers::new();
         let mut tessellator = StrokeTessellator::new();
 
-        // Compute the tessellation.
         tessellator.tessellate_path(
             path,
             options,

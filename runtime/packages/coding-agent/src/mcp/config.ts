@@ -80,7 +80,6 @@ export function isMcpServerEnabled(
  * Convert canonical MCPServer to legacy MCPServerConfig.
  */
 function convertToLegacyConfig(server: MCPServer): MCPServerConfig {
-	// Determine transport type
 	const transport = server.transport ?? (server.command ? "stdio" : server.url ? "http" : "stdio");
 	const shared = {
 		enabled: server.enabled,
@@ -423,7 +422,6 @@ export function validateServerConfig(name: string, config: MCPServerConfig): str
 
 	const serverType = config.type ?? "stdio";
 
-	// Check for conflicting transport fields
 	const hasCommand = "command" in config && config.command;
 	const hasUrl = "url" in config && (config as { url?: string }).url;
 	if (hasCommand && hasUrl) {

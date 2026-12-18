@@ -968,8 +968,6 @@ mod tests {
 		assert!(!out.contains("Finished in"));
 	}
 
-	// ── CONCERN 2: rubocop autocorrect summary compaction ──────────────────
-
 	#[test]
 	fn rubocop_autocorrect_summary_compacts_to_ok_line() {
 		// A default `rubocop -A` run: grouped offenses stay primary, the
@@ -1015,8 +1013,6 @@ mod tests {
 		assert!(!out.contains("Started with run options"));
 		assert!(!out.contains("Progress:"));
 	}
-
-	// ── CONCERN 4: generic rake/rails condensation ─────────────────────────
 
 	#[test]
 	fn rake_generic_task_condensed_keeps_status_drops_chatter() {

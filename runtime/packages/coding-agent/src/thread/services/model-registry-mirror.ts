@@ -57,10 +57,6 @@ type ProviderStream = NonNullable<ProviderConfigInput["stream"]>;
 type ProviderImage = NonNullable<ProviderConfigInput["generateImage"]>;
 type ProviderSearch = NonNullable<ProviderConfigInput["webSearch"]>;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Main side
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
  * Main side: a `fetch` that runs the worker's. The request is buffered and
  * described (method, URL, headers, body bytes, redirect mode, abort signal);
@@ -197,10 +193,6 @@ export function toWireMirrorBatch(batch: ModelRegistryMirrorBatch, registry: Mod
 		),
 	};
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Worker side
-// ─────────────────────────────────────────────────────────────────────────────
 
 /** Whether `value` survives the link: data, functions, abort signals, and plain containers of them. */
 function crossesLink(value: unknown): boolean {

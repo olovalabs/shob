@@ -352,7 +352,6 @@ mod fast_encode {
 		print_buffer: Vec<u8>,
 	}
 
-	// Start of helper functions
 	fn encode_in_chunks_to_buffer(
 		supports_fast_decode_and_encode: &dyn SupportsFastDecodeAndEncode,
 		read_buffer: &[u8],
@@ -409,7 +408,6 @@ mod fast_encode {
 
 		output.write_all(print_buffer)?;
 
-		// Remove the bytes that were just printed from `encoded_buffer`
 		drop(encoded_buffer.drain(..bytes_added_to_print_buffer));
 
 		if is_cleanup {
@@ -435,7 +433,6 @@ mod fast_encode {
 		is_cleanup: bool,
 		empty_wrap: bool,
 	) -> io::Result<()> {
-		// Write all data in `encoded_buffer` to `output`
 		if let &mut Some(ref mut li) = line_wrapping {
 			write_with_line_breaks(li, encoded_buffer, output, is_cleanup)?;
 		} else {
@@ -444,7 +441,6 @@ mod fast_encode {
 
 		Ok(())
 	}
-	// End of helper functions
 
 	pub(super) fn fast_encode_buffer(
 		input: Vec<u8>,
@@ -467,7 +463,6 @@ mod fast_encode {
 		let mut line_wrapping = match wrap {
 			// Line wrapping is disabled because "-w"/"--wrap" was passed with "0"
 			Some(0) => None,
-			// A custom line wrapping value was passed
 			Some(an) => Some(LineWrapping {
 				line_length:  NonZeroUsize::new(an).unwrap(),
 				print_buffer: Vec::<u8>::new(),
@@ -481,13 +476,11 @@ mod fast_encode {
 
 		let input_size = input.len();
 
-		// Start of buffers
 		// Data that was read from `input` but has not been encoded yet
 		let mut leftover_buffer = VecDeque::<u8>::new();
 
 		// Encoded data that needs to be written to `output`
 		let mut encoded_buffer = VecDeque::<u8>::new();
-		// End of buffers
 
 		input
 			.iter()
@@ -579,7 +572,6 @@ mod fast_encode {
 			}),
 		};
 
-		// Buffers
 		let mut encoded_buffer = VecDeque::<u8>::new();
 		let mut leftover_buffer = Vec::<u8>::with_capacity(encode_in_chunks_of_size);
 
@@ -667,7 +659,6 @@ mod fast_decode {
 
 	use super::{BaseError, BaseResult};
 
-	// Start of helper functions
 	fn alphabet_lookup(alphabet: &[u8]) -> [bool; 256] {
 		// Precompute O(1) membership checks so we can validate every byte before
 		// decoding.
@@ -691,7 +682,6 @@ mod fast_decode {
 	}
 
 	fn write_to_output(decoded_buffer: &mut Vec<u8>, output: &mut dyn Write) -> io::Result<()> {
-		// Write all data in `decoded_buffer` to `output`
 		output.write_all(decoded_buffer.as_slice())?;
 
 		decoded_buffer.clear();
@@ -730,7 +720,6 @@ mod fast_decode {
 
 		Ok(())
 	}
-	// End of helper functions
 
 	pub(super) fn fast_decode_buffer(
 		input: Vec<u8>,
@@ -748,12 +737,8 @@ mod fast_decode {
 		assert!(decode_in_chunks_of_size > 0);
 		assert!(valid_multiple > 0);
 
-		// Start of buffers
-
 		// Decoded data that needs to be written to `output`
 		let mut decoded_buffer = Vec::<u8>::new();
-
-		// End of buffers
 
 		let mut buffer = Vec::with_capacity(decode_in_chunks_of_size);
 

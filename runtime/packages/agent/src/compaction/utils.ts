@@ -128,10 +128,6 @@ export function extractFileOpsFromMessage(message: AgentMessage, fileOps: snapco
 	}
 }
 
-// ============================================================================
-// Message Serialization
-// ============================================================================
-
 /** Maximum characters for a tool result in serialized summaries. */
 const TOOL_RESULT_MAX_CHARS = 2000;
 
@@ -277,9 +273,5 @@ function renderToolCalls(calls: ToolCall[]): string {
 		})
 		.join("; ");
 }
-
-// ============================================================================
-// Summarization System Prompt
-// ============================================================================
 
 export const SUMMARIZATION_SYSTEM_PROMPT = prompt.render(summarizationSystemPrompt);

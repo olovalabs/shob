@@ -1084,10 +1084,6 @@ export async function readPageViewport(
 	);
 }
 
-// =====================================================================
-// Stealth patches
-// =====================================================================
-
 interface PuppeteerCdpClient {
 	send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 }

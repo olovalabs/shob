@@ -540,7 +540,6 @@ async function generateModels(selectedProvider?: string) {
 		console.log(`Removed ${selectedProvider} from src/models.json`);
 		return;
 	}
-	// Fetch models from dynamic sources.
 	const modelsDevModels = await loadModelsDevData();
 	const catalogProviderDescriptors = PROVIDER_DESCRIPTORS.filter(
 		(descriptor): descriptor is CatalogProviderDescriptor =>
@@ -760,11 +759,9 @@ async function generateModels(selectedProvider?: string) {
 		);
 	}
 
-	// Generate JSON file
 	await Bun.write(path.join(packageRoot, "src/models.json"), encodeModelCatalog(sortObj(MODELS)));
 	console.log("Generated src/models.json");
 
-	// Print statistics for the rows this run regenerated.
 	const writtenModels = selectedProvider === undefined ? allModels : Object.values(MODELS[selectedProvider] ?? {});
 	const totalModels = writtenModels.length;
 	const reasoningModels = writtenModels.filter(m => m.reasoning).length;

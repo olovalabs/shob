@@ -82,10 +82,6 @@ export class LspRequestTimeoutError extends Error {
 	}
 }
 
-// =============================================================================
-// Client State
-// =============================================================================
-
 const clients = new Map<string, LspClient>();
 const clientExitErrors = new WeakMap<LspClient, Error>();
 interface PendingClient {
@@ -418,10 +414,6 @@ function stopIdleChecker(): void {
 	}
 }
 
-// =============================================================================
-// Client Capabilities
-// =============================================================================
-
 const CLIENT_CAPABILITIES = {
 	textDocument: {
 		synchronization: {
@@ -548,10 +540,6 @@ export interface WatchedFileChange {
 	type: FileChangeType;
 }
 
-// =============================================================================
-// LSP Message Protocol
-// =============================================================================
-
 function abortReason(signal: AbortSignal): Error {
 	return signal.reason instanceof Error ? signal.reason : new ToolAbortError();
 }
@@ -662,10 +650,6 @@ function queueWriteMessage(
 	// abort race only releases the caller and deliberately leaves the client alive.
 	return untilAborted(signal, result);
 }
-
-// =============================================================================
-// Message Reader
-// =============================================================================
 
 /**
  * Start background message reader for a client.
@@ -1392,10 +1376,6 @@ async function sendResponse(
 	}
 }
 
-// =============================================================================
-// Client Management
-// =============================================================================
-
 /** Timeout for warmup initialize requests (5 seconds) */
 export const WARMUP_TIMEOUT_MS = 5000;
 
@@ -1747,7 +1727,6 @@ export async function getOrCreateClient(
 		initFailures.delete(key);
 	}
 
-	// Create new client with lock
 	const lockToken = Symbol();
 	const clientPromise = (async () => {
 		const baseCommand = config.resolvedCommand ?? config.command;
@@ -1844,7 +1823,6 @@ export async function getOrCreateClient(
 		);
 		const startupSignal = signal ? AbortSignal.any([signal, startup.signal]) : startup.signal;
 		try {
-			// Send initialize request
 			const initResult = (await sendRequest(
 				client,
 				"initialize",
@@ -1888,7 +1866,6 @@ export async function getOrCreateClient(
 			initFailures.delete(key);
 			return client;
 		} catch (err) {
-			// Clean up on initialization failure
 			client.status = "error";
 			if (clients.get(key) === client) clients.delete(key);
 			// An uninitialized launcher has no LSP shutdown handshake. Kill the local
@@ -2725,10 +2702,6 @@ export async function shutdownClient(key: string): Promise<boolean> {
 	return await shutdownClientInstance(client);
 }
 
-// =============================================================================
-// LSP Protocol Methods
-// =============================================================================
-
 /** Default timeout for LSP requests when no abort signal is provided (30 seconds) */
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
@@ -2962,10 +2935,6 @@ export function getActiveClients(): LspServerStatus[] {
 		identitySplit: client.proc.identitySplit,
 	}));
 }
-
-// =============================================================================
-// Process Cleanup
-// =============================================================================
 
 // Route signal-triggered LSP cleanup through the shared `postmortem` cleanup
 // list so it runs alongside every other session teardown (draft save,

@@ -110,7 +110,6 @@ function equalWidthScale(anchors: number[], tMin: number, tMax: number): TraceSc
 /** Idle-compressed time scale: activity segments identity, long gaps bridged. */
 function compressedTimeScale(tracks: TraceTrack[], tMin: number, tMax: number): TraceScale {
 	const intervals = collectIntervals(tracks);
-	// Merge padded activity intervals into segments.
 	const segments: Array<[number, number]> = [];
 	for (const [s, e] of intervals) {
 		const start = s - ACTIVITY_PAD_MS;

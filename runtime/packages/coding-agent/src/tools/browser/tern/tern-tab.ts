@@ -803,8 +803,6 @@ export class TernTab implements InProcessRunTab {
 		}
 	}
 
-	// ─── Protocol plumbing ────────────────────────────────────────────────
-
 	get #signal(): AbortSignal | undefined {
 		return this.#readScope.getStore()?.signal ?? this.#runContext?.signal;
 	}
@@ -1433,8 +1431,6 @@ export class TernTab implements InProcessRunTab {
 		return state;
 	}
 
-	// ─── Configuration and scripts ────────────────────────────────────────
-
 	async #configure(opts: TernOpenOptions, timeoutMs: number): Promise<void> {
 		// Before any page script can read a canvas: the blank page runs none.
 		if (opts.identitySeed !== undefined) await this.#op("identity", { seed: opts.identitySeed });
@@ -1568,8 +1564,6 @@ export class TernTab implements InProcessRunTab {
 			});
 		}
 	}
-
-	// ─── Navigation ───────────────────────────────────────────────────────
 
 	/**
 	 * Wait for a navigation started after `since`: `load` = Tern's `loaded`
@@ -1868,8 +1862,6 @@ export class TernTab implements InProcessRunTab {
 		);
 	}
 
-	// ─── Selectors and targets ────────────────────────────────────────────
-
 	#spec(selector: string | TernSelector): TernSelector {
 		if (typeof selector === "object" && selector !== null && typeof selector.engine === "string") return selector;
 		// Eval code reaches here unchecked: `waitFor(1500)`, `waitFor(() => …)` or null must fail as a selector
@@ -1943,8 +1935,6 @@ export class TernTab implements InProcessRunTab {
 		}
 		throw targetTimeout(label, Date.now() - started, last);
 	}
-
-	// ─── Native reads ─────────────────────────────────────────────────────
 
 	/** The ref observation id `id` stands for. */
 	#observedRef(id: number): DomRef {
@@ -2501,8 +2491,6 @@ export class TernTab implements InProcessRunTab {
 		await this.#clickAt(box, pressed, count);
 	}
 
-	// ─── Interaction ──────────────────────────────────────────────────────
-
 	/** Click the element's centre with a trusted mouse click, optionally with another button or click count. */
 	async click(
 		selector: string,
@@ -2901,8 +2889,6 @@ export class TernTab implements InProcessRunTab {
 		});
 	}
 
-	// ─── Queries ──────────────────────────────────────────────────────────
-
 	async #read<T>(
 		selector: string | TernSelector,
 		prop: string,
@@ -3261,8 +3247,6 @@ export class TernTab implements InProcessRunTab {
 		}
 	}
 
-	// ─── Inspection ───────────────────────────────────────────────────────
-
 	/** Structured observation of interactive (or all) elements; ids feed `tab.id(n)`. */
 	async observe(opts?: ObserveOptions): Promise<Observation> {
 		return await this.#quickRead("tab.observe()", async () => {
@@ -3418,8 +3402,6 @@ export class TernTab implements InProcessRunTab {
 		const html = await this.#eval("function () { return document.documentElement.outerHTML; }", [], "isolated", null);
 		return typeof html === "string" ? html : "";
 	}
-
-	// ─── Screenshots, PDF ─────────────────────────────────────────────────
 
 	/** Whether a full-page resize could move this element or its frame via fixed or sticky positioning. */
 	async #usesViewportPosition(spec: TernSelector, frame: FramePath): Promise<boolean> {
@@ -3693,8 +3675,6 @@ export class TernTab implements InProcessRunTab {
 		return dest;
 	}
 
-	// ─── Frames and dialogs ───────────────────────────────────────────────
-
 	/** Main and child frames; child ids are Tern frame paths (`0`, `1.0`). */
 	async frames(): Promise<BrowserFrameInfo[]> {
 		await this.#pull();
@@ -3777,8 +3757,6 @@ export class TernTab implements InProcessRunTab {
 		await this.#pull();
 		if (policy && this.#pendingDialog) await this.handleDialog({ accept: policy === "accept" });
 	}
-
-	// ─── Emulation and clipboard ──────────────────────────────────────────
 
 	/** Merge emulation overrides; unsupported ones throw before anything applies. */
 	async emulate(input: unknown = {}): Promise<BrowserEmulateOptions> {
@@ -3909,8 +3887,6 @@ export class TernTab implements InProcessRunTab {
 		return { source: "page" };
 	}
 
-	// ─── Cookies and storage ──────────────────────────────────────────────
-
 	async #allCookies(): Promise<BrowserCookie[]> {
 		const answer = await this.#op("cookies");
 		if (!isRecord(answer) || !Array.isArray(answer.cookies)) return [];
@@ -4039,8 +4015,6 @@ export class TernTab implements InProcessRunTab {
 		return { loadedOrigins, skippedOrigins };
 	}
 
-	// ─── Init scripts and downloads ───────────────────────────────────────
-
 	/** Run `source` in every future document (all frames). */
 	async addInitScript(source: string): Promise<{ id: string }> {
 		if (typeof source !== "string") throw new ToolError("tab.addInitScript(source) requires a string");
@@ -4122,8 +4096,6 @@ export class TernTab implements InProcessRunTab {
 		await this.#pull();
 		return this.#completedDownloads.map(download => ({ ...download }));
 	}
-
-	// ─── Console, network ─────────────────────────────────────────────────
 
 	async #capture(
 		kind: "console" | "errors",
@@ -4293,8 +4265,6 @@ export class TernTab implements InProcessRunTab {
 		);
 	}
 
-	// ─── Performance, React, WebMCP ───────────────────────────────────────
-
 	/** Navigation timing of the current document. */
 	async metrics(): Promise<Record<string, number> & { domContentLoaded: number; load: number }> {
 		const value = await this.#eval(
@@ -4402,8 +4372,6 @@ export class TernTab implements InProcessRunTab {
 		throw this.#unsupported("webmcpEvents", noWebMcp(this.product));
 	}
 
-	// ─── Recording ────────────────────────────────────────────────────────
-
 	#recordingSource(): RecordingFrameSource {
 		let active = false;
 		let loop: Promise<void> | undefined;
@@ -4490,8 +4458,6 @@ export class TernTab implements InProcessRunTab {
 	async recording(): Promise<RecordingStatus> {
 		return this.#recording.status();
 	}
-
-	// ─── Unsupported ──────────────────────────────────────────────────────
 
 	/** Unsupported: WKWebView has no tracing protocol. */
 	async traceStart(_options: { screenshots?: boolean; categories?: string[] } = {}): Promise<never> {

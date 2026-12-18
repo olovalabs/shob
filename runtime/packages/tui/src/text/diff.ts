@@ -332,8 +332,6 @@ export function wrapDiffRow(row: string, width: number): readonly string[] {
 	return wrapped;
 }
 
-// ─── Hunks ──────────────────────────────────────────────────────────────────
-
 /**
  * Hunks of omp compact diff text. A blank or `…` row, or a jump in line
  * numbers, starts a new hunk. Removed rows carry old numbers, added rows new

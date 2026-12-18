@@ -4,10 +4,6 @@
  */
 import { register } from "../config/registry";
 
-// ────────────────────────────────────────────────────────────────────────
-// Tasks
-// ────────────────────────────────────────────────────────────────────────
-
 // Plan mode
 export const cfgPlanEnabled = register({
 	id: "plan.enabled",

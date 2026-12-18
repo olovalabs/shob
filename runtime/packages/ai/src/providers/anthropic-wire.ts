@@ -14,8 +14,6 @@
 import type { ProviderInputTransformation, TokenTaskBudget } from "../types";
 import { isRecord } from "../utils";
 
-// ─── Cache control ──────────────────────────────────────────────────────────
-
 /** Beta enabling preserved-thinking block controls and transformation reports. */
 export const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01";
 /** Gates `thinking.display: "updates"`. */
@@ -28,8 +26,6 @@ export type CacheControlEphemeral = {
 	/** Claude Code prompt-caching-scope beta: shares the breakpoint across sessions. */
 	scope?: "global";
 };
-
-// ─── Content blocks (request) ───────────────────────────────────────────────
 
 export type Base64ImageSource = {
 	type: "base64";
@@ -220,8 +216,6 @@ export type MessageParam = {
 	output_config?: OutputConfig;
 };
 
-// ─── Tools ──────────────────────────────────────────────────────────────────
-
 export type ToolInputSchema = {
 	type: "object";
 	properties?: unknown | null;
@@ -248,8 +242,6 @@ export type ToolChoiceTool = { type: "tool"; name: string; disable_parallel_tool
 export type ToolChoiceNone = { type: "none" };
 
 export type ToolChoice = ToolChoiceAuto | ToolChoiceAny | ToolChoiceTool | ToolChoiceNone;
-
-// ─── Request ────────────────────────────────────────────────────────────────
 
 export type Metadata = { user_id?: string | null };
 
@@ -381,8 +373,6 @@ export type MessageCreateParams = {
 
 export type MessageCreateParamsStreaming = MessageCreateParams & { stream: true };
 
-// ─── Response / usage ───────────────────────────────────────────────────────
-
 export type StopReason =
 	| "end_turn"
 	| "max_tokens"
@@ -469,8 +459,6 @@ export type ResponseMessage = {
 	input_transformations?: InputTransformation[];
 	usage: Usage;
 };
-
-// ─── Stream events ──────────────────────────────────────────────────────────
 
 /** `content_block` payload carried by `content_block_start`. */
 export type ResponseContentBlock =

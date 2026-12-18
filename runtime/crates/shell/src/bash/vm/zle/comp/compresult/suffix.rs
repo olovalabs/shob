@@ -287,7 +287,6 @@ pub fn iremovesuffix(zw: &mut Zw<'_, '_>, ch: Option<char>, keep: bool, k: K<()>
 	if sl > 0 {
 		backdel_chars(&mut zw.zle.comp, zw.ed, usize::try_from(sl).unwrap_or(0));
 		if flags & SUFFLAGS_SPACE != 0 {
-			// Add a space and advance over it.
 			let c = &mut zw.zle.comp;
 			if c.line.s.is_some() {
 				c.line.spaceinline(1);

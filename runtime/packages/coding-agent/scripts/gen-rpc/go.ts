@@ -246,8 +246,6 @@ class GoEmitter {
 		this.#names.set(name, origin);
 	}
 
-	// --- Unions ------------------------------------------------------------------
-
 	/** Union variants on `property`, flattening nested unions whose variants keep distinct values. */
 	#dispatchVariants(name: string, property: string): Variant[] | undefined {
 		const variants: Variant[] = [];
@@ -372,8 +370,6 @@ class GoEmitter {
 		);
 		return parts.join("\n");
 	}
-
-	// --- Types -------------------------------------------------------------------
 
 	#goType(type: WireType, owner: string): string {
 		switch (type.kind) {
@@ -540,8 +536,6 @@ class GoEmitter {
 		return name;
 	}
 
-	// --- Objects -----------------------------------------------------------------
-
 	#objectBlock(def: ObjectDef): string {
 		this.#claim(def.name, `definition ${def.name}`);
 		const fields: StructField[] = [];
@@ -625,8 +619,6 @@ class GoEmitter {
 		return plan.property;
 	}
 
-	// --- Commands ----------------------------------------------------------------
-
 	#commandBlock(command: RpcWireCommand, methods: Set<string>): string {
 		const method = pascal(command.name);
 		if (CLIENT_MEMBERS[method] || methods.has(method)) {
@@ -701,8 +693,6 @@ class GoEmitter {
 		parts.push(`${head} (${type}, error) {\n\tvar out ${type}\n\terr := ${call}, &out)\n\treturn out, err\n}\n`);
 		return parts.join("\n");
 	}
-
-	// --- File --------------------------------------------------------------------
 
 	/** Definitions with a Go counterpart: reachable from frames, inbound frames, results, and parameter fields. */
 	#reachable(): Set<string> {

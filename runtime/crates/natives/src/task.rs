@@ -47,10 +47,6 @@ use crate::{
 	prof::profile_region,
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Cancellation
-// ─────────────────────────────────────────────────────────────────────────────
-
 /// Token for cooperative cancellation of blocking work.
 ///
 /// Call `heartbeat()` periodically inside long-running work to check for
@@ -192,10 +188,6 @@ impl Drop for Cancellation {
 		self.waiter.abort();
 	}
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Blocking Task - libuv thread pool integration
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// Task that runs blocking work on libuv's thread pool with profiling.
 ///
@@ -689,10 +681,6 @@ where
 		},
 	}
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Async Task - Tokio runtime integration
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// Run an async task on Tokio's runtime with profiling.
 ///

@@ -25,7 +25,6 @@ impl CallbackServer {
                 return Ok(Self { listener, port });
             }
         }
-        // Fallback to ephemeral port on 127.0.0.1
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .map_err(|e| format!("Failed to bind local OAuth callback listener: {e}"))?;
         let port = listener
@@ -117,7 +116,6 @@ impl CallbackServer {
             }
         }
 
-        // Send a friendly styled HTML response
         let success = payload.code.is_some() && payload.error.is_none();
         let html = callback_html(success);
         let _ = write!(

@@ -83,26 +83,21 @@ export function validateHostName(name: string): string | undefined {
  * @throws Error if host name already exists or validation fails
  */
 export async function addSSHHost(filePath: string, name: string, hostConfig: SSHHostConfig): Promise<void> {
-	// Validate host name
 	const nameError = validateHostName(name);
 	if (nameError) {
 		throw new Error(nameError);
 	}
 
-	// Validate host field
 	if (!hostConfig.host) {
 		throw new Error("Host address cannot be empty");
 	}
 
-	// Read existing config
 	const existing = await readSSHConfigFile(filePath);
 
-	// Check for duplicate name
 	if (existing.hosts?.[name]) {
 		throw new Error(`Host "${name}" already exists in ${filePath}`);
 	}
 
-	// Add host
 	const updated: SSHConfigFile = {
 		...existing,
 		hosts: {
@@ -111,7 +106,6 @@ export async function addSSHHost(filePath: string, name: string, hostConfig: SSH
 		},
 	};
 
-	// Write back
 	await writeSSHConfigFile(filePath, updated);
 }
 
@@ -121,21 +115,17 @@ export async function addSSHHost(filePath: string, name: string, hostConfig: SSH
  * @throws Error if host doesn't exist
  */
 export async function removeSSHHost(filePath: string, name: string): Promise<void> {
-	// Read existing config
 	const existing = await readSSHConfigFile(filePath);
 
-	// Check if host exists
 	if (!existing.hosts?.[name]) {
 		throw new Error(`Host "${name}" not found in ${filePath}`);
 	}
 
-	// Remove host
 	const { [name]: _removed, ...remaining } = existing.hosts;
 	const updated: SSHConfigFile = {
 		...existing,
 		hosts: remaining,
 	};
 
-	// Write back
 	await writeSSHConfigFile(filePath, updated);
 }

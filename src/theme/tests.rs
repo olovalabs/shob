@@ -305,7 +305,6 @@ fn test_theme_preference_default_is_system() {
 fn test_load_github_palette_dark_and_light() {
     let dark_palette = load_github_palette(true);
     let light_palette = load_github_palette(false);
-    // Dark background should be very dark, light background very light
     assert!(dark_palette.background().l < 0.2);
     assert!(light_palette.background().l > 0.95);
     let mut colors = ThemeColors::complete_defaults(PaletteScheme::Github);

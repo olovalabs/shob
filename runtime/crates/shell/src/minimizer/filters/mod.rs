@@ -940,10 +940,6 @@ mod tests {
 		assert!(!out.changed);
 	}
 
-	// -------------------------------------------------------------
-	// Tier 2b: bundle exec wrapper re-dispatch
-	// -------------------------------------------------------------
-
 	#[test]
 	fn bundle_wrapped_command_extracts_inner_command() {
 		assert_eq!(

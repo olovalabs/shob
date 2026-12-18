@@ -2145,10 +2145,6 @@ mod tests {
 		assert!(!out.changed);
 	}
 
-	// -------------------------------------------------------------
-	// CONCERN 1: ls date-anchored parse
-	// -------------------------------------------------------------
-
 	#[test]
 	fn parse_ls_long_line_handles_spaced_filename() {
 		let entry = parse_ls_long_line("drwxr-xr-x  2 user staff  192 Feb  2 21:35 my dir").unwrap();
@@ -2228,10 +2224,6 @@ mod tests {
 		assert!(!entry.is_dir);
 		assert!(entry.is_file);
 	}
-
-	// -------------------------------------------------------------
-	// CONCERN 2: df virtual-filesystem row drop
-	// -------------------------------------------------------------
 
 	#[test]
 	fn long_df_drops_virtual_fs_rows() {

@@ -1390,7 +1390,6 @@ impl Iterator for ClusterAnalyzer<'_> {
 
         let utf16_len = end_utf16_idx - start_utf16_idx;
 
-        // Calculate glyph count for this cluster
         let next_glyph = if end_utf16_idx < self.cluster_map.len() {
             self.cluster_map[end_utf16_idx] as usize
         } else {
@@ -1399,7 +1398,6 @@ impl Iterator for ClusterAnalyzer<'_> {
 
         let glyph_count = next_glyph - current_glyph;
 
-        // Update state for next call
         self.utf16_idx = end_utf16_idx;
         self.glyph_idx = next_glyph;
 

@@ -23,10 +23,6 @@ const MAX_RESTORED_ID: usize = usize::MAX / 2;
 
 static WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-// ---------------------------------------------------------------------------
-// Schema
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SavedAxis {
@@ -505,10 +501,6 @@ fn max_split_id(node: &SavedPaneNode, limit: usize) -> usize {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Migration
-// ---------------------------------------------------------------------------
-
 #[derive(Deserialize, Default)]
 struct LegacyProject {
     #[serde(default)]
@@ -687,10 +679,6 @@ fn save_locked(path: &Path, state: &SavedWorkspace) -> io::Result<()> {
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Scrollback store
-// ---------------------------------------------------------------------------
 
 fn scrollback_path_in(dir: &Path, uid: &str) -> PathBuf {
     dir.join(format!("{uid}.txt"))

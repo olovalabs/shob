@@ -48,7 +48,6 @@ async function loadCommandModule(
 		const result = await factory(sharedApi);
 		const commands = Array.isArray(result) ? result : [result];
 
-		// Validate commands
 		for (const cmd of commands) {
 			if (!cmd.name || typeof cmd.name !== "string") {
 				return { commands: null, error: "Command must have a name" };

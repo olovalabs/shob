@@ -455,10 +455,6 @@ impl TerminalState {
         Arc::clone(&self.term)
     }
 
-    // ---------------------------------------------------------------------
-    // Scrolling
-    // ---------------------------------------------------------------------
-
     pub fn display_offset(&self) -> usize {
         self.term.lock().grid().display_offset()
     }
@@ -494,10 +490,6 @@ impl TerminalState {
     pub fn scroll_to_top(&self) {
         self.scroll(Scroll::Top);
     }
-
-    // ---------------------------------------------------------------------
-    // Selection
-    // ---------------------------------------------------------------------
 
     pub fn set_selection(&self, selection: Option<Selection>) {
         self.term.lock().selection = selection;
@@ -545,10 +537,6 @@ impl TerminalState {
         term.selection = Some(selection);
     }
 
-    // ---------------------------------------------------------------------
-    // Search
-    // ---------------------------------------------------------------------
-
     /// Collect every match of `regex` in the scrollback + screen.
     pub fn all_matches(&self, regex: &mut RegexSearch) -> Vec<Match> {
         let term = self.term.lock();
@@ -575,10 +563,6 @@ impl TerminalState {
         self.term.lock().scroll_to_point(point);
     }
 
-    // ---------------------------------------------------------------------
-    // Vi mode
-    // ---------------------------------------------------------------------
-
     pub fn is_vi_mode(&self) -> bool {
         self.term.lock().mode().contains(TermMode::VI)
     }
@@ -598,10 +582,6 @@ impl TerminalState {
     pub fn vi_cursor_point(&self) -> Point {
         self.term.lock().vi_mode_cursor.point
     }
-
-    // ---------------------------------------------------------------------
-    // Misc helpers
-    // ---------------------------------------------------------------------
 
     /// `true` when the application currently wants a blinking cursor
     /// (`DECSCUSR` blinking shapes or `CSI ? 12 h`).

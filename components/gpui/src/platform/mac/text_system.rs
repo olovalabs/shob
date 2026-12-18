@@ -836,7 +836,6 @@ mod tests {
             }
         }
 
-        // Test with empty text
         let text = "";
         let font_runs = &[];
         let layout = fonts.layout_line(text, px(16.), font_runs);

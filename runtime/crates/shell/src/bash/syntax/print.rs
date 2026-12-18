@@ -156,8 +156,6 @@ pub fn comsub_text(list: List<'_>) -> Vec<u8> {
 	p.out
 }
 
-// ---- command tree ---------------------------------------------------------
-
 /// Command flags bash keeps on a command node.
 #[derive(Clone, Copy, Default)]
 struct Fl {
@@ -1071,8 +1069,6 @@ fn is_fd_number(w: Word<'_>) -> bool {
 	}
 }
 
-// ---- word text --------------------------------------------------------------
-
 /// Where a part is printed (decides how `$'…'` prints).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ctx {
@@ -1349,8 +1345,6 @@ fn param_text(p: Param<'_>, out: &mut Vec<u8>, ctx: Ctx) {
 	}
 	out.push(b'}');
 }
-
-// ---- compact one-line form --------------------------------------------------
 
 /// One-line printer: `a; b && c | d`, compound commands on one line.
 #[derive(Default)]

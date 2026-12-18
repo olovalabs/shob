@@ -400,7 +400,6 @@ jobs:
           fi
           find payload -type f -o -type l | sort
 
-      # --- .deb (Debian, Ubuntu) --------------------------------------------
       - name: Build .deb
         run: |
           set -euo pipefail
@@ -429,7 +428,6 @@ jobs:
           dpkg-deb --info "shob_${VERSION}_amd64.deb"
           dpkg-deb --contents "shob_${VERSION}_amd64.deb"
 
-      # --- .rpm (Fedora, RHEL, openSUSE) ------------------------------------
       - name: Build .rpm
         run: |
           set -euo pipefail
@@ -501,7 +499,6 @@ jobs:
           rpm -qip shob-*.rpm
           rpm -qlp shob-*.rpm
 
-      # --- .pkg.tar.zst (Arch) ----------------------------------------------
       - name: Build Arch package
         run: |
           set -euo pipefail
@@ -571,7 +568,6 @@ jobs:
           mv build-arch-out/*.pkg.tar.zst ./
           tar --zstd -tf shob-*.pkg.tar.zst | sort
 
-      # --- AppImage ---------------------------------------------------------
       - name: Build AppImage
         run: |
           set -euo pipefail

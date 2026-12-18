@@ -356,8 +356,6 @@ export const inferModule: DaemonModule = {
 	},
 };
 
-// ── Client half ──────────────────────────────────────────────────────
-
 /** What a client opens: the unit identity plus its launch parameters. */
 export interface InferOpenSpec {
 	/** `tiny:<modelKey>:<backend>:<device>:<dtype>` or `embed:<model>:<cacheDirHash>`. */

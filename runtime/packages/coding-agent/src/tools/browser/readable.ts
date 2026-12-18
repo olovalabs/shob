@@ -319,7 +319,6 @@ export async function extractReadableFromHtml(
 		return buildReadableResult(url, format, /\S/.test(output) ? output : undefined, { title });
 	}
 
-	// --- Primary: Readability article extraction ---
 	if (!selected) {
 		// Keep the article element: text mode walks it for block boundaries, which Readability's
 		// `textContent` lacks, and markup is serialized only when Markdown is needed.
@@ -342,7 +341,6 @@ export async function extractReadableFromHtml(
 		}
 	}
 
-	// --- Fallback: CSS selector chain ---
 	const candidates = selected
 		? [selected]
 		: [

@@ -1263,14 +1263,12 @@ impl InputState {
         }
 
         if self.mode.is_multi_line() && !self.mode.is_auto_grow() {
-            // Get current line indent
             let indent = if self.mode.is_code_editor() {
                 self.indent_of_next_line()
             } else {
                 "".to_string()
             };
 
-            // Add newline and indent
             let new_line_text = format!("\n{}", indent);
             self.replace_text_in_range_silent(None, &new_line_text, window, cx);
             self.pause_blink_cursor(cx);
@@ -1295,7 +1293,6 @@ impl InputState {
             return;
         }
 
-        // Clear inline completion on escape
         if self.has_inline_completion() {
             self.clear_inline_completion(cx);
             return; // Consume the escape, don't propagate
@@ -2007,7 +2004,6 @@ impl EntityInputHandler for InputState {
 
         if self.mode.is_single_line() {
             let pending_text = self.text.to_string();
-            // Check if the new text is valid
             if !self.is_valid_input(&pending_text, cx) {
                 self.text = old_text;
                 return;

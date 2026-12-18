@@ -304,10 +304,6 @@ fn is_branch_subcommand(subcommand: &str) -> bool {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
-
 fn command_candidates(token: &str, history: &[String]) -> Vec<CompletionItem> {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
@@ -414,10 +410,6 @@ fn is_executable(path: &Path) -> bool {
         path.is_file()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Paths
-// ---------------------------------------------------------------------------
 
 fn path_candidates(cwd: &Path, token: &str, in_quotes: bool) -> Vec<CompletionItem> {
     let (dir_part, prefix) = if token == "~" {
@@ -574,10 +566,6 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()))
 }
-
-// ---------------------------------------------------------------------------
-// Git branches
-// ---------------------------------------------------------------------------
 
 fn branch_candidates(cwd: &Path, token: &str, in_quotes: bool) -> Vec<CompletionItem> {
     git_branches(cwd)

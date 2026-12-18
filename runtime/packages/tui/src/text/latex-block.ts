@@ -77,8 +77,6 @@ function vstack(boxes: readonly Box[], base: number, align: Align = "center"): B
 	return { rows, base, width };
 }
 
-// ─── Delimiters ─────────────────────────────────────────────────────────────
-
 /** Top, extension, bottom (and middle) pieces of tall delimiters. */
 const TALL: Readonly<Record<string, readonly [string, string, string, string?]>> = {
 	"(": ["⎛", "⎜", "⎝"],
@@ -132,8 +130,6 @@ function fence(open: string, close: string, inner: Box, frame: Frame, pad = true
 		delimiterBox(close, height, inner.base, frame),
 	]);
 }
-
-// ─── Layout ─────────────────────────────────────────────────────────────────
 
 function isBlank(node: MathNode): boolean {
 	return node.k === "text" && node.t.trim() === "";

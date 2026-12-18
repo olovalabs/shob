@@ -314,7 +314,6 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0], 0..2); // Only first "aa"
 
-        // Test prefix vs full match behavior
         let label_full =
             Label::new("Hello Hello").highlights(HighlightsMatch::Full("Hello".into()));
         let result_full = label_full.highlight_ranges("Hello Hello".len());
@@ -326,7 +325,6 @@ mod tests {
         assert_eq!(result_prefix.len(), 1); // Only first "Hello"
         assert_eq!(result_prefix[0], 0..5);
 
-        // Test prefix with case insensitive matching
         let label =
             Label::new("Hello hello HELLO").highlights(HighlightsMatch::Prefix("hello".into()));
         let result = label.highlight_ranges("Hello hello HELLO".len());
@@ -338,7 +336,6 @@ mod tests {
         let result = label.highlight_ranges("Hello World".len());
         assert_eq!(result.len(), 0);
 
-        // Test prefix with empty string
         let label = Label::new("Hello World").highlights(HighlightsMatch::Prefix("".into()));
         let result = label.highlight_ranges("Hello World".len());
         assert_eq!(result.len(), 0);
@@ -365,13 +362,11 @@ mod tests {
         assert_eq!(result[1], 3..15); // Secondary text range
         assert_eq!(result[2], 0..3); // "abc" matches at start of full text
 
-        // Test prefix with Unicode characters
         let label = Label::new("你好世界你好").highlights(HighlightsMatch::Prefix("你好".into()));
         let result = label.highlight_ranges("你好世界你好".len());
         assert_eq!(result.len(), 1);
         assert_eq!(result[0], 0..6); // First "你好" (6 bytes in UTF-8)
 
-        // Test prefix with overlapping pattern
         let label = Label::new("abababab").highlights(HighlightsMatch::Prefix("abab".into()));
         let result = label.highlight_ranges("abababab".len());
         assert_eq!(result.len(), 1);
@@ -383,13 +378,11 @@ mod tests {
         let result = label.highlight_ranges("xyz Hello abc Hello".len());
         assert_eq!(result.len(), 0); // No match since "Hello" is not at the beginning
 
-        // Test is_prefix method
         let prefix_match = HighlightsMatch::Prefix("test".into());
         let full_match = HighlightsMatch::Full("test".into());
         assert!(prefix_match.is_prefix());
         assert!(!full_match.is_prefix());
 
-        // Test as_str method for prefix
         let prefix_match = HighlightsMatch::Prefix("test".into());
         assert_eq!(prefix_match.as_str(), "test");
     }

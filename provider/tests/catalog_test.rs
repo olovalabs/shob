@@ -77,7 +77,6 @@ fn test_provider_presence_and_auth_integrity() {
 
 #[test]
 fn test_critical_providers_configured_accurately() {
-    // Anthropic
     let anthropic = get_provider("anthropic").expect("anthropic must exist");
     assert!(anthropic.name.contains("Anthropic"));
     assert!(anthropic.supports_api_key());
@@ -87,7 +86,6 @@ fn test_critical_providers_configured_accurately() {
             .contains(&"ANTHROPIC_API_KEY".to_string())
     );
 
-    // OpenAI & OpenAI Codex
     let openai = get_provider("openai").expect("openai must exist");
     assert!(openai.env_vars.contains(&"OPENAI_API_KEY".to_string()));
 
@@ -103,42 +101,34 @@ fn test_critical_providers_configured_accurately() {
         Some("https://auth.openai.com/oauth/authorize")
     );
 
-    // Google Antigravity & Gemini CLI
     let antigravity = get_provider("google-antigravity").expect("google-antigravity must exist");
     assert!(antigravity.supports_oauth());
 
     let gemini_cli = get_provider("google-gemini-cli").expect("google-gemini-cli must exist");
     assert!(gemini_cli.supports_oauth());
 
-    // GitHub Copilot
     let copilot = get_provider("github-copilot").expect("github-copilot must exist");
     assert!(copilot.supports_oauth());
 
-    // DeepSeek
     let deepseek = get_provider("deepseek").expect("deepseek must exist");
     assert!(deepseek.supports_api_key());
     assert!(deepseek.env_vars.contains(&"DEEPSEEK_API_KEY".to_string()));
 
-    // Groq
     let groq = get_provider("groq").expect("groq must exist");
     assert!(groq.supports_api_key());
     assert!(groq.env_vars.contains(&"GROQ_API_KEY".to_string()));
 
-    // xAI & xAI OAuth
     let xai = get_provider("xai").expect("xai must exist");
     assert!(xai.supports_api_key());
     let xai_oauth = get_provider("xai-oauth").expect("xai-oauth must exist");
     assert!(xai_oauth.supports_oauth());
 
-    // Cursor
     let cursor = get_provider("cursor").expect("cursor must exist");
     assert!(cursor.supports_oauth());
 
-    // Devin
     let devin = get_provider("devin").expect("devin must exist");
     assert!(devin.supports_oauth());
 
-    // OpenRouter
     let openrouter = get_provider("openrouter").expect("openrouter must exist");
     assert!(openrouter.supports_oauth());
     assert!(openrouter.supports_api_key());
@@ -158,15 +148,12 @@ fn test_model_catalog_and_search() {
     let all = all_models();
     assert!(all.len() > 5000);
 
-    // Search for claude
     let claude_models = search_models("claude-sonnet");
     assert!(!claude_models.is_empty());
 
-    // Search for gpt
     let gpt_models = search_models("gpt-4");
     assert!(!gpt_models.is_empty());
 
-    // Search for deepseek
     let deepseek_models = search_models("deepseek");
     assert!(!deepseek_models.is_empty());
 }

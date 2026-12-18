@@ -486,7 +486,6 @@ impl TakeAllLinesBuffer {
 	) -> std::io::Result<BytesAndLines> {
 		self.partial_line = false;
 		let bytes_read = self.inner.fill_buffer(reader)?;
-		// Count the number of lines...
 		self.terminated_lines = memchr_iter(separator, self.inner.remaining_buffer()).count();
 		if let Some(last_char) = self.inner.remaining_buffer().last()
 			&& *last_char != separator
@@ -793,7 +792,6 @@ mod tests {
 		assert!(!take_all_lines_buffer.is_empty());
 		assert!(take_all_lines_buffer.partial_line());
 
-		// Write 1st line.
 		let mut output_reader = std::io::Cursor::new(vec![0x10; 0]);
 		let lines_to_write = 1;
 		let write_result = take_all_lines_buffer
@@ -805,7 +803,6 @@ mod tests {
 		assert!(!take_all_lines_buffer.is_empty());
 		assert_eq!(take_all_lines_buffer.terminated_lines(), 2);
 
-		// Write 2nd line.
 		let mut output_reader = std::io::Cursor::new(vec![0x10; 0]);
 		let lines_to_write = 1;
 		let write_result = take_all_lines_buffer
@@ -830,7 +827,6 @@ mod tests {
 		assert!(take_all_lines_buffer.is_empty());
 		assert_eq!(take_all_lines_buffer.terminated_lines(), 0);
 
-		// Test empty buffer.
 		let input_buffer = "";
 		let mut input_reader = std::io::Cursor::new(input_buffer);
 		let mut take_all_lines_buffer = TakeAllLinesBuffer::new();
@@ -843,7 +839,6 @@ mod tests {
 		assert!(take_all_lines_buffer.is_empty());
 		assert!(!take_all_lines_buffer.partial_line());
 
-		// Test buffer that ends with newline.
 		let input_buffer = "\n";
 		let mut input_reader = std::io::Cursor::new(input_buffer);
 		let mut take_all_lines_buffer = TakeAllLinesBuffer::new();

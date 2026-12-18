@@ -10,7 +10,6 @@ pub struct ApiKeyResolution {
 
 /// Look up an API key for a given provider specification.
 pub fn resolve_api_key(spec: &ProviderSpec) -> Option<ApiKeyResolution> {
-    // 1. Check all declared environment variables
     for var in &spec.env_vars {
         if let Ok(val) = std::env::var(var) {
             let trimmed = val.trim();
@@ -23,7 +22,6 @@ pub fn resolve_api_key(spec: &ProviderSpec) -> Option<ApiKeyResolution> {
         }
     }
 
-    // 2. Check conventional fallback names
     let fallback_var = match spec.id.as_str() {
         "openai" | "openai-codex" => Some("OPENAI_API_KEY"),
         "anthropic" => Some("ANTHROPIC_API_KEY"),
@@ -71,7 +69,6 @@ pub fn build_auth_headers(spec: &ProviderSpec, key: &str) -> HashMap<String, Str
         }
     }
 
-    // Provider-specific headers
     match spec.id.as_str() {
         "anthropic" => {
             headers.insert("x-api-key".to_string(), key.to_string());

@@ -43,9 +43,6 @@ use crate::bash::{
 	zshopt::ZshOpt,
 };
 
-// ---- shared helpers
-// ------------------------------------------------------------------
-
 /// The builtin's status, abandoning the rest of the command line after a
 /// zsh error (`errflag`) it reported.
 #[allow(clippy::unnecessary_wraps, reason = "a handler's result")]
@@ -270,9 +267,6 @@ fn is_utf8_prefix(s: &[u8]) -> bool {
 	};
 	s.len() < need && s[1..].iter().all(|&c| c & 0xc0 == 0x80)
 }
-
-// ---- zstyle
-// ------------------------------------------------------------------
 
 /// Pattern options a style pattern was compiled with (zsh keeps the
 /// compiled pattern), serializable.
@@ -896,9 +890,6 @@ fn zstyle_list(ctx: &mut Ctx<'_, '_>, args: &[BString], list: List) -> R {
 	done(0)
 }
 
-// ---- zformat
-// ------------------------------------------------------------------
-
 /// zsh `zformat_substring`'s state.
 struct Fmt<'s> {
 	/// `specs[c]`: the text of `c:text`.
@@ -1166,9 +1157,6 @@ pub fn zformat(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 		},
 	}
 }
-
-// ---- zregexparse
-// ------------------------------------------------------------------
 
 /// zsh `RParseState`.
 struct RState {
@@ -1729,9 +1717,6 @@ pub fn zregexparse(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		},
 	}
 }
-
-// ---- zparseopts
-// ------------------------------------------------------------------
 
 /// `name:`: takes an argument.
 const ZOF_ARG: u8 = 1;

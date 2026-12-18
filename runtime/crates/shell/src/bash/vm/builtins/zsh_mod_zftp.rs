@@ -393,8 +393,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 	}
 
-	// ---- probes and output ---------------------------------------------
-
 	fn ask(&mut self, op: ZftpOp) -> Z<ZftpAns> {
 		let seq = self.seq;
 		self.seq += 1;
@@ -492,8 +490,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		Err(Stop::Hook)
 	}
 
-	// ---- parameters -----------------------------------------------------
-
 	/// zsh `zfsetparam`: create `name` (read-only when `ro`) if it is not
 	/// set, else set it if it has the type, bypassing read-only.
 	fn setparam(&mut self, name: &str, val: &[u8], int: bool, ro: bool, ifunset: bool) -> Z<()> {
@@ -556,8 +552,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		let _ = zx(self.ctx, |ex| params::unsetparam(ex, name.as_bytes()))?;
 		Ok(())
 	}
-
-	// ---- session helpers -------------------------------------------------
 
 	fn sess(&mut self) -> &mut Session {
 		&mut self.st.sessions[self.st.cur]
@@ -627,8 +621,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 		Ok(())
 	}
-
-	// ---- the control connection -------------------------------------------
 
 	/// zsh `zfgetline` + the timeout's report: the line and whether the
 	/// connection ended.
@@ -776,8 +768,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 		self.getmsg()
 	}
-
-	// ---- data connections -------------------------------------------------
 
 	/// zsh `zfclosedata`.
 	fn closedata(&mut self) -> Z<()> {
@@ -1029,8 +1019,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		Ok(ret != 0)
 	}
 
-	// ---- files ---------------------------------------------------------------
-
 	/// zsh `zfsettype`: make the transfer type current.
 	fn settype(&mut self, ty: i32) -> Z<bool> {
 		let st = self.status();
@@ -1206,9 +1194,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		Ok(())
 	}
 
-	// ---- sessions
-	// ---------------------------------------------------------------
-
 	/// zsh `newsession`: switch to session `nm`, creating it.
 	fn newsession(&mut self, nm: &[u8]) -> Z<()> {
 		if let Some(i) = self.st.sessions.iter().position(|s| s.name == nm) {
@@ -1242,9 +1227,6 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 		Ok(())
 	}
-
-	// ---- subcommands
-	// -------------------------------------------------------------
 
 	/// zsh `bin_zftp`.
 	fn bin_zftp(&mut self, args: &[BString]) -> Z<i32> {

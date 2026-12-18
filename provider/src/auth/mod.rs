@@ -44,7 +44,6 @@ pub fn check_auth_with_active(
 
     let auth_type = spec.auth_type();
 
-    // 1. Check if OAuth token or credential is in local storage (instant in-memory/file check)
     if let Some(cred) = storage::get_local_credential(&spec.id) {
         let source = match cred {
             crate::types::StoredCredential::OAuth { .. } => "Stored OAuth token".to_string(),
@@ -60,7 +59,6 @@ pub fn check_auth_with_active(
         };
     }
 
-    // 2. Check the private runtime credential store
     if active.contains(&spec.id) {
         return AuthStatus {
             provider: spec.id.clone(),
@@ -70,7 +68,6 @@ pub fn check_auth_with_active(
         };
     }
 
-    // 3. Check environment variables for API key
     if let Some(res) = api_key::resolve_api_key(spec) {
         return AuthStatus {
             provider: spec.id.clone(),
@@ -80,7 +77,6 @@ pub fn check_auth_with_active(
         };
     }
 
-    // Provider is not authenticated
     AuthStatus {
         provider: spec.id.clone(),
         ready: false,

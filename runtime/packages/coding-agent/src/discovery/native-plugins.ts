@@ -62,10 +62,6 @@ async function allowedRoots(ctx: LoadContext, surface: "skills" | "mcp" | "other
 	return roots.filter((_, i) => flags[i]);
 }
 
-// =============================================================================
-// Skills
-// =============================================================================
-
 async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	const roots = await allowedRoots(ctx, "skills");
 	const results = await Promise.all(
@@ -81,10 +77,6 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	);
 	return mergeLoadResults(results);
 }
-
-// =============================================================================
-// Slash Commands
-// =============================================================================
 
 async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashCommand>> {
 	const roots = await allowedRoots(ctx, "other");
@@ -105,10 +97,6 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 	return mergeLoadResults(results);
 }
 
-// =============================================================================
-// Rules
-// =============================================================================
-
 async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 	const roots = await allowedRoots(ctx, "other");
 	const results = await Promise.all(
@@ -122,10 +110,6 @@ async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 	);
 	return mergeLoadResults(results);
 }
-
-// =============================================================================
-// Prompts
-// =============================================================================
 
 async function loadPrompts(ctx: LoadContext): Promise<LoadResult<Prompt>> {
 	const roots = await allowedRoots(ctx, "other");
@@ -144,10 +128,6 @@ async function loadPrompts(ctx: LoadContext): Promise<LoadResult<Prompt>> {
 	);
 	return mergeLoadResults(results);
 }
-
-// =============================================================================
-// Hooks
-// =============================================================================
 
 const HOOK_TYPES: ReadonlyArray<"pre" | "post"> = ["pre", "post"];
 
@@ -179,10 +159,6 @@ async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
 	);
 	return mergeLoadResults(results);
 }
-
-// =============================================================================
-// Custom Tools
-// =============================================================================
 
 async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 	const roots = await allowedRoots(ctx, "other");
@@ -229,10 +205,6 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 	}
 	return { items, warnings };
 }
-
-// =============================================================================
-// MCP Servers
-// =============================================================================
 
 const MCP_FILENAMES = [".mcp.json", "mcp.json"] as const;
 
@@ -337,10 +309,6 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 
 	return { items, warnings };
 }
-
-// =============================================================================
-// Provider Registration
-// =============================================================================
 
 registerProvider<Skill>(skillCapability.id, {
 	id: PROVIDER_ID,

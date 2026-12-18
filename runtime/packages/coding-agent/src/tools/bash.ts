@@ -217,7 +217,6 @@ export const CRITICAL_BASH_PATTERNS = [
 	// `eval "$(curl …)"` / `eval $(curl …)` / `eval \`curl …\``.
 	/\beval\s+["'`]?\$\(\s*(?:curl|wget|fetch)\b|\beval\s+`\s*(?:curl|wget|fetch)\b/i,
 
-	// Process/host control.
 	/\bkill\s+-9\s+1\b/, // kill PID 1.
 	// Process/host control — must sit at command position so `npm run reboot-tests`
 	// or `echo 'shutdown the queue'` don't false-positive.

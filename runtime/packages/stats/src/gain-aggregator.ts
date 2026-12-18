@@ -22,10 +22,6 @@ const SQLITE_VARIABLE_CHUNK_SIZE = 500;
 // Paths that carry no dashboard signal — temp/internal locations.
 const TEMP_PATH_RE = /(?:^|\/)(?:T|tmp|pi-bash-exec|omp-bash-exec|pi-bash-detach)(?:\/|$)|^\/var\/folders(?:\/|$)/;
 
-// ---------------------------------------------------------------------------
-// Project-match helper
-// ---------------------------------------------------------------------------
-
 function canonicalProjectPath(p: string): string {
 	const normalized = p.replaceAll("\\", "/").replace(/\/+$/u, "");
 	return normalized || "/";
@@ -52,10 +48,6 @@ function matchesProject(cwd: string | undefined, project: string): boolean {
 	const normalizedProject = normalizeProjectPath(project) ?? canonicalProjectPath(project);
 	return isSameOrSubPath(normalizedCwd, normalizedProject) || isSameOrSubPath(cwd, normalizedProject);
 }
-
-// ---------------------------------------------------------------------------
-// Project normalization & deduplication
-// ---------------------------------------------------------------------------
 
 /**
  * Collapse conventional worktree sub-paths to their logical project root.
@@ -108,10 +100,6 @@ export function dedupeProjects(rawPaths: Set<string>): string[] {
 		);
 	});
 }
-
-// ---------------------------------------------------------------------------
-// Snapcompact record schema
-// ---------------------------------------------------------------------------
 
 interface SnapcompactRecord {
 	ts: number; // epoch ms
@@ -241,10 +229,6 @@ async function readSnapcompactCompactions(
 	return { rows: project === null ? rows : rows.filter(row => matchesProject(row.folder, project)), projects };
 }
 
-// ---------------------------------------------------------------------------
-// Aggregation helpers
-// ---------------------------------------------------------------------------
-
 function emptyTotals(): GainSourceTotals {
 	return {
 		savedTokens: 0,
@@ -255,10 +239,6 @@ function emptyTotals(): GainSourceTotals {
 		reductionPercent: null,
 	};
 }
-
-// ---------------------------------------------------------------------------
-// Main aggregation function
-// ---------------------------------------------------------------------------
 
 export async function getGainDashboardStats(
 	range?: string | null,

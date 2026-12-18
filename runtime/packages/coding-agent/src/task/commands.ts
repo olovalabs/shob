@@ -70,7 +70,6 @@ export function loadBundledCommands(): WorkflowCommand[] {
 export async function discoverCommands(cwd: string): Promise<WorkflowCommand[]> {
 	const resolvedCwd = path.resolve(cwd);
 
-	// Load slash commands from capability API
 	const result = await loadCapability<SlashCommand>(slashCommandCapability.id, { cwd: resolvedCwd });
 
 	const commands: WorkflowCommand[] = [];

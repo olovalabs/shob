@@ -460,7 +460,6 @@ fn shob_bottom_input_history_and_execution() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Execute "echo 1"
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -478,7 +477,6 @@ fn shob_bottom_input_history_and_execution() {
         assert_eq!(input.read(cx).value().as_str(), "");
     });
 
-    // Execute "echo 2"
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -496,14 +494,12 @@ fn shob_bottom_input_history_and_execution() {
         assert_eq!(input.read(cx).value().as_str(), "");
     });
 
-    // Start typing a draft "draft cmd"
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
         input.update(cx, |inp, cx| {
             inp.set_value("draft cmd", window, cx);
         });
-        // Press Up: should recall "echo 2" and store "draft cmd" in pending_draft
         state.step_pane_history(pane_id, true, window, cx);
     });
 
@@ -515,7 +511,6 @@ fn shob_bottom_input_history_and_execution() {
         assert_eq!(input.read(cx).value().as_str(), "echo 2");
     });
 
-    // Press Up again: should recall "echo 1"
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.step_pane_history(pane_id, true, window, cx);
     });
@@ -527,7 +522,6 @@ fn shob_bottom_input_history_and_execution() {
         assert_eq!(input.read(cx).value().as_str(), "echo 1");
     });
 
-    // Press Down: should recall "echo 2"
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.step_pane_history(pane_id, false, window, cx);
     });
@@ -539,7 +533,6 @@ fn shob_bottom_input_history_and_execution() {
         assert_eq!(input.read(cx).value().as_str(), "echo 2");
     });
 
-    // Press Down again: should restore pending_draft "draft cmd"
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.step_pane_history(pane_id, false, window, cx);
     });
@@ -560,7 +553,6 @@ fn shob_bottom_input_clear_and_cancel() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Type a value and then clear it
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -577,7 +569,6 @@ fn shob_bottom_input_clear_and_cancel() {
         assert_eq!(input.read(cx).value().as_str(), "");
     });
 
-    // Cancel job should be callable without panicking
     cx.update_window_entity(&app_state, |state, _window, cx| {
         state.cancel_pane_job(pane_id, cx);
     });
@@ -589,7 +580,6 @@ fn terminal_is_read_only_and_cannot_be_written_directly() {
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("draw initial frame");
 
-    // Terminal must be configured read-only
     let is_ro = app_state.read_with(&cx, |state, cx| {
         state.projects[0].sessions[0].panes[0]
             .terminal
@@ -598,7 +588,6 @@ fn terminal_is_read_only_and_cannot_be_written_directly() {
     });
     assert!(is_ro, "Terminal must be strictly read-only");
 
-    // Attempting to paste on the terminal directly is ignored
     cx.update_window_entity(&app_state, |state, _window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         pane.terminal.update(cx, |term, cx| {
@@ -615,7 +604,6 @@ fn plus_menu_and_message_placeholder() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Check plus menu toggle
     cx.update_window_entity(&app_state, |state, _window, cx| {
         state.toggle_plus_menu(pane_id, cx);
     });
@@ -626,7 +614,6 @@ fn plus_menu_and_message_placeholder() {
 
     cx.draw_frame().expect("draw frame with plus menu open");
 
-    // Run quick action "clear"
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.run_quick_action(pane_id, "clear", window, cx);
     });
@@ -695,12 +682,10 @@ fn git_branch_detection_and_badges() {
     let (mut cx, app_state) = open_app(&mut cx);
     cx.draw_frame().expect("draw initial frame");
 
-    // Verify git branch detection on the current repo
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let branch = git_workspace::detect_git_branch(manifest_dir);
     assert!(branch.is_some(), "Should detect git branch for repo");
 
-    // Temporary directory without git should return None
     let tmp = std::env::temp_dir();
     let non_git = git_workspace::detect_git_branch(&tmp);
     assert!(non_git.is_none() || tmp.join(".git").exists());
@@ -715,7 +700,6 @@ fn git_branch_detection_and_badges() {
         assert!(state.pane_git_branch(state.pane_ref(1).unwrap()).is_none());
     });
 
-    // Verify placeholder is "Run commands"
     let placeholder_is_run_commands = app_state.read_with(&cx, |state, cx| {
         let pane = &state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -726,7 +710,6 @@ fn git_branch_detection_and_badges() {
         "Input placeholder must be 'Run commands'"
     );
 
-    // Frame draws with badges and input
     cx.draw_frame().expect("draw frame with badges and input");
 }
 
@@ -749,7 +732,6 @@ fn dynamic_auto_focus() {
         "Bottom input must be dynamically focused on start"
     );
 
-    // Focus pane should keep input focused
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.focus_pane(pane_id, window, cx);
     });
@@ -772,7 +754,6 @@ fn terminal_right_click_copy_and_paste() {
 
     let pane_id = app_state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
 
-    // Case 1: Select text in terminal -> right-click opens context menu with Copy option
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         pane.terminal.update(cx, |term, cx| {
@@ -785,7 +766,6 @@ fn terminal_right_click_copy_and_paste() {
     assert!(is_menu_open, "Right click must open context menu modal");
     cx.draw_frame().expect("draw context menu modal");
 
-    // Clicking Copy in modal copies selection and clears selection
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.copy_terminal_selection(pane_id, window, cx);
     });
@@ -797,7 +777,6 @@ fn terminal_right_click_copy_and_paste() {
     assert!(!has_sel, "Copy should clear selection after copying");
     assert!(app_state.read_with(&cx, |state, _| state.terminal_context_menu.is_none()));
 
-    // Case 2: Right-click opens modal -> clicking Paste inserts clipboard text into input
     cx.update_window_entity(&app_state, |state, window, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("echo copied".to_string()));
         state.open_terminal_context_menu(pane_id, point(px(100.0), px(100.0)), window, cx);
@@ -814,7 +793,6 @@ fn terminal_right_click_copy_and_paste() {
         "Paste should insert clipboard text into input"
     );
 
-    // Case 3: Pasting text containing newlines should sanitize and NOT panic
     cx.update_window_entity(&app_state, |state, window, cx| {
         let pane = &mut state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();
@@ -901,7 +879,6 @@ fn prompt_submission_sends_text_and_enter_without_manual_intervention() {
 
     wait_for_terminal_submission(&mut cx, &app_state, pane_id);
 
-    // Terminal received input and cleared draft
     app_state.read_with(&cx, |state, cx| {
         let pane = &state.projects[0].sessions[0].panes[0];
         let input = pane.input_state.as_ref().unwrap();

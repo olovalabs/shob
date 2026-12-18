@@ -156,7 +156,6 @@ export function resolveAriaRef(ref: string): Element | null {
 async function main(): Promise<void> {
 	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "omp-aria-"));
 	try {
-		// Fetch pinned upstream sources into the temp dir.
 		for (const [src, dst] of VENDOR_FILES) {
 			const url = `${RAW_BASE}/${src}`;
 			const res = await fetch(url);

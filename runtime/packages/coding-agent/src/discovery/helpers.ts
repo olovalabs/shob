@@ -667,7 +667,6 @@ export async function loadFilesFromDir<T>(
 		return { items, warnings };
 	}
 
-	// Read all matching files in parallel
 	const fileResults = await Promise.all(
 		matches.map(async match => {
 			const filePath = path.join(dir, match.path);
@@ -872,7 +871,6 @@ async function readExtensionModuleManifest(
  */
 export async function discoverExtensionModulePaths(_ctx: LoadContext, dir: string): Promise<string[]> {
 	const discovered = new Set<string>();
-	// Find all candidate files in parallel using glob
 	const [directFiles, globIndexFiles, globPackageJsonFiles, linkedFiles] = await Promise.all([
 		// 1. Direct *.ts or *.js files
 		globIf(dir, "*.{ts,js}", FileType.File, false),
@@ -905,7 +903,6 @@ export async function discoverExtensionModulePaths(_ctx: LoadContext, dir: strin
 		else if (hasEntry("index.js")) indexFiles.push({ path: `${entry.name}/index.js` });
 	}
 
-	// Process direct files
 	for (const match of directFiles) {
 		if (match.path.includes("/")) continue;
 		discovered.add(path.join(dir, match.path));
@@ -971,10 +968,6 @@ export function getExtensionNameFromPath(extensionPath: string): string {
 
 	return base;
 }
-
-// =============================================================================
-// Plugin Registry Helpers
-// =============================================================================
 
 /**
  * Entry for an installed plugin (Claude Code `installed_plugins.json` format).
@@ -1501,8 +1494,6 @@ export async function preloadPluginRoots(home: string, cwd?: string): Promise<vo
 export function getPreloadedPluginRoots(): readonly ClaudePluginRoot[] {
 	return preloadedPluginRoots;
 }
-
-// ── --plugin-dir injection ──────────────────────────────────────────────────
 
 /**
  * Inject synthetic plugin roots from --plugin-dir paths.

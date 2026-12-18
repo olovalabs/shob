@@ -59,10 +59,6 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 const NANOS_PER_SEC: u128 = 1_000_000_000;
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Wire types
-// ═══════════════════════════════════════════════════════════════════════════
-
 /// Filesystem operation requested from a host [`ShellFilesystem`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[napi(string_enum)]
@@ -581,10 +577,6 @@ impl From<&OpenOptions> for ShellFsOpenFlags {
 	}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Bridge
-// ═══════════════════════════════════════════════════════════════════════════
-
 /// The host callback, shared by the provider and every handle it opened.
 struct Bridge {
 	handler: ShellFsHandler,
@@ -641,10 +633,6 @@ impl Bridge {
 		);
 	}
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Provider
-// ═══════════════════════════════════════════════════════════════════════════
 
 /// [`FileSystem`] over a host [`ShellFilesystem`] callback.
 struct JsFileSystem {
@@ -1157,10 +1145,6 @@ impl JsFileSystem {
 	}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Handles
-// ═══════════════════════════════════════════════════════════════════════════
-
 /// A provider-owned open file. The cursor lives here; every data request is
 /// positional, so clones of the owning [`File`] share one position exactly
 /// like duplicated descriptors.
@@ -1393,10 +1377,6 @@ impl Drop for JsFileHandle {
 		}
 	}
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Conversions
-// ═══════════════════════════════════════════════════════════════════════════
 
 fn wire_path(path: &Path) -> io::Result<String> {
 	path.to_str().map(str::to_owned).ok_or_else(|| {

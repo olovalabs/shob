@@ -602,7 +602,6 @@ def main():
         print("No matching proto files found", file=sys.stderr)
         sys.exit(1)
 
-    # Create consolidated proto file
     consolidated = ProtoFile(
         path=str(output_file),
         package=package,
