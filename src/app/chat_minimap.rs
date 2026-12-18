@@ -21,6 +21,12 @@ const HIT_SLOP: Pixels = px(4.);
 const MOTION: Duration = Duration::from_millis(150);
 const PREVIEW_BYTES: usize = 1_500;
 const MAX_MARKS: usize = 96;
+const MARK_HEIGHT: Pixels = px(2.);
+const PREVIEW_WIDTH: Pixels = px(354.);
+const PREVIEW_OFFSET: Pixels = px(38.);
+const PREVIEW_EDGE: Pixels = px(8.);
+const PREVIEW_PADDING: Pixels = px(10.);
+const PREVIEW_GAP: Pixels = px(3.);
 
 #[derive(Default)]
 pub(super) struct ChatMinimapIndex {
@@ -130,8 +136,8 @@ impl ChatMinimapViewport {
             + SIDE_INSET.as_f32()
             + agent_appearance::GUTTER.as_f32();
         let persistent = gutter >= 48.;
-        let left = if persistent { 16. } else { 6. };
-        let rail_height = (8. * (self.count - 1) as f32)
+        let left = if persistent { 18. } else { 6. };
+        let rail_height = (9. * (self.count - 1) as f32)
             .min((height - 236.).max(64.))
             .min(height - 48.);
         Some(Rail {
@@ -141,7 +147,7 @@ impl ChatMinimapViewport {
             width: px((gutter - left - 2.).min(40.)),
             marks: self
                 .count
-                .min((rail_height / 5.) as usize + 1)
+                .min((rail_height / 6.) as usize + 1)
                 .min(MAX_MARKS),
             persistent,
         })
@@ -172,6 +178,13 @@ struct Rail {
 }
 
 impl Rail {
+    fn hit_bounds(self, viewport: ChatMinimapViewport) -> Bounds<Pixels> {
+        Bounds::new(
+            viewport.bounds.origin + point(self.left, self.top - HIT_SLOP),
+            size(self.width, self.height + HIT_SLOP * 2.),
+        )
+    }
+
     fn turn_at(self, y: Pixels, count: usize) -> usize {
         let fraction = (y.as_f32() / self.height.as_f32()).clamp(0., 1.);
         (fraction * (count - 1) as f32).round() as usize
@@ -187,7 +200,6 @@ struct Colors {
     foreground: Hsla,
     muted: Hsla,
     secondary: Hsla,
-    border: Hsla,
     background: Hsla,
     hover: Hsla,
     focus: Hsla,
@@ -195,12 +207,15 @@ struct Colors {
 
 impl From<ThemeTokens> for Colors {
     fn from(tokens: ThemeTokens) -> Self {
+        let surface = tokens.chat().surface;
         Self {
-            foreground: tokens.chat().foreground,
+            foreground: crate::theme::readable(tokens.chat().foreground, surface),
             muted: tokens.text_muted,
-            secondary: tokens.text_secondary,
-            border: tokens.chat().border,
-            background: tokens.card_bg,
+            secondary: crate::theme::readable(
+                surface.blend(tokens.text_secondary.opacity(0.87)),
+                surface,
+            ),
+            background: surface,
             hover: tokens.card_hover,
             focus: tokens.ring,
         }
@@ -339,11 +354,14 @@ pub(super) struct ChatMinimap {
     conversation: String,
     colors: Colors,
     focus: FocusHandle,
-    _focus_events: [Subscription; 2],
+    pin_focus: FocusHandle,
+    _focus_events: [Subscription; 3],
     pointer: Option<usize>,
     keyboard: Option<usize>,
+    pinned: Option<usize>,
     pressed_on_rail: bool,
     preview: Option<Preview>,
+    preview_bounds: Cell<Option<Bounds<Pixels>>>,
     rail_fade: Tween,
     controls_fade: Tween,
     preview_fade: Tween,
@@ -360,6 +378,7 @@ impl ChatMinimap {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
+        let pin_focus = cx.focus_handle().tab_stop(true);
         let _focus_events = [
             cx.on_focus(&focus, window, |this, _, cx| {
                 if this.pointer.is_none() {
@@ -367,9 +386,17 @@ impl ChatMinimap {
                 }
                 cx.notify();
             }),
-            cx.on_blur(&focus, window, |this, _, cx| {
-                this.keyboard = None;
-                cx.notify();
+            cx.on_blur(&focus, window, |this, window, cx| {
+                if !this.pin_focus.is_focused(window) {
+                    this.keyboard = None;
+                    cx.notify();
+                }
+            }),
+            cx.on_blur(&pin_focus, window, |this, window, cx| {
+                if !this.focus.is_focused(window) {
+                    this.keyboard = None;
+                    cx.notify();
+                }
             }),
         ];
         let now = Instant::now();
@@ -382,11 +409,14 @@ impl ChatMinimap {
             conversation: conversation.into(),
             colors: tokens.into(),
             focus,
+            pin_focus,
             _focus_events,
             pointer: None,
             keyboard: None,
+            pinned: None,
             pressed_on_rail: false,
             preview: None,
+            preview_bounds: Cell::default(),
             rail_fade: Tween::new(0., now),
             controls_fade: Tween::new(0., now),
             preview_fade: Tween::new(0., now),
@@ -406,8 +436,10 @@ impl ChatMinimap {
             self.conversation.push_str(conversation);
             self.pointer = None;
             self.keyboard = None;
+            self.pinned = None;
             self.pressed_on_rail = false;
             self.preview = None;
+            self.preview_bounds.set(None);
             self.marks.clear();
         }
         let colors = tokens.into();
@@ -418,7 +450,29 @@ impl ChatMinimap {
     }
 
     fn active(&self) -> Option<usize> {
-        self.pointer.or(self.keyboard)
+        self.pointer.or(self.keyboard).or(self.pinned)
+    }
+
+    fn toggle_pin(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.pinned = (self.pinned != Some(index)).then_some(index);
+        cx.notify();
+    }
+
+    fn pointer_in_preview(
+        &self,
+        rail: Rail,
+        viewport: ChatMinimapViewport,
+        window: &Window,
+    ) -> bool {
+        self.preview_bounds.get().is_some_and(|bounds| {
+            // The pointer can cross the gap from a tick to the card without dismissing it.
+            let left = bounds.left().min(rail.hit_bounds(viewport).right());
+            Bounds::new(
+                point(left, bounds.top()),
+                size(bounds.right() - left, bounds.size.height),
+            )
+            .contains(&window.mouse_position())
+        })
     }
 
     fn jump(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -459,7 +513,15 @@ impl ChatMinimap {
             "down" => self.keyboard = Some((base + 1).min(last)),
             "home" => self.keyboard = Some(0),
             "end" => self.keyboard = Some(last),
-            "escape" if self.active().is_some() => self.keyboard = None,
+            "p" if let Some(index) = self.active() => {
+                self.toggle_pin(index, cx);
+                cx.stop_propagation();
+                return;
+            }
+            "escape" if self.active().is_some() => {
+                self.keyboard = None;
+                self.pinned = None;
+            }
             _ => return,
         }
         self.pointer = None;
@@ -539,65 +601,149 @@ impl ChatMinimap {
         rail: Rail,
         viewport: ChatMinimapViewport,
         opacity: f32,
-        cx: &App,
-    ) -> Option<Div> {
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
         let preview = self.preview.as_ref()?;
         if opacity == 0. {
+            self.preview_bounds.set(None);
             return None;
         }
-        let left = rail.left + px(32.);
-        let width = (viewport.bounds.size.width - left - px(8.)).min(px(320.));
-        let height = if preview.reply.is_some() {
-            px(90.)
+        let line_height = agent_appearance::LINE_HEIGHT;
+        let left = rail.left + PREVIEW_OFFSET;
+        let width = (viewport.bounds.size.width - left - PREVIEW_EDGE).min(PREVIEW_WIDTH);
+        let available = viewport.bounds.size.height - PREVIEW_EDGE * 2.;
+        let header_height = line_height + PREVIEW_PADDING * 2.;
+        let lines = if preview.reply.is_some() {
+            ((available - header_height - PREVIEW_GAP) / line_height)
+                .floor()
+                .clamp(0., 3.) as usize
         } else {
-            px(36.)
+            0
         };
+        let height = header_height
+            + if lines == 0 {
+                px(0.)
+            } else {
+                PREVIEW_GAP + line_height * lines as f32
+            };
         let center = rail.top
             + rail.height
                 * (preview.index.min(viewport.count - 1) as f32 / (viewport.count - 1) as f32);
         let top = (center - height / 2.)
-            .max(px(2.))
-            .min((viewport.bounds.size.height - height - px(2.)).max(px(2.)));
+            .max(PREVIEW_EDGE)
+            .min((viewport.bounds.size.height - height - PREVIEW_EDGE).max(PREVIEW_EDGE));
+        let index = preview.index;
+        let pinned = self.pinned == Some(index);
+        let label = if pinned {
+            "Unpin preview"
+        } else {
+            "Pin preview"
+        };
+        let colors = self.colors;
+        let entity = cx.entity().downgrade();
         Some(
             div()
+                .id("chat-minimap-preview")
                 .debug_selector(|| "chat-minimap-preview".into())
                 .absolute()
                 .left(left)
                 .top(top)
                 .w(width)
-                .max_h(viewport.bounds.size.height - px(4.))
-                .px(px(11.))
-                .py(px(8.))
-                .rounded(px(9.))
-                .border_1()
-                .border_color(self.colors.border)
-                .bg(self.colors.background)
-                .shadow_lg()
+                .max_h(available)
+                .p(PREVIEW_PADDING)
+                .rounded(px(14.))
+                .bg(colors.background)
+                .shadow_md()
                 .themed_shadow(cx)
                 .opacity(opacity)
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(PREVIEW_GAP)
                 .overflow_hidden()
-                .text_size(px(12.))
-                .line_height(px(16.))
+                .text_size(agent_appearance::FONT_SIZE)
+                .line_height(line_height)
+                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                    if !hovered
+                        && !rail.hit_bounds(viewport).contains(&window.mouse_position())
+                        && this.pointer.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }))
+                .on_key_down(cx.listener(Self::on_key))
                 .child(
                     div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(self.colors.foreground)
-                        .child(preview.prompt.clone()),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(colors.foreground)
+                                .child(preview.prompt.clone()),
+                        )
+                        .child(
+                            div()
+                                .id("chat-minimap-pin")
+                                .debug_selector(|| "chat-minimap-pin".into())
+                                .track_focus(&self.pin_focus)
+                                .role(gpui::Role::Button)
+                                .aria_label(label)
+                                .tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                                })
+                                .size(px(16.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(move |el| el.bg(colors.hover))
+                                .focus_visible(move |el| el.border_1().border_color(colors.focus))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.toggle_pin(index, cx);
+                                    this.pin_focus.focus(window, cx);
+                                }))
+                                .child(
+                                    svg()
+                                        .path("ui_icons/bookmark.svg")
+                                        .size(px(16.))
+                                        .text_color(if pinned {
+                                            colors.foreground
+                                        } else {
+                                            colors.secondary
+                                        }),
+                                ),
+                        ),
                 )
-                .when_some(preview.reply.clone(), |card, reply| {
-                    card.child(
-                        div()
-                            .min_w_0()
-                            .line_clamp(3)
-                            .text_color(self.colors.secondary)
-                            .child(reply),
+                .when_some(
+                    preview.reply.clone().filter(|_| lines > 0),
+                    |card, reply| {
+                        card.child(
+                            div()
+                                .min_w_0()
+                                .line_clamp(lines)
+                                .text_ellipsis()
+                                .text_color(colors.secondary)
+                                .child(reply),
+                        )
+                    },
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            if let Some(entity) = entity.upgrade() {
+                                entity.read(cx).preview_bounds.set(Some(bounds));
+                            }
+                        },
+                        |_, (), _, _| {},
                     )
-                }),
+                    .absolute()
+                    .inset_0(),
+                ),
         )
     }
 }
@@ -605,13 +751,13 @@ impl ChatMinimap {
 impl Render for ChatMinimap {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = self.viewport.get();
-        let root = div().size_full().relative();
+        let root = div().id("chat-minimap").size_full().relative();
         let Some(rail) = viewport.rail() else {
             return root;
         };
         let now = Instant::now();
         let reduce = cx.reduce_motion();
-        let focused = self.focus.is_focused(window);
+        let focused = self.focus.is_focused(window) || self.pin_focus.is_focused(window);
         let active = self.active().filter(|&index| index < viewport.count);
         let show_controls = active.is_some() || focused;
         let mut animating = false;
@@ -625,12 +771,9 @@ impl Render for ChatMinimap {
             reduce,
             &mut animating,
         );
-        let controls_opacity = self.controls_fade.advance(
-            if show_controls { 1. } else { 0. },
-            now,
-            reduce,
-            &mut animating,
-        );
+        let controls_opacity =
+            self.controls_fade
+                .advance(if focused { 1. } else { 0. }, now, reduce, &mut animating);
         let preview_opacity = self.preview_fade.advance(
             if active.is_some() { 1. } else { 0. },
             now,
@@ -648,25 +791,34 @@ impl Render for ChatMinimap {
             }
         } else if preview_opacity == 0. {
             self.preview = None;
+            self.preview_bounds.set(None);
         }
         let visible = viewport
             .visible
             .map(|(start, end)| rail.mark(start, viewport.count)..=rail.mark(end, viewport.count));
         let active_mark = active.map(|index| rail.mark(index, viewport.count));
+        let current_mark = viewport
+            .current
+            .map(|index| rail.mark(index, viewport.count));
         self.marks.truncate(rail.marks);
         for mark in 0..rail.marks {
             let width = match active_mark.map(|active| active.abs_diff(mark)) {
-                Some(0) => 24.,
-                Some(1) => 16.,
-                Some(2) => 10.,
-                _ => 8.,
+                Some(0) => 25.,
+                Some(1) => 19.,
+                Some(2) => 13.,
+                Some(3) => 9.,
+                _ => 6.,
             };
-            let highlight = if visible.as_ref().is_some_and(|range| range.contains(&mark)) {
-                0.62
-            } else if active_mark == Some(mark) {
-                0.50
+            let highlight = if active_mark == Some(mark) {
+                1.
+            } else if active_mark.is_none() && current_mark == Some(mark) {
+                0.70
+            } else if active_mark.is_none()
+                && visible.as_ref().is_some_and(|range| range.contains(&mark))
+            {
+                0.36
             } else {
-                0.22
+                0.21
             };
             if mark == self.marks.len() {
                 self.marks.push(Mark {
@@ -689,6 +841,21 @@ impl Render for ChatMinimap {
         let entity = cx.entity().downgrade();
         let rail_entity = entity.clone();
         let focus_color = self.colors.focus;
+        let root = root
+            .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                if this.pointer.is_some()
+                    && !rail.hit_bounds(viewport).contains(&window.mouse_position())
+                    && !this.pointer_in_preview(rail, viewport, window)
+                {
+                    this.pointer = None;
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered && this.pointer.take().is_some() {
+                    cx.notify();
+                }
+            }));
         root.child(
             div()
                 .id("chat-minimap-rail")
@@ -741,8 +908,11 @@ impl Render for ChatMinimap {
                         }
                     }),
                 )
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    if !hovered && this.pointer.take().is_some() {
+                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                    if !hovered
+                        && !this.pointer_in_preview(rail, viewport, window)
+                        && this.pointer.take().is_some()
+                    {
                         cx.notify();
                     }
                 }))
@@ -775,12 +945,10 @@ impl Render for ChatMinimap {
                                     + HIT_SLOP
                                     + rail.height * (index as f32 / (rail.marks - 1) as f32);
                                 let bounds = Bounds::new(
-                                    point(bounds.left(), center - px(1.)),
-                                    size(mark.painted_length, px(2.)),
+                                    point(bounds.left(), (center - MARK_HEIGHT / 2.).round()),
+                                    size(mark.painted_length, MARK_HEIGHT),
                                 );
-                                window.paint_quad(
-                                    gpui::fill(bounds, mark.painted_color).corner_radii(px(1.)),
-                                );
+                                window.paint_quad(gpui::fill(bounds, mark.painted_color));
                             }
                         },
                     )
@@ -798,7 +966,9 @@ impl Render for ChatMinimap {
 mod tests {
     use super::*;
     use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
-    use crate::{ActiveView, ChatMessage, SessionKind, SettingsSection};
+    use crate::{
+        ActiveView, ChatMessage, PaletteScheme, SessionKind, SettingsSection, ThemePreference,
+    };
     use gpui::{Modifiers, VisualContext as _};
     use std::{path::PathBuf, sync::Arc};
 
@@ -936,6 +1106,28 @@ mod tests {
             assert_eq!(minimap.viewport.get().visible.unwrap().1, 179);
         });
 
+        let pin = cx.debug_bounds("chat-minimap-pin").unwrap().center();
+        let scroll_before_pin = list.logical_scroll_top();
+        cx.simulate_mouse_move(
+            point(rail.right() + px(2.), turn_90.y),
+            None,
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_move(pin, None, Modifiers::none());
+        cx.draw_commands();
+        assert!(cx.debug_bounds("chat-minimap-pin").is_some());
+        cx.simulate_click(pin, Modifiers::none());
+        cx.simulate_mouse_move(point(px(940.), turn_90.y), None, Modifiers::none());
+        cx.draw_commands();
+        minimap.read_with(&cx, |minimap, _| {
+            assert_eq!(minimap.pinned, Some(90));
+            assert_eq!(minimap.active(), Some(90));
+        });
+        assert_eq!(list.logical_scroll_top(), scroll_before_pin);
+        cx.simulate_keystrokes("escape");
+        cx.draw_commands();
+        assert!(cx.debug_bounds("chat-minimap-preview").is_none());
+
         cx.simulate_click(first, Modifiers::none());
         cx.draw_commands();
         cx.draw_commands();
@@ -994,6 +1186,12 @@ mod tests {
         cx.draw_commands();
         cx.draw_commands();
         assert_eq!(list.navigation_item(), Some(355));
+        cx.simulate_keystrokes("p");
+        cx.draw_commands();
+        minimap.read_with(&cx, |minimap, _| assert_eq!(minimap.pinned, Some(178)));
+        cx.simulate_keystrokes("escape");
+        cx.draw_commands();
+        assert!(cx.debug_bounds("chat-minimap-preview").is_none());
 
         cx.simulate_resize(size(px(530.), px(600.)));
         cx.draw_commands();
@@ -1001,6 +1199,14 @@ mod tests {
         let narrow = cx.debug_bounds("chat-minimap-rail").unwrap();
         let row = cx.debug_bounds("agent-chat-row").unwrap();
         assert!(narrow.right() < row.left() + agent_appearance::GUTTER);
+        cx.simulate_mouse_move(narrow.center(), None, Modifiers::none());
+        cx.draw_commands();
+        let narrow_preview = cx.debug_bounds("chat-minimap-preview").unwrap();
+        minimap.read_with(&cx, |minimap, _| {
+            let viewport = minimap.viewport.get().bounds;
+            assert!(narrow_preview.right() <= viewport.right() - PREVIEW_EDGE);
+            assert!(narrow_preview.bottom() <= viewport.bottom() - PREVIEW_EDGE);
+        });
         cx.simulate_resize(size(px(1280.), px(700.)));
         cx.update_window_entity(&state, |state, _, cx| {
             state.active_view = ActiveView::Settings;
@@ -1014,5 +1220,28 @@ mod tests {
         cx.draw_commands();
         cx.draw_commands();
         assert!(cx.debug_bounds("chat-minimap-rail").is_some());
+
+        if captures.is_some() {
+            cx.update_window_entity(&state, |state, window, cx| {
+                state.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+                state.set_palette_scheme(PaletteScheme::Codex, Some(window), cx);
+                let messages = state.pane_mut(1).unwrap().chat.visible_messages_mut();
+                messages.clear();
+                for i in 0..11 {
+                    let prompt = if i == 5 { "How does it work?".into() } else { format!("Review {i}") };
+                    messages.push(Arc::new(ChatMessage::new(ChatRole::User, prompt)));
+                    messages.push(Arc::new(ChatMessage::new(
+                        ChatRole::Assistant,
+                        "The workspace uses the same navigation rules. I kept the theme intact and checked the narrow layout before saving the change. The rest of the chat is unchanged.".into(),
+                    )));
+                }
+                cx.notify();
+            });
+            cx.draw_frame().unwrap();
+            let rail = cx.debug_bounds("chat-minimap-rail").unwrap();
+            cx.simulate_mouse_move(rail.center(), None, Modifiers::none());
+            cx.draw_frame().unwrap();
+            capture(&mut cx, captures.as_deref(), "codex-hover.png");
+        }
     }
 }
