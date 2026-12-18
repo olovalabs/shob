@@ -8,6 +8,9 @@ permissions:
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   pull_request:
   workflow_call:
     inputs:
@@ -56,18 +59,28 @@ jobs:
 
   check:
     name: cargo check
+    env:
+      FAST_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.headless_ui }}
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/build-desktop-runtime
+        with:
+          fast-push: ${{ env.FAST_PUSH }}
 
-      - name: Check
+      - name: Check desktop
+        if: env.FAST_PUSH == 'true'
+        # Avoid optimizing build scripts and proc macros on check-only runners.
+        run: cargo check --locked --config 'profile.dev.package."*".opt-level=0'
+
+      - name: Check all targets
+        if: env.FAST_PUSH != 'true'
         run: cargo check --workspace --all-targets --locked
 
       - name: Test desktop RPC replay
         # Full CI already runs this filter on every platform.
-        if: ${{ !inputs.headless_ui }}
+        if: env.FAST_PUSH != 'true' && !inputs.headless_ui
         run: "cargo test --locked --bin shob -- agent_bridge_rpc::"
 
       - name: Run headless workspace UI regressions
@@ -90,12 +103,15 @@ jobs:
             desktop_accessibility_tree
 
       - name: Test optional voice cleanup engine
+        if: env.FAST_PUSH != 'true'
         run: cargo test --locked --manifest-path tools/cleanup-worker/Cargo.toml
 
       - name: Check standalone terminal lockfile
+        if: env.FAST_PUSH != 'true'
         run: cargo metadata --locked --manifest-path terminal/Cargo.toml --format-version 1 > /dev/null
 
   clippy:
+    if: github.event_name == 'pull_request' || inputs.headless_ui
     name: clippy
     runs-on: ubuntu-22.04
     timeout-minutes: 120

@@ -2,6 +2,9 @@ name: Build Shob desktop runtime
 description: Prepare the native toolchain and compile the vendored worker before building Shob.
 
 inputs:
+  fast-push:
+    description: Reuse the Linux desktop worker and skip the RPC gate on routine main pushes
+    default: 'false'
   check-worker:
     description: Gate the compiled worker's desktop RPC and provider behavior against a loopback fixture
     default: 'true'
@@ -24,38 +27,60 @@ runs:
         # The voice worker is x64 even on Windows ARM64. The desktop worker is always native.
         targets: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'x86_64-pc-windows-msvc' || '' }}
 
+    - name: Identify desktop worker inputs
+      if: inputs.fast-push == 'true'
+      id: worker-inputs
+      shell: bash
+      run: echo "runtime=$(git rev-parse HEAD:runtime)" >> "$GITHUB_OUTPUT"
+
+    - name: Reuse compiled desktop worker
+      if: inputs.fast-push == 'true'
+      id: worker
+      uses: actions/cache@v5
+      with:
+        path: target/shob-desktop/x86_64-unknown-linux-gnu
+        key: desktop-ubuntu22-x64-${{ steps.worker-inputs.outputs.runtime }}-${{ hashFiles('scripts/build-desktop-runtime.ts', '.github/actions/build-desktop-runtime/action.yml') }}
+
     - name: Install the worker's pinned Rust nightly without changing Shob's stable toolchain
+      if: steps.worker.outputs.cache-hit != 'true'
       shell: bash
       working-directory: runtime
       run: rustup toolchain install --profile minimal --no-self-update
 
     - uses: oven-sh/setup-bun@v2
+      if: steps.worker.outputs.cache-hit != 'true'
       with:
         bun-version: '1.4.5'
 
     - uses: actions/setup-python@v6
-      if: inputs.check-worker == 'true'
+      if: inputs.check-worker == 'true' && inputs.fast-push != 'true'
       with:
         python-version: '3.13'
 
     - uses: actions/cache@v5
+      if: steps.worker.outputs.cache-hit != 'true'
       with:
         path: ~/.bun/install/cache
         key: bun-1.4.5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/bun.lock', 'runtime/patches/*.patch') }}
 
     - uses: Swatinem/rust-cache@v2
       with:
-        # Keep the two dependency caches disjoint and the finished worker out of both.
+        # Pushes cache the finished worker separately, not its native build tree.
+        key: ${{ inputs.fast-push == 'true' && 'desktop-check' || 'desktop-full' }}
         workspaces: |
           . -> target/cargo
-          runtime -> ../target/shob-desktop/native
+          ${{ inputs.fast-push != 'true' && 'runtime -> ../target/shob-desktop/native' || '' }}
         cache-bin: false
         save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
+    - name: Set desktop Cargo target directory
+      shell: pwsh
+      run: "'CARGO_TARGET_DIR=target/cargo' >> $env:GITHUB_ENV"
+
     - name: Compile the desktop worker from source
+      if: steps.worker.outputs.cache-hit != 'true'
       shell: pwsh
       run: |
-        'CARGO_TARGET_DIR=target/cargo' >> $env:GITHUB_ENV
         if ($IsWindows) {
           # Scope Ninja's MSVC environment to this step, not the x64 voice build.
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -68,7 +93,7 @@ runs:
     # Run this gate after any runtime/UPSTREAM update, with the frozen Bun and
     # native Cargo inputs used to build the exact worker being checked.
     - name: Check offline desktop RPC compatibility and reliability
-      if: inputs.check-worker == 'true'
+      if: inputs.check-worker == 'true' && inputs.fast-push != 'true'
       shell: pwsh
       run: |
         $target = rustc --print host-tuple
