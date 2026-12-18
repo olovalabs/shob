@@ -1189,13 +1189,17 @@ First report
     });
     cx.draw_frame().expect("draw parent chat");
     assert!(cx.debug_bounds("tool-row-0").is_none());
-    assert!(cx.debug_bounds("subagent-list-0").is_some());
+    let header = cx.debug_bounds("subagent-list-0").unwrap();
+    assert!(cx.debug_bounds("subagent-row-FirstWorker").is_none());
+    cx.simulate_click(header.center(), Modifiers::default());
+    cx.draw_frame().expect("expand worker history");
     let row = cx
         .debug_bounds("subagent-row-FirstWorker")
         .expect("first worker");
     let second_row = cx
-        .debug_bounds("subagent-row-SecondWorker")
+        .debug_bounds("subagent-start-SecondWorker")
         .expect("second worker");
+    assert!(second_row.top() < row.top());
     assert_eq!(row.size.height, px(28.));
     let workers = |cx: &gpui::VisualTestContext| {
         state.read_with(cx, |state, _| {
@@ -1241,7 +1245,8 @@ First report
     assert_eq!((&after[1].0, after[1].1), (&before[1].0, before[1].1));
     assert_eq!(after[1].2, "Second Worker finished");
     assert_eq!(cx.debug_bounds("subagent-row-FirstWorker"), Some(row));
-    assert_eq!(cx.debug_bounds("subagent-row-SecondWorker"), Some(second_row));
+    assert_eq!(cx.debug_bounds("subagent-start-SecondWorker"), Some(second_row));
+    assert!(cx.debug_bounds("subagent-row-SecondWorker").unwrap().top() > row.top());
 
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.draw_frame().expect("draw worker chat");

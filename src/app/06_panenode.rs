@@ -618,9 +618,17 @@ struct AppState {
     local_storage: LocalStorageUi,
 }
 
-/// Full-window preview of one attached image.
+enum ImageViewerSource {
+    File(PathBuf),
+    Tool {
+        data: Arc<String>,
+        focus: gpui::FocusHandle,
+        previous_focus: Option<gpui::FocusHandle>,
+    },
+}
+
 struct ImageViewerState {
-    path: PathBuf,
+    source: ImageViewerSource,
     name: String,
     dimensions: Option<(u32, u32)>,
 }

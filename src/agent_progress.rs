@@ -728,7 +728,7 @@ impl Progress {
         }
         card = card.child(
             row()
-                .child(AppState::worker_avatar(worker.avatar, 3.))
+                .child(AppState::worker_avatar(worker.avatar, 15., t.is_dark))
                 .child(
                     div()
                         .min_w_0()

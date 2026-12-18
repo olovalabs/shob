@@ -106,7 +106,7 @@ fn chat_tool_card(
             tool_sources::render(target, index, tool, tokens, host)
                 .or_else(|| tool_execution::render(target, index, tool, tokens, host))
         }).flatten();
-        let image = tool_rich::image(tool, index, tokens);
+        let image = tool_rich::image(tool, index, tokens, host);
         if rich.is_some() || image.is_some() {
             card = card.children(rich).children(image);
             if !tool.output.is_empty() {
@@ -630,7 +630,7 @@ fn update_chat_tool(
         let message = Arc::make_mut(&mut messages[index]);
         let tool = message.tool.as_mut().expect("matched a tool message");
         tool.worker_position = worker_position;
-        subagent_chat::update_workers(&mut tool.workers, workers);
+        subagent_chat::update_workers(&mut tool.workers, &mut tool.worker_order, workers);
         if state != ToolState::Running {
             tool.feedback_at = live.then(std::time::Instant::now);
             if state == ToolState::Failed && tool.name == crate::agent_protocol::subagent_tool::NAME {
@@ -691,6 +691,7 @@ fn update_chat_tool(
                 diagnostics: Arc::default(),
                 image: None,
                 shell: None,
+                worker_order: workers.iter().map(subagent_chat::WorkerOrder::new).collect(),
                 workers,
                 worker_position,
                 web_sources: if state == ToolState::Completed {
@@ -1153,6 +1154,7 @@ fn push_running_tool(
             image: None,
             shell: None,
             workers: Vec::new(),
+            worker_order: Vec::new(),
             worker_position: None,
             web_sources: Vec::new(),
             id,
@@ -1316,7 +1318,10 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
             {
                 tool.diagnostics = diagnostics.into();
-                tool.image = image.as_ref().map(Arc::downgrade);
+                if let Some(image) = image {
+                    tool.image = Some(Arc::downgrade(&image));
+                    tool.auto_expand(true);
+                }
             }
             return;
         }
@@ -1379,7 +1384,7 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
                 messages.len() - 1
             });
             let tool = Arc::make_mut(&mut messages[index]).tool.as_mut().unwrap();
-            subagent_chat::update_workers(&mut tool.workers, workers);
+            subagent_chat::update_workers(&mut tool.workers, &mut tool.worker_order, workers);
             if tool.name == crate::agent_protocol::subagent_tool::NAME && tool.workers.len() > 1 {
                 tool.state = if tool.workers.iter().any(|w| matches!(w.status_label(), "Starting" | "Running")) {
                     ToolState::Running
@@ -1876,6 +1881,7 @@ struct ChatListSource<'a> {
 /// Owned worker display data, refreshed only when worker activity changes.
 #[derive(Clone)]
 struct WorkerRowSnapshot {
+    order: subagent_chat::WorkerOrder,
     index: usize,
     id: String,
     avatar: usize,
@@ -1887,6 +1893,50 @@ struct WorkerRowSnapshot {
 }
 
 impl WorkerRowSnapshot {
+    fn group_label(rows: &[Self]) -> SharedString {
+        let mut parts = Vec::new();
+        for status in ["finished", "failed", "was cancelled", "was interrupted", "is idle", "reported"] {
+            let count = rows.iter().filter(|row| row.status == status).count();
+            if count > 0 {
+                let noun = if count == 1 { "agent" } else { "agents" };
+                let outcome = status.trim_start_matches("was ").trim_start_matches("is ");
+                parts.push(format!("{count} {noun} {outcome}"));
+            }
+        }
+        let mut live = rows.iter().filter(|row| row.is_active());
+        if let Some(row) = live.next() {
+            let others = live.count();
+            if others > 0 {
+                parts.push(format!("{} agents working", others + 1));
+            } else if row.status == "is starting" {
+                parts.push(row.inline_label.to_string());
+            } else {
+                parts.push(format!("{} started working", row.title));
+            }
+        }
+        parts.join(", ").into()
+    }
+
+    fn events(rows: &[Self]) -> Vec<Self> {
+        let mut events = Vec::with_capacity(rows.len() * 2);
+        for row in rows {
+            if row.status == "is starting" {
+                events.push((row.order.start, row.clone()));
+                continue;
+            }
+            let mut start = row.clone();
+            start.status = "started working";
+            start.inline_label = format!("{} started working", row.title).into();
+            start.inline_detail = None;
+            events.push((row.order.start, start));
+            if !row.is_active() {
+                events.push((row.order.end.unwrap_or(usize::MAX), row.clone()));
+            }
+        }
+        events.sort_by_key(|(order, _)| *order);
+        events.into_iter().map(|(_, row)| row).collect()
+    }
+
     fn is_active(&self) -> bool {
         matches!(self.status, "is starting" | "is working")
     }
@@ -1950,6 +2000,13 @@ enum ChatRow {
     Subagents {
         start: usize,
         rows: Vec<WorkerRowSnapshot>,
+        label: SharedString,
+        open: bool,
+    },
+    WorkerEvent {
+        start: usize,
+        position: usize,
+        row: WorkerRowSnapshot,
     },
     ToolGroup {
         start: usize,
@@ -1995,6 +2052,7 @@ enum ChatRowKind {
     ReadGroupClosed,
     Message,
     Subagents,
+    WorkerEvent(usize),
     Running,
 }
 
@@ -2016,6 +2074,7 @@ impl ChatRow {
             Self::ReadGroup { start, .. } => ChatRowKey(*start, ChatRowKind::ReadGroup),
             Self::ReadPath { index, .. } => ChatRowKey(*index, ChatRowKind::ReadPath),
             Self::Subagents { start, .. } => ChatRowKey(*start, ChatRowKind::Subagents),
+            Self::WorkerEvent { start, position, .. } => ChatRowKey(*start, ChatRowKind::WorkerEvent(*position)),
             Self::Running(_) => ChatRowKey(usize::MAX, ChatRowKind::Running),
         }
     }
@@ -2030,7 +2089,16 @@ struct ChatRowCheckpoint {
 }
 
 #[derive(Clone, Copy)]
-struct WorkedRange { start: usize, end: usize, answer: Option<usize>, open: bool }
+struct WorkedRange { has_workers: bool, start: usize, end: usize, answer: Option<usize>, open: bool }
+
+impl WorkedRange {
+    fn visible_when_folded(self, index: usize, message: &ChatMessage) -> bool {
+        self.answer == Some(index) || message.role == ChatRole::Plan
+            || message.tool.as_ref().and_then(|tool| tool.image.as_ref()).is_some_and(|image| image.strong_count() > 0)
+            || (self.has_workers && (message.role == ChatRole::Assistant
+                || message.tool.as_ref().is_some_and(|tool| !tool.workers.is_empty())))
+    }
+}
 
 #[derive(Default)]
 struct ChatRowCache {

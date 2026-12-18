@@ -421,29 +421,11 @@ impl AppState {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
     }
 
-    fn worker_avatar(avatar: usize, pixel: f32) -> gpui::Div {
-        let (_, color) = subagent_chat::AVATARS[avatar];
-        Self::render_worker_avatar(avatar, pixel, rgba(color).into())
-    }
-
-    fn render_worker_avatar(avatar: usize, pixel: f32, color: Hsla) -> gpui::Div {
-        let (pattern, _) = subagent_chat::AVATARS[avatar];
-        div()
-            .relative()
-            .size(px(pixel * 5.0))
+    fn worker_avatar(avatar: usize, size: f32, dark: bool) -> gpui::Img {
+        let (light_path, dark_path) = subagent_chat::AVATARS[avatar];
+        gpui::img(if dark { dark_path } else { light_path })
+            .size(px(size))
             .flex_shrink_0()
-            .children(pattern.into_iter().enumerate().flat_map(|(y, row)| {
-                (0..5)
-                    .filter(move |x| row & (0b10000 >> x) != 0)
-                    .map(move |x| {
-                        div()
-                            .absolute()
-                            .left(px(x as f32 * pixel))
-                            .top(px(y as f32 * pixel))
-                            .size(px(pixel))
-                            .bg(color)
-                    })
-            }))
     }
 
     fn worker_row_button(
@@ -502,7 +484,7 @@ impl AppState {
             .text_size(px(13.0))
             .hover(move |style| style.bg(tokens.card_hover))
             .focus_visible(move |style| style.bg(tokens.sidebar_item_active))
-            .child(Self::worker_avatar(row.avatar, 3.0))
+            .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
             .child(
                 div()
                     .min_w_0()
@@ -537,14 +519,13 @@ impl AppState {
         host: &UiHost,
     ) -> AnyElement {
         let chat = tokens.chat();
-        let (_, color) = subagent_chat::AVATARS[row.avatar];
-        let ink = crate::theme::readable(
-            chat.background.blend(rgba(color).opacity(0.78).into()),
-            chat.background,
-        );
         Self::worker_row_button(
             tool_activity_row(tokens).h(px(28.)).gap(px(8.)),
-            ("subagent", "subagent-row"),
+            if row.status == "started working" {
+                ("subagent-start", "subagent-start")
+            } else {
+                ("subagent", "subagent-row")
+            },
             pane_id,
             row,
             host,
@@ -560,17 +541,8 @@ impl AppState {
                 gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
             })
         })
-        .child(
-            div()
-                .size(px(16.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Self::render_worker_avatar(row.avatar, 2.4, ink)),
-        )
+        .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
         .child(div().min_w_0().truncate().child(row.inline_label.clone()))
-        .child(tool_activity_chevron(false, tokens))
         .into_any_element()
     }
 
@@ -1128,7 +1100,7 @@ impl AppState {
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(back)
-                                .child(Self::worker_avatar(row.avatar, 3.0))
+                                .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1317,7 +1289,7 @@ impl AppState {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(Self::worker_avatar(row.avatar, 4.0))
+                                .child(Self::worker_avatar(row.avatar, 20., tokens.is_dark))
                                 .child(
                                     div()
                                         .min_w_0()

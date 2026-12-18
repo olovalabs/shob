@@ -76,12 +76,26 @@ pub(crate) fn supplement(record: &Value, event: &AgentEvent) -> Option<AgentEven
             }
         }
     }
-    let image = result["content"]
+    let image = image_data(&result["content"]);
+    (!diagnostics.is_empty() || image.is_some()).then(|| AgentEvent::ToolDetails {
+        tool_id: id.clone(),
+        diagnostics,
+        image,
+    })
+}
+
+pub(crate) fn image_data(content: &Value) -> Option<Arc<String>> {
+    content
         .as_array()
         .into_iter()
         .flatten()
         .take(32)
         .find_map(|block| {
+            let block = if block["type"] == "content" {
+                &block["content"]
+            } else {
+                block
+            };
             if block["type"] != "image"
                 || !matches!(
                     block["mimeType"].as_str(),
@@ -92,12 +106,7 @@ pub(crate) fn supplement(record: &Value, event: &AgentEvent) -> Option<AgentEven
             }
             let data = block["data"].as_str()?;
             (!data.is_empty() && data.len() <= MAX_IMAGE).then(|| Arc::new(data.to_owned()))
-        });
-    (!diagnostics.is_empty() || image.is_some()).then(|| AgentEvent::ToolDetails {
-        tool_id: id.clone(),
-        diagnostics,
-        image,
-    })
+        })
 }
 
 pub(super) fn diagnostics(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
@@ -160,13 +169,14 @@ pub(super) fn browser_action(args: &Value) -> String {
     label
 }
 
-pub(super) fn image(tool: &ChatTool, index: usize, tokens: ThemeTokens) -> Option<Div> {
+pub(super) fn image(
+    tool: &ChatTool,
+    index: usize,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> Option<Div> {
     let source = tool.image.as_ref()?;
-    let body = div()
-        .w_full()
-        .min_w_0()
-        .pb(px(6.))
-        .debug_selector(move || format!("tool-image-{index}"));
+    let body = tool_activity_branch(tokens).ml(px(8.)).py(px(3.));
     let Some(image) = source.upgrade() else {
         return Some(
             body.text_size(px(12.))
@@ -174,33 +184,53 @@ pub(super) fn image(tool: &ChatTool, index: usize, tokens: ThemeTokens) -> Optio
                 .child("Image preview expired"),
         );
     };
-    let thumb = attachments::preview::ToolImage(image.clone());
+    let thumb = attachments::preview::ToolImage::thumbnail(image.clone());
+    let open = move |this: &mut AppState, window: &mut Window, cx: &mut Context<AppState>| {
+        let previous_focus = window.focused(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        this.image_viewer = Some(ImageViewerState {
+            source: ImageViewerSource::Tool {
+                data: image.clone(),
+                focus,
+                previous_focus,
+            },
+            name: "Tool image".into(),
+            dimensions: None,
+        });
+        cx.notify();
+    };
+    let keyboard = open.clone();
     Some(
         body.child(
             div()
                 .id(("tool-image", index))
-                .w_full()
-                .h(px(215.))
+                .debug_selector(move || format!("tool-image-{index}"))
+                .tab_index(0)
+                .role(gpui::Role::Button)
+                .aria_label("Open full-size image")
+                .w(px(136.))
+                .max_w_full()
+                .h(px(90.))
                 .rounded(px(8.))
                 .overflow_hidden()
                 .border_1()
                 .border_color(tokens.border_subtle)
+                .hover(move |style| style.border_color(tokens.text_muted))
+                .focus_visible(move |style| style.border_color(tokens.ring))
                 .cursor_pointer()
-                .on_click(move |_, window, cx| {
-                    let image = image.clone();
-                    window.open_dialog(cx, move |dialog, window, _| {
-                        let size = window.viewport_size();
-                        dialog
-                            .title("Tool image")
-                            .w((size.width - px(50.)).clamp(px(100.), px(1100.)))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h((size.height - px(175.)).clamp(px(80.), px(750.)))
-                                    .child(attachments::preview::ToolImage(image.clone())),
-                            )
-                    })
-                })
+                .on_click(host.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    open(this, window, cx);
+                }))
+                .on_key_down(
+                    host.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            keyboard(this, window, cx);
+                        }
+                    }),
+                )
                 .child(thumb),
         ),
     )

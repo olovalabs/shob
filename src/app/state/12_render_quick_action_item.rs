@@ -313,12 +313,29 @@ impl AppState {
     }
 
     /// Full-window lightbox opened by clicking a thumbnail.
+    fn close_image_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ImageViewerState {
+            source: ImageViewerSource::Tool { previous_focus: Some(focus), .. }, ..
+        }) = self.image_viewer.take() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
     fn render_image_viewer_layer(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(viewer) = self.image_viewer.as_ref() else {
             return div().into_any_element();
         };
         let tokens = self.tokens(cx);
-        let path = viewer.path.clone();
+        let focus = match &viewer.source {
+            ImageViewerSource::Tool { focus, .. } => Some(focus),
+            ImageViewerSource::File(_) => None,
+        };
+        let full_window = focus.is_some();
+        let preview = match &viewer.source {
+            ImageViewerSource::File(path) => attachments::preview::Preview::viewer(path.clone()).into_any_element(),
+            ImageViewerSource::Tool { data, .. } => attachments::preview::ToolImage::viewer(data.clone()).into_any_element(),
+        };
         let name = viewer.name.clone();
         let subtitle = viewer
             .dimensions
@@ -332,6 +349,7 @@ impl AppState {
         deferred(
             div()
                 .id("image-viewer-layer")
+                .when_some(focus, |layer, focus| layer.track_focus(focus))
                 .size_full()
                 .absolute()
                 .top_0()
@@ -346,9 +364,8 @@ impl AppState {
                         .bg(tokens.scrim.opacity(184.0 / 255.0))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.image_viewer = None;
-                                cx.notify();
+                            cx.listener(|this, _, window, cx| {
+                                this.close_image_viewer(window, cx);
                             }),
                         ),
                 )
@@ -358,7 +375,7 @@ impl AppState {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .p(px(52.0))
+                        .when(!full_window, |layer| layer.p(px(52.0)))
                         .child(
                             div()
                                 .id("image-viewer-panel")
@@ -366,9 +383,8 @@ impl AppState {
                                 .occlude()
                                 .w_full()
                                 .h_full()
-                                .max_w(px(1100.0))
-                                .max_h(px(860.0))
-                                .rounded(px(12.0))
+                                .debug_selector(|| "image-viewer-panel".into())
+                                .when(!full_window, |panel| panel.max_w(px(1100.0)).max_h(px(860.0)).rounded(px(12.0)))
                                 .border_1()
                                 .border_color(panel_border)
                                 .bg(panel_bg)
@@ -419,7 +435,7 @@ impl AppState {
                                                     div()
                                                         .text_size(px(10.0))
                                                         .text_color(tokens.text_muted)
-                                                        .child("Esc or click outside to close"),
+                                                        .child(if full_window { "Esc to close" } else { "Esc or click outside to close" }),
                                                 )
                                                 .child(
                                                     div()
@@ -441,10 +457,9 @@ impl AppState {
                                                         )
                                                         .on_mouse_down(
                                                             MouseButton::Left,
-                                                            cx.listener(|this, _, _, cx| {
+                                                            cx.listener(|this, _, window, cx| {
                                                                 cx.stop_propagation();
-                                                                this.image_viewer = None;
-                                                                cx.notify();
+                                                                this.close_image_viewer(window, cx);
                                                             }),
                                                         ),
                                                 ),
@@ -458,7 +473,7 @@ impl AppState {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .child(attachments::preview::Preview::viewer(path)),
+                                        .child(preview),
                                 ),
                         ),
                 ),

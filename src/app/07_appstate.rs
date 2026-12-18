@@ -722,11 +722,6 @@ impl AppState {
                     return;
                 }
                 if this.image_viewer.is_some() {
-                    if keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.image_viewer = None;
-                        cx.notify();
-                    }
                     return;
                 }
                 if let Some(pane_id) = this.open_agent_auth_pane() {

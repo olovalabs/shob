@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="none" viewBox="0 0 16 16">
+  <g opacity=".7">
+    <path fill="url(#a)" d="M4.407 4.717a3.593 3.593 0 1 0 7.186 0 3.593 3.593 0 0 0-7.186 0"/>
+    <path stroke="#13194D" stroke-opacity=".4" stroke-width=".5" d="M11.343 4.717a3.344 3.344 0 1 1-6.688 0 3.344 3.344 0 0 1 6.688 0Z"/>
+  </g>
+  <g opacity=".7">
+    <path fill="url(#b)" d="M4.407 11.283a3.593 3.593 0 1 0 7.186 0 3.593 3.593 0 0 0-7.186 0"/>
+    <path stroke="#13194D" stroke-opacity=".4" stroke-width=".5" d="M11.343 11.282a3.344 3.344 0 1 1-6.687 0 3.344 3.344 0 0 1 6.687 0Z"/>
+  </g>
+  <g opacity=".7">
+    <path fill="url(#c)" d="M11.283 4.407a3.593 3.593 0 1 0 0 7.186 3.593 3.593 0 0 0 0-7.186"/>
+    <path stroke="#13194D" stroke-opacity=".4" stroke-width=".5" d="M11.283 11.343a3.344 3.344 0 1 1 0-6.687 3.344 3.344 0 0 1 0 6.687Z"/>
+  </g>
+  <g opacity=".7">
+    <path fill="url(#d)" d="M4.717 4.407a3.593 3.593 0 1 0 0 7.186 3.593 3.593 0 0 0 0-7.186"/>
+    <path stroke="#13194D" stroke-opacity=".4" stroke-width=".5" d="M4.718 11.343a3.344 3.344 0 1 1 0-6.687 3.344 3.344 0 0 1 0 6.687Z"/>
+  </g>
+  <g opacity=".7">
+    <path fill="url(#e)" d="M8.31 5.666a2.334 2.334 0 1 0 0 4.668 2.334 2.334 0 0 0 0-4.668"/>
+    <path stroke="#13194D" stroke-opacity=".4" stroke-width=".5" d="M8.31 10.084a2.085 2.085 0 1 1 0-4.17 2.085 2.085 0 0 1 0 4.17Z"/>
+  </g>
+  <defs>
+    <linearGradient id="a" x1="11.593" x2="4.407" y1="4.717" y2="4.717" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="b" x1="11.593" x2="4.407" y1="11.283" y2="11.283" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="c" x1="11.283" x2="11.283" y1="11.593" y2="4.407" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="d" x1="4.717" x2="4.717" y1="11.593" y2="4.407" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+    <linearGradient id="e" x1="8.31" x2="8.31" y1="10.334" y2="5.666" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CB6FF"/>
+      <stop offset="1" stop-color="#3689EB"/>
+    </linearGradient>
+  </defs>
+</svg>
