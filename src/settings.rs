@@ -222,6 +222,7 @@ pub struct AppSettings {
     pub desktop_dictation_shortcut: Option<String>,
     pub desktop_dictation_terminal_paste: bool,
     pub close_to_background: bool,
+    pub share_launch_stats: bool,
     pub permission_mode: crate::agent_bridge::PermissionMode,
     #[serde(alias = "enabled_agent_models")]
     pub favorite_agent_models: Vec<AgentModel>,
@@ -270,6 +271,7 @@ impl Default for AppSettings {
             desktop_dictation_shortcut: None,
             desktop_dictation_terminal_paste: false,
             close_to_background: true,
+            share_launch_stats: false,
             permission_mode: crate::agent_bridge::PermissionMode::Ask,
             favorite_agent_models: Vec::new(),
             trusted_shob_workspaces: Vec::new(),
@@ -658,6 +660,7 @@ mod tests {
             desktop_dictation_shortcut: Some("Ctrl+Alt+D".into()),
             desktop_dictation_terminal_paste: true,
             close_to_background: false,
+            share_launch_stats: true,
             app_volume: 35,
             keybinds: [
                 ("prompt.submit".into(), "mod+enter, f8 enter".into()),

@@ -143,7 +143,9 @@ With `shob` on your `PATH`, run `shob` to open the desktop workspace. Use `/auth
 
 ### Install count
 
-On its first desktop launch, Shob sends a random local install ID to `telemetry.peermeld.com`. If the request fails, Shob retries on a later launch. After the server accepts it, Shob stops sending. This counts installs, not people; reinstalling creates a new count only if the local ID is lost. No usage or device details are collected, and the server uses the source IP only for rate limiting. Scratch launches with `SHOB_DISABLE_RESTORE=1` do not register.
+By default, Shob sends a random local install ID to `telemetry.peermeld.com` once on desktop launch and retries on later launches until acknowledged. This counts installs, not people. The server retains a keyed digest and first registration day, not the raw ID, and uses the source IP for rate limiting. Scratch launches with `SHOB_DISABLE_RESTORE=1` send nothing.
+
+**Settings → Session restore → Share daily launch statistics** (`share_launch_stats`, off by default) takes effect next launch. When enabled, the first successful report each UTC day sends the same ID, OS family, CPU architecture, Shob version, theme preference, GUI startup-to-workspace-load time range, restore setting, saved project/tab/pane count ranges, split presence and pane modes (terminal/chat/both/neither). It does not track sessions left running or collect providers, models, agent names, paths, commands or conversations. These reports are pseudonymous, linked by install digest for up to 30 days. The private dashboard hides launch groups below 10 installs. Turn the switch off to stop future reports; this does not erase the original install count.
 
 ### npm launcher
 

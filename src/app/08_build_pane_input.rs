@@ -274,6 +274,7 @@ fn launched_by_cargo() -> bool {
 }
 
 fn run_gui() -> Result<()> {
+    let launch = std::time::Instant::now();
     #[cfg(target_os = "linux")]
     let Some(instance) = gui_instance::Instance::acquire()? else {
         return Ok(());
@@ -313,6 +314,7 @@ fn run_gui() -> Result<()> {
             let restore_enabled = app_settings.restore.sessions && !restore_disabled;
             let load_history = app_settings.restore.agent_history && restore_enabled;
             let load_scrollback = app_settings.restore.scrollback;
+            let report_theme = app_settings.share_launch_stats.then_some(app_settings.theme);
             let window_icon = image::load_from_memory(APP_ICON_PNG).ok().map(|image| Arc::new(image.into_rgba8()));
             gpui_component::init(cx);
             // Shob uses two gpui-component generations: its own 0.5.1 fork
@@ -563,6 +565,12 @@ fn run_gui() -> Result<()> {
                                 // that would delete scrollback for every pane.
                                 if restore_enabled && !workspace.projects.is_empty() {
                                     workspace_state::prune_stale_scrollbacks(&live_uids);
+                                }
+                                if !restore_disabled {
+                                    let stats = report_theme.map(|theme| analytics::Launch::snapshot(
+                                        &workspace, theme, restore_enabled, launch.elapsed(),
+                                    ));
+                                    analytics::register_install(stats);
                                 }
                                 RestoreData {
                                     workspace,
@@ -925,9 +933,6 @@ fn run_gui() -> Result<()> {
                             return;
                         }
                     };
-                    if !restore_disabled {
-                        analytics::register_install();
-                    }
                     let window: gpui::AnyWindowHandle = window.into();
                     cx.on_window_closed(move |cx, id| {
                         if id == window.window_id() {
