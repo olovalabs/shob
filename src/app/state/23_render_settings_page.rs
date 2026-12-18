@@ -18,6 +18,94 @@ impl BrowserInstallState {
 }
 
 impl AppState {
+    fn render_beautify_section(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        use settings::Beautify;
+        let tokens = self.tokens(cx);
+        let choices = [
+            (Beautify::Off, "beautify-off", "Off"),
+            (Beautify::Still, "beautify-still", "Still"),
+            (Beautify::Animated, "beautify-animated", "Animated"),
+        ];
+        let current = self.settings.beautify;
+        let preview = beautify::layer(Beautify::Still, tokens.pane_bg.l > 0.5, true, window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .max_w(px(420.0))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Dithered clouds"),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(144.0))
+                    .rounded(px(10.0))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(tokens.card_border)
+                    .bg(tokens.pane_bg)
+                    .child(preview),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .children(choices.map(|(mode, id, label)| {
+                        let selected = current == mode;
+                        div()
+                            .id(id)
+                            .debug_selector(move || id.into())
+                            .role(gpui::Role::Button)
+                            .aria_label(label)
+                            .aria_selected(selected)
+                            .tab_index(0)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .py(px(8.0))
+                            .text_size(px(12.0))
+                            .text_center()
+                            .text_color(if selected {
+                                tokens.text_primary
+                            } else {
+                                tokens.text_secondary
+                            })
+                            .rounded(px(7.0))
+                            .border_1()
+                            .border_color(if selected {
+                                tokens.ring
+                            } else {
+                                tokens.card_border
+                            })
+                            .bg(if selected {
+                                tokens.card_hover
+                            } else {
+                                tokens.card_bg
+                            })
+                            .cursor(CursorStyle::PointingHand)
+                            .hover(move |style| style.bg(tokens.card_hover))
+                            .focus_visible(move |style| style.border_color(tokens.ring))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.settings.beautify != mode {
+                                    this.settings.beautify = mode;
+                                    this.schedule_workspace_save(cx);
+                                    cx.notify();
+                                }
+                            }))
+                            .child(label)
+                    })),
+            )
+            .child(
+                div()
+                    .text_color(tokens.text_secondary)
+                    .text_size(px(12.0))
+                    .child("Animation pauses when you switch to another window."),
+            )
+    }
+
     fn render_appearance_section(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
         let current_pref = self.theme_preference;

@@ -12,6 +12,7 @@ enum SettingsSection {
     #[default]
     Appearance,
     Themes,
+    Beautify,
     Restore,
     Archive,
     Storage,

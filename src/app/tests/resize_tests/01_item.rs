@@ -666,6 +666,19 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         });
         cx.draw_frame().unwrap();
     }
+    let beautify = cx.debug_bounds("settings-nav-beautify").unwrap();
+    cx.simulate_click(beautify.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    for (id, mode) in [
+        ("beautify-still", settings::Beautify::Still),
+        ("beautify-animated", settings::Beautify::Animated),
+        ("beautify-off", settings::Beautify::Off),
+    ] {
+        let choice = cx.debug_bounds(id).unwrap();
+        cx.simulate_click(choice.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+        assert_eq!(state.read_with(&cx, |s, _| s.settings.beautify), mode);
+    }
     for width in [1200.0, 400.0] {
         cx.simulate_resize(size(px(width), px(640.0)));
         cx.draw_frame().unwrap();

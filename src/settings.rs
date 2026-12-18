@@ -205,6 +205,15 @@ impl MemorySettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Beautify {
+    #[default]
+    Off,
+    Still,
+    Animated,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -212,6 +221,7 @@ pub struct AppSettings {
     pub theme: ThemePreference,
     pub palette_scheme: PaletteScheme,
     pub theme_colors: ThemeColors,
+    pub beautify: Beautify,
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
     pub app_volume: u8,
@@ -261,6 +271,7 @@ impl Default for AppSettings {
             theme: ThemePreference::default(),
             palette_scheme: PaletteScheme::default(),
             theme_colors: ThemeColors::default(),
+            beautify: Beautify::Off,
             default_agent_model: None,
             acp_agents_enabled: false,
             app_volume: 100,
@@ -678,6 +689,7 @@ mod tests {
             permission_mode: crate::agent_bridge::PermissionMode::Full,
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
+            beautify: Beautify::Animated,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
             sidebar: SavedSidebar {
                 visible: false,
@@ -983,6 +995,7 @@ mod memory_settings_tests {
         )
         .unwrap();
         assert_eq!(settings.memory, MemorySettings::default());
+        assert_eq!(settings.beautify, Beautify::Off);
         assert!(settings.restore.sessions);
     }
 

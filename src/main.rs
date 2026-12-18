@@ -57,6 +57,7 @@ mod assets;
 mod attachments;
 mod attention;
 mod background_tray;
+mod beautify;
 mod bot_avatar;
 mod browser;
 #[cfg_attr(not(embedded_browser), allow(dead_code))]
