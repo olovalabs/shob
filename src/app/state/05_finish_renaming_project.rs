@@ -420,7 +420,6 @@ impl AppState {
         };
         pane.display_title = file_name(&display_path).to_owned().into();
         pane.diff_preview = Some(DiffPreview {
-            line_totals: (0, 0),
             directory: root.clone(),
             result: Some(Ok(project_diff::ProjectDiff {
                 root,
@@ -560,7 +559,6 @@ impl AppState {
         pane.diff_preview = Some(DiffPreview {
             directory,
             result: None,
-            line_totals: (0, 0),
             expanded: HashSet::new(),
             tracked_collapsed: false,
             untracked_collapsed: false,
@@ -619,7 +617,6 @@ impl AppState {
         };
         pane.display_title = "Project changes".into();
         pane.diff_preview = Some(DiffPreview {
-            line_totals: (0, 0),
             directory,
             result: None,
             expanded: HashSet::new(),
@@ -812,7 +809,6 @@ impl AppState {
     fn active_browser_pane(&self) -> Option<&TerminalPane> {
         let session = self.active_session()?;
         if !self.startup_loaded
-            || self.desktop.as_ref().is_some_and(|shell| shell.failed)
             || self.active_view != ActiveView::Workspace
             || session.kind != SessionKind::Agent
         {
@@ -1391,17 +1387,9 @@ impl AppState {
         let directory = view.directory.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (result, totals) = cx
+            let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let result = project_diff::load(directory);
-                    let totals = result.as_ref().map_or((0, 0), |diff| {
-                        diff.files.iter().fold((0, 0), |(added, removed), file| {
-                            (added + file.additions.unwrap_or_default(), removed + file.deletions.unwrap_or_default())
-                        })
-                    });
-                    (result, totals)
-                })
+                .spawn(async move { project_diff::load(directory) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(view) = this
@@ -1411,7 +1399,6 @@ impl AppState {
                     .filter(|view| view.request == request)
                 {
                     view.result = Some(result);
-                    view.line_totals = totals;
                     cx.notify();
                 }
             });

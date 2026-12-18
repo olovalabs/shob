@@ -13,14 +13,11 @@ full-highlighting = ["gpui-component/tree-sitter-languages"]
 
 [dependencies]
 # GPUI Fast 0.1.23 won't splice cached ancestors of scroll offset readers;
-# keep NSH and Kit on the generation that isolates transcript updates.
+# keep Kit on the generation that isolates transcript updates.
 gpui = { package = "gpui-fast", version = "=0.1.22" }
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["wayland", "x11"] }
 gpui-component = { version = "0.5.1", features = ["tree-sitter-common"] }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
-nsh-base = { version = "=0.9.0", default-features = false }
-nsh-core = { version = "=0.9.0", default-features = false, features = ["svg"] }
-nsh-platform-gpui = { version = "=0.9.0", default-features = false }
 terminal = { path = "terminal" }
 rust-embed = "8.12.0"
 serde = { version = "1", features = ["derive"] }
@@ -109,8 +106,6 @@ gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"]
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["test-support", "wayland", "x11"] }
 
 [patch.crates-io]
-# NSH 0.9 prepaints by creation ID instead of paint order, breaking GPUI frame reuse.
-nsh-platform-gpui = { path = "nsh" }
 gpui-component = { path = "components" }
 gpui-component-macros = { path = "components/macros" }
 

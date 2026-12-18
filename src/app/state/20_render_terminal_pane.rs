@@ -1,32 +1,12 @@
 impl TerminalPane {
-    fn shows_composer(&self, cx: &App) -> bool {
-        !self.files_active
-            && self.markdown_preview.is_none()
-            && self.diff_preview.is_none()
-            && self.should_show_bottom_input(cx)
-            && !self.chat.has_inline_worker()
-    }
-
     fn has_chat_edit_preview(&self) -> bool {
         self.diff_preview.as_ref().is_some_and(|view| view.chat_edit.is_some())
     }
 
-    fn preview_tab(&self) -> Option<(std::borrow::Cow<'_, str>, bool, bool)> {
-        if self.tool_panel && self.diff_preview.as_ref().is_none_or(|view| view.file_only) {
-            return None;
-        }
-        if let Some(view) = &self.diff_preview
-            && let Some(file) = &view.file_view
-        {
-            let deleted = matches!(file.state, ReadOnlyFileState::Ready { deleted: true, .. });
-            return Some((std::borrow::Cow::Borrowed(&file.path), !view.file_only, deleted));
-        }
-        self.markdown_preview.as_ref().map(|(path, _)| (path.to_string_lossy(), false, false))
-    }
+
 }
 
 impl AppState {
-    #[cfg(test)]
     fn render_terminal_pane(
         &self,
         pane: &TerminalPane,
@@ -37,6 +17,28 @@ impl AppState {
         let pane_id = pane.id;
         let is_focused = self.focused_pane_id == Some(pane_id);
         let tokens = self.tokens(cx);
+        let preview_tab = if !pane.tool_panel
+            || pane
+                .diff_preview
+                .as_ref()
+                .is_some_and(|view| !view.file_only)
+        {
+            if let Some((view, file)) = pane
+                .diff_preview
+                .as_ref()
+                .and_then(|view| view.file_view.as_ref().map(|file| (view, file)))
+            {
+                let deleted = matches!(file.state, ReadOnlyFileState::Ready { deleted: true, .. });
+                Some(self.render_preview_tab(pane_id, &file.path, !view.file_only, deleted, cx))
+            } else {
+                pane.markdown_preview.as_ref().map(|(path, _)| {
+                    self.render_preview_tab(pane_id, &path.to_string_lossy(), false, false, cx)
+                })
+            }
+        } else {
+            None
+        };
+
         div()
             .id(("terminal-pane", pane_id))
             .relative()
@@ -61,51 +63,21 @@ impl AppState {
                     })
             })
             .overflow_hidden()
-            .children(self.render_pane_header(pane, is_maximized, cx))
-            .child(self.render_pane_body(pane, window, cx).flex_1())
-            .when(pane.shows_composer(cx), |this| {
-                this.child(self.render_pane_composer(pane, window, cx))
-            })
-    }
-
-    fn pane_focus_area(&self, pane_id: usize, cx: &Context<Self>) -> Div {
-        div().on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-                if this.pane_ref(pane_id).is_some_and(|p| {
-                    p.chat.auth.is_some() || p.chat.active && !p.chat.requests.is_empty()
-                }) {
-                    return;
-                }
-                this.focus_pane(pane_id, window, cx);
-            }),
-        )
-    }
-
-    fn render_pane_composer(
-        &self,
-        pane: &TerminalPane,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        self.pane_focus_area(pane.id, cx)
-            .w_full()
-            .child(self.render_shob_input_bar(pane, false, window, cx))
-    }
-
-    fn render_pane_header(
-        &self,
-        pane: &TerminalPane,
-        is_maximized: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let pane_id = pane.id;
-        let tokens = self.tokens(cx);
-        let header = if let Some((path, changes, deleted)) = pane.preview_tab() {
-            self.render_preview_tab(pane_id, &path, changes, deleted, cx)
-        } else if pane.tool_panel {
-            return None;
-        } else {
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    if this.pane_ref(pane_id).is_some_and(|p| {
+                        p.chat.auth.is_some() || p.chat.active && !p.chat.requests.is_empty()
+                    }) {
+                        return;
+                    }
+                    this.focus_pane(pane_id, window, cx);
+                }),
+            )
+            .children(if pane.tool_panel {
+                preview_tab
+            } else {
+                Some(preview_tab.unwrap_or_else(|| {
                     div()
                         .h(px(28.0))
                         .w_full()
@@ -255,20 +227,19 @@ impl AppState {
                                         ),
                                 ),
                         )
-        };
-        Some(self.pane_focus_area(pane_id, cx).w_full().child(header))
-    }
-
-    fn render_pane_body(
-        &self,
-        pane: &TerminalPane,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let pane_id = pane.id;
-        self.pane_focus_area(pane_id, cx)
+                }))
+            })
+            .child(
+                div()
+                    .flex_1()
                     .size_full()
                     .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.focus_pane(pane_id, window, cx);
+                        }),
+                    )
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -287,16 +258,53 @@ impl AppState {
                             }
                         }),
                     )
-                    .child(if pane.files_active || pane.diff_preview.is_some() || pane.markdown_preview.is_some() {
-                        crate::native_shell::preview::render_body(self, pane, window, cx)
+                    .child(if pane.files_active {
+                        div()
+                            .size_full()
+                            .capture_any_mouse_down(cx.listener(
+                                move |this, event: &MouseDownEvent, window, cx| {
+                                    if event.button == MouseButton::Left {
+                                        this.focus_pane(pane_id, window, cx);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .child(pane.files_surface.as_ref().unwrap().0.clone())
+                            .into_any_element()
+                    } else if let Some(view) = &pane.diff_preview {
+                        self.render_project_diff(pane_id, view, window, cx)
+                    } else if let Some((_, html)) = &pane.markdown_preview {
+                        div()
+                            .id(("markdown-preview", pane_id))
+                            .size_full()
+                            .bg(cx.theme().editor_background())
+                            .overflow_y_scrollbar()
+                            .px(px(28.0))
+                            .py(px(20.0))
+                            .text_color(tokens.text_primary)
+                            .child(TextView::html(
+                                format!("markdown-preview-body-{pane_id}"),
+                                html.clone(),
+                                window,
+                                cx,
+                            ))
+                            .into_any_element()
                     } else if pane.chat.active {
                         self.render_agent_chat(pane, window, cx).into_any_element()
                     } else {
                         pane.terminal.clone().into_any_element()
-                    })
+                    }),
+            )
+            .when(
+                !pane.files_active
+                    && pane.markdown_preview.is_none()
+                    && pane.diff_preview.is_none()
+                    && pane.should_show_bottom_input(cx)
+                    && !pane.chat.has_inline_worker(),
+                |this| this.child(self.render_shob_input_bar(pane, false, window, cx)),
+            )
     }
 
-    #[cfg(test)]
     fn render_pane_node(
         &self,
         node: &PaneNode,
@@ -419,13 +427,6 @@ impl AppState {
             self.close_sidebar_search(window, cx);
             self.close_sidebar_project_picker(window, cx);
             self.close_sidebar_thread_menu(cx);
-            if compact && let Some(pane_id) = self.focused_pane_id {
-                self.focus_workspace_pane(pane_id, window, cx);
-            }
-        } else if compact {
-            // The collapsed toolbar leaves the tree as the drawer mounts.
-            // Keep keyboard dispatch on a live handle inside its new island.
-            window.focus(&self.sidebar_focus, cx);
         }
         cx.notify();
     }

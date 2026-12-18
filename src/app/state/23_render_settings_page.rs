@@ -1,12 +1,3 @@
-#[derive(PartialEq)]
-struct SettingsUpdate {
-    title: &'static str,
-    detail: String,
-    icon: SettingsIcon,
-    accent: Hsla,
-    action: Option<&'static str>,
-}
-
 enum BrowserInstallState {
     Checking,
     Unsupported,
@@ -27,7 +18,6 @@ impl BrowserInstallState {
 }
 
 impl AppState {
-    #[cfg(test)]
     fn render_appearance_section(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
         let current_pref = self.theme_preference;
@@ -154,7 +144,6 @@ impl AppState {
         div().flex().gap(px(10.0)).children(cards)
     }
 
-    #[cfg(test)]
     fn render_themes_section(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
@@ -228,10 +217,12 @@ impl AppState {
         .detach();
     }
 
-    fn browser_message(&self) -> String {
+    fn render_browser_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         use BrowserInstallState::*;
+        use gpui_component::button::ButtonVariants as _;
+        let tokens = self.tokens(cx);
         let native = crate::browser_automation::SUPPORTED;
-        match &self.browser_install {
+        let message: SharedString = match &self.browser_install {
             Checking => "Checking for browser support…".into(),
             Unsupported => "Browser installation is unavailable on this platform.".into(),
             NotInstalled => {
@@ -242,20 +233,12 @@ impl AppState {
             Installed(_, None) => format!(
                 "Installed · agent-browser {}. Use @browser in Agent chat.",
                 browser::VERSION
-            ),
-            Installed(_, Some(error)) => format!("Removal failed. {error}"),
+            )
+            .into(),
+            Installed(_, Some(error)) => format!("Removal failed. {error}").into(),
             Removing => "Removing agent-browser…".into(),
-            Failed(error) => format!("Installation failed. {error}"),
-        }
-    }
-
-    #[cfg(test)]
-    fn render_browser_section(&self, cx: &mut Context<Self>) -> gpui::Div {
-        use BrowserInstallState::*;
-        use gpui_component::button::ButtonVariants as _;
-        let tokens = self.tokens(cx);
-        let native = crate::browser_automation::SUPPORTED;
-        let message = self.browser_message();
+            Failed(error) => format!("Installation failed. {error}").into(),
+        };
         div()
             .flex()
             .flex_col()
@@ -488,34 +471,36 @@ impl AppState {
         Some(chip.into_any_element())
     }
 
-    fn settings_update(&self, tokens: &ThemeTokens) -> SettingsUpdate {
+    fn render_updates(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use gpui_component::button::ButtonVariants as _;
         use updater::State;
+        let tokens = self.tokens(cx);
         let (title, detail, icon, accent, action) = match &self.update_state {
             State::Idle => (
                 "Check for a new version",
                 "Find the latest stable release on GitHub.".into(),
-                settings_icon!("icons/download.svg"),
+                "icons/download.svg",
                 tokens.ring,
                 Some("Check for updates"),
             ),
             State::Checking => (
                 "Checking for updates…",
                 "Looking for the latest stable release.".into(),
-                settings_icon!("icons/clock.svg"),
+                "icons/clock.svg",
                 tokens.ring,
                 None,
             ),
             State::Current => (
                 "Shob is up to date",
                 "No newer stable release is available.".into(),
-                settings_icon!("icons/status-check.svg"),
+                "icons/status-check.svg",
                 tokens.block_success,
                 Some("Check again"),
             ),
             State::Available(update) => (
                 "Update available",
                 format!("Shob {} is ready to download.", update.version()),
-                settings_icon!("icons/download.svg"),
+                "icons/download.svg",
                 tokens.ring,
                 Some("Install update"),
             ),
@@ -525,14 +510,14 @@ impl AppState {
                     || "Shob is downloading the new version in the background.".into(),
                     |percent| format!("{percent}% downloaded. You can keep working while Shob updates."),
                 ),
-                settings_icon!("icons/download.svg"),
+                "icons/download.svg",
                 tokens.ring,
                 None,
             ),
             State::Updating(updater::Transfer::Preparing) => (
                 "Preparing update…",
                 "Download verified. Shob is getting the new version ready.".into(),
-                settings_icon!("icons/clock.svg"),
+                "icons/clock.svg",
                 tokens.ring,
                 None,
             ),
@@ -542,7 +527,7 @@ impl AppState {
                     "Shob {} is ready. Restart when you can close your running terminals.",
                     ready.version
                 ),
-                settings_icon!("icons/status-check.svg"),
+                "icons/status-check.svg",
                 tokens.block_success,
                 Some("Restart to update"),
             ),
@@ -550,33 +535,25 @@ impl AppState {
             State::Restarting => (
                 "Restarting Shob…",
                 "Shob will reopen to finish the update.".into(),
-                settings_icon!("icons/clock.svg"),
+                "icons/clock.svg",
                 tokens.ring,
                 None,
             ),
             State::External(message) => (
                 "New version available",
                 message.clone(),
-                settings_icon!("icons/info.svg"),
+                "icons/info.svg",
                 tokens.ring,
                 Some("Check again"),
             ),
             State::Failed(error) => (
                 "Could not update Shob",
                 error.clone(),
-                settings_icon!("icons/info.svg"),
+                "icons/info.svg",
                 tokens.block_failure,
                 Some("Try again"),
             ),
         };
-        SettingsUpdate { title, detail, icon, accent, action }
-    }
-
-    #[cfg(test)]
-    fn render_updates(&self, cx: &mut Context<Self>) -> gpui::Div {
-        use gpui_component::button::ButtonVariants as _;
-        let tokens = self.tokens(cx);
-        let SettingsUpdate { title, detail, icon, accent, action } = self.settings_update(&tokens);
         let status = div()
             .min_w_0()
             .flex()
@@ -591,7 +568,7 @@ impl AppState {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(svg().path(icon.path).size(px(17.0)).text_color(accent)),
+                    .child(svg().path(icon).size(px(17.0)).text_color(accent)),
             )
             .child(
                 div()
@@ -672,31 +649,6 @@ impl AppState {
             )
     }
 
-    fn open_theme_settings() {
-        if let Err(error) = paths::open_in_file_manager(&paths::settings_path()) {
-            eprintln!("failed to open settings file: {error}");
-        }
-    }
-
-    fn reload_theme_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match settings::reload() {
-            Ok(settings) => {
-                self.settings.theme_colors = settings.theme_colors;
-                self.theme_preference = settings.theme;
-                self.palette_scheme = settings.palette_scheme;
-                self.apply_theme_preference(Some(window), cx);
-            }
-            Err(error) => window.push_notification(
-                Notification::new()
-                    .title("Could not reload settings")
-                    .message(error)
-                    .with_type(NotificationType::Error),
-                cx,
-            ),
-        }
-    }
-
-    #[cfg(test)]
     fn render_theme_file_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
         div()
@@ -735,7 +687,13 @@ impl AppState {
                             .bg(tokens.secondary_btn_bg)
                             .text_color(tokens.secondary_btn_fg)
                             .cursor(CursorStyle::PointingHand)
-                            .on_click(cx.listener(|_, _, _, _| Self::open_theme_settings()))
+                            .on_click(cx.listener(|_, _, _, _| {
+                                if let Err(error) =
+                                    paths::open_in_file_manager(&paths::settings_path())
+                                {
+                                    eprintln!("failed to open settings file: {error}");
+                                }
+                            }))
                             .child("Open settings.json"),
                     )
                     .child(
@@ -747,15 +705,32 @@ impl AppState {
                             .bg(tokens.secondary_btn_bg)
                             .text_color(tokens.secondary_btn_fg)
                             .cursor(CursorStyle::PointingHand)
-                            .on_click(cx.listener(|this, _, window, cx| this.reload_theme_settings(window, cx)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                match settings::reload() {
+                                    Ok(settings) => {
+                                        this.settings.theme_colors = settings.theme_colors;
+                                        this.theme_preference = settings.theme;
+                                        this.palette_scheme = settings.palette_scheme;
+                                        this.apply_theme_preference(Some(window), cx);
+                                    }
+                                    Err(error) => window.push_notification(
+                                        Notification::new()
+                                            .title("Could not reload settings")
+                                            .message(error)
+                                            .with_type(NotificationType::Error),
+                                        cx,
+                                    ),
+                                }
+                            }))
                             .child("Reload theme"),
                     ),
             )
     }
 
-    fn restore_options(&self) -> [(&'static str, &'static str, &'static str, bool); 4] {
-        let restore = &self.settings.restore;
-        [
+    fn render_restore_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let tokens = self.tokens(cx);
+        let restore = self.settings.restore.clone();
+        let toggles = [
             (
                 "close-to-background",
                 "Keep Shob running when the window closes",
@@ -780,13 +755,8 @@ impl AppState {
                 "Keep conversation transcripts and resume shob sessions after a restart.",
                 restore.agent_history,
             ),
-        ]
-    }
-
-    #[cfg(test)]
-    fn render_restore_section(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let tokens = self.tokens(cx);
-        let toggle_rows = self.restore_options()
+        ];
+        let toggle_rows = toggles
             .into_iter()
             .map(|(id, title, subtitle, on)| {
                 div()
@@ -853,7 +823,6 @@ impl AppState {
             .children(toggle_rows)
     }
 
-    #[cfg(test)]
     fn render_archive_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
         let archived_threads = self.sidebar_archived_thread_refs();
@@ -923,7 +892,6 @@ impl AppState {
             .children(archived_rows)
     }
 
-    #[cfg(test)]
     fn render_storage_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
         let confirm = self.clear_data_confirm;

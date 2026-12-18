@@ -82,7 +82,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core mesa-vulkan-drivers
           install -d -m 700 "$XDG_RUNTIME_DIR"
           cargo test --locked --bin shob -- --include-ignored \
-            native_shell::tests:: \
             legacy_workspace_restores_terminal_splits_and_native_agent_draft \
             interrupted_worker_prompts_restore_as_draft_without_sending \
             stopped_staged_turn_does_not_dispatch_after_ack \

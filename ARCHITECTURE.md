@@ -13,7 +13,7 @@ Shob is designed around three primary concerns:
 
 ```mermaid
 graph TD
-    subgraph UI ["Native Shell on GPUI"]
+    subgraph UI ["GPUI Presentation Layer"]
         App[Application Main Loop]
         TitleBar[TitleBar & Window Controls]
         Sidebar[Multi-Project Sidebar]
@@ -186,15 +186,10 @@ of native catalog discovery and use the selected installed CLI's credentials.
   bounded event delivery and structural flushes. A single on-demand GPUI frame
   callback publishes the latest visible Markdown for all streaming panes.
   Transcript writes and turn boundaries consume the full event immediately.
-- Native Shell runs a Rust component tree on GPUI Fast. The engine receives
-  the latest presentation snapshot, not the workspace or provider event stream.
-  Desktop regions react independently; actions return to the owning window.
-  Keep terminal output and transcript deltas local to their cached native views:
-  a token must not require a round trip through the layout engine.
-- Keep the definite-size cached GPUI boundary for each chat view. Text/reasoning
-  deltas notify only the chat entity; lifecycle, approval and metadata changes
-  still notify root. Separate `Render` implementations alone do not isolate
-  GPUI-fast's update dependencies.
+- The workspace root and per-pane chat view use definite-size cached GPUI
+  boundaries. Text/reasoning deltas notify only the chat entity; lifecycle,
+  approval and metadata changes still notify root. Separate `Render`
+  implementations alone do not isolate GPUI-fast's update dependencies.
 - One retained Markdown view per message publishes its settled prefix and live
   tail together. The background worker parses only new settled Markdown and
   the bounded tail; the previous result stays visible until both are ready.

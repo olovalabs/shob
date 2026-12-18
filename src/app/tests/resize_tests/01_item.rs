@@ -119,8 +119,6 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
     pane.shell_history = Arc::new(Vec::new());
 
     AppState {
-        desktop: None,
-        composer_drop_bounds: Default::default(),
         projects: vec![Project {
             id: 1,
             name: SharedString::from("shob"),
@@ -255,13 +253,6 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
 
 /// Open the app the way `main` does and return a context that can draw it.
 pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
-    open_app_with(cx, |state, _, _| state.into())
-}
-
-pub(crate) fn open_app_with(
-    cx: &mut TestAppContext,
-    mount: impl FnOnce(Entity<AppState>, &mut Window, &mut App) -> gpui::AnyView + 'static,
-) -> (VisualTestContext, Entity<AppState>) {
     load_provider_icons();
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -296,8 +287,7 @@ pub(crate) fn open_app_with(
                         state.observe_appearance(window, cx);
                     });
                     confirmation_prompt::install(cx);
-                    let view = mount(mounted, window, cx);
-                    cx.new(|cx| Root::new(view, window, cx))
+                    cx.new(|cx| Root::new(mounted, window, cx))
                 },
             )
         });
@@ -1730,7 +1720,6 @@ fn focused_environment_panel_opens_on_narrow_windows() {
             let scale = window.scale_factor();
             let bounds = loader.scale(scale);
             window.painted_quads().into_iter()
-                // Sample the center, not the separate strips painting rounded edges.
                 .filter(|quad| quad.bounds.size.width == px(4.0).scale(scale)
                     && bounds.contains(&quad.bounds.center())
                     && quad.content_mask.bounds.contains(&quad.bounds.center()))

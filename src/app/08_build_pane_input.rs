@@ -316,7 +316,7 @@ fn run_gui() -> Result<()> {
             let window_icon = image::load_from_memory(APP_ICON_PNG).ok().map(|image| Arc::new(image.into_rgba8()));
             gpui_component::init(cx);
             // Shob uses two gpui-component generations: its own 0.5.1 fork
-            // and the stack behind gpui-kit. Their action names collide, so
+            // and the 0.9 stack behind gpui-kit. Their action names collide, so
             // initialize only gpui-kit's theme layer (globals + TextView
             // defaults) and leave its action-registering inits alone.
             gpui_kit::component::theme::init(cx);
@@ -353,8 +353,6 @@ fn run_gui() -> Result<()> {
                     theme::apply_component_theme(mode, tokens, Some(window), cx);
                     sync_component_fonts(cx);
                     let app_state = cx.new(|cx| AppState {
-                        desktop: None,
-                        composer_drop_bounds: Default::default(),
                         projects: Vec::new(),
                         scratch_dir: paths::scratch_dir(),
                         projectless_agent_draft_pending: false,
@@ -913,7 +911,6 @@ fn run_gui() -> Result<()> {
                         },
                     )));
                     confirmation_prompt::install(cx);
-                    native_shell::mount(&app_state, window, cx);
                     cx.new(|cx| Root::new(app_state, window, cx))
                 },
             );

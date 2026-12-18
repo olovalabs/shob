@@ -536,6 +536,10 @@ mod chat_render_isolation_tests {
 }
 
 #[cfg(test)]
+#[path = "chat_diff_tests.rs"]
+mod chat_diff_tests;
+
+#[cfg(test)]
 #[path = "tests/resize_tests.rs"]
 mod resize_tests;
 

@@ -1,4 +1,6 @@
 use super::*;
+use crate::resize_tests::{DrawFrame, TestAppContext};
+use gpui::{Modifiers, VisualContext, VisualTestContext, point};
 use crate::{ChatMessage, ChatRole, ReadOnlyFileState, ToolState, agent_bridge::AgentEvent};
 use crate::{project_diff::DiffLineKind, push_chat_event};
 
@@ -22,8 +24,6 @@ fn shob_gpui_chat_path_opens_the_exact_edit_in_the_right_panel() {
 
     let mut app = TestAppContext::new();
     app.executor().allow_parking();
-    // Exercise the GPUI chat and file side panel without sharing a retained
-    // Native Shell layout scheduler with the suite's full-shell mount test.
     let (mut cx, state) = crate::resize_tests::open_app(&mut app);
     cx.simulate_resize(size(px(1290.0), px(820.0)));
     cx.update_window_entity(&state, |state, window, cx| {

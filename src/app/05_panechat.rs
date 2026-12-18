@@ -834,7 +834,6 @@ type PaneInputContext = (String, usize, PathBuf, Vec<String>, Entity<InputState>
 struct DiffPreview {
     directory: PathBuf,
     result: Option<Result<project_diff::ProjectDiff, String>>,
-    line_totals: (usize, usize),
     expanded: HashSet<String>,
     tracked_collapsed: bool,
     untracked_collapsed: bool,
@@ -948,7 +947,7 @@ pub struct TerminalPane {
     pub native_acknowledged: bool,
     pub osc_report_active: bool,
     pub terminal: Entity<TerminalView>,
-    markdown_preview: Option<(PathBuf, nsh_core::element::SharedString)>,
+    markdown_preview: Option<(PathBuf, SharedString)>,
     diff_preview: Option<DiffPreview>,
     files_surface: Option<(Entity<files_surface::FilesSurface>, gpui::Subscription)>,
     files_active: bool,

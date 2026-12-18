@@ -14,7 +14,6 @@ const SIDEBAR_MOTION_TRAVEL: Pixels = px(40.0);
 struct SidebarPresentation {
     tooltip: Rc<RefCell<SidebarTooltipState>>,
     motion: Rc<RefCell<SidebarMotionState>>,
-    control_focus: HashMap<&'static str, gpui::FocusHandle>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -692,12 +691,6 @@ impl Element for SidebarMotionRow {
 }
 
 impl AppState {
-    fn sidebar_contains_focus(&self, window: &Window, cx: &App) -> bool {
-        self.sidebar_focus.contains_focused(window, cx)
-            || self.sidebar_presentation.control_focus.values()
-                .any(|focus| focus.contains_focused(window, cx))
-    }
-
     fn sidebar_tooltip(
         &self,
         trigger: gpui::Stateful<Div>,

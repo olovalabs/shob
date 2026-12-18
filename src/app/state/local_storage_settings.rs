@@ -1,7 +1,6 @@
 #[derive(Default)]
 struct LocalStorageUi {
     report: Option<crate::local_storage::Report>,
-    revision: u64,
     busy: bool,
     expanded: Option<crate::local_storage::Category>,
     confirm: Option<(crate::local_storage::Category, usize)>,
@@ -53,7 +52,6 @@ impl AppState {
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.local_storage.report = Some(report);
-                this.local_storage.revision += 1;
                 this.local_storage.feedback = feedback;
                 this.local_storage.busy = false;
                 cx.notify();
@@ -62,7 +60,6 @@ impl AppState {
         cx.notify();
     }
 
-    #[cfg(test)]
     fn render_local_storage_usage(&self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::local_storage::{Category, format_bytes};
         use gpui_component::button::Button;
@@ -148,7 +145,6 @@ impl AppState {
             })
     }
 
-    #[cfg(test)]
     fn render_local_storage_files(
         &self,
         row: &crate::local_storage::Usage,

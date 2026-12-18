@@ -1,49 +1,11 @@
 use super::*;
 
-pub(super) struct FileTree {
-    surface: Entity<FilesSurface>,
-    _subscription: Subscription,
-}
-
-impl Render for FileTree {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.surface.update(cx, |surface, cx| {
-            let Some(owner) = surface.owner.upgrade() else {
-                return gpui::Empty.into_any_element();
-            };
-            let tokens = owner.read(cx).tokens(cx);
-            div()
-                .size_full()
-                .key_context("ShobFiles")
-                .bg(cx.theme().editor_background())
-                .text_color(tokens.text_primary)
-                .child(
-                    surface
-                        .tree(tokens, cx)
-                        .w_full()
-                        .min_w(px(0.))
-                        .max_w(relative(1.)),
-                )
-                .into_any_element()
-        })
-    }
-}
-
-impl FilesSurface {
-    pub(crate) fn tree_view(
-        surface: &Entity<Self>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> impl IntoElement + use<> {
-        window.use_keyed_state(("files-tree-view", surface.entity_id()), cx, |_, cx| {
-            FileTree {
-                surface: surface.clone(),
-                _subscription: cx.observe(surface, |_, _, cx| cx.notify()),
-            }
-        })
-    }
-
-    fn tree(&self, tokens: crate::ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
+impl Render for FilesSurface {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(owner) = self.owner.upgrade() else {
+            return gpui::Empty.into_any_element();
+        };
+        let tokens = owner.read(cx).tokens(cx);
         let weak = cx.entity().downgrade();
         let count = if self.git {
             self.repository.as_ref().map_or(0, |r| r.changes.len())
@@ -388,22 +350,6 @@ impl FilesSurface {
                     ),
             );
         }
-        sidebar
-    }
-}
-
-impl Render for FilesSurface {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(owner) = self.owner.upgrade() else {
-            return gpui::Empty.into_any_element();
-        };
-        let tokens = owner.read(cx).tokens(cx);
-        #[cfg(test)]
-        let sidebar = owner
-            .read(cx)
-            .desktop
-            .is_none()
-            .then(|| self.tree(tokens, cx));
         let mut tabs = div()
             .h(px(34.0))
             .w_full()
@@ -562,45 +508,36 @@ impl Render for FilesSurface {
             .text_color(tokens.text_primary)
             .key_context("ShobFiles")
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .map(|row| {
-                        #[cfg(test)]
-                        let row = row.children(sidebar);
-                        row
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(tabs)
-                            .child(
-                                div()
-                                    .h(px(28.0))
-                                    .px(px(10.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .text_size(px(11.0))
-                                    .text_color(tokens.text_secondary)
-                                    .child(
-                                        self.diff
-                                            .as_ref()
-                                            .map(|diff| &diff.repository_path)
-                                            .or(self.selected.as_ref())
-                                            .map_or(String::new(), |p| {
-                                                p.to_string_lossy().into_owned()
-                                            }),
-                                    )
-                                    .child(tools),
-                            )
-                            .child(body),
-                    ),
+                div().flex_1().min_h_0().flex().child(sidebar).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(tabs)
+                        .child(
+                            div()
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(11.0))
+                                .text_color(tokens.text_secondary)
+                                .child(
+                                    self.diff
+                                        .as_ref()
+                                        .map(|diff| &diff.repository_path)
+                                        .or(self.selected.as_ref())
+                                        .map_or(String::new(), |p| {
+                                            p.to_string_lossy().into_owned()
+                                        }),
+                                )
+                                .child(tools),
+                        )
+                        .child(body),
+                ),
             )
             .child(
                 div()

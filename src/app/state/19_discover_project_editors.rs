@@ -1194,7 +1194,6 @@ impl AppState {
             )
     }
 
-    #[cfg(test)]
     fn render_tool_panel_surface(
         &self,
         pane: &TerminalPane,

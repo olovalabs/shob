@@ -807,7 +807,7 @@ impl AppState {
             && !self.conversation_header_menu_focus.contains_focused(window, cx)
             && self.history_search.is_none()
             && self.bot_form.is_none()
-            && !self.sidebar_contains_focus(window, cx)
+            && !self.sidebar_focus.contains_focused(window, cx)
             && !self.sidebar_menu_focus.is_focused(window)
             && self.sidebar_thread_menu.is_none()
             && self.sidebar_custom_snooze.is_none()

@@ -156,7 +156,6 @@ impl AppState {
         cx.notify();
     }
 
-    #[cfg(test)]
     /// Palette cards show both appearances of each built-in theme.
     fn render_palette_scheme_picker(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
@@ -246,8 +245,8 @@ impl AppState {
             )
     }
 
-    #[cfg(test)]
     fn render_integrations_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let weak = cx.entity().downgrade();
         let tokens = self.tokens(cx);
         div()
             .w_full()
@@ -262,38 +261,32 @@ impl AppState {
             .child(div().text_size(px(10.5)).text_color(tokens.sidebar_muted).child("Claude Code · Codex · OpenCode · Pi · Oh My Pi · Command Code"))
             .child(div().text_size(px(10.0)).text_color(tokens.sidebar_muted).child("Versions and hook trust: shob integration doctor"))
             .child(div().text_size(px(10.0)).text_color(tokens.sidebar_muted).child(self.integration_feedback.clone()))
-            .child(self.render_enable_integrations_button(tokens, cx))
-    }
-
-    fn render_enable_integrations_button(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        div()
-            .id("enable-agent-integrations")
-            .w_full().py(px(6.0)).rounded(px(6.0))
-            .bg(tokens.card_bg).hover(move |s| s.bg(tokens.card_hover))
-            .cursor(CursorStyle::PointingHand)
-            .text_size(px(11.0)).text_color(tokens.sidebar_fg)
-            .flex().items_center().justify_center()
-            .child("Enable local integrations")
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.enable_agent_integrations(cx)))
-    }
-
-    fn enable_agent_integrations(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move {
-                std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| {
-                    std::process::Command::new(exe).args(["integration", "setup"]).output().map_err(anyhow::Error::from)
-                })
-            }).await;
-            let message = match result {
-                Ok(output) if output.status.success() => "Installed. Restart each agent; Codex may also ask you to trust its hooks.".to_string(),
-                Ok(output) => format!("Setup failed: {}", String::from_utf8_lossy(&output.stderr).trim()),
-                Err(error) => format!("Setup failed: {error}"),
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.integration_feedback = SharedString::from(message);
-                cx.notify();
-            });
-        }).detach();
+            .child(
+                div()
+                    .id("enable-agent-integrations")
+                    .w_full().py(px(6.0)).rounded(px(6.0))
+                    .bg(tokens.card_bg).hover(move |s| s.bg(tokens.card_hover))
+                    .cursor(CursorStyle::PointingHand)
+                    .text_size(px(11.0)).text_color(tokens.sidebar_fg)
+                    .flex().items_center().justify_center()
+                    .child("Enable local integrations")
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        let target = weak.clone();
+                        cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                            let result = cx.background_executor().spawn(async move {
+                                std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| {
+                                    std::process::Command::new(exe).args(["integration", "setup"]).output().map_err(anyhow::Error::from)
+                                })
+                            }).await;
+                            let message = match result {
+                                Ok(output) if output.status.success() => "Installed. Restart each agent; Codex may also ask you to trust its hooks.".to_string(),
+                                Ok(output) => format!("Setup failed: {}", String::from_utf8_lossy(&output.stderr).trim()),
+                                Err(error) => format!("Setup failed: {error}"),
+                            };
+                            let _ = target.update(cx, |this, cx| { this.integration_feedback = SharedString::from(message); cx.notify(); });
+                        }).detach();
+                    }),
+            )
     }
 
     #[cfg(test)]

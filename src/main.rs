@@ -15,7 +15,6 @@ use gpui_component::button::Button;
 use gpui_component::highlighter::HighlightTheme;
 use gpui_component::input::{Input, InputEvent, InputState, RopeExt as _};
 use gpui_component::notification::{Notification, NotificationType};
-#[cfg(test)]
 use gpui_component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_component::scroll::{ScrollableElement as _, TranscriptListState, transcript_list};
 use gpui_component::text::{MarkdownBlocks, StreamingCode, StreamingCodeFragment, TextView};
@@ -97,7 +96,6 @@ mod gui_instance;
 mod integrations;
 mod local_storage;
 mod logos;
-mod native_shell;
 mod paths;
 mod project_diff;
 mod queued_prompts;

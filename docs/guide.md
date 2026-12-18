@@ -187,7 +187,7 @@ to `shob gui install`. Older Shob builds may still register a desktop entry on l
 
 ### Prerequisites
 
-Install [Rust](https://www.rust-lang.org/tools/install) 1.97 or newer through rustup, [Bun](https://bun.sh/) 1.4.5, CMake, and Ninja. Use native builds for your CPU. The desktop worker uses the Rust nightly pinned in `runtime/rust-toolchain.toml`. On macOS install Xcode Command Line Tools; on Windows install MSVC with the C++ desktop workload.
+Install [Rust](https://www.rust-lang.org/tools/install) 1.94.1 or newer through rustup, [Bun](https://bun.sh/) 1.4.5, CMake, and Ninja. Use native builds for your CPU. The desktop worker uses the Rust nightly pinned in `runtime/rust-toolchain.toml`. On macOS install Xcode Command Line Tools; on Windows install MSVC with the C++ desktop workload.
 
 For native Windows ARM64 builds, install the x64 MSVC build tools and run `rustup target add x86_64-pc-windows-msvc` as well.
 
@@ -213,8 +213,6 @@ cargo run --locked
 The first command after cloning builds the private desktop worker and its native addon from `runtime` for your platform. Re-run it after changing the runtime or cleaning `target/`. Cargo verifies and embeds the result. `cargo run` opens the desktop app.
 
 On Linux x64, set `SHOB_RUNTIME_BYTECODE=1` when building the desktop runtime for faster cold starts at the cost of a larger executable. The default build keeps downloads smaller.
-
-Shob starts with the Rust [Native Shell](https://nsh.dev/) GPUI backend. No feature flag, JavaScript engine, or WebView is needed for the shell. Existing settings, workspaces, and chat history stay in the same locations.
 
 For an optimized release build:
 
@@ -304,16 +302,6 @@ Enable **Reasoning levels** for models that accept effort controls. Select only 
 The editor shortcut opens the last editor you chose. If you haven’t chosen one, Shob uses the first supported editor it finds on your PATH.
 
 Project scripts are saved per project in `settings.json` and run in a new terminal tab using the project directory.
-
-### Local desktop commands
-
-Use these in an idle Shob **chat** without attachments. They run on this computer, outside the model conversation. They don’t send screenshots, window labels or commands to a model. These are not terminal commands.
-
-1. Type `@desktop windows` (or `@desktop windows Firefox` to filter by app). The local notification shows up to eight windows and short codes.
-2. In the same pane, type `@desktop inspect abc123` with your window’s code. It lists up to eight named buttons exposed by OS accessibility. It doesn’t show field contents.
-3. `@desktop focus abc123` requests that window come to the front. It never clicks or types. Plan Mode blocks focus. On Wayland, switch windows yourself.
-
-Codes expire two minutes after listing. Run `@desktop windows` again after a window or its title changes. Use **Ctrl+C** to cancel a pending request. A focus change may already have happened; check the window before trying again. Shob checks the window identity before and after focus, but the OS can reuse a window ID between those checks. Linux doesn’t report screen lock or sleep to this backend.
 
 ### Shob native chat
 

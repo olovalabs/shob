@@ -2,7 +2,7 @@
 struct VoiceDictationUi {
     session: Option<ComposerDictation>,
     desktop: DesktopDictationUi,
-    toast: Option<SharedString>,
+    toast: Option<String>,
     toast_timer: Option<gpui::Task<()>>,
 }
 
@@ -769,7 +769,7 @@ impl AppState {
     }
 
     fn show_dictation_toast(&mut self, message: String, cx: &mut Context<Self>) {
-        self.voice_dictation.toast = Some(message.into());
+        self.voice_dictation.toast = Some(message);
         self.voice_dictation.toast_timer = Some(cx.spawn(async |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
@@ -787,7 +787,6 @@ impl AppState {
         self.voice_dictation.toast_timer = None;
     }
 
-    #[cfg(test)]
     fn render_dictation_toast(
         &self,
         window: &Window,
