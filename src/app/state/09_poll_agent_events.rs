@@ -158,11 +158,11 @@ impl AppState {
                         && let std::task::Poll::Ready(result) = request.poll()
                     {
                         pane.chat.automatic_title = None;
+                        changed = true;
                         if let Some(title) = result {
                             pane.chat.set_agent_title(title);
                             titled_panes.push(pane.id);
                             session_changed = true;
-                            changed = true;
                         }
                     }
                     let mut display_changed = false;

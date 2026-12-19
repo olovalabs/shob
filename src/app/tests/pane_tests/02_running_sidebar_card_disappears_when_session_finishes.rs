@@ -143,6 +143,9 @@ fn sidebar_renders_collapsed_and_expanded_projects() {
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.settings.sidebar.project_folders = true;
         state.open_project_path(dir, window, cx);
+        let pane_id = state.focused_pane_id.unwrap();
+        state.pane_mut(pane_id).unwrap().chat.set_agent_title("Review project".into());
+        state.sync_session_title(pane_id);
     });
     cx.draw_frame().expect("frame with two expanded projects");
 
@@ -449,7 +452,7 @@ fn new_sidebar_session_renders_first_and_stays_on_the_first_page() {
         for idx in 2..=6 {
             let title: SharedString = format!("Session {idx}").into();
             state.projects[0].sessions.push(Session {
-                kind: SessionKind::Agent,
+                kind: SessionKind::Terminal,
                 id: idx,
                 uid: paths::uid("s"),
                 scratch_dir: None,
@@ -476,6 +479,7 @@ fn new_sidebar_session_renders_first_and_stays_on_the_first_page() {
         let pane = state.pane_mut(state.focused_pane_id.unwrap()).unwrap();
         assert!(pane.chat.active);
         pane.chat.agent_title = Some("Newest thread".into());
+        state.sync_session_title(state.focused_pane_id.unwrap());
         cx.notify();
     });
     cx.draw_frame()

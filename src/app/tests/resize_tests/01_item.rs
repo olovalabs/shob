@@ -2613,6 +2613,7 @@ fn sidebar_session_hover_card_tracks_rows_and_yields_to_actions() {
         });
         let session = &mut state.projects[0].sessions[0];
         session.kind = SessionKind::Agent;
+        session.panes[0].chat.set_prompt_title(session.title.to_string());
         session.panes[0].chat.selected_model = Some(agent_auth::AgentModel {
             provider: "anthropic".into(),
             id: "claude-sonnet-4-6".into(),

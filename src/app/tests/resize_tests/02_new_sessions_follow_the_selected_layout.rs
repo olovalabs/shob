@@ -78,7 +78,14 @@ fn sidebar_picker_creates_and_reselects_agent_and_terminal_sessions() {
 
     cx.update_window_entity(&state, |state, _, cx| {
         state.poll_sessions_status_with(&HashMap::new(), cx);
-        assert_eq!(state.active_session().unwrap().title.as_str(), "Agent 2");
+        assert!(state.sidebar_search_thread_refs("Agent 2").is_empty());
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("session-row-2").is_none());
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.pane_mut(agent_pane).unwrap().chat.set_agent_title("Review changes".into());
+        state.sync_session_title(agent_pane);
+        cx.notify();
     });
 
     open_picker(&mut cx);
@@ -1268,8 +1275,8 @@ fn agent_title_labels_the_sidebar_session() {
         s.focus_one_chat(pane_id, window, cx);
         let chat_id = s.focused_pane_id.unwrap();
         assert_ne!(chat_id, pane_id);
-        assert_eq!(s.sidebar_thread_groups().active.len(), 1);
-        assert_eq!(s.sidebar_search_thread_refs("").len(), 1);
+        assert!(s.sidebar_thread_groups().active.is_empty());
+        assert!(s.sidebar_search_thread_refs("").is_empty());
         s.pane_mut(chat_id)
             .unwrap()
             .chat
@@ -1314,7 +1321,10 @@ fn automatic_title_updates_header_sidebar_and_saved_chat_but_never_a_rename() {
         let fallback = agent_title_from_prompt(prompt).unwrap();
         assert_eq!(s.sidebar_thread_title(&s.projects[0].sessions[0]).as_str(), fallback);
         s.pane_mut(chat_id).unwrap().chat.automatic_title = Some(SessionTitleRequest::completed(None));
+        assert!(s.sidebar_thread_groups().active.is_empty());
+        assert!(s.sidebar_search_thread_refs("").is_empty());
         s.poll_agent_events(cx);
+        assert_eq!(s.sidebar_thread_groups().active.len(), 1);
         assert_eq!(s.conversation_header_title(&s.projects[0].sessions[0]).as_str(), fallback);
         (session_id, chat_id)
     });
@@ -1325,6 +1335,7 @@ fn automatic_title_updates_header_sidebar_and_saved_chat_but_never_a_rename() {
         s.poll_agent_events(cx);
         let session = &s.projects[0].sessions[0];
         assert_eq!(s.sidebar_thread_title(session).as_str(), generated);
+        assert_eq!(s.sidebar_search_thread_refs(generated).len(), 1);
         assert_eq!(s.conversation_header_title(session).as_str(), generated);
         let saved = s.saved_workspace(cx);
         assert!(saved.projects[0].sessions[0].panes.iter()

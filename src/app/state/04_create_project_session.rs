@@ -281,6 +281,15 @@ impl AppState {
         self.sidebar_threads.get(uid).unwrap_or(&EMPTY)
     }
 
+    fn sidebar_has_title(&self, session: &Session, state: &SidebarThreadState) -> bool {
+        session.kind == SessionKind::Terminal
+            || state.title.is_some()
+            || self.bots.contains_key(&session.uid)
+            || session.panes.iter().any(|pane| {
+                pane.chat.automatic_title.is_none() && pane.chat.conversation_title().is_some()
+            })
+    }
+
     fn sidebar_thread_title<'a>(&'a self, session: &'a Session) -> &'a SharedString {
         self.sidebar_thread_state(&session.uid)
             .title
@@ -306,7 +315,7 @@ impl AppState {
         for (project_idx, project) in self.projects.iter().enumerate() {
             for (session_idx, session) in project.sessions.iter().enumerate() {
                 let state = self.sidebar_thread_state(&session.uid);
-                if state.archived {
+                if state.archived && self.sidebar_has_title(session, state) {
                     rows.push((project_idx, session_idx, self.sidebar_thread_title(session).to_string()));
                 }
             }
@@ -349,6 +358,9 @@ impl AppState {
                     continue;
                 }
                 let state = self.sidebar_thread_state(&session.uid);
+                if !self.sidebar_has_title(session, state) {
+                    continue;
+                }
                 let active_section = if state.pinned {
                     SidebarSection::Pinned
                 } else {
@@ -474,7 +486,7 @@ impl AppState {
         for (project_idx, project) in self.projects.iter().enumerate() {
             for (session_idx, session) in project.sessions.iter().enumerate() {
                 let state = self.sidebar_thread_state(&session.uid);
-                if state.archived {
+                if state.archived || !self.sidebar_has_title(session, state) {
                     continue;
                 }
                 if !sidebar_matches(&query, self.sidebar_thread_title(session).as_str())

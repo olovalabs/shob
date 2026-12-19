@@ -128,9 +128,11 @@ impl AppState {
             .collect();
         self.projects.iter().flat_map(|project| &project.sessions)
             .filter(|session| {
+                let state = self.sidebar_thread_state(&session.uid);
                 !session.panes.is_empty()
-                    && !self.sidebar_thread_state(&session.uid).archived
+                    && !state.archived
                     && !title_ids.contains(&session.id)
+                    && self.sidebar_has_title(session, state)
             })
             .map(|session| (session.id, session.panes.iter().map(|pane| pane.uid.clone()).collect()))
             .collect()
@@ -165,6 +167,9 @@ impl AppState {
                 return None;
             }
             let state = self.sidebar_thread_state(&session.uid);
+            if !self.sidebar_has_title(session, state) {
+                return None;
+            }
             Some(SidebarSearchRow {
                 thread: SidebarThreadRef {
                     project_idx,
