@@ -90,6 +90,23 @@ impl RpcTurn {
         }
     }
 
+    pub(super) fn finish_message(&mut self, message: &Value) -> Vec<AgentEvent> {
+        self.aborted = message["stopReason"] == "aborted";
+        self.incomplete = match message["stopReason"].as_str() {
+            Some("length") => {
+                Some("Agent reached the output limit before completing the response.")
+            }
+            Some("deferred" | "pending") => Some("Agent stopped before the response was complete."),
+            _ => None,
+        };
+        let mut events = Vec::new();
+        if self.aborted || message["stopReason"] == "error" || self.incomplete.is_some() {
+            events.extend(self.drafts.abandon());
+        }
+        events.extend(std::mem::take(&mut self.text).reconcile(message));
+        events
+    }
+
     pub(super) fn decode(
         &mut self,
         record: &Value,
@@ -112,26 +129,13 @@ impl RpcTurn {
             }
             "message_end" if record["message"]["role"] == "assistant" => {
                 let message = &record["message"];
-                self.aborted = message["stopReason"] == "aborted";
+                events = self.finish_message(message);
                 self.failure = (message["stopReason"] == "error").then(|| {
                     message["errorMessage"]
                         .as_str()
                         .unwrap_or("Agent request failed")
                         .to_owned()
                 });
-                self.incomplete = match message["stopReason"].as_str() {
-                    Some("length") => {
-                        Some("Agent reached the output limit before completing the response.")
-                    }
-                    Some("deferred" | "pending") => {
-                        Some("Agent stopped before the response was complete.")
-                    }
-                    _ => None,
-                };
-                if self.aborted || self.failure.is_some() || self.incomplete.is_some() {
-                    events.extend(self.drafts.abandon());
-                }
-                events.extend(std::mem::take(&mut self.text).reconcile(message));
                 events.extend(decode_event_with_model(record, model));
             }
             "tool_execution_start" | "tool_execution_end" => {

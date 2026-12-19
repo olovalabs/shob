@@ -105,6 +105,17 @@ pub(crate) fn request(
     )
 }
 
+pub(crate) fn update_requests(
+    queue: &mut std::collections::VecDeque<Request>,
+    incoming: Vec<Request>,
+) -> bool {
+    let previous = queue.len();
+    queue.retain(Request::alive);
+    let changed = previous != queue.len() || !incoming.is_empty();
+    queue.extend(incoming);
+    changed
+}
+
 pub(crate) fn field_value(field: &Field, text: &str, choices: &[usize]) -> Result<Value, String> {
     let answer = match &field.kind {
         Kind::Editor(_) => json!(text),

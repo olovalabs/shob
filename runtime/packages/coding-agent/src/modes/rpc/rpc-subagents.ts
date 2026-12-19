@@ -6,7 +6,6 @@ import type { FileEntry, SessionMessageEntry } from "../../session/session-entri
 import { parseSessionEntries } from "../../session/session-loader";
 import { type AgentProgress } from "../../task/task-details";
 import {
-	type SubagentEventPayload,
 	type SubagentLifecyclePayload,
 	type SubagentProgressPayload,
 	TASK_SUBAGENT_EVENT_CHANNEL,
@@ -14,7 +13,9 @@ import {
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
 } from "../../task";
 import type { EventBus } from "../../utils/event-bus";
+import { RPC_SUBAGENT_DELTA_CHANNEL } from "./rpc-session-events";
 import type {
+	RpcMessageUpdates,
 	RpcSubagentEventFrame,
 	RpcSubagentFrame,
 	RpcSubagentMessagesResult,
@@ -115,6 +116,7 @@ export class RpcSubagentRegistry {
 	#observabilityBus: EventBus | undefined;
 	#output: RpcSubagentOutput;
 	#subscriptionLevel: RpcSubagentSubscriptionLevel = "off";
+	#messageUpdates: RpcMessageUpdates = "full";
 
 	constructor(observabilityBus: EventBus, output: RpcSubagentOutput) {
 		this.#observabilityBus = observabilityBus;
@@ -151,17 +153,18 @@ export class RpcSubagentRegistry {
 		this.#transcriptSessionFilesBySubagentId.clear();
 	}
 
-	setSubscriptionLevel(level: RpcSubagentSubscriptionLevel): void {
-		const observabilityBus = this.#observabilityBus;
-		if (level === "events" && !this.#eventUnsubscribe && observabilityBus) {
-			this.#eventUnsubscribe = observabilityBus.on(TASK_SUBAGENT_EVENT_CHANNEL, data => {
-				this.handleEvent(data as SubagentEventPayload);
-			});
-		} else if (level !== "events" && this.#eventUnsubscribe) {
-			this.#eventUnsubscribe();
-			this.#eventUnsubscribe = undefined;
-		}
+	setSubscriptionLevel(level: RpcSubagentSubscriptionLevel, messageUpdates = this.#messageUpdates): void {
+		if (this.#subscriptionLevel === level && this.#messageUpdates === messageUpdates) return;
 		this.#subscriptionLevel = level;
+		this.#messageUpdates = messageUpdates;
+		this.#eventUnsubscribe?.();
+		this.#eventUnsubscribe = undefined;
+		if (level === "events") {
+			const channel = messageUpdates === "delta" ? RPC_SUBAGENT_DELTA_CHANNEL : TASK_SUBAGENT_EVENT_CHANNEL;
+			this.#eventUnsubscribe = this.#observabilityBus?.on(channel, data => {
+				this.handleEvent(data as RpcSubagentEventFrame["payload"]);
+			});
+		}
 	}
 
 	getSubscriptionLevel(): RpcSubagentSubscriptionLevel {
@@ -253,7 +256,7 @@ export class RpcSubagentRegistry {
 		}
 	}
 
-	handleEvent(payload: SubagentEventPayload): void {
+	handleEvent(payload: RpcSubagentEventFrame["payload"]): void {
 		if (this.#staleSubagentIds.has(payload.id)) return;
 		if (this.#subscriptionLevel !== "events") return;
 		this.#output({ type: "subagent_event", payload } satisfies RpcSubagentEventFrame);

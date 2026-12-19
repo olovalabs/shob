@@ -14,11 +14,22 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+# Nine simultaneous runs put one child on a worker thread and the others inline.
+PROBES = ("Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf")
+CHILD_TASKS = [
+    *({"name": name, "task": "Return child-stream-probe", "solutionSpace": "no files"} for name in PROBES),
+    {"name": "Denied", "task": "Write child-denied.txt", "solutionSpace": "one file"},
+    {"name": "Writer", "task": "Write child-marker.txt", "solutionSpace": "one file"},
+]
+
+
 class Fixture(BaseHTTPRequestHandler):
     requests = []
     unexpected_paths: list[str] = []
     usage_received = threading.Event()
     release_queue = threading.Event()
+    release_children = threading.Event()
+    child_timeout = threading.Event()
 
     def log_message(self, *_):
         pass
@@ -55,10 +66,35 @@ class Fixture(BaseHTTPRequestHandler):
             return
 
         incomplete = prompt == "provider-replay" and attempt == 1
+        hold_child = False
+        continuation = b""
         reason = "stop"
         delta = {"role": "assistant", "content": "shob-runtime-ok"}
         if incomplete:
             delta["content"] = "partial-provider-output"
+        elif prompt == "delegate-write" and attempt == 1:
+            assert any(tool["function"]["name"] == "task" for tool in body["tools"])
+            delta = {"role": "assistant", "tool_calls": [
+                {"index": 0, "id": "launch", "type": "function", "function": {
+                    "name": "task", "arguments": json.dumps({"context": "Desktop approval test", "tasks": CHILD_TASKS}),
+                }},
+            ]}
+            reason = "tool_calls"
+        elif "Return child-stream-probe" in prompt:
+            hold_child = True
+            delta["content"] = "child-stream-probe"
+        elif "Write child-" in prompt and not any(
+            message["role"] == "tool" for message in messages[user_index + 1:]
+        ):
+            target = "child-denied.txt" if "Write child-denied.txt" in prompt else "child-marker.txt"
+            hold_child = True
+            delta = {"role": "assistant", "reasoning_content": "Check the path.", "content": f"Writing {target}",
+                     "tool_calls": [{"index": 0, "id": "child_write", "type": "function", "function": {
+                         "name": "write", "arguments": '{"path": "' + target,
+                     }}]}
+            rest = {"tool_calls": [{"index": 0, "function": {"arguments": '", "content": "child write"}'}}]}
+            continuation = ("data: " + json.dumps({"choices": [{"index": 0, "delta": rest}]}) + "\n\n").encode()
+            reason = "tool_calls"
         elif prompt in ("approval-deny", "approval-allow", "approval-abort") and not any(
             message["role"] == "tool" for message in messages[user_index + 1:]
         ):
@@ -79,7 +115,7 @@ class Fixture(BaseHTTPRequestHandler):
         first, last = [("data: " + json.dumps(chunk) + "\n\n").encode() for chunk in chunks]
         # Close cleanly at an SSE boundary, but before the provider's completion
         # frame. An HTTP success or visible text is not a completed turn.
-        last = b"" if incomplete else last + b"data: [DONE]\n\n"
+        last = b"" if incomplete else continuation + last + b"data: [DONE]\n\n"
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -89,6 +125,9 @@ class Fixture(BaseHTTPRequestHandler):
             self.wfile.flush()
             if (len(self.requests) == 1 and not self.usage_received.wait(timeout=30)
                     or prompt == "queue-head" and not self.release_queue.wait(timeout=30)):
+                return
+            if hold_child and not self.release_children.wait(timeout=30):
+                self.child_timeout.set()
                 return
             self.wfile.write(last)
             self.wfile.flush()
@@ -215,7 +254,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
     config.write_text("compaction:\n  enabled: false\nretry:\n  maxRetries: 1\n  baseDelayMs: 1\n"
                       "tools:\n  approvalMode: always-ask\n")
     with (root / "rpc.stderr").open("w+", encoding="utf-8", errors="replace") as diagnostics:
-        child = subprocess.Popen([binary, *rpc_args, "--tools", "write", "--no-lsp"],
+        child = subprocess.Popen([binary, *rpc_args, "--tools", "write,task", "--no-lsp"],
                                  cwd=project, env=env, text=True, encoding="utf-8",
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics)
         events = queue.Queue()
@@ -253,8 +292,8 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 assert event["type"] != "extension_error", event
                 return event
 
-            def until(predicate, frames=None):
-                for _ in range(400):
+            def until(predicate, frames=None, limit=400):
+                for _ in range(limit):
                     event = receive()
                     if frames is not None:
                         frames.append(event)
@@ -387,6 +426,80 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                     else:
                         assert not path.exists(), path
 
+            command("set_subagent_subscription", "subagents", level="events")
+            frames = start("delegate-write")
+            writes = {}
+            marker = project / "child-marker.txt"
+            denied = project / "child-denied.txt"
+            live = {"text_delta": {}, "thinking_delta": {}, "toolcall_delta": {}}
+
+            def observe_child(agent_id, event):
+                if event["type"] != "message_update":
+                    return
+                update = event["assistantMessageEvent"]
+                assert event["message"] == {"role": "assistant"} and "partial" not in update, event
+                target = live.get(update["type"])
+                if target is None or Fixture.release_children.is_set():
+                    return
+                target[agent_id] = target.get(agent_id, "") + update["delta"]
+                if len(live["text_delta"]) == len(CHILD_TASKS) and len(live["toolcall_delta"]) == 2:
+                    assert live["text_delta"] == {**dict.fromkeys(PROBES, "child-stream-probe"),
+                                                  "Writer": f"Writing {marker.name}", "Denied": f"Writing {denied.name}"}, live
+                    assert live["thinking_delta"] == {"Writer": "Check the path.", "Denied": "Check the path."}, live
+                    assert live["toolcall_delta"] == {"Writer": '{"path": "' + marker.name,
+                                                      "Denied": '{"path": "' + denied.name}, live
+                    assert not Fixture.child_timeout.is_set() and not writes
+                    Fixture.release_children.set()
+
+            def handle_child(row):
+                if row["type"] == "subagent_event":
+                    observe_child(row["payload"]["id"], row["payload"]["event"])
+                elif row["type"] == "extension_ui_request":
+                    if row["method"] == "input":
+                        payload = native_payload(row, "before")
+                        reply = {"value": None}
+                        if payload["name"] == "write":
+                            agent_id = payload["agentId"]
+                            assert agent_id not in writes, payload
+                            writes[agent_id] = payload["input"]["path"]
+                            if agent_id == "Denied":
+                                reply = {"error": "The user denied the request."}
+                            else:
+                                assert agent_id == "Writer" and not marker.exists(), payload
+                        send("extension_ui_response", row["id"], value=json.dumps(reply))
+                    elif row["method"] == "select":
+                        assert row["approval"] and "Approve" in row["options"], row
+                        send("extension_ui_response", row["id"], value="Approve")
+                return row["type"] == "session_settled"
+
+            until(handle_child, frames, limit=400 * len(CHILD_TASKS))
+            assert Fixture.release_children.is_set() and not Fixture.child_timeout.is_set(), live
+            writer = [row["payload"]["event"] for row in frames
+                      if row["type"] == "subagent_event" and row["payload"]["id"] == "Writer"]
+            call = next(event for event in writer if event.get("assistantMessageEvent", {}).get("type") == "toolcall_start")
+            assert call["assistantMessageEvent"]["block"]["name"] == "write", call
+            message = [event for event in writer if event.get("messageId") == call["messageId"]]
+            assert message[0]["type"] == "message_start" and message[-1]["type"] == "message_end", message
+            updates = [event["assistantMessageEvent"] for event in message if event["type"] == "message_update"]
+            args = json.loads("".join(update["delta"] for update in updates if update["type"] == "toolcall_delta"))
+            assert args == {"path": marker.name, "content": "child write"}, updates
+            assert any(update["type"] == "toolcall_end" and update["toolCall"]["arguments"] == args
+                       for update in updates), updates
+            tools = [event for event in writer if event.get("toolName") == "write"]
+            assert tools[0]["type"] == "tool_execution_start" and tools[0]["args"] == args, tools
+            assert any(event["type"] == "tool_execution_update" and event["partialResult"]["content"]
+                       for event in tools[1:-1]), tools
+            assert tools[-1]["type"] == "tool_execution_end" and not tools[-1]["isError"], tools
+            assert {event["toolCallId"] for event in tools} == {"child_write"}, tools
+            lifecycle = [row["payload"] for row in frames if row["type"] == "subagent_lifecycle"]
+            assert writes == {"Writer": marker.name, "Denied": denied.name}, (writes, lifecycle, list(recent))
+            assert marker.read_text() == "child write" and not denied.exists()
+            for agent_id in writes:
+                statuses = [frame["status"] for frame in lifecycle
+                            if frame["parentToolCallId"] == "launch" and frame["id"] == agent_id]
+                assert statuses[0] == "started" and statuses[-1] == "completed", lifecycle
+            assert any(row["type"] == "subagent_progress" for row in frames)
+
             command("set_follow_up_mode", "one-at-a-time", mode="one-at-a-time")
             before_queue = len(Fixture.requests)
             frames = start("queue-head")
@@ -442,6 +555,7 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
         finally:
             Fixture.usage_received.set()
             Fixture.release_queue.set()
+            Fixture.release_children.set()
             if child.poll() is None:
                 child.terminate()
             try:
@@ -471,6 +585,26 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
     assert any(row["provider"]["id"] == custom and row["provider"]["ready"]
                for row in providers("catalog")["rows"])
     assert "isolated-test-credential" not in (agent / "models.yml").read_text()
+    models_file = agent / "models.yml"
+    saved = models_file.read_text()
+    legacy = {key: value for key, value in definition.items() if key not in ("auth", "fields", "models")}
+    legacy["models"] = [{"id": "fixture"}]
+    models_file.write_text(json.dumps({"providers": {custom: legacy}}))
+    old = models_file.read_bytes()
+    recovered = providers("catalog")
+    assert not recovered["configWarning"] and models_file.read_bytes() == old
+    row = next(row for row in recovered["rows"] if row["provider"]["id"] == custom)
+    assert row["provider"]["ready"] and any(m["id"] == "fixture" for m in row["models"]), row
+    models_file.write_text(json.dumps({"providers": {custom: legacy, "broken": {"models": [{"id": "bad"}]}}}))
+    partial = providers("catalog")
+    assert partial["configWarning"] and any(row["provider"]["id"] == custom and row["models"]
+                                            for row in partial["rows"])
+    models_file.write_text("providers: [invalid")
+    broken = models_file.read_bytes()
+    fallback = providers("catalog")
+    assert fallback["configWarning"] and any(row["provider"]["id"] == "openai" for row in fallback["rows"])
+    assert providers("remove", provider=custom)["type"] == "config_error" and models_file.read_bytes() == broken
+    models_file.write_text(saved)
     assert providers("remove", provider=custom)["type"] == "done"
     assert all(row["provider"]["id"] != custom for row in providers("catalog")["rows"])
     for directory, name in [(agent / "skills", "existing"), (root / "shob-skills", "added")]:
@@ -512,5 +646,5 @@ if __name__ == "__main__":
             check(exe, Path(folder), f"http://127.0.0.1:{api.server_port}/v1")
         finally:
             api.shutdown()
-    print("Desktop RPC v2, approval, cancellation, queue ordering, provider recovery, resume, catalog, skills,"
+    print("Desktop RPC v2, subagent streaming, approval, cancellation, queue ordering, provider recovery, resume, catalog, skills,"
           " isolated completion and CLI rejection passed.")

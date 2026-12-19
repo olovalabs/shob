@@ -301,6 +301,15 @@ fn provider_page_groups_connected_and_available_services() {
     assert!(connected.top() < c0.top() && c0.top() < services.top());
     assert!(services.top() < c1.top() && c1.top() < c2.top() && c2.top() < c3.top());
     assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
+
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.agent_catalog.error = Some("Invalid provider configuration".into());
+        cx.notify();
+    });
+    cx.draw_frame().expect("draw partial provider catalog");
+    assert!(cx.debug_bounds("auth-provider-connected-0").is_some());
+    assert!(cx.debug_bounds("auth-section-Services").is_some());
+    assert!(cx.debug_bounds("auth-retry").is_some());
 }
 
 #[test]

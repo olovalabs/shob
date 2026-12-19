@@ -17,14 +17,14 @@ import { formatModelRoleAlias } from "../config/model-roles";
 import type { Settings } from "../config/settings";
 import { MCPManager } from "../mcp/manager";
 import { scopeMCPManager } from "../mcp/server-scope";
-import { initializeExtensions } from "../modes/runtime-init";
+import { initializeExtensions, type RpcSubagentHost } from "../modes/runtime-init";
 import type { AsyncJobManagerApi } from "../async";
 import type { PreparedExtension } from "../extensibility/extensions/types";
 import { cfgDisabledExtensions, cfgSkills } from "../extensibility/settings";
 import { loadSkills, type Skill } from "../extensibility/skills";
 import type { PersistedSubagentReviverFactory } from "../registry/agent-lifecycle";
 import { type AgentRef, AgentRegistry, agentTranscriptStorage, MAIN_AGENT_ID } from "../registry/agent-registry";
-import { createAgentSession } from "../sdk";
+import { createAgentSession, type CreateAgentSessionResult } from "../sdk";
 import type { AgentSession } from "../session/agent-session";
 import type { AgentSessionHandle } from "../session/agent-session-handle";
 import type { ArtifactManagerApi } from "../session/artifacts";
@@ -85,6 +85,7 @@ export interface PersistedSubagentReviveContext {
 	eventBus?: EventBus;
 	/** Root-scoped observability bus the revived run's frames also publish to. */
 	subagentEventBus?: EventBus;
+	subagentHost?: RpcSubagentHost;
 }
 
 /**
@@ -130,6 +131,7 @@ export interface PersistedReviveSpec {
 	readonly enableLsp: boolean;
 	readonly eventBus: EventBus | undefined;
 	readonly subagentEventBus: EventBus | undefined;
+	readonly subagentHost?: RpcSubagentHost;
 }
 
 /**
@@ -245,6 +247,7 @@ export function createPersistedSubagentReviverFactory(
 				enableLsp: ctx.enableLsp,
 				eventBus: ctx.eventBus,
 				subagentEventBus: ctx.subagentEventBus,
+				subagentHost: ctx.subagentHost,
 			};
 			// Worker mode: a revival is placed like a fresh spawn (main thread or a worker).
 			const pool = subagentWorkerPool(ctx.settings);
@@ -403,7 +406,7 @@ export async function revivePersistedSubagent(spec: PersistedReviveSpec, expecte
 	// them); expanding again is a no-op for those and only resolves aliases
 	// in files written before that. Absent = unadvised (the
 	// createSubagentSettings default).
-	const subagentSettings = createSubagentSettings(spec.settings, {
+	const overrides = {
 		...subagentLspWritethroughSettings(spec.settings),
 		...(init.readSummarize === false ? { "read.summarize.enabled": false } : undefined),
 		...(init.memory === false ? MEMORY_OFF_SETTINGS : undefined),
@@ -422,7 +425,8 @@ export async function revivePersistedSubagent(spec: PersistedReviveSpec, expecte
 			: undefined),
 		...compactionThresholdSettings(init.compactionThreshold),
 		...cacheRetentionSettings(init.cacheRetention),
-	});
+	};
+	const subagentSettings = createSubagentSettings(spec.settings, overrides, undefined, spec.subagentHost);
 	// Restore the `subagent:<id>` fallback chain the spawn installed; the
 	// transcript alone cannot rebuild it (multi-model agent patterns and
 	// inherited role chains are resolved only at spawn).
@@ -468,6 +472,7 @@ export async function revivePersistedSubagent(spec: PersistedReviveSpec, expecte
 	const mcpProxyTools = mcpFollower?.proxyTools() ?? [];
 
 	let session: AgentSession;
+	let setToolUIContext: CreateAgentSessionResult["setToolUIContext"];
 	try {
 		const cwd = spec.root.sessionManager.getCwd();
 		// A list its spawn narrowed comes back as that fixed list; without one, the session rediscovers every skill.
@@ -478,13 +483,14 @@ export async function revivePersistedSubagent(spec: PersistedReviveSpec, expecte
 				settings: subagentSettings,
 				extensionRoots: spec.extensionRoots(),
 			}));
-		({ session } = await createAgentSession({
+		({ session, setToolUIContext } = await createAgentSession({
 			cwd,
 			costGate: spec.costGate,
 			authStorage: spec.authStorage,
 			// Revived agents join the root session tree, so their observability
 			// frames ride the same bus the RPC/collab surfaces subscribed to.
 			subagentEventBus: spec.subagentEventBus,
+			subagentHost: spec.subagentHost,
 			modelRegistry: spec.modelRegistry,
 			...(perCallModel ? { model: perCallModel, thinkingLevel: init.perCallThinkingLevel ?? undefined } : {}),
 			...(persistedModelPattern ? { modelPattern: persistedModelPattern } : {}),
@@ -606,6 +612,8 @@ export async function revivePersistedSubagent(spec: PersistedReviveSpec, expecte
 	// agent. `session_start` also re-runs so extensions restore per-session
 	// state (issue #8824).
 	await initializeExtensions(session, {
+		subagentHost: spec.subagentHost,
+		setToolUIContext,
 		reportSendError: (action, err) => logger.error("Extension send failed", { action, error: err.message }),
 		reportRuntimeError: err => logger.error("Extension error", { path: err.extensionPath, error: err.error }),
 	});

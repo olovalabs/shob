@@ -4,6 +4,8 @@ import { parseArgs } from "node:util";
 import { logger, postmortem } from "@shob/utils";
 import { cfgOffline } from "./config/auxiliary-model-policy";
 import { Settings } from "./config/settings";
+import type { ExtensionUIContext } from "./extensibility/extensions/types";
+import type { RpcSubagentHost } from "./modes/runtime-init";
 import { claimRpcInput } from "./modes/rpc/rpc-input";
 import { runRpcMode } from "./modes/rpc/rpc-mode";
 import { AgentLifecycleManager } from "./registry/agent-lifecycle";
@@ -80,8 +82,20 @@ export async function rpc(args: string[]): Promise<void> {
 		? SessionManager.inMemory()
 		: await openSession(cwd, values["session-dir"], values.session);
 	const enableLsp = !values["no-lsp"] && !values["no-tools"];
+	// runRpcMode attaches the transport before initializing extensions or accepting prompts.
+	let ui: ExtensionUIContext;
+	const subagentHost: RpcSubagentHost = {
+		requiredExtensions: (values.extension ?? []).map(file => path.resolve(file)),
+		dialogs: {
+			input: (...args) => ui.input(...args),
+			select: (...args) => ui.select(...args),
+			confirm: (...args) => ui.confirm(...args),
+			editor: (...args) => ui.editor(...args),
+		},
+	};
 	const created = await createAgentSession({
 		cwd,
+		subagentHost,
 		settings,
 		sessionManager,
 		modelPattern: values.model,
@@ -111,14 +125,7 @@ export async function rpc(args: string[]): Promise<void> {
 		}
 		throw error;
 	});
-	const { session, extensionsResult, eventBus, subagentEventBus, mcpManager, setToolUIContext } = created;
-	// Never start a session missing the desktop's approval and host-tool extension.
-	for (const file of values.extension ?? []) {
-		if (!extensionsResult.extensions.some(extension => extension.resolvedPath === path.resolve(file))) {
-			await session.dispose();
-			throw new Error(`Failed to load desktop extension: ${file}`);
-		}
-	}
+	const { session, eventBus, subagentEventBus, mcpManager, setToolUIContext } = created;
 	if (values.model && !session.model) {
 		await session.dispose();
 		throw new Error(created.modelFallbackMessage ?? "Unknown model");
@@ -144,11 +151,22 @@ export async function rpc(args: string[]): Promise<void> {
 			enableLsp,
 			eventBus,
 			subagentEventBus,
+			subagentHost,
 		}),
 		() => Math.trunc(Number(cfgTaskAgentIdleTtlMs.get(settings)) || 0),
 	);
 	settings.startWatching();
 	postmortem.register("settings-file-watcher", () => settings.stopWatching(), { exitOnly: true });
 	logger.endTiming();
-	return runRpcMode(session, { input, setToolUIContext, subagentEventBus, mcpManager, liveUsage: true, desktopPlan: true });
+	return runRpcMode(session, {
+		input,
+		setToolUIContext(context, hasUI) {
+			ui = context;
+			setToolUIContext(context, hasUI);
+		},
+		subagentEventBus,
+		mcpManager,
+		liveUsage: true,
+		desktopPlan: true,
+	});
 }

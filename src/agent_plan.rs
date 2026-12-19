@@ -96,6 +96,11 @@ pub(crate) fn read_only(name: &str) -> bool {
     matches!(name, "read" | "find" | "grep" | "ls" | "glob")
 }
 
+// Native plan authors can write sandbox artifacts; their explorers cannot.
+pub(crate) fn child_allowed(name: &str) -> bool {
+    read_only(name) || matches!(name, "ast_grep" | "web_search" | "wait" | "yield")
+}
+
 pub(crate) fn allowed(planning: bool, name: &str) -> bool {
     if planning {
         read_only(name) || name == TOOL

@@ -47,8 +47,11 @@ impl AppState {
             .as_ref()
             .filter(|view| !view.in_right_panel)
         {
-            let workers = subagent_chat::rows(visible);
             minimap.take();
+            if let Some(row) = view.live_row(visible) {
+                return self.render_worker_view(pane, view, &row, window, cx);
+            }
+            let workers = subagent_chat::rows(visible);
             if let Some(worker) = workers
                 .iter()
                 .find(|row| row.index == view.index && row.worker.id == view.id)
@@ -415,15 +418,15 @@ impl AppState {
             .map(|row| {
                 let title = row.worker.display_title();
                 let status = worker_status_label(row.worker.status_label());
-                let detail = row.result.and_then(worker_detail);
-                let activity = row.worker.activity.as_deref().and_then(worker_detail);
+                let detail = row.worker.activity.as_deref().and_then(worker_detail)
+                    .or_else(|| row.result.and_then(worker_detail));
                 WorkerRowSnapshot {
                     order: row.order,
                     index: row.index,
                     id: row.worker.id.clone(),
                     avatar: row.avatar,
                     inline_label: format!("{title} {status}").into(),
-                    inline_detail: activity.or_else(|| detail.clone()),
+                    inline_detail: detail.clone(),
                     title,
                     status,
                     detail,
@@ -751,6 +754,11 @@ impl AppState {
                 }
                 continue;
             }
+            if cursor + 1 == visible.len() && message.role == ChatRole::Assistant && message.streaming
+                && message.text.trim() == "."
+            {
+                break;
+            }
             if message.role == ChatRole::User {
                 turn_start = cursor + 1;
                 last_assistant_row = None;
@@ -944,7 +952,7 @@ impl AppState {
                     .into_any_element()
             }
             ChatRow::Subagents { rows, .. } if rows.len() == 1 => {
-                Self::render_worker_row(snapshot.pane_id, &rows[0], tokens, &snapshot.host)
+                Self::render_worker_row(snapshot.pane_id, &rows[0], false, tokens, &snapshot.host)
             }
             ChatRow::Subagents { start, rows, open, label } => {
                 let start = *start;
@@ -960,7 +968,7 @@ impl AppState {
             }
             ChatRow::WorkerEvent { row, .. } => tool_activity_branch(tokens)
                 .ml(px(6.)).py(px(2.))
-                .child(Self::render_worker_row(snapshot.pane_id, row, tokens, &snapshot.host))
+                .child(Self::render_worker_row(snapshot.pane_id, row, true, tokens, &snapshot.host))
                 .into_any_element(),
             ChatRow::ToolGroup {
                 start,

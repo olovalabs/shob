@@ -38,12 +38,19 @@ pub(super) enum Request<'a> {
     },
 }
 
+#[derive(Default, Deserialize)]
+pub(super) struct CatalogResponse {
+    pub rows: Vec<CatalogRow>,
+    #[serde(default, rename = "configWarning")]
+    pub config_warning: bool,
+}
+
 impl Request<'_> {
-    pub fn run(&self) -> Result<Vec<CatalogRow>, String> {
+    pub fn run(&self) -> Result<CatalogResponse, String> {
         smol::block_on(self.execute(None))
     }
 
-    async fn execute(&self, login: Option<Interaction>) -> Result<Vec<CatalogRow>, String> {
+    async fn execute(&self, login: Option<Interaction>) -> Result<CatalogResponse, String> {
         let timeout = Duration::from_secs(if login.is_some() { 660 } else { 60 });
         let (mut child, _dir) = smol::unblock(crate::shob_runtime::start_providers).await?;
         let mut stdin = child.stdin.take().ok_or("Missing Shob input")?;
@@ -78,8 +85,8 @@ impl Request<'_> {
                 }
                 let message = serde_json::from_slice(&line).map_err(|_| "Invalid Shob response")?;
                 let event = match message {
-                    Message::Catalog { rows } if catalog => break rows,
-                    Message::Done if !catalog => break Vec::new(),
+                    Message::Catalog(response) if catalog => break response,
+                    Message::Done if !catalog => break CatalogResponse::default(),
                     Message::ConfigError => {
                         return Err("Check the providers in the runtime’s models.yml.".into());
                     }
@@ -133,7 +140,7 @@ impl Request<'_> {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Message {
-    Catalog { rows: Vec<CatalogRow> },
+    Catalog(CatalogResponse),
     Browser { url: String },
     Output { text: String },
     Prompt { text: String },

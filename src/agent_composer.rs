@@ -83,6 +83,74 @@ fn agent_approval_diff_review_never_answers_until_an_explicit_decision() {
     assert!(matches!(reply.try_recv(), Ok(Response::Deny)));
 }
 
+#[cfg(test)]
+#[test]
+fn agent_inline_worker_approvals_survive_cancellation_and_replacement() {
+    use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
+    use agent_bridge::AgentEvent;
+    use gpui::{Modifiers, VisualContext};
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let approval = |title: &str| agent_interaction::request(title.into(), None, vec![], true);
+    let (first, cancelled) = approval("Allow edit?");
+    let (second, deny) = approval("Allow bash?");
+    let (third, allow) = approval("Allow write?");
+    cx.update_window_entity(&state, |app, _, cx| {
+        let chat = &mut app.projects[0].sessions[0].panes[0].chat;
+        chat.active = true;
+        chat.running = true;
+        chat.status = SessionStatus::Blocked;
+        push_chat_event(
+            &mut chat.messages,
+            AgentEvent::Subagents {
+                tool_id: "task-1".into(),
+                workers: vec![subagent_chat::Worker {
+                    id: "Reviewer".into(),
+                    title: "Reviewer".into(),
+                    status: "running".into(),
+                    activity: None,
+                    transcript: None,
+                    result: None,
+                }],
+            },
+        );
+        chat.worker_view = Some(WorkerView::new(
+            0,
+            "Reviewer".into(),
+            false,
+            gpui::Task::ready(()),
+        ));
+        chat.requests.extend([first, second]);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("subagent-transcript").is_some());
+    assert!(cx.debug_bounds("agent-composer-input").is_none());
+    assert!(cx.debug_bounds("agent-request-panel").is_some());
+    drop(cancelled);
+    cx.update_window_entity(&state, |app, _, cx| {
+        let chat = &mut app.projects[0].sessions[0].panes[0].chat;
+        assert!(agent_interaction::update_requests(
+            &mut chat.requests,
+            vec![third]
+        ));
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let button = cx.debug_bounds("agent-request-dismiss").unwrap().center();
+    cx.simulate_click(button, Modifiers::none());
+    assert!(matches!(deny.try_recv(), Ok(Response::Deny)));
+    assert!(allow.is_empty());
+    cx.draw_frame().unwrap();
+    let button = cx.debug_bounds("agent-request-allow").unwrap().center();
+    cx.simulate_click(button, Modifiers::none());
+    assert!(matches!(allow.try_recv(), Ok(Response::AllowOnce)));
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-request-panel").is_none());
+    assert!(cx.debug_bounds("subagent-transcript").is_some());
+}
+
 fn panel(tokens: &ThemeTokens) -> gpui::Div {
     div()
         .w_full()
@@ -754,6 +822,7 @@ impl AppState {
             && let Some(input) = self
                 .focused_pane_id
                 .and_then(|id| self.pane_ref(id))
+                .filter(|pane| !pane.chat.has_inline_worker())
                 .and_then(|pane| pane.input_state.clone())
         {
             input.update(cx, |input, cx| input.focus(window, cx));

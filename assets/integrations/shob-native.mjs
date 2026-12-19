@@ -2,16 +2,23 @@
 async function host(ctx, payload, signal = ctx.signal) {
   if (ctx.mode !== "rpc" || !ctx.hasUI) throw Error("Shob is unavailable");
   signal?.throwIfAborted();
+  if (ctx.agent?.kind === "sub") {
+    payload.agentId = ctx.agent.id;
+    payload.cwd = ctx.cwd;
+  }
   const response = await ctx.ui.input("shob/native/v1", JSON.stringify(payload), { signal });
   if (!response || signal?.aborted) throw Error("Shob cancelled the request");
   const reply = JSON.parse(response);
   if (reply.error) throw Error(reply.error);
+  if (!Object.hasOwn(reply, "value")) throw Error("Invalid Shob response");
   return reply.value;
 }
 
 export default function (pi) {
   let inherited;
   pi.on("before_agent_start", async (event, ctx) => {
+    // Only the root owns desktop history, prompt suffixes and thinking overrides.
+    if (ctx.agent?.kind === "sub") return;
     const { suffix, level, thinkingRpc } = await host(ctx, { action: "start" });
     if (thinkingRpc) {
       inherited = undefined;
@@ -29,7 +36,7 @@ export default function (pi) {
       : [event.systemPrompt, ...instructions].join("\n\n") };
   });
   pi.on("before_provider_request", (_event, ctx) => {
-    ctx.ui.setStatus("shob-provider", "request");
+    if (ctx.agent?.kind !== "sub") ctx.ui.setStatus("shob-provider", "request");
   });
   pi.on("tool_call", async (event, ctx) => {
     try {

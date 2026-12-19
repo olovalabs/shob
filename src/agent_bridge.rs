@@ -231,6 +231,14 @@ pub enum AgentEvent {
         tool_id: String,
         workers: Vec<crate::subagent_chat::Worker>,
     },
+    // Native child events belong to the worker transcript, never the parent's log.
+    #[serde(skip)]
+    WorkerEvent {
+        id: String,
+        event: Box<AgentEvent>,
+    },
+    #[serde(skip)]
+    WorkerPrompt(String),
     #[serde(skip)]
     WorkerProgress {
         tool_id: String,
@@ -284,7 +292,9 @@ pub struct ContextCost {
 impl QueuedEvent for AgentEvent {
     fn queued_bytes(&self) -> usize {
         match self {
+            Self::WorkerEvent { id, event } => id.len() + size_of::<Self>() + event.queued_bytes(),
             Self::Text(text)
+            | Self::WorkerPrompt(text)
             | Self::CorrectText { text, .. }
             | Self::Thinking(text)
             | Self::Status(text)
@@ -375,6 +385,9 @@ impl QueuedEvent for AgentEvent {
         }
     }
     fn is_snapshot(&self) -> bool {
+        if let Self::WorkerEvent { event, .. } = self {
+            return event.is_snapshot();
+        }
         matches!(
             self,
             Self::ToolUpdate { .. }
@@ -390,6 +403,16 @@ impl QueuedEvent for AgentEvent {
         )
     }
     fn supersedes(&self, previous: &Self) -> bool {
+        if let (
+            Self::WorkerEvent { id, event },
+            Self::WorkerEvent {
+                id: old_id,
+                event: old,
+            },
+        ) = (self, previous)
+        {
+            return id == old_id && event.supersedes(old);
+        }
         matches!((self, previous),
             (Self::ToolUpdate { id: Some(id), name, .. },
              Self::ToolUpdate { id: Some(old_id), name: old_name, .. })
@@ -401,18 +424,21 @@ impl QueuedEvent for AgentEvent {
 }
 
 impl AgentEvent {
-    fn snapshot_key(&self) -> Option<(u8, &str, &str)> {
+    fn snapshot_key(&self) -> Option<(u8, &str, &str, Option<&str>)> {
         match self {
+            Self::WorkerEvent { id, event } => event
+                .snapshot_key()
+                .map(|(kind, tool, name, _)| (kind, tool, name, Some(id.as_str()))),
             Self::ToolUpdate {
                 id: Some(id), name, ..
-            } => Some((0, id, name)),
+            } => Some((0, id, name, None)),
             Self::WorkerProgress { tool_id, .. } => {
-                Some((0, tool_id, crate::agent_protocol::subagent_tool::NAME))
+                Some((0, tool_id, crate::agent_protocol::subagent_tool::NAME, None))
             }
             Self::Codemode { tool_id, report } if report.elapsed_ms.is_none() => {
-                Some((1, tool_id, ""))
+                Some((1, tool_id, "", None))
             }
-            Self::ToolDraft { tool_id, .. } => Some((2, tool_id, "")),
+            Self::ToolDraft { tool_id, .. } => Some((2, tool_id, "", None)),
             _ => None,
         }
     }
@@ -989,6 +1015,24 @@ pub(crate) fn coalesce_events(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
     let mut out: Vec<AgentEvent> = Vec::with_capacity(events.len());
     for event in events {
         match (out.last_mut(), event) {
+            (
+                Some(AgentEvent::WorkerEvent { id, event: prior }),
+                AgentEvent::WorkerEvent {
+                    id: next_id,
+                    event: next,
+                },
+            ) if *id == next_id => match (&mut **prior, &*next) {
+                (AgentEvent::Text(a), AgentEvent::Text(b))
+                | (AgentEvent::Thinking(a), AgentEvent::Thinking(b))
+                    if a.len() + b.len() <= COALESCE_TEXT_LIMIT =>
+                {
+                    a.push_str(b)
+                }
+                _ => out.push(AgentEvent::WorkerEvent {
+                    id: next_id,
+                    event: next,
+                }),
+            },
             (Some(AgentEvent::Text(previous)), AgentEvent::Text(next))
                 if previous.len() + next.len() <= COALESCE_TEXT_LIMIT =>
             {

@@ -9,6 +9,7 @@
 import { toError } from "@shob/utils";
 import { runExtensionCompact, runExtensionSetModel } from "../extensibility/extensions/compact-handler";
 import { getSessionSlashCommands } from "../extensibility/extensions/get-commands-handler";
+import { createNoOpUIContext } from "../extensibility/extensions/noop-ui-context";
 import type { ExtensionError, ExtensionMode, ExtensionUIContext } from "../extensibility/extensions/types";
 import type { AgentSession } from "../session/agent-session";
 import { computeSessionContextBreakdownWithSavings } from "../session/context-usage-runtime";
@@ -17,7 +18,16 @@ import { USER_INTERRUPT_LABEL } from "../session/messages";
 /** Action name for an extension-originated send failure. */
 export type ExtensionSendAction = "extension_send" | "extension_send_user";
 
+/** Only async dialogs cross worker links; the root owns the RPC stream and pending request map. */
+export interface RpcSubagentHost {
+	readonly requiredExtensions: readonly string[];
+	readonly dialogs: Pick<ExtensionUIContext, "input" | "select" | "confirm" | "editor">;
+}
+
 export interface InitializeExtensionsOptions {
+	subagentHost?: RpcSubagentHost;
+	/** The tool context also hosts dialogs, including eval prelude approvals and MCP elicitation. */
+	setToolUIContext?: (context: ExtensionUIContext, hasUI: boolean) => void;
 	/** Reports an error thrown by an extension-initiated send. */
 	reportSendError: (action: ExtensionSendAction, error: Error) => void;
 	/** Reports a runtime error surfaced through {@link ExtensionRunner.onError}. */
@@ -63,8 +73,9 @@ export async function initializeExtensions(session: AgentSession, options: Initi
 		reportSendError,
 		reportRuntimeError,
 		onShutdown,
-		mode = "print",
-		uiContext,
+		subagentHost,
+		mode = subagentHost ? "rpc" : "print",
+		uiContext = subagentHost && Object.assign(createNoOpUIContext(() => false), subagentHost.dialogs),
 		markAgentInvokingMessage,
 		trackAgentInvokingMessage,
 		trackExtensionSend,
@@ -73,6 +84,7 @@ export async function initializeExtensions(session: AgentSession, options: Initi
 	} = options;
 	const shutdown = onShutdown ?? (() => {});
 
+	if (uiContext) options.setToolUIContext?.(uiContext, true);
 	runner.initialize(
 		// ExtensionActions
 		{

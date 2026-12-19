@@ -7,6 +7,45 @@ use tokio_util::sync::CancellationToken;
 
 type StartupPipe = Arc<parking_lot::Mutex<Option<ChildStdin>>>;
 
+// The bundled runtime can run 32 children at once, alongside the parent.
+const MAX_PENDING_DIALOGS: usize = 64;
+
+#[derive(Eq, Hash, PartialEq)]
+struct ApprovalScope {
+    name: String,
+    args: String,
+    child: Option<(String, PathBuf)>,
+}
+
+fn plain_task(args: &Value) -> bool {
+    // The child asks separately for every protected tool. Isolation can merge
+    // changes itself, and eval-defined tools are not ordinary delegation.
+    let ordinary = |item: &Value| {
+        item.as_object().is_some_and(|fields| {
+            fields.iter().all(|(key, value)| match key.as_str() {
+                "agent" | "name" | "task" | "steps" | "solutionSpace" | "effort" | "model"
+                | "outputSchema" | "schemaMode" => true,
+                "isolated" => value == false || value.is_null(),
+                "tools" => value.is_null() || value.as_array().is_some_and(Vec::is_empty),
+                _ => false,
+            })
+        })
+    };
+    let Some(fields) = args.as_object() else {
+        return false;
+    };
+    match fields.get("tasks") {
+        None => ordinary(args),
+        Some(Value::Array(tasks)) => {
+            fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "context" | "tasks"))
+                && tasks.iter().all(ordinary)
+        }
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 struct Prompt {
     suffix: Option<Arc<str>>,
@@ -25,7 +64,7 @@ pub(super) struct Host {
     pub(super) cancelling: std::sync::atomic::AtomicU64,
     pub(super) model: parking_lot::Mutex<ModelControl>,
     prompt: parking_lot::Mutex<Prompt>,
-    approvals: parking_lot::Mutex<std::collections::HashSet<(String, String)>>,
+    approvals: parking_lot::Mutex<std::collections::HashSet<ApprovalScope>>,
     dialogs: parking_lot::Mutex<std::collections::HashMap<String, CancellationToken>>,
     requests: smol::channel::Sender<Request>,
     cwd: PathBuf,
@@ -58,7 +97,7 @@ impl Host {
             cwd: cwd.to_owned(),
             browser: browser.clone(),
             trace_id,
-            capacity: Arc::new(tokio::sync::Semaphore::new(16)),
+            capacity: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_DIALOGS)),
         }
     }
 
@@ -123,14 +162,37 @@ impl Host {
         session: bool,
     ) -> Response {
         request.allow_session = session;
-        if self.requests.try_send(request).is_err() {
+        if self.requests.send(request).await.is_err() {
             return Response::Deny;
         }
         signal_wake();
         reply.recv().await.unwrap_or(Response::Deny)
     }
 
-    async fn approve(&self, name: &str, args: &Value) -> Result<(), String> {
+    fn native_approval_unneeded(&self, name: &str, args: &Value, child: bool) -> bool {
+        match name {
+            "wait" | "yield" | "ask" | "todo" | "think" | "ast_grep" => true,
+            "task" => plain_task(args),
+            "write" | "edit" | "propose" | "lsp" => !child && self.planning.load(Ordering::Acquire),
+            _ => false,
+        }
+    }
+
+    fn auto_edit(&self, name: &str, args: &Value, cwd: &Path) -> bool {
+        workspace_edit(name, args, cwd)
+            && (cwd == self.cwd
+                || self
+                    .cwd
+                    .canonicalize()
+                    .is_ok_and(|root| cwd.canonicalize().is_ok_and(|path| path.starts_with(root))))
+    }
+
+    async fn approve(
+        &self,
+        name: &str,
+        args: &Value,
+        child: Option<(&str, &Path)>,
+    ) -> Result<(), String> {
         if name == browser_automation::TOOL {
             if !browser_authorized(&self.browser) {
                 return Err(BROWSER_TURN_REQUIRED.into());
@@ -138,32 +200,39 @@ impl Host {
             return Ok(());
         }
         let permission = self.permission.load(Ordering::Relaxed);
+        let cwd = child.map_or(self.cwd.as_path(), |(_, cwd)| cwd);
         if permission == PermissionMode::Full.value()
             || agent_plan::read_only(name)
             || name == agent_plan::TOOL
-            || (self.native_plan
-                && self.planning.load(Ordering::Acquire)
-                && matches!(name, "write" | "edit" | "propose" | "ask" | "lsp"))
-            || (permission == PermissionMode::Auto.value() && workspace_edit(name, args, &self.cwd))
+            || (self.native_plan && self.native_approval_unneeded(name, args, child.is_some()))
+            || (permission == PermissionMode::Auto.value() && self.auto_edit(name, args, cwd))
         {
             return Ok(());
         }
-        let scope = (name.to_owned(), args.to_string());
+        let scope = ApprovalScope {
+            name: name.to_owned(),
+            args: args.to_string(),
+            child: child.map(|(id, cwd)| (id.to_owned(), cwd.to_owned())),
+        };
         if self.approvals.lock().contains(&scope) {
             return Ok(());
         }
-        let (mut request, reply) = agent_interaction::request(
-            format!("Allow {name}?"),
-            Some(format!("{args:#}")),
-            Vec::new(),
-            true,
-        );
+        let title = match child {
+            Some((id, cwd)) if cwd != self.cwd => {
+                format!("{id}: Allow {name} in {}?", cwd.display())
+            }
+            Some((id, _)) => format!("{id}: Allow {name}?"),
+            None => format!("Allow {name}?"),
+        };
+        let (mut request, reply) =
+            agent_interaction::request(title, Some(format!("{args:#}")), Vec::new(), true);
         request.diff = crate::chat_diff::Preview::input(name, args).map(Arc::new);
-        match self.ask(request, reply, true).await {
+        let cacheable = scope.args.len() <= 16 * 1024;
+        match self.ask(request, reply, cacheable).await {
             Response::AllowOnce => Ok(()),
             Response::AllowSession => {
                 let mut approvals = self.approvals.lock();
-                if approvals.len() < 256 && scope.1.len() <= 16 * 1024 {
+                if cacheable && approvals.len() < 256 {
                     approvals.insert(scope);
                 }
                 Ok(())
@@ -195,8 +264,20 @@ impl Host {
             return Ok(json!({"suffix":suffix, "level":level, "thinkingRpc":managed}));
         }
         let name = record["name"].as_str().ok_or("Missing tool name")?;
+        let child = if let Some(id) = record["agentId"].as_str() {
+            let cwd = record["cwd"]
+                .as_str()
+                .map(Path::new)
+                .filter(|cwd| cwd.is_absolute())
+                .ok_or("Missing subagent working directory")?;
+            Some((id, cwd))
+        } else {
+            None
+        };
         let planning = self.planning.load(Ordering::Acquire);
-        if !self.native_plan && !agent_plan::allowed(planning, name) {
+        if (!self.native_plan && !agent_plan::allowed(planning, name))
+            || (self.native_plan && planning && child.is_some() && !agent_plan::child_allowed(name))
+        {
             return Err(if planning {
                 "Plan Mode only permits read-only exploration and plan proposals."
             } else {
@@ -205,7 +286,7 @@ impl Host {
             .into());
         }
         if action == "before" {
-            self.approve(name, &args).await?;
+            self.approve(name, &args, child).await?;
             return Ok(Value::Null);
         }
         if action != "execute" {
@@ -493,13 +574,143 @@ mod tests {
             host.permission
                 .store(PermissionMode::Ask.value(), Ordering::Relaxed);
             assert!(
-                smol::future::poll_once(host.approve("bash", &json!({"command":"ls"})))
+                smol::future::poll_once(host.approve("bash", &json!({"command":"ls"}), None))
                     .await
                     .is_none()
             );
             assert!(requests.try_recv().unwrap().approval);
             receiver.close();
             assert_eq!(host.handle(click).await.unwrap_err(), BROWSER_TURN_REQUIRED);
+        });
+    }
+
+    #[test]
+    fn native_delegation_gates_actions_not_coordination() {
+        let (tx, rx) = smol::channel::bounded(1);
+        let mut host = Host::new(Path::new("."), 1, &Turn::default(), tx);
+        let task = json!({"task":"check files", "agent":"scout"});
+        let batch = json!({"context":"review", "tasks":[task, task]});
+        let denied = |host: &Host, name: &str, input: &Value| {
+            smol::block_on(async {
+                let mut call = std::pin::pin!(host.approve(name, input, None));
+                assert!(smol::future::poll_once(call.as_mut()).await.is_none());
+                let request = rx.try_recv().unwrap();
+                request.reply.try_send(Response::Deny).unwrap();
+                assert!(call.await.unwrap_err().contains("denied"));
+            });
+        };
+        denied(&host, "task", &task);
+        host.native_plan = true;
+        for (name, args) in [
+            ("task", &task),
+            ("task", &batch),
+            ("wait", &Value::Null),
+            ("yield", &Value::Null),
+            ("ask", &Value::Null),
+            ("ast_grep", &Value::Null),
+        ] {
+            assert_eq!(
+                smol::block_on(smol::future::poll_once(host.approve(name, args, None))),
+                Some(Ok(())),
+                "{name}"
+            );
+        }
+        assert!(rx.is_empty());
+        denied(&host, "task", &json!({"task":"merge", "isolated":true}));
+        denied(
+            &host,
+            "task",
+            &json!({"tasks":[task, {"tools":["custom"]}]}),
+        );
+        denied(&host, "ast_edit", &json!({"path":"file"}));
+    }
+
+    #[test]
+    fn native_child_permissions_use_the_calling_workspace_and_plan() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let child = root.join("child");
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(root.join("file"), "parent").unwrap();
+        let (tx, rx) = smol::channel::bounded(1);
+        let mut host = Host::new(root, 1, &Turn::default(), tx);
+        host.native_plan = true;
+        host.permission
+            .store(PermissionMode::Auto.value(), Ordering::Relaxed);
+        let mut edit = json!({"action":"before","name":"write","input":{"path":"file"},
+            "agentId":"Editor","cwd":child});
+        let answer = |call: Value, response| {
+            smol::block_on(async {
+                let mut pending = std::pin::pin!(host.handle(call));
+                assert!(smol::future::poll_once(pending.as_mut()).await.is_none());
+                let request = rx.try_recv().unwrap();
+                assert!(request.title.contains("Editor"));
+                request.reply.try_send(response).unwrap();
+                pending.await
+            })
+        };
+        assert!(answer(edit.clone(), Response::AllowSession).is_ok());
+        assert_eq!(
+            smol::block_on(smol::future::poll_once(host.handle(edit.clone()))),
+            Some(Ok(Value::Null))
+        );
+        host.permission
+            .store(PermissionMode::Ask.value(), Ordering::Relaxed);
+        edit["cwd"] = json!(root);
+        assert!(answer(edit.clone(), Response::Deny).is_err());
+        host.permission
+            .store(PermissionMode::Auto.value(), Ordering::Relaxed);
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("file"), "outside").unwrap();
+        edit["cwd"] = json!(outside.path());
+        assert!(answer(edit.clone(), Response::Deny).is_err());
+        host.permission
+            .store(PermissionMode::Full.value(), Ordering::Relaxed);
+        host.planning.store(true, Ordering::Release);
+        edit["cwd"] = json!(child);
+        for name in ["write", "bash", "lsp", "task", "shob_thread"] {
+            edit["name"] = json!(name);
+            assert!(smol::block_on(host.handle(edit.clone())).is_err());
+        }
+        for name in ["read", "yield"] {
+            edit["name"] = json!(name);
+            assert!(smol::block_on(host.handle(edit.clone())).is_ok());
+        }
+        assert!(rx.is_empty());
+    }
+
+    #[test]
+    fn parallel_approvals_wait_for_space_and_cancel_independently() {
+        let (tx, rx) = smol::channel::bounded(1);
+        let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
+        let dialog = |id: &str| {
+            let tool = json!({"action":"before","name":"bash","input":{"command":id}});
+            json!({"id":id,"method":"input","title":"shob/native/v1","placeholder":tool.to_string()})
+        };
+        smol::block_on(async {
+            let a = dialog("first");
+            let b = dialog("second");
+            let c = dialog("third");
+            let first = host.register_dialog("first").unwrap();
+            let second = host.register_dialog("second").unwrap();
+            let third = host.register_dialog("third").unwrap();
+            let mut one = std::pin::pin!(host.reply(&a, &first));
+            let mut two = std::pin::pin!(host.reply(&b, &second));
+            let mut three = std::pin::pin!(host.reply(&c, &third));
+            assert!(smol::future::poll_once(one.as_mut()).await.is_none());
+            assert!(smol::future::poll_once(two.as_mut()).await.is_none());
+            assert!(smol::future::poll_once(three.as_mut()).await.is_none());
+            host.cancel_dialog("second");
+            assert_eq!(two.await, cancelled(&b["id"]));
+            let first_request = rx.try_recv().unwrap();
+            assert!(smol::future::poll_once(three.as_mut()).await.is_none());
+            let third_request = rx.try_recv().unwrap();
+            assert!(third_request.detail.as_ref().unwrap().contains("third"));
+            third_request.reply.try_send(Response::Deny).unwrap();
+            assert!(three.await["value"].as_str().unwrap().contains("denied"));
+            first_request.reply.try_send(Response::AllowOnce).unwrap();
+            assert_eq!(one.await["value"], r#"{"value":null}"#);
+            assert!(rx.is_empty());
         });
     }
 

@@ -543,6 +543,34 @@ mod chat_row_cache_tests {
     }
 
     #[test]
+    fn tool_placeholder_does_not_split_reads_or_discard_real_replies() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        for id in ["a", "b"] {
+            apply(&mut chat, AgentEvent::Text(" .\n".into()));
+            build(&chat);
+            apply(&mut chat, AgentEvent::ToolStart {
+                id: Some(id.into()), name: "read".into(), input: format!(r#"{{"path":"{id}.rs"}}"#),
+            });
+            build(&chat);
+            apply(&mut chat, AgentEvent::ToolEnd {
+                id: Some(id.into()), name: "read".into(), output: "ok".into(), failed: false,
+            });
+            build(&chat);
+        }
+        assert!(matches!(&build(&chat).borrow().rows[..], [ChatRow::ReadGroup { .. }, ChatRow::Running(_)]));
+        apply(&mut chat, AgentEvent::Text(".".into()));
+        build(&chat);
+        apply(&mut chat, AgentEvent::Text("gitignore".into()));
+        apply(&mut chat, AgentEvent::ToolStart {
+            id: Some("c".into()), name: "read".into(), input: r#"{"path":"c.rs"}"#.into(),
+        });
+        assert_eq!(chat.messages[2].text, ".gitignore");
+        apply(&mut chat, AgentEvent::Text(".".into()));
+        apply(&mut chat, AgentEvent::Done);
+        assert!(matches!(build(&chat).borrow().rows.last(), Some(ChatRow::Message { message, .. }) if message.text == "."));
+    }
+
+    #[test]
     fn parallel_subagents_update_in_place_while_parent_streams() {
         let mut chat = PaneChat { running: true, ..Default::default() };
         let name = crate::agent_protocol::subagent_tool::NAME;
@@ -1035,6 +1063,7 @@ struct PaneChat {
     scrollbar_metrics: Rc<std::cell::Cell<(Point<Pixels>, Point<Pixels>)>>,
     view_visible: std::cell::Cell<bool>,
     worker_view: Option<WorkerView>,
+    worker_streams: HashMap<String, WorkerStream>,
     worker_panel_view: std::cell::RefCell<Option<Entity<SubagentPanelView>>>,
     worker_panel_focus: std::cell::OnceCell<gpui::FocusHandle>,
     active: bool,
@@ -1131,6 +1160,7 @@ impl Default for PaneChat {
             info_open: None,
             info_open_compact: false,
             worker_view: None,
+            worker_streams: HashMap::new(),
             worker_panel_view: Default::default(),
             worker_panel_focus: Default::default(),
             bridge: None,
@@ -1224,10 +1254,12 @@ impl Render for AgentChatView {
         }
         self.app
             .update(cx, |app, cx| {
-                if let Some(pane) = app.pane_mut(self.pane_id)
-                    && !pane.chat.has_inline_worker()
-                {
-                    pane.chat.publish_stream_tail(Some(window.viewport_size().height));
+                if let Some(pane) = app.pane_mut(self.pane_id) {
+                    if let Some(view) = pane.chat.worker_view.as_mut().filter(|v| !v.in_right_panel) {
+                        view.publish_live_tail();
+                    } else {
+                        pane.chat.publish_stream_tail(Some(window.viewport_size().height));
+                    }
                 }
                 let Some(pane) = app.pane_ref(self.pane_id) else {
                     return div().into_any_element();
@@ -1238,8 +1270,7 @@ impl Render for AgentChatView {
     }
 }
 
-/// Retained render boundary for the right-panel Subagents tab so background
-/// transcript polls and scroll updates only repaint that surface.
+/// Child deltas and scroll updates only repaint the retained subagent panel.
 struct SubagentPanelView {
     app: gpui::WeakEntity<AppState>,
     pane_id: usize,
@@ -1249,6 +1280,11 @@ impl Render for SubagentPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.app
             .update(cx, |app, cx| {
+                if let Some(pane) = app.pane_mut(self.pane_id)
+                    && let Some(view) = pane.chat.worker_view.as_mut()
+                {
+                    view.publish_live_tail();
+                }
                 let Some(pane) = app.pane_ref(self.pane_id) else {
                     return div().into_any_element();
                 };

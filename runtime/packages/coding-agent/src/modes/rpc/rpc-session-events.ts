@@ -5,6 +5,7 @@
 import type { AssistantMessage, AssistantMessageEvent } from "@shob/ai";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { toWireEvent, type WireSessionEvent } from "../../session/loop-end-wire";
+import type { EventBus } from "../../utils/event-bus";
 import type {
 	RpcAgentSessionEventFrame,
 	RpcDeltaAssistantMessageEvent,
@@ -23,8 +24,12 @@ function openedBlock(block: AssistantMessage["content"][number] | undefined) {
 			return { ...block, text: "" };
 		case "thinking":
 			return { ...block, thinking: "" };
-		case "toolCall":
-			return { ...block, arguments: {} };
+		case "toolCall": {
+			const shell = { ...block, arguments: {} };
+			// Some providers also keep the unparsed argument stream on the block.
+			Reflect.deleteProperty(shell, "partialArgs");
+			return shell;
+		}
 		default:
 			return block;
 	}
@@ -142,4 +147,24 @@ export class RpcSessionEventForwarder {
 	#mintMessageId(): string {
 		return `msg-${++this.#messageCount}`;
 	}
+}
+
+/** Separate from raw extension events so the growing partial never crosses a worker boundary. */
+export const RPC_SUBAGENT_DELTA_CHANNEL = "task:subagent:rpc-delta";
+
+export function createRpcSubagentStream(bus: EventBus, id: string): RpcSessionEventForwarder {
+	const stream = new RpcSessionEventForwarder(event => bus.emit(RPC_SUBAGENT_DELTA_CHANNEL, { id, event }));
+	// The enclosing lifecycle already reports completion; turn/agent ends would repeat the transcript.
+	stream.setFilter(
+		[
+			"message_start",
+			"message_update",
+			"message_end",
+			"tool_execution_start",
+			"tool_execution_update",
+			"tool_execution_end",
+		],
+		"delta",
+	);
+	return stream;
 }

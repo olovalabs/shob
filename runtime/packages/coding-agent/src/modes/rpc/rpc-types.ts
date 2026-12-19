@@ -788,7 +788,7 @@ export interface RpcSubagentProgressFrame {
 
 export interface RpcSubagentEventFrame {
 	type: "subagent_event";
-	payload: SubagentEventPayload;
+	payload: SubagentEventPayload | { id: string; event: RpcProjectedSessionEventFrame };
 }
 
 export type RpcSubagentFrame = RpcSubagentLifecycleFrame | RpcSubagentProgressFrame | RpcSubagentEventFrame;

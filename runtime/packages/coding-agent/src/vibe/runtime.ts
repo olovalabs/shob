@@ -1390,6 +1390,7 @@ export class VibeSessionRegistry {
 			rules: session.rules,
 			preloadedExtensionPaths: session.extensionPaths,
 			preloadedPreparedExtensions: session.preparedExtensions,
+			subagentHost: session.subagentHost,
 			preloadedCustomToolPaths: session.customToolPaths,
 			localProtocolOptions,
 			parentArtifactManager: session.getArtifactManager?.() ?? undefined,

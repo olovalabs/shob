@@ -73,6 +73,11 @@ import { parseAgentMcp } from "../discovery/helpers";
 import type { MCPManagerApi, MCPToolGrant, MCPToolScope } from "../mcp/manager";
 import { intersectMCPServers, scopeMCPManager, unscopeMCPManager } from "../mcp/server-scope";
 import type { MnemopiSessionStateApi } from "../native-memory/state";
+import {
+	createRpcSubagentStream,
+	RPC_SUBAGENT_DELTA_CHANNEL,
+	type RpcSessionEventForwarder,
+} from "../modes/rpc/rpc-session-events";
 import { initializeExtensions } from "../modes/runtime-init";
 import subagentAsyncPendingTemplate from "../prompts/system/subagent-async-pending.md" with { type: "text" };
 import subagentJobsBlockTemplate from "../prompts/system/subagent-jobs-block.md" with { type: "text" };
@@ -659,6 +664,7 @@ export interface ExecutorOptions {
 	preloadedExtensionPaths?: string[];
 	/** Parent-imported extension factories rebound to the child runtime. */
 	preloadedPreparedExtensions?: readonly PreparedExtension[];
+	subagentHost?: ToolSession["subagentHost"];
 	/**
 	 * Parent's discovered custom-tool source paths. Forwarded to skip the
 	 * `.omp/tools/` FS scan in the subagent; the subagent then re-binds each
@@ -1486,6 +1492,7 @@ export function createSubagentSettings(
 	baseSettings: SubagentChainSettings,
 	overrides?: Readonly<Record<string, unknown>>,
 	inheritedServiceTier?: ServiceTierByFamily | null,
+	subagentHost?: ToolSession["subagentHost"],
 ): Settings {
 	// Resolve the subagent's per-family tiers from `tier.subagent` ("inherit" =
 	// match the parent's live tiers when a live session supplied them, else the
@@ -1528,10 +1535,8 @@ export function createSubagentSettings(
 			// owner job outlives the run, so worktree capture/cleanup stays
 			// race-free (previously both were force-disabled here).
 
-			// Subagents run headless — there is no UI to confirm prompts against, so
-			// the parent task approval is the authorization boundary. Use yolo mode
-			// to preserve unattended subagent execution. User `tools.approval` policies still apply.
-			"tools.approvalMode": "yolo",
+			// Only headless runs rely on task approval. Hosted children inherit live approval policy.
+			...(subagentHost ? undefined : { "tools.approvalMode": "yolo" }),
 			// Subagents run unadvised by default; runSubprocess opts a spawn back in
 			// per agent (frontmatter `advisor` / `task.agentAdvisor`) via overrides.
 			"advisor.enabled": false,
@@ -2243,9 +2248,19 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 		if (progress.recentOutput.length > 0) progress.recentOutput = [];
 	};
 
+	let rpcStream: RpcSessionEventForwarder | undefined;
 	const emitSubagentEvent = (event: AgentSessionEvent) => {
-		const payload = { id, event };
-		emitSubagentFrame(args.eventBus, args.subagentEventBus, TASK_SUBAGENT_EVENT_CHANNEL, payload);
+		const { eventBus, subagentEventBus } = args;
+		if (subagentEventBus?.hasListeners(RPC_SUBAGENT_DELTA_CHANNEL)) {
+			rpcStream ??= createRpcSubagentStream(subagentEventBus, id);
+			rpcStream.forward(event);
+		}
+		if (
+			eventBus?.hasListeners(TASK_SUBAGENT_EVENT_CHANNEL) ||
+			subagentEventBus?.hasListeners(TASK_SUBAGENT_EVENT_CHANNEL)
+		) {
+			emitSubagentFrame(eventBus, subagentEventBus, TASK_SUBAGENT_EVENT_CHANNEL, { id, event });
+		}
 	};
 
 	const recordExtractedToolData = (toolName: string, data: unknown): void => {
@@ -5301,6 +5316,7 @@ function createWarmSubagentReviver(capture: WarmReviveCapture): AgentReviver {
 				)
 			: undefined;
 		let revived: AgentSession;
+		let setToolUIContext: CreateAgentSessionResult["setToolUIContext"];
 		// Account pools are owner policy: take the live exact-name entry, as
 		// dispatch and persisted revival do, never the spawn-time copy.
 		const agentAccountPools = validateAgentAccountPools(cfgTaskAgentAccountPools.get(capture.settings.parent));
@@ -5319,7 +5335,7 @@ function createWarmSubagentReviver(capture: WarmReviveCapture): AgentReviver {
 					expectedAgentRef,
 					mcpFollower,
 				);
-				({ session: revived } = await createAgentSession({
+				({ session: revived, setToolUIContext } = await createAgentSession({
 					...options,
 					initialSkillVisibility: capture.skillVisibility ?? EMPTY_SKILL_VISIBILITY,
 					...(sessionLocalModel
@@ -5363,6 +5379,8 @@ function createWarmSubagentReviver(capture: WarmReviveCapture): AgentReviver {
 			// runner pre-init, so a `tool_call` handler touching a runtime action trips the
 			// fail-closed gate and blocks every tool (including `yield`) in the revived agent (issue #8824).
 			await initializeExtensions(revived, {
+				subagentHost: capture.spec.options.subagentHost,
+				setToolUIContext,
 				reportSendError: (action, err) => logger.error("Extension send failed", { action, error: err.message }),
 				reportRuntimeError: err => logger.error("Extension error", { path: err.extensionPath, error: err.error }),
 				filterActiveTools: withoutParentOwnedTools,
@@ -5538,6 +5556,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 				: undefined),
 		},
 		options.parentServiceTier,
+		options.subagentHost,
 	);
 	const maxRecursionDepth = cfgTaskMaxRecursionDepth.get(settings);
 	const maxRuntimeMs = Math.max(0, Math.trunc(Number(options.maxRuntimeMs ?? cfgTaskMaxRuntimeMs.get(settings)) || 0));
@@ -6086,6 +6105,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 					// so nested lifecycle/progress/event frames reach its surfaces
 					// without leaking into another root session's traffic.
 					subagentEventBus: options.subagentEventBus,
+					subagentHost: options.subagentHost,
 					parentHindsightSessionState: options.parentHindsightSessionState,
 					parentMnemopiSessionState: options.parentMnemopiSessionState,
 					parentTaskPrefix: id,
@@ -6150,6 +6170,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 					)
 				: undefined;
 			let session: AgentSession;
+			let setToolUIContext: CreateAgentSessionResult["setToolUIContext"];
 			let modelFallbackMessage: string | undefined;
 			let sessionPromise: Promise<CreateAgentSessionResult> | undefined;
 			try {
@@ -6165,7 +6186,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 						},
 					}),
 				);
-				({ session, modelFallbackMessage } = await awaitAbortable(sessionPromise));
+				({ session, modelFallbackMessage, setToolUIContext } = await awaitAbortable(sessionPromise));
 				// Stash the sibling family candidate once the child session exists,
 				// independent of its initial model, so a later model change (retry
 				// fallback, model switch) still finds it. Consumption is gated per
@@ -6357,6 +6378,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			const pendingExtensionMessages: Array<Promise<unknown>> = [];
 			await awaitAbortable(
 				initializeExtensions(session, {
+					subagentHost: options.subagentHost,
+					setToolUIContext,
 					reportSendError: (action, err) => logger.error("Extension send failed", { action, error: err.message }),
 					reportRuntimeError: err =>
 						logger.error("Extension error", { path: err.extensionPath, error: err.error }),

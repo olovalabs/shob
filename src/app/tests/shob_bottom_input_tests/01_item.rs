@@ -1264,6 +1264,154 @@ First report
 }
 
 #[test]
+fn subagent_stream_paints_before_completion_and_survives_switching() {
+    use agent_bridge::{AgentBridge, AgentEvent};
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(1160.), px(760.)));
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let child = |event| AgentEvent::WorkerEvent { id: "Explorer".into(), event: Box::new(event) };
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.bridge = Some(AgentBridge::spawn_model(Path::new("."), None).unwrap());
+        chat.running = true;
+        chat.bridge.as_mut().unwrap().queue_replay(vec![
+            AgentEvent::Subagents {
+                tool_id: "launch".into(),
+                workers: vec![subagent_chat::Worker {
+                    id: "Explorer".into(), title: "Explorer".into(), status: "running".into(),
+                    activity: None, transcript: None, result: None,
+                }],
+            },
+            child(AgentEvent::WorkerPrompt("Check the workspace".into())),
+            child(AgentEvent::Thinking("Checking".into())),
+        ]);
+        s.poll_agent_events(cx);
+        assert!(s.attach_worker_view(pane_id, 0, "Explorer", false, cx));
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("thinking-row-1").is_some());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.bridge.as_mut().unwrap().queue_replay(vec![
+            child(AgentEvent::Thinking(" the current directory".into())),
+            child(AgentEvent::Text(".".into())),
+            child(AgentEvent::Done),
+            child(AgentEvent::ToolStart {
+                id: Some("shell".into()), name: "bash".into(), input: r#"{"command":"pwd"}"#.into(),
+            }),
+            child(AgentEvent::ToolUpdate {
+                id: Some("shell".into()), name: "bash".into(), output: "/workspace".into(),
+            }),
+        ]);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-output-2").is_some());
+    capture_chat_test(&mut cx, "subagent-live.png");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        let messages = &chat.worker_view.as_ref().unwrap().messages;
+        assert_eq!(messages[1].text, "Checking the current directory");
+        let tool = messages[2].tool.as_ref().unwrap();
+        assert_eq!(tool.state, ToolState::Running);
+        assert_eq!(tool.output.as_ref(), "/workspace");
+        chat.park_worker_view();
+        chat.bridge.as_mut().unwrap().queue_replay(vec![
+            child(AgentEvent::ToolEnd {
+                id: Some("shell".into()), name: "bash".into(), output: "/workspace/shob".into(), failed: false,
+            }),
+            AgentEvent::WorkerEvent { id: "Sibling".into(), event: Box::new(AgentEvent::Text("unrelated".into())) },
+            child(AgentEvent::Text("The workspace".into())),
+        ]);
+        s.poll_agent_events(cx);
+        assert!(s.attach_worker_view(pane_id, 0, "Explorer", false, cx));
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.bridge.as_mut().unwrap().queue_replay(vec![child(AgentEvent::Text(" is ready.".into()))]);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, _| {
+        let chat = &s.pane_ref(pane_id).unwrap().chat;
+        assert!(chat.running);
+        assert_eq!(chat.messages.len(), 1);
+        let messages = &chat.worker_view.as_ref().unwrap().messages;
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[2].tool.as_ref().unwrap().state, ToolState::Completed);
+        assert_eq!(messages[3].text, "The workspace is ready.");
+        assert!(messages[3].streaming && !pending_chat_stream(&messages[3]));
+    });
+    capture_chat_test(&mut cx, "subagent-reply.png");
+    cx.simulate_resize(gpui::size(px(1480.), px(800.)));
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
+        s.open_worker_view(pane_id, 0, "Explorer", window, cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-panel-subagents").is_some());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.bridge.as_mut().unwrap().queue_replay(vec![
+            child(AgentEvent::Text(" Verified.".into())),
+            AgentEvent::Text("Parent response".into()),
+        ]);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    capture_chat_test(&mut cx, "subagent-panel.png");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.bridge.as_mut().unwrap().queue_replay(vec![AgentEvent::Subagents {
+            tool_id: "launch".into(),
+            workers: subagent_chat::runtime_workers(&serde_json::json!({"id":"Explorer","status":"running",
+                "stage":"Checking files","toolCount":3,"completionPercent":60}), None),
+        }]);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("subagent-detail-Explorer").is_some());
+    capture_chat_test(&mut cx, "worker-progress.png");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        let view = chat.worker_view.as_ref().unwrap();
+        assert_eq!(view.messages[3].text, "The workspace is ready. Verified.");
+        assert!(!pending_chat_stream(&view.messages[3]));
+        assert_eq!(chat.messages.last().unwrap().text, "Parent response");
+        chat.bridge.as_mut().unwrap().queue_replay(vec![
+            child(AgentEvent::Done),
+            AgentEvent::Subagents {
+                tool_id: "launch".into(),
+                workers: subagent_chat::runtime_workers(&serde_json::json!({"id":"Explorer","status":"completed",
+                    "toolCount":4,"durationMs":12500}), None),
+            },
+        ]);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    capture_chat_test(&mut cx, "worker-complete.png");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        assert!(chat.running);
+        assert!(matches!(&chat.row_cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
+            if rows[0].status == "finished" && rows[0].detail.as_deref() == Some("4 tools · 12s")));
+        chat.bridge.as_mut().unwrap().queue_replay(vec![AgentEvent::Done]);
+        s.poll_agent_events(cx);
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        assert!(!chat.apply_worker_event("Explorer".into(), AgentEvent::Text("new launch".into())));
+        let reply = &chat.worker_view.as_ref().unwrap().messages[3];
+        assert!(!reply.streaming);
+        assert_eq!(reply.text, "The workspace is ready. Verified.");
+    });
+    crate::stream_timing::report_now();
+}
+
+#[test]
 fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     use agent_bridge::AgentEvent;
 

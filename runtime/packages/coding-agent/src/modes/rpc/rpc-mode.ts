@@ -2997,6 +2997,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				if (messageUpdates !== "full" && messageUpdates !== "delta") {
 					return error(id, "set_event_filter", 'messageUpdates must be "full" or "delta"');
 				}
+				subagentRegistry?.setSubscriptionLevel(subagentRegistry.getSubscriptionLevel(), messageUpdates);
 				return success(id, "set_event_filter", {
 					events: sessionEvents.setFilter(events, messageUpdates),
 					messageUpdates,

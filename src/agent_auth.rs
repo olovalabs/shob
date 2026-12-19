@@ -213,6 +213,7 @@ thread_local! {
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub(crate) config_warning: bool,
     pub providers: Vec<Provider>,
     pub models: Vec<AgentModel>,
     metadata: HashMap<String, ProviderMetadata>,
@@ -294,7 +295,10 @@ impl Catalog {
 }
 
 pub(crate) fn catalog() -> Result<Catalog, String> {
-    let rows = client::Request::Catalog.run()?;
+    let client::CatalogResponse {
+        rows,
+        config_warning,
+    } = client::Request::Catalog.run()?;
     let mut providers = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.iter().map(|row| row.models.len()).sum());
     let mut metadata = HashMap::with_capacity(rows.len());
@@ -323,6 +327,7 @@ pub(crate) fn catalog() -> Result<Catalog, String> {
         providers.push(row.provider);
     }
     Ok(Catalog {
+        config_warning,
         providers,
         models,
         metadata,

@@ -496,13 +496,14 @@ impl AppState {
     fn render_worker_row(
         pane_id: usize,
         row: &WorkerRowSnapshot,
+        history: bool,
         tokens: ThemeTokens,
         host: &UiHost,
     ) -> AnyElement {
         let chat = tokens.chat();
         Self::worker_row_button(
             tool_activity_row(tokens).h(px(28.)).gap(px(8.)),
-            if row.status == "started working" {
+            if history && (row.status == "started working" || row.is_active()) {
                 ("subagent-start", "subagent-start")
             } else {
                 ("subagent", "subagent-row")
@@ -513,6 +514,7 @@ impl AppState {
         )
         .rounded(px(5.))
         .when(row.status == "failed", |line| line.text_color(tokens.block_failure))
+        .when(row.status == "finished", |line| line.text_color(tokens.block_success))
         .hover(move |line| line.text_color(chat.foreground))
         .focus_visible(move |line| {
             line.bg(tokens.sidebar_item_hover).text_color(chat.foreground)
@@ -524,6 +526,11 @@ impl AppState {
         })
         .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
         .child(div().min_w_0().truncate().child(row.inline_label.clone()))
+        .when_some(row.inline_detail.clone(), |line, detail| {
+            let id = row.id.clone();
+            line.child(div().debug_selector(move || format!("subagent-detail-{id}"))
+                .flex_1().min_w_0().truncate().text_size(px(12.)).text_color(chat.muted).child(detail))
+        })
         .into_any_element()
     }
 
@@ -545,6 +552,8 @@ impl AppState {
         else {
             return false;
         };
+        let avatar = row.avatar;
+        let running = matches!(row.worker.status_label(), "Starting" | "Running");
         let shob_session_root = crate::paths::shob_sessions_dir();
         let legacy_session_root = crate::paths::data_dir().join("provider/agent/sessions");
         let path = row.worker.transcript.clone().filter(|path| {
@@ -553,7 +562,21 @@ impl AppState {
         let tool = pane.chat.visible_messages()[index].tool.as_ref();
         let native = tool.is_some_and(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME);
         let tool_id = tool.and_then(|tool| tool.id.clone());
+        pane.chat.park_worker_view();
         let id = id.to_owned();
+        // A completed transcript may share a display id with a new launch.
+        let cached = if running { pane.chat.worker_streams.get(&id) } else { None };
+        let accepts_events = running && cached.is_none_or(|stream| stream.bytes != usize::MAX);
+        if accepts_events && let Some(stream) = pane.chat.worker_streams.remove(&id) {
+            let mut view = WorkerView::new(index, id, in_right_panel, gpui::Task::ready(()));
+            view.accepts_events = true;
+            view.live_events = true;
+            view.live_bytes = stream.bytes;
+            view.messages = stream.messages;
+            view.avatar = avatar;
+            pane.chat.worker_view = Some(view);
+            return true;
+        }
         let worker_id = id.clone();
         let load_id = id.clone();
         let load = cx.spawn(async move |this, cx| {
@@ -570,7 +593,7 @@ impl AppState {
             };
             let mut reader = subagent_chat::TranscriptReader::default();
             loop {
-                let running = if native {
+                let running = {
                     let Ok(Some(running)) = this.update(cx, |this, _| {
                         let pane = this.pane_ref(pane_id)?;
                         let view = pane.chat.worker_view.as_ref()?;
@@ -590,8 +613,6 @@ impl AppState {
                         break;
                     };
                     running
-                } else {
-                    path.is_some()
                 };
                 let Some(file) = path.clone() else {
                     if !running {
@@ -613,7 +634,7 @@ impl AppState {
                                     .chat
                                     .worker_view
                                     .as_mut()
-                                    .filter(|view| view.id == load_id && view.index == index)
+                                    .filter(|view| !view.live_events && view.id == load_id && view.index == index)
                             {
                                 let in_right_panel = view.in_right_panel;
                                 Self::sync_worker_messages(view, from, messages);
@@ -636,7 +657,10 @@ impl AppState {
                     .await;
             }
         });
-        pane.chat.worker_view = Some(WorkerView::new(index, id, in_right_panel, load));
+        let mut view = WorkerView::new(index, id, in_right_panel, load);
+        view.accepts_events = accepts_events;
+        view.avatar = avatar;
+        pane.chat.worker_view = Some(view);
         pane.chat.sync_worker_preview();
         true
     }
@@ -741,7 +765,7 @@ impl AppState {
                 .retain(|tab| *tab != crate::workspace_state::ToolPanelTab::Subagents);
             pane.subagents_tab_open = false;
             pane.subagents_tab_selected = false;
-            pane.chat.worker_view = None;
+            pane.chat.park_worker_view();
         }
         match fallback {
             Some(Fallback::Pane(id)) => self.select_tool_panel_tab(pane_id, id, window, cx),
@@ -756,7 +780,7 @@ impl AppState {
 
     fn back_to_subagents_list(&mut self, pane_id: usize, cx: &mut Context<Self>) {
         if let Some(pane) = self.pane_mut(pane_id) {
-            pane.chat.worker_view = None;
+            pane.chat.park_worker_view();
             pane.chat.notify_worker_view(cx);
             self.schedule_workspace_save(cx);
             cx.notify();
@@ -834,7 +858,8 @@ impl AppState {
             .filter(|tool| {
                 running && tool.name == crate::agent_protocol::subagent_tool::NAME && tool.state == ToolState::Running
             })
-            .and_then(worker_progress);
+            .and_then(worker_progress)
+            .or_else(|| worker.activity.as_deref().and_then(worker_detail));
         let terminal_notice = row
             .result
             .filter(|_| matches!(worker.status_label(), "Failed" | "Cancelled"))
@@ -1011,11 +1036,11 @@ impl AppState {
         let pane_id = pane.id;
         let tokens = self.tokens(cx);
         let visible = pane.chat.visible_messages();
-        let rows = subagent_chat::rows(visible);
+        let live = pane.chat.worker_view.as_ref().and_then(|view| view.live_row(visible));
+        let rows = if live.is_none() { subagent_chat::rows(visible) } else { Vec::new() };
         if let Some(view) = &pane.chat.worker_view
-            && let Some(row) = rows
-                .iter()
-                .find(|row| row.index == view.index && row.worker.id == view.id)
+            && let Some(row) = live.as_ref().or_else(|| rows.iter()
+                .find(|row| row.index == view.index && row.worker.id == view.id))
         {
             let worker = row.worker;
             let (live_preview, terminal_notice) = Self::worker_preview_notice(pane, row);
@@ -1221,7 +1246,7 @@ impl AppState {
             .child("Back to parent chat")
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(pane) = this.pane_mut(pane_id) {
-                    pane.chat.worker_view = None;
+                    pane.chat.park_worker_view();
                     pane.chat.notify_content(cx);
                     this.focus_pane_input(pane_id, window, cx);
                 }

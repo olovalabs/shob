@@ -604,8 +604,17 @@ fn running_tools_are_not_left_spinning() {
             result: None,
         }],
     });
+    log.append_event(&AgentEvent::ToolEnd {
+        id: Some("t3".into()),
+        name: "task".into(),
+        output: "Spawned agent `Detached`".into(),
+        failed: false,
+    });
     log.flush();
     let messages = load(log.path());
+    let launch = messages[2].tool.as_ref().unwrap();
+    assert_eq!(launch.state, ToolState::Completed);
+    assert_eq!(launch.workers[0].status_label(), "Interrupted");
     assert_eq!(messages[0].tool.as_ref().unwrap().state, ToolState::Unknown);
     let worker_tool = messages[1].tool.as_ref().unwrap();
     assert_eq!(worker_tool.state, ToolState::Unknown);

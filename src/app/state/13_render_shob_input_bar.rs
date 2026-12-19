@@ -8,13 +8,20 @@ impl AppState {
     ) -> gpui::Stateful<gpui::Div> {
         let pane_id = pane.id;
         let focused_composer = pane.chat.active;
+        let tokens = self.tokens(cx);
+        if focused_composer && pane.chat.has_inline_worker() {
+            return agent_appearance::column(cx)
+                .mx_auto()
+                .id(("shob-composer-stack", pane_id))
+                .flex_shrink_0()
+                .children(self.render_agent_request(pane, &tokens, window, cx));
+        }
         let has_prompt = !pane.attachments.is_empty()
             || pane
                 .input_state
                 .as_ref()
                 .is_some_and(|input| input.read(cx).text().bytes().next().is_some());
         let plan_decision = Self::pending_plan_decision(pane);
-        let tokens = self.tokens(cx);
         let cwd = if pane.chat.active {
             Some(self.agent_working_directory_ref(pane))
         } else {
@@ -427,7 +434,7 @@ impl AppState {
                     .when(pane.chat.active, |row| row.child(div().flex_1().min_w_0()))
                     .children(model_selector)
                     .when(pane.chat.active, |row| row.child(div().ml_auto().flex().flex_shrink_0().items_center().gap(px(6.0))
-                    .when(!pane.chat.has_inline_worker() && pane.chat.auth.as_ref().is_none_or(|auth| auth.page == AgentDialogPage::Models), |actions| {
+                    .when(pane.chat.auth.as_ref().is_none_or(|auth| auth.page == AgentDialogPage::Models), |actions| {
                         actions.children(self.render_dictation_button(pane_id, tokens, cx))
                     })
                     .when(pane.chat.visible_running(), |row| row.child(

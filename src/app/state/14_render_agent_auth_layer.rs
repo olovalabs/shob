@@ -828,12 +828,15 @@ impl AppState {
                     }),
             )
             .when_some(catalog_error, |v, error| {
+                let detail = error.clone();
                 v.child(
                     div()
+                        .id(("model-catalog-error", pane_id))
                         .px(px(12.0))
                         .h(px(20.0))
                         .truncate()
                         .text_color(tokens.block_failure)
+                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx))
                         .child(error.clone()),
                 )
             })

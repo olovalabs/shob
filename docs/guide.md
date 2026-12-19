@@ -363,6 +363,8 @@ In native Agent chat, choose **Plan Mode** from the `/` menu before describing t
 
 Native Agent chat remembers your last selected model and approval mode across tabs and restarts, even when session restore is off. They stay selected until you change them. Disconnecting a provider keeps the model selected; reconnect the provider or pick another model to use it again.
 
+Native subagents use the parent chat’s approval mode. You can answer a subagent’s request while viewing its transcript. Allowing an exact action for one subagent does not approve it for its siblings. Open `/subagents` to see progress and inspect individual transcripts.
+
 Desktop screen readers can read Shob’s approval prompts and choose **Deny**, **Allow once**, or **Allow exact action for this session** when offered. Terminal-based agents manage their own permissions independently.
 
 ### Desktop agent runtime

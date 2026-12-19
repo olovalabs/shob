@@ -1064,11 +1064,18 @@ fn finish_worked_turn(messages: &mut [Arc<ChatMessage>], completed_at: Option<u6
 }
 
 fn finish_chat_tools(messages: &mut [Arc<ChatMessage>]) {
+    finish_turn_tools(messages, true);
+}
+
+fn finish_turn_tools(messages: &mut [Arc<ChatMessage>], settled: bool) {
     for message in messages
         .iter_mut()
         .rev()
         .take_while(|message| message.role != ChatRole::User)
     {
+        if settled {
+            subagent_chat::interrupt_workers(message);
+        }
         if message
             .tool
             .as_ref()
@@ -1081,9 +1088,6 @@ fn finish_chat_tools(messages: &mut [Arc<ChatMessage>]) {
                 tool.display.diff = None;
             }
             tool.auto_expand(false);
-            if tool.name == crate::agent_protocol::subagent_tool::NAME {
-                tool.workers.iter_mut().for_each(subagent_chat::Worker::mark_interrupted);
-            }
         }
     }
 }
@@ -1136,12 +1140,22 @@ fn push_chat_event_at(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge:
     apply_chat_event(messages, event, at_ms, false);
 }
 
+fn tool_replaces_placeholder(messages: &[Arc<ChatMessage>], event: &agent_bridge::AgentEvent) -> bool {
+    use agent_bridge::AgentEvent;
+    matches!(event, AgentEvent::ToolStart { .. } | AgentEvent::ToolDraft { .. })
+        && messages.last().is_some_and(|m| m.role == ChatRole::Assistant && m.text.trim() == ".")
+}
+
 fn apply_chat_event(
     messages: &mut Vec<Arc<ChatMessage>>,
     event: agent_bridge::AgentEvent,
     at_ms: Option<u64>,
     live: bool,
 ) {
+    // Some models emit a separate "." text block immediately before a tool call.
+    if tool_replaces_placeholder(messages, &event) {
+        messages.pop();
+    }
     let previous = messages.len();
     push_chat_event_inner(messages, event, live);
     for message in &mut messages[previous..] {
@@ -1430,6 +1444,8 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             }
             return;
         }
+        agent_bridge::AgentEvent::WorkerPrompt(text) => (ChatRole::User, text),
+        agent_bridge::AgentEvent::WorkerEvent { .. } => return,
         agent_bridge::AgentEvent::Text(text) => (ChatRole::Assistant, text),
         agent_bridge::AgentEvent::Thinking(text) => (ChatRole::Thinking, text),
         agent_bridge::AgentEvent::Status(text) => (ChatRole::Status, text),
@@ -1794,6 +1810,7 @@ impl AgentCatalog {
         } else {
             match result {
                 Ok(mut data) => {
+                    self.error = data.config_warning.then(|| "Skipped invalid models.yml entries.".into());
                     data.publish();
                     self.data = data;
                     self.loaded = true;
@@ -1882,6 +1899,10 @@ impl AuthModal {
 type ModelBridge = agent_bridge::AgentBridge;
 
 struct WorkerView {
+    accepts_events: bool,
+    live_events: bool,
+    live_bytes: usize,
+    avatar: usize,
     index: usize,
     id: String,
     conversation_key: String,
@@ -1938,10 +1959,11 @@ impl WorkerRowSnapshot {
             let others = live.count();
             if others > 0 {
                 parts.push(format!("{} agents working", others + 1));
-            } else if row.status == "is starting" {
-                parts.push(row.inline_label.to_string());
             } else {
-                parts.push(format!("{} started working", row.title));
+                parts.push(row.inline_label.to_string());
+            }
+            if let Some(detail) = &row.detail {
+                parts.push(if others > 0 { format!("{}: {detail}", row.title) } else { detail.to_string() });
             }
         }
         parts.join(", ").into()
@@ -1950,7 +1972,7 @@ impl WorkerRowSnapshot {
     fn events(rows: &[Self]) -> Vec<Self> {
         let mut events = Vec::with_capacity(rows.len() * 2);
         for row in rows {
-            if row.status == "is starting" {
+            if row.is_active() {
                 events.push((row.order.start, row.clone()));
                 continue;
             }
@@ -1959,9 +1981,7 @@ impl WorkerRowSnapshot {
             start.inline_label = format!("{} started working", row.title).into();
             start.inline_detail = None;
             events.push((row.order.start, start));
-            if !row.is_active() {
-                events.push((row.order.end.unwrap_or(usize::MAX), row.clone()));
-            }
+            events.push((row.order.end.unwrap_or(usize::MAX), row.clone()));
         }
         events.sort_by_key(|(order, _)| *order);
         events.into_iter().map(|(_, row)| row).collect()
@@ -1976,7 +1996,8 @@ impl WorkerRowSnapshot {
             && tool.name == crate::agent_protocol::subagent_tool::NAME
         {
             if self.is_active() {
-                self.detail = worker_progress(tool);
+                self.detail = worker_progress(tool).or(self.detail);
+                self.inline_detail.clone_from(&self.detail);
             } else if self.status == "was interrupted" && tool.state == ToolState::Failed {
                 self.detail = worker_detail(&tool.preview);
             }

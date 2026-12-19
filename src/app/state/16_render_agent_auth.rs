@@ -155,6 +155,9 @@ impl AppState {
                 Row::Message("No matching providers.".into())
             });
         }
+        if catalog.error.is_some() && !catalog.data.providers.is_empty() {
+            rows.insert(0, Row::Retry);
+        }
         rows.push(Row::Add);
 
         let sizes = Rc::new(
@@ -312,6 +315,7 @@ impl AppState {
                                 .into_any_element(),
                             Row::Retry => row()
                                 .id(("auth-retry", pane_id))
+                                .debug_selector(|| "auth-retry".into())
                                 .tab_index(0)
                                 .role(gpui::Role::Button)
                                 .cursor_pointer()

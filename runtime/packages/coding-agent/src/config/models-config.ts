@@ -4,6 +4,8 @@
 
 import type { FluentType } from "@shob/types";
 import type { Api, ModelSpec } from "@shob/ai/types";
+import { getProviderDefinition } from "@shob/ai/registry";
+import { getBundledProviders } from "@shob/catalog/models";
 import { AXES } from "@shob/catalog/compat/axes";
 import { type ModelKind, servedKinds } from "@shob/catalog/types";
 import { isRecord, once } from "@shob/utils";
@@ -138,6 +140,23 @@ export function normalizeModelsConfig(value: unknown, report: (message: string) 
 	for (const providerName in providers) {
 		const providerConfig = providers[providerName];
 		if (!isRecord(providerConfig)) continue;
+		// Older desktop forms stored keys separately but omitted the credential-store route.
+		if (
+			providerConfig.api === "openai-completions" &&
+			providerConfig.authHeader === true &&
+			typeof providerConfig.name === "string" &&
+			typeof providerConfig.baseUrl === "string" &&
+			Array.isArray(providerConfig.models) &&
+			providerConfig.models.length > 0 &&
+			Object.keys(providerConfig).every(key => ["name", "api", "baseUrl", "authHeader", "models"].includes(key)) &&
+			!getProviderDefinition(providerName) &&
+			!getBundledProviders().some(id => id === providerName)
+		) {
+			const url = URL.parse(providerConfig.baseUrl);
+			if (url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password) {
+				providerConfig.auth = "oauth";
+			}
+		}
 		const providerOwner = `provider "${providerName}"`;
 		coerceToVocabulary(providerConfig, "type", providerOwner, PROVIDER_ENDPOINT_TYPES, closestEndpointType, report);
 		normalizeCompat(providerConfig.compat, providerOwner, report);

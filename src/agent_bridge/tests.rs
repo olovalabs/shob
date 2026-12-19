@@ -363,6 +363,32 @@ fn coalescing_does_not_cross_structural_events_or_the_entry_cap() {
     let half = "x".repeat(COALESCE_TEXT_LIMIT / 2 + 1);
     let out = coalesce_events(vec![AgentEvent::Text(half.clone()), AgentEvent::Text(half)]);
     assert_eq!(out.len(), 2, "merged text must stay under the entry cap");
+
+    let child = |id: &str, event| AgentEvent::WorkerEvent {
+        id: id.into(),
+        event: Box::new(event),
+    };
+    let update = |value: &str| AgentEvent::ToolUpdate {
+        id: Some("shell".into()),
+        name: "bash".into(),
+        output: value.into(),
+    };
+    let out = coalesce_events(vec![
+        child("a", AgentEvent::Text("a".into())),
+        child("a", AgentEvent::Text("b".into())),
+        child("b", AgentEvent::Text("c".into())),
+        child("a", update("1")),
+        child("b", update("2")),
+        update("parent"),
+        child("a", update("12")),
+    ]);
+    assert_eq!(out.len(), 5);
+    assert!(matches!(&out[0], AgentEvent::WorkerEvent { event, .. }
+        if matches!(event.as_ref(), AgentEvent::Text(text) if text == "ab")));
+    assert!(matches!(&out[2], AgentEvent::WorkerEvent { id, .. } if id == "b"));
+    assert!(matches!(&out[3], AgentEvent::ToolUpdate { output, .. } if output == "parent"));
+    assert!(matches!(&out[4], AgentEvent::WorkerEvent { event, .. }
+        if matches!(event.as_ref(), AgentEvent::ToolUpdate { output, .. } if output == "12")));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::{AgentEvent, RpcTurn, Value};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
 pub(super) const RECORD_LIMIT: u64 = 32 * 1024 * 1024;
@@ -8,6 +9,8 @@ pub(super) fn handshake(pipe: &mut impl Write) -> io::Result<()> {
     pipe.write_all(concat!(
         "{\"type\":\"negotiate_protocol\",\"protocolVersion\":2,\"id\":\"shob-protocol\"}\n",
         r#"{"type":"set_event_filter","id":"shob-stream","messageUpdates":"delta","events":["agent_start","message_start","message_update","message_end","queue_update","tool_execution_start","tool_execution_update","tool_execution_end","auto_retry_start","auto_retry_end","retry_fallback_succeeded","compaction_start","compaction_end","extension_error"]}"#,
+        "\n",
+        r#"{"type":"set_subagent_subscription","id":"shob-subagents","level":"events"}"#,
         "\n{\"type\":\"get_available_commands\",\"id\":\"shob-hook\"}\n",
     ).as_bytes())
 }
@@ -80,7 +83,141 @@ impl Chunks {
     }
 }
 
-pub(super) fn tools(record: &Value, session: Option<&std::path::Path>) -> Option<Vec<AgentEvent>> {
+#[derive(Default)]
+pub(super) struct WorkerStreams {
+    children: HashMap<String, WorkerStream>,
+    launches: HashSet<String>,
+}
+
+#[derive(Default)]
+struct WorkerStream {
+    run: RpcTurn,
+    previews: crate::acp_session::NestedPreviews,
+}
+
+impl WorkerStreams {
+    const MAX_ACTIVE: usize = 128;
+
+    fn stream(&mut self, id: &str) -> Option<&mut WorkerStream> {
+        if id.is_empty() || id.len() > 512 {
+            return None;
+        }
+        if self.children.len() < Self::MAX_ACTIVE && !self.children.contains_key(id) {
+            self.children.insert(id.to_owned(), WorkerStream::default());
+        }
+        self.children.get_mut(id)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.children.clear();
+        self.launches.clear();
+    }
+
+    pub(super) fn delta(&mut self, id: String, event: AgentEvent) -> Option<AgentEvent> {
+        self.stream(&id)?.run.observe_delta(&event);
+        Some(AgentEvent::WorkerEvent {
+            id,
+            event: Box::new(event),
+        })
+    }
+
+    pub(super) fn decode(
+        &mut self,
+        record: &Value,
+        session: Option<&std::path::Path>,
+    ) -> Option<Vec<AgentEvent>> {
+        match record["type"].as_str()? {
+            "subagent_event" => {
+                let payload = &record["payload"];
+                let id = payload["id"].as_str()?;
+                let stream = self.stream(id)?;
+                return Some(
+                    stream
+                        .decode(&payload["event"])
+                        .into_iter()
+                        .map(|event| AgentEvent::WorkerEvent {
+                            id: id.to_owned(),
+                            event: Box::new(event),
+                        })
+                        .collect(),
+                );
+            }
+            "subagent_lifecycle" | "subagent_progress" => {
+                let payload = &record["payload"];
+                if record["type"] == "subagent_lifecycle"
+                    && let Some(id) = payload["id"].as_str()
+                {
+                    self.children.remove(id);
+                }
+                let tool_id = payload["parentToolCallId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())?;
+                // An inline eval cell owns its own nested display, not a task row.
+                if payload["detached"] != true && !self.launches.contains(tool_id) {
+                    return None;
+                }
+                let workers = crate::subagent_chat::runtime_workers(payload, session);
+                return (!workers.is_empty()).then(|| {
+                    vec![AgentEvent::Subagents {
+                        tool_id: tool_id.into(),
+                        workers,
+                    }]
+                });
+            }
+            "tool_execution_start" if record["toolName"] == "task" => {
+                if let Some(id) = record["toolCallId"].as_str()
+                    && self.launches.len() < Self::MAX_ACTIVE
+                {
+                    self.launches.insert(id.to_owned());
+                }
+            }
+            "tool_execution_end" if record["toolName"] == "task" => {
+                if let Some(id) = record["toolCallId"].as_str() {
+                    self.launches.remove(id);
+                }
+            }
+            _ => {}
+        }
+        tools(record, session)
+    }
+}
+
+impl WorkerStream {
+    fn decode(&mut self, record: &Value) -> Vec<AgentEvent> {
+        let preview = self.previews.observe(record);
+        if record["parentToolCallId"].is_string() {
+            return Vec::new();
+        }
+        let message = &record["message"];
+        match record["type"].as_str() {
+            Some("message_start") if message["role"] == "user" => {
+                let text = crate::subagent_chat::message_text(message, crate::ChatRole::User);
+                if text.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![AgentEvent::WorkerPrompt(text)]
+                }
+            }
+            Some("message_start" | "message_update") => self.run.decode(record, None),
+            Some("message_end") if message["role"] == "assistant" => {
+                let mut events = self.run.finish_message(message);
+                events.push(AgentEvent::Done);
+                events
+            }
+            Some("tool_execution_start" | "tool_execution_update" | "tool_execution_end") => {
+                let mut events =
+                    tools(record, None).unwrap_or_else(|| self.run.decode(record, None));
+                if let Some(preview) = preview {
+                    events.insert(0, preview);
+                }
+                events
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn tools(record: &Value, session: Option<&std::path::Path>) -> Option<Vec<AgentEvent>> {
     let name = record["toolName"].as_str()?;
     let id = record["toolCallId"].as_str()?;
     let key = match record["type"].as_str()? {
@@ -95,9 +232,14 @@ pub(super) fn tools(record: &Value, session: Option<&std::path::Path>) -> Option
             if workers.is_empty() {
                 return None;
             }
-            let mut events = super::decode_tool_event(record)
-                .into_iter()
-                .collect::<Vec<_>>();
+            // Background snapshots keep arriving after the launch tool has ended.
+            // A ToolUpdate would create a second, permanently running tool card.
+            let mut events = Vec::with_capacity(2);
+            if record["type"] != "tool_execution_update"
+                && let Some(event) = super::decode_tool_event(record)
+            {
+                events.push(event);
+            }
             events.push(AgentEvent::Subagents {
                 tool_id: id.into(),
                 workers,
@@ -327,6 +469,184 @@ mod tests {
                 false
             )
             .is_err()
+        );
+    }
+
+    fn child(streams: &mut WorkerStreams, id: &str, event: Value) -> Vec<AgentEvent> {
+        let frame = json!({"type":"subagent_event","payload":{"id":id,"event":event}});
+        streams
+            .decode(&frame, None)
+            .unwrap()
+            .into_iter()
+            .map(|wrapped| {
+                let AgentEvent::WorkerEvent { id: owner, event } = wrapped else {
+                    panic!("child event escaped to the parent");
+                };
+                assert_eq!(owner, id);
+                *event
+            })
+            .collect()
+    }
+
+    #[test]
+    fn interleaved_workers_reconcile_only_their_own_assistant_message() {
+        let mut streams = WorkerStreams::default();
+        let mut feed = |id: &str, event| child(&mut streams, id, event);
+        let user = json!({"role":"user","content":[{"type":"text","text":"check"},{"type":"image","data":"ignored"},{"type":"text","text":"this"}]});
+        assert!(matches!(
+            &feed("A", json!({"type":"message_start","message":user}))[..],
+            [AgentEvent::WorkerPrompt(text)] if text == "check\n\nthis"
+        ));
+        assert!(feed("A", json!({"type":"message_end","message":user})).is_empty());
+        let delta = |kind, text| json!({"type":"message_update","assistantMessageEvent":{"type":kind,"delta":text}});
+        let end = |text| json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":text}],"usage":{"output":7}}});
+        assert!(matches!(
+            &feed("A", delta("thinking_delta", "why"))[..],
+            [AgentEvent::Thinking(text)] if text == "why"
+        ));
+        feed("A", delta("text_delta", "ca"));
+        feed("B", delta("text_delta", "other"));
+        assert!(matches!(
+            &feed("A", end("café"))[..],
+            [AgentEvent::Text(text), AgentEvent::Done] if text == "fé"
+        ));
+        assert!(matches!(&feed("B", end("other"))[..], [AgentEvent::Done]));
+        assert!(matches!(
+            &feed("A", end("next"))[..],
+            [AgentEvent::Text(text), AgentEvent::Done] if text == "next"
+        ));
+        for kind in [
+            "agent_settled",
+            "usage_update",
+            "auto_retry_start",
+            "extension_error",
+        ] {
+            assert!(feed("A", json!({"type":kind,"usage":{"output":9}})).is_empty());
+        }
+    }
+
+    #[test]
+    fn worker_drafts_execution_and_supplements_stay_scoped() {
+        let mut streams = WorkerStreams::default();
+        let mut feed = |event| child(&mut streams, "A", event);
+        let update =
+            |event| json!({"type":"message_update","messageId":"m","assistantMessageEvent":event});
+        feed(update(
+            json!({"type":"toolcall_start","contentIndex":0,"block":{"id":"edit","name":"write"}}),
+        ));
+        let input = json!({"path":"a.rs","content":"abc"});
+        assert!(matches!(
+            &feed(update(json!({"type":"toolcall_delta","contentIndex":0,"delta":input.to_string()})))[..],
+            [AgentEvent::ToolDraft { tool_id, .. }] if tool_id == "edit"
+        ));
+        assert!(matches!(
+            &feed(json!({"type":"tool_execution_start","toolCallId":"edit","toolName":"write","args":input}))[..],
+            [AgentEvent::ToolStart { id: Some(id), .. }] if id == "edit"
+        ));
+        assert!(matches!(
+            &feed(json!({"type":"tool_execution_end","toolCallId":"edit","toolName":"write",
+                "result":{"details":{"path":"a.rs","diff":"+abc"}}}))[..],
+            [AgentEvent::ToolDiff { files, .. }, AgentEvent::ToolEnd { .. }] if files[0].1 == "+abc"
+        ));
+        assert!(matches!(
+            &feed(json!({"type":"tool_execution_update","toolCallId":"sh","toolName":"bash",
+                "partialResult":{"content":[{"type":"text","text":"live"}]}}))[..],
+            [AgentEvent::ToolUpdate { output, .. }] if output == "live"
+        ));
+        assert!(matches!(
+            &feed(json!({"type":"tool_execution_end","toolCallId":"sh","toolName":"bash",
+                "result":{"details":{"exitCode":7}},"isError":true}))[..],
+            [AgentEvent::ToolEnd { failed: true, .. }, AgentEvent::ShellResult { outcome, .. }] if outcome.exit_code == Some(7)
+        ));
+    }
+
+    #[test]
+    fn lifecycle_releases_worker_state_and_reused_ids_do_not_inherit_text() {
+        let mut streams = WorkerStreams::default();
+        let delta = json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"prefix"}});
+        for n in 0..WorkerStreams::MAX_ACTIVE {
+            child(&mut streams, &n.to_string(), delta.clone());
+        }
+        assert!(streams.stream("overflow").is_none());
+        assert!(
+            streams
+                .decode(
+                    &json!({"type":"subagent_lifecycle","payload":{"id":"0","status":"completed"}}),
+                    None,
+                )
+                .is_none()
+        );
+        let end = json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"prefix again"}]}});
+        assert!(matches!(
+            &child(&mut streams, "0", end)[..],
+            [AgentEvent::Text(text), AgentEvent::Done] if text == "prefix again"
+        ));
+    }
+
+    #[test]
+    fn inline_task_progress_and_completion_are_scoped_to_the_launch() {
+        let mut streams = WorkerStreams::default();
+        streams.decode(
+            &json!({"type":"tool_execution_start","toolName":"task","toolCallId":"launch"}),
+            None,
+        );
+        let progress = json!({"type":"subagent_progress","payload":{"parentToolCallId":"launch","detached":false,
+            "progress":{"id":"A","status":"running","toolCount":1,"stage":"Reading"}}});
+        let events = streams.decode(&progress, None).unwrap();
+        assert!(
+            matches!(&events[..], [AgentEvent::Subagents { workers, .. }]
+            if workers[0].activity.as_deref() == Some("1 tool · Reading"))
+        );
+        let end = json!({"type":"subagent_lifecycle","payload":{"id":"A","parentToolCallId":"launch","status":"completed"}});
+        assert!(
+            matches!(&streams.decode(&end, None).unwrap()[..], [AgentEvent::Subagents { workers, .. }]
+            if workers[0].status_label() == "Completed")
+        );
+        streams.decode(
+            &json!({"type":"tool_execution_end","toolName":"task","toolCallId":"launch"}),
+            None,
+        );
+        assert!(streams.decode(&progress, None).is_none());
+    }
+
+    #[test]
+    fn detached_subagent_progress_updates_the_launch_without_interrupting_parent_text() {
+        let session = Some(std::path::Path::new("/sessions/parent.jsonl"));
+        let mut messages = Vec::new();
+        let mut streams = WorkerStreams::default();
+        let mut feed = |frame: Value| {
+            for event in streams.decode(&frame, session).unwrap() {
+                crate::push_chat_event(&mut messages, event);
+            }
+        };
+        feed(
+            json!({"type":"tool_execution_end","toolName":"task","toolCallId":"launch",
+            "result":{"details":{"progress":[{"id":"A","status":"pending"},{"id":"B","status":"pending"}]}}}),
+        );
+        feed(
+            json!({"type":"subagent_progress","payload":{"detached":true,"parentToolCallId":"launch",
+            "progress":{"id":"A","status":"running","currentToolIntent":"Inspecting files"}}}),
+        );
+        feed(
+            json!({"type":"subagent_lifecycle","payload":{"detached":true,"parentToolCallId":"launch",
+            "id":"B","status":"aborted"}}),
+        );
+        feed(
+            json!({"type":"tool_execution_update","toolName":"task","toolCallId":"launch",
+            "partialResult":{"details":{"progress":[{"id":"B","status":"running"}]}}}),
+        );
+        assert_eq!(messages.len(), 1);
+        let rows = crate::subagent_chat::rows(&messages);
+        assert_eq!(rows[0].worker.activity.as_deref(), Some("Inspecting files"));
+        assert_eq!(rows[1].worker.status_label(), "Cancelled");
+        assert!(
+            streams
+                .decode(
+                    &json!({"type":"subagent_lifecycle","payload":{
+            "detached":true,"id":"orphan","status":"started"}}),
+                    session
+                )
+                .is_none()
         );
     }
 

@@ -24,7 +24,7 @@ impl AppState {
         pane.input_skill_mentioned = active && skills::mention(&draft)
             && !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
         pane.input_prompt_empty = draft.trim().is_empty();
-        pane.chat.worker_view = None;
+        pane.chat.park_worker_view();
         pane.completion_menu = None;
         pane.history_index = None;
         pane.pending_draft.clear();

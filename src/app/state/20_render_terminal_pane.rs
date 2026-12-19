@@ -299,8 +299,7 @@ impl AppState {
                 !pane.files_active
                     && pane.markdown_preview.is_none()
                     && pane.diff_preview.is_none()
-                    && pane.should_show_bottom_input(cx)
-                    && !pane.chat.has_inline_worker(),
+                    && pane.should_show_bottom_input(cx),
                 |this| this.child(self.render_shob_input_bar(pane, false, window, cx)),
             )
     }

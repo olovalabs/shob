@@ -70,6 +70,7 @@ impl PaneChat {
 
     fn sync_worker_preview(&mut self) {
         let Some(view) = self.worker_view.as_mut() else { return };
+        if view.live_events { return; }
         let Some(tool) = self.messages.get(view.index)
             .and_then(|message| message.tool.as_ref())
             .filter(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME)
@@ -426,6 +427,7 @@ impl PaneChat {
         }
         self.cwd = Some(cwd);
         self.worker_view = None;
+        self.worker_streams.clear();
         self.bridge = Some(bridge);
         self.bridge_model = self.selected_model.clone();
         self.bridge_needs_context = true;
@@ -693,35 +695,47 @@ impl PaneChat {
     }
 
     fn invalidate_event_rows(&self, event: &agent_bridge::AgentEvent) {
+        Self::invalidate_transcript_rows(&self.messages, &self.row_cache, event);
+    }
+
+    fn invalidate_transcript_rows(
+        messages: &[Arc<ChatMessage>],
+        row_cache: &std::cell::RefCell<ChatRowCache>,
+        event: &agent_bridge::AgentEvent,
+    ) {
         use agent_bridge::AgentEvent;
         if is_task_list_event(event)
             || matches!(event, AgentEvent::Usage(_) | AgentEvent::SessionStats(_) | AgentEvent::ContextUpdate(_) | AgentEvent::Title(_))
         {
             return;
         }
-        let tail = self.messages.len().saturating_sub(1);
-        let mut cache = self.row_cache.borrow_mut();
+        let tail = messages.len().saturating_sub(1);
+        let mut cache = row_cache.borrow_mut();
         let same_stream = matches!(
-            (event, self.messages.last().map(|message| message.role)),
+            (event, messages.last().map(|message| message.role)),
             (AgentEvent::Text(_), Some(ChatRole::Assistant))
                 | (AgentEvent::Thinking(_), Some(ChatRole::Thinking))
         );
         if !same_stream {
             cache.activity = None;
         } else if matches!(event, AgentEvent::Thinking(_))
-            && self.messages[tail].streaming
+            && messages[tail].streaming
             && cache.invalidate_group_tail(tail)
         {
             return;
         }
-        let mut from = tail;
+        let mut from = if tool_replaces_placeholder(messages, event) {
+            tail.saturating_sub(1)
+        } else {
+            tail
+        };
         match event {
             AgentEvent::FileMatches { tool_id, .. } | AgentEvent::ToolDetails { tool_id, .. } |
             AgentEvent::LspResult { tool_id, .. } |
             AgentEvent::ToolDiff { tool_id, .. } | AgentEvent::ShellResult { tool_id, .. }
             | AgentEvent::Codemode { tool_id, .. } | AgentEvent::WorkerProgress { tool_id, .. }
             | AgentEvent::ToolDraft { tool_id, .. } | AgentEvent::ToolDraftAbandoned { tool_id } => {
-                if let Some(index) = self.messages.iter().rposition(|message| {
+                if let Some(index) = messages.iter().rposition(|message| {
                     message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {
                     from = from.min(index);
@@ -729,15 +743,13 @@ impl PaneChat {
             }
             AgentEvent::Done | AgentEvent::Closed => {
                 cache.invalidate_workers();
-                from = self
-                    .messages
-                    .iter()
+                from = messages.iter()
                     .rposition(|message| message.role == ChatRole::User)
                     .map_or(0, |index| index + 1);
             }
             AgentEvent::Subagents { tool_id, .. } => {
                 cache.invalidate_workers();
-                if let Some(index) = self.messages.iter().rposition(|message| {
+                if let Some(index) = messages.iter().rposition(|message| {
                     message.tool.as_ref().is_some_and(|tool| tool.id.as_ref() == Some(tool_id))
                 }) {
                     from = from.min(index);
@@ -745,8 +757,8 @@ impl PaneChat {
             }
             AgentEvent::ToolStart { id: Some(id), name, .. }
             | AgentEvent::AcpToolStart { id: Some(id), name, .. } => {
-                if let Some(index) = turn_tool_index(&self.messages, id)
-                    && self.messages[index].tool.as_ref().is_some_and(|tool| {
+                if let Some(index) = turn_tool_index(messages, id)
+                    && messages[index].tool.as_ref().is_some_and(|tool| {
                         tool.drafting || !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
                     })
                 {
@@ -754,7 +766,7 @@ impl PaneChat {
                 }
             }
             AgentEvent::ToolUpdate { id, name, .. } | AgentEvent::ToolEnd { id, name, .. } => {
-                if let Some(index) = running_chat_tool_index(&self.messages, id.as_deref(), name) {
+                if let Some(index) = running_chat_tool_index(messages, id.as_deref(), name) {
                     if index == tail && matches!(event, AgentEvent::ToolUpdate { .. })
                         && name != crate::agent_protocol::subagent_tool::NAME
                         && cache.invalidate_group_tail(index)
@@ -844,10 +856,132 @@ impl ChatRowCache {
     }
 }
 
+// Park only recent child output until its view opens. JSONL owns durable history.
+#[derive(Default)]
+struct WorkerStream {
+    messages: Vec<Arc<ChatMessage>>,
+    bytes: usize,
+}
+
+impl WorkerStream {
+    const MAX_WORKERS: usize = 32;
+    const MAX_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_ROWS: usize = 512;
+
+    fn retained_bytes(bytes: usize, messages: &[Arc<ChatMessage>], event: &agent_bridge::AgentEvent) -> usize {
+        use crate::agent_protocol::QueuedEvent;
+        use agent_bridge::AgentEvent;
+        // Shell snapshots replace their predecessor; don't charge the full output per chunk.
+        let replaced = match event {
+            AgentEvent::ToolUpdate { id, name, .. } | AgentEvent::ToolEnd { id, name, .. } => {
+                running_chat_tool_index(messages, id.as_deref(), name)
+                    .and_then(|index| messages[index].tool.as_ref())
+                    .map_or(0, |tool| tool.output.len() + tool.name.len() + tool.id.as_ref().map_or(0, String::len))
+            }
+            _ => 0,
+        };
+        bytes.saturating_sub(replaced).saturating_add(event.queued_bytes())
+    }
+
+    fn apply(messages: &mut Vec<Arc<ChatMessage>>, event: agent_bridge::AgentEvent, visible: bool) {
+        use agent_bridge::AgentEvent;
+        let (role, text) = match event {
+            AgentEvent::Text(text) => (ChatRole::Assistant, text),
+            AgentEvent::Thinking(text) => (ChatRole::Thinking, text),
+            AgentEvent::Done => return finish_chat_streaming(messages),
+            event => return apply_chat_event(messages, event, chat_timestamp_ms(), visible),
+        };
+        if append_chat_stream_delta(messages, role, &text, true) { return; }
+        if let Some(last) = messages.last_mut().filter(|m| m.streaming && m.role == role) {
+            // Unopened workers need no Markdown layout until selected.
+            Arc::make_mut(last).text.push_str(&text);
+            return;
+        }
+        finish_chat_streaming(messages);
+        let mut message = ChatMessage::new(role, text);
+        message.source_timestamp = chat_timestamp_ms();
+        message.streaming = true;
+        if visible { refresh_stream_view(&mut message, true); }
+        messages.push(Arc::new(message));
+    }
+}
+
+impl PaneChat {
+    fn park_worker_view(&mut self) {
+        if let Some(view) = self.worker_view.take()
+            && self.running && view.live_events && self.worker_streams.len() < WorkerStream::MAX_WORKERS
+        {
+            let stream = if view.live_bytes <= WorkerStream::MAX_BYTES && view.messages.len() <= WorkerStream::MAX_ROWS {
+                WorkerStream { messages: view.messages, bytes: view.live_bytes }
+            } else {
+                WorkerStream { messages: Vec::new(), bytes: usize::MAX }
+            };
+            self.worker_streams.insert(view.id, stream);
+        }
+    }
+
+    fn apply_worker_event(&mut self, id: String, event: agent_bridge::AgentEvent) -> bool {
+        let start = crate::stream_timing::enabled().then(std::time::Instant::now);
+        let selected = if let Some(view) = self.worker_view.as_mut().filter(|view| view.accepts_events && view.id == id) {
+            if !view.live_events {
+                // Stop the historical loader before accepting the first live frame.
+                view._load.take();
+                view.live_events = true;
+                if matches!(event, agent_bridge::AgentEvent::WorkerPrompt(_)) {
+                    view.messages.clear();
+                    view.invalidate_message_row(0);
+                }
+            }
+            if matches!(event, agent_bridge::AgentEvent::Done) {
+                view.invalidate_message_row(view.messages.len().saturating_sub(1));
+            } else {
+                Self::invalidate_transcript_rows(&view.messages, &view.row_cache, &event);
+            }
+            view.live_bytes = WorkerStream::retained_bytes(view.live_bytes, &view.messages, &event);
+            WorkerStream::apply(&mut view.messages, event, true);
+            true
+        } else {
+            if self.worker_streams.len() >= WorkerStream::MAX_WORKERS && !self.worker_streams.contains_key(&id) {
+                return false;
+            }
+            let stream = self.worker_streams.entry(id).or_default();
+            stream.bytes = WorkerStream::retained_bytes(stream.bytes, &stream.messages, &event);
+            if stream.bytes > WorkerStream::MAX_BYTES || stream.messages.len() >= WorkerStream::MAX_ROWS {
+                // Once evicted, reopen from the complete saved transcript, not a partial suffix.
+                stream.messages.clear();
+                stream.bytes = usize::MAX;
+            } else {
+                WorkerStream::apply(&mut stream.messages, event, false);
+            }
+            false
+        };
+        if let Some(start) = start {
+            crate::stream_timing::record_since("ui.worker.apply", start);
+        }
+        selected
+    }
+
+    fn finish_worker_streams(&mut self) {
+        self.worker_streams.clear();
+        if let Some(view) = self.worker_view.as_mut() {
+            view.accepts_events = false;
+            if !view.live_events { return; }
+            view.live_events = false;
+            view.invalidate_message_row(0);
+            finish_chat_streaming(&mut view.messages);
+            finish_chat_tools(&mut view.messages);
+        }
+    }
+}
+
 impl WorkerView {
     fn new(index: usize, id: String, in_right_panel: bool, load: gpui::Task<()>) -> Self {
         let conversation_key = format!("worker-{index}-{id}");
         Self {
+            accepts_events: false,
+            live_events: false,
+            live_bytes: 0,
+            avatar: 0,
             index,
             id,
             conversation_key,
@@ -863,6 +997,30 @@ impl WorkerView {
             row_cache: Default::default(),
             _load: Some(load),
         }
+    }
+
+    fn publish_live_tail(&mut self) {
+        if let Some(last) = self.messages.last_mut().filter(|m| m.streaming) {
+            if last.stream.is_none() {
+                refresh_stream_view(Arc::make_mut(last), true);
+            } else {
+                publish_chat_stream(last);
+            }
+        }
+    }
+
+    fn live_row<'a>(&self, messages: &'a [Arc<ChatMessage>]) -> Option<subagent_chat::Row<'a>> {
+        if !self.live_events { return None; }
+        let tool = messages.get(self.index)?.tool.as_ref()?;
+        let slot = tool.workers.iter().position(|worker| worker.id == self.id)?;
+        let worker = &tool.workers[slot];
+        Some(subagent_chat::Row {
+            index: self.index,
+            avatar: self.avatar,
+            order: *tool.worker_order.get(slot)?,
+            worker,
+            result: worker.result.as_deref(),
+        })
     }
 
     fn sync_preview(&mut self, text: Option<&str>, position: Option<(u32, usize)>) {

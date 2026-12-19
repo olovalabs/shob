@@ -352,7 +352,9 @@ impl Log {
         // and final tool result are durable, not repeated copies of the live tail.
         if matches!(
             event,
-            AgentEvent::WorkerProgress { .. }
+            AgentEvent::WorkerEvent { .. }
+                | AgentEvent::WorkerPrompt(_)
+                | AgentEvent::WorkerProgress { .. }
                 | AgentEvent::ToolDraft { .. }
                 | AgentEvent::ToolDraftAbandoned { .. }
                 | AgentEvent::NativePlanState { .. }
@@ -549,8 +551,11 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
             diagnostics: diagnostics.clone(),
             image: None,
         },
-        AgentEvent::ToolDraft { .. } | AgentEvent::ToolDraftAbandoned { .. } => {
-            unreachable!("drafts are not logged")
+        AgentEvent::WorkerEvent { .. }
+        | AgentEvent::WorkerPrompt(_)
+        | AgentEvent::ToolDraft { .. }
+        | AgentEvent::ToolDraftAbandoned { .. } => {
+            unreachable!("transient events are not logged")
         }
         AgentEvent::FileMatches { .. }
         | AgentEvent::LspResult { .. }
@@ -1068,6 +1073,7 @@ fn read_snapshot(file: &mut File, len: u64, max_bytes: u64) -> io::Result<String
 fn normalize_replay(messages: &mut [Arc<ChatMessage>]) {
     for message in messages {
         debug_assert!(!message.streaming && message.stream.is_none());
+        crate::subagent_chat::interrupt_workers(message);
         if message
             .tool
             .as_ref()
@@ -1076,11 +1082,6 @@ fn normalize_replay(messages: &mut [Arc<ChatMessage>]) {
         {
             tool.state = ToolState::Unknown;
             tool.expanded = false;
-            if tool.name == crate::agent_protocol::subagent_tool::NAME {
-                tool.workers
-                    .iter_mut()
-                    .for_each(crate::subagent_chat::Worker::mark_interrupted);
-            }
         }
     }
 }

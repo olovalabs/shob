@@ -27,6 +27,7 @@ import type { LocalProtocolOptions } from "../internal-urls";
 import type { DaemonCompletionEvent } from "../daemon/protocol";
 import { LspTool } from "../lsp/tool";
 import type { MCPManagerApi, MCPToolScope } from "../mcp";
+import type { RpcSubagentHost } from "../modes/runtime-init";
 import { MEMORY_BACKEND_TOOL_NAMES } from "../memory-backend/tool-names";
 import type { MnemopiSessionState } from "../native-memory/state";
 import type { PlanModeState } from "../plan-mode/state";
@@ -311,6 +312,7 @@ export interface ToolSession {
 	 * root session's traffic.
 	 */
 	subagentEventBus?: EventBus;
+	subagentHost?: RpcSubagentHost;
 	/** Output schema for structured completion (subagents). */
 	outputSchema?: unknown;
 	/** Enforcement policy for {@link outputSchema}; defaults to legacy permissive behavior. */

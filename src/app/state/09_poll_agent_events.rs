@@ -100,7 +100,7 @@ impl AppState {
         })?;
         let save_history = self.settings.restore.agent_history;
         let chat = &mut self.pane_mut(id)?.chat;
-        if !chat.view_visible.get() || chat.has_inline_worker() {
+        if !chat.view_visible.get() {
             return None;
         }
         let start = crate::stream_timing::enabled().then(std::time::Instant::now);
@@ -109,12 +109,21 @@ impl AppState {
             crate::stream_timing::record_since("ui.drain", start);
         }
         let previous = chat.messages.len();
-        let received = !events.is_empty();
+        let mut received = false;
         let mut provider_changed = false;
         let mut display_changed = false;
+        let mut worker_changed = false;
         for event in events {
+            if let agent_bridge::AgentEvent::WorkerEvent { id, event } = event {
+                worker_changed |= chat.apply_worker_event(id, *event);
+                continue;
+            }
+            received = true;
             provider_changed |= chat.record_first_response_provider(&event);
             display_changed |= chat.apply_stream_delta(event, trace, save_history, !cx.reduce_motion());
+        }
+        if worker_changed {
+            chat.notify_worker_view(cx);
         }
         if display_changed {
             chat.context_counts();
@@ -236,20 +245,19 @@ impl AppState {
                     if let Some(mut bridge) = pane.chat.bridge.take() {
                         let mut content_changed = false;
                         let mut worker_changed = false;
-                        let previous = pane.chat.requests.len();
-                        pane.chat.requests.retain(agent_interaction::Request::alive);
-                        pane.chat.requests.extend(bridge.poll_requests());
+                        let requests_changed = agent_interaction::update_requests(
+                            &mut pane.chat.requests,
+                            bridge.poll_requests(),
+                        );
                         if !pane.chat.requests.is_empty() {
-                            if pane.chat.status != SessionStatus::Blocked
-                                || previous != pane.chat.requests.len()
-                            {
+                            if pane.chat.status != SessionStatus::Blocked || requests_changed {
                                 pane.chat.status = SessionStatus::Blocked;
                                 changed = true;
                                 if !pane.chat.thread_waiters.is_empty() {
                                     coordination_events.push((pane.id, false));
                                 }
                             }
-                        } else if previous != 0 {
+                        } else if requests_changed {
                             if pane.chat.running && pane.chat.status == SessionStatus::Blocked {
                                 pane.chat.status = SessionStatus::Working;
                             }
@@ -262,6 +270,10 @@ impl AppState {
                         crate::stream_timing::record_since("ui.drain", drain_start);
                         let previous_messages = pane.chat.messages.len();
                         for event in drained {
+                            if let agent_bridge::AgentEvent::WorkerEvent { id, event } = event {
+                                worker_changed |= pane.chat.apply_worker_event(id, *event);
+                                continue;
+                            }
                             if matches!(event, agent_bridge::AgentEvent::Text(_) | agent_bridge::AgentEvent::Thinking(_)) {
                                 content_changed = true;
                                 let provider_changed = pane.chat.record_first_response_provider(&event);
@@ -286,7 +298,7 @@ impl AppState {
                                         if let Some(index) = finish_worked_turn(&mut pane.chat.messages, event_at) {
                                             pane.chat.invalidate_message_row(index);
                                         }
-                                        finish_chat_tools(&mut pane.chat.messages);
+                                        finish_turn_tools(&mut pane.chat.messages, false);
                                         finish_chat_streaming(&mut pane.chat.messages);
                                         if save_history && let Some(log) = pane.chat.conversation.as_mut() {
                                             log.append_user_at(&prompt, event_at);
@@ -337,7 +349,8 @@ impl AppState {
                                     .take_while(|message| message.role != ChatRole::User)
                                     .filter_map(|message| message.tool.as_ref())
                                     .find(|tool| tool.id.as_ref() == Some(tool_id))
-                                    .is_some_and(|tool| tool.workers == *workers)
+                                    .is_some_and(|tool| tool.workers == *workers
+                                        || matches!(workers.as_slice(), [worker] if tool.workers.contains(worker)))
                             {
                                 continue;
                             }
@@ -394,6 +407,7 @@ impl AppState {
                                 agent_bridge::AgentEvent::Done
                                 | agent_bridge::AgentEvent::Closed => {
                                     pane.chat.requests.clear();
+                                    pane.chat.finish_worker_streams();
                                 }
                                 _ => {}
                             }
@@ -516,10 +530,10 @@ impl AppState {
                             pane.chat.context_counts();
                             changed |= (previous_messages == 0 || context_owner == Some(pane.id))
                                 && pane.chat.messages.len() != previous_messages;
-                            if worker_changed {
-                                pane.chat.sync_worker_preview();
-                                pane.chat.notify_worker_view(cx);
-                            }
+                        }
+                        if worker_changed {
+                            pane.chat.sync_worker_preview();
+                            pane.chat.notify_worker_view(cx);
                         }
                         if !pane.chat.bridge_needs_context
                             && let Some(id) = bridge.session_id()

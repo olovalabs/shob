@@ -69,6 +69,7 @@ impl Worker {
     pub fn mark_interrupted(&mut self) {
         if matches!(self.status_label(), "Starting" | "Running") {
             self.status = "interrupted".to_owned();
+            self.activity = None;
         }
     }
 
@@ -82,8 +83,10 @@ impl Worker {
             .zip(next.transcript.as_ref())
             .is_some_and(|(previous, next)| previous != next);
         if new_transcript || !self.finished() || next.finished() {
+            if new_transcript || next.activity.is_some() || self.finished() != next.finished() {
+                self.activity.clone_from(&next.activity);
+            }
             self.status.clone_from(&next.status);
-            self.activity.clone_from(&next.activity);
         }
         if next.transcript.is_some() {
             self.transcript.clone_from(&next.transcript);
@@ -169,21 +172,53 @@ fn task_entries(details: &Value) -> &[Value] {
 }
 
 fn activity(entry: &Value) -> Option<String> {
-    let step = [
-        "currentToolIntent",
-        "stage",
-        "currentTool",
-        "lastIntent",
-        "description",
-        "task",
-    ]
-    .into_iter()
-    .find_map(|field| entry[field].as_str().filter(|text| !text.is_empty()))?;
-    let step = crate::first_line(&step[..step.floor_char_boundary(512)]);
-    let step = crate::clip_tool_text(step, 128).0;
-    match entry["completionPercent"].as_u64().filter(|n| *n <= 100) {
-        Some(percent) => Some(format!("{percent}% · {step}")),
-        None => Some(step),
+    let mut parts = Vec::new();
+    if let Some(percent) = entry["completionPercent"].as_u64().filter(|n| *n <= 100) {
+        parts.push(format!("~{percent}%"));
+    }
+    if let Some(tools) = tool_count(entry) {
+        parts.push(tools);
+    }
+    let streaming = &entry["streaming"];
+    let field = |key: &str| entry[key].as_str().filter(|text| !text.is_empty());
+    let step = ["stage", "currentToolIntent", "currentTool"]
+        .into_iter()
+        .find_map(field)
+        .or_else(|| match streaming["kind"].as_str() {
+            Some("thinking") => Some("Thinking"),
+            Some("text") => Some("Writing a response"),
+            Some("call") => streaming["intent"].as_str(),
+            _ => None,
+        });
+    let preparing = (step.is_none() && streaming["kind"] == "call")
+        .then(|| streaming["tool"].as_str())
+        .flatten()
+        .map(|tool| format!("Preparing {}", &tool[..tool.floor_char_boundary(128)]));
+    if let Some(step) = step.or(preparing.as_deref()).or_else(|| {
+        ["lastIntent", "description", "task"]
+            .into_iter()
+            .find_map(field)
+    }) {
+        let step = crate::first_line(&step[..step.floor_char_boundary(512)]);
+        parts.push(crate::clip_tool_text(step, 128).0.to_string());
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn tool_count(entry: &Value) -> Option<String> {
+    let n = entry["toolCount"].as_u64().filter(|n| *n > 0)?;
+    Some(format!("{n} {}", if n == 1 { "tool" } else { "tools" }))
+}
+
+fn outcome_stats(entry: &Value) -> Option<String> {
+    let tools = tool_count(entry);
+    let duration = entry["durationMs"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .map(crate::agent_appearance::work_duration);
+    match (tools, duration) {
+        (Some(tools), Some(duration)) => Some(format!("{tools} · {duration}")),
+        (tools, duration) => tools.or(duration),
     }
 }
 
@@ -224,6 +259,11 @@ fn collect_workers(
                 "running"
             }
         });
+        let status = if status == "started" {
+            "running"
+        } else {
+            status
+        };
         let worker = Worker {
             title: entry["label"]
                 .as_str()
@@ -234,7 +274,7 @@ fn collect_workers(
             activity: if matches!(status, "running" | "pending" | "queued") {
                 activity(entry)
             } else {
-                None
+                outcome_stats(entry)
             },
             transcript: entry["transcript"]
                 .as_str()
@@ -243,7 +283,8 @@ fn collect_workers(
                 .or_else(|| session.and_then(|path| transcript_path(path, &id))),
             result: entry["resultText"]
                 .as_str()
-                .or_else(|| entry["output"].as_str())
+                .or_else(|| entry["output"].as_str().filter(|text| !text.is_empty()))
+                .or_else(|| entry["error"].as_str())
                 .map(result_body)
                 .map(str::to_owned),
             id,
@@ -273,6 +314,19 @@ fn collect_workers(
     }
 }
 
+pub(crate) fn runtime_workers(payload: &Value, session: Option<&Path>) -> Vec<Worker> {
+    let entry = payload.get("progress").unwrap_or(payload);
+    let mut workers = Vec::new();
+    collect_workers(
+        std::slice::from_ref(entry),
+        session,
+        None,
+        &mut 128,
+        &mut workers,
+    );
+    workers
+}
+
 pub fn structured(name: &str, details: &Value, session: Option<&Path>) -> Vec<Worker> {
     let entries = if is_agent_tool(name) {
         task_entries(details)
@@ -287,6 +341,23 @@ pub fn structured(name: &str, details: &Value, session: Option<&Path>) -> Vec<Wo
     let mut workers = Vec::new();
     let mut nested_budget = 128;
     collect_workers(entries, session, None, &mut nested_budget, &mut workers);
+    // A mixed launch carries synchronous results alongside the background roster.
+    if is_agent_tool(name)
+        && details["progress"]
+            .as_array()
+            .is_some_and(|p| !p.is_empty())
+        && let Some(results) = details["results"].as_array().filter(|r| !r.is_empty())
+    {
+        let mut finished = Vec::new();
+        collect_workers(results, session, None, &mut nested_budget, &mut finished);
+        for result in finished {
+            if let Some(worker) = workers.iter_mut().find(|w| w.id == result.id) {
+                worker.update(&result);
+            } else {
+                workers.push(result);
+            }
+        }
+    }
     workers
 }
 
@@ -430,7 +501,7 @@ fn parent_has_call(path: &Path, tool_id: &str) -> bool {
     })
 }
 
-fn message_text(message: &Value, role: ChatRole) -> String {
+pub(crate) fn message_text(message: &Value, role: ChatRole) -> String {
     if role != ChatRole::Thinking
         && let Some(text) = message["content"].as_str()
     {
@@ -595,6 +666,17 @@ pub const AVATARS: &[(&str, &str)] = worker_avatars![
     "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28",
 ];
 
+pub(crate) fn interrupt_workers(message: &mut Arc<ChatMessage>) {
+    if message.tool.as_ref().is_some_and(|tool| {
+        tool.workers
+            .iter()
+            .any(|worker| matches!(worker.status_label(), "Starting" | "Running"))
+    }) {
+        let tool = Arc::make_mut(message).tool.as_mut().unwrap();
+        tool.workers.iter_mut().for_each(Worker::mark_interrupted);
+    }
+}
+
 pub struct Row<'a> {
     pub index: usize,
     pub avatar: usize,
@@ -619,7 +701,17 @@ pub fn rows<M: std::ops::Deref<Target = ChatMessage>>(messages: &[M]) -> Vec<Row
             let key = (scope, worker.id.as_str());
             let slot = *indices.entry(key).or_insert(rows.len());
             if let Some(row) = rows.get_mut(slot) {
-                if !row.worker.finished() || worker.finished() {
+                // A stale wait snapshot is marked interrupted when its parent settles.
+                // It cannot undo a real outcome or mask richer live launch progress.
+                let replace = if worker.finished() {
+                    !row.worker.finished() || worker.status != "interrupted"
+                } else {
+                    !row.worker.finished()
+                        && (worker.activity.is_some()
+                            || row.worker.activity.is_none()
+                            || row.worker.status_label() == "Starting")
+                };
+                if replace {
                     row.worker = worker;
                     if row.order.end.is_none() {
                         row.order.end = order.end;
@@ -706,7 +798,7 @@ mod tests {
             }]}),
             Some(Path::new("/sessions/root.jsonl")),
         );
-        assert_eq!(workers[1].activity.as_deref(), Some("65% · Checking"));
+        assert_eq!(workers[1].activity.as_deref(), Some("~65% · Checking"));
         assert!(workers[1].result.is_none());
         let mut order = workers.iter().map(WorkerOrder::new).collect();
         update_workers(
@@ -725,6 +817,63 @@ mod tests {
         assert_eq!(workers[1].status_label(), "Failed");
         assert_eq!(workers[1].result.as_deref(), Some("Test failed"));
         assert!(workers[1].activity.is_none());
+    }
+
+    #[test]
+    fn stale_wait_cannot_replace_launch_progress_or_completion_on_settlement() {
+        let mut messages = Vec::new();
+        for (tool, entry) in [
+            (
+                "launch",
+                json!({"id":"A","status":"running","completionPercent":42,"toolCount":3,"stage":"Testing"}),
+            ),
+            ("wait", json!({"id":"A","status":"running"})),
+            (
+                "launch",
+                json!({"id":"A","status":"completed","durationMs":12500,"toolCount":4}),
+            ),
+            ("launch", json!({"id":"A","status":"completed"})),
+        ] {
+            push_chat_event(
+                &mut messages,
+                AgentEvent::Subagents {
+                    tool_id: tool.into(),
+                    workers: runtime_workers(&entry, None),
+                },
+            );
+            if tool == "wait" {
+                assert_eq!(
+                    rows(&messages)[0].worker.activity.as_deref(),
+                    Some("~42% · 3 tools · Testing")
+                );
+            }
+        }
+        crate::finish_chat_tools(&mut messages);
+        let workers = rows(&messages);
+        assert_eq!(workers[0].worker.status_label(), "Completed");
+        assert_eq!(workers[0].worker.activity.as_deref(), Some("4 tools · 12s"));
+        assert_eq!(
+            activity(&json!({"completionPercent":0})).as_deref(),
+            Some("~0%")
+        );
+        assert_eq!(
+            activity(&json!({"streaming":{"kind":"call","tool":"read"}})).as_deref(),
+            Some("Preparing read")
+        );
+    }
+
+    #[test]
+    fn mixed_task_keeps_the_finished_error_and_the_live_sibling() {
+        let workers = structured(
+            "task",
+            &json!({"progress":[{"id":"A","status":"pending"},{"id":"B","status":"running"}],
+                "results":[{"id":"A","exitCode":1,"error":"Write denied","output":""}]}),
+            None,
+        );
+        assert_eq!(workers.len(), 2);
+        assert_eq!(workers[0].status_label(), "Failed");
+        assert_eq!(workers[0].result.as_deref(), Some("Write denied"));
+        assert_eq!(workers[1].status_label(), "Running");
     }
 
     #[test]

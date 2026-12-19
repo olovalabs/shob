@@ -313,17 +313,15 @@ impl AppState {
                                                 .child(self.render_agent_chat(pane, _window, cx)),
                                         )
                                     })
-                                    .when(!pane.chat.has_inline_worker(), |content| {
-                                        content.child(
-                                            div()
-                                                .w_full()
-                                                .flex_shrink_0()
-                                                .when(ascii_welcome && !appearance::current(cx).full_width, |bar| {
-                                                    bar.max_w(px(688.0))
-                                                })
-                                                .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
-                                        )
-                                    }),
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .flex_shrink_0()
+                                            .when(ascii_welcome && !appearance::current(cx).full_width, |bar| {
+                                                bar.max_w(px(688.0))
+                                            })
+                                            .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
+                                    ),
                             )
                             .when(
                                 info_visible

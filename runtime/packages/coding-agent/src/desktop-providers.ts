@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { ModelRegistry } from "./config/model-registry";
+import { ModelsConfigFile } from "./config/models-config";
 import { Settings } from "./config/settings";
 import { discoverSessionAuthStorage } from "./session/auth-broker-config";
 import { PROVIDER_REGISTRY, getProviderDefinition } from "@shob/ai/registry";
@@ -332,18 +333,21 @@ async function run(input) {
         if (request.action === "oauth" || request.action === "api_key") {
             return await login(request, input, registry, storage);
         }
-        if (registry.getError()) return configError;
-        const file = join(getAgentDir(), "models.yml");
+        const file = registry.modelsConfigPath();
         const path = fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ? fs.realpathSync(file) : file;
         if (request.action !== "catalog") {
+            if (registry.getError()) return configError;
             return await withFileLock(path, async () => {
                 await storage.credentials.poll();
                 return edit(request, readConfig(path), storage);
             });
         }
-        await migrate(path, storage);
+        // The registry retains usable entries on validation errors. Never migrate or
+        // reparse rejected YAML as raw provider metadata, or expose raw diagnostics.
+        if (!registry.getError()) await migrate(path, storage);
         await registry.refresh((process.env.SHOB_OFFLINE ?? process.env.PI_OFFLINE) ? "offline" : "online-if-uncached");
-        return catalog(registry, storage, readConfig(path).data.providers);
+        const providers = ModelsConfigFile.relocate(file).load()?.providers ?? {};
+        return { ...catalog(registry, storage, providers), configWarning: !!registry.getError() };
     } finally {
         storage.close();
     }

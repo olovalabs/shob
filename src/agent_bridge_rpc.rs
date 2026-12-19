@@ -942,6 +942,7 @@ impl RpcAgentBridge {
                 let mut accounting = SessionAccounting::default();
                 let mut run = RpcTurn::default();
                 let mut completion = worker_rpc::Completion::default();
+                let mut workers = worker_rpc::WorkerStreams::default();
                 let mut chunks = worker_rpc::Chunks::default();
                 let mut stats_pending = !installed;
                 let mut refresh_stats = false;
@@ -984,12 +985,15 @@ impl RpcAgentBridge {
                     let parse_start = crate::stream_timing::enabled().then(std::time::Instant::now);
                     if !first_record
                         && !chunks.in_progress()
-                        && let Some(event) = stream_delta(&line)
+                        && let Some(event) =
+                            stream_delta(&line, (!installed).then_some(&mut workers))
                     {
                         if let Some(start) = parse_start {
                             crate::stream_timing::record_since("bridge.rpc.decode", start);
                         }
-                        run.observe_delta(&event);
+                        if !matches!(event, AgentEvent::WorkerEvent { .. }) {
+                            run.observe_delta(&event);
+                        }
                         if !emit_delta(&reader_events, trace_id, event) {
                             break None;
                         }
@@ -1355,7 +1359,8 @@ impl RpcAgentBridge {
                                 cancelled,
                             ) {
                                 Ok(Some(events)) => events,
-                                Ok(None) => worker_rpc::tools(&record, session_file.as_deref())
+                                Ok(None) => workers
+                                    .decode(&record, session_file.as_deref())
                                     .unwrap_or_else(|| {
                                         run.decode(&record, response_model.as_ref())
                                     }),
@@ -1376,6 +1381,7 @@ impl RpcAgentBridge {
                                     continue;
                                 }
                                 if !installed {
+                                    workers.clear();
                                     turns_since_stats = turns_since_stats.saturating_add(1);
                                     // Totals scan the full session; live deltas cover ordinary turns.
                                     if turns_since_stats >= 8 && !stats_pending {
@@ -1418,7 +1424,9 @@ impl RpcAgentBridge {
                                 continue;
                             }
                             match &event {
-                                AgentEvent::Text(_) | AgentEvent::Thinking(_) => {
+                                AgentEvent::Text(_)
+                                | AgentEvent::Thinking(_)
+                                | AgentEvent::WorkerEvent { .. } => {
                                     if !emit_delta(&reader_events, trace_id, event) {
                                         break;
                                     }
@@ -1894,13 +1902,26 @@ fn request_session_stats(writer: &AgentWriter) -> Result<(), String> {
 
 // Pi's full projection repeats the accumulated answer twice. Skip both
 // snapshots without constructing a JSON tree or copying the delta again.
-fn stream_delta(line: &str) -> Option<AgentEvent> {
-    if !line.starts_with(r#"{"type":"message_update","#) {
-        return None;
+fn stream_delta(line: &str, workers: Option<&mut worker_rpc::WorkerStreams>) -> Option<AgentEvent> {
+    #[derive(serde::Deserialize)]
+    struct Frame {
+        payload: Payload,
+    }
+    #[derive(serde::Deserialize)]
+    struct Payload {
+        id: String,
+        event: Update,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Message {
+        MessageUpdate,
     }
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Update {
+        #[serde(rename = "type")]
+        _kind: Message,
         assistant_message_event: Delta,
         parent_tool_call_id: Option<String>,
     }
@@ -1915,15 +1936,25 @@ fn stream_delta(line: &str) -> Option<AgentEvent> {
         TextDelta,
         ThinkingDelta,
     }
-    let update: Update = serde_json::from_str(line).ok()?;
-    if update.parent_tool_call_id.is_some() {
+    let project = |update: Update| {
+        if update.parent_tool_call_id.is_some() {
+            return None;
+        }
+        let delta = update.assistant_message_event;
+        Some(match delta.r#type {
+            Kind::TextDelta => AgentEvent::Text(delta.delta),
+            Kind::ThinkingDelta => AgentEvent::Thinking(delta.delta),
+        })
+    };
+    if line.starts_with(r#"{"type":"message_update","#) {
+        return project(serde_json::from_str(line).ok()?);
+    }
+    let workers = workers?;
+    if !line.starts_with(r#"{"type":"subagent_event","#) {
         return None;
     }
-    let delta = update.assistant_message_event;
-    Some(match delta.r#type {
-        Kind::TextDelta => AgentEvent::Text(delta.delta),
-        Kind::ThinkingDelta => AgentEvent::Thinking(delta.delta),
-    })
+    let Frame { payload } = serde_json::from_str(line).ok()?;
+    workers.delta(payload.id, project(payload.event)?)
 }
 
 fn emit_delta(events: &EventQueue<AgentEvent>, trace: u64, event: AgentEvent) -> bool {
@@ -1945,8 +1976,12 @@ fn emit_delta(events: &EventQueue<AgentEvent>, trace: u64, event: AgentEvent) ->
 }
 
 fn drain_stream(events: &EventQueue<AgentEvent>) -> Vec<AgentEvent> {
-    let (batch, more) =
-        events.drain_while(|event| matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_)));
+    let (batch, more) = events.drain_while(|event| {
+        matches!(
+            event,
+            AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::WorkerEvent { .. }
+        )
+    });
     if more {
         super::signal_wake();
     }
@@ -2190,16 +2225,33 @@ mod model_control_tests {
         let full = r#"{"type":"message_update","message":{"content":"prefix hello"},"assistantMessageEvent":{"type":"text_delta","partial":{"text":"prefix hello"},"delta":"hello\n\u2728"}}"#;
         let thinking = r#"{"type":"message_update","assistantMessageEvent":{"delta":"why","type":"thinking_delta"}}"#;
         let nested = r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"child"},"parentToolCallId":"nested"}"#;
-        assert!(stream_delta(nested).is_none());
+        assert!(stream_delta(nested, None).is_none());
         queue
-            .send_blocking(stream_delta(thinking).unwrap())
+            .send_blocking(stream_delta(thinking, None).unwrap())
             .unwrap();
-        queue.send_blocking(stream_delta(full).unwrap()).unwrap();
+        queue
+            .send_blocking(stream_delta(full, None).unwrap())
+            .unwrap();
+        let child = r#"{"type":"subagent_event","payload":{"id":"A","event":{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"hi"}}}}"#;
+        let mut workers = worker_rpc::WorkerStreams::default();
+        assert!(stream_delta(child, None).is_none());
+        queue
+            .send_blocking(stream_delta(child, Some(&mut workers)).unwrap())
+            .unwrap();
+        let end = json!({"type":"subagent_event","payload":{"id":"A","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}}});
+        for event in workers.decode(&end, None).unwrap() {
+            queue.send_blocking(event).unwrap();
+        }
         queue.send_blocking(AgentEvent::Done).unwrap();
-        queue.send_blocking(stream_delta(full).unwrap()).unwrap();
+        queue
+            .send_blocking(stream_delta(full, None).unwrap())
+            .unwrap();
         assert!(matches!(
             &drain_stream(&queue)[..],
-            [AgentEvent::Thinking(a), AgentEvent::Text(b)] if a == "why" && b == "hello\n\u{2728}"
+            [AgentEvent::Thinking(a), AgentEvent::Text(b), AgentEvent::WorkerEvent { id, event: delta }, AgentEvent::WorkerEvent { event: done, .. }]
+                if a == "why" && b == "hello\n\u{2728}" && id == "A"
+                    && matches!(&**delta, AgentEvent::Text(text) if text == "hi")
+                    && matches!(&**done, AgentEvent::Done)
         ));
         assert!(drain_stream(&queue).is_empty());
         assert!(matches!(

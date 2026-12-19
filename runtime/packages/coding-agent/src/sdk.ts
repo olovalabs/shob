@@ -935,6 +935,8 @@ export interface CreateAgentSessionOptions {
 	 * @internal
 	 */
 	preloadedPreparedExtensions?: readonly PreparedExtension[];
+	/** Desktop approval transport and mandatory extensions shared by this session tree. */
+	subagentHost?: ToolSession["subagentHost"];
 	/**
 	 * Pre-discovered custom-tool source paths from `.omp/tools/`, `.claude/tools/`,
 	 * plugins, etc. When provided, the filesystem-scan inside
@@ -2920,6 +2922,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					? toolRepoContext.repoRoot
 					: undefined,
 			effectiveExtensionRoots: buildSessionExtensionRoots,
+			subagentHost: options.subagentHost,
 			get costGate() {
 				return currentCostGate();
 			},
@@ -3504,6 +3507,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			extensionsResult = await logger.time("loadExtensions", loadExtensions, extensionPaths, cwd, eventBus);
 			for (const { path, error } of extensionsResult.errors) {
 				logger.error("Failed to load extension", { path, error });
+			}
+		}
+		// Worker imports and isolated discovery can fail independently of the root's handshake.
+		for (const file of options.subagentHost?.requiredExtensions ?? []) {
+			if (!extensionsResult.extensions.some(extension => extension.resolvedPath === file)) {
+				throw new Error(`Failed to load desktop extension: ${file}`);
 			}
 		}
 		// Forward the source-path list (NOT the loaded instances) so subagents

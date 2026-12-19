@@ -817,6 +817,7 @@ function buildExecutorOptions(
 		signal: request.signal,
 		eventBus: session.eventBus,
 		subagentEventBus: session.subagentEventBus,
+		subagentHost: session.subagentHost,
 		onProgress: request.onProgress,
 		onToolResult: request.onToolResult,
 		onWakeJob: request.onWakeJob,
