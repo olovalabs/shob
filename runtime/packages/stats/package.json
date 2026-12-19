@@ -1,6 +1,6 @@
 {
 	"name": "@shob/stats",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"description": "Local observability dashboard for omp AI usage statistics",
 	"license": "MIT",

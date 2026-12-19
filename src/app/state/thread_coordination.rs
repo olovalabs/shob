@@ -17,7 +17,145 @@ struct ThreadLaunch {
     after: Option<String>,
 }
 
+#[derive(PartialEq)]
+struct ManageBinding {
+    generation: String,
+    conversation: String,
+    session: Option<String>,
+    model: Option<agent_auth::AgentModel>,
+    cwd: PathBuf,
+    trace: Option<u64>,
+}
+
+struct HistoryBranch {
+    session: String,
+    draft: Option<String>,
+    attachments: Vec<attachments::AttachedFile>,
+    rows: Vec<(bool, String)>,
+    clipped: bool,
+}
+
 impl AppState {
+    fn management_binding(&self, pane_id: usize) -> Result<(ManageBinding, bool), String> {
+        let pane = self
+            .pane_ref(pane_id)
+            .filter(|pane| Self::thread_pane_is_chat(pane) && !pane.chat.has_inline_worker())
+            .filter(|_| !self.clear_data_running && self.thread_is_open(pane_id))
+            .ok_or("That chat is unavailable. Return to the parent chat if viewing a worker.")?;
+        let chat = &pane.chat;
+        if chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
+            return Err("This panel requires the bundled agent.".into());
+        }
+        let cwd = self.agent_working_directory(pane);
+        let ready = !chat.auth_refresh_pending
+            && chat.cwd.as_ref() == Some(&cwd)
+            && chat.bridge_model == chat.selected_model
+            && chat.bridge.as_ref().is_some_and(ModelBridge::worker_available);
+        Ok((
+            ManageBinding {
+                generation: pane.generation.clone(),
+                conversation: chat.conversation_key.clone(),
+                session: chat.shob_session_id.clone(),
+                model: chat.selected_model.clone(),
+                cwd,
+                trace: chat.bridge.as_ref().map(ModelBridge::trace_id),
+            },
+            ready,
+        ))
+    }
+
+    fn connect_management(
+        &mut self,
+        pane_id: usize,
+        expected: ManageBinding,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (current, ready) = self.management_binding(pane_id)?;
+        if current != expected {
+            return Err("This chat changed. Refresh and review the connection again.".into());
+        }
+        if ready {
+            return Ok(());
+        }
+        let pane = self.pane_ref(pane_id).unwrap();
+        if pane.chat.running || pane.chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting) {
+            return Err("Wait for the current turn to finish before reconnecting.".into());
+        }
+        if self.native_warmup.as_ref().is_some_and(|warm| warm.pane_id == pane_id) {
+            self.native_warmup = None;
+        }
+        // A parked worker cannot accept panel queries before the prompt activation handshake.
+        self.pane_mut(pane_id).unwrap().chat.ensure_agent(current.cwd, None)?;
+        cx.notify();
+        Ok(())
+    }
+
+    fn adopt_history_branch(
+        &mut self,
+        pane_id: usize,
+        expected: ManageBinding,
+        branch: HistoryBranch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.management_binding(pane_id)?.0 != expected {
+            return Err("This chat changed before the branch could be opened.".into());
+        }
+        let source = self.pane_ref(pane_id).unwrap();
+        let prefix = if branch.draft.is_some() { "Rewind" } else { "Fork" };
+        let title = source.chat.conversation_title().unwrap_or(&source.title);
+        let launch = ThreadLaunch {
+            title: format!("{prefix}: {}", thread_tools::clip(title, 158 - prefix.len())),
+            prompt: None,
+            model: expected.model,
+            cwd: expected.cwd,
+            origin: ThreadOrigin {
+                parent: source.uid.clone(),
+                permission: source.chat.permission_mode,
+                seed: None,
+                relation: ThreadRelation::Fork,
+            },
+            after: None,
+        };
+        let (id, _) = self.launch_thread(pane_id, launch, cx)?;
+        let save_history = self.settings.restore.agent_history;
+        let pane = self.pane_mut(id).unwrap();
+        pane.chat.shob_session_id = Some(branch.session);
+        pane.attachments = branch.attachments;
+        if let Some(draft) = branch.draft {
+            pane.chat.agent_draft = draft.clone();
+            pane.restore_draft = Some(draft);
+        }
+        if save_history {
+            pane.chat.conversation = Some(conversations::Log::open(&pane.uid, &pane.chat.conversation_key));
+        }
+        let messages = branch.clipped.then(|| {
+            (ChatRole::Status, "Earlier history is retained in the agent journal. Showing a recent excerpt.".into())
+        }).into_iter().chain(branch.rows.into_iter().map(|(user, text)| {
+            (if user { ChatRole::User } else { ChatRole::Assistant }, text)
+        }));
+        for (role, text) in messages {
+            if let Some(log) = &mut pane.chat.conversation {
+                log.append_local(role, &text);
+            }
+            pane.chat.messages.push(Arc::new(ChatMessage::new(role, text)));
+        }
+        pane.chat.context_counts();
+        if self.focused_pane_id == Some(pane_id) {
+            if !self.active_session().is_some_and(|session| session.kind == SessionKind::Agent) {
+                window.close_dialog(cx);
+            }
+            self.open_thread_pane(id, window, cx);
+            if self.pane_ref(id).is_some_and(|pane| pane.input_state.is_none()) {
+                self.create_pane_input(id, window, cx);
+            }
+            self.set_chat_mode(id, true, window, cx);
+        }
+        self.schedule_workspace_save(cx);
+        cx.notify();
+        Ok(())
+    }
+
     fn stop_chat_turn(&mut self, id: usize, cx: &mut Context<Self>) -> Result<bool, String> {
         let Some(pane) = self.pane_mut(id) else {
             return Ok(false);
@@ -1127,6 +1265,51 @@ mod thread_coordination_tests {
             assert_eq!(history.len(), 2);
             assert_eq!(history[0]["text"], "earlier");
             assert_eq!(history[1]["text"], "selected");
+        });
+    }
+
+    #[test]
+    fn native_rewind_saves_the_child_journal_and_unsent_draft_without_a_text_seed() {
+        let mut app = TestAppContext::new();
+        let (mut cx, state) = open_app(&mut app);
+        cx.update_window_entity(&state, |app, window, cx| {
+            let source = app.pane_mut(1).unwrap();
+            source.one_mode = true;
+            source.chat.active = true;
+            source.chat.shob_session_id = Some("original-journal".into());
+            source.chat.messages = vec![Arc::new(ChatMessage::new(
+                ChatRole::User,
+                "Interrupted request".into(),
+            ))];
+            let parent = source.uid.clone();
+            let (binding, _) = app.management_binding(1).unwrap();
+            app.adopt_history_branch(
+                1,
+                binding,
+                HistoryBranch {
+                    session: "child-journal".into(),
+                    draft: Some("Interrupted request".into()),
+                    attachments: Vec::new(),
+                    rows: Vec::new(),
+                    clipped: false,
+                },
+                window,
+                cx,
+            ).unwrap();
+            let saved = app.saved_workspace(cx);
+            let panes = saved.projects.iter().flat_map(|project| {
+                project.sessions.iter().flat_map(|session| &session.panes)
+            });
+            let child = panes
+                .into_iter()
+                .find(|pane| pane.chat.shob_session_id.as_deref() == Some("child-journal"))
+                .unwrap();
+            assert_eq!(child.agent_draft, "Interrupted request");
+            let origin = child.chat.thread_origin.as_ref().unwrap();
+            assert_eq!((origin.relation, &origin.parent, &origin.seed), (ThreadRelation::Fork, &parent, &None));
+            let source = app.pane_ref(1).unwrap();
+            assert_eq!(source.chat.shob_session_id.as_deref(), Some("original-journal"));
+            assert_eq!(source.chat.messages[0].text, "Interrupted request");
         });
     }
 

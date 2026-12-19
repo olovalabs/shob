@@ -13,6 +13,8 @@ pub struct Worker {
     pub id: String,
     pub title: String,
     pub status: String,
+    #[serde(skip)]
+    pub detached: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
     pub transcript: Option<PathBuf>,
@@ -59,6 +61,10 @@ impl Worker {
         }
     }
 
+    pub(crate) fn is_active(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "queued" | "running")
+    }
+
     fn finished(&self) -> bool {
         matches!(
             self.status_label(),
@@ -67,7 +73,7 @@ impl Worker {
     }
 
     pub fn mark_interrupted(&mut self) {
-        if matches!(self.status_label(), "Starting" | "Running") {
+        if self.is_active() {
             self.status = "interrupted".to_owned();
             self.activity = None;
         }
@@ -94,6 +100,7 @@ impl Worker {
             .zip(next.transcript.as_ref())
             .is_some_and(|(previous, next)| previous != next);
         if new_transcript || !self.finished() || next.finished() {
+            self.detached |= next.detached;
             if new_transcript || next.activity.is_some() || self.finished() != next.finished() {
                 self.activity.clone_from(&next.activity);
             }
@@ -159,9 +166,16 @@ fn activity(entry: &Value) -> Option<String> {
     }
     let streaming = &entry["streaming"];
     let field = |key: &str| entry[key].as_str().filter(|text| !text.is_empty());
-    let step = ["stage", "currentToolIntent", "currentTool"]
-        .into_iter()
-        .find_map(field)
+    let retry = entry["retryState"]["attempt"]
+        .as_u64()
+        .map(|attempt| format!("Retrying (attempt {attempt})"));
+    let step = retry
+        .as_deref()
+        .or_else(|| {
+            ["stage", "currentToolIntent", "currentTool"]
+                .into_iter()
+                .find_map(field)
+        })
         .or_else(|| match streaming["kind"].as_str() {
             Some("thinking") => Some("Thinking"),
             Some("text") => Some("Writing a response"),
@@ -204,6 +218,7 @@ fn collect_workers(
     entries: &[Value],
     session: Option<&Path>,
     parent: Option<&str>,
+    detached: bool,
     nested_budget: &mut usize,
     workers: &mut Vec<Worker>,
 ) {
@@ -249,6 +264,7 @@ fn collect_workers(
                 .unwrap_or(&id)
                 .to_owned(),
             status: status.to_owned(),
+            detached,
             activity: if matches!(status, "running" | "pending" | "queued") {
                 activity(entry)
             } else {
@@ -263,7 +279,10 @@ fn collect_workers(
                 .as_str()
                 .or_else(|| entry["output"].as_str().filter(|text| !text.is_empty()))
                 .or_else(|| entry["error"].as_str())
+                .or_else(|| entry["abortReason"].as_str())
+                .or_else(|| entry["retryFailure"]["errorMessage"].as_str())
                 .map(result_body)
+                .filter(|body| !body.is_empty())
                 .map(str::to_owned),
             id,
         };
@@ -285,6 +304,7 @@ fn collect_workers(
                 task_entries(snapshot),
                 session,
                 Some(&parent),
+                detached || snapshot["async"]["state"] == "running",
                 nested_budget,
                 workers,
             );
@@ -299,9 +319,17 @@ pub(crate) fn runtime_workers(payload: &Value, session: Option<&Path>) -> Vec<Wo
         std::slice::from_ref(entry),
         session,
         None,
+        payload["detached"] == true,
         &mut 128,
         &mut workers,
     );
+    if let Some(root) = workers.first_mut()
+        && let Some(path) = payload["sessionFile"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+    {
+        root.transcript = Some(PathBuf::from(path));
+    }
     workers
 }
 
@@ -318,7 +346,14 @@ pub fn structured(name: &str, details: &Value, session: Option<&Path>) -> Vec<Wo
     };
     let mut workers = Vec::new();
     let mut nested_budget = 128;
-    collect_workers(entries, session, None, &mut nested_budget, &mut workers);
+    collect_workers(
+        entries,
+        session,
+        None,
+        details["async"]["state"] == "running",
+        &mut nested_budget,
+        &mut workers,
+    );
     // A mixed launch carries synchronous results alongside the background roster.
     if is_agent_tool(name)
         && details["progress"]
@@ -327,7 +362,14 @@ pub fn structured(name: &str, details: &Value, session: Option<&Path>) -> Vec<Wo
         && let Some(results) = details["results"].as_array().filter(|r| !r.is_empty())
     {
         let mut finished = Vec::new();
-        collect_workers(results, session, None, &mut nested_budget, &mut finished);
+        collect_workers(
+            results,
+            session,
+            None,
+            false,
+            &mut nested_budget,
+            &mut finished,
+        );
         for result in finished {
             if let Some(worker) = workers.iter_mut().find(|w| w.id == result.id) {
                 worker.update(&result);
@@ -366,6 +408,7 @@ pub(crate) fn rpc_workers(tool_id: &str, details: &Value) -> Vec<Worker> {
                 id: format!("{tool_id}:{slot}"),
                 title: title.to_owned(),
                 status: status.to_owned(),
+                detached: false,
                 activity: None,
                 transcript: None,
                 result,
@@ -408,6 +451,7 @@ pub fn legacy(name: &str, text: &str) -> Vec<Worker> {
                 id: id.to_owned(),
                 title: id.to_owned(),
                 status: status.to_owned(),
+                detached: false,
                 activity: None,
                 transcript: None,
                 result: None,
@@ -527,6 +571,37 @@ pub struct TranscriptReader {
 
 impl TranscriptReader {
     /// Child JSONL is append-only. Tool results can also amend a previously emitted row.
+    pub(crate) fn report(transcript: &Path) -> Option<String> {
+        const LIMIT: u64 = 128 * 1024;
+        let report = transcript.with_extension("md").canonicalize().ok()?;
+        if report.parent()? != transcript.parent()?.canonicalize().ok()? || !report.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        File::open(report)
+            .ok()?
+            .take(LIMIT + 4)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let len = bytes.len();
+        let mut text = String::from_utf8(bytes)
+            .or_else(|err| {
+                let utf8 = err.utf8_error();
+                if len <= LIMIT as usize || utf8.error_len().is_some() {
+                    return Err(err);
+                }
+                let mut bytes = err.into_bytes();
+                bytes.truncate(utf8.valid_up_to());
+                String::from_utf8(bytes)
+            })
+            .ok()?;
+        if text.len() > LIMIT as usize {
+            text.truncate(text.floor_char_boundary(LIMIT as usize));
+            text.push_str("\n\n… Result truncated.");
+        }
+        (!text.trim().is_empty()).then_some(text)
+    }
+
     pub fn refresh(&mut self, path: &Path) -> Option<(usize, Vec<Arc<ChatMessage>>)> {
         const LIMIT: u64 = 16 * 1024 * 1024;
         let len = path.metadata().ok()?.len().min(LIMIT);
@@ -644,14 +719,19 @@ pub const AVATARS: &[(&str, &str)] = worker_avatars![
     "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28",
 ];
 
-pub(crate) fn interrupt_workers(message: &mut Arc<ChatMessage>) {
-    if message.tool.as_ref().is_some_and(|tool| {
-        tool.workers
-            .iter()
-            .any(|worker| matches!(worker.status_label(), "Starting" | "Running"))
-    }) {
+pub(crate) fn interrupt_workers(message: &mut Arc<ChatMessage>, include_detached: bool) {
+    let interrupt = |worker: &Worker| worker.is_active() && (include_detached || !worker.detached);
+    if message
+        .tool
+        .as_ref()
+        .is_some_and(|tool| tool.workers.iter().any(interrupt))
+    {
         let tool = Arc::make_mut(message).tool.as_mut().unwrap();
-        tool.workers.iter_mut().for_each(Worker::mark_interrupted);
+        for worker in &mut tool.workers {
+            if interrupt(worker) {
+                worker.mark_interrupted();
+            }
+        }
     }
 }
 
@@ -703,6 +783,35 @@ pub fn rows<M: std::ops::Deref<Target = ChatMessage>>(messages: &[M]) -> Vec<Row
         }
     }
     rows
+}
+
+pub(crate) fn tree(rows: &[Row<'_>]) -> Vec<(usize, usize)> {
+    let anchors: std::collections::HashMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .map(|(slot, row)| ((row.index, row.worker.id.as_str()), slot))
+        .collect();
+    let mut children = vec![Vec::new(); rows.len()];
+    let mut pending = Vec::new();
+    for (slot, row) in rows.iter().enumerate() {
+        let parent = row
+            .worker
+            .id
+            .rsplit_once('.')
+            .and_then(|(parent, _)| anchors.get(&(row.index, parent)));
+        if let Some(&parent) = parent {
+            children[parent].push(slot);
+        } else {
+            pending.push((slot, 0));
+        }
+    }
+    pending.reverse();
+    let mut ordered = Vec::with_capacity(rows.len());
+    while let Some((slot, depth)) = pending.pop() {
+        ordered.push((slot, depth));
+        pending.extend(children[slot].iter().rev().map(|&child| (child, depth + 1)));
+    }
+    ordered
 }
 
 #[cfg(test)]

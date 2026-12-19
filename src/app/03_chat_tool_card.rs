@@ -106,9 +106,10 @@ fn chat_tool_card(
             tool_sources::render(target, index, tool, tokens, host)
                 .or_else(|| tool_execution::render(target, index, tool, tokens, host))
         }).flatten();
-        let image = tool_rich::image(tool, index, tokens, host);
-        if rich.is_some() || image.is_some() {
-            card = card.children(rich).children(image);
+        let structured = tool_rich::structured(tool, tokens);
+        let images = tool_rich::images(tool, index, tokens, host);
+        if rich.is_some() || structured.is_some() || images.is_some() {
+            card = card.children(rich).children(structured).children(images);
             if !tool.output.is_empty() {
                 card = card.child(tool_detail_button(
                     tool_activity_row(tokens).pl(px(22.)).text_size(px(12.)).child("Raw output"),
@@ -670,7 +671,7 @@ fn update_chat_tool(
             if tool.display.activity() == ToolActivity::Shell {
                 tool.tests = tool_execution::test_counts(&tool.output);
             }
-            tool.auto_expand(tool.image.is_some());
+            tool.auto_expand(!tool.images.is_empty() || tool.structured.is_some());
         }
         if state != ToolState::Running && let Some(report) = tool.lsp_report.as_deref() {
             tool.lsp_report = report.finish(&tool.output, state == ToolState::Failed).map(Arc::new);
@@ -697,7 +698,8 @@ fn update_chat_tool(
                 file_matches,
                 lsp_report: None,
                 diagnostics: Arc::default(),
-                image: None,
+                structured: None,
+                images: Arc::default(),
                 shell: None,
                 workers,
                 worker_position,
@@ -1073,7 +1075,7 @@ fn finish_turn_tools(messages: &mut [Arc<ChatMessage>], settled: bool) {
         .take_while(|message| message.role != ChatRole::User)
     {
         if settled {
-            subagent_chat::interrupt_workers(message);
+            subagent_chat::interrupt_workers(message, false);
         }
         if message
             .tool
@@ -1181,7 +1183,8 @@ fn push_running_tool(
             file_matches: None,
             lsp_report: None,
             diagnostics: Arc::default(),
-            image: None,
+            structured: None,
+            images: Arc::default(),
             shell: None,
             workers: Vec::new(),
             worker_position: None,
@@ -1342,13 +1345,16 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             }
             return;
         }
-        agent_bridge::AgentEvent::ToolDetails { tool_id, diagnostics, image } => {
+        agent_bridge::AgentEvent::ToolDetails { tool_id, diagnostics, structured, images } => {
             if let Some(index) = turn_tool_index(messages, &tool_id)
                 && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
             {
                 tool.diagnostics = diagnostics.into();
-                if let Some(image) = image {
-                    tool.image = Some(Arc::downgrade(&image));
+                tool.structured = structured.map(Arc::new);
+                if !images.is_empty() {
+                    tool.images = images.iter().map(Arc::downgrade).collect();
+                }
+                if !tool.images.is_empty() || tool.structured.is_some() {
                     tool.auto_expand(true);
                 }
             }
@@ -1908,6 +1914,10 @@ struct WorkerView {
     messages: Vec<Arc<ChatMessage>>,
     last_saved_reply: Option<usize>,
     preview_position: Option<(u32, usize)>,
+    saved_result: Option<String>,
+    show_result: bool,
+    cancellation: Option<WorkerCancellation>,
+    _cancel: Option<gpui::Task<()>>,
     expanded: HashSet<usize>,
     full_output: HashSet<usize>,
     toggled_rows: HashSet<ChatRowKey>,
@@ -2127,7 +2137,9 @@ struct WorkedRange { has_workers: bool, start: usize, end: usize, answer: Option
 impl WorkedRange {
     fn visible_when_folded(self, index: usize, message: &ChatMessage) -> bool {
         self.answer == Some(index) || message.role == ChatRole::Plan
-            || message.tool.as_ref().and_then(|tool| tool.image.as_ref()).is_some_and(|image| image.strong_count() > 0)
+            || message.tool.as_ref().is_some_and(|tool| {
+                tool.structured.is_some() || tool.images.iter().any(|image| image.strong_count() > 0)
+            })
             || (self.has_workers && (message.role == ChatRole::Assistant
                 || message.tool.as_ref().is_some_and(|tool| !tool.workers.is_empty())))
     }

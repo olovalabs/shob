@@ -230,6 +230,8 @@ pub struct EditFileOutcome {
 	pub text:               String,
 	/// The file parsed before the edit and no longer does.
 	pub parse_regressed:    bool,
+	/// Operations rejected while the payload's others applied.
+	pub rejection:          Option<String>,
 }
 
 /// Whole-call apply outcome. `is_error` carries the model-facing failure in
@@ -765,6 +767,7 @@ impl EditSession {
 						warnings:           file.warnings,
 						text:               file.text,
 						parse_regressed:    file.parse_regressed,
+						rejection:          file.rejection,
 					})
 					.collect(),
 				is_error:   false,

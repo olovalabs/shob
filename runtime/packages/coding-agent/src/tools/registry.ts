@@ -1,4 +1,5 @@
 import type { AgentOptions, AgentTelemetryConfig, AgentTool, AgentToolContext } from "@shob/agent-core";
+import type { ThinkingLevel } from "@shob/agent-core/thinking";
 import type { ToolConversationState } from "./tool-state";
 import type { FetchImpl, ImageContent, Message, Model, ServiceTierByFamily, ToolChoice } from "@shob/ai";
 import { logger } from "@shob/utils";
@@ -111,6 +112,7 @@ import { cfgPythonInterpreter } from "../eval/settings";
 import { cfgExternalThinking } from "../session/settings";
 import { cfgGoalEnabled } from "../goals/settings";
 import { cfgLspEnabled } from "../lsp/settings";
+import { cfgMcpNamespaceThreshold } from "../mcp/settings";
 import { cfgMemoryBackend } from "../memory-backend/settings";
 import { cfgTaskMaxRecursionDepth } from "../task/settings";
 import type { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
@@ -458,6 +460,8 @@ export interface ToolSession {
 	obfuscate?: (text: string) => string;
 	/** Get the current session model object (provider/api capabilities), regardless of how it was chosen. */
 	getActiveModel?: () => Model | undefined;
+	/** The session's effective thinking level (the resolved level under `auto`); subagent spawns never exceed it. */
+	getThinkingLevel?: () => ThinkingLevel | undefined;
 	/** Get the session's live per-family service tiers (undefined = none). Source of truth for subagent `tier.subagent: inherit`. */
 	getServiceTierByFamily?: () => ServiceTierByFamily | undefined;
 	/**
@@ -524,6 +528,8 @@ export interface ToolSession {
 	) => TodoApplyOutcome | Promise<TodoApplyOutcome>;
 	/** Active workpool items whose incremental yields complete the current turn. */
 	getWorkPoolYieldItems?: () => readonly WorkPoolYieldItem[];
+	/** A workpool worker for the session's whole life, batch active or not; fixes its `yield` shape. */
+	workPoolWorker?: boolean;
 	/** The `i` intent the model wrote on a tool call of the current turn, by call ID. */
 	getToolCallIntent?: (toolCallId: string) => string | undefined;
 	/**
@@ -943,6 +949,8 @@ export function createToolCommandState(
 		// Card rendering reads the same predicate as execution: mounted commands
 		// plus active top-level tools.
 		resolve: name => resolveToolCommand(state, name),
+		mcpNamespaceThreshold: () =>
+			session.restrictToolNames === true ? 0 : cfgMcpNamespaceThreshold.get(session.settings),
 	};
 	return state;
 }

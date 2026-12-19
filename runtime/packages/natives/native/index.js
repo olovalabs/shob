@@ -5,8 +5,10 @@ const nativeBindings = loadNative();
 // --- generated native exports (do not edit) ---
 // classes
 export const AudioCapture = nativeBindings.AudioCapture;
+export const AudioCaptureOpening = nativeBindings.AudioCaptureOpening;
 export const AudioPlayback = nativeBindings.AudioPlayback;
 export const ConsoleInputReader = nativeBindings.ConsoleInputReader;
+export const DesktopFrameFeed = nativeBindings.DesktopFrameFeed;
 export const DesktopSession = adaptDesktopSession(nativeBindings.DesktopSession);
 export const DiffStream = nativeBindings.DiffStream;
 export const DirectoryWatcher = nativeBindings.DirectoryWatcher;
@@ -116,6 +118,7 @@ export const isoResolve = nativeBindings.isoResolve;
 export const isoStart = nativeBindings.isoStart;
 export const isoStop = nativeBindings.isoStop;
 export const killProcessFamily = nativeBindings.killProcessFamily;
+export const listAudioDevices = nativeBindings.listAudioDevices;
 export const listProcessesWithEnvPrefix = nativeBindings.listProcessesWithEnvPrefix;
 export const listWorkspace = nativeBindings.listWorkspace;
 export const macOSAutocorrectWord = nativeBindings.macOSAutocorrectWord;
@@ -142,6 +145,7 @@ export const readTextFromClipboard = nativeBindings.readTextFromClipboard;
 export const reapChild = nativeBindings.reapChild;
 export const renderHtml = nativeBindings.renderHtml;
 export const renderMermaidAscii = nativeBindings.renderMermaidAscii;
+export const renderPdfPage = nativeBindings.renderPdfPage;
 export const renderSnapcompactPng = nativeBindings.renderSnapcompactPng;
 export const repairHeredocContinuations = nativeBindings.repairHeredocContinuations;
 export const resolveSnapcompactFont = nativeBindings.resolveSnapcompactFont;

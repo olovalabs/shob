@@ -379,6 +379,50 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
             assert any(row["name"] == "shob-native-v1" and row["source"] == "extension" for row in commands), commands
             assert not Fixture.requests, "The worker contacted the provider before a prompt"
 
+            panels = {}
+            for panel in ("settings", "plugins", "mcp", "usage", "desktop", "goals", "voice"):
+                result = command("shob_manage", f"manage-{panel}", action=panel, params={})
+                assert result["kind"] == panel and len(result["context"]) == 64, result
+                assert "fault" not in result, result
+                panels[panel] = result
+            voice = command("shob_manage", "voice-without-consent", action="voiceLive",
+                            params={"context": panels["voice"]["context"], "session": state["sessionId"]})
+            assert "recording settings" in voice["fault"], voice
+            def goal(action, result, **params):
+                return command("shob_manage", action, action=action,
+                               params={"context": result["context"], "revision": result["revision"], **params})
+            created = goal("goalsCreate", panels["goals"], objective="Verify the loopback fixture", budget="1500")
+            assert created["goal"]["status"] == "active" and created.get("continuation") is None, created
+            armed = goal("goalsContinue", created)
+            assert armed["continuation"]["armed"] and 0 < armed["continuation"]["turnsLeft"] <= 8, armed
+            paused = goal("goalsPause", armed)
+            assert paused["goal"]["status"] == "paused" and paused.get("continuation") is None, paused
+            dropped = goal("goalsDrop", paused)
+            assert not dropped["tracking"] and dropped.get("continuation") is None, dropped
+            stale = command("shob_manage", "stale-change", action="settingsSet", params={"context": "stale"})
+            assert stale["fault"] == "This chat changed. Refresh first.", stale
+            settings = command("shob_manage", "retry-setting", action="settings", params={"query": "retry.maxRetries"})
+            permit = next(row for row in settings["rows"] if row["id"] == "retry.maxRetries")
+            change = {"context": settings["context"], "id": permit["id"], "revision": permit["revision"],
+                      "query": "retry.maxRetries", "value": "2"}
+            changed = command("shob_manage", "retry-setting-edit", action="settingsSet", params=change)
+            after = next(row for row in changed["rows"] if row["id"] == permit["id"])
+            assert after["global"] == "2", changed
+            outdated = command("shob_manage", "retry-setting-outdated", action="settingsSet", params=change)
+            assert "setting changed" in outdated["fault"], outdated
+            restored = command("shob_manage", "retry-setting-restore", action="settingsSet",
+                               params={**change, "revision": after["revision"], "value": "1"})
+            assert next(row for row in restored["rows"] if row["id"] == permit["id"])["global"] == "1", restored
+            send("set_fast_mode", "stale-fast", enabled=True, modelSelector="stale/model")
+            rejected = until(lambda row: row["type"] == "response" and row.get("id") == "stale-fast")
+            assert rejected["success"] is False and "model or turn changed" in rejected["error"], rejected
+            assert command("get_state", "same-tier")["fastModeEnabled"] == state["fastModeEnabled"]
+            assert not Fixture.requests, "Opening the native panels contacted the provider"
+
+            for name, args in [("reload", ""), ("refresh", " tree keep")]:
+                result = command("prompt", name, message=f"/{name}{args}")
+                assert result["agentInvoked"] is False and not Fixture.requests, result
+
             first = start("turn", "Return the test marker.")
             usage = until(lambda row: row["type"] == "usage_update", first)["usage"]
             assert not any(row["type"] == "message_end" and row["message"]["role"] == "assistant"
@@ -391,6 +435,22 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                          if row["type"] == "message_end" and row["message"]["role"] == "assistant")
             assert final["usage"]["output"] == 4, final
             assert len(Fixture.requests) == 1 and "You are Shob." in json.dumps(Fixture.requests[0][1]["messages"])
+            history = command("shob_manage", "history", action="history", params={})
+            assert history["kind"] == "history" and history["rows"] and history["source"] == state["sessionId"], history
+            point = {"context": history["context"], "source": history["source"], "revision": history["revision"]}
+            saved = command("shob_manage", "checkpoint", action="historyCheckpoint",
+                            params={**point, "name": "After the first response"})
+            assert any(row["type"] == "checkpoint" and row["text"] == "After the first response"
+                       for row in saved["rows"]), saved
+            fork = command("shob_manage", "checkpoint-fork", action="historyFork",
+                           params={**point, "id": "", "revision": saved["revision"]})
+            assert fork["session"] != history["source"] and fork["source"] == history["source"], fork
+            request_point = next(row["id"] for row in saved["rows"] if row["type"] == "request")
+            rewind = command("shob_manage", "checkpoint-rewind", action="historyRewind",
+                             params={**point, "id": request_point, "revision": saved["revision"]})
+            assert rewind["draft"] == "Return the test marker." and rewind["source"] == history["source"], rewind
+            assert rewind["session"] not in (history["source"], fork["session"]), rewind
+            assert command("get_state", "original-history")["sessionId"] == history["source"]
 
             for label, decision in [("approval-deny", "Deny"), ("approval-allow", "Approve"),
                                     ("approval-abort", None)]:
@@ -398,10 +458,12 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 frames = start(label)
                 native_id, payload = native("before", frames)
                 assert payload["name"] == "write" and payload["input"]["path"] == path.name, payload
+                assert payload["toolCallId"] == f"call_{label}", payload
                 assert not path.exists(), path
                 send("extension_ui_response", native_id, value=json.dumps({"value": None}))
                 approval = until(lambda row: row["type"] == "extension_ui_request" and row["method"] == "select", frames)
                 assert approval["approval"] is True and path.name in approval["title"], approval
+                assert approval["toolCallId"] == payload["toolCallId"], approval
                 assert not path.exists(), path
                 if decision is None:
                     send("abort", "cancel-tool")
@@ -460,7 +522,8 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                         reply = {"value": None}
                         if payload["name"] == "write":
                             agent_id = payload["agentId"]
-                            assert agent_id not in writes, payload
+                            assert row["agentId"] == agent_id and row["taskToolCallId"] == "launch", row
+                            assert payload["toolCallId"] == "child_write" and agent_id not in writes, payload
                             writes[agent_id] = payload["input"]["path"]
                             if agent_id == "Denied":
                                 reply = {"error": "The user denied the request."}
@@ -469,6 +532,10 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                         send("extension_ui_response", row["id"], value=json.dumps(reply))
                     elif row["method"] == "select":
                         assert row["approval"] and "Approve" in row["options"], row
+                        if row["toolCallId"] == "child_write":
+                            assert row["agentId"] == "Writer" and row["taskToolCallId"] == "launch", row
+                        else:
+                            assert row["toolCallId"] == "launch" and "agentId" not in row, row
                         send("extension_ui_response", row["id"], value="Approve")
                 return row["type"] == "session_settled"
 
@@ -563,12 +630,15 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
-    sessions = list(session_dir.glob("*.jsonl"))  # Tool change logs are nested sidecars, not sessions.
-    assert len(sessions) == 1, sessions
-    history = run(*rpc_args, "--session", str(sessions[0]), data='{"id":"history","type":"get_messages"}\n')
-    response = next(row for line in history.splitlines() if line.startswith("{")
-                    if (row := json.loads(line)).get("id") == "history")
-    assert response["success"] and "shob-runtime-ok" in json.dumps(response.get("data")), response
+    sessions = {entry.stem.rsplit("_", 1)[1]: entry for entry in session_dir.glob("*.jsonl")}
+    assert set(sessions) == {state["sessionId"], fork["session"], rewind["session"]}, sessions
+    for session_id in (state["sessionId"], fork["session"], rewind["session"]):
+        history = run(*rpc_args, "--session", str(sessions[session_id]),
+                      data='{"id":"history","type":"get_messages"}\n')
+        reopened = next(row for line in history.splitlines() if line.startswith("{")
+                        if (row := json.loads(line)).get("id") == "history")
+        assert reopened["success"], reopened
+        assert ("shob-runtime-ok" in json.dumps(reopened.get("data"))) == (session_id != rewind["session"]), reopened
     catalog = json.loads(run("providers", data='{"action":"catalog"}\n'))
     assert catalog["type"] == "catalog", catalog.get("type")
     row = next(row for row in catalog["rows"] if row["provider"]["id"] == "fixture")

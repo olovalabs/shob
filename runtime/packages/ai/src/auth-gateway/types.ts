@@ -1,5 +1,6 @@
 import type { Effort } from "@shob/catalog/effort";
 import type { AuthGatewayClient } from "./clients";
+import type { AuthGatewayTunnelLimits } from "./tunnel";
 import type {
 	AssistantMessage,
 	AssistantMessageEventStream,
@@ -159,6 +160,8 @@ export interface AuthGatewayServerOptions {
 	trustProxyHeaders?: boolean;
 	/** Version surfaced on `/healthz`. */
 	version?: string;
+	/** Overrides for the `GET /v1/tunnel` WebSocket tunnel's limits. */
+	tunnel?: Partial<AuthGatewayTunnelLimits>;
 }
 
 export interface AuthGatewayServerHandle {

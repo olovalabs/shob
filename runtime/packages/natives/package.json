@@ -1,6 +1,6 @@
 {
 	"name": "@shob/natives",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"description": "Native Rust bindings for PDF conversion, audio, WebRTC, grep, clipboard, image processing, syntax highlighting, PTY, and shell operations via N-API",
 	"license": "MIT",

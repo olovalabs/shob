@@ -786,7 +786,7 @@ fn tool_image_stays_visible_after_settlement_and_opens_full_window() {
         for event in [
             AgentEvent::ToolStart { id: Some("pic".into()), name: "read".into(), input: "{}".into() },
             AgentEvent::ToolEnd { id: Some("pic".into()), name: "read".into(), output: String::new(), failed: false },
-            AgentEvent::ToolDetails { tool_id: "pic".into(), diagnostics: vec![], image: Some(Arc::new(data)) },
+            AgentEvent::ToolDetails { tool_id: "pic".into(), diagnostics: vec![], structured: None, images: vec![Arc::new(data)] },
             AgentEvent::Text("Done".into()),
         ] {
             chat.observe_status(&event);

@@ -215,7 +215,8 @@ pub(crate) fn compact_read(message: &ChatMessage) -> Option<&ChatTool> {
             ))
         && !tool.display.view.subtitle.is_empty()
         && tool.diagnostics.is_empty()
-        && tool.image.is_none()
+        && tool.images.is_empty()
+        && tool.structured.is_none()
         && tool.workers.is_empty())
     .then_some(tool)
 }

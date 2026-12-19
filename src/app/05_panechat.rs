@@ -70,13 +70,18 @@ impl PaneChat {
 
     fn sync_worker_preview(&mut self) {
         let Some(view) = self.worker_view.as_mut() else { return };
-        if view.live_events { return; }
         let Some(tool) = self.messages.get(view.index)
             .and_then(|message| message.tool.as_ref())
             .filter(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME)
         else { return };
         let Some(worker) = tool.workers.iter().find(|worker| worker.id == view.id) else { return };
-        if matches!(worker.status_label(), "Starting" | "Running") {
+        if view.live_events {
+            if !worker.is_active() {
+                view.finish_live_stream();
+            }
+            return;
+        }
+        if worker.is_active() {
             // A turn/activity header can arrive before the previous turn reaches disk.
             if let Some(text) = worker.result.as_deref().filter(|text| !text.trim().is_empty()) {
                 view.sync_preview(Some(text), None);
@@ -243,11 +248,22 @@ impl PaneChat {
         use agent_bridge::AgentEvent;
         self.context_view.observe_event(event);
         self.invalidate_event_rows(event);
-        if let AgentEvent::ToolDetails { image: Some(image), .. } = event {
-            if self.tool_images.len() == 4 {
-                self.tool_images.pop_front();
+        if let AgentEvent::Subagents { workers, .. } = event {
+            for worker in workers {
+                if !worker.is_active() {
+                    self.detached_workers.remove(&worker.id);
+                } else if worker.detached && self.detached_workers.len() < 128 {
+                    self.detached_workers.insert(worker.id.clone());
+                }
             }
-            self.tool_images.push_back(image.clone());
+        }
+        if let AgentEvent::ToolDetails { images, .. } = event {
+            for image in images {
+                if self.tool_images.len() == tool_rich::MAX_IMAGES {
+                    self.tool_images.pop_front();
+                }
+                self.tool_images.push_back(image.clone());
+            }
         }
         if matches!(event, AgentEvent::Done | AgentEvent::Closed | AgentEvent::Cancelled)
             && self.usage != self.context_usage.total
@@ -426,8 +442,8 @@ impl PaneChat {
             bridge.set_thinking_level(&self.effective_thinking_level())?;
         }
         self.cwd = Some(cwd);
+        self.finish_worker_streams(true);
         self.worker_view = None;
-        self.worker_streams.clear();
         self.bridge = Some(bridge);
         self.bridge_model = self.selected_model.clone();
         self.bridge_needs_context = true;
@@ -909,7 +925,8 @@ impl WorkerStream {
 impl PaneChat {
     fn park_worker_view(&mut self) {
         if let Some(view) = self.worker_view.take()
-            && self.running && view.live_events && self.worker_streams.len() < WorkerStream::MAX_WORKERS
+            && (self.running || self.detached_workers.contains(&view.id))
+            && view.live_events && self.worker_streams.len() < WorkerStream::MAX_WORKERS
         {
             let stream = if view.live_bytes <= WorkerStream::MAX_BYTES && view.messages.len() <= WorkerStream::MAX_ROWS {
                 WorkerStream { messages: view.messages, bytes: view.live_bytes }
@@ -924,8 +941,6 @@ impl PaneChat {
         let start = crate::stream_timing::enabled().then(std::time::Instant::now);
         let selected = if let Some(view) = self.worker_view.as_mut().filter(|view| view.accepts_events && view.id == id) {
             if !view.live_events {
-                // Stop the historical loader before accepting the first live frame.
-                view._load.take();
                 view.live_events = true;
                 if matches!(event, agent_bridge::AgentEvent::WorkerPrompt(_)) {
                     view.messages.clear();
@@ -961,17 +976,28 @@ impl PaneChat {
         selected
     }
 
-    fn finish_worker_streams(&mut self) {
-        self.worker_streams.clear();
-        if let Some(view) = self.worker_view.as_mut() {
-            view.accepts_events = false;
-            if !view.live_events { return; }
-            view.live_events = false;
-            view.invalidate_message_row(0);
-            finish_chat_streaming(&mut view.messages);
-            finish_chat_tools(&mut view.messages);
+    fn finish_worker_streams(&mut self, closed: bool) {
+        if closed && !self.detached_workers.is_empty() {
+            self.detached_workers.clear();
+            for message in &mut self.messages {
+                subagent_chat::interrupt_workers(message, true);
+            }
+            self.mark_active_dirty();
+        }
+        self.worker_streams.retain(|id, _| self.detached_workers.contains(id));
+        if let Some(view) = self.worker_view.as_mut()
+            && !self.detached_workers.contains(&view.id)
+        {
+            view.finish_live_stream();
         }
     }
+}
+
+enum WorkerCancellation {
+    Confirming,
+    Sending,
+    Requested,
+    Failed(SharedString),
 }
 
 impl WorkerView {
@@ -989,6 +1015,10 @@ impl WorkerView {
             messages: Vec::new(),
             last_saved_reply: None,
             preview_position: None,
+            saved_result: None,
+            show_result: false,
+            cancellation: None,
+            _cancel: None,
             expanded: HashSet::new(),
             full_output: HashSet::new(),
             toggled_rows: HashSet::new(),
@@ -996,6 +1026,15 @@ impl WorkerView {
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
             _load: Some(load),
+        }
+    }
+
+    fn finish_live_stream(&mut self) {
+        self.accepts_events = false;
+        if std::mem::take(&mut self.live_events) {
+            self.invalidate_message_row(0);
+            finish_chat_streaming(&mut self.messages);
+            finish_chat_tools(&mut self.messages);
         }
     }
 
@@ -1013,6 +1052,7 @@ impl WorkerView {
         if !self.live_events { return None; }
         let tool = messages.get(self.index)?.tool.as_ref()?;
         let worker = tool.workers.iter().find(|worker| worker.id == self.id)?;
+        if !worker.is_active() { return None; }
         Some(subagent_chat::Row {
             index: self.index,
             avatar: self.avatar,
@@ -1120,6 +1160,7 @@ struct ReadOnlyFile {
 enum ReadOnlyFileState {
     Loading,
     Error(String),
+    Media(Entity<file_preview::media::Viewer>),
     Ready {
         input: Entity<InputState>,
         deleted: bool,
@@ -1357,7 +1398,16 @@ const NATIVE_CHAT_COMMANDS: &[(&str, &str)] = &[
     ("/changelog", "Show runtime release notes"),
     ("/shake", "Reduce context: elide, images or thinking"),
     ("/handoff", "Compact for handoff or create a brief with --local"),
-    ("/computer", "Switch computer-use prelude on or off where available"),
+    ("/manage", "Open native agent tools"),
+    ("/runtime-settings", "Search and change agent preferences"),
+    ("/history", "Review session checkpoints and branch from a turn"),
+    ("/rewind", "Recover from a checkpoint in a separate thread"),
+    ("/checkpoints", "Inspect saved session checkpoints"),
+    ("/live", "Manage live voice and microphone access"),
+    ("/dictation", "Transcribe speech into a draft"),
+    ("/goal", "Set, pause or stop an autonomous goal"),
+    ("/desktop", "Review desktop access and choose a target"),
+    ("/computer", "Open desktop controls, or switch computer use on or off"),
     ("/browser", "Set browser tool mode: visible or headless"),
     ("/ssh", "Manage remote hosts: list, add or remove"),
     ("/ratchet", "Start an evaluation flow with a goal"),
@@ -1368,7 +1418,8 @@ const NATIVE_CHAT_COMMANDS: &[(&str, &str)] = &[
     ("/todo", "Show tasks, append, start or complete a task"),
     ("/mcp", "Manage servers, resources and prompts; try /mcp help"),
     ("/plugins", "List, enable or disable plugins"),
-    ("/reload-plugins", "Refresh plugin skills and commands"),
+    ("/reload", "Reload context now; tree includes subagents, keep preserves the prompt cache"),
+    ("/refresh", "Reload context (alias for /reload)"),
     ("/marketplace", "Browse and manage plugin marketplaces"),
     ("/dirs", "Show additional workspace directories"),
     ("/add-dir", "Add a workspace directory"),
@@ -1575,6 +1626,7 @@ impl TerminalPane {
         self.command_running
             || self.input_submitting
             || self.chat.running
+            || !self.chat.detached_workers.is_empty()
             || !self.chat.requests.is_empty()
             || !self.chat.follow_ups.is_empty()
             || self.chat.deferred_delegation.is_some()

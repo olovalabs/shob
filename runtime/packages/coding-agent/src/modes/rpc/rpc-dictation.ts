@@ -1,14 +1,26 @@
 import { toError } from "@shob/utils";
 import type { AgentSession } from "../../session/agent-session";
 import { STTController, type SttCallbacks, type SttTarget } from "../../stt";
+import { openMicrophone } from "../../utils/microphone";
 import type { RpcDictationFrame } from "./rpc-types";
 
 /** The controller surface used by RPC; tests can substitute the microphone boundary. */
 export type RpcDictationController = Pick<STTController, "state" | "start" | "stop" | "dispose">;
-export type RpcDictationControllerFactory = (session: AgentSession) => RpcDictationController;
+export type RpcDictationControllerFactory = (session: AgentSession, deviceId?: string) => RpcDictationController;
+
+const createController: RpcDictationControllerFactory = (current, deviceId) => {
+	const dependencies = {
+		settings: current.settings,
+		registry: current.modelRegistry,
+		getSessionId: () => current.sessionId,
+		getSessionProvider: () => current.model?.provider,
+	};
+	return new STTController((onAudio, signal) => openMicrophone(onAudio, signal, deviceId), dependencies);
+};
 
 interface Capture {
 	id: string;
+	emit: (frame: RpcDictationFrame) => void;
 	controller: RpcDictationController;
 	committed: string;
 	volatile: string;
@@ -31,17 +43,11 @@ export class RpcDictationBridge {
 	constructor(
 		session: AgentSession,
 		output: (frame: RpcDictationFrame) => void,
-		createController: RpcDictationControllerFactory = current =>
-			new STTController({
-				settings: current.settings,
-				registry: current.modelRegistry,
-				getSessionId: () => current.sessionId,
-				getSessionProvider: () => current.model?.provider,
-			}),
+		factory: RpcDictationControllerFactory = createController,
 	) {
 		this.#session = session;
 		this.#output = output;
-		this.#createController = createController;
+		this.#createController = factory;
 	}
 
 	get active(): boolean {
@@ -49,7 +55,12 @@ export class RpcDictationBridge {
 	}
 
 	/** Resolves only when the microphone is recording; stopping a pending start cancels it. */
-	async start(id: string): Promise<void> {
+	async start(
+		id: string,
+		deviceId?: string,
+		emit: Capture["emit"] = this.#output,
+		onLevel?: SttCallbacks["onLevel"],
+	): Promise<void> {
 		if (typeof id !== "string" || id.length > 128 || !id.trim()) {
 			throw new Error("captureId must be a non-blank string of at most 128 characters");
 		}
@@ -58,7 +69,8 @@ export class RpcDictationBridge {
 		const { promise: startDone, resolve: resolveStart } = Promise.withResolvers<void>();
 		const capture: Capture = {
 			id,
-			controller: this.#createController(this.#session),
+			emit,
+			controller: this.#createController(this.#session, deviceId),
 			committed: "",
 			volatile: "",
 			lastPreview: "",
@@ -72,7 +84,7 @@ export class RpcDictationBridge {
 			const text = capture.committed + capture.volatile;
 			if (text === capture.lastPreview) return;
 			capture.lastPreview = text;
-			this.#output({ type: "dictation_transcript", captureId: id, text });
+			emit({ type: "dictation_transcript", captureId: id, text });
 		};
 		const target: SttTarget = {
 			setVolatileText: text => {
@@ -100,10 +112,11 @@ export class RpcDictationBridge {
 		};
 		const callbacks: SttCallbacks = {
 			manualSubmit: true,
+			onLevel,
 			showStatus: () => {},
 			clearStatus: () => {},
 			showWarning: message => {
-				if (!capture.ended) capture.error = message;
+				if (!capture.ended && capture.controller.state !== "recording") capture.error = message;
 			},
 			onStateChange: state => {
 				if (capture.ended) return;
@@ -114,11 +127,13 @@ export class RpcDictationBridge {
 						if (!capture.stopping && !capture.ended) this.#finish(capture);
 					});
 				} else {
-					this.#output({ type: "dictation_state", captureId: id, state });
+					// A fallback reported during model preflight did not prevent recording.
+					if (state === "recording") capture.error = undefined;
+					emit({ type: "dictation_state", captureId: id, state });
 				}
 			},
 		};
-		this.#output({ type: "dictation_state", captureId: id, state: "starting" });
+		emit({ type: "dictation_state", captureId: id, state: "starting" });
 		try {
 			if (!capture.stopping && !capture.ended) await capture.controller.start(target, callbacks);
 			if (capture.stopping || this.#disposed) throw new Error("Dictation start cancelled");
@@ -164,6 +179,19 @@ export class RpcDictationBridge {
 	/** Cancel pending work and close the microphone immediately when the RPC process is going away. */
 	dispose(): void {
 		this.#disposed = true;
+		this.#cancel();
+	}
+
+	/** Discard without initiating cloud transcription when the recording UI goes away. */
+	cancelDesktop(id?: string): void {
+		const capture = this.#capture;
+		if (!capture || capture.emit === this.#output || (id !== undefined && id !== capture.id)) return;
+		capture.committed = "";
+		capture.volatile = "";
+		this.#cancel();
+	}
+
+	#cancel(): void {
 		const capture = this.#capture;
 		if (!capture) return;
 		capture.stopping = true;
@@ -181,6 +209,6 @@ export class RpcDictationBridge {
 			text: capture.committed + capture.volatile,
 			...(capture.error ? { error: capture.error } : {}),
 		};
-		this.#output(frame);
+		capture.emit(frame);
 	}
 }

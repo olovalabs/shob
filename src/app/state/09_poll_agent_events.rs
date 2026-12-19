@@ -258,8 +258,8 @@ impl AppState {
                                 }
                             }
                         } else if requests_changed {
-                            if pane.chat.running && pane.chat.status == SessionStatus::Blocked {
-                                pane.chat.status = SessionStatus::Working;
+                            if pane.chat.status == SessionStatus::Blocked {
+                                pane.chat.status = if pane.chat.running { SessionStatus::Working } else { SessionStatus::Idle };
                             }
                             changed = true;
                         }
@@ -411,10 +411,13 @@ impl AppState {
                                     );
                                     pane.chat.follow_ups_paused = true;
                                 }
-                                agent_bridge::AgentEvent::Done
-                                | agent_bridge::AgentEvent::Closed => {
+                                agent_bridge::AgentEvent::Done => {
+                                    pane.chat.requests.retain(|request| request.is_child() && request.alive());
+                                    pane.chat.finish_worker_streams(false);
+                                }
+                                agent_bridge::AgentEvent::Closed => {
                                     pane.chat.requests.clear();
-                                    pane.chat.finish_worker_streams();
+                                    pane.chat.finish_worker_streams(true);
                                 }
                                 _ => {}
                             }
@@ -467,6 +470,7 @@ impl AppState {
                                         && let Some(cwd) = pane.chat.cwd.clone()
                                     {
                                         pane.chat.pending_plan = Some(agent_plan::Pending { id, cwd });
+                                        Self::refresh_plan_tab(pane, cx);
                                         Self::update_plan_placeholder(pane, cx);
                                         session_changed = true;
                                     }
@@ -532,6 +536,10 @@ impl AppState {
                                 }
                             }
                             crate::stream_timing::record_since("ui.apply", apply_start);
+                        }
+                        if !pane.chat.requests.is_empty() && pane.chat.status != SessionStatus::Blocked {
+                            pane.chat.status = SessionStatus::Blocked;
+                            changed = true;
                         }
                         if content_changed {
                             pane.chat.context_counts();
@@ -1027,6 +1035,9 @@ impl AppState {
 
     fn submit_agent_prompt(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.abort_dictation(pane_id);
+        if !self.validate_plan_draft(pane_id, window, cx) {
+            return;
+        }
         let browser_available =
             crate::browser_automation::SUPPORTED || self.browser_install.path().is_some();
 
@@ -1071,6 +1082,12 @@ impl AppState {
             return;
         };
         let command = input.read(cx).value().trim().to_owned();
+        let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
+        if native && let Some(tab) = agent_manage::Tab::command(&command) {
+            set_input_text(&input, String::new(), window, cx);
+            agent_tools::open_management(cx.weak_entity(), pane_id, tab, window, cx);
+            return;
+        }
         if let Some(args) = crate::shob_runtime::local_desktop::command(&command) {
             self.submit_local_desktop(pane_id, args, window, cx);
             return;
@@ -1079,7 +1096,6 @@ impl AppState {
             set_input_text(&input, "@browser ".into(), window, cx);
             return;
         }
-        let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
         if native && command_argument(&command, "/session")
             .and_then(|args| args.split_whitespace().next())
             .is_some_and(|verb| verb.eq_ignore_ascii_case("delete"))
@@ -1228,21 +1244,7 @@ impl AppState {
                 return;
             }
             text if command_argument(text, "/compact").is_some() => {
-                let result = if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
-                    Err("Context compaction is only available in native chat.".into())
-                } else if pane.chat.running || !pane.chat.follow_ups.is_empty()
-                    || pane.chat.native_follow_up.is_some() || pane.chat.auth_refresh_pending
-                {
-                    Err("Wait for the current turn and queued prompts to finish.".into())
-                } else if pane.chat.bridge_needs_context || pane.chat.bridge_model != pane.chat.selected_model
-                    || pane.chat.cwd.as_ref() != Some(&cwd)
-                {
-                    Err("Open an active native chat before compacting context.".into())
-                } else if let Some(bridge) = &pane.chat.bridge {
-                    bridge.compact_context(command_argument(text, "/compact").unwrap_or_default())
-                } else {
-                    Err("Open an active native chat before compacting context.".into())
-                };
+                let result = session_context::compact(pane, &cwd, command_argument(text, "/compact").unwrap_or_default());
                 let status = result.map_or_else(
                     |error| error,
                     |()| "Compacting context. Wait for Shob to finish before sending another prompt.".into(),
@@ -1354,9 +1356,9 @@ impl AppState {
                 .map(|p| p.chat.fast_mode)
                 .unwrap_or(true);
             let msg = if fast {
-                "⚡ Fast mode enabled (reduced reasoning for rapid responses)."
+                "Quick mode enabled: reduced reasoning, unchanged service tier."
             } else {
-                "🧠 Using Shob’s default reasoning level."
+                "Using Shob’s default reasoning level."
             };
             if let Some(pane) = self.pane_mut(pane_id) {
                 pane.chat

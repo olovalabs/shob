@@ -375,6 +375,7 @@ struct ModelControl {
     pending: Option<(String, std::time::Instant)>,
     switched: bool,
     levels: Option<Arc<[String]>>,
+    fast: Option<super::FastMode>,
     inherited: Option<String>,
     applied: Option<String>,
     thinking_request: Option<String>,
@@ -389,6 +390,7 @@ impl ModelControl {
         self.applied = self.inherited.clone();
         self.thinking_request = None;
         self.levels = None;
+        self.fast = None;
     }
 
     fn finish_switch(&mut self, selected: Option<String>) -> bool {
@@ -399,6 +401,16 @@ impl ModelControl {
         self.observe_state(selected, None);
         self.switched = true;
         confirmed
+    }
+
+    fn observe_fast(&mut self, data: &Value) {
+        self.fast = data["fastModeEnabled"]
+            .as_bool()
+            .map(|enabled| super::FastMode {
+                enabled,
+                active: data["fastModeActive"] == true,
+                supported: data["fastModeSupported"] == true,
+            });
     }
 
     fn resolve_level(&self, desired: Option<&str>) -> Option<&str> {
@@ -592,6 +604,13 @@ impl RpcAgentBridge {
             .is_some_and(|(_, started)| started.elapsed() < std::time::Duration::from_secs(5))
     }
 
+    pub(super) fn native_fast_mode(&self, selector: &str) -> Option<super::FastMode> {
+        let state = self.host.model.lock();
+        (state.pending.is_none() && state.confirmed.as_deref() == Some(selector))
+            .then_some(state.fast)
+            .flatten()
+    }
+
     pub(super) fn native_thinking_levels(&self, selector: &str) -> Option<Arc<[String]>> {
         let state = self.host.model.lock();
         if state.pending.is_none()
@@ -687,12 +706,19 @@ impl RpcAgentBridge {
     pub(super) fn agent_query(&self, mut request: Value) -> Result<super::QueryReply, String> {
         if self.binary.is_some()
             || !self.worker_available()
-            || self.discovery.skills.read().is_none()
+            || (self.discovery.skills.read().is_none()
+                && (self.parked || request["type"] != "shob_manage"))
         {
             return Err("Start a chat with the bundled agent first.".into());
         }
-        let Some(command @ ("get_jobs" | "stop_job" | "shob_manage" | "get_context_breakdown")) =
-            request["type"].as_str()
+        let Some(
+            command @ ("get_jobs"
+            | "stop_job"
+            | "shob_manage"
+            | "get_context_breakdown"
+            | "cancel_subagent"
+            | "set_fast_mode"),
+        ) = request["type"].as_str()
         else {
             return Err("Unsupported panel command".into());
         };
@@ -702,6 +728,23 @@ impl RpcAgentBridge {
             return Err("Too many outstanding agent requests".into());
         }
         let command = command.to_owned();
+        if command == "shob_manage"
+            && request["action"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("desktop"))
+        {
+            let permission = self.host.permission.load(Ordering::Relaxed);
+            request["params"]["permission"] =
+                json!(if permission == PermissionMode::Full.value() {
+                    "full"
+                } else if permission == PermissionMode::Auto.value() {
+                    "auto"
+                } else {
+                    "ask"
+                });
+            request["params"]["planning"] =
+                json!(self.host.planning.load(Ordering::Acquire).to_string());
+        }
         let id = format!(
             "shob-panel-{}",
             self.discovery.next_id.fetch_add(1, Ordering::Relaxed)
@@ -1162,6 +1205,18 @@ impl RpcAgentBridge {
                             continue;
                         }
                     }
+                    if record["type"] == "shob_fast_mode" {
+                        let mut control = worker_host.model.lock();
+                        if let Some(model) = control.confirmed.as_deref()
+                            && control.pending.is_none()
+                            && record["selector"] == model
+                        {
+                            control.observe_fast(&record);
+                            drop(control);
+                            emit(&reader_events, AgentEvent::NativeWorkerCapabilities);
+                        }
+                        continue;
+                    }
                     if worker_discovery.query_response(&mut record)
                         || worker_discovery.model_response(&record)
                     {
@@ -1199,6 +1254,7 @@ impl RpcAgentBridge {
                                         .or_else(|| data["thinkingLevel"].as_str()),
                                 );
                                 control.levels = levels;
+                                control.observe_fast(data);
                                 drop(control);
                                 if known {
                                     emit(&reader_events, AgentEvent::NativeWorkerCapabilities);
@@ -1748,7 +1804,7 @@ impl RpcAgentBridge {
         if !self.host.active.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.host.cancel();
+        self.host.cancel_turn();
         if let Some(pending) = self
             .follow_up
             .lock()
@@ -2194,7 +2250,7 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
             if let Some(event) = decode_tool_event(record) {
                 let shell = shell_result(record, &event);
                 events.extend(super::tool_diff(record, &event));
-                let details = crate::tool_rich::supplement(record, &event);
+                let details = crate::tool_rich::supplements(record, &event);
                 let file_matches = crate::tool_file_activity::supplement(record, &event);
                 let lsp = crate::tool_lsp::supplement(record, &event);
                 events.push(event);

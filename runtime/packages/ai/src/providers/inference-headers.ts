@@ -3,7 +3,8 @@
 import { resolveCatalogPolicy } from "@shob/catalog/compat/catalog-policy";
 import type { CatalogPolicyInputs } from "@shob/catalog/types";
 import { OPENAI_HEADERS } from "@shob/catalog/wire/codex";
-import { APP_NAME, APP_URL, USER_AGENT } from "@shob/utils";
+import { APP_NAME, APP_URL, CLIENT_IDENTITY, USER_AGENT } from "@shob/utils";
+import { STENCIL_CLIENT_HEADER, STREAM_AUTH_PROVIDER } from "@shob/wire";
 
 /** Options controlling provider and protocol inference headers. */
 export interface InferenceHeaderOptions {
@@ -133,6 +134,10 @@ export function applyInferenceHeaders(headers: Record<string, string>, options: 
 		// Vercel AI Gateway app attribution; caller/config headers take precedence.
 		setHeaderIfAbsent(headers, "http-referer", APP_URL);
 		setHeaderIfAbsent(headers, "x-title", APP_NAME);
+	}
+	if (options.provider === STREAM_AUTH_PROVIDER) {
+		// Stencil Cloud attributes usage per client; the session id rides the generic `x-session-id` below.
+		setHeaderIfAbsent(headers, STENCIL_CLIENT_HEADER, CLIENT_IDENTITY);
 	}
 
 	const isOpenCode = backend === "opencode-go" || backend === "opencode-zen";

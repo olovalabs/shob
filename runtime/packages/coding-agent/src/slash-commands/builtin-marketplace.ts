@@ -284,16 +284,4 @@ export const BUILTIN_MARKETPLACE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec>
 			}
 		},
 	},
-	{
-		name: "reload-plugins",
-		icon: "restart",
-		description: "Reload plugin skills, commands, agents, and MCP (restart for extension hooks/tools)",
-		acpDescription: "Reload plugin skills and commands (restart for extension hooks/tools)",
-		handle: async (_command, runtime) => {
-			await runtime.reloadPlugins();
-			await runtime.output(
-				"Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; restart Shob to apply their changes.",
-			);
-		},
-	},
 ];

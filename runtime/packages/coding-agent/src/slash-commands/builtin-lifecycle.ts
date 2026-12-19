@@ -14,7 +14,7 @@ import {
 import { isInterruptReason, USER_INTERRUPT_LABEL } from "../session/messages";
 import { compactionLabel } from "../session/compaction/labels";
 import { completedCompactionMethod } from "../session/compaction/presentation";
-import { localHandoff } from "../session/compaction/local-handoff";
+import { saveLocalHandoff } from "../session/compaction/local-handoff";
 import type { SessionEntry } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
 import { resolveResumableSession } from "../session/session-listing";
@@ -40,23 +40,25 @@ function parseCompactionCommand(command: ParsedSlashCommand): ParsedCompactArgs 
 		: parseCompactArgs(command.args);
 }
 
-async function saveLocalHandoff(
+async function localHandoffNotice(
 	branch: readonly SessionEntry[],
 	cwd: string,
 	manager: SessionManager,
 ): Promise<string> {
-	const brief = localHandoff(branch, cwd);
-	if (!brief) return "No recorded task to hand off.";
-	const id = await manager.saveArtifact(brief);
-	const file = id && (await manager.getArtifactPath(id));
-	if (!file) throw new Error("Could not save the local handoff; the session has not been changed.");
+	const file = await saveLocalHandoff(branch, cwd, manager);
+	if (!file) return "No recorded task to hand off.";
 	return `Local handoff: ${file}\nReview it, then use /new in the same workspace and attach that file. No model was called; the original session is unchanged.`;
+}
+
+/** `/compact`'s ACP input hint naming `modes`; `available-commands.ts` narrows it to the modes a session can run. */
+export function compactInputHint(modes: readonly { name: string }[]): string {
+	return `[${modes.map(mode => mode.name).join("|")}] [focus]`;
 }
 
 async function handleCompact(command: ParsedSlashCommand, runtime: SlashCommandRuntime): Promise<SlashCommandResult> {
 	if (command.name === "handoff" && command.args.trim() === "--local") {
 		await runtime.output(
-			await saveLocalHandoff(runtime.sessionManager.getBranchView(), runtime.cwd, runtime.sessionManager),
+			await localHandoffNotice(runtime.sessionManager.getBranchView(), runtime.cwd, runtime.sessionManager),
 		);
 		return commandConsumed();
 	}
@@ -142,6 +144,21 @@ async function requireDirectory(resolved: string, runtime: SlashCommandRuntime):
 	return false;
 }
 
+/**
+ * A path as pasted from a shell or Finder's "Copy as Pathname": one pair of
+ * enclosing quotes goes, and outside Windows (where `\` separates) every
+ * backslash escape (`Mobile\ Documents`, `iCloud\~md\~obsidian`) is the
+ * character it escapes.
+ */
+export function shellPathArg(arg: string): string {
+	const trimmed = arg.trim();
+	const quote = trimmed[0];
+	if ((quote === '"' || quote === "'") && trimmed.length > 1 && trimmed.endsWith(quote)) {
+		return trimmed.slice(1, -1);
+	}
+	return process.platform === "win32" ? trimmed : trimmed.replace(/\\(.)/g, "$1");
+}
+
 /** `/add-dir` and `/remove-dir`: change the session's additional workspace directories and refresh the prompt. */
 function workspaceDirectoryHandler(verb: "add" | "remove"): SlashCommandSpec["handle"] {
 	const add = verb === "add";
@@ -154,7 +171,7 @@ function workspaceDirectoryHandler(verb: "add" | "remove"): SlashCommandSpec["ha
 				runtime,
 			);
 		}
-		const resolved = resolveToCwd(command.args, runtime.cwd);
+		const resolved = resolveToCwd(shellPathArg(command.args), runtime.cwd);
 		if (add) {
 			const missing = await requireDirectory(resolved, runtime);
 			if (missing) return missing;
@@ -173,7 +190,7 @@ function workspaceDirectoryHandler(verb: "add" | "remove"): SlashCommandSpec["ha
 			await runtime.output(add ? `Already in the workspace: ${resolved}` : `Not a workspace directory: ${resolved}`);
 			return;
 		}
-		await session.refreshBaseSystemPrompt();
+		await session.proposeHeadRefresh();
 		await runtime.output(formatWorkspaceDirectories(runtime, `${add ? "Added" : "Removed"} ${changed}.`));
 	};
 }
@@ -293,7 +310,7 @@ async function handleMemory(command: ParsedSlashCommand, runtime: SlashCommandRu
 		case "clear":
 		case "reset":
 			await backend.clear(agentDir, cwd, session);
-			await session.refreshBaseSystemPrompt();
+			await session.forceHeadFold();
 			await runtime.output("Memory cleared.");
 			return;
 		case "enqueue":
@@ -322,6 +339,50 @@ async function handleMemory(command: ParsedSlashCommand, runtime: SlashCommandRu
 		default:
 			return usage("Usage: /memory <view|stats|diagnose|clear|reset|enqueue|rebuild|queue|sync>", runtime);
 	}
+}
+
+/**
+ * `/reload [tree] [keep]`. A main session runs the host's plugin reload;
+ * a subagent reloads only its own skills and commands. Then
+ * the head folds now, or with `keep` waits for the next allowed fold so the prompt cache survives.
+ * `tree` repeats this on every live subagent below the session.
+ */
+async function handleReload(command: ParsedSlashCommand, runtime: SlashCommandRuntime): Promise<SlashCommandResult> {
+	const words = new Set(command.args.trim().toLowerCase().split(/\s+/).filter(Boolean));
+	const tree = words.delete("tree");
+	const keepCache = words.delete("keep");
+	if (words.size > 0) return usage("Usage: /reload [tree] [keep]", runtime);
+	const { session } = runtime;
+	const main = session.agentKind !== "sub";
+	let changed = false;
+	if (!keepCache) {
+		changed = main ? await session.foldHead(() => runtime.reloadPlugins()) : await session.reloadContext(false);
+	} else if (main) {
+		await runtime.reloadPlugins();
+	} else {
+		await session.reloadContext(true);
+	}
+	const lines = [
+		keepCache
+			? session.headChangeHeld
+				? "Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now."
+				: "Reloaded; the model already has the current context."
+			: changed
+				? "Applied the held context changes. The next request rewrites the cached prompt (one cache break)."
+				: "Nothing to apply; the model already has the current context.",
+		"Extension hooks and tools are unchanged; restart Shob to apply their changes.",
+	];
+	if (tree) {
+		const result = await session.reloadSubagents(keepCache);
+		const failed = result.failed.length > 0 ? `; failed: ${result.failed.join(", ")}` : "";
+		const changedNote = keepCache ? "" : ` (${result.changed} changed)`;
+		lines.push(
+			result.reloaded + result.failed.length === 0
+				? "No live subagents to reload."
+				: `Reloaded ${result.reloaded} subagent${result.reloaded === 1 ? "" : "s"}${changedNote}${failed}.`,
+		);
+	}
+	await runtime.output(lines.join("\n"));
 }
 
 /** `/rename [title]` in ACP mode: set the typed title, or generate one (in the background when the host supports it). */
@@ -412,9 +473,24 @@ export const BUILTIN_LIFECYCLE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 			description: mode.description,
 			usage: mode.rejectsFocus ? undefined : "[focus]",
 		})),
-		acpInputHint: `[${COMPACT_MODES.map(mode => mode.name).join("|")}] [focus]`,
+		acpInputHint: compactInputHint(COMPACT_MODES),
 		allowArgs: true,
 		handle: handleCompact,
+	},
+	{
+		name: "reload",
+		aliases: ["refresh"],
+		icon: "restart",
+		description:
+			"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once",
+		acpDescription: "Reload context sources and apply them now (`keep` keeps the prompt cache)",
+		subcommands: subcommands({
+			tree: "Also reload every live subagent below this session",
+			keep: "Reload without breaking the prompt cache; changes apply at the next prompt refresh",
+		}),
+		acpInputHint: "[tree] [keep]",
+		allowArgs: true,
+		handle: handleReload,
 	},
 	{
 		name: "shake",

@@ -1,3 +1,4 @@
+
 impl AppState {
     fn plan_icon(color: Hsla) -> impl IntoElement {
         svg()
@@ -63,19 +64,10 @@ impl AppState {
         implement: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.pane_ref(pane_id).filter(|pane| {
-            pane.chat.active
-                && pane.chat.plan_mode
-                && !pane.chat.plan_transition
-                && !pane.chat.running
-                && !pane.chat.has_inline_worker()
-                && pane.chat.requests.is_empty()
-                && pane
-                    .chat
-                    .pending_plan
-                    .as_ref()
-                    .is_some_and(|pending| pending.id == revision)
-        }) else {
+        let Some(pane) = self
+            .pane_ref(pane_id)
+            .filter(|pane| Self::pending_plan_decision(pane) == Some(revision))
+        else {
             return;
         };
         let native = agent_plan::native_revision(revision);
@@ -133,11 +125,118 @@ impl AppState {
             .filter(|_| {
                 pane.chat.active
                     && pane.chat.plan_mode
-                    && !pane.chat.running
+                    && !pane.chat.plan_transition
+                    && !pane.chat.visible_running()
                     && !pane.chat.has_inline_worker()
                     && pane.chat.requests.is_empty()
+                    && pane.chat.auth.is_none()
+                    && !pane.input_submitting
             })
             .map(|pending| pending.id.as_str())
+    }
+
+    fn validate_plan_draft(
+        &self,
+        pane_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.pane_ref(pane_id) else {
+            return true;
+        };
+        let Some(input) = &pane.input_state else {
+            return true;
+        };
+        let text = input.read(cx).text();
+        if !text
+            .chars()
+            .skip_while(|ch| ch.is_whitespace())
+            .take(agent_plan::REVIEW_PREFIX.len())
+            .eq(agent_plan::REVIEW_PREFIX.chars())
+        {
+            return true;
+        }
+        let result = (|| {
+            let revision = Self::pending_plan_decision(pane).ok_or(agent_plan::STALE_REVIEW)?;
+            let proposal = pane
+                .chat
+                .latest_turn_plan()
+                .filter(|message| message.plan_id.as_deref() == Some(revision))
+                .ok_or(agent_plan::STALE_REVIEW)?;
+            if pane.chat.pending_plan.as_ref().is_some_and(|pending| {
+                pending.cwd != self.agent_working_directory(pane)
+            }) {
+                return Err("The working directory changed. Remove the revision header to plan for this checkout.");
+            }
+            if text.len() > agent_plan::MAX_REVIEW_BYTES {
+                return Err("Keep plan feedback below 64 KiB.");
+            }
+            agent_plan::validate_review(&text.to_string(), revision, &proposal.text)
+        })();
+        if let Err(error) = result {
+            window.push_notification(Notification::warning(error), cx);
+            return false;
+        }
+        true
+    }
+
+    fn sync_plan_comments(&mut self, pane_id: usize, draft: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.pane_mut(pane_id) else {
+            return;
+        };
+        let revision = pane.chat.plan_tab.as_ref()
+            .and_then(|(_, message)| message.plan_id.as_deref());
+        if let (Some(revision), Some(review)) = (revision, pane.chat.plan_view.review.as_mut())
+            && review.sync(draft, revision)
+        {
+            cx.notify();
+        }
+    }
+
+    fn edit_plan_comment(
+        &mut self,
+        pane_id: usize,
+        proposal: &Arc<ChatMessage>,
+        target: usize,
+        remove: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_ref(pane_id).filter(|pane| {
+            Self::reviewing_plan(pane, proposal)
+        }) else {
+            return;
+        };
+        let (Some(input), Some(revision)) = (pane.input_state.clone(), proposal.plan_id.as_deref())
+        else {
+            return;
+        };
+        let draft = input.read(cx).value();
+        match agent_plan::edit_comment(&draft, revision, target, remove) {
+            Ok((text, cursor)) => {
+                self.focus_pane_input(pane_id, window, cx);
+                input.update(cx, |state, cx| {
+                    if text.as_str() != draft.as_ref() {
+                        state.set_value(text, window, cx);
+                    }
+                    let position = state.text().offset_to_position(cursor);
+                    state.set_cursor_position(position, window, cx);
+                });
+                self.schedule_workspace_save(cx);
+            }
+            Err(error) => {
+                window.push_notification(Notification::warning(error), cx);
+            }
+        }
+    }
+
+    fn reviewing_plan(pane: &TerminalPane, proposal: &Arc<ChatMessage>) -> bool {
+        proposal.plan_id.as_deref().is_some_and(|revision| {
+            Self::pending_plan_decision(pane) == Some(revision)
+                && pane.chat.plan_tab_selected
+                && !pane.tool_panel_hidden
+                && pane.chat.plan_tab.as_ref().is_some_and(|(_, visible)| Arc::ptr_eq(visible, proposal))
+        })
     }
 
     fn render_plan_decision(
@@ -241,7 +340,7 @@ impl AppState {
                     }),
                 )
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Submit feedback").build(window, cx)
+                    gpui_component::tooltip::Tooltip::new("Request a revision").build(window, cx)
                 }),
             )
             .child(
@@ -266,6 +365,72 @@ impl AppState {
             )
     }
 
+    fn set_plan_tab_revision(pane: &mut TerminalPane, row: usize, cx: &mut App) -> bool {
+        let Some(message) = pane.chat.messages.get(row)
+            .filter(|message| message.role == ChatRole::Plan)
+            .cloned()
+        else {
+            return false;
+        };
+        let mut number = 0;
+        let mut total = 0;
+        let mut previous = None;
+        let mut next = None;
+        for (index, item) in pane.chat.messages.iter().enumerate() {
+            if item.role != ChatRole::Plan {
+                continue;
+            }
+            total += 1;
+            if index < row {
+                previous = Some(index);
+            } else if index == row {
+                number = total;
+            } else if next.is_none() {
+                next = Some(index);
+            }
+        }
+        let view = &mut pane.chat.plan_view;
+        view.number = number;
+        view.total = total;
+        view.previous = previous;
+        view.next = next;
+        if pane.chat.plan_tab.as_ref().is_some_and(|(index, shown)| {
+            *index == row && Arc::ptr_eq(shown, &message)
+        }) {
+            return true;
+        }
+        let mut review = agent_plan::Review::new(
+            &message.text,
+            previous.map(|index| pane.chat.messages[index].text.as_str()),
+        );
+        if let (Some(input), Some(revision)) = (&pane.input_state, message.plan_id.as_deref()) {
+            review.sync(&input.read(cx).value(), revision);
+        }
+        view.review = Some(review);
+        if let Some((previous, _)) = pane.chat.plan_tab.replace((row, message)) {
+            pane.chat.invalidate_message_row(previous);
+        }
+        pane.chat.invalidate_message_row(row);
+        pane.chat.notify_content(cx);
+        true
+    }
+
+    fn refresh_plan_tab(pane: &mut TerminalPane, cx: &mut App) {
+        let Some((shown, _)) = &pane.chat.plan_tab else {
+            return;
+        };
+        let Some(latest) = pane.chat.messages.iter().rposition(|message| {
+            message.role == ChatRole::Plan
+                && message.plan_id.as_ref().is_some_and(|revision| {
+                    pane.chat.pending_plan.as_ref().is_some_and(|pending| &pending.id == revision)
+                })
+        }) else {
+            return;
+        };
+        let row = if pane.chat.plan_view.next.is_none() { latest } else { *shown };
+        Self::set_plan_tab_revision(pane, row, cx);
+    }
+
     fn show_plan_tab(
         &mut self,
         pane_id: usize,
@@ -280,24 +445,14 @@ impl AppState {
         }) else {
             return;
         };
-        let Some(message) = pane
-            .chat
-            .messages
-            .get(row)
-            .filter(|message| message.role == ChatRole::Plan)
-            .cloned()
-        else {
+        if !Self::set_plan_tab_revision(pane, row, cx) {
             return;
-        };
-        if let Some((old, _)) = &pane.chat.plan_tab {
-            pane.chat.invalidate_message_row(*old);
         }
         use workspace_state::ToolPanelTab;
         if !tabs.contains(&ToolPanelTab::Plan) {
             tabs.push(ToolPanelTab::Plan);
         }
         pane.tool_panel_order = tabs;
-        pane.chat.plan_tab = Some((row, message));
         self.select_plan_tab(pane_id, window, cx);
     }
 
@@ -335,6 +490,7 @@ impl AppState {
         if let Some(pane) = self.pane_mut(pane_id) {
             Self::set_plan_tab_selected(pane, false, cx);
             pane.chat.plan_tab = None;
+            pane.chat.plan_view = agent_plan::View::default();
             pane.tool_panel_order.retain(|tab| *tab != workspace_state::ToolPanelTab::Plan);
             cx.notify();
         }
@@ -622,43 +778,346 @@ impl AppState {
             return div().into_any_element();
         };
         let (id, index) = (pane.id, *index);
+        let view = &pane.chat.plan_view;
         let tokens = self.tokens(cx);
-        div()
-            .id(("plan-surface", id))
-            .debug_selector(|| "plan-surface".into())
-            .size_full()
-            .overflow_y_scrollbar()
-            .relative()
-            .pl(px(16.0))
-            .pr(px(38.0))
-            .pt(px(6.0))
-            .pb(px(24.0))
-            .child(
-                div()
-                    .absolute()
-                    .right(px(12.0))
-                    .top(px(8.0))
-                    .child(sidebar_icon_button(
+        let reviewing = Self::reviewing_plan(pane, message);
+        let header = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_1()
+            .p_2()
+            .border_b_1()
+            .border_color(tokens.border_subtle);
+        let mut navigation = div().flex().items_center().gap_1();
+        for (key, icon, label, destination) in [
+            ("plan-previous", "icons/arrow-left.svg", "Previous revision", view.previous),
+            ("plan-next", "icons/arrow-right.svg", "Next revision", view.next),
+        ] {
+            let shown = message.clone();
+            navigation = navigation.child(
+                Button::new(key)
+                    .small()
+                    .ghost()
+                    .icon(gpui_component::Icon::default().path(icon))
+                    .tooltip(label)
+                    .disabled(destination.is_none())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(row) = destination
+                            && let Some(pane) = this.pane_mut(id)
+                            && pane.chat.plan_tab.as_ref().is_some_and(|(_, current)| {
+                                Arc::ptr_eq(current, &shown)
+                            })
+                        {
+                            Self::set_plan_tab_revision(pane, row, cx);
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        let header = header.child(
+            navigation
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(tokens.text_secondary)
+                        .child(format!("Revision {} of {}", view.number, view.total)),
+                )
+                .child(
+                    sidebar_icon_button(
+                        ("save-plan-tab", id),
+                        "icons/download.svg",
+                        14.0,
+                        &tokens,
+                        cx.listener(move |this, _, window, cx| this.save_plan(id, index, window, cx)),
+                    )
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Save as Markdown").build(window, cx)
+                    }),
+                )
+                .child(
+                    sidebar_icon_button(
                         ("copy-plan-tab", id),
                         "icons/copy.svg",
                         14.0,
                         &tokens,
                         cx.listener(move |this, _, _, cx| this.copy_plan(id, index, cx)),
-                    )),
-            )
-            .child(chat_markdown(
-                format!("plan-full-{id}-{index}").into(),
-                message.markdown(),
-                rems(1.0),
-                tokens.text_primary,
-                ChatRenderContext {
-                    tokens,
-                    window,
-                    cx,
-                    measurement_ready: None,
-                    markdown: None,
-                },
-            ))
+                    )
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Copy Markdown").build(window, cx)
+                    }),
+                ),
+        );
+        let shown = message.clone();
+        let header = header.child(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    Button::new("plan-view-mode")
+                        .small()
+                        .outline()
+                        .label(if view.show_lines { "Preview" } else if view.previous.is_some() { "Review changes" } else { "Review lines" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(pane) = this.pane_mut(id)
+                                && pane.chat.plan_tab.as_ref().is_some_and(|(_, current)| {
+                                    Arc::ptr_eq(current, &shown)
+                                })
+                            {
+                                pane.chat.plan_view.show_lines = !pane.chat.plan_view.show_lines;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .when(view.show_lines, |row| {
+                    row.child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(tokens.text_secondary)
+                            .child(if reviewing {
+                                "Comment on a line to add feedback to your draft."
+                            } else if view.previous.is_some() {
+                                "Changes from the previous revision"
+                            } else {
+                                "This revision is read-only."
+                            }),
+                    )
+                }),
+        );
+
+        let body = match view.review.as_ref().filter(|_| view.show_lines) {
+            Some(review) => Self::render_plan_lines(id, message, review, reviewing, tokens, cx),
+            None => div()
+                .id(("plan-preview", index))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .px(px(16.0))
+                .py(px(12.0))
+                .child(chat_markdown(
+                    format!("plan-full-{id}-{index}").into(),
+                    message.markdown(),
+                    rems(1.0),
+                    tokens.text_primary,
+                    ChatRenderContext {
+                        tokens,
+                        window,
+                        cx,
+                        measurement_ready: None,
+                        markdown: None,
+                    },
+                ))
+                .into_any_element(),
+        };
+        div()
+            .id(("plan-surface", id))
+            .debug_selector(|| "plan-surface".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(body)
+            .when(reviewing, |surface| {
+                surface.child(self.render_plan_review_actions(pane, message, tokens, cx))
+            })
             .into_any_element()
+    }
+
+    fn render_plan_lines(
+        id: usize,
+        message: &Arc<ChatMessage>,
+        review: &agent_plan::Review,
+        reviewing: bool,
+        tokens: ThemeTokens,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use agent_plan::Change;
+        let app = cx.weak_entity();
+        let message = message.clone();
+        let rows = review.rows.clone();
+        let comments = review.comments.clone();
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                gpui::list(review.list.clone(), move |index, _, _| {
+                    let row = &rows[index];
+                    let target = row.number;
+                    let removed = row.change == Change::Removed;
+                    let (marker, color) = match row.change {
+                        Change::Same => (" ", tokens.text_muted),
+                        Change::Added => ("+", tokens.block_success),
+                        Change::Removed => ("−", tokens.block_failure),
+                    };
+                    let comment = (!removed).then(|| comments.get(&target)).flatten();
+                    let action = |remove| {
+                        let app = app.clone();
+                        let message = message.clone();
+                        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                            let _ = app.update(cx, |this, cx| {
+                                this.edit_plan_comment(id, &message, target, remove, window, cx);
+                            });
+                        }
+                    };
+                    div()
+                        .id(("plan-line", index))
+                        .w_full()
+                        .px_2()
+                        .pr(px(14.0))
+                        .py_1()
+                        .border_b_1()
+                        .border_color(tokens.border_subtle)
+                        .when(row.change != Change::Same, |line| line.bg(color.opacity(0.10)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap_1()
+                                .font_family(MONO_FONT)
+                                .text_size(px(12.0))
+                                .child(
+                                    div()
+                                        .w(px(58.0))
+                                        .flex_none()
+                                        .text_color(color)
+                                        .child(format!("{marker} {target}")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .whitespace_normal()
+                                        .text_color(if removed { tokens.text_secondary } else { tokens.text_primary })
+                                        .child(row.text.clone()),
+                                )
+                                .when(reviewing && !removed, |line| {
+                                    let (icon, label) = if comment.is_some() {
+                                        ("icons/pencil.svg", "Edit line comment")
+                                    } else {
+                                        ("icons/plus.svg", "Add line comment")
+                                    };
+                                    line.child(
+                                        Button::new(("comment-plan-line", index))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(gpui_component::Icon::default().path(icon))
+                                            .tooltip(label)
+                                            .on_click(action(false)),
+                                    )
+                                }),
+                        )
+                        .when_some(comment, |line, comment| {
+                            line.child(
+                                div()
+                                    .ml(px(62.0))
+                                    .mt_1()
+                                    .p_1()
+                                    .flex()
+                                    .items_start()
+                                    .rounded(px(4.0))
+                                    .bg(tokens.card_hover)
+                                    .text_size(px(12.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .whitespace_normal()
+                                            .child(if comment.is_empty() {
+                                                SharedString::from("Enter this comment in the composer.")
+                                            } else {
+                                                comment.clone()
+                                            }),
+                                    )
+                                    .when(reviewing, |line| {
+                                        line.child(
+                                            Button::new(("remove-plan-comment", index))
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(gpui_component::Icon::default().path("icons/x.svg"))
+                                                .tooltip("Remove draft comment")
+                                                .on_click(action(true)),
+                                        )
+                                    }),
+                            )
+                        })
+                        .into_any_element()
+                })
+                .size_full(),
+            )
+            .child(
+                gpui_component::scroll::Scrollbar::vertical(&review.list)
+                    .id(("plan-lines-scroll", id)),
+            )
+            .into_any_element()
+    }
+
+    fn render_plan_review_actions(
+        &self,
+        pane: &TerminalPane,
+        message: &Arc<ChatMessage>,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = pane.id;
+        let has_draft = pane.input_state.as_ref().is_some_and(|input| {
+            input.read(cx).text().chars().any(|ch| !ch.is_whitespace())
+        });
+        let approve = message.clone();
+        let skip = message.clone();
+        let revise = message.clone();
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .border_t_1()
+            .border_color(tokens.border_subtle)
+            .child(
+                Button::new("plan-surface-approve")
+                    .small()
+                    .primary()
+                    .label("Implement this plan")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.pane_ref(id).is_some_and(|pane| Self::reviewing_plan(pane, &approve))
+                            && let Some(revision) = approve.plan_id.as_deref()
+                        {
+                            this.decide_plan(id, revision, true, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("plan-surface-revise")
+                    .small()
+                    .outline()
+                    .label(if has_draft { "Request revision" } else { "Add feedback" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.pane_ref(id).is_some_and(|pane| Self::reviewing_plan(pane, &revise)) {
+                            this.focus_pane_input(id, window, cx);
+                            if has_draft {
+                                this.submit_agent_prompt(id, window, cx);
+                            }
+                        }
+                    })),
+            )
+            .child(
+                Button::new("plan-surface-skip")
+                    .small()
+                    .ghost()
+                    .label("Skip")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.pane_ref(id).is_some_and(|pane| Self::reviewing_plan(pane, &skip))
+                            && let Some(revision) = skip.plan_id.as_deref()
+                        {
+                            this.decide_plan(id, revision, false, cx);
+                        }
+                    })),
+            )
     }
 }

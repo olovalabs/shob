@@ -1,8 +1,8 @@
 {
 	"name": "@shob/catalog",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
-	"description": "Model catalog for omp: bundled model database, provider discovery descriptors, model identity, classification, and equivalence",
+	"description": "Model catalog for Shob: bundled model database, provider discovery descriptors, model identity, classification, and equivalence",
 	"license": "MIT",
 	"type": "module",
 	"main": "./src/index.ts",

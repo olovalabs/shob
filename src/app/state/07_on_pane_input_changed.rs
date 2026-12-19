@@ -13,6 +13,7 @@ impl AppState {
                 .and_then(|pane| pane.input_state.clone())
             {
                 let value = input.read(cx).text().to_string();
+                self.sync_plan_comments(pane_id, &value, cx);
                 if self.voice_dictation.session.as_ref().is_some_and(|session| {
                     session.pane == pane_id && session.accepting && session.rendered != value
                 }) {
@@ -256,7 +257,7 @@ impl AppState {
             if item.kind == completion::CompletionKind::Skill
                 || matches!(item.value.as_str(), "/thinking" | "/effort" | "/steer" | "/force"
                     | "/add-dir" | "/remove-dir" | "/commit" | "/handoff" | "/shake" | "/browser"
-                    | "/ratchet" | "/prewalk" | "/computer" | "/ssh")
+                    | "/ratchet" | "/prewalk" | "/computer" | "/ssh" | "/reload" | "/refresh")
                 || item.value == "@browser"
             {
                 set_input_text(&input, format!("{} ", item.value), window, cx);

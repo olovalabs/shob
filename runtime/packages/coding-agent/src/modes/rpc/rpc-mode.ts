@@ -21,7 +21,9 @@ import { toolWireSchema } from "@shob/ai/utils/schema";
 import { routedModelsAreEqual } from "@shob/catalog/models";
 import { $env, isRecord, logger, Snowflake, stringifyJsonLine, toError } from "@shob/utils";
 import { manage } from "../../desktop-manage";
+import { discardDesktopVoice } from "../../desktop-voice";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
+import { COMPUTER_PRELUDE } from "../../eval/mentionable-preludes";
 import {
 	type ExtensionAskDialogQuestion,
 	type ExtensionAskDialogResult,
@@ -68,6 +70,8 @@ import type { MCPManager } from "../../mcp/manager";
 import { reconnectMcpManagerServer } from "../../mcp/oauth-reauth";
 import type { RestoredQueuedMessage } from "../../session/agent-session-types";
 import { CACHE_WARMING_MODES } from "../../session/cache-warmer";
+import { saveLocalHandoff } from "../../session/compaction/local-handoff";
+import { cfgExtendedContext } from "../../session/context-settings";
 import type { NewSessionOptions } from "../../session/session-entries";
 import {
 	assertSessionIdFormat,
@@ -82,6 +86,7 @@ import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins
 import { buildAvailableSlashCommands } from "../../slash-commands/available-commands";
 import { listLogoutAccounts, logoutCredential } from "../../slash-commands/helpers/logout";
 import { cfgSttEnabled } from "../../stt/settings";
+import { isDictationAvailable } from "../../stt/stt-controller";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
 import type { EventBus } from "../../utils/event-bus";
 import { selectRpcEntries } from "./rpc-compat";
@@ -93,7 +98,7 @@ import {
 	writeStderrLineFlushed,
 } from "../persistence-failure";
 import { initializeExtensions } from "../runtime-init";
-import { cfgContinueShortcuts, cfgSpellingAutocomplete } from "../settings";
+import { cfgBtwInject, cfgContinueShortcuts, cfgSpellingAutocomplete } from "../settings";
 import { isRpcHostToolResult, isRpcHostToolUpdate, RpcHostToolBridge } from "./host-tools";
 import { isRpcHostUriResult, RpcHostUriBridge } from "./host-uris";
 import { MAX_RPC_FRAME_BYTES, MAX_RPC_REASSEMBLED_BYTES, RpcFrameEncoder } from "./rpc-frame";
@@ -472,6 +477,15 @@ const BACKGROUND_COMMANDS: ReadonlySet<string> = new Set<RpcCommand["type"]>([
 ]);
 
 const MANAGEMENT_READS: Record<string, true> = {
+	desktop: true,
+	settings: true,
+	plugins: true,
+	history: true,
+	usage: true,
+	usageRefresh: true,
+	usagePage: true,
+	goals: true,
+	voice: true,
 	skillSearch: true,
 	skillReview: true,
 	memorySearch: true,
@@ -530,7 +544,8 @@ export function dispatchRpcInputFrame(parsed: unknown, deps: RpcInputFrameDeps):
 	// via `command.id`.
 	if (
 		BACKGROUND_COMMANDS.has(command.type) ||
-		(command.type === "shob_manage" && typeof command.action === "string" && Object.hasOwn(MANAGEMENT_READS, command.action)) ||
+		(command.type === "shob_manage" && typeof command.action === "string" &&
+			(["voiceStop", "voiceLive", "voiceDictate"].includes(command.action) || Object.hasOwn(MANAGEMENT_READS, command.action))) ||
 		command.type === "prompt" ||
 		command.type === "steer" ||
 		command.type === "resume" ||
@@ -1249,6 +1264,10 @@ export function requestRpcSelect(
 			checkedIndices: dialogOptions?.checkedIndices ? [...dialogOptions.checkedIndices] : undefined,
 			markableCount: dialogOptions?.markableCount,
 			...(dialogOptions?.approval ? { approval: true } : {}),
+			...(dialogOptions?.toolCallId !== undefined && { toolCallId: dialogOptions.toolCallId }),
+			...(dialogOptions?.parentToolCallId !== undefined && { parentToolCallId: dialogOptions.parentToolCallId }),
+			...(dialogOptions?.agentId !== undefined && { agentId: dialogOptions.agentId }),
+			...(dialogOptions?.taskToolCallId !== undefined && { taskToolCallId: dialogOptions.taskToolCallId }),
 			timeout: dialogOptions?.timeout,
 		},
 		response => parseValueDialogResponse(response, dialogOptions),
@@ -1274,6 +1293,8 @@ export function requestRpcInput(
 			placeholder,
 			timeout: dialogOptions?.timeout,
 			...(dialogOptions?.secret !== undefined ? { secret: dialogOptions.secret } : {}),
+			...(dialogOptions?.agentId !== undefined && { agentId: dialogOptions.agentId }),
+			...(dialogOptions?.taskToolCallId !== undefined && { taskToolCallId: dialogOptions.taskToolCallId }),
 		},
 		response => parseValueDialogResponse(response, dialogOptions),
 	);
@@ -1516,7 +1537,13 @@ export async function requestRpcFormDialog(
 	dialogOptions?: ExtensionUIDialogOptions,
 ): Promise<ExtensionFormDialogResult | undefined> {
 	// Protocol v1 shrinks an oversized frame and cuts the HTML, so the host could not answer the controls past the cut.
-	const request = { method: "form", html, timeout: dialogOptions?.timeout };
+	const request = {
+		method: "form",
+		html,
+		timeout: dialogOptions?.timeout,
+		agentId: dialogOptions?.agentId,
+		taskToolCallId: dialogOptions?.taskToolCallId,
+	};
 	// A throwaway id measures the frame: Snowflake ids are always 16 characters, so it encodes to the real id's length.
 	const bytes = encodedBytes({ type: "extension_ui_request", id: Snowflake.next(), ...request });
 	if (bytes > maxFrameBytes) {
@@ -1600,6 +1627,8 @@ export function requestRpcEditor(
 		title,
 		prefill,
 		promptStyle: editorOptions?.promptStyle,
+		agentId: dialogOptions?.agentId,
+		taskToolCallId: dialogOptions?.taskToolCallId,
 	} as RpcExtensionUIRequest);
 	return promise;
 }
@@ -1814,7 +1843,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const jobs = new RpcJobs(session);
 	const btw = new RpcBtwController(session, output);
 	// A continuation abandoned while waiting leaves nothing to end the activity stretch: re-check settlement.
-	const goalController = new RpcGoalController(session, () => void settleWatcher.check());
+	const goalController = new RpcGoalController(session, () => void settleWatcher.check(), options.desktopPlan === true);
 	// A scheduled or held goal turn will start a turn: every settle report treats it as busy,
 	// and any report of "not settled" for that reason is later closed by `session_settled`.
 	const goalTurnScheduled = watchedScheduledTurnProbe(
@@ -1837,6 +1866,17 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const pendingExtensionRequests = new RpcPendingExtensionRequests();
 	const hostToolBridge = new RpcHostToolBridge(output);
 	const hostUriBridge = new RpcHostUriBridge(output);
+	const emitDesktopFastMode = () => {
+		const model = session.model;
+		if (!model) return;
+		output({
+			type: "shob_fast_mode",
+			selector: `${model.provider}/${model.id}`,
+			fastModeEnabled: session.isFastModeEnabled(),
+			fastModeActive: session.isFastModeActive(),
+			fastModeSupported: session.isFastModeSupported(),
+		});
+	};
 	// Live frames go straight to `output`, so `set_event_filter` (session events only) never drops them.
 	const liveBridge = new RpcLiveBridge(session, output, createLiveSession);
 	let lastDictationError: { message: string } | undefined;
@@ -1850,6 +1890,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	);
 	dictationBridge = sessionDictationBridge;
 	const stopDictationForSessionChange = async (): Promise<void> => {
+		discardDesktopVoice(liveBridge);
+		await liveBridge.stop();
 		const previousError = lastDictationError;
 		try {
 			await sessionDictationBridge.stop();
@@ -1927,7 +1969,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				this.output,
 				dialogOptions,
 				false,
-				{ method: "confirm", title, message, timeout: dialogOptions?.timeout },
+				{
+					method: "confirm", title, message, timeout: dialogOptions?.timeout,
+					agentId: dialogOptions?.agentId, taskToolCallId: dialogOptions?.taskToolCallId,
+				},
 				response => {
 					if ("cancelled" in response && response.cancelled) {
 						if (response.timedOut) dialogOptions?.onTimeout?.();
@@ -2170,7 +2215,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		},
 		onShutdown: () => {
 			shutdownState.requested = true;
+			discardDesktopVoice(liveBridge);
 			dictationBridge.dispose();
+			void liveBridge.stop();
 		},
 		trackAgentInvokingMessage: task => {
 			extensionUserMessageTracker.trackAgentMessageTask(task);
@@ -2398,6 +2445,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					if (!backgroundedBuiltin) builtinCommandAborts.delete(builtinAbort);
 					if (!(await isCurrent())) return "cancelled";
 					if (builtinResult !== false) {
+						if (options.desktopPlan && /^\/(?:fast|slow|ultrafast)(?:\s|$)/.test(text)) emitDesktopFastMode();
 						if (!("prompt" in builtinResult)) {
 							if (builtinResult.agentInvoked === true && ticket) {
 								void session.waitForIdle().then(
@@ -2425,7 +2473,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					session.prompt(text, {
 						images,
 						...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
-						onPromptAdmitted,
+						onPromptAdmitted: () => {
+							goalController.noteHostPrompt();
+							onPromptAdmitted();
+						},
 						onPromptQueued: queued => promptResults.queued(ticket, queued),
 						throwOnDrop: true,
 					}),
@@ -2784,7 +2835,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				) {
 					return error(id, command.type, "Management parameters must be strings");
 				}
-				const result = await manage(session, options.mcpManager, action, params ?? {}, reloadPluginState);
+				const result = await manage(session, options.mcpManager, action, params ?? {}, reloadPluginState, goalController, {
+					live: liveBridge,
+					dictation: sessionDictationBridge,
+					changing: sessionChangesInProgress > 0 || shutdownState.requested,
+				});
 				return success(id, command.type, result);
 			}
 
@@ -2792,6 +2847,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				// A goal exit triggered by the last turn restores tools asynchronously; report after it.
 				await goalController.settled();
 				const queuedMessages = session.getQueuedMessages();
+				const advisorOverview = session.getAdvisorStatusOverview();
 				const state: RpcSessionState = {
 					model: session.model,
 					thinkingLevel: session.thinkingLevel,
@@ -2819,12 +2875,26 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					},
 					todoPhases: session.getTodoPhases(),
 					fastModeEnabled: session.isFastModeEnabled(),
+					planModeEnabled: session.getPlanModeState()?.enabled === true,
 					tokensPerSecond: calculateTokensPerSecond(session.messages, session.isStreaming),
 					fastModeActive: session.isFastModeActive(),
+					fastModeSupported: session.isFastModeSupported(),
+					extendedContextEnabled: cfgExtendedContext.get(session.settings),
+					computerActive: session.getEvalPreludes().some(prelude => prelude.name === COMPUTER_PRELUDE.name),
+					dictationAvailable: isDictationAvailable(
+						session.settings,
+						session.modelRegistry,
+						session.model?.provider,
+					),
 					slowModeSupported: session.isSlowModeSupported(),
 					slowModeEnabled: session.isSlowModeEnabled(),
 					slowModeScope: session.getSlowModeScope(),
 					usageLimit: session.getUsageLimitState(),
+					advisorEnabled: advisorOverview.configured,
+					// Stopping the runtime keeps the last statuses for the status line; a disabled advisor reports no roster.
+					advisors: advisorOverview.configured
+						? advisorOverview.advisors.map(({ name, status, model }) => ({ name, status, model }))
+						: [],
 					messageCount: session.messages.length,
 					systemPrompt: session.systemPrompt,
 					dumpTools: session.agent.state.tools.map(tool => ({
@@ -2840,7 +2910,13 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 
 			case "set_fast_mode": {
+				if (typeof command.enabled !== "boolean") return error(id, "set_fast_mode", "Expected a boolean Fast mode state.");
+				if (command.modelSelector !== undefined && (session.isStreaming || session.isCompacting ||
+					!session.model || command.modelSelector !== `${session.model.provider}/${session.model.id}`)) {
+					return error(id, command.type, "The active model or turn changed. Reopen the picker.");
+				}
 				const supported = session.setFastMode(command.enabled);
+				if (options.desktopPlan) emitDesktopFastMode();
 				if (command.enabled && !supported) {
 					return error(id, "set_fast_mode", "Fast mode is unavailable for the current model.");
 				}
@@ -3034,6 +3110,12 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				if (typeof command.subagentId !== "string" || command.subagentId.length === 0) {
 					return error(id, "cancel_subagent", "`subagentId` must be a non-empty string.");
 				}
+				if ((command.sessionFile !== undefined || command.parentToolCallId !== undefined) &&
+					!subagentRegistry.getSubagents().some(child => child.id === command.subagentId &&
+						child.sessionFile === command.sessionFile &&
+						(command.parentToolCallId === undefined || child.parentToolCallId === command.parentToolCallId))) {
+					return success(id, "cancel_subagent", { cancelled: false });
+				}
 				try {
 					const cancelled = await handleRpcCancelSubagent(subagentRegistry, command.subagentId);
 					return success(id, "cancel_subagent", { cancelled });
@@ -3215,6 +3297,13 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 
 			case "handoff": {
+				if (command.local) {
+					if (command.customInstructions)
+						return error(id, "handoff", "Local handoff does not take custom instructions");
+					const manager = session.sessionManager;
+					const savedPath = await saveLocalHandoff(manager.getBranchView(), manager.getCwd(), manager);
+					return success(id, "handoff", savedPath ? { savedPath } : null);
+				}
 				await session.compact(command.customInstructions, { mode: "handoff" });
 				return success(id, "handoff", {});
 			}
@@ -3353,7 +3442,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			// =================================================================
 
 			case "btw": {
-				const record = await btw.ask(command.question, command.recordId, command.inject === true);
+				const record = await btw.ask(
+					command.question,
+					command.recordId,
+					typeof command.inject === "boolean" ? command.inject : cfgBtwInject.get(session.settings),
+				);
 				return success(id, "btw", { record });
 			}
 

@@ -5,7 +5,13 @@ import { type } from "@shob/types";
 import type { AgentToolResult } from "@shob/agent-core";
 import type { Model } from "@shob/ai";
 import { MissingApiKeyError, ProviderHttpError } from "@shob/ai/error";
-import { DEFAULT_XAI_VOICE_ID, speechModelSupportsFormat, synthesizeSpeech } from "@shob/ai/speech";
+import {
+	DEFAULT_XAI_VOICE_ID,
+	isSpeechApi,
+	type SpeechApi,
+	speechModelSupportsFormat,
+	synthesizeSpeech,
+} from "@shob/ai/speech";
 import { prompt } from "@shob/utils";
 import { assertNotHeldOpen } from "@shob/utils/held-file";
 import { cfgOffline } from "../config/auxiliary-model-policy";
@@ -50,7 +56,7 @@ interface TtsToolDetails {
 	bytes: number;
 	voiceId: string;
 	codec: TtsCodec;
-	backend: "local-inference" | "xai-tts" | "openai-speech";
+	backend: "local-inference" | SpeechApi;
 }
 
 /** Resolve speech candidates while preserving every explicitly configured slot. */
@@ -154,7 +160,7 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 			);
 		};
 
-		const synthesizeCloud = async (model: Model, modelCodec: TtsCodec): Promise<TtsResult> => {
+		const synthesizeCloud = async (model: Model, modelCodec: TtsCodec, api: SpeechApi): Promise<TtsResult> => {
 			const cloudPath = modelCodec === codec ? outputPath : resolveCodecPath(outputPath, modelCodec);
 			const xai = model.api === "xai-tts";
 			const result = await synthesizeSpeech(
@@ -182,7 +188,7 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 					bytes: result.audio.length,
 					voiceId,
 					codec: modelCodec,
-					backend: xai ? "xai-tts" : "openai-speech",
+					backend: api,
 				},
 			);
 		};
@@ -199,7 +205,7 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 			}
 			try {
 				if (model.api === "local-inference") return await synthesizeLocal(model);
-				if (model.api !== "xai-tts" && model.api !== "openai-speech") {
+				if (!isSpeechApi(model.api)) {
 					throw new Error(`Unsupported speech model API: ${model.api}`);
 				}
 				const modelCodec = resolveCloudCodec(model, codec);
@@ -207,7 +213,7 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 					failures.push(`${label}: returns neither MP3 nor WAV`);
 					continue;
 				}
-				return await synthesizeCloud(model, modelCodec);
+				return await synthesizeCloud(model, modelCodec, model.api);
 			} catch (error) {
 				if (signal?.aborted || !(error instanceof MissingApiKeyError || error instanceof ProviderHttpError)) {
 					throw error;

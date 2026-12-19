@@ -52,7 +52,7 @@ export const cfgPlanAutosaveDir = register({
 		group: "Modes",
 		label: "Autosave Directory",
 		description:
-			"Directory for autosaved plans. Supports ~, absolute, and cwd-relative paths. Empty uses <project>/.omp/plans/.",
+			"Directory for autosaved plans. Supports ~, absolute, and cwd-relative paths. Empty uses the plans folder in the project's Shob configuration directory.",
 		condition: "planAutosaveEnabled",
 	},
 });

@@ -1,6 +1,6 @@
 {
 	"name": "@shob/utils",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"engines": { "bun": "1.4.5" },
 	"description": "Shared utilities for pi packages",

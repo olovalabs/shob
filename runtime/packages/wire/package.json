@@ -1,6 +1,6 @@
 {
 	"name": "@shob/wire",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"description": "Shared wire protocol types for omp packages",
 	"license": "MIT",

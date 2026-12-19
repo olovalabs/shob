@@ -3,8 +3,7 @@ import * as path from "node:path";
 import { ThinkingLevel } from "@shob/agent-core/thinking";
 import { Ellipsis } from "@shob/natives";
 import { expandWindowsLongPath, getWindowsShortPath } from "@shob/natives/path";
-import { flattenLine } from "@shob/text-ui/text/sanitize";
-import { pluralize, sanitizeText } from "@shob/utils";
+import { flattenLine, pluralize, sanitizeText } from "@shob/utils";
 import { stripInlineMarkdown } from "../plan-mode/plan-toc";
 import { replaceTabs, truncateToWidth } from "./text-width";
 

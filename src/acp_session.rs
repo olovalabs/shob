@@ -1558,6 +1558,9 @@ async fn approve_tool(params: &Value, approvals: &Approvals, planning: bool) -> 
     });
     let (mut request, reply) =
         agent_interaction::request(title.chars().take(200).collect(), detail, Vec::new(), true);
+    if request.identify_tool(call).is_err() {
+        return cancelled();
+    }
     request.allow_session = false;
     request.diff = diff;
     if approvals.requests.try_send(request).is_err() {
@@ -1682,12 +1685,15 @@ fn tool_image_event(update: &Value) -> Option<AgentEvent> {
         return None;
     }
     let id = update["toolCallId"].as_str().filter(|id| id.len() <= 512)?;
-    let image = crate::tool_rich::image_data(&update["content"])
-        .or_else(|| crate::tool_rich::image_data(&update["rawOutput"]["content"]))?;
-    Some(AgentEvent::ToolDetails {
+    let mut images = crate::tool_rich::image_data(&update["content"]);
+    if images.is_empty() {
+        images = crate::tool_rich::image_data(&update["rawOutput"]["content"]);
+    }
+    (!images.is_empty()).then(|| AgentEvent::ToolDetails {
         tool_id: id.into(),
         diagnostics: Vec::new(),
-        image: Some(image),
+        structured: None,
+        images,
     })
 }
 
@@ -1915,7 +1921,7 @@ mod tests {
         update["content"] = json!([{"type":"content", "content":image}]);
         assert!(matches!(
             tool_image_event(&update),
-            Some(AgentEvent::ToolDetails { image: Some(_), .. })
+            Some(AgentEvent::ToolDetails { images, .. }) if images.len() == 1
         ));
         update["content"] = Value::Null;
         update["rawOutput"] = json!({"content":[image]});
@@ -2058,6 +2064,8 @@ mod tests {
             assert!(smol::future::poll_once(pending.as_mut()).await.is_none());
             let request = requests.try_recv().unwrap();
             assert!(request.alive());
+            assert_eq!(request.tool_call_id.as_deref(), Some("execute-1"));
+            assert!(request.parent_tool_call_id.is_none());
             approvals
                 .mode
                 .store(PermissionMode::Full.value(), Ordering::Release);

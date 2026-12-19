@@ -1320,7 +1320,7 @@ fn chat_tool_header(
                 pane_id, file_id, call_title.as_deref().unwrap_or(&view.title), target, tokens, host,
             ))
     }).flatten();
-    let image_result = tool.image.is_some() && !failed && diff.is_none();
+    let image_result = !tool.images.is_empty() && tool.structured.is_none() && !failed && diff.is_none();
     let tip = tool_activity_label(label, query, target);
     let title = if image_result {
         div().min_w_0().truncate().child(if running { "Viewing an image" } else { "Viewed an image" })
@@ -1480,7 +1480,7 @@ fn chat_tool_header(
                         )),
                 )
         })
-        .when(expanded || diff.is_some() || summary.is_some() || batch_summary.is_some() || !tool.output.is_empty() || tool.image.is_some(), |row| {
+        .when(expanded || diff.is_some() || summary.is_some() || batch_summary.is_some() || !tool.output.is_empty() || !tool.images.is_empty() || tool.structured.is_some(), |row| {
             row.child(tool_activity_chevron(expanded, tokens))
         });
 

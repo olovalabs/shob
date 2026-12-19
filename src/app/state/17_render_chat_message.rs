@@ -449,11 +449,12 @@ impl AppState {
         selector_prefix: &'static str,
         pane_id: usize,
         row: &WorkerRowSnapshot,
+        depth: usize,
         tokens: ThemeTokens,
         host: &UiHost,
     ) -> AnyElement {
         Self::worker_row_button(div(), (id_prefix, selector_prefix), pane_id, row, host)
-            .w_full()
+            .ml(px(14.0) * depth.min(6) as f32)
             .min_w_0()
             .min_h(px(32.0))
             .flex()
@@ -481,7 +482,7 @@ impl AppState {
                     .flex_shrink_0()
                     .text_color(match row.status {
                         "finished" => tokens.block_success,
-                        "failed" => tokens.block_failure,
+                        "failed" | "was cancelled" | "was interrupted" => tokens.block_failure,
                         _ => tokens.text_muted,
                     })
                     .child(row.status),
@@ -529,6 +530,157 @@ impl AppState {
         .into_any_element()
     }
 
+    fn worker_cancel_selector<'a>(
+        pane: &'a TerminalPane,
+        index: usize,
+        id: &str,
+    ) -> Option<(&'a str, Option<&'a str>)> {
+        let tool = pane.chat.visible_messages().get(index)?.tool.as_ref()?;
+        let worker = tool.workers.iter().find(|worker| worker.id == id)?;
+        if worker.status != "running" || !is_agent_tool(&tool.name) {
+            return None;
+        }
+        let file = worker.transcript.as_deref()?;
+        let id = if worker.id.contains('.') { None } else { Some(tool.id.as_deref()?) };
+        file.starts_with(crate::paths::shob_sessions_dir()).then_some((file.to_str()?, id))
+    }
+
+    fn confirm_worker_cancellation(
+        &mut self,
+        pane_id: usize,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_mut(pane_id) else { return };
+        let Some(view) = pane.chat.worker_view.as_ref() else { return };
+        if !matches!(view.cancellation, None | Some(WorkerCancellation::Failed(_))) {
+            return;
+        }
+        let index = view.index;
+        let id = view.id.clone();
+        let Some((file, tool)) = Self::worker_cancel_selector(pane, index, &id) else { return };
+        let Some(session) = pane.chat.bridge.as_ref().and_then(ModelBridge::session_id) else { return };
+        let conversation = pane.chat.conversation_key.clone();
+        let file = file.to_owned();
+        let tool = tool.map(str::to_owned);
+        let detail = format!("Stop {title}? Any work already done will remain.");
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Stop this subagent?",
+            Some(&detail),
+            &[
+                gpui::PromptButton::Cancel("Keep running".into()),
+                gpui::PromptButton::Ok("Stop subagent".into()),
+            ],
+            cx,
+        );
+        let task = cx.spawn(async move |this, cx| {
+            let confirmed = answer.await == Ok(1);
+            let Ok(Some(reply)) = this.update(cx, |this, cx| {
+                let pane = this.pane_mut(pane_id)?;
+                let still_owned = pane.chat.conversation_key == conversation
+                    && pane.chat.bridge.as_ref().and_then(ModelBridge::session_id).as_ref() == Some(&session)
+                    && Self::worker_cancel_selector(pane, index, &id) == Some((file.as_str(), tool.as_deref()));
+                let view = pane.chat.worker_view.as_mut()
+                    .filter(|view| view.index == index && view.id == id)?;
+                if !confirmed || !still_owned {
+                    view.cancellation = None;
+                    pane.chat.notify_worker_view(cx);
+                    return None;
+                }
+                use serde_json::json;
+                let mut request = json!({"type": "cancel_subagent", "subagentId": id, "sessionFile": file});
+                if let Some(tool) = &tool {
+                    request["parentToolCallId"] = json!(tool);
+                }
+                let reply = pane.chat.bridge.as_ref().unwrap().agent_query(request);
+                view.cancellation = Some(WorkerCancellation::Sending);
+                pane.chat.notify_worker_view(cx);
+                Some(reply)
+            }) else { return };
+            let result = match reply {
+                Ok(reply) => smol::future::race(
+                    async { reply.recv().await.map_err(|_| "The agent disconnected.".to_owned())? },
+                    async {
+                        cx.background_executor().timer(std::time::Duration::from_secs(10)).await;
+                        Err("No response from the agent. Check the subagent status before trying again.".to_owned())
+                    },
+                ).await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                let Some(pane) = this.pane_mut(pane_id).filter(|pane| pane.chat.conversation_key == conversation) else { return };
+                let Some(view) = pane.chat.worker_view.as_mut()
+                    .filter(|view| view.index == index && view.id == id) else { return };
+                view.cancellation = Some(match result {
+                    Ok(value) if value["cancelled"] == true => WorkerCancellation::Requested,
+                    Ok(_) => WorkerCancellation::Failed("That subagent is no longer running in this session.".into()),
+                    Err(error) => WorkerCancellation::Failed(error.into()),
+                });
+                pane.chat.notify_worker_view(cx);
+            });
+        });
+        let view = pane.chat.worker_view.as_mut().unwrap();
+        view.cancellation = Some(WorkerCancellation::Confirming);
+        view._cancel = Some(task);
+        pane.chat.notify_worker_view(cx);
+    }
+
+    fn worker_controls(
+        pane: &TerminalPane,
+        view: &WorkerView,
+        row: &subagent_chat::Row<'_>,
+        tokens: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use gpui_component::button::ButtonVariants as _;
+        let pane_id = pane.id;
+        let mut controls = div().flex().flex_wrap().items_center().gap(px(6.0));
+        if !view.messages.is_empty() && Self::worker_result(view, row).is_some() {
+            controls = controls.child(
+                Button::new(("subagent-result-toggle", pane_id))
+                    .debug_selector(|| "subagent-result-toggle".into())
+                    .small()
+                    .ghost()
+                    .label(if view.show_result { "Transcript" } else { "Result" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(pane) = this.pane_mut(pane_id)
+                            && let Some(view) = pane.chat.worker_view.as_mut()
+                        {
+                            view.show_result = !view.show_result;
+                            pane.chat.notify_worker_view(cx);
+                        }
+                    })),
+            );
+        }
+        if pane.chat.bridge.as_ref().is_some_and(ModelBridge::worker_available)
+            && Self::worker_cancel_selector(pane, view.index, &view.id).is_some()
+        {
+            let title = row.worker.display_title();
+            controls = match &view.cancellation {
+                Some(WorkerCancellation::Confirming) => controls,
+                Some(WorkerCancellation::Sending) => controls.child("Stopping…"),
+                Some(WorkerCancellation::Requested) => controls.child("Stop requested"),
+                failed => controls
+                    .child(Button::new(("subagent-stop", pane_id))
+                        .small()
+                        .danger()
+                        .label("Stop subagent")
+                        .debug_selector(|| "subagent-stop".into())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.confirm_worker_cancellation(pane_id, &title, window, cx);
+                        })))
+                    .children(match failed {
+                        Some(WorkerCancellation::Failed(error)) => Some(div()
+                            .text_size(px(12.0)).text_color(tokens.block_failure).child(error.clone())),
+                        _ => None,
+                    }),
+            };
+        }
+        controls
+    }
+
     fn attach_worker_view(
         &mut self,
         pane_id: usize,
@@ -548,7 +700,7 @@ impl AppState {
             return false;
         };
         let avatar = row.avatar;
-        let running = matches!(row.worker.status_label(), "Starting" | "Running");
+        let running = row.worker.is_active();
         let shob_session_root = crate::paths::shob_sessions_dir();
         let legacy_session_root = crate::paths::data_dir().join("provider/agent/sessions");
         let path = row.worker.transcript.clone().filter(|path| {
@@ -562,16 +714,7 @@ impl AppState {
         // A completed transcript may share a display id with a new launch.
         let cached = if running { pane.chat.worker_streams.get(&id) } else { None };
         let accepts_events = running && cached.is_none_or(|stream| stream.bytes != usize::MAX);
-        if accepts_events && let Some(stream) = pane.chat.worker_streams.remove(&id) {
-            let mut view = WorkerView::new(index, id, in_right_panel, gpui::Task::ready(()));
-            view.accepts_events = true;
-            view.live_events = true;
-            view.live_bytes = stream.bytes;
-            view.messages = stream.messages;
-            view.avatar = avatar;
-            pane.chat.worker_view = Some(view);
-            return true;
-        }
+        let stream = accepts_events.then(|| pane.chat.worker_streams.remove(&id)).flatten();
         let worker_id = id.clone();
         let load_id = id.clone();
         let load = cx.spawn(async move |this, cx| {
@@ -588,8 +731,8 @@ impl AppState {
             };
             let mut reader = subagent_chat::TranscriptReader::default();
             loop {
-                let running = {
-                    let Ok(Some(running)) = this.update(cx, |this, _| {
+                let (running, streaming, need_result) = {
+                    let Ok(Some(state)) = this.update(cx, |this, _| {
                         let pane = this.pane_ref(pane_id)?;
                         let view = pane.chat.worker_view.as_ref()?;
                         if view.id != load_id || view.index != index {
@@ -598,30 +741,35 @@ impl AppState {
                         let tool = pane.chat.visible_messages().get(index)?.tool.as_ref()?;
                         let worker = tool.workers.iter().find(|worker| worker.id == load_id)?;
                         // The launch receipt can precede creation of the child session.
-                        if path.is_none() {
-                            path = worker.transcript.as_ref()
-                                .filter(|file| file.starts_with(&shob_session_root))
-                                .cloned();
+                        if let Some(file) = worker.transcript.as_ref()
+                            .filter(|file| file.starts_with(&shob_session_root) || file.starts_with(&legacy_session_root))
+                            && path.as_ref() != Some(file)
+                        {
+                            path = Some(file.clone());
+                            reader = subagent_chat::TranscriptReader::default();
                         }
-                        Some(pane.chat.running && matches!(worker.status_label(), "Starting" | "Running"))
+                        Some((worker.is_active(), view.live_events, worker.result.is_none()))
                     }) else {
                         break;
                     };
-                    running
+                    state
                 };
-                let Some(file) = path.clone() else {
+                let file = path.as_ref().filter(|_| !(running && streaming));
+                let Some(file) = file.cloned() else {
                     if !running {
                         break;
                     }
                     cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                     continue;
                 };
-                let (next, update) = cx.background_executor().spawn(async move {
+                let (next, update, saved_result) = cx.background_executor().spawn(async move {
                     let update = reader.refresh(&file);
-                    (reader, update)
+                    let saved_result = (!running && need_result)
+                        .then(|| subagent_chat::TranscriptReader::report(&file)).flatten();
+                    (reader, update, saved_result)
                 }).await;
                 reader = next;
-                if let Some((from, messages)) = update
+                if (update.is_some() || saved_result.is_some())
                     && this
                         .update(cx, |this, cx| {
                             if let Some(pane) = this.pane_mut(pane_id)
@@ -629,10 +777,13 @@ impl AppState {
                                     .chat
                                     .worker_view
                                     .as_mut()
-                                    .filter(|view| !view.live_events && view.id == load_id && view.index == index)
+                                    .filter(|view| view.id == load_id && view.index == index && (!running || !view.live_events))
                             {
                                 let in_right_panel = view.in_right_panel;
-                                Self::sync_worker_messages(view, from, messages);
+                                view.saved_result = saved_result;
+                                if let Some((from, messages)) = update {
+                                    Self::sync_worker_messages(view, from, messages);
+                                }
                                 pane.chat.sync_worker_preview();
                                 pane.chat.notify_worker_view(cx);
                                 if !in_right_panel {
@@ -654,6 +805,11 @@ impl AppState {
         });
         let mut view = WorkerView::new(index, id, in_right_panel, load);
         view.accepts_events = accepts_events;
+        if let Some(stream) = stream {
+            view.live_events = true;
+            view.live_bytes = stream.bytes;
+            view.messages = stream.messages;
+        }
         view.avatar = avatar;
         pane.chat.worker_view = Some(view);
         pane.chat.sync_worker_preview();
@@ -844,17 +1000,11 @@ impl AppState {
         row: &subagent_chat::Row<'_>,
     ) -> (Option<SharedString>, Option<SharedString>) {
         let worker = row.worker;
-        let running = matches!(worker.status_label(), "Starting" | "Running");
-        let live_preview = pane
-            .chat
-            .visible_messages()
-            .get(row.index)
-            .and_then(|message| message.tool.as_deref())
-            .filter(|tool| {
-                running && tool.name == crate::agent_protocol::subagent_tool::NAME && tool.state == ToolState::Running
-            })
-            .and_then(worker_progress)
-            .or_else(|| worker.activity.as_deref().and_then(worker_detail));
+        let live_preview = worker.activity.as_deref().and_then(worker_detail).or_else(|| {
+            let tool = pane.chat.visible_messages().get(row.index)?.tool.as_deref()?;
+            (worker.is_active() && is_agent_tool(&tool.name) && tool.workers.len() == 1)
+                .then(|| worker_progress(tool)).flatten()
+        });
         let terminal_notice = row
             .result
             .filter(|_| matches!(worker.status_label(), "Failed" | "Cancelled"))
@@ -862,6 +1012,10 @@ impl AppState {
             .filter(|line| !line.is_empty())
             .map(|line| SharedString::from(&line[..line.floor_char_boundary(line.len().min(512))]));
         (live_preview, terminal_notice)
+    }
+
+    fn worker_result<'a>(view: &'a WorkerView, row: &subagent_chat::Row<'a>) -> Option<&'a str> {
+        row.result.or(view.saved_result.as_deref()).filter(|report| !report.trim().is_empty())
     }
 
     fn render_worker_transcript_body(
@@ -874,16 +1028,10 @@ impl AppState {
     ) -> AnyElement {
         let pane_id = pane.id;
         let tokens = self.tokens(cx);
-        let markdown_context = gpui_component::text::AgentMarkdownContext {
-            pane_id,
-            base: Arc::from(self.agent_working_directory_ref(pane)),
-        };
-        let running = matches!(row.worker.status_label(), "Starting" | "Running");
-        let report = row.result.filter(|result| !result.is_empty() && !view.messages.iter().any(|message| {
-            matches!(message.role, ChatRole::Assistant | ChatRole::Thinking | ChatRole::Tool)
-        }));
+        let running = row.worker.is_active();
+        let report = Self::worker_result(view, row).filter(|_| view.show_result || view.messages.is_empty());
         if !view.messages.is_empty() && report.is_none() {
-            self.render_chat_transcript(
+            return self.render_chat_transcript(
                 pane_id,
                 view.list_source(running),
                 ("subagent-transcript", pane_id),
@@ -892,82 +1040,41 @@ impl AppState {
                 None,
                 window,
                 cx,
-            )
-        } else {
-            let conversation = view.conversation_key.as_str();
-            let host = UiHost::new(cx.weak_entity());
-            let mut column = agent_appearance::column(cx)
-                .py(px(16.0))
-                .font_family(cx.theme().font_family.clone())
-                .text_color(tokens.chat().foreground)
-                .flex()
-                .flex_col()
-                .gap(px(12.0));
-            let agent_layout = self.pane_uses_agent_layout(pane_id);
-            for (index, message) in view.messages.iter().enumerate() {
-                column = column.child(
-                    div()
-                        .when(
-                            agent_layout && message.role == ChatRole::User,
-                            |item| item.pt(px(8.0)).pb(px(12.0)),
-                        )
-                        .child(Self::render_chat_message(
-                            message,
-                            ChatMessageOptions {
-                                pane_id,
-                                conversation,
-                                index,
-                                running: message.streaming,
-                                copy_range: None,
-                            },
-                            &host,
-                            ChatRenderContext {
-                                tokens,
-                                window,
-                                cx,
-                                measurement_ready: None,
-                                markdown: Some(&markdown_context),
-                            },
-                        )),
-                );
-            }
-            if let Some(result) = report {
-                column = column.child(chat_markdown(
-                    format!("subagent-report-{pane_id}-{conversation}").into(),
-                    result.to_owned(),
-                    rems(1.0),
-                    tokens.chat().foreground,
-                    ChatRenderContext {
-                        tokens,
-                        window,
-                        cx,
-                        measurement_ready: None,
-                        markdown: Some(&markdown_context),
-                    },
-                ));
-            } else if view.messages.is_empty() {
-                let text = if running {
-                    "Waiting for the subagent’s first message…"
-                } else {
-                    "No transcript or report was saved for this subagent."
-                };
-                column = column.child(
-                    agent_appearance::content(div(), cx)
-                        .text_color(tokens.text_muted)
-                        .child(text),
-                );
-            }
-            div()
-                .id(("subagent-transcript", pane_id))
-                .debug_selector(|| "subagent-transcript".to_string())
-                .size_full()
-                .bg(tokens.chat().background)
-                .overflow_y_scroll()
-                .flex()
-                .justify_center()
-                .child(column)
-                .into_any_element()
+            );
         }
+        let content = if let Some(report) = report {
+            let markdown = gpui_component::text::AgentMarkdownContext {
+                pane_id,
+                base: Arc::from(self.agent_working_directory_ref(pane)),
+            };
+            chat_markdown(
+                format!("subagent-report-{pane_id}-{}", view.conversation_key).into(),
+                report.to_owned(),
+                rems(1.0),
+                tokens.chat().foreground,
+                ChatRenderContext { tokens, window, cx, measurement_ready: None, markdown: Some(&markdown) },
+            ).into_any_element()
+        } else {
+            let notice = if running {
+                "Waiting for the subagent’s first message…"
+            } else {
+                "No transcript or report was saved for this subagent."
+            };
+            agent_appearance::content(div(), cx)
+                .text_color(tokens.text_muted)
+                .child(notice)
+                .into_any_element()
+        };
+        div()
+            .id(("subagent-transcript", pane_id))
+            .debug_selector(|| "subagent-transcript".to_string())
+            .size_full()
+            .bg(tokens.chat().background)
+            .overflow_y_scroll()
+            .flex()
+            .justify_center()
+            .child(agent_appearance::column(cx).py(px(16.0)).child(content))
+            .into_any_element()
     }
 
     fn render_subagents_surface(
@@ -1112,6 +1219,7 @@ impl AppState {
                                         .child(worker.status_label()),
                                 ),
                         )
+                        .child(Self::worker_controls(pane, view, row, tokens, cx))
                         .children(live_preview.or(terminal_notice).map(|text| {
                             div()
                                 .id(("subagent-progress", pane_id))
@@ -1165,6 +1273,7 @@ impl AppState {
                 .into_any_element();
         }
 
+        let tree = subagent_chat::tree(&rows);
         let snapshots = Self::worker_row_snapshots(&rows);
         let count = snapshots.len();
         div()
@@ -1192,12 +1301,14 @@ impl AppState {
                                 if count == 1 { "subagent" } else { "subagents" }
                             )),
                     )
-                    .children(snapshots.into_iter().map(|row| {
+                    .children(tree.into_iter().map(|(slot, depth)| {
+                        let row = &snapshots[slot];
                         Self::render_worker_row_card(
                             "subagent-panel",
                             "subagent-panel-row",
                             pane_id,
-                            &row.with_progress(visible),
+                            row,
+                            depth,
                             tokens,
                             &host,
                         )
@@ -1305,7 +1416,8 @@ impl AppState {
                                                 .child(text)
                                         })),
                                 ),
-                        ),
+                        )
+                        .child(Self::worker_controls(pane, view, row, tokens, cx)),
                 ),
             )
             .child(div().flex_1().min_h_0().w_full().child(body))

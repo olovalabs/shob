@@ -10,7 +10,7 @@ function workerThreads(): typeof WorkerThreads {
 	if (!workerThreadsCache) workerThreadsCache = require("node:worker_threads") as typeof WorkerThreads;
 	return workerThreadsCache;
 }
-import { isRecord, logger, Snowflake, workerHostEntry } from "@shob/utils";
+import { isRecord, logger, raiseOomScore, Snowflake, workerHostEntry } from "@shob/utils";
 import {
 	createWorkerHandle,
 	createWorkerSubprocess,
@@ -69,8 +69,6 @@ export interface VmRunState {
 	parentToolCallId?: string;
 	onText?: (chunk: string) => void;
 	onDisplay?: (output: EvalDisplayOutput) => void;
-	/** Shows the user `out://` replies of the run's bridged tool calls; absent, those calls are refused. */
-	onReply?: (text: string) => void;
 	/** Each file the run's `sh()` and `write()` calls change. */
 	onFileChange?: (change: FileChange) => void;
 	/** Host-side collector, never serialized into the worker. */
@@ -821,7 +819,6 @@ async function handleToolCall(session: JsSession, msg: Extract<WorkerOutbound, {
 			parentToolCallId: pending.runState.parentToolCallId,
 			signal: ctrl.signal,
 			cellTimeoutMs: pending.cellTimeoutMs,
-			onReply: pending.runState.onReply,
 			onText: pending.runState.onText,
 			onFileChange: pending.runState.onFileChange,
 			touchLog: pending.runState.touchLog,
@@ -1017,9 +1014,8 @@ function spawnJsWorker(sessionId?: string): JsEvalWorkerHandle {
 const SOURCE_WORKER_ENTRY = new URL("./worker-entry.ts", import.meta.url);
 
 /**
- * Without a declared host (the CLI was not the process entry, e.g. an npm/nvm shim), source
- * checkouts start `worker-entry.ts` directly. A bundled `dist/cli.js` has no such sibling, but this
- * module is the CLI bundle itself, which dispatches the worker argv like the declared host.
+ * Without a declared host, source checkouts start `worker-entry.ts` directly. The bundled
+ * desktop worker has no such sibling and dispatches worker selectors itself.
  */
 function bundledHostEntry(): string | null {
 	return fs.existsSync(fileURLToPath(SOURCE_WORKER_ENTRY)) ? null : fileURLToPath(import.meta.url);
@@ -1056,6 +1052,7 @@ function spawnJsProcess(sessionId?: string): JsEvalWorkerHandle {
 		unref: false,
 	});
 	const pid = spawned.proc.pid;
+	raiseOomScore(pid);
 	const board = registerOnBoard({
 		kind: "external",
 		scope: { kind: "session", id: sessionId || `process-${process.pid}` },

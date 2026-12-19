@@ -5,6 +5,11 @@ import packageJson from "../package.json" with { type: "json" };
 import { embeddedAddon } from "./embedded-addon.js";
 
 let bindings;
+let loadedAddon = null;
+
+export function nativeAddonStatus() {
+	return loadedAddon;
+}
 
 function matches(bytes, file) {
 	return bytes.length === file.size && Bun.hash.xxHash64(bytes).toString(16).padStart(16, "0") === file.hash;
@@ -54,6 +59,7 @@ export function loadNative() {
 	// Installing Tokio under the dynamic loader lock can deadlock on Windows.
 	addon.exports.__shobInstallTokioRuntime();
 	addon.exports.__shobSetGrammarDir(path.join(root, "grammars"));
+	loadedAddon = { path: target, version: embeddedAddon.version, packageVersion: packageJson.version };
 	bindings = addon.exports;
 	return bindings;
 }

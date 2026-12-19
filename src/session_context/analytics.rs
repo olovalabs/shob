@@ -63,9 +63,15 @@ impl From<&AgentUsage> for Counters {
 }
 
 impl Counters {
+    fn prompt(self) -> i64 {
+        self.input
+            .saturating_add(self.read)
+            .saturating_add(self.write)
+    }
+
     fn hit_rate(self) -> Option<f64> {
-        let prompt = self.input as f64 + self.read as f64 + self.write as f64;
-        (prompt > 0.0).then(|| self.read as f64 * 100.0 / prompt)
+        let prompt = self.prompt();
+        (prompt > 0).then(|| self.read as f64 * 100.0 / prompt as f64)
     }
 }
 
@@ -191,7 +197,12 @@ pub(super) fn render(chat: &PaneChat, tokens: ThemeTokens) -> Div {
     };
     let rows = [
         (
-            "Input",
+            "Prompt",
+            number(current.map(Counters::prompt)),
+            number(total.map(Counters::prompt)),
+        ),
+        (
+            "Fresh input",
             number(current.map(|u| u.input)),
             number(total.map(|u| u.input)),
         ),
@@ -254,7 +265,7 @@ pub(super) fn render(chat: &PaneChat, tokens: ThemeTokens) -> Div {
             .border_1().border_color(tokens.card_border).p(px(12.)).text_size(px(12.))
             .child(div().text_color(tokens.text_muted).child(values("Tokens", if stream.preview.is_some() { "In flight" } else { "Latest" }.into(), "Session".into())))
             .children(rows.into_iter().map(|(label, left, right)| values(label, left, right))))
-        .child(div().text_size(px(11.)).text_color(tokens.text_muted).child("¹ Includes reasoning. ~ indicates an estimated output rate. Unreported values show as —."))
+        .child(div().text_size(px(11.)).text_color(tokens.text_muted).child("Prompt = fresh input + cache reads + writes. Cache hit is the share read from cache. ¹ Includes reasoning. ~ indicates an estimated output rate. Unreported values show as —."))
         .when(!spending.models.is_empty() && usage.snapshot.is_none(), |section| section
             .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Priced responses by model"))
             .children(spending.models.iter().map(|(provider, model, cost)| charge(format!("{provider} / {model}"), *cost)))
@@ -278,6 +289,20 @@ mod tests {
         assert!(stream.rate(None).is_none());
         stream.sample(now + Duration::from_secs(10), 4);
         assert_eq!(stream.rate(None), Some((3., true)));
+    }
+
+    #[test]
+    fn cache_share_counts_writes_but_not_generated_tokens() {
+        let counters = Counters::from(&AgentUsage {
+            input: 20,
+            cache_write: 5,
+            cache_read: 75,
+            output: 50,
+            ..Default::default()
+        });
+        assert_eq!(counters.prompt(), 100);
+        assert_eq!(counters.hit_rate(), Some(75.));
+        assert_eq!(Counters::from(&AgentUsage::default()).hit_rate(), None);
     }
 
     #[test]

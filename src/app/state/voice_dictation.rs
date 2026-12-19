@@ -458,14 +458,14 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.voice_dictation.desktop.session.is_some() {
-            return;
-        }
         if let Some(session) = &self.voice_dictation.session {
             if session.pane == pane_id {
                 session.stop.close();
                 self.begin_dictation_processing(pane_id, cx);
             }
+            return;
+        }
+        if self.voice_dictation.desktop.session.is_some() || crate::agent_manage::voice_recording(cx) {
             return;
         }
         let Some(model) = self.composer_voice_model() else {

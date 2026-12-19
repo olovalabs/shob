@@ -84,7 +84,15 @@ impl RenderOnce for ToolImage {
                     self.data.as_bytes(),
                     &base64::engine::general_purpose::STANDARD,
                 );
-                decode_reader(input, None, self.side)
+                let mut bytes = Vec::new();
+                input
+                    .take(MAX_FILE_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                if bytes.len() as u64 > MAX_FILE_BYTES {
+                    return None;
+                }
+                decode_raster(&bytes, self.side)
             })
         });
         view.cached(StyleRefinement::default().size_full())
@@ -198,13 +206,16 @@ pub(crate) fn decode_reader(
         return None;
     }
     drop(input);
-    let mut reader = image::ImageReader::new(Cursor::new(&bytes))
-        .with_guessed_format()
-        .ok()?;
-    if reader.format().is_none() {
+    if image::guess_format(&bytes).is_err() {
         return decode_svg(&bytes, side);
     }
+    decode_raster(&bytes, side)
+}
 
+pub(crate) fn decode_raster(bytes: &[u8], side: u32) -> Option<Arc<RenderImage>> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
     // Request a single still, including for GIF/WebP. Check actual decoder
     // dimensions, not potentially stale metadata from when it was staged.
     let mut limits = image::Limits::default();

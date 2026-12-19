@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { AxNode, DesktopCapabilities, DesktopScreenState, DesktopWindow } from "@shob/natives";
+import type { AxFindResult, DesktopCapabilities, DesktopScreenState, DesktopWindow } from "@shob/natives";
 import { createDesktopSession } from "@shob/natives/desktop";
 
 // No eval, images, simulated input or provider graph on this entry point.
@@ -8,19 +8,25 @@ export interface LocalSession {
 	screenState: DesktopScreenState;
 	setRunDeadline(ms: number): void;
 	listWindows(): Promise<DesktopWindow[]>;
-	axQuery(id: string, query: { limit: number; role: string }): Promise<AxNode[]>;
+	axFind(id: string, query: { limit: number; role: string }): Promise<Pick<AxFindResult, "nodes" | "complete">>;
 	raiseWindow(id: string): Promise<void>;
 	close(): Promise<void>;
 }
 
 type Request =
+	| { action: "check" }
 	| { action: "windows"; filter?: string }
 	| { action: "inspect"; key: string }
 	| { action: "focus"; key: string };
-type Reply = { message: string; windows?: { key: string; label: string }[] };
+type Reply = {
+	message: string;
+	windows?: { key: string; label: string }[];
+	access?: { backend: string; ax: boolean; focus: boolean };
+};
 
 const invalid = { message: "Invalid desktop command." };
-const stale = { message: "The window changed or closed. Run @desktop windows again." };
+const stale = { message: "The window or session changed. List windows again." };
+const protectedDesktop = { message: "Desktop is locked, asleep or using secure input." };
 const unavailable = { message: "Desktop unavailable. Check your OS accessibility permissions." };
 const uncertain = { message: "Focus not confirmed. Check the window. Shob did not retry." };
 const unsafeLabel = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
@@ -33,6 +39,7 @@ function valid(value: unknown): value is Request {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const input = value as Record<string, unknown>;
 	const keys = Object.keys(input);
+	if (input.action === "check") return keys.length === 1;
 	if (input.action === "windows") {
 		return keys.every(k => k === "action" || k === "filter") && (!("filter" in input) || isLabel(input.filter));
 	}
@@ -57,8 +64,10 @@ async function roster(session: LocalSession): Promise<DesktopWindow[]> {
 }
 
 async function selected(session: LocalSession, key: string): Promise<DesktopWindow | undefined> {
-	const matches = (await roster(session)).filter(win => keyFor(win) === key);
-	return matches.length === 1 ? matches[0] : undefined;
+	const windows = await roster(session);
+	const match = windows.find(win => keyFor(win) === key);
+	if (!match || windows.some(win => win !== match && win.id === match.id)) return undefined;
+	return windows.lastIndexOf(match) === windows.indexOf(match) ? match : undefined;
 }
 
 function protectedScreen(session: LocalSession): boolean {
@@ -66,36 +75,69 @@ function protectedScreen(session: LocalSession): boolean {
 	return screenLocked || displayAsleep || session.capabilities.secureInput;
 }
 
-async function execute(session: LocalSession, request: Request): Promise<Reply> {
+function access(session: LocalSession) {
+	const { backend, displayServer, ax } = session.capabilities;
+	if (!["wayland", "x11", "quartz", "win32"].includes(backend)) return undefined;
+	const wayland = backend === "wayland" || displayServer === "wayland";
+	return { backend, ax, focus: !wayland && (backend !== "quartz" || ax) };
+}
+
+async function execute(session: LocalSession, request: Request, current?: () => boolean): Promise<Reply> {
 	session.setRunDeadline(5000);
-	if (protectedScreen(session)) return { message: "Desktop is locked, asleep or using secure input." };
+	if (protectedScreen(session)) return protectedDesktop;
+	if (current && !current()) return stale;
+	if (request.action === "check") {
+		const status = access(session);
+		return status ? { message: "", access: status } : unavailable;
+	}
 	if (request.action === "windows") {
 		const filter = request.filter?.toLowerCase() ?? "";
 		const matches = (await roster(session)).filter(win => win.app.toLowerCase().includes(filter));
+		if (protectedScreen(session)) return protectedDesktop;
+		if (current && !current()) return stale;
 		const windows = matches.slice(0, 8).map(win => ({ key: keyFor(win), label: labelFor(win) }));
+		if (current) {
+			const status = access(session);
+			if (!status) return unavailable;
+			const message = !windows.length ? "No accessible windows matched."
+				: matches.length > 8 ? "Showing the first 8 windows. Narrow the list by app." : "";
+			return { message, windows, access: status };
+		}
 		const message = !windows.length ? "No accessible windows matched. Check OS accessibility permissions."
 			: matches.length > 8 ? "First 8. Narrow with @desktop windows <app>." : "Use @desktop inspect <code> or @desktop focus <code>.";
 		return { message, windows };
 	}
 
 	const win = await selected(session, request.key);
-	if (!win) return stale;
-	const caps = session.capabilities;
+	if (!win || (current && !current())) return stale;
+	if (protectedScreen(session)) return protectedDesktop;
+	const status = access(session);
+	if (!status) return unavailable;
 	if (request.action === "inspect") {
-		if (!caps.ax) return unavailable;
-		const nodes = await session.axQuery(win.id, { role: "button", limit: 16 });
-		if (!(await selected(session, request.key)) || protectedScreen(session)) return stale;
+		if (!status.ax) return unavailable;
+		const { nodes, complete } = await session.axFind(win.id, { role: "button", limit: 16 });
+		if (!(await selected(session, request.key)) || (current && !current())) return stale;
+		if (protectedScreen(session)) return protectedDesktop;
 		const labels = nodes.filter(node => node.role === "button" && isLabel(node.title))
 			.slice(0, 8).map(node => "• " + node.title + (!node.enabled ? " (disabled)" : node.focused ? " (focused)" : ""));
-		return { message: labels.length ? "Accessible buttons (up to 8):\n" + labels.join("\n")
-			: "No named buttons among the first 16 accessible buttons." };
+		const message = labels.length ? "Accessible buttons (up to 8):\n" + labels.join("\n")
+			: complete ? "No named buttons among the first 16 accessible buttons."
+			: "Inspection was incomplete. No named buttons found in the accessible portion.";
+		return current
+			? { message, access: status, windows: [{ key: request.key, label: labelFor(win) }] }
+			: { message };
 	}
 
 	if (win.focused) return { message: "That window already has focus." };
-	if (caps.backend === "wayland" || caps.displayServer === "wayland") {
-		return { message: "Wayland requires you to switch windows yourself. You can still inspect accessible buttons." };
+	if (!status.focus) {
+		return status.backend === "quartz" ? unavailable
+			: { message: "Wayland requires you to switch windows yourself. You can still inspect accessible buttons." };
 	}
-	if (!(await selected(session, request.key)) || protectedScreen(session)) return stale;
+	const target = await selected(session, request.key);
+	if (!target || (current && !current())) return stale;
+	if (protectedScreen(session)) return protectedDesktop;
+	if (!access(session)?.focus) return unavailable;
+	if (target.focused) return { message: "That window already has focus." };
 	// A rejected native call may have dispatched. Observe the same target once; never replay.
 	try {
 		await session.raiseWindow(win.id);
@@ -111,12 +153,13 @@ async function execute(session: LocalSession, request: Request): Promise<Reply> 
 export async function runLocalDesktop(
 	input: unknown,
 	open: () => LocalSession = () => createDesktopSession({}),
+	current?: () => boolean,
 ): Promise<Reply> {
-	if (!valid(input)) return invalid;
+	if (!valid(input) || (input.action === "check" && !current)) return invalid;
 	let session: LocalSession | undefined;
 	try {
 		session = open();
-		return await execute(session, input);
+		return await execute(session, input, current);
 	} catch {
 		return unavailable;
 	} finally {

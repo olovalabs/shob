@@ -2,11 +2,11 @@
 
 [Desktop parity results](runtime-parity.md) record the changes to this baseline and distinguish runtime checks from desktop observations.
 
-Source baseline, **not a desktop test pass**. Supported = a discoverable GPUI route to the behavior (a different desktop key is fine). Partial = a narrower route, scope, or result; missing = no equivalent found in the inspected native routes. A key alone, a similar-looking panel, a shell shortcut, and a bundled RPC method are not evidence of parity. Rows describe the baseline before implementation batches; use the verification checklist at the end to promote changes. No terminal implementation is proposed for terminal-only rows.
+Source inventory, **not a desktop test pass**. Supported = a discoverable GPUI route to the behavior (a different desktop key is fine). Partial = a narrower route, scope, or result; missing = no equivalent found in the inspected native routes. A registered key, an imported view, a similar-looking panel, a shell shortcut, or a bundled RPC method is not evidence of a working desktop route. The linked results record desktop changes beyond this baseline. Terminal-only rows describe reference behavior, not proposed terminal implementations.
 
 ## Evidence map
 
-Upstream paths are relative to `/home/sera/Desktop/oh-my-pi/packages/coding-agent/src/`. The action tables give the definition line in **A** `config/keybindings/app-keybindings.ts` or **T** `config/keybindings/tui-keybindings.ts`. `—` means registered without a default, not necessarily unused. Check handlers in `modes/controllers/input-controller.ts:706–990,1250–1415,2270–2385` (I), `ui/composer/composer.tsx:2476–2710` (C), `ui/keys/hotkeys.ts:34–161`, `ui/shell/transcript.tsx`, and the named panels below. Config and help text alone can disagree with live handlers.
+Upstream paths are relative to `packages/coding-agent/src/` at [Oh My Pi 19.8.4, `99c85c38`](https://github.com/can1357/oh-my-pi/tree/99c85c3874bc661b025fe9f3bbeb15b1d922f4cd/packages/coding-agent/src). The action tables give the definition line in **A** `config/keybindings/app-keybindings.ts` or **T** `config/keybindings/tui-keybindings.ts`. `—` means registered without a default, not necessarily unused. Check handlers in `modes/controllers/input-controller.ts:706–990,1250–1415,2270–2385` (I), `ui/composer/composer.tsx:2476–2710` (C), `ui/keys/hotkeys.ts:34–161`, `ui/shell/transcript.tsx`, and the named panels below. Config and help text alone can disagree with live handlers.
 
 Desktop source shorthand (all paths relative to Shob):
 
@@ -18,6 +18,8 @@ Desktop source shorthand (all paths relative to Shob):
 - **U** [usage events](../src/app/05_panechat.rs#L135), [visible totals and hover](../src/app/07_appstate.rs#L266), [context badge, inspector and export](../src/session_context.rs#L489), [ACP account usage](../src/app/state/settings_navigation.rs#L478). **G** [workspace strip](../src/workspace_switcher.rs#L1080), [pull requests](../src/app/state/19_discover_project_editors.rs#L598), [changes](../src/files_surface/render.rs#L156).
 
 ## Registered shortcuts
+
+**102 registered actions: 68 application and 34 editor/input/picker.** Contextual keys below are not additional registrations. The upstream terminal's fullscreen transcript takes page, search and selection bindings before the editor, except while completion owns the keys; its native host does not use that handler (`modes/interactive/frame.tsx:247–262`). In Shob the focused surface determines the route.
 
 | Action | upstream defaults | Source | State | Desktop route or gap |
 |---|---|---|---|---|
@@ -84,9 +86,9 @@ Desktop source shorthand (all paths relative to Shob):
 | `app.tree.nextBranch` | — | A:349 | Missing | S No next conversation branch navigation. |
 | `app.tree.graph` | `alt+b` | A:353 | Missing | S No conversation graph/list toggle; Git branches unrelated. |
 | `app.plan.toggle` | `alt+shift+p` | A:357 | Supported | K:420 Toggle plan mode (unbound), Q /plan or M plan control. |
-| `app.history.search` | `ctrl+r` | A:361 | Missing | K Ctrl+R searches shell history only. S message search is not draft history. |
+| `app.history.search` | `ctrl+r` | A:361 | Missing | I:969 dispatches upstream prompt history, not session search. K Ctrl+R is scoped to Shob's shell prompt; S message search is not draft history. |
 | `app.links.hint` | `alt+o` | A:365 | Missing | X No typed link tags or repeat-to-browse; clickable Markdown is separate. |
-| `app.stt.pushToTalk` | `space` | A:369 | Missing | V Click/toggle dictation is not hold-to-record and release-to-transcribe. |
+| `app.stt.pushToTalk` | `space` | A:369 | Missing | I:762–766 wires press/hold separately from toggle; V click/toggle dictation is not hold-to-record and release-to-transcribe. |
 | `app.stt.toggle` | — | A:373 | Supported | V Composer microphone starts/stops dictation for installed models; separate configurable global dictation. |
 | `app.live.toggle` | `ctrl+l` | A:377 | Missing | V No duplex live conversation mode; Ctrl+L is shell-only clear. |
 
@@ -140,7 +142,7 @@ Sources: I and C above; `autocomplete/prompt-actions.ts:484–530`, `autocomplet
 | Double Left empty → hub / return from focused worker | Partial | X has open and back controls, no timing gesture or focused agent composer. |
 | Growing multiline draft, pointer selection, Shift+arrows, Shift+Home/End, cut/paste | Supported | E widget auto-grows 1–8 rows, scrolls and supplies standard text selection and Mod+X/V. |
 | Backslash-Enter fallback, Alt+Enter help hint, Ctrl+J newline | Partial | K uses Shift+Enter; no TUI terminal disambiguation path needed for that key. |
-| Up/Down boundary history, restore draft and linked images | Missing | K:239 History arrows in agent mode require an open completion; shell history cannot substitute. |
+| Up/Down boundary history, restore draft and linked images | Missing | C:2008–2065 recalls prompts at editor boundaries, I:759 restores image chip links, and `modes/interactive-mode.ts:2005–2019` loads/saves prompt history. K history arrows in agent mode require an open completion; shell history cannot substitute. |
 | Slash name menu, Tab/Right complete, Enter accept, Esc dismiss | Partial | E:49–122, K:551–567 Built-ins and live skills/commands; no whitespace-bearing argument completion. Menu overrides cursor keys. |
 | Skill name completion and `/skill:name` insertion | Supported | E and `src/app/state/skills.rs:69–129` list native skills; live catalog when available. |
 | Inline action menu `#` / `#text` (copy line, prompt, undo, message/line start/end) | Missing | E no inline action source; K palette targets app commands instead. |
@@ -182,7 +184,7 @@ Sources: I and C above; `autocomplete/prompt-actions.ts:484–530`, `autocomplet
 
 ## Status line, dock and transcript indicators
 
-All segment IDs from `config/status-line-schema.ts:2–31`; behavior in `ui/status/segments.ts:150–875`, `ui/status/composer-facts.tsx`, `modes/interactive/status-{line,quota,prediction}.ts`. Dock rows cite `ui/dock/<name>.tsx`; transcript message files live in `ui/transcript/messages/`. Supported measurements mean visible when supplied, not that providers always supply them.
+**29 status-line segment IDs** from `config/status-line-schema.ts:2–31`, plus a **21-item native composer-bar subset** (`:46–87`). The two layouts share segment facts but have different controls. Behavior in `ui/status/segments.ts:150–875`, `ui/status/composer-facts.tsx`, `modes/interactive/status-{line,quota,prediction}.ts`. Dock rows cite `ui/dock/<name>.tsx`; transcript message files live in `ui/transcript/messages/`. Supported measurements mean visible when supplied, not that providers always supply them.
 
 | upstream interaction or indicator | State | GPUI route or specific gap |
 |---|---|---|
@@ -215,7 +217,8 @@ All segment IDs from `config/status-line-schema.ts:2–31`; behavior in `ui/stat
 | `stream` | Missing | X message streaming isn't broadcast LIVE viewers or REC state. |
 | `vim` | Missing | E no mode, selected lines or register indicator. |
 | `tree` | Missing | S no current branch/position marker or tree opener. |
-| Segment order, left/right presets, separators, session accent and context-line modes | Missing | U/G fixed surfaces, no upstream status composer (`config/status-line-schema.ts:42–61`). |
+| Segment order, left/right presets, separators, session accent and context-line modes | Missing | U/G fixed surfaces, no upstream status composer (`config/status-line-schema.ts:39–106`). |
+| Native `composer.bar` order/visibility and clickable facts | Partial | In upstream's native host, `modes/interactive/frame.tsx` routes clicks from `ui/status/composer-facts.tsx` to controls such as model, context, usage, path and tree. Default extras are mode, path, git, PR, collaboration, stream and cost; earlier extras have priority as width shrinks. Shob has fixed controls for some of those actions, not this configurable bar. |
 | Working/idle/done/error attention, spinner and elapsed (`working`, `status`) | Supported | X activity, S cards, `src/attention.rs`, `src/app/05_panechat.rs:207–232`. Reduced motion uses static loader. |
 | Retry countdown and compaction notices (`status`, `markers`) | Partial | `src/agent_bridge/rpc_turn.rs:125–181` emits attempt/delay and compaction states into Q/X; no live countdown or embedded compaction gauge. |
 | Idle retry hint and failure banner (`error-banner`) | Partial | Q recovery button; no F5 affordance or full error controls. |
@@ -266,20 +269,20 @@ Upstream names below are source stems under `ui/overlays/`: P = `panels/`, L = `
 | L `session-selector:655–735` — search titles/history, folder/all Tab, navigation, Home/End, F2, delete confirmation, pin and family | Partial | S title/message search, project filtering, rename, pin, archive/delete and reopen. Not external/foreign session browsing; see A for registered versus directly handled keys. |
 | L `session-graph`, `conversation-graph`, `tree-selector:98–104,666–733` | Missing | S no upstream session/entry graphs. Missing Alt+B swap, Alt+Up/Down turn, Ctrl+O/Ctrl+Shift+O filters, Alt+D/T/U/L/A default/no-tools/user/labeled/all, Shift+L labels, search, pages, Home/End, Enter/Shift+Enter branch selection. |
 | L `rewind-selector:636–709`, `transcript-turns` — f filter, arrows turns/variants, a/A load history, Ctrl+O expand, Enter rewind | Missing | S Fork chat and X edit-in-empty-composer do not rewind state. |
-| L `history-search` — filter, select, Delete | Missing | K shell history only; S message snippets are not prompt-history management. |
+| L `history-search` — recent prompts, filtered results, navigate/insert, Delete | Missing | `selector-controller.ts:774–800` mounts the editor-area picker, which inserts in the focused form note when applicable; `history-search.tsx:195–225` removes the selected history entry with Delete at the end of the query. Shob's shell-history picker filters and inserts shell commands; S message snippets are not prompt-history management. |
 | L `copy-selector:554–581` — Up/Down choose, Right/Left descend/exit blocks, a/A earlier, o/O link, Enter copy | Partial | X response, prompt and tool copying without hierarchical selector. |
 | L `link-browser` | Missing | X no keyboard-browsable list of extension links. |
 | P `move-overlay` — Up/Down, Tab complete, Ctrl+G, Enter/Esc | Missing | G switching workspace is not moving an upstream session. |
-| P `plan-review`, `plan-review-model`, `plan-sections` — choose implementation model, approve or revise | Partial | M plan card, expanded tab, model, Implement, feedback, Skip/dismiss. No equivalent section review state. |
-| Plan section editor (`plan-review-frame:288–355`) — Tab regions, arrows, g/G, pages, a annotate, e edit, d delete, u undo, Enter save, Shift+Enter newline | Missing | M feedback field cannot edit sections or attach line notes. |
-| P `plan-save:38–80` — destination field, Ctrl+G, Enter/Esc | Partial | M:461–496 native Save as Markdown file picker; no external-editor handoff. |
+| P `plan-review`, `plan-review-model`, `plan-sections` — choose implementation model, approve or revise | Partial | Upstream mounts the review and wires decision, copy, save and external-editor callbacks in `modes/interactive-mode.ts:5108–5189`. M opens the plan card/expanded tab, accepts feedback or Skip/dismiss, and checks the proposal revision and working directory before Implement. The ordinary chat model picker is not an implementation-model chooser in the review. |
+| Plan outline and anchored notes (`plan-review-frame:285–355`, `plan-review-model:850–940`, `plan-review.tsx:176–255`) | Missing | Terminal review uses Tab regions, arrows/pages, g/G, a annotate, e edit note, d delete section and u undo. Upstream's native dock routes Enter to the primary action, Left/Right to model and Up/Down to sections; its native document supports double-click to edit and text selection to comment. Shob's general feedback field is not anchored review or an editable outline. |
+| P `plan-save:38–80` — destination field, Ctrl+G, Enter/Esc | Partial | M native Save as Markdown file picker and Copy Plan; no plan or note external-editor round trip. |
 | P `annotation-review`, `annotation-review-frame:321–342` — file/text/diff regions, Tab, arrows/Shift, pages, g/G, a/A notes, e edit, u undo, Ctrl+E, Enter save | Missing | G diff inspection only, no structured review-note submission. |
 | P `approval-dialog:130–198,232–299` — inspect full prompt, Ctrl+O details, arrows/pages, deny, once, session, remember grant | Partial | R displays desktop tool name/args, Allow once, optional exact action for session, Deny/Esc. No equivalent remembered scoped grants, arm/countdown, draft-to-deny-and-steer or strict key modes. M permission policy is separate. |
 | P `hook-dialogs` basic confirm | Supported | R `confirm` → Allow once/Deny → boolean. Enter in a text field is not approval (`src/agent_composer.rs:390–436`). |
 | P `hook-dialogs` ordinary input | Supported | R `input` → text field, Send or Skip → answer/cancel, with host timeout when supplied. |
 | Secret-masked extension input | Missing | R maps ordinary input to Kind::Text; no secret-mask handling found in this route. Do not use provider credential controls as evidence. |
 | P `hook-dialogs`, `modes/view-model/overlays/hook-editor.ts` — prefill, multiline, Ctrl+G external, Ctrl+Q, Shift+Enter | Partial | R `editor` gets prefilled growing field; no upstream external-editor or dedicated key set. |
-| L `hook-selector`, P `select-card`, L `select-sheet` — digits, filter, pages, slider Left/Right or h/l, multi/disabled rows, timer | Partial | R `select` limited to 1–512 options and single string value. Descriptions, disabled metadata, slider, rich filtering and visible timer not mapped. |
+| L `hook-selector`, L `select-sheet` — digits, filter, pages, slider Left/Right or h/l, multi/disabled rows, timer | Partial | R `select` limited to 1–512 options and single string value. Descriptions, disabled metadata, slider, rich filtering and visible timer not mapped. |
 | L `search-selector` — source query, cancellation, pages, direct match and cache | Missing | R static single list is not extension `searchSelect` UI. |
 | P `ask-dialog:382–490,881` — multi-question navigator, Ctrl+O, Tab/Shift+Tab, arrows, dropdown/typeahead, custom answer, notes and hide | Missing | R no composite ask handler or `set_ask_dialog` opt-in; simple RPC select/editor fallbacks are separate. |
 | `ui/forms/html-form/{html-form,model,layout,media,countdown}` — form, groups, radio/checkbox, dropdown, text/textarea, validation, media, note, timeout | Missing | **Explicitly cancelled** in R:1091–1105 with terminal-required status. Not rescued by simple prompt support. |
@@ -316,9 +319,9 @@ Source stems under `ui/apps/` unless qualified. These are distinct from shell co
 | Git c write/generate commit, Esc leave, q close | Partial | G:324–345 commits staged changes and requires message, no blank-message generation there. |
 | `log-viewer/model.ts:115–164,336–345` — filter, Shift+arrows, Ctrl+C/P/A/O/U/W | Missing | No native upstream log/PID/older-entry viewer. |
 | `raw-sse/model.ts:126,240` — Ctrl+C raw copy, End follow, wheel and summary toggle | Missing | X streaming text is not wire data inspection. |
-| `ps-top/model.ts:240–262` — arrows/j/k, Enter/i info, l logs, s stop, x kill, r restart, a scope, q/Esc/Ctrl+C | Missing | S system monitor cannot manage upstream process units. |
+| `ps-top` daemon-unit board (`cli/ps-cli.ts:76–168`, `ps-top/model.ts:240–309`) — arrows/j/k, Enter/i info, l logs, s stop, x kill, r restart, a scope, q/Esc/Ctrl+C | Missing | Upstream mounts this board for interactive `omp ps` listing (not a chat slash command); it watches daemon units, can fall back to stored records, and confirms pointer Kill. Shob's System monitor shows CPU, memory and GPU; it does not list units, open unit logs or perform lifecycle actions. |
 | `protocol-probe` and `modes/view-model/apps/debug/{protocol-probe,terminal-info}.ts` | Missing | No terminal-capability probes surfaced; terminal-specific. |
-| `live-visualizer/live-visualizer.tsx:38–42` — Space, Esc/Ctrl+C or stop key | Missing | V speech input only, not live audio session. |
+| `live-visualizer` realtime call — Space mute, I/O device pickers, Esc/Ctrl+C or configured stop key | Missing | `live-command-controller.ts:181–318` mounts a call panel with phase, waveform and streaming spoken turns, and routes microphone/speaker changes (including handing both to an eligible remote viewer). V transcribes into a draft; it does not start a duplex call, play streamed replies, or switch the call's audio route. |
 | `autoresearch/dashboard.tsx:341–352` — move, ends, q/Esc | Missing | No native experiment dashboard. |
 | `shell-visualizer`, `ui/transcript/shell-viz-state.ts` | Missing | X shell output not interactive upstream shell visualization. |
 | `modes/view-model/apps/if-bench-board.ts` | Missing | No instruction-following benchmark board. |
@@ -334,5 +337,6 @@ Source reachability is not proof of end-to-end behavior. In particular, the bund
 - [ ] Run plain input, masked input, editor, select, confirm, approval and full HTML ask separately. Verify focus on arrival, no accidental approval, deny/timeout/close, late responses and exact grant scope. Use synthetic credentials only.
 - [ ] Stream a turn while editing and queuing; compare native vs local follow-up, steering, reorder, dequeue, cancel with children, compaction, retry/resume, workspace switch and restoration. Check paste/drop and attachment removal with native images both enabled and disabled.
 - [ ] Check actual model and effort applied before/after thread switching; verify totals, unknown costs, cache denominator, context reset/limits and ACP vs native quotas against recorded events.
-- [ ] Exercise long transcript selection, copying, links, folds, minimap and follow-tail during streaming; inspect subagent and plan review flows, keyboard-only operation, reduced motion and narrow layouts. Verify dictation with and without a model/device.
+- [ ] Exercise long transcript selection, copying, links, folds, minimap and follow-tail during streaming; inspect subagent and plan review flows, keyboard-only operation, reduced motion and narrow layouts. Verify plan approval/revision against the active proposal, not just plan rendering.
+- [ ] Verify dictation with and without a model/device, including insertion into the initiating draft and stopping when focus changes. Treat realtime voice, prompt-history management and daemon-unit process actions as separate from dictation, shell history and the System monitor.
 - [ ] For any newly added surface, test its own entry point and result, not a runtime-only invocation, and record the build/profile, provider or fixture, and outcome. No interactive or timing checks were run for this source inventory.

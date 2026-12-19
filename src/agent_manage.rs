@@ -21,23 +21,61 @@ use crate::{
     theme::{ThemeTokens, active_tokens},
 };
 
+mod desktop;
+mod goals;
+mod history;
 mod memory;
+mod plugins;
 mod servers;
+mod settings;
 mod skills;
+mod usage;
+mod voice;
+
+pub(crate) use voice::voice_recording;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tab {
+pub(crate) enum Tab {
+    Settings,
+    Plugins,
+    History,
+    Usage,
+    Voice,
+    Goals,
+    Desktop,
     Memory,
     Skills,
     Mcp,
 }
 
 impl Tab {
+    pub(crate) fn command(command: &str) -> Option<Self> {
+        Some(match command {
+            "/manage" | "/memory" => Self::Memory,
+            "/runtime-settings" => Self::Settings,
+            "/plugins" | "/plugin" | "/marketplace" => Self::Plugins,
+            "/mcp" => Self::Mcp,
+            "/history" | "/rewind" | "/checkpoint" | "/checkpoints" => Self::History,
+            "/usage" => Self::Usage,
+            "/live" | "/dictation" => Self::Voice,
+            "/goal" | "/goals" => Self::Goals,
+            "/desktop" | "/computer" => Self::Desktop,
+            _ => return None,
+        })
+    }
+
     fn action(self) -> &'static str {
         match self {
             Self::Memory => "memory",
             Self::Skills => "skills",
             Self::Mcp => "mcp",
+            Self::Settings => "settings",
+            Self::Plugins => "plugins",
+            Self::History => "history",
+            Self::Usage => "usage",
+            Self::Voice => "voice",
+            Self::Goals => "goals",
+            Self::Desktop => "desktop",
         }
     }
 }
@@ -58,6 +96,13 @@ enum Data {
     Search(skills::Search),
     Review(skills::Review),
     Mcp(servers::Servers),
+    Settings(settings::Panel),
+    Plugins(plugins::Panel),
+    History(history::Panel),
+    Usage(usage::Panel),
+    Voice(voice::Panel),
+    Goals(goals::Panel),
+    Desktop(desktop::Panel),
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -89,6 +134,13 @@ struct Manage {
     _enter: gpui::Subscription,
     search: Option<String>,
     server: Option<servers::Form>,
+    settings: settings::Fields,
+    plugins: plugins::Fields,
+    history: history::Fields,
+    usage: usage::Fields,
+    voice: voice::Fields,
+    goals: goals::Fields,
+    desktop: desktop::Fields,
 }
 
 fn field(
@@ -110,6 +162,16 @@ pub(crate) fn panel(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    selected_panel(owner, pane_id, Tab::Memory, window, cx)
+}
+
+pub(crate) fn selected_panel(
+    owner: WeakEntity<AppState>,
+    pane_id: usize,
+    tab: Tab,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     cx.new(|cx| {
         let query = field(
             "Search the registry or enter @scope/name@version",
@@ -126,10 +188,21 @@ pub(crate) fn panel(
                 this.discover(cx);
             }
         });
-        let mut this = Manage {
+        let handle = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            let _ = handle.update(cx, |this, cx| this.refresh(cx));
+        });
+        Manage {
             owner,
             pane_id,
-            tab: Tab::Memory,
+            tab,
+            settings: settings::Fields::new(window, cx),
+            plugins: plugins::Fields::new(window, cx),
+            history: history::Fields::new(window, cx),
+            usage: usage::Fields::new(window, cx),
+            voice: voice::Fields::new(window, cx),
+            goals: goals::Fields::new(window, cx),
+            desktop: desktop::Fields::new(window, cx),
             reply: None,
             error: None,
             confirm: None,
@@ -141,9 +214,7 @@ pub(crate) fn panel(
             _enter: enter,
             search: None,
             server: None,
-        };
-        this.refresh(cx);
-        this
+        }
     })
     .into()
 }
@@ -162,11 +233,26 @@ async fn receive(rx: crate::agent_bridge::QueryReply) -> Result<Reply, String> {
 
 impl Manage {
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.tab == Tab::Settings {
+            self.refresh_settings(cx);
+            return;
+        }
         self.search = None;
         self.send(self.tab.action(), json!({}), cx);
     }
 
     fn send(&mut self, action: &'static str, params: Value, cx: &mut Context<Self>) {
+        if action == "connectAgent" {
+            self.connect_agent(params, cx);
+            return;
+        }
+        if matches!(action, "historyFork" | "historyRewind") {
+            self.open_history_branch(action, params, cx);
+            return;
+        }
+        if matches!(action, "voiceLive" | "voiceDictate") && !self.claim_voice(cx) {
+            return;
+        }
         self.query_worker(action, params, false, cx);
     }
 
@@ -179,6 +265,9 @@ impl Manage {
     ) {
         self.monitor = None;
         if !poll {
+            if action == "voice" {
+                params = self.voice_params();
+            }
             self.error = None;
             if let Some(reply) = &mut self.reply {
                 reply.note = None;
@@ -190,10 +279,19 @@ impl Manage {
             .owner
             .upgrade()
             .ok_or_else(|| "This pane has closed.".to_owned())
-            .and_then(|owner| owner.read(cx).agent_query(self.pane_id, command));
+            .and_then(|owner| {
+                let app = owner.read(cx);
+                if !app.management_binding(self.pane_id)?.1 {
+                    return Err("Refresh to connect the bundled agent in this chat.".into());
+                }
+                app.agent_query(self.pane_id, command)
+            });
         let rx = match response {
             Ok(rx) => rx,
             Err(error) => {
+                if self.tab == Tab::Voice {
+                    self.leave_voice(cx);
+                }
                 self.error = Some(error);
                 cx.notify();
                 return;
@@ -210,9 +308,13 @@ impl Manage {
                 if !poll { this.request = None; }
                 match response {
                     Ok(mut reply) => {
-                        if action == "mcpAdd" { this.server = None; }
+                        if matches!(action, "mcpAdd" | "mcpEdit") { this.server = None; }
                         if poll && let Some(old) = &mut this.reply {
-                            if old.context == reply.context && matches!((&old.data, &reply.data), (Data::Mcp(a), Data::Mcp(b)) if a == b) {
+                            if old.context == reply.context && match (&old.data, &reply.data) {
+                                (Data::Mcp(a), Data::Mcp(b)) => a == b,
+                                (Data::Goals(a), Data::Goals(b)) => a == b,
+                                _ => false,
+                            } {
                                 this.schedule_monitor(cx);
                                 return;
                             }
@@ -221,7 +323,10 @@ impl Manage {
                         this.reply = Some(reply);
                         this.schedule_monitor(cx);
                     }
-                    Err(error) => this.error = Some(error),
+                    Err(error) => {
+                        if this.tab == Tab::Voice { this.leave_voice(cx); }
+                        this.error = Some(error);
+                    }
                 }
                 if !poll { this.scroll.set_offset(Default::default()); }
                 cx.notify();
@@ -236,18 +341,21 @@ impl Manage {
     }
 
     fn schedule_monitor(&mut self, cx: &mut Context<Self>) {
-        if self.tab != Tab::Mcp || self.server.is_some() || self.confirm.is_some() {
+        if self.server.is_some() || self.confirm.is_some() {
             return;
         }
-        let Some(Data::Mcp(servers)) = self.reply.as_ref().map(|reply| &reply.data) else {
+        if self.tab == Tab::Voice {
+            self.monitor_voice(cx);
             return;
+        }
+        let (action, params) = match self.reply.as_ref().map(|reply| &reply.data) {
+            Some(Data::Mcp(servers)) => ("mcp", servers.monitor_params()),
+            Some(Data::Goals(goals)) if goals.monitor => ("goals", json!({})),
+            _ => return,
         };
-        let page = servers.pages.page.to_string();
         self.monitor = Some(cx.spawn(async move |this, cx| {
             smol::Timer::after(Duration::from_secs(6)).await;
-            let _ = this.update(cx, |this, cx| {
-                this.query_worker("mcp", json!({"page":page}), true, cx)
-            });
+            let _ = this.update(cx, |this, cx| this.query_worker(action, params, true, cx));
         }));
     }
 
@@ -296,7 +404,16 @@ impl Manage {
     }
 
     fn confirmation(&self, confirm: &Confirm, t: ThemeTokens, cx: &Context<Self>) -> Div {
-        let destructive = matches!(confirm.action, "memoryClear" | "skillRemove" | "mcpRemove");
+        let destructive = matches!(
+            confirm.action,
+            "memoryClear"
+                | "skillRemove"
+                | "mcpRemove"
+                | "pluginsRemove"
+                | "pluginsSourceRemove"
+                | "goalsDrop"
+                | "historyForget"
+        );
         card(t)
             .child(heading("Review change", t))
             .child(confirm.message.clone())
@@ -365,13 +482,24 @@ impl Render for Manage {
             (Tab::Memory, "Memory"),
             (Tab::Skills, "Skills"),
             (Tab::Mcp, "MCP servers"),
+            (Tab::Settings, "Settings"),
+            (Tab::Plugins, "Plugins"),
+            (Tab::History, "History"),
+            (Tab::Usage, "Usage"),
+            (Tab::Goals, "Goals"),
+            (Tab::Voice, "Voice"),
+            (Tab::Desktop, "Desktop"),
         ] {
             nav = nav.child(
                 button(tab.action(), label)
+                    .debug_selector(move || format!("manage-tab-{}", tab.action()))
                     .selected(tab == self.tab)
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.tab != tab {
+                            if this.tab == Tab::Voice {
+                                this.leave_voice(cx);
+                            }
                             this.tab = tab;
                             this.reply = None;
                             this.server = None;
@@ -393,6 +521,13 @@ impl Render for Manage {
                 Data::Search(results) => self.results(results, t, cx),
                 Data::Review(skill) => self.skill_review(skill, t, cx),
                 Data::Mcp(servers) => self.servers(servers, t, cx),
+                Data::Settings(data) => self.render_settings(data, cx),
+                Data::Plugins(data) => self.render_plugins(data, cx),
+                Data::History(data) => self.render_history(data, cx),
+                Data::Usage(data) => self.render_usage(data, cx),
+                Data::Voice(data) => self.render_voice(data, cx),
+                Data::Goals(data) => self.render_goals(data, cx),
+                Data::Desktop(data) => self.render_desktop(data, cx),
             };
             body = body.child(page);
         }
@@ -407,9 +542,10 @@ impl Render for Manage {
             .child(
                 nav.child(div().flex_1()).child(
                     button("manage-refresh", if busy { "Working…" } else { "Refresh" })
+                        .debug_selector(|| "manage-refresh".to_owned())
                         .ghost()
                         .disabled(busy || self.confirm.is_some() || self.server.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.connect_and_refresh(cx))),
                 ),
             )
             .when_some(self.error.as_ref(), |panel, error| {

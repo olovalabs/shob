@@ -6,6 +6,7 @@ import type { ExtensionRunner } from "../extensibility/extensions";
 import { getSkillSlashCommandName, type Skill } from "../extensibility/skills";
 import { type FileSlashCommand, loadSlashCommands } from "../extensibility/slash-commands";
 import { ACP_BUILTIN_RESERVED_NAMES, isAcpBuiltinShadowedName } from "./acp-builtins";
+import { compactInputHint } from "./builtin-lifecycle";
 import { BUILTIN_SLASH_COMMANDS_INTERNAL } from "./builtin-registry";
 
 export type AvailableSlashCommandSource = "builtin" | "skill" | "extension" | "custom" | "mcp_prompt" | "file";
@@ -28,6 +29,8 @@ export interface AvailableCommandsSession {
 	readonly effectiveExtensionRoots?: EffectiveExtensionRoots;
 	setSlashCommands(slashCommands: FileSlashCommand[]): void;
 	sessionManager: { getCwd(): string };
+	/** Whether Spotlight may serve the session; `/compact` advertises its `spotlight` mode only then. */
+	isSpotlightCompactionAvailable(): boolean;
 }
 
 export async function buildAvailableSlashCommands(
@@ -44,19 +47,23 @@ export async function buildAvailableSlashCommands(
 	};
 
 	for (const command of BUILTIN_SLASH_COMMANDS_INTERNAL) {
-		const hint = command.acpInputHint ?? command.inlineHint;
+		let { subcommands } = command;
+		let hint = command.acpInputHint ?? command.inlineHint;
+		if (command.name === "compact" && subcommands && !session.isSpotlightCompactionAvailable()) {
+			subcommands = subcommands.filter(mode => mode.name !== "spotlight");
+			hint = compactInputHint(subcommands);
+		}
 		appendCommand({
 			name: command.name,
 			aliases: command.aliases,
 			description: command.acpDescription ?? command.description,
 			input: hint ? { hint } : undefined,
-			subcommands: command.subcommands?.map(({ name, description, usage }) => ({ name, description, usage })),
+			subcommands: subcommands?.map(({ name, description, usage }) => ({ name, description, usage })),
 			source: "builtin",
 		});
 		// ACP dispatch resolves builtin aliases before `session.prompt()` sees the
 		// input, so a custom/file command sharing an alias would be advertised but
-		// never run. Reserve aliases here too; TUI-only builtins are skipped above,
-		// so their aliases stay available.
+		// never run. Reserve aliases here too.
 		for (const alias of command.aliases ?? []) seenNames.add(alias);
 	}
 

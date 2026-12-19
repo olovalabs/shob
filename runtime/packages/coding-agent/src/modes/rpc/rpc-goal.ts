@@ -17,6 +17,8 @@ import type { AgentSession, AgentSessionEvent } from "../../session/agent-sessio
 /** `goal.continuationModes` value that enables automatic continuation for RPC hosts. */
 export const RPC_GOAL_CONTINUATION_MODE = "rpc";
 
+const DESKTOP_CONTINUATION_TURNS = 8;
+
 export type RpcGoalOp = "get" | "create" | "resume" | "pause" | "drop";
 
 export interface RpcGoalCommand {
@@ -45,6 +47,8 @@ export type RpcGoalSession = Pick<
 	| "getTodoPhases"
 	| "promptCustomMessage"
 	| "waitForIdle"
+	| "waitForAdmittedSubmissions"
+	| "isBusyForSnapshot"
 	| "isStreaming"
 	| "isRunActive"
 	| "isDisposed"
@@ -55,6 +59,17 @@ export type RpcGoalSession = Pick<
 
 export class RpcGoalController {
 	readonly #session: RpcGoalSession;
+	readonly #desktop: boolean;
+	#desktopRevision = 0;
+	// Desktop consent covers one host-initiated chain, never a restored session or a replacement goal.
+	#consent?: {
+		sessionId: string;
+		id: string;
+		objective: string;
+		budget: number;
+		phase: "armed" | "admitted" | "running";
+		turnsLeft: number;
+	};
 	/** Whether goal mode added `goal` to the live roster; exit strips only that tool. */
 	#goalToolAddedByMode = false;
 	/** Continuation turns submitted whose run has not reached its `agent_end`. */
@@ -96,9 +111,116 @@ export class RpcGoalController {
 	 * @param onContinuationDropped called when a pending continuation is abandoned
 	 *   (a gate closed while it waited), so settle reporting can re-check.
 	 */
-	constructor(session: RpcGoalSession, onContinuationDropped?: () => void) {
+	constructor(session: RpcGoalSession, onContinuationDropped?: () => void, desktop = false) {
 		this.#session = session;
+		this.#desktop = desktop;
 		this.#onContinuationDropped = onContinuationDropped;
+	}
+
+	get desktopAvailable(): boolean {
+		return this.#desktop;
+	}
+
+	get desktopRevision(): number {
+		return this.#desktopRevision;
+	}
+
+	get desktopChanging(): boolean {
+		return this.#sessionChanges > 0 || this.#session.isDisposed || this.#session.isSessionTransitioning;
+	}
+
+	get desktopBusy(): boolean {
+		const session = this.#session;
+		return (
+			this.continuationPending ||
+			this.desktopChanging ||
+			session.isBusyForSnapshot ||
+			session.isRunActive ||
+			session.hasAdmittedSubmission ||
+			session.queuedMessageCount > 0
+		);
+	}
+
+	get desktopContinuationLimit(): number {
+		return DESKTOP_CONTINUATION_TURNS;
+	}
+
+	get desktopContinuation(): { armed: boolean; turnsLeft: number } | undefined {
+		const consent = this.#consent;
+		if (!consent || !this.#hasDesktopConsent()) return undefined;
+		return { armed: consent.phase !== "running", turnsLeft: consent.turnsLeft };
+	}
+
+	#hasDesktopConsent(): boolean {
+		const consent = this.#consent;
+		if (!consent) return false;
+		const session = this.#session;
+		const state = session.getGoalModeState();
+		return (
+			!!state?.enabled &&
+			state.goal.status === "active" &&
+			cfgGoalEnabled.get(session.settings) &&
+			!session.getPlanModeState()?.enabled &&
+			consent.sessionId === session.sessionManager.getSessionId() &&
+			consent.id === state.goal.id &&
+			consent.objective === state.goal.objective &&
+			consent.budget === state.goal.tokenBudget &&
+			state.goal.tokensUsed < consent.budget
+		);
+	}
+
+	setDesktopContinuation(enabled: boolean): void {
+		if (!this.#desktop) throw new Error("Desktop goal continuation is unavailable.");
+		if (!enabled) {
+			this.#revokeDesktopContinuation();
+			return;
+		}
+		this.#assertCanEnter();
+		if (this.desktopBusy) throw new Error("Finish the current turn before allowing automatic continuation.");
+		const state = this.#session.getGoalModeState();
+		if (!state?.enabled || state.goal.status !== "active") throw new Error("No active goal.");
+		const { id, objective, tokenBudget, tokensUsed } = state.goal;
+		if (tokenBudget === undefined || !Number.isSafeInteger(tokenBudget) || tokenBudget <= tokensUsed || tokenBudget <= 0) {
+			throw new Error("Automatic continuation requires a goal with tokens remaining in its budget.");
+		}
+		this.#desktopRevision++;
+		this.#consent = {
+			id,
+			objective,
+			budget: tokenBudget,
+			sessionId: this.#session.sessionManager.getSessionId(),
+			phase: "armed",
+			turnsLeft: DESKTOP_CONTINUATION_TURNS,
+		};
+	}
+
+	#revokeDesktopContinuation(): void {
+		if (!this.#consent) return;
+		this.#desktopRevision++;
+		this.#consent = undefined;
+		if (!this.#continuationScheduled) return;
+		this.#continuationScheduled = false;
+		this.#continuationGeneration++;
+		this.#onContinuationDropped?.();
+	}
+
+	/** Admission precedes provider preflight. Require delivery of a real user message as well. */
+	noteHostPrompt(): void {
+		const consent = this.#consent;
+		if (!consent) return;
+		if (
+			consent.phase !== "armed" ||
+			!this.#hasDesktopConsent() ||
+			this.#session.isRunActive ||
+			this.#session.queuedMessageCount > 0
+		) {
+			this.#revokeDesktopContinuation();
+			return;
+		}
+		consent.phase = "admitted";
+		void this.#session.waitForAdmittedSubmissions().then(() => {
+			if (this.#consent === consent && consent.phase === "admitted") this.#revokeDesktopContinuation();
+		});
 	}
 
 	/**
@@ -121,6 +243,8 @@ export class RpcGoalController {
 		this.#suppressContinuation = true;
 		this.#continuationScheduled = false;
 		this.#continuationGeneration++;
+		if (this.#desktop) this.#desktopRevision++;
+		this.#consent = undefined;
 	}
 
 	get #state(): RpcGoalResult {
@@ -148,6 +272,8 @@ export class RpcGoalController {
 	 * {@link endSessionChange}.
 	 */
 	async beginSessionChange(): Promise<void> {
+		if (this.#desktop) this.#desktopRevision++;
+		this.#consent = undefined;
 		if (this.#sessionChanges++ === 0) {
 			// The transcript id, not `session.sessionId`: a host-pinned provider session id
 			// (`--provider-session-id`) does not change when the transcript does.
@@ -205,8 +331,9 @@ export class RpcGoalController {
 		this.#exitTask = this.#exitTask.then(exit).catch(reportControllerError);
 	}
 
-	async handle(command: RpcGoalCommand): Promise<RpcGoalResult> {
+	async handle(command: RpcGoalCommand, checkCurrent?: () => void): Promise<RpcGoalResult> {
 		await this.settled();
+		checkCurrent?.();
 		switch (command.op) {
 			case "get":
 				return this.#state;
@@ -215,10 +342,13 @@ export class RpcGoalController {
 			case "resume":
 				return await this.#resume();
 			case "pause":
+				this.#revokeDesktopContinuation();
 				await this.#session.goalRuntime.pauseGoal();
-				await this.#exit();
+				if (this.#desktop) await this.#exitTask;
+				else await this.#exit();
 				return this.#state;
 			case "drop":
+				this.#revokeDesktopContinuation();
 				// The runtime's `goal_updated(dropped)` queues the exit.
 				await this.#session.goalRuntime.dropGoal();
 				await this.#exitTask;
@@ -274,7 +404,9 @@ export class RpcGoalController {
 		const enabledTools = this.#session.getEnabledToolNames();
 		const state = await start();
 		this.#goalToolAddedByMode = !enabledTools.includes("goal");
-		await this.#session.setActiveToolsByName([...new Set([...enabledTools, "goal"])]);
+		await this.#session.setActiveToolsByName([...new Set([...enabledTools, "goal"])], {
+			modeSwitch: this.#goalToolAddedByMode,
+		});
 		this.#session.setGoalModeState(state);
 		this.#resetContinuation();
 		if (this.#session.isStreaming) {
@@ -286,6 +418,7 @@ export class RpcGoalController {
 
 	/** Undo only goal mode's own tool change, preserving the live roster. Idempotent. */
 	async #exit(): Promise<void> {
+		this.#revokeDesktopContinuation();
 		const ownedGoalTool = this.#goalToolAddedByMode;
 		this.#goalToolAddedByMode = false;
 		this.#resetContinuation();
@@ -349,7 +482,8 @@ export class RpcGoalController {
 			runtime.clearAccounting();
 			return;
 		}
-		const goal = cfgGoalEnabled.get(this.#session.settings) ? goalFromModeData(context.modeData) : undefined;
+		const enabled = cfgGoalEnabled.get(this.#session.settings);
+		const goal = enabled || this.#desktop ? goalFromModeData(context.modeData) : undefined;
 		if (!goal) {
 			runtime.clearAccounting();
 			this.#session.sessionManager.appendModeChange("none");
@@ -361,11 +495,19 @@ export class RpcGoalController {
 			return;
 		}
 		this.#session.setGoalModeState({ enabled: context.mode === "goal", mode: "active", goal });
-		const restored = await runtime.onThreadResumed({ preserveActiveGoal: options?.preserveActiveGoal });
+		const restored = await runtime.onThreadResumed({
+			preserveActiveGoal: !this.#desktop && enabled && options?.preserveActiveGoal,
+		});
 		if (!restored?.goal) return;
+		if (this.#desktop && !restored.enabled) {
+			if (restored.goal.status === "complete") this.#journalCompletion();
+			return;
+		}
 		const enabledTools = this.#session.getEnabledToolNames();
 		this.#goalToolAddedByMode = !enabledTools.includes("goal");
-		await this.#session.setActiveToolsByName([...new Set([...enabledTools, "goal"])]);
+		await this.#session.setActiveToolsByName([...new Set([...enabledTools, "goal"])], {
+			modeSwitch: this.#goalToolAddedByMode,
+		});
 	}
 
 	/**
@@ -374,12 +516,19 @@ export class RpcGoalController {
 	 */
 	observe(event: AgentSessionEvent): void {
 		if (event.type === "message_start" && event.message.role === "user" && !event.message.synthetic) {
+			if (this.#consent?.phase === "admitted" && event.message.attribution === "user" && this.#hasDesktopConsent()) {
+				this.#consent.phase = "running";
+			} else {
+				this.#revokeDesktopContinuation();
+			}
 			// A host prompt re-arms continuation after a no-progress stop.
 			this.#resetContinuation();
 			return;
 		}
 		if (event.type === "goal_updated") {
-			if (event.state?.goal.status === "dropped") {
+			if (this.#consent && !this.#hasDesktopConsent()) this.#revokeDesktopContinuation();
+			const status = event.state?.goal.status;
+			if (status === "dropped" || (this.#desktop && status === "paused")) {
 				this.#queueExit(() => this.#exit());
 			}
 			return;
@@ -387,15 +536,28 @@ export class RpcGoalController {
 		if (event.type !== "agent_end") return;
 		if (this.#pendingContinuationTurns > 0) {
 			this.#pendingContinuationTurns--;
-			const activity = goalContinuationActivity(event.messages);
-			this.#suppressContinuation = activity.length === 0 || activity === this.#previousContinuationActivity;
-			this.#previousContinuationActivity = activity;
+			if (!this.#desktop || this.#consent) {
+				const activity = goalContinuationActivity(event.messages);
+				this.#suppressContinuation = activity.length === 0 || activity === this.#previousContinuationActivity;
+				this.#previousContinuationActivity = activity;
+			}
 		} else {
 			// As in the TUI: a turn that was not a goal continuation (a host prompt, a delivery
 			// or job wake, an extension-triggered turn) re-arms after a no-progress stop.
 			// A host abort stays in force (#hostStopped).
 			this.#suppressContinuation = false;
 			this.#previousContinuationActivity = undefined;
+		}
+		if (this.#consent?.phase === "running") {
+			const last = event.messages.findLast(message => message.role === "assistant");
+			if (
+				this.#suppressContinuation ||
+				this.#consent.turnsLeft === 0 ||
+				last?.stopReason !== "stop" ||
+				!this.#hasDesktopConsent()
+			) {
+				this.#revokeDesktopContinuation();
+			}
 		}
 		if (this.#session.getGoalModeState()?.mode === "exiting") {
 			// Journal now, while the transcript is certainly the one that completed the
@@ -413,7 +575,13 @@ export class RpcGoalController {
 	 */
 	#continuationWanted(): boolean {
 		const session = this.#session;
-		if (!cfgGoalContinuationModes.get(session.settings).includes(RPC_GOAL_CONTINUATION_MODE)) return false;
+		if (this.#desktop) {
+			if (this.#consent?.phase !== "running" || this.#consent.turnsLeft === 0 || !this.#hasDesktopConsent()) {
+				return false;
+			}
+		} else if (!cfgGoalContinuationModes.get(session.settings).includes(RPC_GOAL_CONTINUATION_MODE)) {
+			return false;
+		}
 		if (this.#hostStopped || this.#suppressContinuation || session.isDisposed) return false;
 		if (session.getPlanModeState()?.enabled) return false;
 		const state = session.getGoalModeState();
@@ -454,22 +622,31 @@ export class RpcGoalController {
 				!session.isRunActive &&
 				!session.hasAdmittedSubmission &&
 				session.queuedMessageCount === 0 &&
-				!session.isSessionTransitioning;
+				!session.isSessionTransitioning &&
+				(!this.#desktop || !session.isBusyForSnapshot);
 			const prompt = idle && this.#continuationWanted() ? session.goalRuntime.buildContinuationPrompt() : undefined;
 			if (!prompt) {
+				this.#revokeDesktopContinuation();
 				this.#onContinuationDropped?.();
 				return;
 			}
+			const consent = this.#consent;
+			if (consent) consent.turnsLeft--;
 			this.#pendingContinuationTurns++;
 			const unclaim = () => {
-				this.#pendingContinuationTurns = Math.max(0, this.#pendingContinuationTurns - 1);
+				if (consent && this.#consent === consent) this.#revokeDesktopContinuation();
+				if (generation === this.#continuationGeneration) {
+					this.#pendingContinuationTurns = Math.max(0, this.#pendingContinuationTurns - 1);
+				}
 				// No run follows, so nothing else will end this activity stretch.
 				this.#onContinuationDropped?.();
 			};
 			// promptCustomMessage counts the submission as admitted synchronously, so every
 			// settle report sees it from here on. A continuation that is refused or bails
 			// before its run starts must neither stay counted nor withhold settlement.
-			session.promptCustomMessage({ customType: "goal-continuation", content: prompt, display: false }).then(
+			session.promptCustomMessage({
+				customType: "goal-continuation", content: prompt, display: false, attribution: "agent",
+			}).then(
 				dispatched => {
 					if (!dispatched) unclaim();
 				},
@@ -479,7 +656,10 @@ export class RpcGoalController {
 				},
 			);
 		})().catch(error => {
-			this.#continuationScheduled = false;
+			if (generation === this.#continuationGeneration) {
+				this.#continuationScheduled = false;
+				this.#revokeDesktopContinuation();
+			}
 			this.#onContinuationDropped?.();
 			reportControllerError(error);
 		});

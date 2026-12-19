@@ -87,6 +87,12 @@ impl Chunks {
 pub(super) struct WorkerStreams {
     children: HashMap<String, WorkerStream>,
     launches: HashSet<String>,
+    routes: HashMap<String, WorkerRoute>,
+}
+
+struct WorkerRoute {
+    launch: String,
+    detached: bool,
 }
 
 #[derive(Default)]
@@ -109,7 +115,8 @@ impl WorkerStreams {
     }
 
     pub(super) fn clear(&mut self) {
-        self.children.clear();
+        self.routes.retain(|_, route| route.detached);
+        self.children.retain(|id, _| self.routes.contains_key(id));
         self.launches.clear();
     }
 
@@ -144,25 +151,49 @@ impl WorkerStreams {
             }
             "subagent_lifecycle" | "subagent_progress" => {
                 let payload = &record["payload"];
-                if record["type"] == "subagent_lifecycle"
-                    && let Some(id) = payload["id"].as_str()
-                {
-                    self.children.remove(id);
-                }
-                let tool_id = payload["parentToolCallId"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())?;
-                // An inline eval cell owns its own nested display, not a task row.
-                if payload["detached"] != true && !self.launches.contains(tool_id) {
+                let entry = payload.get("progress").unwrap_or(payload);
+                let id = entry["id"].as_str()?;
+                if id.is_empty() || id.len() > 512 {
                     return None;
                 }
-                let workers = crate::subagent_chat::runtime_workers(payload, session);
-                return (!workers.is_empty()).then(|| {
-                    vec![AgentEvent::Subagents {
-                        tool_id: tool_id.into(),
-                        workers,
-                    }]
+                let lifecycle = record["type"] == "subagent_lifecycle";
+                if lifecycle {
+                    self.children.remove(id);
+                }
+                let detached = payload["detached"] == true;
+                let route = self.routes.get(id).or_else(|| {
+                    id.rsplit_once('.')
+                        .and_then(|(parent, _)| self.routes.get(parent))
                 });
+                let owner = payload["parentToolCallId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty());
+                let (launch, detached) = if let Some(route) = route {
+                    (route.launch.clone(), detached || route.detached)
+                } else {
+                    // An inline eval cell owns its own display, not a root task row.
+                    let owner = owner.filter(|owner| detached || self.launches.contains(*owner))?;
+                    (owner.to_owned(), detached)
+                };
+                if lifecycle && entry["status"] != "started" {
+                    self.routes.remove(id);
+                } else if self.routes.len() < Self::MAX_ACTIVE && !self.routes.contains_key(id) {
+                    self.routes.insert(
+                        id.to_owned(),
+                        WorkerRoute {
+                            launch: launch.clone(),
+                            detached,
+                        },
+                    );
+                }
+                let mut workers = crate::subagent_chat::runtime_workers(payload, session);
+                if detached {
+                    workers.iter_mut().for_each(|worker| worker.detached = true);
+                }
+                return Some(vec![AgentEvent::Subagents {
+                    tool_id: launch,
+                    workers,
+                }]);
             }
             "tool_execution_start" if record["toolName"] == "task" => {
                 if let Some(id) = record["toolCallId"].as_str()

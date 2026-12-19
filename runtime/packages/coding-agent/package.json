@@ -1,6 +1,6 @@
 {
 	"name": "@shob/coding-agent",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"description": "Shob desktop agent services and private RPC worker",
 	"license": "MIT",

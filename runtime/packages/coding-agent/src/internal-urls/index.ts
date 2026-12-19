@@ -22,7 +22,6 @@ export * from "./mcp-protocol";
 export * from "./memory-protocol";
 export * from "./shob-protocol";
 export * from "./shob-scope";
-export * from "./out-protocol";
 export * from "./parse";
 export * from "./remote-edit";
 export * from "./router";

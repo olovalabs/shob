@@ -1,8 +1,15 @@
-use gpui::{App, Entity, Pixels, Styled, px};
+use gpui::{App, AppContext as _, Entity, Pixels, Styled, px};
 use gpui_component::input::{Input, InputState, LineChange, LineChangeStyle};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub(crate) mod media;
+
+pub(crate) fn media_viewer(root: &Path, path: &str, cx: &mut App) -> Option<Entity<media::Viewer>> {
+    let source = media::Source::parse(path)?;
+    Some(cx.new(|cx| media::Viewer::new(root.to_owned(), source, cx)))
+}
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 

@@ -335,7 +335,7 @@ impl AppState {
         if let Some(old) = self.voice_dictation.desktop.notice.take() {
             let _ = old.update(cx, |_, window, _| window.remove_window());
         }
-        if self.voice_dictation.session.is_some() {
+        if self.voice_dictation.session.is_some() || crate::agent_manage::voice_recording(cx) {
             return;
         }
         let Some(paster) = self.voice_dictation.desktop.paster.clone() else {

@@ -122,6 +122,7 @@ impl AppState {
                 .text_color(tokens.text_secondary)
                 .child(error.clone())
                 .into_any_element(),
+            ReadOnlyFileState::Media(view) => view.clone().into_any_element(),
             ReadOnlyFileState::Ready { input, .. } => div()
                 .flex_1()
                 .min_h_0()

@@ -1,32 +1,28 @@
 # Shob Desktop runtime parity
 
-**Partial parity.** These results cover native GPUI chat and the bundled desktop worker, not a terminal running upstream. No second agent runtime or TUI is required. The source inventories are the starting point; the changes below supersede their corresponding verdicts. A source match does not mean the workflow passed interactively.
+The reference is Oh My Pi 19.8.4 (`99c85c3874bc661b025fe9f3bbeb15b1d922f4cd`). Scope is native GPUI chat and its bundled worker, not standalone CLI or TUI. A worker capability is not a desktop workflow; use the inventories to distinguish them.
 
-- [Commands and workflows](runtime-commands.md): 95 built-ins, aliases, dynamic commands, MCP, dialogs and worker actions.
-- [Settings, provider sign-in and model controls](runtime-settings.md): 699 keys with upstream source locations.
-- [Interaction inventory](runtime-interactions.md): shortcuts, editing, status indicators, panels, dialogs and special views.
+- [Commands and workflows](runtime-commands.md): 95 upstream built-ins plus 11 declared aliases.
+- [Settings and model controls](runtime-settings.md): 715 upstream setting IDs, 713 bundled. Native Runtime settings does not edit credentials or access policy.
+- [Interaction inventory](runtime-interactions.md): 102 upstream shortcuts and 29 status segments, with separate native equivalents and gaps.
 
-The reference is the Oh My Pi checkout under `packages/coding-agent/src`, especially `slash-commands`, `modes`, `ui`, `config` and `extensibility`. The vendored `runtime/` is a desktop subset, not the same feature set. Names, queue syntax and configuration semantics come from Oh My Pi. Third-party extensions may add commands, settings and custom interfaces at runtime; their universe is not enumerable from the checkout.
-
-## Changes to the inventories
-
-| Workflow | Desktop path now available | Still partial or missing |
+| Workflow | Native controls | Boundaries |
 |---|---|---|
-| Discovery | Type `/` in the chat composer, or `/help` for the static list. Commands from a connected session can update after initial discovery. | Not every command is a palette action. No universal nested argument picker or preview. The static help is not the dynamic registry. |
-| Models and accounts | `/model`, `/models`, `/switch` open the picker with optional search, including `provider/id`. `/switch` labels the choice as chat-only. `/login` and `/logout` open provider management. | Filtering is not upstream selector resolution. Role aliases, scope rotation, persistent role chains, suffix parsing and multi-account management do not have equivalent controls. A change to the shared default can replace a temporary choice; ordinary chats adopt the global model on restart. |
-| Reasoning and speed | `/effort` and `/thinking` take an advertised level or `inherit`; `/quick` reduces reasoning. Native `/fast`, `/ultrafast`, `/slow` use worker service tiers. `/sampling`, `/modelpreset`, `/prewalk`, `/skillful`, `/extended-context`, `/computer`, `/ratchet` are discoverable. | No complete effective-tier, pricing, provider cooldown or fallback display. Not all providers implement these controls. ACP retains its own model and effort handling. |
-| Global preferences | Native chat inherits upstream defaults and existing configuration. `/settings` opens desktop settings; `/hotkeys` opens shortcuts. | No separate registry editor. Desktop approval policy, telemetry and window presentation remain host-specific. |
-| Follow-ups and cancellation | `/queue`, `->` and `=>` split sequential decimal, alphabetic or Roman lists. First item starts when idle. Editable local rows, Alt+Up or Shift+Up, palette action, `/follow-up`, `/steer`, `/stop`. | Plain-text lists only, 16 entries, 64 KiB. No rich-atom splitting, withdrawing a message already accepted by the runtime, or identical compaction/yield semantics. Steering is restricted to eligible active turns. |
-| Session management | `/resume` searches Shob threads. `/pin`, `/unpin`, `/rename`, `/move` or `/cd`, `/retry`, `/fork`, `/btw` use desktop actions. `/session delete` uses desktop confirmation. `/fresh` resets provider state. | Shob sidebar state is not the runtime session index. Related threads seed recent context, not a checkpoint DAG. No full tree/branch navigation, timed schedules, rewind, cross-store pin synchronization or arbitrary upstream session import. |
-| Context and stream | `/context` opens the inspector, `/export` saves JSON, `/compact` accepts focus instructions. `/shake` and `/handoff` are available through worker dispatch. Explicit submissions return to the live tail after browsing. | Native `/compact` instructions are not a mode selector. No equivalent for every context component, clipboard/export format or model-free handoff workflow. |
-| Reports | Multiline command output is visible separately from assistant text, capped at 64 KiB per event. `/session`, `/usage`, `/jobs`, `/tools`, `/todo`, `/dirs`, `/perf`, `/changelog` and `/memory` are discoverable. | Text reports are not live dashboards, job trees or an interactive task editor. Not every report is populated by a desktop build. |
-| Tools, providers and extensions | `/skills`, `/plugins`, `/reload-plugins`, `/marketplace`, `/force`, `/forget-approvals`, `/commit`, `/add-dir`, `/remove-dir`, `/browser`, `/ssh` and `/advisor`. Form dialogs support labeled native fields, grouped choices, validation, submission and cancellation. | No arbitrary custom widgets, scripts, remote content, full JavaScript pattern support, secret manager or complete plugin configuration UI. Forms are limited to 512 KiB, 128 fields and 512 choices. Commands passed as ordinary prompts can be recorded in transcripts: do not paste secrets into them. |
-| MCP and subagents | `/mcp help` shows worker actions; `/subagents` opens the desktop panel. | No equivalent add-server wizard, secure token-entry flow, full reauthorization UI, worker target picker, revival or complete nested-worker lifecycle. |
-| Startup | Shob prepares one focused new native chat in any project. The worker expires after two minutes without input. On Linux x86-64, saved chats load the runtime without opening the session. | Extensions and MCP servers can start before a prompt in new chats. This does not improve every cold launch. |
+| Model and context | Model picker, `/switch`, effort, Quick reasoning, connected Fast availability, context inspector and explicit compaction | ACP uses its own configuration. Fast depends on the connected model and provider. |
+| Review | Plan tab and pending decisions; tool and child-worker approvals; expandable rich results | Extensions use typed native controls, not arbitrary scripts or widgets. |
+| History | Checkpoint inspection and separate native branches; HTML/JSON export | The composer’s `/fork` seeds a bounded reference, not an exact native branch. |
+| Runtime administration | `/manage`: settings, memory, skills, plugins, MCP and usage | Native auth and operator policy stay in their respective controls. Quota visibility depends on the provider, and plugin import is not UI compatibility. |
+| Additional controls | `/goal`, `/live`, `/desktop`; nested worker progress and targeted cancellation | Goals require consent. Voice needs device and provider availability. Supported desktop access does not grant unrestricted input or access to protected surfaces. |
 
-All other gaps in the three inventories remain open, including guided goals and loops, collaboration, live voice and recording modes, richer plan review, custom status lines, terminal-specific gestures and full-screen applications. Desktop equivalents are preferable to reproducing terminal layout. The existing desktop settings, provider credentials and sessions remain in their existing stores.
+Terminal editing, fullscreen TUI modes and TUI extensions are not part of desktop parity. The inventories also track gaps in native equivalents, including role alias and model rotation controls, collaboration and scheduling, and specialized upstream views.
 
-## What actually passed
+## Verification at 19.8.4
+
+The Linux x86-64 worker passed isolated loopback tests for non-prompt panel queries, settings save and stale-revision rejection, native checkpoint and rewind persistence, goal consent and pause, nested approval and cancellation, and Plan Mode. The GPUI test harness exercised opening and switching management tabs, approval focus and dismissal, and restoring a branch with an unsent draft. The isolated PDF renderer produced PNG for a valid page and refused invalid pages, overlong requests, and symlinks.
+
+These checks do not cover real microphone or provider connections, billing, MCP OAuth, compositor-specific focus, or macOS and Windows. The SDKs for the latter two were unavailable on the Linux host.
+
+## Earlier verification (19.6.0 comparison)
 
 - Linux x86-64, Xvfb with software Vulkan, isolated HOME, runtime directory, project, Shob data and upstream configuration. Restore disabled. Actual Shob windows received mouse and keyboard input; screenshots, the extension's response files and timing events were inspected. No live credentials or workspaces were used.
 - Checked the folder preparation row in Appearance. `/switch bench/fixture` displayed the chat-only picker. `/session` returned a multiline native report and `/mcp help` displayed the command guide.
@@ -39,7 +35,7 @@ All other gaps in the three inventories remain open, including guided goals and 
 
 **Not verified end to end:** real provider auth and billing, multiple accounts, priority tiers, project overrides, existing user extension suites, every command and shortcut, every upstream setting, rich form variants and timeouts, remembered grants and revocation, MCP OAuth, worker delegation in a real model run, image turns, compaction with a long history, abrupt process loss and desktop restart with restore enabled. Runtime resume tests are not a full workspace recovery test. No macOS, Windows, Wayland, discrete GPU or release-package validation.
 
-## Local measurements
+## Historical local measurements (19.6.0 comparison)
 
 Same machine, `bench/fixture`, `Write a sample.`, empty conversation then the same prompt again after the same answer. A loopback OpenAI-compatible SSE fixture sent 80 chunks at 25 ms intervals, beginning with `ZEBRAMARK` three times. The system prompts, tool schemas and auxiliary requests differ by host. The repeated turn uses the same user/assistant history, not identical wire JSON. Each app was launched separately. upstream 19.6.0 was the installed native executable; Shob before and after were local debug builds with bytecode workers. These are not optimized release comparisons.
 

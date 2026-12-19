@@ -1,6 +1,6 @@
 {
 	"name": "@shob/memory",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"description": "Local SQLite memory engine for omp agents",
 	"license": "MIT",

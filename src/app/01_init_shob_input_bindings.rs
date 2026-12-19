@@ -304,7 +304,7 @@ impl ChatTool {
 
     fn groups_with_activity(&self) -> bool {
         !self.drafting && self.name != "codemode" && !chat_batch::is_batch(&self.name)
-            && self.image.is_none() && self.diagnostics.is_empty()
+            && self.images.is_empty() && self.structured.is_none() && self.diagnostics.is_empty()
             && !tool_file_activity::is_glob(&self.name) && self.lsp_report.is_none()
     }
 }
@@ -316,7 +316,8 @@ struct ChatTool {
     file_matches: Option<Arc<tool_file_activity::FileMatches>>,
     lsp_report: Option<Arc<tool_lsp::Report>>,
     diagnostics: Arc<[tool_rich::Diagnostics]>,
-    image: Option<std::sync::Weak<String>>,
+    structured: Option<Arc<tool_rich::Structured>>,
+    images: Arc<[std::sync::Weak<String>]>,
     shell: Option<agent_bridge::ShellOutcome>,
     workers: Vec<subagent_chat::Worker>,
     worker_position: Option<(u32, usize)>,

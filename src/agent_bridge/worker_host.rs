@@ -64,6 +64,7 @@ pub(super) struct Host {
     pub(super) cancelling: std::sync::atomic::AtomicU64,
     pub(super) model: parking_lot::Mutex<ModelControl>,
     prompt: parking_lot::Mutex<Prompt>,
+    lifetime: CancellationToken,
     approvals: parking_lot::Mutex<std::collections::HashSet<ApprovalScope>>,
     dialogs: parking_lot::Mutex<std::collections::HashMap<String, CancellationToken>>,
     requests: smol::channel::Sender<Request>,
@@ -80,6 +81,7 @@ impl Host {
         browser: &Turn,
         requests: smol::channel::Sender<Request>,
     ) -> Self {
+        let lifetime = CancellationToken::new();
         Self {
             permission: AtomicU8::new(PermissionMode::Ask.value()),
             planning: AtomicBool::new(false),
@@ -90,7 +92,11 @@ impl Host {
             retrying: AtomicBool::new(false),
             cancelling: std::sync::atomic::AtomicU64::new(0),
             model: Default::default(),
-            prompt: Default::default(),
+            prompt: parking_lot::Mutex::new(Prompt {
+                cancel: lifetime.child_token(),
+                ..Prompt::default()
+            }),
+            lifetime,
             approvals: Default::default(),
             dialogs: Default::default(),
             requests,
@@ -142,7 +148,7 @@ impl Host {
         }
         let mut prompt = self.prompt.lock();
         if prompt.cancel.is_cancelled() {
-            prompt.cancel = CancellationToken::new();
+            prompt.cancel = self.lifetime.child_token();
         }
         prompt.suffix = suffix;
         prompt.history = history;
@@ -152,6 +158,10 @@ impl Host {
     }
 
     pub(super) fn cancel(&self) {
+        self.lifetime.cancel();
+    }
+
+    pub(super) fn cancel_turn(&self) {
         self.prompt.lock().cancel.cancel();
     }
 
@@ -192,6 +202,7 @@ impl Host {
         name: &str,
         args: &Value,
         child: Option<(&str, &Path)>,
+        call: &Value,
     ) -> Result<(), String> {
         if name == browser_automation::TOOL {
             if !browser_authorized(&self.browser) {
@@ -218,21 +229,19 @@ impl Host {
             return Ok(());
         }
         let title = match child {
-            Some((id, cwd)) if cwd != self.cwd => {
-                format!("{id}: Allow {name} in {}?", cwd.display())
-            }
-            Some((id, _)) => format!("{id}: Allow {name}?"),
-            None => format!("Allow {name}?"),
+            Some((_, cwd)) if cwd != self.cwd => format!("Allow {name} in {}?", cwd.display()),
+            _ => format!("Allow {name}?"),
         };
         let (mut request, reply) =
             agent_interaction::request(title, Some(format!("{args:#}")), Vec::new(), true);
+        request.identify_tool(call)?;
         request.diff = crate::chat_diff::Preview::input(name, args).map(Arc::new);
         let cacheable = scope.args.len() <= 16 * 1024;
         match self.ask(request, reply, cacheable).await {
             Response::AllowOnce => Ok(()),
-            Response::AllowSession => {
+            Response::AllowSession if cacheable => {
                 let mut approvals = self.approvals.lock();
-                if cacheable && approvals.len() < 256 {
+                if approvals.len() < 256 {
                     approvals.insert(scope);
                 }
                 Ok(())
@@ -242,7 +251,7 @@ impl Host {
     }
 
     async fn handle(&self, mut record: Value) -> Result<Value, String> {
-        let args = record["input"].take();
+        let args = record.get_mut("input").map(Value::take).unwrap_or_default();
         let action = record["action"]
             .as_str()
             .ok_or("Missing agent host action")?;
@@ -286,7 +295,7 @@ impl Host {
             .into());
         }
         if action == "before" {
-            self.approve(name, &args, child).await?;
+            self.approve(name, &args, child, &record).await?;
             return Ok(Value::Null);
         }
         if action != "execute" {
@@ -321,11 +330,17 @@ impl Host {
         let title = record["title"].as_str().unwrap_or("Agent extension");
         let method = record["method"].as_str().unwrap_or_default();
         if method == "input" && title == "shob/native/v1" {
-            let result =
-                match serde_json::from_str(record["placeholder"].as_str().unwrap_or_default()) {
-                    Ok(payload) => self.handle(payload).await,
-                    Err(error) => Err(format!("Invalid desktop request: {error}")),
-                };
+            let result = match serde_json::from_str::<Value>(
+                record["placeholder"].as_str().unwrap_or_default(),
+            ) {
+                Ok(Value::Object(mut payload)) => {
+                    if let Some(task) = record.get("taskToolCallId") {
+                        payload.insert("taskToolCallId".into(), task.clone());
+                    }
+                    self.handle(Value::Object(payload)).await
+                }
+                _ => Err("Invalid desktop request".into()),
+            };
             let reply = match result {
                 Ok(value) => json!({"value":value}),
                 Err(error) => json!({"error":error}),
@@ -333,9 +348,12 @@ impl Host {
             return json!({"type":"extension_ui_response", "id":id, "value":reply.to_string()});
         }
         if method == "form" {
-            let Some((request, reply)) = record["html"].as_str().and_then(Request::form) else {
+            let Some((mut request, reply)) = record["html"].as_str().and_then(Request::form) else {
                 return cancelled(id);
             };
+            if request.identify_tool(record).is_err() {
+                return cancelled(id);
+            }
             return match self.ask(request, reply, false).await {
                 Response::Submit(data @ Value::Object(_)) => {
                     let mut response = json!({"type":"extension_ui_response", "id":id});
@@ -346,67 +364,98 @@ impl Host {
             };
         }
         let confirm = method == "confirm";
+        let permission = method == "select" && record["approval"] == true;
         let fields = if confirm {
             Vec::new()
         } else {
-            if method == "select"
-                && !record["options"]
-                    .as_array()
-                    .is_some_and(|options| (1..=512).contains(&options.len()))
-            {
-                return cancelled(id);
-            }
+            let mut options = Vec::new();
             let (kind, label) = match method {
-                "select" => (Kind::Single, "Choose one"),
+                "select" => {
+                    let Some(choices) = record["options"]
+                        .as_array()
+                        .filter(|choices| (1..=512).contains(&choices.len()))
+                    else {
+                        return cancelled(id);
+                    };
+                    options.reserve(choices.len());
+                    for choice in choices {
+                        let Some(label) = choice.as_str() else {
+                            return cancelled(id);
+                        };
+                        options.push(label.to_owned());
+                    }
+                    (Kind::Single, "Choose one")
+                }
                 "editor" => (
                     Kind::Editor(record["prefill"].as_str().unwrap_or_default().into()),
                     "Edit",
                 ),
-                _ => (
+                "input" if record["secret"] == true => (Kind::Secret, "Secret"),
+                "input" => (
                     Kind::Text,
                     record["placeholder"].as_str().unwrap_or("Answer"),
                 ),
+                _ => return cancelled(id),
             };
             vec![Field {
                 label: label.into(),
                 kind,
-                options: record["options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect(),
+                options,
                 required: method == "select",
                 custom: false,
             }]
         };
-        let (request, reply) = agent_interaction::request(
-            title.into(),
-            record["message"].as_str().map(str::to_owned),
+        // Runtime approvals put the entire review (including grants) in the select title.
+        let (heading, detail) = if permission {
+            ("Runtime permission", Some(title))
+        } else {
+            (title, record["message"].as_str())
+        };
+        let (mut request, reply) = agent_interaction::request(
+            heading.into(),
+            detail.map(str::to_owned),
             fields,
-            confirm,
+            confirm || permission,
         );
+        if request.identify_tool(record).is_err() {
+            return cancelled(id);
+        }
         match self.ask(request, reply, false).await {
             response if confirm => {
                 json!({"type":"extension_ui_response", "id":id, "confirmed":matches!(response, Response::AllowOnce)})
             }
             Response::Submit(answer) => {
-                json!({"type":"extension_ui_response", "id":id, "value":answer[0]["value"]})
+                let value = &answer[0]["value"];
+                if !value.is_string()
+                    || (method == "select"
+                        && !record["options"]
+                            .as_array()
+                            .is_some_and(|items| items.contains(value)))
+                {
+                    return cancelled(id);
+                }
+                json!({"type":"extension_ui_response", "id":id, "value":value})
             }
             _ => cancelled(id),
         }
     }
 
-    fn register_dialog(&self, id: &str) -> Result<CancellationToken, String> {
+    fn register_dialog(&self, id: &str, child: bool) -> Option<CancellationToken> {
+        // Runtime signals own child cancellation; a detached child can outlive this turn.
+        let cancel = if child {
+            self.lifetime.child_token()
+        } else {
+            self.prompt.lock().cancel.child_token()
+        };
         // Register before spawning: a cancel frame may be the very next line.
-        let cancel = self.prompt.lock().cancel.child_token();
         let mut dialogs = self.dialogs.lock();
-        if dialogs.contains_key(id) {
-            return Err("Duplicate extension dialog id".into());
+        if let Some(previous) = dialogs.get(id) {
+            // Neither request can safely accept an answer for an ambiguous wire id.
+            previous.cancel();
+            return None;
         }
         dialogs.insert(id.to_owned(), cancel.clone());
-        Ok(cancel)
+        Some(cancel)
     }
 
     pub(super) fn cancel_dialog(&self, target: &str) {
@@ -453,11 +502,16 @@ impl Host {
             }
             writer.send_json(response)
         };
+        let Some(id) = record["id"].as_str().filter(|id| !id.is_empty()) else {
+            return Ok(());
+        };
+        let Some(cancel) = self.register_dialog(id, record["agentId"].is_string()) else {
+            return Ok(());
+        };
         let Ok(permit) = self.capacity.clone().try_acquire_owned() else {
+            self.dialogs.lock().remove(id);
             return send(cancelled(&record["id"]));
         };
-        let id = record["id"].as_str().ok_or("Missing extension dialog id")?;
-        let cancel = self.register_dialog(id)?;
         let host = self.clone();
         smol::spawn(async move {
             let _permit = permit;
@@ -533,10 +587,14 @@ mod tests {
         let (tx, rx) = smol::channel::bounded(1);
         let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
         let form = json!({"method":"form", "id":"target", "html":"<input name=q>"});
-        let target = host.register_dialog("target").unwrap();
-        let other = host.register_dialog("other").unwrap();
+        let target = host.register_dialog("target", true).unwrap();
+        let other = host.register_dialog("other", true).unwrap();
+        let parent = host.register_dialog("parent", false).unwrap();
         let cancel = async {
             let request = rx.recv().await.unwrap();
+            host.cancel_turn();
+            assert!(!target.is_cancelled() && !other.is_cancelled());
+            assert!(parent.is_cancelled());
             host.cancel_dialog("target");
             request
         };
@@ -547,6 +605,83 @@ mod tests {
         assert!(!other.is_cancelled());
         host.cancel();
         assert!(other.is_cancelled());
+    }
+
+    #[test]
+    fn runtime_approval_answers_and_cancellation_are_keyed_by_dialog_not_tool() {
+        let (tx, rx) = smol::channel::bounded(2);
+        let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
+        let select = |id: &str, agent: &str, parent: &str| {
+            json!({"method":"select","approval":true,"id":id,"toolCallId":"inner",
+                "agentId":agent,"taskToolCallId":"launch","parentToolCallId":parent,
+                "title":"Allow write?\nfile.txt","options":["Approve File","Approve Once","Deny"]})
+        };
+        smol::block_on(async {
+            let a = select("a", "Writer", "cell-1");
+            let b = select("b", "Reviewer", "cell-2");
+            let first = host.register_dialog("a", true).unwrap();
+            let second = host.register_dialog("b", true).unwrap();
+            let mut one = std::pin::pin!(host.reply(&a, &first));
+            let mut two = std::pin::pin!(host.reply(&b, &second));
+            assert!(smol::future::poll_once(one.as_mut()).await.is_none());
+            assert!(smol::future::poll_once(two.as_mut()).await.is_none());
+            let stale = rx.try_recv().unwrap();
+            let current = rx.try_recv().unwrap();
+            for (request, agent, parent) in [
+                (&stale, "Writer", "cell-1"),
+                (&current, "Reviewer", "cell-2"),
+            ] {
+                assert!(request.approval && !request.allow_session && request.is_child());
+                assert_eq!(request.agent_id.as_deref(), Some(agent));
+                assert_eq!(request.task_tool_call_id.as_deref(), Some("launch"));
+                assert_eq!(request.tool_call_id.as_deref(), Some("inner"));
+                assert_eq!(request.parent_tool_call_id.as_deref(), Some(parent));
+                assert!(
+                    request
+                        .submission(|_, field| agent_interaction::field_value(field, "", &[]))
+                        .is_err()
+                );
+            }
+            host.cancel_dialog("a");
+            assert_eq!(one.await, cancelled(&a["id"]));
+            assert!(stale.reply.try_send(Response::AllowOnce).is_err());
+            assert!(current.alive());
+            let response = current
+                .submission(|_, field| agent_interaction::field_value(field, "", &[1]))
+                .unwrap();
+            current.reply.try_send(response).unwrap();
+            assert_eq!(
+                two.await,
+                json!({"type":"extension_ui_response","id":"b","value":"Approve Once"})
+            );
+        });
+    }
+
+    #[test]
+    fn malformed_approval_and_duplicate_dialog_fail_closed_without_stopping_siblings() {
+        let (tx, rx) = smol::channel::bounded(1);
+        let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
+        let sibling = host.register_dialog("sibling", true).unwrap();
+        let duplicate = host.register_dialog("repeat", true).unwrap();
+        assert!(host.register_dialog("repeat", true).is_none());
+        assert!(duplicate.is_cancelled());
+        let mut select = json!({"method":"select","approval":true,"id":"bad",
+            "toolCallId":"call\nParent: spoof","options":["Approve","Deny"]});
+        smol::block_on(async {
+            assert_eq!(
+                smol::future::poll_once(host.reply(&select, &sibling)).await,
+                Some(cancelled(&select["id"]))
+            );
+            select["toolCallId"] = json!("call");
+            select["options"][0] = Value::Null;
+            assert_eq!(
+                smol::future::poll_once(host.reply(&select, &sibling)).await,
+                Some(cancelled(&select["id"]))
+            );
+            assert!(host.handle(json!([])).await.is_err());
+        });
+        assert!(!sibling.is_cancelled());
+        assert!(rx.is_empty());
     }
 
     #[test]
@@ -574,9 +709,14 @@ mod tests {
             host.permission
                 .store(PermissionMode::Ask.value(), Ordering::Relaxed);
             assert!(
-                smol::future::poll_once(host.approve("bash", &json!({"command":"ls"}), None))
-                    .await
-                    .is_none()
+                smol::future::poll_once(host.approve(
+                    "bash",
+                    &json!({"command":"ls"}),
+                    None,
+                    &Value::Null,
+                ))
+                .await
+                .is_none()
             );
             assert!(requests.try_recv().unwrap().approval);
             receiver.close();
@@ -592,7 +732,7 @@ mod tests {
         let batch = json!({"context":"review", "tasks":[task, task]});
         let denied = |host: &Host, name: &str, input: &Value| {
             smol::block_on(async {
-                let mut call = std::pin::pin!(host.approve(name, input, None));
+                let mut call = std::pin::pin!(host.approve(name, input, None, &Value::Null));
                 assert!(smol::future::poll_once(call.as_mut()).await.is_none());
                 let request = rx.try_recv().unwrap();
                 request.reply.try_send(Response::Deny).unwrap();
@@ -610,7 +750,12 @@ mod tests {
             ("ast_grep", &Value::Null),
         ] {
             assert_eq!(
-                smol::block_on(smol::future::poll_once(host.approve(name, args, None))),
+                smol::block_on(smol::future::poll_once(host.approve(
+                    name,
+                    args,
+                    None,
+                    &Value::Null,
+                ))),
                 Some(Ok(())),
                 "{name}"
             );
@@ -644,7 +789,7 @@ mod tests {
                 let mut pending = std::pin::pin!(host.handle(call));
                 assert!(smol::future::poll_once(pending.as_mut()).await.is_none());
                 let request = rx.try_recv().unwrap();
-                assert!(request.title.contains("Editor"));
+                assert_eq!(request.agent_id.as_deref(), Some("Editor"));
                 request.reply.try_send(response).unwrap();
                 pending.await
             })
@@ -684,16 +829,17 @@ mod tests {
         let (tx, rx) = smol::channel::bounded(1);
         let host = Host::new(Path::new("."), 1, &Turn::default(), tx);
         let dialog = |id: &str| {
-            let tool = json!({"action":"before","name":"bash","input":{"command":id}});
+            let tool = json!({"action":"before","name":"bash","toolCallId":format!("call-{id}"),
+                "parentToolCallId":"outer","input":{"command":id,"toolCallId":"not-the-id"}});
             json!({"id":id,"method":"input","title":"shob/native/v1","placeholder":tool.to_string()})
         };
         smol::block_on(async {
             let a = dialog("first");
             let b = dialog("second");
             let c = dialog("third");
-            let first = host.register_dialog("first").unwrap();
-            let second = host.register_dialog("second").unwrap();
-            let third = host.register_dialog("third").unwrap();
+            let first = host.register_dialog("first", false).unwrap();
+            let second = host.register_dialog("second", false).unwrap();
+            let third = host.register_dialog("third", false).unwrap();
             let mut one = std::pin::pin!(host.reply(&a, &first));
             let mut two = std::pin::pin!(host.reply(&b, &second));
             let mut three = std::pin::pin!(host.reply(&c, &third));
@@ -705,6 +851,8 @@ mod tests {
             let first_request = rx.try_recv().unwrap();
             assert!(smol::future::poll_once(three.as_mut()).await.is_none());
             let third_request = rx.try_recv().unwrap();
+            assert_eq!(third_request.tool_call_id.as_deref(), Some("call-third"));
+            assert_eq!(third_request.parent_tool_call_id.as_deref(), Some("outer"));
             assert!(third_request.detail.as_ref().unwrap().contains("third"));
             third_request.reply.try_send(Response::Deny).unwrap();
             assert!(three.await["value"].as_str().unwrap().contains("denied"));

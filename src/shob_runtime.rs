@@ -72,7 +72,7 @@ pub(crate) fn start_providers() -> Result<(async_process::Child, tempfile::TempD
     start_isolated(command, "providers")
 }
 
-fn start_isolated(
+pub(super) fn start_isolated(
     mut command: Command,
     selector: &'static str,
 ) -> Result<(async_process::Child, tempfile::TempDir), String> {

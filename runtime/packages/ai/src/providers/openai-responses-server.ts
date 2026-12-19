@@ -758,6 +758,14 @@ function buildOutputItems(message: AssistantMessage, streamed?: readonly OutputI
 		const item = streamed?.[out.length];
 		return item?.type === type ? item.id : undefined;
 	};
+	// A tool call is matched by its call ID, which the drift cannot move; each streamed item is reused once.
+	const streamedCalls = new Map<string, OutputItem[]>();
+	for (const item of streamed ?? []) {
+		if (!item || item.type === "message" || item.type === "reasoning") continue;
+		const sameId = streamedCalls.get(item.call_id);
+		if (sameId) sameId.push(item);
+		else streamedCalls.set(item.call_id, [item]);
+	}
 	let pendingMessage: MessageOutputItem | null = null;
 	let pendingMessageSignature: { id: string; phase?: AssistantItemPhase } | undefined;
 	const flushMessage = () => {
@@ -792,8 +800,8 @@ function buildOutputItems(message: AssistantMessage, streamed?: readonly OutputI
 			out.push(buildReasoningItem(part, streamedId("reasoning")));
 		} else if (part.type === "toolCall") {
 			flushMessage();
-			const finished = streamed?.[out.length];
-			if (finished && "call_id" in finished && finished.call_id === wireCallId(part.id)) {
+			const finished = streamedCalls.get(wireCallId(part.id))?.shift();
+			if (finished) {
 				out.push(finished);
 				continue;
 			}
@@ -864,6 +872,7 @@ function buildResponseEnvelope(
 		created_at: Math.floor(message.timestamp / 1000),
 		status,
 		model: requestedModelId,
+		service_tier: message.provider === "stencil" ? message.serviceTier : undefined,
 		output: items,
 		usage,
 		incomplete_details: incompleteDetailsForStatus(status),
@@ -909,6 +918,12 @@ interface OpenFunctionCall {
 	/** Set when the underlying ToolCall is a custom-tool emission. */
 	customWireName?: string;
 	namespace?: string;
+	/**
+	 * The call's thought signature: the final item's ID, which clients echo back and
+	 * {@link parseRequest} restores as `thoughtSignature`. Gemini's runs to tens of KB, so the added
+	 * item and every argument delta stream under `itemId`; the signature takes over at the done events.
+	 */
+	signature?: string;
 }
 interface OpenComputerCall {
 	kind: "computer_call";
@@ -1061,7 +1076,7 @@ export function encodeStream(
 						? tc.customWireName
 						: undefined;
 				const isCustom = customWireName !== undefined;
-				const itemId = tc?.thoughtSignature ?? (isCustom ? makeCustomCallId() : makeFuncCallId());
+				const itemId = isCustom ? makeCustomCallId() : makeFuncCallId();
 				const callId = wireCallId(tc?.id ?? "");
 				const name = customWireName ?? tc?.name ?? "";
 				const namespace =
@@ -1096,6 +1111,7 @@ export function encodeStream(
 					argsText: "",
 					...(isCustom ? { customWireName } : {}),
 					...(namespace ? { namespace } : {}),
+					...(tc?.thoughtSignature ? { signature: tc.thoughtSignature } : {}),
 				};
 				openToolCalls.set(contentIndex, next);
 				openItemsByContentIndex.set(contentIndex, next);
@@ -1121,7 +1137,7 @@ export function encodeStream(
 
 			const closeFunctionCall = (call: OpenFunctionCall): void => {
 				const common = {
-					id: call.itemId,
+					id: call.signature ?? call.itemId,
 					call_id: call.callId ?? "",
 					...(call.namespace ? { namespace: call.namespace } : {}),
 					status: "completed" as const,
@@ -1344,10 +1360,9 @@ export function encodeStream(
 							// Promote possibly-late info from the canonical ToolCall.
 							if (tc.customWireName && !cur.customWireName) cur.customWireName = tc.customWireName;
 							if (tc.namespace) cur.namespace = tc.namespace;
-							// A signature that lands after toolcall_start (OpenRouter's encrypted
-							// Gemini details) is the item ID clients echo back; parseRequest
-							// restores it as the ToolCall's thoughtSignature.
-							if (tc.thoughtSignature) cur.itemId = tc.thoughtSignature;
+							// A signature can land only now (OpenRouter's encrypted Gemini details).
+							if (tc.thoughtSignature) cur.signature = tc.thoughtSignature;
+							const itemId = cur.signature ?? cur.itemId;
 							cur.callId = wireCallId(tc.id);
 							cur.name = cur.customWireName ?? tc.name;
 							if (cur.customWireName) {
@@ -1359,7 +1374,7 @@ export function encodeStream(
 									(typeof tc.arguments?.input === "string" ? (tc.arguments.input as string) : "");
 								cur.argsText = rawInput;
 								emit("response.custom_tool_call_input.done", {
-									item_id: cur.itemId,
+									item_id: itemId,
 									output_index: cur.outputIndex,
 									input: rawInput,
 									name: cur.name,
@@ -1370,7 +1385,7 @@ export function encodeStream(
 								const argsJson = cur.argsText || JSON.stringify(tc.arguments ?? {});
 								cur.argsText = argsJson;
 								emit("response.function_call_arguments.done", {
-									item_id: cur.itemId,
+									item_id: itemId,
 									output_index: cur.outputIndex,
 									arguments: argsJson,
 									name: cur.name,
@@ -1433,6 +1448,7 @@ export function encodeStream(
 								created_at: createdAt,
 								status,
 								model: requestedModelId,
+								service_tier: message?.provider === "stencil" ? message.serviceTier : undefined,
 								output: items,
 								usage,
 								incomplete_details: incompleteDetailsForStatus(status),

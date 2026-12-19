@@ -1,18 +1,16 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { getMCPConfigPath } from "@shob/utils";
+import { desktop } from "./desktop-panel";
+import { goals } from "./desktop-goals";
+import { history } from "./desktop-history";
+import { mcp } from "./desktop-mcp";
+import { plugins } from "./desktop-plugins";
+import { settings } from "./desktop-settings";
+import { usage } from "./desktop-usage";
+import { type VoiceControllers, voice } from "./desktop-voice";
+import type { RpcGoalController } from "./modes/rpc/rpc-goal";
 import { SKILL_LIMITS } from "@shob/wire/skillshare";
 import { cfgSkillsRegistryUrl } from "./extensibility/settings";
-import { isMcpServerEnabled, mcpServerOverrideLists } from "./mcp/config";
-import {
-	addMCPServer,
-	readMCPConfigFile,
-	removeMCPServer,
-	setMcpServerEnabled,
-	validateServerName,
-} from "./mcp/config-writer";
 import type { MCPManager } from "./mcp/manager";
-import { cfgMcpEnableProjectConfig } from "./mcp/settings";
-import type { MCPServerConfig } from "./mcp/types";
 import { redactMemorySecrets } from "./memory-backend/redact";
 import { resolveMemoryBackend } from "./memory-backend/resolve";
 import { cfgMemoryBackend } from "./memory-backend/settings";
@@ -42,7 +40,7 @@ function digest(value: unknown): string {
 }
 
 // No config objects, server diagnostics, registry error bodies or raw credentials cross the RPC boundary.
-function text(value: string, limit = 512): string {
+export function text(value: string, limit = 512): string {
 	const redacted = redactMemorySecrets(value.slice(0, limit + 512))
 		.replace(/\b(?:https?|wss?):\/\/[^\s]+/gi, "[URL]")
 		.replace(/\b(?:bearer|basic)\s+\S+|\b(?:[\w.-]*(?:password|token|secret|api[_-]?key|authorization))['"]?\s*[:=]\s*[^\n]+/gi, "[REDACTED]");
@@ -109,7 +107,7 @@ async function memory(session: AgentSession, action: string, p: Params) {
 			check(backend.id !== "off", "Memory is off.");
 			if (backend.id === "local") session.cancelLocalMemoryStartup();
 			await backend.clear(agentDir, cwd, session);
-			await session.refreshBaseSystemPrompt();
+			await session.forceHeadFold();
 			note = backend.id === "hindsight" ? "Local recall cache cleared. Remote bank unchanged." : "Memory cleared.";
 			break;
 		default: throw new Feedback("Unknown memory action.");
@@ -200,7 +198,7 @@ async function skills(session: AgentSession, action: string, p: Params, reload: 
 	} else check(action === "skills", "Unknown skills action.");
 	if (note) {
 		try {
-			await reload();
+			await session.foldHead(reload);
 		} catch {
 			throw new Feedback("Could not refresh the live catalog. Check installed packages and start a new chat.");
 		}
@@ -217,123 +215,31 @@ async function skills(session: AgentSession, action: string, p: Params, reload: 
 	};
 }
 
-function newServer(p: Params): MCPServerConfig {
-	check(!validateServerName(p.id) && !Object.hasOwn(Object.prototype, p.id), "Use a unique server name with letters, numbers, spaces, dashes or dots.");
-	const endpoint = p.endpoint?.trim();
-	check(endpoint && !/[\r\n\0]/.test(endpoint), "Enter a server executable or URL.");
-	if (p.transport === "stdio") {
-		let args: unknown;
-		try {
-			args = JSON.parse(p.extra?.trim() || "[]");
-		} catch {
-			throw new Feedback('Use a JSON list of arguments, e.g. ["server.js"].');
-		}
-		check(Array.isArray(args) && args.length <= 64 && args.every(value => typeof value === "string" && !value.includes("\0")),
-			"Enter at most 64 string arguments.");
-		check(args.every(value => text(value, 4096) === value && !/^--?(?:token|password|secret|api[_-]?key|authorization)(?:=|$)/i.test(value)),
-			"Do not include credentials or URLs in command arguments.");
-		return { type: "stdio", command: endpoint, args };
-	}
-	check(p.transport === "http" || p.transport === "sse", "Choose HTTP, SSE or stdio.");
-	const url = URL.parse(endpoint);
-	check(url && (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) &&
-		!url.username && !url.password && !url.search && !url.hash, "Use HTTPS or local HTTP with no credentials, query or fragment.");
-	const auth = p.extra?.trim();
-	check(!auth || (/^[A-Z_][A-Z_0-9]*$/.test(auth) && process.env[auth]), "Enter an existing environment variable name for the full Authorization header, not a token.");
-	return { type: p.transport, url: url.href, headers: auth ? { Authorization: auth } : undefined };
-}
-
-async function servers(session: AgentSession, manager: MCPManager | undefined, action: string, p: Params): Promise<Record<string, unknown>> {
-	check(manager, "MCP is not enabled for this session.");
-	const cwd = session.sessionManager.getCwd();
-	const userPath = getMCPConfigPath("user", cwd);
-	const projectPath = cfgMcpEnableProjectConfig.get(session.settings) ? getMCPConfigPath("project", cwd) : undefined;
-	const [user, project] = await Promise.all([readMCPConfigFile(userPath), projectPath ? readMCPConfigFile(projectPath) : undefined]);
-	const lists = mcpServerOverrideLists(user);
-	const configured = new Map<string, { scope: string; config: MCPServerConfig }>();
-	for (const [scope, file] of [["project", project], ["user", user]] as const) {
-		for (const [name, config] of Object.entries(file?.mcpServers ?? {})) {
-			if (!configured.has(name)) configured.set(name, { scope, config });
-		}
-	}
-	const live = new Map(manager.listServers().map(server => [server.name, server]));
-	const name = p.id;
-	const entry = configured.get(name);
-	const server = live.get(name);
-	if (action !== "mcp") {
-		idle(session);
-		let note: string;
-		if (action === "mcpReload") {
-			check(await session.reloadMCPServers(), "This session does not own server discovery.");
-			note = "MCP configuration reloaded.";
-		} else if (action === "mcpAdd") {
-			const scope = scopeOf(p);
-			const file = scope === "user" ? userPath : projectPath;
-			check(file, "Project MCP configuration is disabled.");
-			check(!entry && !server, "A server with this name already exists.");
-			await addMCPServer(file, name, newServer(p));
-			note = "Configuration saved. Connect now or start a new chat.";
-		} else {
-			check(name && (entry || server) && p.revision === digest([name, entry, server?.origin]), "Server changed. Refresh and try again.");
-			if (action === "mcpConnect") {
-				check(!entry || isMcpServerEnabled(name, entry.config, lists), "Enable this server first.");
-				if (server) await manager.restartServer(name);
-				else await manager.mountServer(name, undefined, { signal: AbortSignal.timeout(30_000) });
-				note = "Connected.";
-			} else if (action === "mcpDisconnect") {
-				await manager.disconnectServer(name);
-				note = "Disconnected for this session.";
-			} else {
-				const file = entry?.scope === "project" ? projectPath : userPath;
-				check(entry && file, "Only native server configurations can be changed here.");
-				if (action === "mcpRemove") {
-					await removeMCPServer(file, name);
-					note = "Server removed.";
-				} else {
-					check(action === "mcpEnable" || action === "mcpDisable", "Unknown server action.");
-					const enabled = action === "mcpEnable";
-					await setMcpServerEnabled({ userPath, projectPath, sourcePath: file, name, enabled });
-					note = enabled ? "Enabled. Connect now or start a new chat." : "Server disabled.";
-				}
-				if (server && action !== "mcpEnable") await manager.disconnectServer(name);
-			}
-			await session.refreshMCPTools(manager.getTools());
-		}
-		return { ...(await servers(session, manager, "mcp", {})), note };
-	}
-	const names = new Set([...configured.keys(), ...live.keys()]);
-	const page = pageNumber(p.page);
-	const offset = (page - 1) * PAGE;
-	const rows = Array.from(names).sort().slice(offset, offset + PAGE).map(name => {
-		const server = live.get(name);
-		const entry = configured.get(name);
-		const detail = manager.describeServer(name);
-		return {
-			name: text(name, 100), scope: entry?.scope ?? server?.origin, revision: digest([name, entry, server?.origin]),
-			transport: server?.transport ?? entry?.config.type ?? "stdio",
-			enabled: !entry || isMcpServerEnabled(name, entry.config, lists),
-			status: server?.status ?? "disconnected", failed: !!server?.error,
-			tools: server?.tools.length ?? 0, prompts: detail?.prompts ?? 0, resources: detail?.resources ?? 0,
-		};
-	});
-	return { kind: "mcp", rows, project: !!projectPath, total: names.size, page, more: names.size > offset + PAGE };
-}
+const panels = { desktop, plugins, settings, history, usage };
 
 export async function manage(
 	session: AgentSession, manager: MCPManager | undefined, action: string, params: Params, reloadPluginState: () => Promise<void>,
+	goalController: RpcGoalController, audio: VoiceControllers,
 ): Promise<Record<string, unknown>> {
 	try {
 		const cwd = session.sessionManager.getCwd();
 		const context = digest([cwd, session.settings.getAgentDir(), session.sessionId]);
-		check(["memory", "skills", "mcp"].includes(action) || params.context === context, "This chat changed. Refresh first.");
-		const result = action.startsWith("memory") ? await memory(session, action, params)
-			: action.startsWith("skill") ? await skills(session, action, params, reloadPluginState)
-			: await servers(session, manager, action, params);
+		check(["memory", "skills", "mcp", "goals", "voice"].includes(action) || Object.hasOwn(panels, action)
+			|| params.context === context, "This chat changed. Refresh first.");
+		const prefix = /^[a-z]+/.exec(action)?.[0] ?? "";
+		const result = prefix === "memory" ? await memory(session, action, params)
+			: prefix === "skill" || prefix === "skills" ? await skills(session, action, params, reloadPluginState)
+			: prefix === "mcp" ? await mcp(session, action, params, reloadPluginState, digest, manager)
+			: prefix === "goals" ? await goals(session, action, params, reloadPluginState, digest, goalController)
+			: prefix === "voice" ? await voice(session, action, params, reloadPluginState, digest, audio)
+			: Object.hasOwn(panels, prefix) ? await panels[prefix as keyof typeof panels](session, action, params, reloadPluginState, digest)
+			: { fault: "Unknown management action." };
 		return { context, ...result };
 	} catch (error) {
 		if (error instanceof Feedback) return { fault: error.message };
 		if (action.startsWith("skill")) return { fault: "Could not complete the skill request. Check the registry, package version, integrity and install permissions." };
 		if (action.startsWith("memory")) return { fault: "Could not complete the memory request. Check the configured backend and refresh." };
-		return { fault: "MCP request failed. Check the server configuration, access and credentials, then refresh." };
+		if (action.startsWith("mcp")) return { fault: "MCP request failed. Check the server configuration, access and credentials, then refresh." };
+		return { fault: "The agent could not complete this action. Refresh to check the current state." };
 	}
 }

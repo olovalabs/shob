@@ -9,7 +9,7 @@ import {
 	type Model,
 	retryTransientCompletion,
 } from "@shob/ai";
-import { StreamMarkupHealing } from "@shob/ai/utils/stream-markup-healing";
+import { MarkupHealingScanner } from "@shob/ai/utils/stream-markup-healing";
 import { logger, prompt } from "@shob/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
@@ -27,6 +27,22 @@ import { formatTitleUserMessage } from "../tiny/message-preproc";
 
 const TITLE_SYSTEM_PROMPT = prompt.render(titleSystemPrompt);
 const TITLE_MARKER_INSTRUCTION = prompt.render(titleMarkerInstruction);
+
+/** The example replies (`<title>…</title>`) the default title prompt shows, lowercased. */
+const TITLE_SYSTEM_EXAMPLE_TITLES = new Set(
+	Array.from(TITLE_SYSTEM_PROMPT.matchAll(/<title>([^<\n]+)<\/title>/gi), ([, title]) => title.trim().toLowerCase()),
+);
+
+/**
+ * Whether `title` repeats an example from the default title prompt. Small title
+ * models copy the example closest to their input (a long replan `<chat>` copied
+ * the multi-step example into every session), so such a reply names nothing and
+ * is discarded. Custom prompts are exempt: short-name prompts such as `/tan`'s
+ * show examples that are often the right answer.
+ */
+function copiesPromptExample(title: string, customSystemPrompt: string | undefined): boolean {
+	return customSystemPrompt === undefined && TITLE_SYSTEM_EXAMPLE_TITLES.has(title.trim().toLowerCase());
+}
 
 // Cover the "backend ignores `disableReasoning`" case unconditionally: the
 // static `model.reasoning` catalog flag can't distinguish a thinking model that
@@ -230,6 +246,15 @@ export async function generateSessionTitle(
 			formatTitleUserMessage(firstMessage),
 			{ titleSessionId: sessionId, model: firstModel.id },
 		);
+		if (copiesPromptExample(localTitle, titleSystemPrompt)) {
+			logger.debug("title-generator: local tiny model copied a prompt example; skipping", {
+				titleSessionId: sessionId,
+				model: firstModel.id,
+				title: localTitle,
+				reason: "copied-example",
+			});
+			return null;
+		}
 		return localTitle;
 	} catch (err) {
 		logger.warn("title-generator: local tiny model errored; skipping (no online fallback)", {
@@ -367,12 +392,15 @@ async function generateTitleOnlineWithModels(
 			}
 
 			const extractedTitle = extractGeneratedTitle(response.content);
-			const title = normalizeGeneratedTitle(extractedTitle, firstMessage);
+			const normalized = normalizeGeneratedTitle(extractedTitle, firstMessage);
+			const copiedExample = normalized !== null && copiesPromptExample(normalized, titleSystemPrompt);
+			const title = copiedExample ? null : normalized;
 
 			if (!title) {
 				logger.debug("title-generator: no title returned", {
 					...modelContext,
-					reason: extractedTitle === null ? "model-returned-none" : "invalid-title",
+					reason:
+						extractedTitle === null ? "model-returned-none" : copiedExample ? "copied-example" : "invalid-title",
 					usage: response.usage,
 					stopReason: response.stopReason,
 				});
@@ -486,8 +514,12 @@ function stripLeadingLeakedThinkingMarkup(text: string): string {
 }
 
 function stripLeakedThinkingMarkup(text: string): string {
-	const healer = new StreamMarkupHealing({ pattern: "thinking" });
-	return healer.feed(text) + healer.flushPending();
+	const healer = new MarkupHealingScanner();
+	let visible = "";
+	for (const event of [...healer.feed(text), ...healer.flush()]) {
+		if (event.type === "text") visible += event.text;
+	}
+	return visible;
 }
 
 /**

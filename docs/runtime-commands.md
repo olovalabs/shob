@@ -1,216 +1,222 @@
 # Runtime command parity in Shob Desktop
 
-For changes to these verdicts and actual desktop test results, see [desktop parity results](runtime-parity.md). The counts and line references below describe the starting point.
+**Source audit, not a test report.** The reference is [Oh My Pi 19.8.4 at `99c85c38`](https://github.com/can1357/oh-my-pi/tree/99c85c3874bc661b025fe9f3bbeb15b1d922f4cd/packages/coding-agent/src), compared with native Shob chat and its bundled worker. Running Oh My Pi in a terminal pane, using an external ACP agent, or finding a method in the RPC schema does not establish native desktop support. See [desktop parity results](runtime-parity.md) for separately recorded tests.
 
-**Source audit, before desktop parity changes.** This is a checklist of the interactive command surface, not a list of CLI executables. It compares the upstream checkout with the Shob native chat path. No desktop interaction, provider request, account change, installation or destructive command was run for this audit. A check mark means a discoverable source path, **not** a passed UI test.
+- **Supported**: a desktop workflow exists for the stated operation, not necessarily with the same spelling or presentation.
+- **Partial**: an operation is available, but the interaction, options, or state synchronization differ. A text report is not a live panel.
+- **Missing**: no equivalent native workflow found. This does not mean the slash string is safe to submit.
 
-- [x] **Supported** — a user can find and perform the stated operation in GPUI, possibly under another name.
-- [ ] **Partial** — a narrower UI exists, or a manually typed command reaches an operation but discovery, feedback, synchronization or important options are absent.
-- [ ] **Missing** — no corresponding desktop workflow found. This includes reports whose only result is dropped, and standalone RPC methods without a desktop caller. It does **not** mean the text is safe to send.
+## Three different inventories
 
-**Inventory:** 95 primary builtins and 10 declared aliases upstream. The bundled text registry has 51 primary builtins and 5 aliases. Shob’s own 12-entry composer menu is a different set. The counts exclude the separately loaded `/init`, `/green`, `/review`, `/annotate`, `/autoresearch`, skills and environment-dependent commands. Individual aliases and variants below share the preceding status unless separately marked.
+| Surface | Count | What it measures |
+| --- | ---: | --- |
+| Pinned upstream registry | **95 primaries + 11 declared aliases** | Eight groups in `slash-commands/builtin-registry.ts`, including commands with only an interactive handler. `/fast ultra` is a legacy argument form, not an alias. |
+| Bundled worker text registry | **51 primaries + 6 declared aliases** | Seven groups in `runtime/packages/coding-agent/src/slash-commands/builtin-registry.ts`, not all reached through the desktop because the host can intercept a spelling first. |
+| Shob static composer | **77 spellings: 29 shared + 48 native-only** | `AGENT_SLASH_COMMANDS` and `NATIVE_CHAT_COMMANDS` in `src/app/05_panechat.rs`. Includes Shob names and aliases as separate entries, not every worker builtin. `/help` lists this same backend-specific static set. |
 
-## How to read the evidence
+The counts exclude dynamic commands (including `/init`, `/green`, `/review`, `/annotate`, `/autoresearch`), installed skills, extension commands, MCP prompts, shorthand and environment-dependent commands. Group counts below refer to pinned primaries, not desktop menu entries.
 
-`U` = `/home/sera/Desktop/oh-my-pi/packages/coding-agent/src/`; `R` = `runtime/packages/coding-agent/src/`; `G` = `src/app/state/` in Shob. Source numbers beside each command are the **upstream** lines in the file named by the section. A second number prefixed `R` is the bundled handler in the same relative file. For entries without a bundled handler, see `R/slash-commands/builtin-registry.ts` and the desktop routes below. Paths without a prefix are relative to Shob.
+**All pinned aliases:** `/providers` → `/setup`; `/models` → `/model`; `/status` → `/extensions`; `/subagents` → `/hub`; `/rewind` → `/branch`; `/refresh` → `/reload`; `/cd` → `/move`; `/worktree` → `/wt`; `/plugin` → `/plugins`; `/force:` → `/force`; `/q` → `/quit`. The bundled worker retains `/models`, `/refresh`, `/cd`, `/worktree`, `/plugin` and `/force:`. `/force:<tool>` is the colon argument form; it is not a separate picker entry. Only `/subagents`, `/rewind` and `/refresh` are static menu entries under their alias spellings. `/models`, `/cd` and `/plugin` are recognized by Shob even though they are absent from the menu; `/subagents` and `/rewind` do not imply that their upstream primary spellings work.
 
-| Route | What the source establishes |
+### How to read the routes
+
+| Route | Evidence and limits |
 | --- | --- |
-| Upstream | `U/slash-commands/builtin-registry.ts:51–267` combines eight command groups, indexes aliases, derives completions, gates guest/focused use and prefers interactive handlers. `U/slash-commands/helpers/parse.ts` splits at whitespace or `:`. `U/modes/controllers/input-controller.ts:1725–1895` handles shorthand, builtins, side commands, skills and local execution. |
-| Menu | `src/app/05_panechat.rs:965–1034`, `G/07_on_pane_input_changed.rs:49–96,230–265`, `G/13_render_shob_input_bar.rs:640–660`. A single initial token gets prefix matches. Picking a skill or `/thinking` inserts a trailing space; most other picks immediately submit, including dynamic commands. `G/command_palette.rs` searches `src/shortcuts.rs` actions, not the full slash registry. |
-| Local | `G/09_poll_agent_events.rs:813–1118` consumes exact local actions, thinking and follow-ups **before** ordinary chat. `/help` lists the static commands only. `/help`, `/version`, `/diff`, `/auth`, `/thinking`, `/follow-up` are Shob spellings, not upstream builtin aliases. `/new`, `/plan`, `/copy`, `/model`, `/fast`, `/compact` overlap upstream names, sometimes with different meanings. |
-| Typed | Other leading-slash input can pass from `G/10_start_agent_turn.rs:135–271` through `src/agent_bridge.rs:648–736`, `src/agent_bridge_rpc.rs:1335–1374` and `src/agent_writer.rs:233–259` as an ordinary `prompt`. `R/desktop-rpc.ts` starts `R/modes/rpc/rpc-mode.ts:2279–2420`: skills first, then `R/slash-commands/acp-builtins.ts`, then a residual or unmatched prompt to `R/session/agent-session.ts:10697–10748`. An idle native chat with a model is the relevant path; busy prompts can instead be queued. External ACP agents and an installed terminal CLI do not establish bundled desktop support. |
-| Hidden result | Builtins write `command_output`; title/model changes can emit `session_info_update` and `config_update`. `src/agent_bridge/worker_rpc.rs:139–194` settles a local `agentInvoked: false` response, but `src/agent_bridge_rpc.rs:1072–1153,1719–1782` and `src/agent_bridge/rpc_turn.rs:94–185` do not present these three frames. Streamed agent replies, RPC errors and extension notifications follow different paths. **Typed** below means the handler can run, not that users see its output, that every prerequisite is met, or that the picker now reflects its state. |
-| Live catalog | `src/agent_bridge/worker_rpc.rs:6–13` requests `get_available_commands`; `src/agent_bridge_rpc.rs:228,873–896` verifies the desktop extension and stores a one-time native snapshot. `src/skills.rs:12–98` keeps skills and extension/file/custom/MCP names and descriptions, **not** builtin entries, aliases, argument hints or subcommands. `R/modes/rpc/rpc-mode.ts:2221–2237` also emits `available_commands_update`; that is not a refresh path in this reader. |
+| **Menu** | Discoverable in native chat’s static `/` completion and `/help`. Menu presence does not say whether Shob or the worker handles it. Picking most entries submits immediately; skill names and argument starters such as `/effort`, `/force`, `/computer`, `/ssh`, `/reload` and `/refresh` insert a trailing space instead (`src/app/state/07_on_pane_input_changed.rs`, `accept_completion_at`). The command palette uses `src/shortcuts.rs`, not either slash registry. |
+| **Host** | `src/app/state/09_poll_agent_events.rs`, `submit_agent_prompt`, intercepts local actions before starting a turn. Some require an exact bare spelling; do not assume arguments on the worker’s command are accepted by the host action. |
+| **Manage** | The native-only, exact bare matches in `src/agent_manage.rs`, `Tab::command`, open Agent tools and use pane-scoped `shob_manage` queries rather than submitting chat text. An initialized bundled worker and operation-specific eligibility may still be required (`src/agent_tools.rs`, `src/agent_bridge_rpc.rs`, bundled `desktop-manage.ts`). Arguments on these spellings follow a separate path. |
+| **Worker** | An ordinary native `prompt` can reach the bundled dispatcher (`modes/rpc/rpc-mode.ts`, `dispatchOrderedUserInput` → `slash-commands/acp-builtins.ts`). Input hooks and skills run first. Builtins can consume the prompt, start a turn, or return a residual prompt; unmatched text proceeds to the session. Read-only Plan Mode blocks slash prompts. An idle native chat with a selected model is the reference path; busy input can be queued or rejected. |
+| **Worker output** | `src/agent_bridge_rpc.rs`, `decode_event`, presents `command_output` as status text (64 KiB per event), not assistant output. `session_info_update` and `config_update` are not general desktop title/model synchronization; dedicated model and service-tier paths are separate. Do not mistake a receipt for synchronized pane state. |
+| **Live menu** | `get_available_commands` and eligible `available_commands_update` frames supply dynamic names. `src/skills.rs`, `Catalog::from_commands`, keeps bounded skill, extension, file, custom and MCP prompt names with descriptions, not builtin entries, aliases, subcommands or operand hints. The static list still takes precedence in completion. |
 
-**Important boundary:** unlike the interactive history exclusions in `U/modes/controllers/input-controller.ts:140–170`, the ordinary prompt path writes the submitted text as a user row (`G/10_start_agent_turn.rs:250–271`, `src/conversations.rs:259–264`) when history is active. Unhandled TUI commands may become model input; some handled commands can change files, accounts or sessions without visible results. Do not paste callback URLs, collaboration keys, secrets or MCP tokens into this path. In particular, the `/session delete` text handler is not Shob’s confirmation dialog.
+**Worker primaries omitted from the static menu:** `/dump`, `/security`, `/share`, `/stats`, `/trace`, `/wt` (also `/worktree`). They can be typed, subject to prerequisites. `/models`, `/cd` and `/plugin` are instead examples of manually typed host spellings (bare `/cd` and `/plugin` only); `/force:<tool>` reaches the `/force` worker handler. A primary missing from both registries may still have a non-slash desktop equivalent, identified below.
+
+**Safety:** ordinary native prompts can be saved in conversation history or recovery state (`src/app/state/10_start_agent_turn.rs`). Unhandled slash text can become model input; handled commands can mutate files or account state. Do not put credentials, redirect URLs, collaboration keys or MCP tokens into chat. Native `/session delete` uses the desktop confirmation; it is not a way to directly invoke the bundled session-file deletion handler.
+
+### Exact native management slash routes
+
+These are the matches in `src/agent_manage.rs`, not a list of worker command aliases. Settings, Skills, Memory, MCP, Plugins, History, Usage, Goals, Voice and Desktop can also be selected inside Agent tools.
+
+| Agent tools tab | Static menu | Additional exact typed spelling | What it does not imply |
+| --- | --- | --- | --- |
+| Memory | `/manage`, `/memory` | — | `/memory <verb>` is a worker text command, not a panel selection. |
+| Settings | `/runtime-settings` | — | `/settings` opens Shob preferences; the runtime panel edits available runtime preferences, not desktop appearance or every upstream setting. |
+| Skills | — | — | The tab has registry workflows; exact `/skills` opens Shob Settings → Skills instead. |
+| Plugins | `/plugins`, `/marketplace` | `/plugin` | The two menu names open the same native tab, not different startup subcommands. |
+| MCP servers | `/mcp` | — | `/mcp help` and other arguments can reach the worker; they do not select controls inside the panel. |
+| History | `/history`, `/rewind`, `/checkpoints` | `/checkpoint` | Bare `/rewind` opens history rather than immediately restoring anything. `/branch` and `/tree` are not aliases on this route. |
+| Usage | `/usage` | — | `/usage show` and `/usage reset …` are distinct worker paths; a report of available credits is not a redemption picker. |
+| Voice | `/live`, `/dictation` | — | Open the controls; no automatic call or microphone capture on command submission. |
+| Goals | `/goal` | `/goals` | Bare `/goal` opens controls; it is not the upstream toggle or the `/goal <objective>` syntax. |
+| Desktop | `/desktop`, `/computer` | — | Bare `/computer` selects the Desktop tab; `/computer on/off` can reach the worker prelude toggle. Choosing `/computer` in completion first leaves a space for arguments. |
 
 ## Modes, models and provider setup — 24
 
-`U/slash-commands/builtin-modes.ts` and `R/slash-commands/builtin-modes.ts`. Desktop controls: `G/13_render_shob_input_bar.rs:252–280`, `G/14_render_agent_auth_layer.rs:307–400,586–648`, `G/16_render_agent_auth.rs`, `G/agent_plan.rs`, `src/agent_plan.rs`, `src/agent_composer.rs`. Upstream selectors: `U/modes/controllers/selector-controller.ts`, `U/ui/overlays/pickers/{model-hub,model-browser,model-picker,thinking-selector}.tsx`.
+Pinned `slash-commands/builtin-modes.ts`; worker counterparts in the same relative file. Desktop plan: `src/app/state/agent_plan.rs`, `src/agent_plan.rs`; provider/model picker: `src/app/state/16_render_agent_auth.rs`.
 
-- [ ] **Partial** `/security` (288; R217) — typed, setting-gated. `plan`, `scan`, `cancel`, `import`, `export`, `disposition` and `cloud start/pull` have operation paths; `validate` can return a prompt. **Missing** visible `status`, `scans`, `show`, `compare`, `cloud scans/status` reports and operation controls. See `U` and `R/slash-commands/helpers/security.ts:249–425` for verbs beyond the completion list.
-- [ ] **Partial** `/settings` (309) — Shob Settings and palette action exist (`G/settings_navigation.rs`, `G/23_render_settings_page.rs`), not the upstream settings selector or all its pages.
-- [ ] **Partial** `/setup`, `/setup providers`, alias `/providers` (316) — use `/auth` or Add providers. Native sign-in, API key and compatible-provider setup exist; not the combined authentication and web-search setup wizard.
-- [ ] **Partial** `/plan [prompt]` (331) — **Supported** idle `/plan` toggle, read-only host gate, proposal, feedback, implement and skip. No equivalent one-submission `/plan <draft>` mode switch or full upstream plan transitions. A matching filename or slash prefix does not activate Shob Plan Mode.
-- [ ] **Partial** `/plan-review` (350) — Plan card opens, copies and saves the proposal; pending decisions check revision and working directory. No full reopen/edit/annotate/delete-section/undo/model-selection flow (`U/ui/overlays/panels/plan-review.tsx:176–255`, `plan-save.tsx`; `G/agent_plan.rs:45–115,345–487,506–635`).
-- [ ] **Missing** `/vibe [prompt]` (358) — persistent fast/good worker mode with read-only orchestration.
-- [ ] **Missing** `/precise [prompt]` (373) — quality check and automatic continuation mode.
-- [ ] **Missing** `/goal [objective]`, `set`, `show`, `pause`, `resume`, `drop`, `budget <N/off>` (388) — no persistent objective manager, budget or progress controls. `R/modes/rpc/wire/commands.ts:116` defines a distinct RPC command.
-- [ ] **Missing** `/guided-goal [rough objective]` (412) — no interview-to-goal flow.
-- [ ] **Missing** `/loop [count/duration] [--while/--until condition] [prompt]` (420) — no repeat-on-yield, replace prompt, steer once, suspend or disable controls.
-- [ ] **Partial** `/queue <message>` (447) — Shob `/follow-up` or submitting while busy queues work. Local queue rows support reorder, edit, remove, Send now and collapse (`src/agent_composer.rs:597–790,917–952`); restricted native follow-up can instead go straight to the worker. No `/queue`, `->` or `=>` list splitting; idle `/follow-up` may send immediately. See `U/modes/view-model/prompt/queue-input.ts`.
-- [ ] **Partial** `/model [selector]`, alias `/models` (460; R238) — **Supported** bare `/model` and the model pill, search, provider tabs, favorites and effort. Typed selectors can resolve provider/id, fuzzy names, `@role`, `^` and effort/speed suffixes. `/models` alone is a hidden text report, not the picker. No equivalent role editor, fallback chains or confirmation of a typed switch in the picker.
-- [ ] **Partial** `/switch [selector]` (500; R269) — typed temporary model switch. Missing dedicated session-only picker and visible lifetime distinction.
-- [ ] **Partial** `/fast [on/off]` (536; R295) — **name collision**: local bare `/fast` reduces reasoning; it does not request priority service. Typed `on`/`off` can reach the service-tier handler. No tier receipt or availability explanation (`G/09_poll_agent_events.rs:971–996`).
-- [ ] **Partial** `/ultrafast [on/off]`, legacy `/fast ultra` (537 and 166–210; R296) — typed only; no availability, effective priority fallback or tier state in GPUI.
-- [ ] **Partial** `/slow [on/off]` (538; R298) — typed flex or Anthropic low-priority behavior, no visible mode/reset state.
-- [ ] **Partial** `/skillful [on/off/toggle/status]` (548; R306) — typed session skill-listing override; **Missing** visible status. This is separate from skill invocation.
-- [ ] **Partial** `/extended-context [on/off/toggle/status]` (576; R331) — typed preference, no status or large-window control. Displaying a token limit is not a toggle.
-- [ ] **Partial** `/computer [on/off]` (601; R353) — typed session prelude change if available. The Shob browser pane is not computer-use mode.
-- [ ] **Partial** `/ratchet [flow and goal]` (617; R367) — typed kickoff can produce an ordinary streamed turn when eval and task are enabled; no discoverable action or prerequisite errors.
-- [ ] **Partial** `/prewalk [into]`, `restart [from] [into]`, `off` (651; R379) — typed one-shot handoff; no armed state, role selector or handoff acknowledgement.
-- [ ] **Partial** `/modelpreset save/switch/delete <name>`, `clear` (715; R443) — typed operations; **Missing** bare/list result, interactive saved-preset chooser and active-preset indication.
-- [ ] **Partial** `/sampling [temperature/top_p/top_k] [value/default]` (776; R466) — typed overrides/reset; **Missing** current values, validation and provider guidance.
-- [ ] **Partial** `/effort [level]` (816; R503) — **Supported** picker and `/thinking <advertised level>` or `inherit`. upstream filters available effort including `off`/`auto` by model (`U/thinking/cli-levels.ts`, `U/slash-commands/helpers/effort.ts`). Bare `/effort` does not open a selector here; Shob reapplies its own chosen effort before prompts (`G/10_start_agent_turn.rs:201–227`).
+| Pinned command | Native desktop coverage |
+| --- | --- |
+| `/security` | **Partial · worker only.** Setting-gated command with text results (`status`, `scans`, `show`, `compare`, `cloud scans/status`) and operations including plan, scan, cancel, import/export, disposition and cloud start/pull. `validate` can return a prompt. No native security operation panel. |
+| `/settings` | **Partial · menu → host.** Opens Shob Settings. `/runtime-settings` opens the separate runtime preferences editor; neither is the full pinned settings/appearance surface. |
+| `/setup [providers]`, `/providers` | **Partial · equivalent.** `/auth` and Add providers cover sign-in, keys and compatible providers. No `/setup` alias routing or combined provider/web-search wizard. |
+| `/plan [on/off/prompt]` | **Partial · menu → host.** Bare toggle, read-only gate, proposal, feedback, implement and skip. No upstream explicit set/on/off or one-submission plan-and-prompt syntax. |
+| `/plan-review` | **Partial · equivalent.** Plan card opens, copies and saves the proposal. Not the full reopen/edit/annotate/delete-section/undo/model-selection flow. |
+| `/vibe [prompt]` | **Missing.** Persistent read-only orchestration using fast/good worker sessions. |
+| `/precise [prompt]` | **Missing.** Quality check and automatic continuation mode. |
+| `/goal [objective]`, `set`, `show`, `pause`, `resume`, `drop`, `budget` | **Partial · menu → manage.** Native objective, progress, pause/resume, budget and drop controls are separate from upstream slash verbs and toggle semantics. |
+| `/guided-goal [rough objective]` | **Missing.** No interview-to-goal workflow. |
+| `/loop [count/duration] [--while/--until condition] [prompt]` | **Missing.** No repeat-on-yield, prompt replacement, one-shot steer, suspend or disable controls. |
+| `/queue <message>` | **Partial · menu → host.** `/queue`, `->` and `=>` split sequential numbered, alphabetical or Roman lists; reorder, edit, remove and Send now. Plain text only, 16 pending messages; no rich-atom splitting or withdrawal after runtime acceptance. `/follow-up` and `/steer` have distinct behavior. |
+| `/model [selector]`, `/models` | **Partial · menu/typed → host.** Opens model picker with optional search. Provider/id search, effort and favorites are not upstream fuzzy resolution, `@role`/`^`, suffix parsing, role editing or fallback chains. |
+| `/switch [selector]` | **Partial · menu → host.** Opens chat-only model picker with optional search. Same selector differences as `/model`; lifetime follows Shob’s model state. |
+| `/fast [on/off]` | **Partial · menu → worker.** Native priority service and feedback when supported. `/quick` reduces reasoning instead; on ACP, bare `/fast` remains a reasoning shortcut. |
+| `/ultrafast [on/off]`, `/fast ultra` | **Partial · menu → worker.** Highest available tier, with a runtime receipt and possible fallback; not a comprehensive per-provider tier or price display. |
+| `/slow [on/off]` | **Partial · menu → worker.** Flex or low-priority service where supported; no comprehensive effective-tier, cooldown and reset controls. |
+| `/skillful [on/off/toggle/status]` | **Partial · menu → worker.** Session skill-listing override and text status, separate from invoking skills. No live state control in the composer. |
+| `/extended-context [on/off/toggle/status]` | **Partial · menu → worker.** Session preference and text status. Token limit display alone is not the effective large-window control. |
+| `/computer [on/off]` | **Partial · menu → manage/worker.** Bare opens native Desktop controls; explicit mode arguments configure the worker prelude where available. Local window access and the Shob browser pane are distinct from upstream computer-use mode. |
+| `/ratchet [flow and goal]` | **Partial · menu → worker.** Kickoff can stream an ordinary turn when required capabilities are enabled; no native flow picker/progress board. |
+| `/prewalk [into]`, `restart [from] [into]`, `off` | **Partial · menu → worker.** One-shot handoff and text receipt; no role picker or persistent armed-state control. |
+| `/modelpreset [list/save/switch/delete/clear]` | **Partial · menu → worker.** Lists and operations in text, without saved-preset picker or general synchronization of a worker model change with Shob’s picker. |
+| `/sampling [temperature/top_p/top_k] [value/default]` | **Partial · menu → worker.** Reports, overrides and resets in text; no interactive editor with model-specific guidance. |
+| `/effort [level]` | **Partial · menu → host.** Picker or `/effort`/`/thinking` with a model-advertised level or `inherit`. Bare slash gives guidance rather than opening the upstream selector. Shob reapplies its choice before prompts. |
 
 ## Collaboration, reports and clipboard — 11
 
-`U/slash-commands/builtin-collaboration.ts`, `R/slash-commands/builtin-collaboration.ts`. See `U/modes/controllers/command-controller.ts:437–611`, `U/ui/overlays/pickers/{copy-selector,link-browser}.tsx`; compare `src/conversation_header.rs:320–426`, `src/session_context.rs:611,789–824`, `src/response_actions.rs:142–186`, `G/sidebar_thread_menu.rs:85–206`.
+Pinned `slash-commands/builtin-collaboration.ts`; also `modes/controllers/command-controller.ts` and `ui/overlays/pickers/{copy-selector,link-browser}.tsx`.
 
-- [ ] **Partial** `/advisor [on/off/toggle]` (158; R49) — typed enable/disable. **Missing** `status`, `dump [raw]` clipboard/report, `configure` editor, live model/backlog and multi-advisor display (`U/ui/overlays/advisor-config/advisor-config.tsx`).
-- [ ] **Partial** `/export [--themes] [path]` (206; R79) — typed HTML export can write a file but its location/errors are hidden. Shob’s Export session dialog saves JSON, not themed HTML.
-- [ ] **Missing** `/trace` (226; R98) — runtime starts the stats server and outputs a trace URL; no visible link or open-session-trace action.
-- [ ] **Partial** `/dump`, `all`, `anon` (250; R121) — runtime can write the request sidecar or full/anonymized archives including subagents. **Missing** transcript-to-clipboard, path and raw-context warning. JSON export is not an anonymization workflow.
-- [ ] **Partial** `/share` (298; R162) — typed upload can occur, but the encrypted link, gist location and truncation notice are not delivered to the user. Share latest result to another local thread is different.
-- [ ] **Missing** `/collab [start/view] [relayUrl]`, `list`, `status`, `stop` (320) — no relay host, read-only/control invitation, QR link or participants panel.
-- [ ] **Missing** `/join <link>` (405) — no guest replica, read-only restriction, host-only command gating or attributed guest prompts (`U/collab/guest.ts`, `U/modes/controllers/input-controller.ts:1779–1806`).
-- [ ] **Missing** `/leave` (435) — no guest disconnect/return flow.
-- [ ] **Partial** `/browser [headless/hidden/visible/show/headful]` (454 and 124–129; R183) — typed browser-prelude mode switch, not the local `@browser` mention. Missing effective mode and apply errors.
-- [ ] **Partial** `/copy` (507) — local `/copy` copies the last nonempty assistant message; per-row copy is available. **Missing** conversation target picker and `code`, `cmd`/`command`, `link`/`url`, `local` shortcut semantics.
-- [ ] **Missing** `/open [link/url]` (536) — no last-conversation-link action or copy-selector link browser. General web navigation is not that lookup.
+| Pinned command | Native desktop coverage |
+| --- | --- |
+| `/advisor [on/off/toggle/status/dump/configure]` | **Partial · menu → worker.** Enable/disable and textual reporting where implemented. No advisor configuration overlay, live model/backlog or multi-advisor UI. |
+| `/export [--themes] [path]` | **Partial · menu → host/worker.** Bare opens a JSON or offline HTML save dialog. Explicit worker arguments and theme selection are separate from the native export dialog. |
+| `/trace` | **Partial · worker only.** Can start the stats server and report a trace URL; no native open-session-trace action. |
+| `/dump [all/anon]` | **Partial · worker only.** Request sidecar and full/anonymized archive paths can be reported. No native transcript-to-clipboard or raw-context review flow. Desktop JSON export is not anonymization. |
+| `/share` | **Partial · worker only.** Upload and link receipt can run through the worker; no native sharing review/control. Share latest result to a local thread is different. |
+| `/collab [start/view/list/status/stop]` | **Missing.** Relay host, read-only/control invitations, QR link and participant panel. |
+| `/join <link>` | **Missing.** Guest replica, restriction gates and attributed guest prompts. |
+| `/leave` | **Missing.** Guest disconnect/return. |
+| `/browser [headless/hidden/visible/show/headful]` | **Partial · menu → worker.** Worker browser mode and text feedback, separate from the `@browser` desktop mention and pane. |
+| `/copy [code/cmd/command/link/url/local]` | **Partial · menu → host.** Bare copies the last nonempty assistant reply; rows have copy actions. No upstream target picker or operand shortcuts. |
+| `/open [link/url]` | **Missing.** No last-conversation-link lookup or conversation link browser. General web navigation is not that lookup. |
 
 ## Session controls, reports and navigation — 23
 
-`U/slash-commands/builtin-session.ts`, `R/slash-commands/builtin-session.ts`. Upstream dialogs: `U/ui/overlays/panels/` and `U/ui/overlays/pickers/`. Desktop evidence: **Local**, **Typed**, **Hidden result** above; `src/session_context.rs:492–512,701–824`, `src/conversation_header.rs:320–426`, `G/17_render_chat_message.rs`, `G/19_discover_project_editors.rs`.
+Pinned `slash-commands/builtin-session.ts`. Desktop sources include `src/session_context.rs`, `src/conversation_header.rs`, `src/agent_manage/usage.rs` and `src/app/state/sidebar_thread_menu.rs`.
 
-- [ ] **Missing** `/secrets [list]`, `add [name]`, `rm <name>` or `rm #<n>` (409 and 300–405) — no saved/session secret inventory, masked add, overwrite confirmation, `@s:` suggestions, delete or storage warning. Provider API key input is not a secret vault.
-- [ ] **Missing** `/schedule <duration/time/reset> <prompt>`, `list`, `cancel <id/all>` (422 and 67–139) — no delayed or quota-reset prompt scheduler. Snoozing threads and queueing turns do not schedule execution.
-- [ ] **Partial** `/todo` (438; R214) — tool results produce a flattened checklist of pending/running/completed tasks (`src/agent_bridge/worker_rpc.rs:90–131`, `G/12_render_quick_action_item.rs:509–611`). Typed `export`, `import`, `append`, `start`, `done`, `drop`, `rm` can act without command feedback. **Missing** phase-aware report, Markdown copy, `edit`, `expand`, `collapse`, `help`/`?` and immediate synchronization of command edits (`R/slash-commands/helpers/todo.ts:207–249`).
-- [ ] **Partial** `/session [info]` (469; R236) — Context shows title, model and token/cost stats, not all runtime identifiers, cwd and mode rows. **Partial** `pin <account>` and `unpin` are typed only; **Missing** provider account selector, listing and active pin. **Partial** `delete` can drop the runtime file and start another session; it does not use the desktop Delete thread dialog, return-to-selector flow or synchronize Shob history (`U/modes/controllers/selector-controller.ts:2508–2539,2793–2808`).
-- [ ] **Partial** `/jobs [full]`, `kill <id/all>` (551; R298) — typed cancellation can reach the worker after dispatch. **Missing** running/recent grouped job tree, output/pipe streams, live full commands and per-job cancel sheet (`U/ui/overlays/pickers/jobs-panel.tsx`). Stopping a chat is not targeted job cancellation.
-- [ ] **Partial** `/usage [show]`, `reset [provider/credential-id or provider/active]` (581; R316) — native session token/cost totals exist, and Settings → ACP Agents → Usage is a separate account path (`G/settings_navigation.rs:497–615`). **Missing** native limits dashboard and reset-credit selector. Explicit typed reset may spend a credit with no visible receipt (`R/slash-commands/builtin-session.ts:46–69`).
-- [ ] **Partial** `/stats [--port/-p <port>] [--host <host>]` (607; R334) — typed command can open a browser dashboard (`R/slash-commands/helpers/stats-dashboard.ts`); no discoverable launch, sync notice, address or failure display in Shob.
-- [ ] **Missing** `/perf [days]` (642; R354) — CPU and stall report only reaches hidden text. Transport timings are not the report panel.
-- [ ] **Missing** `/changelog [full/last [N]]` (674; R367) — recent, full and last-N release views not surfaced.
-- [x] **Supported** `/hotkeys` workflow (696) — Settings → Keyboard shortcuts lists and searches desktop actions; command palette runs them (`G/shortcut_settings.rs:140–247`, `G/command_palette.rs`). Not a literal `/hotkeys` handler or evidence that every TUI binding exists.
-- [ ] **Missing** `/tools` (703; R387) — no report of currently advertised tools, definitions or availability; executed tool cards are retrospective.
-- [ ] **Partial** `/context` (727; R404) — open Context from the usage indicator or tool panel. Totals, paged raw Shob rows, expansion and export exist. Missing upstream context-component breakdown, free/auto-compact buffer and underlying injected-content inspection (`U/ui/overlays/panels/context-viewer.tsx:290–310`).
-- [ ] **Missing** `/extensions`, alias `/status` (743) — no control center for modules, skills, tools, commands, rules, MCP, hooks, prompts, context and instructions; no unified source inspector/toggles (`U/ui/overlays/panels/extensions-data.ts:66–75`, `extensions-dashboard.tsx:431–470`).
-- [ ] **Missing** `/agents` (750) — no upstream agent-definition hub, source filter, enable/disable, model/pattern, advisor/prewalk override, generate/save with scope or reload (`U/ui/overlays/pickers/agents-hub.tsx:274–287,442–451,923–935,1159–1168`). Shob custom bots and live workers are different entities.
-- [ ] **Partial** `/git [revision]` (756) — `/diff`, Changes, branch switching and a Commit entry (`G/06_render_preview_tab.rs`, `G/19_discover_project_editors.rs:481–564`, `src/project_diff.rs`); no equivalent revision argument and complete upstream split staging/commit workflow established.
-- [ ] **Missing** `/local [name]` (764) — no session `local://` artifact picker/path completion and editor handoff. General project files are a different scope.
-- [ ] **Partial** `/hub`, alias `/subagents` (772) — the Subagents panel and worker transcripts are reachable; see focused-agent checklist below.
-- [ ] **Missing** `/branch`, alias `/rewind` (782) — no turn/branch lane picker, rewind retaining the abandoned path, re-answer, undo or fork at a selected historical point. Edit in empty composer only copies the prompt (`G/17_render_chat_message.rs:176–212`; `U/ui/overlays/pickers/rewind-selector.tsx`, `U/modes/controllers/selector-controller.ts:1618–2008`).
-- [ ] **Partial** `/fork [pane/window/tab]` (789) — Collaborate → Fork chat builds a related thread seeded with transcript history (`G/sidebar_thread_menu.rs:120–154`, `G/thread_coordination.rs:876–915`), not an upstream session-file fork or placement choice. `tab` aliases `window` upstream.
-- [ ] **Missing** `/tree` (808) — no history graph with branches, default/no-tools/user-only/labeled/all filters, label edit, switch, summarize-and-switch or custom summary dialog (`U/ui/overlays/pickers/tree-selector.tsx:83–88,807–831`, `U/modes/controllers/selector-controller.ts:1762–1773`). Related threads are not session tree nodes.
-- [x] **Supported** `/login` provider workflow (814) — `/auth` → provider → Connect with OAuth, browser, prompted code/response and progress (`G/16_render_agent_auth.rs:595–682`, `src/agent_auth/client.rs:97–123`, `R/desktop-providers.ts:75–116`). **Missing** literal provider/redirect slash routing; use the provider dialog, not a chat prompt.
-- [ ] **Partial** `/logout [provider]` (843) — Disconnect provider exists; `R/desktop-providers.ts:119–124` iterates provider credentials. Missing upstream account-level choice and separate local sign-out versus revoke where available (`U/ui/overlays/pickers/logout-account-selector.tsx`).
-- [ ] **Partial** `/mcp` (857; R413) — some explicit operations can run, no complete manager. See per-verb checklist below.
+| Pinned command | Native desktop coverage |
+| --- | --- |
+| `/secrets [list/add/rm]` | **Missing.** No session secret inventory, masked vault add/overwrite, `@s:` completion or deletion. Masked provider-auth and extension inputs are not a vault. |
+| `/schedule <duration/time/reset> <prompt>`, `list`, `cancel` | **Missing.** No delayed or quota-reset execution scheduler. Snoozing and queueing are different. |
+| `/todo` | **Partial · menu → worker.** Checklist and text reports; supported text operations include export/import, append, start, done, drop and rm. Not the upstream phase editor, clipboard, expand/collapse or guaranteed immediate checklist synchronization on every text mutation. |
+| `/session [info/pin/unpin/delete]` | **Partial · menu → worker/host.** Text runtime details and explicit account pin/unpin; no equivalent account picker. Native `delete` is intercepted by Shob thread confirmation rather than the upstream delete-and-start-successor workflow. |
+| `/jobs [full]`, `kill <id/all>` | **Partial · menu → worker.** Listing and cancellation in text, plus desktop job controls where applicable; not the complete grouped tree, pipe stream and per-job detail workflow. |
+| `/usage [show]`, `reset [provider/account]` | **Partial · menu → manage/worker.** Usage tab provides account/limit summaries, windows, refresh and saved-reset credit information. Explicit text reset can spend a credit; no equivalent native redemption selector. ACP account usage is separate. |
+| `/stats [--port/-p <port>] [--host <host>]` | **Partial · worker only.** Can launch a browser dashboard; no native dashboard launch/settings control. |
+| `/perf [days]` | **Partial · menu → worker.** CPU/stall report as text, not a native report panel or transport timing plot. |
+| `/changelog [full/last [N]]` | **Partial · menu → worker.** Release notes as text, not the upstream quick/full/last-N overlay. |
+| `/hotkeys` | **Supported · menu → host.** Opens desktop Keyboard shortcuts; the palette runs those desktop actions. Does not claim identical bindings. |
+| `/tools` | **Partial · menu → worker.** Active/available tool report; not a live definition and availability inspector. |
+| `/context` | **Partial · menu → host.** Opens context inspector with usage, breakdown where supplied, paged transcript and export. Not every upstream injected component, free buffer or content detail is inspectable. |
+| `/extensions`, `/status` | **Missing as a unified control center.** Plugins, Skills, Settings and MCP have separate native surfaces; no equivalent source inspector and controls across rules, hooks, commands, prompts, context and instructions. Neither spelling opens those tabs. |
+| `/agents` | **Missing.** No definition hub with source filters, model/pattern, advisor/prewalk overrides or generated definitions saved by scope. Custom bots and live workers are different entities. |
+| `/git [revision]` | **Partial · equivalent.** `/diff`, Changes, branch switching and commit affordances, not the full revision argument/split staging workflow. |
+| `/local [name]` | **Missing.** No session `local://` artifact picker, path completion and editor handoff. General project files are another scope. |
+| `/hub`, `/subagents` | **Partial · host alias in menu.** Opens Subagents and supports reported worker inspection. The primary `/hub` and full upstream hub semantics do not follow from that alias. |
+| `/branch`, `/rewind` | **Partial · manage alias in menu.** History provides checkpoint/turn selection and recovery in a separate thread, retaining the original. No primary `/branch`, full branch lane picker, in-place tree navigation or upstream re-answer/undo semantics. |
+| `/fork [pane/window/tab]` | **Partial · menu → host.** Bare creates a related thread seeded with recent context. The History tab separately branches a saved native history point; no upstream slash placement choice (`tab` is a value alias for `window`). |
+| `/tree` | **Missing.** No general history graph with branch filters, labels, switch, summarize-and-switch and custom summary. History checkpoints and related threads are narrower. |
+| `/login [provider/redirect]` | **Partial · menu → host.** Opens provider auth with optional filter. Browser OAuth/manual response uses the provider dialog; do not paste redirect URLs into chat. No literal redirect slash routing. |
+| `/logout [provider]` | **Partial · menu → host.** Opens account management with optional filter; not the complete per-account local sign-out versus revoke flow. |
+| `/mcp` | **Partial · menu → manage/worker.** Native server management and separate worker verbs; see below. |
 
-## Lifecycle, workspace and maintenance — 26
+## Lifecycle, workspace and maintenance — 27
 
-`U/slash-commands/builtin-lifecycle.ts`, `R/slash-commands/builtin-lifecycle.ts`. Additional sources: `U/modes/controllers/command-controller.ts:1500–2069`, `U/modes/controllers/selector-controller.ts`, `R/modes/rpc/wire/commands.ts:80–142,321–390,440–461`. A standalone wire command is not a slash handler.
+Pinned `slash-commands/builtin-lifecycle.ts`; includes `/reload`, which is in the lifecycle group, not plugins. A wire command alone does not provide a slash or desktop action.
 
-- [ ] **Partial** `/ssh` (484; R374) — typed `add` with host/user/port/key/scope and `remove`/`rm` can edit user/project config. **Missing** `help`, `list`, discovery, visible errors, description and compatibility options (`U/modes/controllers/ssh-command-controller.ts:24–174`, `R/slash-commands/helpers/ssh.ts`).
-- [x] **Supported** `/new` (503) — local new chat in the current project, also New thread in the palette. Shob keeps the old thread open rather than replacing the same terminal view.
-- [ ] **Partial** `/fresh` (509; R392) — typed provider stream reset preserving the transcript; no result or count of pruned provider sessions.
-- [ ] **Missing** `/clear` (526) — clear model context in place, retaining the session. `clear_context` exists on the wire; clearing the composer, terminal screen, or all saved history is not equivalent.
-- [ ] **Partial** `/delete` (534) — Conversation actions → Delete… and a thread confirmation (`G/22_render_sidebar_thread_card.rs:157`, `src/conversation_header.rs:417–426`). Not the slash action that drops the current upstream session and starts its successor.
-- [ ] **Partial** `/compact [mode] [focus]` (540; R406) — **Supported** bare `/compact` when a native bridge is active, idle, matching model/cwd and queue-free. Dedicated RPC response displays success/error and refreshes stats (`src/agent_bridge_rpc.rs:1049–1069,1375–1395`). Typed `remote`, `snapcompact`, `handoff`, `spotlight`, `shake`, `smolscan`, `soft` and free-form focus use the background text path instead. Missing valid-mode picker, focus validation, savings and yield/deferred controls. `snapcompact` and `shake` reject focus (`U/session/compaction/registry.ts:24–103,275–315`).
-- [ ] **Partial** `/shake [elide/images/thinking]` (559; R420) — typed content removal, no visible mode choice or summary.
-- [ ] **Partial** `/handoff [focus]`, `--local` (584; R440) — typed summary/compaction or model-free brief creation; no surfaced brief path/next-step or handoff progress (`R/slash-commands/builtin-lifecycle.ts:39–110`).
-- [ ] **Partial** `/resume [session id]` (593) — Shob sidebar, message search and Save agent history can reopen prior desktop chats; native worker reopens a saved session path (`G/sidebar_message_search.rs`, `G/23_render_settings_page.rs:826–829`, `src/agent_bridge_rpc.rs:673–693`, `R/desktop-rpc.ts:23–30`). **Missing** upstream current/all-project selector with family expansion, direct ID/global fallback and `@claude`, `@codex`, `@agy` imports (`U/ui/overlays/pickers/session-selector.tsx:1179–1192,1325–1355`).
-- [ ] **Partial** `/pin [session id]` (627; R448) — Pin thread in sidebar and a typed upstream pin toggle are different stores; no shared resume-list state (`G/sidebar_thread_menu.rs:450–453`).
-- [ ] **Partial** `/unpin [session id]` (641; R462) — sidebar unpin and typed unpin similarly lack cross-store feedback. Neither command pins an OAuth account.
-- [ ] **Partial** `/btw [question]` (655) — Start side chat creates a separate seeded thread. **Missing** non-steering question overlay, history, background answer, cancel, fold, copy, inject, retry and branch (`U/modes/controllers/btw-controller.ts:177–385,571–865`; `G/thread_coordination.rs:876–915`). Dedicated `btw` RPC methods alone do not expose it.
-- [ ] **Missing** `/tan <work>` (663) — no composer command to launch a persisted full tangential background agent with the draft and images (`U/modes/controllers/tan-command-controller.ts`).
-- [ ] **Missing** `/omfg <complaint>` (671) — no complaint-to-rule generation/review dialog (`U/modes/controllers/omfg-controller.ts`, `U/ui/overlays/panels/omfg-panel.tsx`).
-- [ ] **Missing** `/cleanse [request] [--all] [--tests] [-n agents] [-m model]` (679) — no checker picker, parallel repair board, cancel and result flow (`U/modes/controllers/cleanse-command-controller.ts:28–115`).
-- [ ] **Partial** `/retry` (687; R476) — Retry/Resume is discoverable on errors. Shob resubmits stored text/images or a continuation prompt (`src/agent_composer.rs:800–850,967–999`); typed `/retry` uses the runtime recovery handler and its unavailable/busy messages are hidden.
-- [ ] **Missing** `/debug` (710) — no upstream debug picker/subcommands: `open-artifacts`, `performance`, `work`, `dump`, `memory`, `logs`, `system`, `terminal`, `protocols`, `request`, `raw-sse`, `remote-debugger`, `transcript`, `clear-cache` (`U/debug/menu.ts`). Terminal-only diagnostics have no direct desktop analogue.
-- [ ] **Partial** `/memory` (727; R495) — typed `sync`, `clear`/`reset`, `enqueue`/`rebuild`. **Missing** visible `view`, `stats`, `diagnose`, `queue`; `mm list/show/refresh/history/seed/delete/reload` explicitly unsupported by the text handler (`R/slash-commands/builtin-lifecycle.ts:288–323`, `U/modes/controllers/command-controller.ts:1247–1294`).
-- [ ] **Partial** `/rename [title]` (755; R522) — Rename and Regenerate title exist in Conversation actions. A typed runtime rename does not update the Shob title through `session_info_update`; desktop and worker title ownership differ (`R/desktop-rpc.ts`, `src/conversation_header.rs:356–417`).
-- [ ] **Partial** `/move [path]`, alias `/cd` (781; R530) — workspace folder selection is available; typed explicit path can relocate the runtime. No bare move overlay or coordinated Shob cwd, resume pointer and catalog update (`U/ui/overlays/panels/move-overlay.tsx`, `R/slash-commands/builtin-lifecycle.ts:183–261`, `src/workspace_switcher.rs`).
-- [ ] **Partial** `/wt [branch]`, alias `/worktree` (812; R560) — New worktree and switcher exist (`src/workspace_switcher/render_workspace_selector.rs:239–311`). Typed upstream move can carry changes and run cleanup/hooks. No integrated move-with-changes result, warning or desktop rebinding established.
-- [ ] **Partial** `/add-dir <path>` (855; R602) — typed session multi-root addition, no visible workspace-root membership or receipt. Opening another project does not add a root to the same agent.
-- [ ] **Partial** `/remove-dir <path>` (864; R611) — typed removal; no root list, guard feedback or synced controls.
-- [ ] **Missing** `/dirs` (873; R620) — runtime directory report is dropped.
-- [x] **Supported** `/exit` workflow (883) — explicit Quit Shob in the desktop tray where available (`src/background_tray.rs:285,338`), not slash dispatch. Closing to background is not the same as quitting.
-- [ ] **Missing** `/restart` (888) — no same-flags restart restoring the live upstream session and running subagents. Saved desktop history is narrower.
+| Pinned command | Native desktop coverage |
+| --- | --- |
+| `/ssh` | **Partial · menu → worker.** Help/list and typed add/remove (`rm`) for supported scope/options; no dedicated flow for discovery, review and every upstream option. |
+| `/new` | **Supported · menu → host.** Starts a new chat in the project; the old thread stays available. |
+| `/fresh` | **Partial · menu → worker.** Resets provider stream state while preserving transcript, with text feedback; no dedicated control for inspecting provider sessions. |
+| `/clear` | **Missing.** No equivalent to clearing model context in place while retaining the session. `clear_context` on the wire is not this host action. |
+| `/delete` | **Partial · equivalent.** Desktop Delete thread confirmation, also reached through `/session delete`; no literal `/delete` that drops the current upstream session and starts its successor. |
+| `/compact [mode] [focus]` | **Partial · menu → host.** Bare and focus instructions use the dedicated native compaction request when the matching worker is active and idle. A mode word is not a native selector for `remote`, `snapcompact`, `handoff`, `spotlight`, `shake`, `smolscan` or `soft`; no equivalent mode/focus validation, savings or deferred-yield selection. |
+| `/reload [tree] [keep]`, `/refresh` | **Partial · both in menu → worker.** Reloads context sources, optionally including live subagents or keeping the prompt cache. Not an interactive changed-source review or a guarantee that all extensions/tools hot-reload. |
+| `/shake [elide/images/thinking]` | **Partial · menu → worker.** Typed compaction modes with text output rather than native mode selection. |
+| `/handoff [focus]`, `--local` | **Partial · menu → worker.** Summary/compaction and model-free brief path via worker where prerequisites hold; no desktop handoff flow that picks up the brief. |
+| `/resume [session ID]` | **Partial · menu → host.** Opens Shob thread search; saved native chat may reopen its own runtime session. No upstream current/all-project family selector, direct ID/global fallback or `@claude`, `@codex`, `@agy` imports. |
+| `/pin [session ID]` | **Partial · menu → host/worker.** Bare toggles the sidebar pin; explicit worker pin is a different store, not shared resume-list state. |
+| `/unpin [session ID]` | **Partial · menu → host/worker.** Bare clears the sidebar pin; explicit worker unpin is distinct. Neither spelling pins a provider account. |
+| `/btw [question]` | **Partial · menu → host.** Bare opens a seeded side thread, not a non-steering question overlay with background answer, history, cancel, copy, inject, retry and branch. |
+| `/tan <work>` | **Missing.** No slash action launching a persisted tangential agent with the draft and images. |
+| `/omfg <complaint>` | **Missing.** No complaint-to-rule generation and review workflow. |
+| `/cleanse [request] [--all] [--tests] [-n agents] [-m model]` | **Missing.** No checker picker, parallel repair board or result flow. |
+| `/retry` | **Partial · menu → host.** Restores the interrupted prompt to the composer without sending; not the worker’s recovery trigger or full upstream retry semantics. |
+| `/debug` | **Missing.** No upstream debug menu (`open-artifacts`, `performance`, `work`, `dump`, `memory`, `logs`, `system`, `terminal`, `protocols`, `request`, `raw-sse`, `remote-debugger`, `transcript`, `clear-cache`). Standalone desktop diagnostics are narrower. |
+| `/memory` | **Partial · menu → manage/worker.** Native search, remember, preferences, statistics, queue, consolidation and reviewed clear. Argumentful worker commands are separate; no equivalent for all backend diagnostics and `mm` history/seed/scope operations. |
+| `/rename [title]` | **Partial · menu → host/worker.** Bare starts Shob rename, and Conversation actions can regenerate a title. A worker-side title change does not automatically update the Shob thread title via `session_info_update`. |
+| `/move [path]`, `/cd` | **Partial · menu/typed → host/worker.** Bare opens a folder picker. Explicit typed path can move the worker, not necessarily rebind Shob’s cwd/resume pointer/catalog as one operation. |
+| `/wt [branch]`, `/worktree` | **Partial · worker only + equivalent.** Worker worktree handoff/move and Shob worktree creation/switching are different. No integrated move-with-changes result or rebinding established. |
+| `/add-dir <path>` | **Partial · menu → worker.** Session multi-root addition with text receipt; a separate project does not add a root to the same session. |
+| `/remove-dir <path>` | **Partial · menu → worker.** Removes a session root with text feedback, not a native membership editor. |
+| `/dirs` | **Partial · menu → worker.** Text workspace-directory report. |
+| `/exit` | **Supported workflow · equivalent.** Desktop Quit where available (`src/background_tray.rs`); no slash interception. Closing to background is not quitting. |
+| `/restart` | **Missing.** No same-flags restart restoring the live runtime session and running subagents. Saved Shob history is narrower. |
 
-## Plugins, skills, commit and controls — 11
+## Plugins, skills, commit and controls — 10
 
-Upstream and runtime paths are `slash-commands/builtin-<group>.ts` below. Also see `U/ui/overlays/plugins/{selector,settings}.tsx`, `U/slash-commands/marketplace-install-parser.ts`, `R/modes/rpc/rpc-mode.ts:2221–2237`.
+Pinned `slash-commands/builtin-{marketplace,skills,commit,control}.ts`. Native plugin and skill sources: `src/agent_manage/{plugins,skills}.rs`, bundled `desktop-plugins.ts` and `desktop-manage.ts`.
 
-- [ ] **Partial** `/marketplace` (marketplace 219; R179) — typed `add`, `remove`/`rm`, `update [source]`, explicit `install [--force]`, `uninstall`, `upgrade [name@marketplace]` including supported scope flags. **Missing** bare install browser, uninstall selector, `help`, `list`, `discover`, `installed` results and upgrade feedback.
-- [ ] **Partial** `/plugins`, alias `/plugin` (marketplace 298; R223) — typed `enable`/`disable` including marketplace scope. **Missing** visible default/`list` npm and marketplace inventory, shadowing, scope and plugin settings.
-- [ ] **Partial** `/reload-plugins` (marketplace 363; R288) — typed worker refreshes skills and commands; Shob retains its initial catalog. Upstream also refreshes task agents and MCP and tells the user which extension hooks/tools require restart.
-- [ ] **Partial** `/skills` (skills 104; not in R registry) — **Supported** Settings → Skills local listing, name/description search, cwd, Refresh, error and limited-list states (`G/skills.rs`, `src/skills.rs`, `R/desktop-skills.ts`). **Missing** registry `help`, `search`, `install` by range, `installed` registry provenance, `update`, project/global `-g`/`--global`, confirmation, `learned` provenance and `forget`. Settings refresh is not active-session reload.
-- [ ] **Partial** `/commit [instructions]` (commit 15; R15) — typed selective draft and prompt for this agent’s and its children’s changes when eval/commit are enabled. Shob’s generic Commit entry is not an agent-ownership picker, and prerequisite failures are hidden.
-- [ ] **Partial** `/force <tool> [prompt]`, alias `/force:<tool> [prompt]` (control 95; R8) — typed next-tool selection or residual prompt; no active-tool suggestions, armed indicator or error feedback.
-- [ ] **Missing** `/live` (control 145) — no start/connect/mute/stop conversation for the Codex live session. Native transcription (`G/voice_dictation.rs`) is not bidirectional voice. See `U/modes/controllers/live-command-controller.ts` and `R/modes/rpc/wire/commands.ts:202–222`.
-- [ ] **Missing** `/record` (control 154) — no start/stop replayable screen recording. Transcript persistence is not a recording.
-- [ ] **Missing** `/pause` (control 163) — no global main/children/advisor pause gate, unsettled-work display and resume panel. Pausing a follow-up queue or cancelling a turn is different.
-- [ ] **Partial** `/forget-approvals` (control 172; R29) — typed upstream grant-cache clear. It does not address Shob’s separate per-host exact-action approvals (`src/agent_bridge/worker_host.rs:151–179`), and there is no consolidated clear-and-confirm affordance.
-- [x] **Supported** `/quit`, alias `/q` workflow (control 182) — same explicit desktop Quit as `/exit`; literal slash and bare words are not intercepted.
+| Pinned command | Native desktop coverage |
+| --- | --- |
+| `/marketplace` | **Partial · menu → manage/worker.** Native source browsing, catalog, install and reviewed source changes. Explicit worker verbs include `add`, `remove`/`rm`, `update`, `install`, `uninstall`, `upgrade`; not every CLI flag or upstream selector has a direct UI equivalent. |
+| `/plugins`, `/plugin` | **Partial · menu/typed → manage/worker.** Installed inventory, discovery, scoped enable/disable, features and configuration where exposed. No arbitrary plugin-defined UI; refresh/reload does not imply every running hook has been replaced. |
+| `/skills` | **Partial · menu → host; separate Manage tab.** Settings lists local skills. Agent tools → Skills provides registry search, review, install and removal workflows. The pinned `/skills` verb tree (including learned/forget and global/project variants) does not dispatch as such through the bundled text registry. |
+| `/commit [instructions]` | **Partial · menu → worker.** Selective draft and prompt for agent-owned changes where enabled; Shob’s generic commit affordance is not that ownership workflow. |
+| `/force <tool> [prompt]`, `/force:<tool>` | **Partial · menu/typed → worker.** Next-tool selection or residual prompt in text; no live tool suggestions or armed-state control. |
+| `/live` | **Partial · menu → manage.** Voice tab manages live calls and dictation rather than immediately starting the pinned realtime overlay; depends on microphone and provider support. No implication of full upstream call UX. |
+| `/record` | **Missing.** No replayable screen recording control. Transcript persistence or microphone capture is not a recording of the interface. |
+| `/pause` | **Missing.** No global main/child/advisor pause gate, unsettled-work display and resume panel. Stopping a turn, pausing a queue or pausing a goal are separate. |
+| `/forget-approvals` | **Partial · menu → worker.** Clears runtime remembered grants. Not a consolidated control for Shob’s separate host exact-action approvals. |
+| `/quit`, `/q` | **Supported workflow · equivalent.** Same desktop Quit as `/exit`; literal slash and bare words are not intercepted. |
 
-## Dynamically loaded commands and composer workflows
+## Dynamic names and composer behavior
 
-`U` and `R/extensibility/custom-commands/loader.ts:160–245`, `extensibility/slash-commands.ts`, `task/commands.ts`, `slash-commands/available-commands.ts`; `R/session/agent-session.ts:10115–10129,10697–10748,11952–12006`. The live menu requires an initialized native worker. Project/user commands can replace bundled commands. This checklist covers the sources of dynamic names, not hypothetical entries in a user’s profile.
+Pinned and bundled `extensibility/custom-commands/loader.ts`, `extensibility/slash-commands.ts` and `slash-commands/available-commands.ts`; also pinned `modes/controllers/input-controller.ts`. An initialized worker supplies live dynamic completion. User/profile/project extensions are not a fixed denominator.
 
-- [x] **Supported** `/init` — embedded Markdown workflow for repository instructions (`U/prompts/agents/init.md`); available through live file-command discovery and prompt expansion unless shadowed.
-- [x] **Supported** `/green` — live bundled custom command builds the CI iteration prompt using branch, tag and remote (`extensibility/custom-commands/bundled/ci-green/index.ts`). The command name is not `/ci-green`.
-- [ ] **Partial** `/review [dir] [ref/#PR/!MR] [instructions]` — live command, basic repository/base branch/uncommitted/commit/recent PR or MR selectors and custom editor have generic RPC dialog paths. No full argument hints or rich selection metadata (`extensibility/custom-commands/bundled/review/{index,target}.ts`, especially `index.ts:565–699`). Remote dependencies and cancellation unverified.
-- [ ] **Missing** `/annotate` — upstream bundles `last`, `session`, `code-review [focus]`, path and quoted-text input, source/draft picker, inline annotation, summary and feedback pasted without sending (`U/extensibility/custom-commands/bundled/annotate/{command,index}.ts`, `U/ui/overlays/panels/annotation-review.tsx`). The bundled desktop loader only registers Green and Review; retained annotation utilities do not register a command.
-- [ ] **Partial** `/autoresearch [goal/off/clear]`, `clear --keep-tree/--reset-tree` — built-in extension registration and branch-specific start/resume, tool and notify paths exist (`R/sdk.ts:3445`, `R/autoresearch/index.ts:125–213`). Missing the upstream experiment dashboard/widget and argument completions (`U/autoresearch/index.ts:130–220`, `U/autoresearch/dashboard.tsx`).
-- [x] **Supported** `/skill:<name> [args]`, `/skill:<namespace>/<name>` — Settings and composer expose installed names, and native RPC checks skills before builtins (`U/extensibility/skills.ts:862–887,968–984`, `R/modes/rpc/rpc-mode.ts:2281–2291`). Inline tokens have detection in `src/skills.rs:164–194`. **Partial** inline selection/chips, source links, hidden-skill visibility, refreshed inventory and in-flight steer/follow-up behavior. Settings listing and the live `enableSkillCommands` catalog use different inputs.
-- [ ] **Partial** extension-registered `/<name>` — live names/descriptions and manual arguments reach the extension runner. No per-extension argument completer, source inspector or refresh; `shob-native-v1` is an internal handshake, not a user feature (`assets/integrations/shob-native.mjs`, `src/skills.rs:51–89`).
-- [ ] **Partial** user/project TypeScript commands — live completion, argument parsing, returned prompt or locally handled result; picking immediately submits rather than offering parameters. UI-dependent commands are limited by the dialog table below.
-- [ ] **Partial** Markdown `/<name> [arguments]` — files and embedded templates can expand; argument hints, source metadata and `side: true` off-transcript dispatch are missing (`U/modes/controllers/input-controller.ts:1807–1820`, `U/extensibility/slash-commands.ts:35–38`).
-- [ ] **Partial** prompt templates — runtime expansion can still occur by name, with positional, `$@`, `$ARGUMENTS` or appended arguments (`U/config/prompt-templates.ts:41–95`). No independent prompt-template source in Shob’s live command catalog.
-- [ ] **Missing** context-sensitive subcommand and operand completion, inline actions preserving a draft, frecency ranking, live descriptions and collision-aware alias help (`U/slash-commands/builtin-registry.ts:90–180`, `U/modes/controllers/input-controller.ts:3807–3860`). The desktop filters a static command list plus two bounded groups of up to 512 entries each.
-- [ ] **Missing** bare `exit`/`quit`/`q` in an empty session and optional bare known names/aliases with repeat-to-confirm (`U/modes/controllers/input-controller.ts:1999–2059`).
-- [ ] **Missing** interactive `!`/`!!` shell and `$ ` / `$$ ` Python drafts with context inclusion/exclusion (`U/modes/controllers/input-controller.ts:1846–1892`). A separate terminal pane is not a chat command.
+| Command source or interaction | Native desktop coverage |
+| --- | --- |
+| `/init` | **Supported.** Embedded repository-instructions prompt, discoverable as a live file command unless shadowed. |
+| `/green` | **Supported.** Bundled CI iteration prompt; the command name is not `/ci-green`. |
+| `/review [dir] [ref/#PR/!MR] [instructions]` | **Partial.** Bundled review workflow, selectors and editor via generic dialogs, not all argument hints or rich choice metadata; remote dependencies unverified. |
+| `/annotate` | **Missing.** The pinned `last`, `session`, `code-review`, path/quoted-text input, inline annotation and paste-without-sending flow is not registered by the bundled loader. Retained utilities do not register a command. |
+| `/autoresearch [goal/off/clear]`, `clear --keep-tree/--reset-tree` | **Partial.** Bundled extension start/resume, tools and notify paths; no full experiment dashboard/widget or argument completion. |
+| `/skill:<name> [args]`, `/skill:<namespace>/<name>` | **Supported** for discovered invocation and typed arguments; **partial** inline selection/chips, source inspection, hidden-skill visibility and behavior while busy. The Settings list and live worker catalog are different surfaces. |
+| Extension and user/project TypeScript commands | **Partial.** Live names/descriptions, manually typed arguments and generic dialogs. No extension argument completer, full source inspector or TUI UI bridge. Choosing the command usually submits the bare name. |
+| Markdown commands and prompt templates | **Partial.** Named expansion and supported argument substitution; no complete source metadata, independent template discovery or `side: true` off-transcript dispatch. |
+| Argument completion and shorthand | **Missing** upstream contextual operands/subcommands, inline action/draft preservation, frecency and collision-aware alias help. **Missing** bare `exit`/`quit`/`q`, optional bare aliases with repeat-to-confirm, and interactive `!`/`!!` shell and `$ ` / `$$ ` Python drafts with context inclusion/exclusion. Native `/queue`, `/steer`, `/follow-up` and `/stop` are separate host controls. |
 
-## MCP management and prompts
+## MCP server and prompt workflows
 
-`U/modes/controllers/mcp-command-controller.ts:190–222`, `U/ui/overlays/panels/mcp-add-wizard-model.ts:419–591,987–1181`; `R/slash-commands/helpers/mcp.ts:164–439`, `R/modes/rpc/rpc-mode.ts:2307–2326`, `R/sdk.ts:1706–1734,6982–6987`. Shob’s ACP host integration is not a manager for the native session’s MCP configuration.
+Pinned `modes/controllers/mcp-command-controller.ts`, `ui/overlays/panels/mcp-add-wizard-model.ts`; native `src/agent_manage/servers.rs`, bundled `desktop-mcp.ts` and `slash-commands/helpers/mcp.ts`. ACP integrations do not manage native session MCP servers.
 
-- [ ] **Missing** `/mcp` and `help` — no command guide or live server-name completion.
-- [ ] **Missing** `/mcp add` wizard — no transport choice (stdio/HTTP/SSE), arguments, URL, auth detection, OAuth endpoint/client/scope editing, secure API key placement, project/user scope review, connection check and retry UI.
-- [ ] **Partial** `/mcp add <name> …`, `remove`/`rm <name>` — typed noninteractive config operations, no visible result or secure token handling in the chat path.
-- [ ] **Missing** `/mcp list` — no connected/connecting/disconnected state, source, shared host or disabled inventory.
-- [ ] **Missing** `/mcp test <name>` — worker can attempt a connection; tool list, diagnostics and cancellation are not surfaced as a usable test workflow.
-- [ ] **Partial** `/mcp reauth <name>` — typed browser round-trip and optional manager reconnect exist; fallback URL, progress, manual code, cancellation and outcome not exposed by the command UI.
-- [ ] **Missing** `/mcp unauth <name>` and `reconnect <name>` — explicitly refused by the text dispatcher, separate from reconnect after reauthorization.
-- [ ] **Partial** `/mcp enable <name>` and `disable <name>` — typed configuration changes, no visible controls, confirmation or connection status.
-- [ ] **Missing** `/mcp reload` as a live server/tool reload — text path calls `refreshCommands()` and emits a receipt; the RPC callback emits a command catalog update, not the TUI’s manager reload.
-- [ ] **Missing** `/mcp resources`, `prompts` and `notifications` — resource and prompt listings are hidden reports; notification/subscription view is explicitly unavailable.
-- [ ] **Partial** `/<server>:<prompt> [args]` — connected prompts can reach the initial live catalog and execute as custom commands. Late prompt-list changes are not incorporated into GPUI; no argument schema UI. Builtin-prefix collisions and elicitation dialogs need coverage.
+| Pinned workflow | Native desktop coverage |
+| --- | --- |
+| `/mcp [help/list]` | **Supported core workflow.** Bare opens a scoped server inventory with status and refresh; `help` and `list` have worker text paths. No live server-name operand completion. |
+| `add`, `remove`/`rm`, configuration | **Partial.** Native add/edit form, transport, project/user scope, connection details, masked credential controls where supported and reviewed removal; not the complete upstream guided auth/discovery wizard. Avoid token arguments in chat. |
+| `test`, `reconnect`, `reauth`, `unauth` | **Partial.** Native Test, Connect/Reconnect, Sign in/Reauthorize, Sign out and disconnect, including browser re-open/cancel where available. Worker text verbs are a distinct subset; text `reconnect` and `unauth` are not substitutes for the tab. Provider-side revocation, manual codes and every auth/transport combination are not established. |
+| `enable`, `disable`, `reload` | **Supported core workflow.** Native reviewed controls and live manager reload. Text `reload` can merely refresh command metadata and should not be read as equivalent to the Manage action. |
+| `resources`, `prompts`, `notifications` | **Partial.** Scoped resource and prompt catalogs and worker text listings; no complete notifications/subscriptions interface. |
+| `/<server>:<prompt> [args]` | **Partial.** Discovered names can execute as live custom commands. No schema-driven argument UI; late changes, name collisions and elicitation need desktop verification. |
 
-## Extension and tool dialogs
+## Extension dialogs and focused workers
 
-Upstream: `U/modes/controllers/extension-ui-controller.ts`, `U/ui/overlays/panels/{hook-dialogs,ask-dialog,approval-dialog}.tsx`, `U/ui/overlays/pickers/{hook-selector,search-selector}.tsx`, `U/tools/approval.ts`. Desktop: `R/modes/rpc/rpc-mode.ts:1199–1263,1530–1646,1870–2066`, `src/agent_bridge_rpc.rs:1072–1111`, `src/agent_bridge/worker_host.rs:185–354`, `src/agent_composer.rs:95–323`.
-
-- [x] **Supported** ordinary `confirm` — title/detail, allow once or deny, boolean return. This is not persistent approval policy.
-- [x] **Supported** ordinary `input` and multiline `editor` with prefill, submit and dismissal. **Missing** secret masking in this generic path: RPC passes `secret`, while the host creates a plain text field; prompt-style editor metadata is not carried through.
-- [ ] **Partial** `select` — single string-label choice (1–512 options); no descriptions, preselection, check markers, markable range, rich search or approval-specific metadata.
-- [ ] **Partial** notify/error — `notify` becomes status text and `extension_error` becomes an error; no equivalent severity-specific extension presentation or inspector.
-- [ ] **Partial** timeout/abort — host cancellation and timeout race return a cancelled response. No targeted `cancel`/`targetId` UI branch or complete timed-out/default-answer semantics found.
-- [ ] **Missing** structured `askDialog` — no `set_ask_dialog` opt-in in the handshake or `ask` reply renderer for a question batch.
-- [ ] **Missing** HTML `formDialog`, swipe cards, typed fields, validation, notes and response images — Shob explicitly sends `cancelled` and displays a terminal-required notice. `R/tools/ask.ts:652–685` selects the available RPC form path, so a generic single-input renderer does **not** establish working native ask forms.
-- [ ] **Partial** tool decisions — Ask/Auto/Full menu, allow once, deny and exact-action session grant (`G/15_render_agent_permission.rs`, `src/agent_bridge/worker_host.rs:151–179`). Not the same as scoped target/folder and global remembered-grant policy, restriction explanations or the upstream approval sheet.
-- [ ] **Missing** general extension `setStatus`, working message, `setWidget`, title, header/footer, custom overlays, terminal input, link click, message rerender, injected shortcuts/autocomplete, theme switching and extension-controlled expansion. The `shob-provider` status key is a timing signal, not a visible extension status area.
-- [ ] **Missing** extension editor get/set/paste round-trip — RPC returns empty editor text or emits `set_editor_text`; no corresponding GPUI text replacement path found.
-
-## Focused agents, workers and jobs
-
-`U/slash-commands/subagent-commands.ts`, `U/modes/controllers/session-focus-controller.ts`, `U/ui/overlays/pickers/agent-hub.tsx:180–206,1164–1226`, `U/ui/overlays/panels/agent-transcript-viewer.tsx`. Shob projects `task`/`wait` details through `src/agent_bridge/worker_rpc.rs:76–108`, `src/subagent_chat.rs`, `G/17_render_chat_message.rs:512–535,854–1199` and `G/19_discover_project_editors.rs:831–839,1042–1070`.
-
-- [x] **Supported** inspect a reported worker from chat or Subagents, open its transcript/report, view progress and return to the list. This is limited to workers projected into that conversation.
-- [ ] **Partial** live agent inventory — no equivalent all/running/done/parked filters, parent tree, activity scope, search, follow or errors/responses/tools stream filters. Nested frames are not simply displayed as root chat (`src/agent_bridge_rpc.rs:1111–1148`).
-- [ ] **Missing** focus a child as the active composer target, steer it, cancel only that worker, revive a parked/persisted child and return to the parent. The submit guard rejects inline-worker input (`G/09_poll_agent_events.rs:813–825`); separate subscription/list/messages/cancel/steer RPCs in `R/modes/rpc/wire/commands.ts:163–200` do not create those controls.
-- [ ] **Missing** focused rich command set — `/btw`, `/copy`, `/effort`, `/export`, `/jobs [full]`, `/model`, `/retry`, `/switch`, `/usage [show]`, `/debug` against the viewed worker, not the root.
-- [ ] **Missing** focused session command set — `/advisor` with restricted verbs, `/changelog`, `/computer`, `/context`, `/dirs`, `/dump [all/anon]`, `/extended-context`, `/fast`, `/memory` read-only reports, `/rename`, `/sampling`, `/session [info]`, `/share`, `/skillful`, `/slow`, `/stats`, bare `/todo`, `/tools`, `/trace`, `/ultrafast`. Main-only mutations must not leak through a worker view.
-- [ ] **Partial** related-thread collaboration — copy `@thread:` reference, fork, side chat, related-thread navigation and share latest result (`G/sidebar_thread_menu.rs:85–206`, `G/thread_coordination.rs:876–995`). These are local desktop workflows, not upstream relay collaboration or focused subagent commands.
+- **Dialogs:** `src/agent_bridge/worker_host.rs` handles confirm, select, multiline editor, plain and masked input, as well as bounded native forms and targeted cancellation. Select still only carries string labels; arbitrary HTML/scripts, swipe-card UX, uploaded form answers and the full structured `askDialog` bridge are not established. Timeout is distinct from dismissal. Notification/error text is not a severity-aware widget or inspector. General extension status/widgets/header/footer, editor get/set/paste, terminal input, custom overlay shortcuts and theming are not implied by the dialog bridge.
+- **Approvals:** native permission modes, tool-scoped dialog decisions, allow once, deny and remembered decisions where offered do not establish parity for every runtime policy/grant scope. Runtime decisions and Shob host grants are distinct stores. Test revoke as well as grant.
+- **Workers:** inspect a reported worker from chat or `/subagents`, see progress/transcript/report, and return to the list (`src/subagent_chat.rs`, `src/app/state/17_render_chat_message.rs`). Full upstream all/running/done/parked filters, follow, branch hierarchy and activity filters are not implied. The full focused session command set (including child-targeted model/effort, compaction context/reporting, retry and mutations with restricted verbs) is not exposed merely because the worker subscription/list/steer/cancel RPCs exist. Related-thread fork, side chat and sharing via `@thread:` are desktop workflows, not guest collaboration or native upstream worker focus. Compare pinned `slash-commands/subagent-commands.ts` and `modes/controllers/session-focus-controller.ts`.
 
 ## Desktop verification still required
 
-All entries above are source classifications. Use isolated Shob profiles, disposable repositories and test credentials; verify both the user-visible effect and what the worker actually receives.
-
-- [ ] Inspect `/`, `/help`, palette, completion acceptance and command arguments before the first worker, after startup, after catalog refresh and after changing projects. Include aliases, shadowing, malformed input, hidden skills and duplicate names.
-- [ ] Exercise a report-only command, state mutation, residual prompt, extension-only action and rejected command; check feedback, no stray model call, no duplicate history, busy/cancel behavior and model/title/cwd consistency.
-- [ ] Verify OAuth/manual response and per-account logout, approvals, secret-field masking, redaction of command history and titles, select/editor cancellation, timeouts and structured forms. Never use real tokens for the history check.
-- [ ] Compare new/resume/fork/rewind/tree, scoped deletion, pins, saved plans, queued messages, compaction, retry and workspace movement across a restart; distinguish desktop records from runtime session files.
-- [ ] Exercise local skills and templates, user extension and plugin refresh, a controlled MCP server with late prompt changes/reauth/elicitation, and worker activity, targeting, completion, cancellation and revival. Check that failures do not silently submit a slash string as prose.
+- Compare `/`, `/help`, aliases, typed-only commands, palette and completion acceptance before/after worker startup and catalog changes. Include argumentful versus exact Manage forms, shadowing, hidden skills and malformed input.
+- Exercise a host action, Manage query, report, mutation, residual prompt and unknown command. Check visible results, history/recovery, busy/cancel behavior, inadvertent model calls, titles/model/cwd and behavior after restart.
+- Use disposable projects, isolated profiles and test credentials for history/fork/rewind, scoped deletion, plugins and skills, approval revocation, forms and MCP auth/late prompt changes. Check desktop and worker stores independently. No runtime checks were run for this inventory.

@@ -10,7 +10,12 @@ import { toError } from "@shob/utils";
 import { runExtensionCompact, runExtensionSetModel } from "../extensibility/extensions/compact-handler";
 import { getSessionSlashCommands } from "../extensibility/extensions/get-commands-handler";
 import { createNoOpUIContext } from "../extensibility/extensions/noop-ui-context";
-import type { ExtensionError, ExtensionMode, ExtensionUIContext } from "../extensibility/extensions/types";
+import type {
+	ExtensionError,
+	ExtensionMode,
+	ExtensionUIContext,
+	ExtensionUIDialogOptions,
+} from "../extensibility/extensions/types";
 import type { AgentSession } from "../session/agent-session";
 import { computeSessionContextBreakdownWithSavings } from "../session/context-usage-runtime";
 import { USER_INTERRUPT_LABEL } from "../session/messages";
@@ -21,11 +26,12 @@ export type ExtensionSendAction = "extension_send" | "extension_send_user";
 /** Only async dialogs cross worker links; the root owns the RPC stream and pending request map. */
 export interface RpcSubagentHost {
 	readonly requiredExtensions: readonly string[];
-	readonly dialogs: Pick<ExtensionUIContext, "input" | "select" | "confirm" | "editor">;
+	readonly dialogs: Pick<ExtensionUIContext, "input" | "select" | "confirm" | "editor" | "formDialog">;
 }
 
 export interface InitializeExtensionsOptions {
 	subagentHost?: RpcSubagentHost;
+	subagentTaskToolCallId?: string;
 	/** The tool context also hosts dialogs, including eval prelude approvals and MCP elicitation. */
 	setToolUIContext?: (context: ExtensionUIContext, hasUI: boolean) => void;
 	/** Reports an error thrown by an extension-initiated send. */
@@ -59,6 +65,23 @@ export interface InitializeExtensionsOptions {
 	) => Promise<T>;
 }
 
+function bindSubagentDialogs(host: RpcSubagentHost, agentId?: string, taskToolCallId?: string): ExtensionUIContext {
+	const context = createNoOpUIContext(() => false);
+	const { dialogs } = host;
+	const identify = (options?: ExtensionUIDialogOptions): ExtensionUIDialogOptions => ({
+		...options,
+		agentId,
+		taskToolCallId,
+	});
+	context.input = (title, placeholder, options) => dialogs.input(title, placeholder, identify(options));
+	context.select = (title, choices, options) => dialogs.select(title, choices, identify(options));
+	context.confirm = (title, message, options) => dialogs.confirm(title, message, identify(options));
+	context.editor = (title, prefill, options, editor) => dialogs.editor(title, prefill, identify(options), editor);
+	const form = dialogs.formDialog;
+	if (form) context.formDialog = (html, options) => form(html, identify(options));
+	return context;
+}
+
 /**
  * Initialize the session's extension runner with the standard action set
  * shared by non-interactive modes, then emit `session_start`.
@@ -75,7 +98,7 @@ export async function initializeExtensions(session: AgentSession, options: Initi
 		onShutdown,
 		subagentHost,
 		mode = subagentHost ? "rpc" : "print",
-		uiContext = subagentHost && Object.assign(createNoOpUIContext(() => false), subagentHost.dialogs),
+		uiContext = subagentHost && bindSubagentDialogs(subagentHost, session.getAgentId(), options.subagentTaskToolCallId),
 		markAgentInvokingMessage,
 		trackAgentInvokingMessage,
 		trackExtensionSend,

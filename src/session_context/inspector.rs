@@ -16,6 +16,8 @@ enum Group {
 #[derive(Default)]
 pub(super) struct Inspector {
     group: Group,
+    instructions: Option<gpui::Entity<InputState>>,
+    error: Option<String>,
     pending: RefCell<Option<gpui::Task<()>>>,
     report: Option<Box<Report>>,
 }
@@ -24,6 +26,7 @@ pub(super) struct Inspector {
 struct Stamp {
     count: usize,
     running: bool,
+    attached: bool,
     latest: Option<u64>,
     tokens: Option<u64>,
 }
@@ -37,6 +40,7 @@ struct Report {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Active {
+    anchored: bool,
     used_tokens: u64,
     context_window: u64,
     system_prompt_tokens: u64,
@@ -195,15 +199,92 @@ fn contribution(label: SharedString, units: u64, total: u64, tokens: ThemeTokens
 }
 
 impl Inspector {
+    fn controls(&self, pane: &TerminalPane, tokens: ThemeTokens, cx: &Context<AppState>) -> Div {
+        let pane_id = pane.id;
+        let chat = &pane.chat;
+        let mut controls = div().flex().flex_col().gap(px(6.)).text_size(px(12.));
+        if chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting) {
+            return controls.child("Compacting context…");
+        }
+        if let Some(message) = chat.messages.last().filter(|m| {
+            matches!(m.role, ChatRole::Status | ChatRole::Error)
+                && (m.text.starts_with("Context compacted")
+                    || m.text.starts_with("Could not compact"))
+        }) {
+            controls = controls.child(clip_tool_text(&message.text, 320).0);
+        }
+        if let Some(error) = &self.error {
+            controls = controls.child(error.clone());
+        }
+        if let Some(input) = &self.instructions {
+            return controls
+                .child("Summarize older context using the current model? This may incur charges. The transcript stays intact.")
+                .child(Input::new(input).small())
+                .child(div().flex().gap(px(6.))
+                    .child(Button::new(("confirm-compact", pane_id)).small().label("Compact now")
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            let Some(pane) = app.pane_ref(pane_id) else { return };
+                            let Some(input) = &pane.chat.context_view.inspector.instructions else { return };
+                            let result = compact(pane, app.agent_working_directory_ref(pane), input.read(cx).value().trim());
+                            if let Some(pane) = app.pane_mut(pane_id) {
+                                let inspector = &mut pane.chat.context_view.inspector;
+                                inspector.error = result.err();
+                                if inspector.error.is_none() {
+                                    inspector.instructions = None;
+                                    inspector.pending.get_mut().take();
+                                    inspector.report = None;
+                                }
+                                cx.notify();
+                            }
+                        })))
+                    .child(Button::new(("cancel-compact", pane_id)).small().label("Cancel")
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(pane) = app.pane_mut(pane_id) {
+                                let inspector = &mut pane.chat.context_view.inspector;
+                                inspector.instructions = None;
+                                inspector.error = None;
+                                cx.notify();
+                            }
+                        }))));
+        }
+        if chat.bridge.is_none()
+            || chat
+                .selected_model
+                .as_ref()
+                .is_some_and(agent_auth::AgentModel::is_acp)
+        {
+            return controls
+                .text_color(tokens.text_muted)
+                .child("Compaction requires a connected native chat.");
+        }
+        controls.child(
+            Button::new(("compact-context", pane_id))
+                .small()
+                .label("Compact context…")
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    if let Some(pane) = app.pane_mut(pane_id) {
+                        pane.chat.context_view.inspector.instructions = Some(cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .placeholder("What should the summary preserve? (optional)")
+                                .max_bytes(4096)
+                        }));
+                        cx.notify();
+                    }
+                })),
+        )
+    }
+
     fn schedule(&self, app: &AppState, pane: &TerminalPane, cx: &mut Context<AppState>) {
         let chat = &pane.chat;
         let stamp = Stamp {
             count: chat.messages.len(),
             running: chat.running,
+            attached: chat.bridge.is_some(),
             latest: chat.context_usage.latest_at,
             tokens: chat.context_usage.tokens(),
         };
-        if self.pending.borrow().is_some()
+        if chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting)
+            || self.pending.borrow().is_some()
             || self
                 .report
                 .as_ref()
@@ -226,6 +307,9 @@ impl Inspector {
                     .recv()
                     .await
                     .map_err(|_| "Agent disconnected".to_string())??;
+                if data.is_null() {
+                    return Err("No active model context.".into());
+                }
                 serde_json::from_value(data).map_err(|err| err.to_string())
             }
             .await;
@@ -290,40 +374,90 @@ impl Inspector {
                             }),
                     ),
             );
+        let active = self
+            .report
+            .as_ref()
+            .and_then(|r| r.active.as_ref().ok())
+            .filter(|_| {
+                !pending
+                    && !pane.chat.running
+                    && !pane
+                        .chat
+                        .bridge
+                        .as_ref()
+                        .is_some_and(ModelBridge::is_compacting)
+            });
+        let usage = &pane.chat.context_usage;
+        let (used, limit, source) = match active {
+            Some(a) => (
+                Some(a.used_tokens),
+                Some(a.context_window),
+                if a.anchored {
+                    "Provider-calibrated"
+                } else {
+                    "Tokenizer estimate"
+                },
+            ),
+            None => (usage.tokens(), usage.limit(), "Last reported"),
+        };
+        let limit = limit.filter(|n| *n > 0);
+        let meter = match used.zip(limit) {
+            Some((used, limit)) => {
+                let percent = used as f64 * 100. / limit as f64;
+                let capacity = if used > limit {
+                    format!("{} over limit", number(Some(used - limit)))
+                } else {
+                    format!("{} remaining", number(Some(limit - used)))
+                };
+                contribution(
+                    format!("{source} · {percent:.1}%").into(),
+                    used,
+                    limit,
+                    tokens,
+                )
+                .child(
+                    div()
+                        .text_color(tokens.text_secondary)
+                        .child(format!("{} token limit · {capacity}", number(Some(limit)))),
+                )
+            }
+            None => div().text_color(tokens.text_secondary).child(format!(
+                "{source} · {} / {} tokens",
+                number(used),
+                number(limit)
+            )),
+        };
+        let section = section.child(meter).child(self.controls(pane, tokens, cx));
         let Some(report) = &self.report else {
             return section;
         };
         let data = &report.transcript;
-        let section = match &report.active {
-            Ok(active) => {
-                let limit = number(Some(active.context_window).filter(|n| *n > 0));
-                let rows = [
-                    ("Messages", active.messages_tokens),
-                    ("Instruction files", active.instruction_files_tokens),
-                    ("Tool definitions", active.system_tools_tokens),
-                    ("Skills", active.skills_tokens),
-                    ("System prompt", active.system_prompt_tokens),
-                    ("System context", active.system_context_tokens),
-                ];
-                section
-                    .child(div().text_color(tokens.text_secondary).child(format!(
-                        "Active snapshot · {} / {limit} tokens",
-                        number(Some(active.used_tokens))
-                    )))
-                    .children(rows.into_iter().map(|(label, n)| {
+        let section =
+            match &report.active {
+                Ok(_) if active.is_none() => section,
+                Ok(active) => {
+                    let rows = [
+                        ("Messages", active.messages_tokens),
+                        ("Instruction files", active.instruction_files_tokens),
+                        ("Tool definitions", active.system_tools_tokens),
+                        ("Skills", active.skills_tokens),
+                        ("System prompt", active.system_prompt_tokens),
+                        ("System context", active.system_context_tokens),
+                    ];
+                    section.children(rows.into_iter().map(|(label, n)| {
                         contribution(label.into(), n, active.used_tokens, tokens)
                     }))
-            }
-            Err(error) => section.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(tokens.text_muted)
-                    .child(format!(
-                        "Active split unavailable: {}",
-                        clip_tool_text(error, 160).0
-                    )),
-            ),
-        };
+                }
+                Err(error) => section.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(tokens.text_muted)
+                        .child(format!(
+                            "Active split unavailable: {}",
+                            clip_tool_text(error, 160).0
+                        )),
+                ),
+            };
         let (rows, empty) = match self.group {
             Group::Files => (&data.files, "No file reads or edits in this snapshot."),
             Group::Tools => (&data.tools, "No tool calls in this snapshot."),

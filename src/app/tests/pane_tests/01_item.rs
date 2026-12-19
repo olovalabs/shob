@@ -419,6 +419,7 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
                     id: "review".into(),
                     title: "Review".into(),
                     status: "running".into(),
+                    detached: false,
                     activity: None,
                     transcript: None,
                     result: None,

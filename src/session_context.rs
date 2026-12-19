@@ -8,6 +8,36 @@ mod analytics;
 mod html;
 mod inspector;
 
+pub(super) fn compact(pane: &TerminalPane, cwd: &Path, instructions: &str) -> Result<(), String> {
+    let chat = &pane.chat;
+    if chat
+        .selected_model
+        .as_ref()
+        .is_some_and(agent_auth::AgentModel::is_acp)
+    {
+        return Err("Context compaction is only available in native chat.".into());
+    }
+    if chat.running
+        || !chat.follow_ups.is_empty()
+        || chat.native_follow_up.is_some()
+        || chat.auth_refresh_pending
+        || chat
+            .bridge
+            .as_ref()
+            .is_some_and(ModelBridge::model_switch_in_progress)
+    {
+        return Err("Wait for the current turn and queued prompts to finish.".into());
+    }
+    if !chat.bridge_needs_context
+        && chat.bridge_model == chat.selected_model
+        && chat.cwd.as_deref() == Some(cwd)
+        && let Some(bridge) = &chat.bridge
+    {
+        return bridge.compact_context(instructions);
+    }
+    Err("Open an active native chat before compacting context.".into())
+}
+
 const PAGE_SIZE: usize = 64;
 const MAX_PREVIEW_BYTES: usize = 12 * 1024;
 const MAX_EXPANDED: usize = 8;
@@ -866,11 +896,6 @@ impl AppState {
                     })
                     .unwrap_or(MISSING)
                     .into(),
-            ),
-            ("Context limit", number(ctx.limit())),
-            (
-                "Context used",
-                format!("{} · {}", number(ctx.tokens()), ctx.percentage_label()),
             ),
             ("User Messages", number(Some(counts.user))),
             ("Assistant Messages", number(Some(counts.assistant))),

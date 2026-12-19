@@ -156,7 +156,7 @@ export async function loginAntigravityCli(ctrl: OAuthController): Promise<OAuthC
 	if (!ctrl.onPrompt && !ctrl.onManualCodeInput) throw new AIError.OnPromptRequiredError("Antigravity CLI");
 	if (ctrl.signal?.aborted) throw new AIError.LoginCancelledError("Antigravity CLI sign-in cancelled");
 	const { client_id } = await agyOAuthClient().catch(error => {
-		ctrl.onProgress?.("Configure antigravity-cli-oauth.json in the OMP agent directory.");
+		ctrl.onProgress?.("Configure antigravity-cli-oauth.json in the Shob agent directory.");
 		throw error;
 	});
 	ctrl.onProgress?.("Preparing the Antigravity CLI...");

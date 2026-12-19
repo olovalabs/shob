@@ -1,6 +1,6 @@
 {
 	"name": "@shob/ai",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"description": "Unified LLM API with automatic model discovery and provider configuration",
 	"license": "MIT",

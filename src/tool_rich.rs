@@ -3,7 +3,14 @@ use crate::agent_bridge::AgentEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const MAX_IMAGE: usize = 1024 * 1024;
+mod structured;
+pub(crate) use structured::Structured;
+pub(super) fn structured(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
+    structured::render(tool, tokens)
+}
+
+pub(crate) const MAX_IMAGES: usize = 4;
+const MAX_IMAGE_BYTES: usize = 1024 * 1024;
 const MAX_MESSAGES: usize = 12;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,9 +35,12 @@ fn bounded(value: &Value, bytes: usize) -> String {
     text[..text.floor_char_boundary(bytes.min(text.len()))].to_owned()
 }
 
-pub(crate) fn supplement(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
+pub(crate) fn supplements(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
     let AgentEvent::ToolEnd {
-        id: Some(id), name, ..
+        id: Some(id),
+        name,
+        output,
+        ..
     } = event
     else {
         return None;
@@ -76,21 +86,26 @@ pub(crate) fn supplement(record: &Value, event: &AgentEvent) -> Option<AgentEven
             }
         }
     }
-    let image = image_data(&result["content"]);
-    (!diagnostics.is_empty() || image.is_some()).then(|| AgentEvent::ToolDetails {
-        tool_id: id.clone(),
-        diagnostics,
-        image,
+    let images = image_data(&result["content"]);
+    let structured = Structured::read(name, &result["details"], output);
+    (!diagnostics.is_empty() || !images.is_empty() || structured.is_some()).then(|| {
+        AgentEvent::ToolDetails {
+            tool_id: id.clone(),
+            diagnostics,
+            structured,
+            images,
+        }
     })
 }
 
-pub(crate) fn image_data(content: &Value) -> Option<Arc<String>> {
+pub(crate) fn image_data(content: &Value) -> Vec<Arc<String>> {
+    let mut remaining = MAX_IMAGE_BYTES;
     content
         .as_array()
         .into_iter()
         .flatten()
         .take(32)
-        .find_map(|block| {
+        .filter_map(|block| {
             let block = if block["type"] == "content" {
                 &block["content"]
             } else {
@@ -105,8 +120,14 @@ pub(crate) fn image_data(content: &Value) -> Option<Arc<String>> {
                 return None;
             }
             let data = block["data"].as_str()?;
-            (!data.is_empty() && data.len() <= MAX_IMAGE).then(|| Arc::new(data.to_owned()))
+            if data.is_empty() || data.len() > remaining {
+                return None;
+            }
+            remaining -= data.len();
+            Some(Arc::new(data.to_owned()))
         })
+        .take(MAX_IMAGES)
+        .collect()
 }
 
 pub(super) fn diagnostics(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
@@ -170,21 +191,44 @@ pub(super) fn browser_action(args: &Value) -> String {
     label
 }
 
-pub(super) fn image(
+pub(super) fn images(
     tool: &ChatTool,
     index: usize,
     tokens: ThemeTokens,
     host: &UiHost,
 ) -> Option<Div> {
-    let source = tool.image.as_ref()?;
-    let body = tool_activity_branch(tokens).ml(px(8.)).py(px(3.));
-    let Some(image) = source.upgrade() else {
-        return Some(
-            body.text_size(px(12.))
-                .text_color(tokens.text_muted)
-                .child("Image preview expired"),
-        );
-    };
+    if tool.images.is_empty() {
+        return None;
+    }
+    let mut body = tool_activity_branch(tokens)
+        .ml(px(8.))
+        .py(px(3.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.));
+    for (slot, image) in tool.images.iter().enumerate() {
+        if let Some(image) = image.upgrade() {
+            body = body.child(image_button(image, index, slot, tokens, host));
+        } else {
+            body = body.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(tokens.text_muted)
+                    .child("Image preview expired"),
+            );
+        }
+    }
+    Some(body)
+}
+
+fn image_button(
+    image: Arc<String>,
+    index: usize,
+    slot: usize,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> impl IntoElement {
     let thumb = attachments::preview::ToolImage::thumbnail(image.clone());
     let open = move |this: &mut AppState, window: &mut Window, cx: &mut Context<AppState>| {
         let previous_focus = window.focused(cx);
@@ -202,39 +246,46 @@ pub(super) fn image(
         cx.notify();
     };
     let keyboard = open.clone();
-    Some(
-        body.child(
-            div()
-                .id(("tool-image", index))
-                .debug_selector(move || format!("tool-image-{index}"))
-                .tab_index(0)
-                .role(gpui::Role::Button)
-                .aria_label("Open full-size image")
-                .w(px(136.))
-                .max_w_full()
-                .h(px(90.))
-                .rounded(px(8.))
-                .overflow_hidden()
-                .border_1()
-                .border_color(tokens.border_subtle)
-                .hover(move |style| style.border_color(tokens.text_muted))
-                .focus_visible(move |style| style.border_color(tokens.ring))
-                .cursor_pointer()
-                .on_click(host.listener(move |this, _, window, cx| {
+    let click = open.clone();
+    div()
+        .id(SharedString::from(format!("tool-image-{index}-{slot}")))
+        .debug_selector(move || {
+            if slot == 0 {
+                format!("tool-image-{index}")
+            } else {
+                format!("tool-image-{index}-{slot}")
+            }
+        })
+        .tab_index(0)
+        .role(gpui::Role::Button)
+        .aria_label("Open full-size image")
+        .w(px(136.))
+        .max_w_full()
+        .h(px(90.))
+        .rounded(px(8.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(tokens.border_subtle)
+        .hover(move |style| style.border_color(tokens.text_muted))
+        .focus_visible(move |style| style.border_color(tokens.ring))
+        .cursor_pointer()
+        .on_click(host.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            click(this, window, cx);
+        }))
+        .on_key_down(
+            host.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    open(this, window, cx);
-                }))
-                .on_key_down(
-                    host.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            cx.stop_propagation();
-                            keyboard(this, window, cx);
-                        }
-                    }),
-                )
-                .child(thumb),
-        ),
-    )
+                    keyboard(this, window, cx);
+                }
+            }),
+        )
+        .on_a11y_action(gpui::AccessibleAction::Click, {
+            let open = host.listener(move |this, _: &(), window, cx| open(this, window, cx));
+            move |_, window, cx| open(&(), window, cx)
+        })
+        .child(thumb)
 }
 
 pub(super) fn record_usage(messages: &mut [Arc<ChatMessage>], usage: &agent_protocol::AgentUsage) {
@@ -322,14 +373,14 @@ mod tests {
             failed: false,
         };
         let mut record = json!({"result":{"content":[{"type":"image","mimeType":"image/jpeg","data":"encoded"}]}});
-        let preview = supplement(&record, &event).unwrap();
+        let preview = supplements(&record, &event).unwrap();
         assert!(matches!(
-            preview,
-            AgentEvent::ToolDetails { image: Some(_), .. }
+            &preview,
+            AgentEvent::ToolDetails { images, .. } if images.len() == 1
         ));
         assert!(!serde_json::to_string(&preview).unwrap().contains("encoded"));
-        record["result"]["content"][0]["data"] = json!("a".repeat(MAX_IMAGE + 1));
-        assert!(supplement(&record, &event).is_none());
+        record["result"]["content"][0]["data"] = json!("a".repeat(MAX_IMAGE_BYTES + 1));
+        assert!(supplements(&record, &event).is_none());
     }
 
     #[test]
@@ -351,7 +402,7 @@ mod tests {
                 failed: false,
             };
             let record = json!({"result":{"details":{"perFileResults":[{"path":"a.rs","diagnostics":{"errored":true,"summary":"1 error","messages":["missing name"]}}]}}});
-            push_chat_event(&mut messages, supplement(&record, &event).unwrap());
+            push_chat_event(&mut messages, supplements(&record, &event).unwrap());
             push_chat_event(&mut messages, event);
             let edited = messages.last().unwrap().tool.as_ref().unwrap();
             assert!(!edited.expanded);

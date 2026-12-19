@@ -43,7 +43,10 @@ export default function (pi) {
       if ((event.toolName === "bash" || event.toolName === "powershell") && event.input.timeout == null) {
         event.input.timeout = 600;
       }
-      await host(ctx, { action: "before", toolCallId: event.toolCallId, name: event.toolName, input: event.input });
+      await host(ctx, {
+        action: "before", toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId,
+        name: event.toolName, input: event.input
+      });
     } catch (error) {
       return { block: true, reason: error.message };
     }

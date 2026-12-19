@@ -1882,6 +1882,7 @@ fn focused_environment_panel_opens_on_narrow_windows() {
                     id: id.into(),
                     title: id.into(),
                     status: status.into(),
+                    detached: false,
                     activity: None,
                     transcript: None,
                     result: None,

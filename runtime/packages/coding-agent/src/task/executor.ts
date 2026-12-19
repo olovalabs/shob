@@ -11,12 +11,13 @@ import * as os from "node:os";
 import path from "node:path";
 import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } from "@shob/agent-core";
 import { AgentBusyError, extractIntent, recordHandoff, resolveTelemetry } from "@shob/agent-core";
+import { ThinkingLevel } from "@shob/agent-core/thinking";
 import type { Api, AssistantMessageEvent, Model, ServiceTierByFamily, ToolCall, Usage } from "@shob/ai";
 import { SERVICE_TIER_FAMILIES } from "@shob/ai/types";
 import { isCursorExecResolved } from "@shob/ai/utils/block-symbols";
-import { flattenLine } from "@shob/text-ui/text/sanitize";
 import { isShellTrace, type ShellTrace, type TspTapeCommand } from "@shob/wire";
 import {
+	flattenLine,
 	isRecord,
 	logger,
 	popLoopPhase,
@@ -34,7 +35,7 @@ import {
 } from "../async";
 import type { Rule } from "../capability/rule";
 import type { EffectiveExtensionRoots } from "../capability/types";
-import { ModelRegistry } from "../config/model-registry";
+import { isAuthenticated, kNoAuth, ModelRegistry } from "../config/model-registry";
 import { formatModelSelectorValue } from "../config/model-selector";
 import { previewLine, shortenToolArgumentPaths, TRUNCATE_LENGTHS } from "../utils/render-utils";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
@@ -121,6 +122,7 @@ import { truncateTail } from "../tools/streaming-output";
 import {
 	AUTO_THINKING,
 	assertModelFitsTaskEffortCeiling,
+	capEffortCeilingAtParent,
 	clampThinkingLevelToCeiling,
 	effortCeilingFor,
 	prewalkWouldBeNoop,
@@ -568,7 +570,18 @@ export interface ExecutorOptions {
 	perCallModelGrants?: PerCallModelGrants;
 	/** The dispatched model pattern is the exact selector the caller supplied, not a spawn-hook replacement. */
 	callerSelectedModel?: boolean;
+	/**
+	 * The dispatched model pattern is the selector the user tagged this `m<N>` agent with. The spawn
+	 * fails when that model is unavailable or has no usable credentials; the parent's never runs in its place.
+	 */
+	pinnedModel?: boolean;
 	thinkingLevel?: ConfiguredThinkingLevel;
+	/**
+	 * The spawning session's effective thinking level (its resolved level under `auto`). The child never thinks
+	 * harder: an effort caps every level it resolves to, and `off` spawns it with thinking off. Unset (a parent
+	 * model without an effort surface, or a user's `^model:level` tag) leaves the child uncapped.
+	 */
+	parentThinkingLevel?: ThinkingLevel;
 	/** Caller-requested coarse effort (`lo`/`med`/`hi`); maps onto the resolved model's supported thinking range and wins over {@link thinkingLevel}. */
 	effort?: TaskEffort;
 	/** Caller's description of how open-ended the work is; rides the initial prompt into the child's `auto` thinking classifier. */
@@ -4988,6 +5001,8 @@ interface SubagentSessionSpec {
 /** Launch-only session inputs: a revived session restores these from its transcript or goes without. */
 interface SubagentLaunchInputs {
 	workPoolYieldItems: readonly WorkPoolYieldItem[];
+	/** Launched by a workpool: see `CreateAgentSessionOptions.workPoolWorker`. */
+	workPoolWorker: boolean;
 	resolveServiceTierByFamily?: CreateAgentSessionOptions["resolveServiceTierByFamily"];
 	onFirstChatDispatch?: () => void;
 }
@@ -5021,6 +5036,7 @@ function buildSubagentSessionOptions(
 		expectedAgentRef,
 		resolveServiceTierByFamily: launch?.resolveServiceTierByFamily,
 		onFirstChatDispatch: launch?.onFirstChatDispatch,
+		workPoolWorker: launch?.workPoolWorker,
 		// A launch prompts its assignment only after setup; a revive's turns are its IRC wakes.
 		awaitingAssignment: launch !== undefined,
 		systemPrompt: defaultPrompt => {
@@ -5144,6 +5160,7 @@ interface WarmReviveCapture {
 	driver: { publishing: boolean };
 	sessionStorage: SessionStorage;
 	spec: SubagentSessionSpec;
+	taskToolCallId?: string;
 	/** A per-call worker never switches models; its warm revive keeps only the exact saved model. */
 	perCallModel: boolean;
 	/** Re-captured whenever the live session is disposed, so a revive restores its latest settings writes. */
@@ -5380,6 +5397,7 @@ function createWarmSubagentReviver(capture: WarmReviveCapture): AgentReviver {
 			// fail-closed gate and blocks every tool (including `yield`) in the revived agent (issue #8824).
 			await initializeExtensions(revived, {
 				subagentHost: capture.spec.options.subagentHost,
+				subagentTaskToolCallId: capture.taskToolCallId,
 				setToolUIContext,
 				reportSendError: (action, err) => logger.error("Extension send failed", { action, error: err.message }),
 				reportRuntimeError: err => logger.error("Extension error", { path: err.extensionPath, error: err.error }),
@@ -5738,7 +5756,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			}
 			checkAbort();
 
-			if (options.perCallModelGrants) {
+			if (options.perCallModelGrants || options.pinnedModel) {
 				await awaitAbortable(modelRegistry.awaitBackgroundRefresh());
 			}
 			const allowedProvider = cfgOffline.get(settings)
@@ -5766,7 +5784,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			} = await awaitAbortable(
 				resolveModelOverrideWithAuthFallback(
 					modelPatterns,
-					options.parentActiveModelPattern,
+					options.pinnedModel ? undefined : options.parentActiveModelPattern,
 					modelRegistry,
 					settings,
 					id,
@@ -5775,6 +5793,26 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			);
 			if (cfgOffline.get(settings) && !model) {
 				throw new Error("Offline mode: no subagent model is available on the active parent provider.");
+			}
+			if (options.pinnedModel) {
+				// A tag names the model that must run, so a model that cannot is a refused spawn, not another model's run.
+				const pinned = `Agent "${agent.name}" is pinned by the user to ${modelPatterns.join(", ")}`;
+				const refused =
+					"It was not started, because a user-tagged model never runs as another model. Tell the user.";
+				if (!model) {
+					throw new Error(
+						`${pinned}, which is not an available model: its provider may be signed out or disabled. ${refused}`,
+					);
+				}
+				// A host that resolves credentials itself is the only judge of them.
+				if (!options.getApiKey) {
+					const key = await awaitAbortable(modelRegistry.getApiKey(model, id));
+					if (key !== kNoAuth && !isAuthenticated(key)) {
+						throw new Error(
+							`${pinned}, which has no usable credentials right now; \`/login ${model.provider}\` signs the provider in again. ${refused}`,
+						);
+					}
+				}
 			}
 			if (options.perCallModelGrants && !model) {
 				throw new PerCallModelError(
@@ -5851,10 +5889,18 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			// exactly as an `effort` hint does.
 			// `task.maxEffortByModel` lowers the ceiling per model, so the session keeps
 			// the resolver and re-derives it for whichever model a fallback lands on.
-			const spawnEffortCeiling =
+			// The parent's effort caps the child on top of that ceiling; unlike it, a model whose floor is above the
+			// parent's effort runs at its floor instead of failing the spawn (see capEffortCeilingAtParent).
+			const taskCeiling =
 				options.effort !== undefined || options.perCallModelGrants ? taskEffortCeiling(settings) : undefined;
+			const parentThinking = options.parentThinkingLevel;
+			const parentEffort =
+				parentThinking === ThinkingLevel.Off || parentThinking === ThinkingLevel.Inherit
+					? undefined
+					: parentThinking;
+			const spawnEffortCeiling = parentEffort ? capEffortCeilingAtParent(taskCeiling, parentEffort) : taskCeiling;
 			const modelEffortCeiling = effortCeilingFor(spawnEffortCeiling, model);
-			if (model) assertModelFitsTaskEffortCeiling(model, spawnEffortCeiling);
+			if (model) assertModelFitsTaskEffortCeiling(model, taskCeiling);
 			// A per-call `model`'s explicit `:level` comes from the same caller as
 			// `effort` and is the more precise of the two, so it wins; `:auto`
 			// names no level and leaves the hint in charge.
@@ -5877,11 +5923,13 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 						? formatModelSelectorValue(progress.resolvedModelIdentity, displayLevel)
 						: progress.resolvedModelIdentity;
 			}
-			// Precedence: per-call `:level` > caller `effort` > explicit `:level`
-			// suffix on the resolved model pattern > agent-definition default
-			// (e.g. task's `auto`) > pattern-derived level.
+			// Precedence: a parent thinking `off` > per-call `:level` > caller `effort` > explicit `:level`
+			// suffix on the resolved model pattern > agent-definition default (e.g. task's `auto`) >
+			// pattern-derived level. The session clamps whichever wins to `spawnEffortCeiling`.
 			const effectiveThinkingLevel =
-				effortLevel ?? (explicitThinkingLevel ? explicitLevel : (thinkingLevel ?? resolvedThinkingLevel));
+				parentThinking === ThinkingLevel.Off
+					? ThinkingLevel.Off
+					: (effortLevel ?? (explicitThinkingLevel ? explicitLevel : (thinkingLevel ?? resolvedThinkingLevel)));
 			resolvedAt = performance.now();
 			const effectiveCwd = worktree ?? cwd;
 			// This launch is a fresh spawn (it passes `expectedAgentRef: null`). Before the transcript opens (opening
@@ -6069,7 +6117,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 									allowedProvider,
 									perCallModelGrants,
 									modelRegistry,
-									effortCeiling: spawnEffortCeiling,
+									effortCeiling: taskCeiling,
 								}),
 								...(perCallModelGrants ? { disableModelFallback: true } : {}),
 								disableServerSideFallback: true,
@@ -6177,6 +6225,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 				sessionPromise = createAgentSession(
 					buildSubagentSessionOptions(sessionSpec, subagentSettings, sessionManager, null, mcpFollower, {
 						workPoolYieldItems: options.workPoolYieldItems ?? [],
+						workPoolWorker: options.workPoolYieldItems !== undefined,
 						// A revived session restores the tier history it persisted (including
 						// tiers a provider rejected or an extension changed since spawn); only
 						// the fresh spawn resolves the per-agent override.
@@ -6275,6 +6324,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 					driver,
 					sessionStorage: sessionManager.getStorage(),
 					spec: sessionSpec,
+					taskToolCallId: options.parentToolCallId,
 					perCallModel: perCallModelGrants !== undefined,
 					settings: captureSubagentSettings(settings, subagentSettings),
 					parentArtifactManager: options.parentArtifactManager,
@@ -6335,7 +6385,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 						}
 					: {}),
 				// An `effort` hint's ceiling must survive a cold revive; a per-call worker's revival applies its own.
-				...(spawnEffortCeiling !== undefined && !perCallModelGrants ? { taskEffortCeiling: true } : {}),
+				...(taskCeiling !== undefined && !perCallModelGrants ? { taskEffortCeiling: true } : {}),
+				...(parentEffort !== undefined ? { parentEffortCeiling: parentEffort } : {}),
 				// Deferred model resolution installs this role inside createAgentSession,
 				// so read it back from the settings both install paths write.
 				retryFallback: getRetryFallbackRole(subagentSettings, subagentRetryFallbackRole(id)),
@@ -6349,6 +6400,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 				cacheRetention: options.cacheRetentionOverride,
 				outputSchema,
 				outputSchemaMode: options.outputSchemaMode,
+				// Marks a workpool worker for its whole life, so a revival keeps its `yield` shape.
+				workPoolYieldItems: options.workPoolYieldItems && [...options.workPoolYieldItems],
 				restrictToolNames: restrictToolNames || undefined,
 				mcpServers: mcpServers && [...mcpServers],
 				// Isolated runs are never revivable (worktree merged + cleaned):
@@ -6379,6 +6432,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			await awaitAbortable(
 				initializeExtensions(session, {
 					subagentHost: options.subagentHost,
+					subagentTaskToolCallId: options.parentToolCallId,
 					setToolUIContext,
 					reportSendError: (action, err) => logger.error("Extension send failed", { action, error: err.message }),
 					reportRuntimeError: err =>

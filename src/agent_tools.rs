@@ -83,6 +83,21 @@ pub(super) fn open_split(
     cx: &mut App,
 ) {
     let view = cx.new(|cx| AgentTools::new(owner, pane_id, window, cx));
+    show_tools(view.into(), window, cx);
+}
+
+pub(super) fn open_management(
+    owner: WeakEntity<AppState>,
+    pane_id: usize,
+    tab: agent_manage::Tab,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = agent_manage::selected_panel(owner, pane_id, tab, window, cx);
+    show_tools(view, window, cx);
+}
+
+fn show_tools(view: AnyView, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, window, _| {
         let viewport = window.viewport_size();
         let width = (viewport.width - px(32.)).clamp(px(160.), px(1090.));

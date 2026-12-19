@@ -1,6 +1,6 @@
 {
 	"name": "@shob/types",
-	"version": "19.6.0",
+	"version": "19.8.4",
 	"private": true,
 	"description": "ArkType-compatible runtime schema validation with lazy JIT compilation",
 	"license": "MIT",

@@ -18,7 +18,7 @@ import type {
 } from "@shob/ai";
 import type { BashResult } from "../../exec/bash-executor";
 import type { ContextUsage } from "../../extensibility/extensions/types";
-import type { AgentSessionEvent, SessionStats } from "../../session/agent-session";
+import type { AdvisorStatusOverviewEntry, AgentSessionEvent, SessionStats } from "../../session/agent-session";
 import type { WireSessionEvent } from "../../session/loop-end-wire";
 import type { SessionLeaseReport } from "../../session/session-storage";
 import type { ContextUsageBreakdown, RestoredQueuedMessage } from "../../session/agent-session-types";
@@ -90,7 +90,7 @@ export type RpcCommand =
 	| { id?: string; type: "get_jobs"; key?: string; offset?: number }
 	| { id?: string; type: "stop_job"; key: string }
 	| { id?: string; type: "shob_manage"; action: string; params?: Record<string, string> }
-	| { id?: string; type: "set_fast_mode"; enabled: boolean }
+	| { id?: string; type: "set_fast_mode"; enabled: boolean; modelSelector?: string }
 	| { id?: string; type: "set_slow_mode"; enabled: boolean }
 	| {
 			id?: string;
@@ -110,7 +110,7 @@ export type RpcCommand =
 	| { id?: string; type: "set_event_filter"; events: string[] | null; messageUpdates?: RpcMessageUpdates }
 	| { id?: string; type: "get_subagents" }
 	| { id?: string; type: "get_subagent_messages"; subagentId?: string; sessionFile?: string; fromByte?: number }
-	| { id?: string; type: "cancel_subagent"; subagentId: string }
+	| { id?: string; type: "cancel_subagent"; subagentId: string; sessionFile?: string; parentToolCallId?: string }
 	| { id?: string; type: "steer_subagent"; subagentId: string; message: string }
 	// Live voice (GPT live bound to this session)
 	| { id?: string; type: "live_start"; voice?: string; instructions?: string }
@@ -180,7 +180,7 @@ export type RpcCommand =
 	| { id?: string; type: "get_branch_messages" }
 	| { id?: string; type: "get_last_assistant_text" }
 	| { id?: string; type: "set_session_name"; name: string }
-	| { id?: string; type: "handoff"; customInstructions?: string }
+	| { id?: string; type: "handoff"; customInstructions?: string; local?: boolean }
 
 	// Messages
 	| { id?: string; type: "get_messages" }
@@ -232,6 +232,16 @@ export interface RpcSessionState {
 	autoCompactionEnabled: boolean;
 	fastModeEnabled: boolean;
 	fastModeActive: boolean;
+	/** Plan mode is on; `shob_plan` switches it. */
+	planModeEnabled: boolean;
+	/** Turning Fast on for the active model changes its requests, otherwise `set_fast_mode` refuses to enable it. An Anthropic-compatible host supports it when its resolved compat marks it first-party (`firstPartyProvider`); a model whose compat forces Fast (`fastMode`) reports no support. Turning Fast off does not depend on it: `fastModeEnabled` can stay true on a model without support. */
+	fastModeSupported?: boolean;
+	/** Larger context windows are on (`/extended-context`). */
+	extendedContextEnabled: boolean;
+	/** Computer use is loaded in this session (`/computer`). */
+	computerActive: boolean;
+	/** `dictation_start` can start: speech-to-text is on (`stt.enabled`) and, in offline mode, a `modelRoles.dictation` model matches the session provider. */
+	dictationAvailable: boolean;
 	/** `/slow` applies to the active model (flex tier on OpenAI/Google, low priority on Claude subscriptions). */
 	slowModeSupported: boolean;
 	/** `/slow` is on for the active model; always `false` when `slowModeSupported` is `false`. */
@@ -243,6 +253,10 @@ export interface RpcSessionState {
 	slowModeScope?: "session" | "global";
 	/** Usage-limit stage of the active model's account; absent outside wrap-up and low priority. */
 	usageLimit?: UsageLimitState;
+	/** The advisor setting is on for this session, even when no advisor model resolved. */
+	advisorEnabled: boolean;
+	/** Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false. An entry with `model` has a live runtime attached (it can still report `error` or `quota_exhausted`); without `model` it cannot review. */
+	advisors: Array<Pick<AdvisorStatusOverviewEntry, "name" | "status" | "model">>;
 	tokensPerSecond: number | null;
 	messageCount: number;
 	queuedMessageCount: number;
@@ -686,13 +700,13 @@ export type RpcResponse =
 	  }
 	| { id?: string; type: "response"; command: "set_session_name"; success: true }
 	// Live voice
-	| { id?: string; type: "response"; command: "live_start"; success: true; data: { voice: string } }
+	| { id?: string; type: "response"; command: "live_start"; success: true; data: { voice?: string } }
 	| {
 			id?: string;
 			type: "response";
 			command: "live_connect";
 			success: true;
-			data: { voice: string; sdpAnswer: string };
+			data: { voice?: string; sdpAnswer: string };
 	  }
 	| { id?: string; type: "response"; command: "live_stop"; success: true }
 	| { id?: string; type: "response"; command: "live_mute"; success: true; data: { muted: boolean } }
@@ -879,15 +893,23 @@ export type RpcExtensionUIRequest =
 			markableCount?: number;
 			/** The select asks for a permission (such as a tool approval), not an answer. Omitted otherwise. */
 			approval?: boolean;
+			/** On a tool approval: the id of the tool call it gates. */
+			toolCallId?: string;
+			/** On a tool approval of a call dispatched from an eval cell or `bash` tool command: the id of that enclosing call. */
+			parentToolCallId?: string;
+			agentId?: string;
+			taskToolCallId?: string;
 			timeout?: number;
 	  }
-	| { type: "extension_ui_request"; id: string; method: "confirm"; title: string; message: string; timeout?: number }
+	| { type: "extension_ui_request"; id: string; method: "confirm"; title: string; message: string; timeout?: number; agentId?: string; taskToolCallId?: string }
 	| {
 			type: "extension_ui_request";
 			id: string;
 			method: "input";
 			title: string;
 			placeholder?: string;
+			agentId?: string;
+			taskToolCallId?: string;
 			timeout?: number;
 			secret?: boolean;
 	  }
@@ -898,6 +920,8 @@ export type RpcExtensionUIRequest =
 			title: string;
 			prefill?: string;
 			promptStyle?: boolean;
+			agentId?: string;
+			taskToolCallId?: string;
 	  }
 	/** Emitted only after the host opts in with `set_ask_dialog`. */
 	| {
@@ -908,7 +932,7 @@ export type RpcExtensionUIRequest =
 			timeout?: number;
 	  }
 	/** The whole HTML form of one `ui.formDialog` call (the `ask` tool or an extension); no opt-in is required. */
-	| { type: "extension_ui_request"; id: string; method: "form"; html: string; timeout?: number }
+	| { type: "extension_ui_request"; id: string; method: "form"; html: string; timeout?: number; agentId?: string; taskToolCallId?: string }
 	| { type: "extension_ui_request"; id: string; method: "cancel"; targetId: string }
 	| {
 			type: "extension_ui_request";

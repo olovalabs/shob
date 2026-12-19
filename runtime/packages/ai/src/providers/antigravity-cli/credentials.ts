@@ -24,7 +24,7 @@ export async function agyOAuthClient(): Promise<{ client_id: string; client_secr
 	const config = await file.json().catch(() => undefined);
 	const client = record(record(config)?.installed);
 	if (!nonempty(client?.client_id) || !nonempty(client?.client_secret)) {
-		throw invalid("Configure antigravity-cli-oauth.json in the OMP agent directory before using Antigravity CLI");
+		throw invalid("Configure antigravity-cli-oauth.json in the Shob agent directory before using Antigravity CLI");
 	}
 	return { client_id: client.client_id, client_secret: client.client_secret };
 }

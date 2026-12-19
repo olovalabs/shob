@@ -1043,6 +1043,9 @@ fn agent_slash_menu_filters_only_command_input() {
     };
     assert_eq!(names("/pl"), vec!["/plan", "/plugins"]);
     assert_eq!(names("/mcp"), vec!["/mcp"]);
+    assert_eq!(names("/rel"), vec!["/reload"]);
+    assert_eq!(names("/ref"), vec!["/refresh"]);
+    assert!(agent_slash_completions("/reload", &[], false).is_empty());
     assert!(agent_slash_completions("/mcp", &[], false).is_empty());
     assert_eq!(command_argument("/compact:keep paths", "/compact"), Some("keep paths"));
     assert_eq!(command_argument("/compactly", "/compact"), None);
@@ -1054,6 +1057,31 @@ fn agent_slash_menu_filters_only_command_input() {
     assert!(names("/unknown").is_empty());
     assert_eq!(names("@bro"), vec!["@browser"]);
     assert!(names("@browser open example.com").is_empty());
+}
+
+#[test]
+fn management_slash_opens_native_tabs_without_sending_a_prompt() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane_id = s.projects[0].sessions[0].panes[0].id;
+        s.set_chat_mode(pane_id, true, window, cx);
+        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        set_input_text(&input, "/runtime-settings".into(), window, cx);
+        s.submit_agent_prompt(pane_id, window, cx);
+        assert!(input.read(cx).value().is_empty());
+    });
+    cx.draw_frame().unwrap();
+    let usage = cx.debug_bounds("manage-tab-usage").unwrap().center();
+    cx.simulate_mouse_move(usage, None, gpui::Modifiers::none());
+    cx.simulate_click(usage, gpui::Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("manage-refresh").is_some());
+    state.read_with(&cx, |s, _| {
+        let chat = &s.projects[0].sessions[0].panes[0].chat;
+        assert!(!chat.running && chat.bridge.is_none());
+        assert!(chat.messages.is_empty());
+    });
 }
 
 #[test]

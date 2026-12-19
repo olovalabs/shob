@@ -91,6 +91,7 @@ export async function rpc(args: string[]): Promise<void> {
 			select: (...args) => ui.select(...args),
 			confirm: (...args) => ui.confirm(...args),
 			editor: (...args) => ui.editor(...args),
+			formDialog: (...args) => ui.formDialog!(...args),
 		},
 	};
 	const created = await createAgentSession({
@@ -109,6 +110,7 @@ export async function rpc(args: string[]): Promise<void> {
 		additionalExtensionPaths: values.extension,
 		skillPaths: values.skill,
 		noContextFiles: values["no-context-files"],
+		promptFiles: values["no-context-files"] ? undefined : {},
 		hasUI: true,
 		allowSessionModelFallback: false,
 		settingsApproval: false,
@@ -130,7 +132,7 @@ export async function rpc(args: string[]): Promise<void> {
 		await session.dispose();
 		throw new Error(created.modelFallbackMessage ?? "Unknown model");
 	}
-	// LSP is discoverable/mounted into bash by Shob's default TUI setup. Keep
+	// LSP is mounted into bash by the default tool configuration. Keep
 	// it top-level in desktop chat so both Build and Plan emit its typed result,
 	// without altering the rest of the tool command configuration.
 	const mounted = session.getMountedToolCommandNames();

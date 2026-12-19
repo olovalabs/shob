@@ -43,6 +43,63 @@ fn agent_form_preserves_prechecked_boxes_and_ignores_disabled_clicks() {
 
 #[cfg(test)]
 #[test]
+fn runtime_approval_requires_a_choice_and_explicit_confirmation() {
+    use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
+    use gpui::{Modifiers, VisualContext};
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let (mut request, reply) = agent_interaction::request(
+        "Allow write?".into(),
+        Some("file.txt".into()),
+        vec![agent_interaction::Field {
+            label: "Choose one".into(),
+            kind: Kind::Single,
+            options: vec![
+                "Approve this file".into(),
+                "Approve once".into(),
+                "Deny".into(),
+            ],
+            required: true,
+            custom: false,
+        }],
+        true,
+    );
+    request.allow_session = false;
+    request.agent_id = Some("Writer".into());
+    request.task_tool_call_id = Some("launch".into());
+    request.tool_call_id = Some("inner".into());
+    request.parent_tool_call_id = Some("outer".into());
+    cx.update_window_entity(&state, |app, _, cx| {
+        let chat = &mut app.projects[0].sessions[0].panes[0].chat;
+        chat.active = true;
+        chat.running = true;
+        chat.requests.push_back(request);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-request-worker").is_some());
+    assert!(cx.debug_bounds("agent-request-task-call").is_some());
+    assert!(cx.debug_bounds("agent-request-call").is_some());
+    assert!(cx.debug_bounds("agent-request-parent-call").is_some());
+    assert!(cx.debug_bounds("agent-request-allow").is_none());
+    assert!(cx.debug_bounds("agent-request-session").is_none());
+    for selector in ["agent-request-submit", "agent-request-choice-0-0"] {
+        let point = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(point, Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(reply.is_empty());
+    }
+    let point = cx.debug_bounds("agent-request-submit").unwrap().center();
+    cx.simulate_click(point, Modifiers::none());
+    let Ok(Response::Submit(data)) = reply.try_recv() else {
+        panic!("approval choice was not submitted");
+    };
+    assert_eq!(data[0]["value"], "Approve this file");
+}
+
+#[cfg(test)]
+#[test]
 fn agent_approval_diff_review_never_answers_until_an_explicit_decision() {
     use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
     use gpui::{Modifiers, VisualContext};
@@ -109,6 +166,7 @@ fn agent_inline_worker_approvals_survive_cancellation_and_replacement() {
                     id: "Reviewer".into(),
                     title: "Reviewer".into(),
                     status: "running".into(),
+                    detached: false,
                     activity: None,
                     transcript: None,
                     result: None,
@@ -269,7 +327,10 @@ impl AppState {
                 .iter()
                 .map(|field| FieldDraft {
                     input: (field.custom
-                        || matches!(field.kind, Kind::Text | Kind::Editor(_) | Kind::FormText(_)))
+                        || matches!(
+                            field.kind,
+                            Kind::Text | Kind::Secret | Kind::Editor(_) | Kind::FormText(_)
+                        ))
                     .then(|| {
                         cx.new(|cx| {
                             let input = InputState::new(window, cx);
@@ -280,6 +341,7 @@ impl AppState {
                                     .default_value(prefill.clone()),
                                 Kind::Single => input.placeholder("Or write your own response"),
                                 Kind::Text => input.placeholder("Type your answer"),
+                                Kind::Secret => input.masked(true).placeholder("Type your answer"),
                                 Kind::FormText(text) => {
                                     let input = input
                                         .masked(text.input_type == "password")
@@ -308,6 +370,32 @@ impl AppState {
             }
         });
         let mut content = div().w_full().min_w_0().flex().flex_col().gap(px(9.0));
+        for (key, label, value) in [
+            ("agent-request-worker", "Worker", &request.agent_id),
+            (
+                "agent-request-task-call",
+                "Task call",
+                &request.task_tool_call_id,
+            ),
+            (
+                "agent-request-parent-call",
+                "Parent call",
+                &request.parent_tool_call_id,
+            ),
+            ("agent-request-call", "Tool call", &request.tool_call_id),
+        ] {
+            if let Some(value) = value {
+                content = content.child(
+                    approval_text(
+                        div().text_color(tokens.text_secondary),
+                        key,
+                        format!("{label}: {value}").into(),
+                        accessible,
+                    )
+                    .debug_selector(move || key.into()),
+                );
+            }
+        }
         let mut switch = None;
         let mut preview = request.diff.as_ref();
         if preview.is_some() && request.detail.is_some() {
@@ -384,6 +472,28 @@ impl AppState {
                         let draft = draft.clone();
                         let selected = !custom && state.choices.contains(&option);
                         let disabled = matches!(&field.kind, Kind::FormChoice(choice) if choice.disabled(option));
+                        let choose = move |window: &mut Window, cx: &mut App| {
+                            draft.update(cx, |draft, cx| {
+                                let field = &mut draft.fields[index];
+                                if multiple {
+                                    if let Some(at) = field.choices.iter().position(|&i| i == option) {
+                                        field.choices.remove(at);
+                                    } else {
+                                        field.choices.push(option);
+                                    }
+                                } else {
+                                    field.choices.clear();
+                                    if let Some(input) = &field.input {
+                                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                                    }
+                                    if !selected {
+                                        field.choices.push(option);
+                                    }
+                                }
+                                draft.error = None;
+                                cx.notify();
+                            });
+                        };
                         div()
                             .id(("agent-request-choice", (index << 16) | option))
                             .debug_selector(move || {
@@ -426,33 +536,17 @@ impl AppState {
                                         (option + 1).to_string()
                                     }),
                             )
-                            .child(label)
-                            .when(!disabled, |row| {
-                                row.on_click(move |_, window, cx| {
-                                    draft.update(cx, |draft, cx| {
-                                        let field = &mut draft.fields[index];
-                                        if multiple {
-                                            if let Some(at) = field.choices.iter().position(|&i| i == option) {
-                                                field.choices.remove(at);
-                                            } else {
-                                                field.choices.push(option);
-                                            }
-                                        } else {
-                                            field.choices.clear();
-                                            if let Some(input) = &field.input {
-                                                input.update(cx, |input, cx| {
-                                                    input.set_value("", window, cx)
-                                                });
-                                            }
-                                            if !selected {
-                                                field.choices.push(option);
-                                            }
-                                        }
-                                        draft.error = None;
-                                        cx.notify();
-                                    });
-                                })
+                            .when(accessible && !disabled, |row| {
+                                let choose = choose.clone();
+                                row.role(gpui::Role::RadioButton)
+                                    .aria_label(label.clone())
+                                    .aria_selected(selected)
+                                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                                        choose(window, cx);
+                                    })
                             })
+                            .child(label)
+                            .when(!disabled, |row| row.on_click(move |_, window, cx| choose(window, cx)))
                     }),
                 );
                 row = row.child(choices);
@@ -528,11 +622,11 @@ impl AppState {
         );
         let submit = |draft: Entity<Draft>| {
             let panel_focus = panel_focus.clone();
-            cx.listener(move |this, _, window, cx| {
+            cx.listener(move |this, _: &(), window, cx| {
                 this.submit_agent_request(owner_id, id, &draft, &panel_focus, window, cx);
             })
         };
-        if request.approval {
+        if request.binary_approval() {
             if request.allow_session {
                 actions = actions.child(
                     action(
@@ -554,6 +648,7 @@ impl AppState {
                 .primary(),
             );
         } else {
+            let title = if approval { "Confirm choice" } else { "Send" };
             actions = actions.child(
                 div()
                     .id("agent-request-submit-container")
@@ -562,8 +657,21 @@ impl AppState {
                         Button::new("agent-request-submit")
                             .small()
                             .primary()
-                            .label("Send")
-                            .on_click(submit(draft.clone())),
+                            .label(title)
+                            .when(accessible, |button| {
+                                let invoke = submit(draft.clone());
+                                button
+                                    .role(gpui::Role::Button)
+                                    .aria_label(title)
+                                    .on_a11y_action(
+                                        gpui::AccessibleAction::Click,
+                                        move |_, window, cx| invoke(&(), window, cx),
+                                    )
+                            })
+                            .on_click({
+                                let invoke = submit(draft.clone());
+                                move |_, window, cx| invoke(&(), window, cx)
+                            }),
                     ),
             );
         }
@@ -769,7 +877,7 @@ impl AppState {
         let Some(request) = self
             .pane_ref(pane_id)
             .and_then(|pane| pane.chat.requests.front())
-            .filter(|request| !request.approval && request.id == id)
+            .filter(|request| !request.binary_approval() && request.id == id && request.alive())
         else {
             return;
         };
@@ -809,7 +917,12 @@ impl AppState {
         if !pane.chat.requests.front().is_some_and(|request| {
             request.id == id
                 && request.alive()
-                && (!matches!(response, Response::AllowSession) || request.allow_session)
+                && match &response {
+                    Response::AllowOnce => request.binary_approval(),
+                    Response::AllowSession => request.binary_approval() && request.allow_session,
+                    Response::Submit(_) => !request.binary_approval(),
+                    Response::Deny => true,
+                }
         }) {
             return;
         }

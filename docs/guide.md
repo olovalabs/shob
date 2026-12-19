@@ -337,7 +337,7 @@ Use `/compact` between turns in an active native conversation to summarize older
 
 Use `/pin` or `/unpin` for sidebar pins, `/rename` to edit a thread title, `/retry` to reopen interrupted work, and `/move` to choose a working folder. In native chat `/fork` and `/btw` open related threads with recent context, not a copy of the entire runtime session tree.
 
-Use `/tools`, `/session`, `/jobs`, `/usage`, `/todo`, `/plugins`, and `/mcp help` for native session controls. `/reload-plugins` refreshes skills and commands; start a new chat to reload extension hooks and tools.
+Use `/tools`, `/session`, `/jobs`, `/usage`, `/todo`, `/plugins`, and `/mcp help` for native session controls. `/reload` (or `/refresh`) replaces `/reload-plugins` and applies context changes immediately. Add `tree` to include live subagents or `keep` to defer changes until the prompt cache refreshes. Start a new chat to reload extension hooks and tools.
 
 Shob automatically prepares the focused new native chat in every project. Extensions and MCP servers can start before you send a message, so open chats only in projects you trust. Shob discards the unused worker after two minutes without input. On Linux x86-64, Shob also loads the runtime for saved chats without opening the session until you send a message.
 
@@ -347,7 +347,11 @@ While Shob is working in native chat, use `/follow-up your message` to queue one
 
 Use `/queue`, `->` or `=>` followed by plain text or a sequential list (`1.`, `2.` on separate lines) for the editable queue. Idle chats start the first item immediately. Alt+Up or Shift+Up returns the last local item to the composer. Queue lists accept up to 16 messages and 64 KiB in total, without attachments or slash commands.
 
-`/switch` opens a chat-only model picker; `/model` changes the shared default. `/quick` toggles reduced reasoning. In native chat `/fast`, `/ultrafast` and `/slow` request provider service tiers instead; support and billing depend on the model.
+`/switch` opens a chat-only model picker; `/model` changes the shared default. `/quick` toggles reduced reasoning without changing the service tier. In connected native chat the model picker shows whether Fast is available or in use. `/fast`, `/ultrafast` and `/slow` request provider service tiers; support and billing depend on the model.
+
+Use `/manage` to open native agent controls. Its tabs cover memory, skills, MCP, runtime settings, plugins, checkpoints, usage, goals, voice and desktop access. Open a tab directly with `/runtime-settings`, `/plugins`, `/mcp`, `/history`, `/usage`, `/goal`, `/live`, or `/desktop`. From a disconnected chat, use **Refresh** to connect without sending a prompt.
+
+**History** branches from a saved checkpoint into a separate native thread, leaving the original intact. The composer’s `/fork` still starts a related thread with a bounded reference to recent context. **Usage** shows the current session’s recorded costs and token counts; provider quota data has its own refresh and may be unavailable. **Runtime settings** edits supported runtime preferences, not Shob’s appearance, and never accepts credentials.
 
 Native chat inherits the bundled Shob runtime defaults and reads existing global and project configuration automatically. `/settings` opens Shob’s desktop settings. Sign-ins stay under provider authentication.
 

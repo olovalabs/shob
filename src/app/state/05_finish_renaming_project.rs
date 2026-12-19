@@ -1434,8 +1434,16 @@ impl AppState {
         let Some(Ok(diff)) = view.result.as_ref() else {
             return;
         };
-        let root = diff.root.clone();
         view.file_request += 1;
+        if let Some(media) = file_preview::media_viewer(&diff.root, &path, cx) {
+            view.file_view = Some(ReadOnlyFile {
+                path,
+                state: ReadOnlyFileState::Media(media),
+            });
+            cx.notify();
+            return;
+        }
+        let root = diff.root.clone();
         let request = view.file_request;
         view.file_view = Some(ReadOnlyFile {
             path: path.clone(),

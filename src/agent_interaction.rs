@@ -15,6 +15,7 @@ pub(crate) struct Field {
 #[derive(Clone)]
 pub(crate) enum Kind {
     Text,
+    Secret,
     Editor(String),
     Single,
     FormText(Box<form::Text>),
@@ -32,6 +33,11 @@ pub(crate) enum Response {
 
 pub(crate) struct Request {
     pub id: u64,
+    // Display metadata only. Identical tool IDs can be live in different agents.
+    pub agent_id: Option<gpui::SharedString>,
+    pub task_tool_call_id: Option<gpui::SharedString>,
+    pub tool_call_id: Option<gpui::SharedString>,
+    pub parent_tool_call_id: Option<gpui::SharedString>,
     pub title: String,
     pub detail: Option<gpui::SharedString>,
     pub diff: Option<std::sync::Arc<crate::chat_diff::Preview>>,
@@ -43,6 +49,47 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    pub fn identify_tool(&mut self, record: &Value) -> Result<(), &'static str> {
+        let read_id = |key: &str| {
+            record
+                .get(key)
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|id| {
+                            id.len() <= 1024
+                                && !id.trim().is_empty()
+                                && !id.chars().any(|ch| {
+                                    ch.is_control()
+                                        || matches!(ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                                })
+                        })
+                        .ok_or("Invalid tool call identifier")
+                })
+                .transpose()
+        };
+        let id = read_id("toolCallId")?;
+        let parent = read_id("parentToolCallId")?;
+        if parent.is_some() && id.is_none() {
+            return Err("Missing nested tool call identifier");
+        }
+        let agent = read_id("agentId")?;
+        let task = read_id("taskToolCallId")?;
+        self.agent_id = agent.map(Into::into);
+        self.task_tool_call_id = task.map(Into::into);
+        self.tool_call_id = id.map(Into::into);
+        self.parent_tool_call_id = parent.map(Into::into);
+        Ok(())
+    }
+
+    pub fn binary_approval(&self) -> bool {
+        self.approval && self.fields.is_empty()
+    }
+
+    pub fn is_child(&self) -> bool {
+        self.agent_id.is_some()
+    }
+
     pub fn alive(&self) -> bool {
         !self.reply.is_closed()
     }
@@ -92,6 +139,10 @@ pub(crate) fn request(
     (
         Request {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            agent_id: None,
+            task_tool_call_id: None,
+            tool_call_id: None,
+            parent_tool_call_id: None,
             title,
             detail: detail.map(Into::into),
             diff: None,
@@ -111,15 +162,15 @@ pub(crate) fn update_requests(
 ) -> bool {
     let previous = queue.len();
     queue.retain(Request::alive);
-    let changed = previous != queue.len() || !incoming.is_empty();
-    queue.extend(incoming);
-    changed
+    let live = queue.len();
+    queue.extend(incoming.into_iter().filter(Request::alive));
+    previous != live || live != queue.len()
 }
 
 pub(crate) fn field_value(field: &Field, text: &str, choices: &[usize]) -> Result<Value, String> {
     let answer = match &field.kind {
         Kind::Editor(_) => json!(text),
-        Kind::Text if !field.required || !text.trim().is_empty() => json!(text),
+        Kind::Text | Kind::Secret if !field.required || !text.trim().is_empty() => json!(text),
         Kind::Single if field.custom && !text.trim().is_empty() => json!(text.trim()),
         Kind::Single => json!(choices.first().and_then(|&index| field.options.get(index))),
         Kind::FormText(input) => input

@@ -1,11 +1,9 @@
 /**
- * Hyperlink targets for local files: a plain `file:` URI, VS Code's
- * `vscode://file/<path>:<line>:<col>` form, or a remote handler configured with
+ * Hyperlink targets for local files: a plain `file:` URI or a remote handler configured with
  * `PI_LINK_SCHEME`/`PI_LINK_HOST` (a desktop app opening files on this host).
  */
 import * as os from "node:os";
 import * as url from "node:url";
-import type { TerminalId } from "@shob/text-ui/driver/caps/identity";
 import { logger } from "@shob/utils";
 
 /** A remote file-link handler: links become `<scheme>://<host><path>?line=&col=`. */
@@ -84,45 +82,6 @@ export function tryFileUri(filePath: string, opts?: FileUriOptions): string | un
 		const query = position.size ? `?${position}` : "";
 		return `${target.scheme}://${target.host}${targetPath}${query}`;
 	} catch {
-		return undefined;
-	}
-}
-
-/**
- * The OSC 8 target for a file path on `terminalId`.
- *
- * A `file:` URI handed to an editor has to be a plain path: JVM language
- * servers reject a query or fragment outright, and VS Code reads the query as
- * part of the resource identity (#12109). The VS Code family instead navigates
- * the documented `vscode://file/<path>:<line>:<col>` form; everywhere else the
- * plain `file:` URI is right, with the location left in the visible text. A
- * configured remote handler takes precedence and receives optional `line`/`col`
- * query parameters.
- *
- * Returns `undefined` when `filePath` cannot be encoded — a malformed UNC
- * target on the `file:` branch, or a lone surrogate on the `vscode://` branch.
- */
-export function fileUriForTerminal(
-	filePath: string,
-	opts: { line?: number; col?: number } | undefined,
-	terminalId: TerminalId,
-): string | undefined {
-	if (linkTarget() || terminalId !== "vscode") return tryFileUri(filePath, opts);
-	// vscode:// takes a filesystem path with forward slashes. Encode each
-	// segment independently so separators and a Windows drive colon stay
-	// structural while reserved bytes in file names cannot become URI syntax.
-	try {
-		const asPath = filePath.replace(/\\/gu, "/");
-		const encodedPath = asPath
-			.split("/")
-			.map((segment, index) => (index === 0 && /^[a-z]:$/iu.test(segment) ? segment : encodeURIComponent(segment)))
-			.join("/");
-		const position =
-			opts?.line === undefined ? "" : opts.col === undefined ? `:${opts.line}` : `:${opts.line}:${opts.col}`;
-		return `vscode://file${encodedPath.startsWith("/") ? "" : "/"}${encodedPath}${position}`;
-	} catch {
-		// `encodeURIComponent` throws URIError on a lone surrogate, which a
-		// model-authored path can carry; the row keeps its text and loses the link.
 		return undefined;
 	}
 }

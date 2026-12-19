@@ -7,7 +7,7 @@
     },
     "packages/agent": {
       "name": "@shob/agent-core",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/ai": "catalog:",
         "@shob/catalog": "catalog:",
@@ -20,7 +20,7 @@
     },
     "packages/ai": {
       "name": "@shob/ai",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/types": "catalog:",
         "@shob/catalog": "catalog:",
@@ -31,7 +31,7 @@
     },
     "packages/catalog": {
       "name": "@shob/catalog",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/types": "catalog:",
         "@shob/utils": "catalog:",
@@ -39,7 +39,7 @@
     },
     "packages/coding-agent": {
       "name": "@shob/coding-agent",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@babel/parser": "catalog:",
         "@shob/stats": "catalog:",
@@ -62,7 +62,7 @@
     },
     "packages/memory": {
       "name": "@shob/memory",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/ai": "catalog:",
         "@shob/catalog": "catalog:",
@@ -80,15 +80,15 @@
     },
     "packages/natives": {
       "name": "@shob/natives",
-      "version": "19.6.0",
+      "version": "19.8.4",
     },
     "packages/types": {
       "name": "@shob/types",
-      "version": "19.6.0",
+      "version": "19.8.4",
     },
     "packages/snapcompact": {
       "name": "@shob/snapcompact",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/types": "catalog:",
         "@shob/ai": "catalog:",
@@ -100,7 +100,7 @@
     },
     "packages/stats": {
       "name": "@shob/stats",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/ai": "catalog:",
         "@shob/catalog": "catalog:",
@@ -109,7 +109,7 @@
     },
     "packages/tui": {
       "name": "@shob/text-ui",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/natives": "catalog:",
         "@shob/utils": "catalog:",
@@ -118,7 +118,7 @@
     },
     "packages/utils": {
       "name": "@shob/utils",
-      "version": "19.6.0",
+      "version": "19.8.4",
       "dependencies": {
         "@shob/types": "catalog:",
         "@shob/natives": "catalog:",
@@ -126,7 +126,7 @@
     },
     "packages/wire": {
       "name": "@shob/wire",
-      "version": "19.6.0",
+      "version": "19.8.4",
     },
   },
   "patchedDependencies": {
@@ -134,17 +134,17 @@
   },
   "catalog": {
     "@babel/parser": "^8.1.3",
-    "@shob/stats": "19.6.0",
-    "@shob/types": "19.6.0",
-    "@shob/agent-core": "19.6.0",
-    "@shob/ai": "19.6.0",
-    "@shob/catalog": "19.6.0",
-    "@shob/memory": "19.6.0",
-    "@shob/natives": "19.6.0",
-    "@shob/text-ui": "19.6.0",
-    "@shob/utils": "19.6.0",
-    "@shob/wire": "19.6.0",
-    "@shob/snapcompact": "19.6.0",
+    "@shob/stats": "19.8.4",
+    "@shob/types": "19.8.4",
+    "@shob/agent-core": "19.8.4",
+    "@shob/ai": "19.8.4",
+    "@shob/catalog": "19.8.4",
+    "@shob/memory": "19.8.4",
+    "@shob/natives": "19.8.4",
+    "@shob/text-ui": "19.8.4",
+    "@shob/utils": "19.8.4",
+    "@shob/wire": "19.8.4",
+    "@shob/snapcompact": "19.8.4",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/context-async-hooks": "3.1.1",
     "puppeteer-core": "25.18.1",

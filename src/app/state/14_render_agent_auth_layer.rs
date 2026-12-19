@@ -366,11 +366,14 @@ impl AppState {
         let reasoning = reasoning_model.and_then(|model| {
             self.render_picker_effort(pane_id, chat, model, auth, cx)
         });
+        let service = reasoning_model.filter(|model| !model.is_acp() && self.bot_form.is_none())
+            .map(|model| self.render_picker_fast(pane_id, chat, model, cx));
         let list_height = (row_height * model_count as f32 + px(8.0))
             .max(px(80.0))
             .min(px(200.0).min(viewport_height * 0.4));
         let height = (px(MODEL_PICKER_CHROME)
             + list_height
+            + if service.is_some() { px(31.0) } else { px(0.0) }
             + if reasoning.is_some() {
                 px(MODEL_PICKER_EFFORT_HEIGHT)
             } else {
@@ -840,9 +843,96 @@ impl AppState {
                         .child(error.clone()),
                 )
             })
+            .children(service)
             .children(reasoning)
             .into_any_element();
         (panel, height)
+    }
+
+    fn render_picker_fast(
+        &self,
+        pane_id: usize,
+        chat: &PaneChat,
+        model: &agent_auth::AgentModel,
+        cx: &Context<Self>,
+    ) -> Div {
+        let selector = agent_model_selector(model);
+        let state = chat.bridge.as_ref()
+            .and_then(|bridge| bridge.native_fast_mode(&selector));
+        let (label, action) = match state {
+            Some(state) if state.active && !state.supported && !state.enabled => ("Provider-managed priority", None),
+            Some(state) if state.active && !state.supported => ("Current model controls priority", Some(false)),
+            Some(state) if state.active => ("Priority service active", Some(false)),
+            Some(state) if state.enabled => ("Fast saved, not active", Some(false)),
+            Some(state) if state.supported => ("Standard service", Some(true)),
+            Some(_) => ("Fast unavailable", None),
+            None => ("Connect chat to check", None),
+        };
+        div().h(px(31.)).px(px(10.)).flex().items_center().gap(px(6.)).flex_shrink_0()
+            .border_t_1().border_color(self.tokens(cx).card_border)
+            .child(div().text_sm().text_color(self.tokens(cx).text_secondary).child(label))
+            .when_some(action, |el, enable| el.child(
+                Button::new(("picker-service-tier", pane_id)).small().outline()
+                    .label(if enable { "Enable Fast" } else { "Disable Fast" })
+                    .disabled(chat.running || chat.auth_refresh_pending)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_picker_fast(pane_id, selector.clone(), enable, window, cx);
+                    })),
+            ))
+    }
+
+    fn set_picker_fast(
+        &mut self,
+        pane_id: usize,
+        selector: String,
+        enable: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let choice = enable.then(|| window.prompt(
+            gpui::PromptLevel::Warning,
+            "Enable priority service?",
+            Some("Priority service can increase provider charges. Quick reasoning is a separate setting."),
+            &[gpui::PromptButton::Cancel("Cancel".into()), gpui::PromptButton::Ok("Enable Fast".into())],
+            cx,
+        ));
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Some(choice) = choice && choice.await.ok() != Some(1) {
+                return;
+            }
+            let request = owner.update(cx, |state, _| {
+                let pane = state.pane_ref(pane_id)?;
+                if pane.chat.running || pane.chat.auth_refresh_pending
+                    || pane.chat.selected_model.as_ref().map(agent_model_selector).as_deref() != Some(&selector)
+                {
+                    return None;
+                }
+                let bridge = pane.chat.bridge.as_ref()?;
+                let fast = bridge.native_fast_mode(&selector)?;
+                if fast.enabled == enable || (enable && !fast.supported) {
+                    return None;
+                }
+                Some(bridge.agent_query(serde_json::json!({
+                    "type":"set_fast_mode", "enabled":enable, "modelSelector":selector,
+                })))
+            }).ok().flatten();
+            let Some(request) = request else { return; };
+            let result = match request {
+                Ok(reply) => smol::future::race(
+                    async { reply.recv().await.unwrap_or_else(|_| Err("The agent disconnected.".into())) },
+                    async {
+                        smol::Timer::after(std::time::Duration::from_secs(10)).await;
+                        Err("The agent did not confirm the service tier.".into())
+                    },
+                ).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                let _ = cx.update(|window, cx| window.push_notification(
+                    Notification::new().message(error).with_type(NotificationType::Error), cx,
+                ));
+            }
+        }).detach();
     }
 
     fn render_picker_provider_icon(
@@ -1096,7 +1186,7 @@ impl AppState {
                         .cursor_pointer()
                         .opacity(if chat.fast_mode { 1.0 } else { 0.55 })
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Toggle Fast mode")
+                            gpui_component::tooltip::Tooltip::new("Quick: reduce reasoning effort")
                                 .build(window, cx)
                         })
                         .on_mouse_down(

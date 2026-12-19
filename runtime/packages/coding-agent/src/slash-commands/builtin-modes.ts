@@ -1,5 +1,6 @@
 import { feedback } from "../modes/view-model/chrome/status-notice";
 import type { Api, Model } from "@shob/ai";
+import { serviceTierFamily } from "@shob/ai/types";
 import { errorMessage, prompt } from "@shob/utils";
 import {
 	formatModelString,
@@ -121,14 +122,13 @@ function speedToggle(name: "fast" | "ultrafast", description: string): SlashComm
 				const legacyUltra = name === "fast" && arg === "ultra";
 				const ultra = name === "ultrafast" || legacyUltra;
 				const tier = legacyUltra ? "Ultrafast" : label;
-				const ultrafastEnabled = session.isUltrafastModeEnabled();
+				const model = session.model;
 				const enabled = speedTierEnabled(session, ultra);
 				const enable = toggleTarget(legacyUltra ? "on" : arg, enabled);
 				if (enable === undefined) return undefined;
 				const applied = ultra
-					? (!enable && !ultrafastEnabled) || session.setUltrafastMode(enable)
+					? (!enable && (!model || serviceTierFamily(model) !== "openai")) || session.setUltrafastMode(enable)
 					: session.setFastMode(enable);
-				const model = session.model;
 				if (!applied) {
 					let error = `${tier} is unavailable for ${model?.id ?? "the current model"}.`;
 					if (ultra && model && realizesServiceTierSetting("priority", model)) {
@@ -216,7 +216,7 @@ export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 	{
 		name: "security",
 		icon: "shield",
-		description: "Plan, run, inspect, import, and compare OMP-native security scans",
+		description: "Plan, run, inspect, import, and compare native security scans",
 		allowArgs: true,
 		acpInputHint: "<plan|scan|status|cancel|scans|show|import|export|validate|compare|disposition>",
 		subcommands: subcommands({
@@ -228,7 +228,7 @@ export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 			show: "Render a scan or security:// resource",
 			import: "Import SARIF or a Codex Security bundle",
 			export: "Export a canonical bundle, SARIF, or report",
-			validate: "Validate one finding with OMP-native tools",
+			validate: "Validate one finding with native tools",
 			compare: "Compare finding lineage across two scans",
 			disposition: "Set a finding disposition with rationale",
 		}),

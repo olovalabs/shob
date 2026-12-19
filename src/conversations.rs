@@ -359,7 +359,7 @@ impl Log {
                 | AgentEvent::ToolDraftAbandoned { .. }
                 | AgentEvent::NativePlanState { .. }
                 | AgentEvent::NativePlanError(_)
-        ) || matches!(event, AgentEvent::ToolDetails { diagnostics, .. } if diagnostics.is_empty())
+        ) || matches!(event, AgentEvent::ToolDetails { diagnostics, structured: None, .. } if diagnostics.is_empty())
             || matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
             || matches!(event, AgentEvent::Codemode { report, .. } if report.elapsed_ms.is_none())
         {
@@ -545,11 +545,13 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
         AgentEvent::ToolDetails {
             tool_id,
             diagnostics,
+            structured,
             ..
         } => AgentEvent::ToolDetails {
             tool_id: tool_id.clone(),
             diagnostics: diagnostics.clone(),
-            image: None,
+            structured: structured.clone(),
+            images: Vec::new(),
         },
         AgentEvent::WorkerEvent { .. }
         | AgentEvent::WorkerPrompt(_)
@@ -570,6 +572,7 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
                     id: worker.id.clone(),
                     title: worker.title.clone(),
                     status: worker.status.clone(),
+                    detached: false,
                     activity: worker.activity.clone(),
                     transcript: worker.transcript.clone(),
                     result: worker
@@ -1084,7 +1087,7 @@ fn read_snapshot(file: &mut File, len: u64, max_bytes: u64) -> io::Result<String
 fn normalize_replay(messages: &mut [Arc<ChatMessage>]) {
     for message in messages {
         debug_assert!(!message.streaming && message.stream.is_none());
-        crate::subagent_chat::interrupt_workers(message);
+        crate::subagent_chat::interrupt_workers(message, true);
         if message
             .tool
             .as_ref()

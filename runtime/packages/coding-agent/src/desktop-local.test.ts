@@ -24,11 +24,11 @@ function fixture() {
 			events.push("list");
 			return [window];
 		},
-		axQuery: async (target, query) => {
+		axFind: async (target, query) => {
 			events.push("query");
 			expect(target).toBe(window.id);
 			expect(query).toEqual({ role: "button", limit: 16 });
-			return [button];
+			return { nodes: [button], complete: true };
 		},
 		raiseWindow: async id => {
 			events.push("raise " + id);
@@ -94,8 +94,49 @@ test("editable fields, raw errors and invalid selectors are never shown or focus
 	expect((await run({ action: "inspect", key })).message).not.toContain("Find next");
 	expect((await run({ action: "focus", key, control: "Find next" })).message).toMatch(/Invalid/);
 	expect(events).not.toContain("raise " + window.id);
-	session.axQuery = async () => { throw Error("PRIVATE"); };
+	session.axFind = async () => ({ nodes: [], complete: false });
+	expect((await run({ action: "inspect", key })).message).toMatch(/incomplete/i);
+	session.axFind = async () => { throw Error("PRIVATE"); };
 	expect((await run({ action: "inspect", key })).message).not.toContain("PRIVATE");
+});
+
+test("a protected screen while listing or selecting cannot leak titles or start an AX query", async () => {
+	const { session, events, run, list, window } = fixture();
+	const key = await list();
+	session.listWindows = async () => {
+		session.screenState.displayAsleep = true;
+		return [window];
+	};
+	expect((await run({ action: "windows" })).windows).toBeUndefined();
+	session.screenState.displayAsleep = false;
+	await run({ action: "inspect", key });
+	expect(events).not.toContain("query");
+});
+
+test("reused native ids and stale panel authorization cannot raise a window", async () => {
+	const { session, events, run, list, window } = fixture();
+	const key = await list();
+	session.listWindows = async () => [window, { ...window, title: "Other target" }];
+	await run({ action: "focus", key });
+	let current = true;
+	session.listWindows = async () => {
+		current = false;
+		return [window];
+	};
+	await runLocalDesktop({ action: "focus", key }, () => session, () => current);
+	expect(events).not.toContain("raise " + window.id);
+});
+
+test("panel permission check never lists windows or exposes display addresses", async () => {
+	const { session, events, run } = fixture();
+	session.capabilities.displayServer = "PRIVATE";
+	expect((await run({ action: "check" })).message).toMatch(/Invalid/);
+	const result = await runLocalDesktop({ action: "check" }, () => session, () => true);
+	expect(result.access).toEqual({ backend: "x11", ax: true, focus: true });
+	expect(JSON.stringify(result)).not.toContain("PRIVATE");
+	expect(events).toEqual(["close"]);
+	session.capabilities.secureInput = true;
+	expect((await runLocalDesktop({ action: "check" }, () => session, () => true)).access).toBeUndefined();
 });
 
 test("an ambiguous dispatch is observed once and never repeated", async () => {

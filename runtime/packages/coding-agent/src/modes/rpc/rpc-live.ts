@@ -14,7 +14,10 @@ import type { RpcLiveFrame } from "./rpc-types";
 export const RPC_LIVE_LEVELS_INTERVAL_MS = 100;
 
 /** The controller surface the RPC bridge drives. */
-export type RpcLiveSession = Pick<LiveSessionController, "start" | "stop" | "toggleMute" | "muted" | "sdpAnswer">;
+export type RpcLiveSession = Pick<LiveSessionController, "start" | "stop" | "toggleMute" | "muted" | "sdpAnswer"> &
+	Partial<Pick<LiveSessionController, "endedIdleAfterMinutes">>;
+
+type LiveOutput = (frame: RpcLiveFrame, idleMinutes?: number) => void;
 
 /** Builds the controller for one live session; tests substitute a fake. */
 export type RpcLiveSessionFactory = (options: LiveSessionControllerOptions) => RpcLiveSession;
@@ -23,13 +26,14 @@ export type RpcLiveSessionFactory = (options: LiveSessionControllerOptions) => R
 export interface RpcLiveStartOptions {
 	voice?: string;
 	instructions?: string;
+	route?: LiveSessionControllerOptions["route"];
 	/** Caller-owned WebRTC offer (`live_connect`); the result then carries the SDP answer. */
 	sdpOffer?: string;
 }
 
-/** A started live session: the voice in use, plus the SDP answer for an `sdpOffer` session. */
+/** A started live session: the voice requested (absent: the account's), plus the SDP answer for an `sdpOffer` session. */
 export interface RpcLiveStartResult {
-	voice: string;
+	voice?: string;
 	sdpAnswer?: string;
 }
 
@@ -52,7 +56,7 @@ export class RpcLiveBridge {
 	/** Set from construction until the controller has fully stopped (connecting, active, closing). */
 	#controller: RpcLiveSession | undefined;
 	#closing: Promise<void> | undefined;
-	#pendingLevels: { input: number; output: number } | undefined;
+	#pendingLevels: { input: number; output: number; emit: LiveOutput } | undefined;
 	#levelsTimer: NodeJS.Timeout | undefined;
 	#lastLevelsAt = Number.NEGATIVE_INFINITY;
 
@@ -74,7 +78,7 @@ export class RpcLiveBridge {
 	}
 
 	/** Connects a live session and resolves once it is recording (or, with `sdpOffer`, once the call is signaled). */
-	async start(options: RpcLiveStartOptions = {}): Promise<RpcLiveStartResult> {
+	async start(options: RpcLiveStartOptions = {}, emit: LiveOutput = this.#output): Promise<RpcLiveStartResult> {
 		if (this.#controller) throw new Error("A live session is already active");
 		const voice = resolveLiveVoice(this.#session.settings, options.voice);
 		let terminated = false;
@@ -84,14 +88,17 @@ export class RpcLiveBridge {
 			voice,
 			instructions: options.instructions,
 			sdpOffer: options.sdpOffer,
+			route: options.route,
 			callbacks: {
-				onPhase: phase => this.#output({ type: "live_phase", phase }),
+				onPhase: phase => {
+					if (!terminated) emit({ type: "live_phase", phase });
+				},
 				onLevels: (input, output) => {
-					if (!terminated) this.#queueLevels(input, output);
+					if (!terminated) this.#queueLevels(input, output, emit);
 				},
 				onTranscript: transcript => {
-					if (!transcript) return;
-					this.#output({
+					if (terminated || !transcript) return;
+					emit({
 						type: "live_transcript",
 						role: transcript.role,
 						turn: transcript.turn,
@@ -103,7 +110,7 @@ export class RpcLiveBridge {
 					if (terminated) return;
 					terminated = true;
 					this.#flushLevels();
-					this.#output(error ? { type: "live_end", error: error.message } : { type: "live_end" });
+					emit(error ? { type: "live_end", error: error.message } : { type: "live_end" }, controller.endedIdleAfterMinutes);
 					this.#retire(controller);
 				},
 			},
@@ -154,8 +161,8 @@ export class RpcLiveBridge {
 		return this.#closing;
 	}
 
-	#queueLevels(input: number, output: number): void {
-		this.#pendingLevels = { input, output };
+	#queueLevels(input: number, output: number, emit: LiveOutput): void {
+		this.#pendingLevels = { input, output, emit };
 		if (this.#levelsTimer) return;
 		const wait = this.#lastLevelsAt + this.#levelsIntervalMs - Date.now();
 		if (wait <= 0) {
@@ -177,6 +184,6 @@ export class RpcLiveBridge {
 		if (!levels) return;
 		this.#pendingLevels = undefined;
 		this.#lastLevelsAt = Date.now();
-		this.#output({ type: "live_levels", input: levels.input, output: levels.output });
+		levels.emit({ type: "live_levels", input: levels.input, output: levels.output });
 	}
 }

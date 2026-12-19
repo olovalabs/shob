@@ -26,7 +26,7 @@ impl AppState {
             (
                 PermissionMode::Full,
                 "icons/permission-full.svg",
-                if acp { "Grant one-time tool approvals when the agent requests them" } else { "Run tools without approval prompts" },
+                if acp { "Grant one-time tool approvals when the agent requests them" } else { "Skip Shob approvals; the runtime may still ask for permission" },
             ),
         ];
         let icon = options[current as usize].1;
