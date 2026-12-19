@@ -56,10 +56,11 @@ fn filtered_branch_items(
 impl AppState {
     pub(crate) fn close_workspace_popovers(&mut self, pane_id: usize, cx: &mut Context<Self>) {
         if let Some(pane) = self.pane_mut(pane_id) {
-            let changed =
-                pane.workspace_menu_open || pane.project_menu_open || pane.branch_picker.is_some();
+            let changed = pane.workspace_menu_open
+                || pane.context_search.is_some()
+                || pane.branch_picker.is_some();
             pane.workspace_menu_open = false;
-            pane.project_menu_open = false;
+            pane.context_search = None;
             pane.branch_picker = None;
             if changed {
                 cx.notify();
@@ -623,7 +624,7 @@ impl AppState {
             || pane.chat.cwd.as_ref() != Some(&target_dir);
         pane.chat.workspace_override = new_override;
         pane.workspace_menu_open = false;
-        pane.project_menu_open = false;
+        pane.context_search = None;
         pane.branch_picker = None;
         if changed {
             pane.chat.pull_request_scope = None;
@@ -731,7 +732,7 @@ impl AppState {
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.workspace_menu_open = false;
             pane.branch_picker = None;
-            pane.project_menu_open = false;
+            pane.context_search = None;
         }
         self.git_worktree_creating.insert(pane_id);
         cx.notify();
@@ -817,7 +818,7 @@ impl AppState {
 
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.workspace_menu_open = false;
-            pane.project_menu_open = false;
+            pane.context_search = None;
             pane.permission_menu_open = false;
             pane.plus_menu_open = false;
             pane.branch_picker = Some(BranchPickerState {
@@ -1064,7 +1065,6 @@ impl AppState {
         &self,
         pane: &TerminalPane,
         tokens: &ThemeTokens,
-        in_pill_footer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -1072,38 +1072,27 @@ impl AppState {
         let active_dir = self.agent_working_directory_ref(pane);
         let snapshot = self.git_snapshots.get(active_dir);
 
-        let left_group = div()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .min_w_0()
-            .child(self.render_workspace_selector(pane, active_dir, snapshot, tokens, window, cx))
-            .children(self.render_branch_selector(pane, active_dir, snapshot, tokens, window, cx));
-
-        let right_group = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .min_w_0()
-            .when(in_pill_footer && !pane.chat.has_inline_worker(), |group| {
-                group.children(pane.chat.usage_indicator(pane_id, tokens))
-            })
-            .child(self.render_project_selector(pane, tokens, window, cx));
-
         div()
             .id(("composer-context-strip", pane_id))
             .debug_selector(|| "composer-context-strip".into())
-            .w_full()
+            .mx(px(14.0))
+            .px(px(6.0))
+            .pt(px(3.0))
+            .pb(px(16.0))
+            .mb(px(-13.0))
+            .rounded_t(px(15.0))
+            .bg(tokens
+                .chat()
+                .composer
+                .blend(tokens.text_primary.opacity(0.08)))
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .when(in_pill_footer, |strip| strip.mt(px(6.0)).min_h(px(22.0)))
-            .when(!in_pill_footer, |strip| {
-                strip.pt(px(6.0)).px(px(6.0)).min_h(px(24.0))
-            })
-            .child(left_group)
-            .child(right_group)
+            .gap(px(6.0))
+            .text_size(px(14.0))
+            .text_color(tokens.text_primary)
+            .child(self.render_context_selector(pane, ContextTarget::Machine, tokens, window, cx))
+            .child(self.render_context_selector(pane, ContextTarget::Project, tokens, window, cx))
+            .child(self.render_workspace_selector(pane, active_dir, snapshot, tokens, window, cx))
             .into_any_element()
     }
 }

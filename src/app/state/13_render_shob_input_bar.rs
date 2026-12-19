@@ -56,7 +56,13 @@ impl AppState {
             }
         });
 
-        let focused_bar_bg = if focused_composer { tokens.chat().composer } else { tokens.editor_bar_bg };
+        let focused_bar_bg = if show_welcome_context && cx.theme().mode.is_dark() {
+            tokens.chat().composer.blend(tokens.text_primary.opacity(0.14))
+        } else if focused_composer {
+            tokens.chat().composer
+        } else {
+            tokens.editor_bar_bg
+        };
         let badge_border = tokens.card_border;
         let badge_bg = tokens.card_hover;
         let input_element = if let Some(input_state) = &pane.input_state {
@@ -91,14 +97,14 @@ impl AppState {
                             && (pane.chat.info_open == Some(true)
                                 || pane.chat.info_open_compact
                                 || pane.workspace_menu_open
-                                || pane.project_menu_open
+                                || pane.context_search.is_some()
                                 || pane.branch_picker.is_some())
                         {
                             cx.stop_propagation();
                             pane.chat.info_open = Some(false);
                             pane.chat.info_open_compact = false;
                             pane.workspace_menu_open = false;
-                            pane.project_menu_open = false;
+                            pane.context_search = None;
                             pane.branch_picker = None;
                             cx.notify();
                         }
@@ -329,7 +335,7 @@ impl AppState {
             )
             .children(pane.chat.active.then(|| self.render_agent_request(pane, &tokens, window, cx)).flatten())
             .when(show_welcome_context, |stack| {
-                stack.child(self.render_composer_context_strip(pane, &tokens, false, window, cx))
+                stack.child(self.render_composer_context_strip(pane, &tokens, window, cx))
             })
             .child(
         div()

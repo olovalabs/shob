@@ -634,7 +634,9 @@ fn workspace_switcher_renders_context_strip_and_dropdown_only_in_one_mode() {
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
 
     for agent_layout in [false, true] {
-        cx.update_window_entity(&state, |s, _, cx| {
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.theme_preference = ThemePreference::Dark;
+            s.apply_theme_preference(Some(window), cx);
             s.projects[0].path = repo.clone();
             s.projects[0].name = SharedString::from("repo");
             s.projects[0].sessions[0].kind = if agent_layout {
@@ -659,14 +661,37 @@ fn workspace_switcher_renders_context_strip_and_dropdown_only_in_one_mode() {
 
         assert!(cx.debug_bounds("composer-context-strip").is_some());
         let ws_btn = cx.debug_bounds("agent-workspace-selector").unwrap();
-        assert!(cx.debug_bounds("agent-branch-selector").is_some());
-        assert!(cx.debug_bounds("agent-project-selector").is_some());
+        let machine = cx.debug_bounds("agent-machine-selector").unwrap();
+        let project = cx.debug_bounds("agent-project-selector").unwrap();
+        assert!(machine.right() <= project.left() && project.right() <= ws_btn.left());
+        assert!(cx.debug_bounds("agent-branch-selector").is_none());
+        cx.simulate_click(machine.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("machine-remote-coming-soon").is_some());
+        let capture = |cx: &mut gpui::VisualTestContext, file: &str| {
+            if let Some(dir) = std::env::var_os("SHOB_COMPOSER_SCREENSHOT_DIR") {
+                cx.update(|window, _| {
+                    window.render_to_image().unwrap().save(std::path::PathBuf::from(dir).join(file)).unwrap();
+                });
+            }
+        };
+        capture(&mut cx, "machine.png");
+        cx.simulate_input("local");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("machine-remote-coming-soon").is_none());
+        cx.simulate_keystrokes("escape");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("agent-machine-menu").is_none());
+        cx.simulate_click(project.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        capture(&mut cx, "projects.png");
 
         cx.simulate_click(ws_btn.center(), Modifiers::none());
         cx.draw_frame().unwrap();
         let menu = cx.debug_bounds("agent-workspace-menu").unwrap();
         assert!(menu.bottom() <= ws_btn.top() + px(2.0));
-        assert!(cx.debug_bounds("workspace-option-local").is_some());
+        assert!(cx.debug_bounds("agent-branch-selector").is_some());
+        capture(&mut cx, "settings.png");
         assert!(cx.debug_bounds("workspace-option-new-worktree").is_some());
 
         cx.simulate_click(ws_btn.center(), Modifiers::none());
@@ -892,7 +917,7 @@ fn workspace_switcher_creates_switches_worktree_and_preserves_chat() {
     cx.simulate_click(ws_btn.center(), Modifiers::none());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("workspace-option-worktree-0").is_some());
-    let local_btn = cx.debug_bounds("workspace-option-local").unwrap();
+    let local_btn = cx.debug_bounds("workspace-option-new-worktree").unwrap();
     cx.simulate_click(local_btn.center(), Modifiers::none());
     cx.run_until_parked();
     cx.draw_frame().unwrap();
@@ -995,6 +1020,9 @@ fn project_switcher_switches_projects_and_preserves_sessions() {
     let proj_btn = cx.debug_bounds("agent-project-selector").unwrap();
     cx.simulate_click(proj_btn.center(), Modifiers::none());
     cx.draw_frame().unwrap();
+    cx.simulate_input("ALP");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("project-option-1").is_none());
     let opt_alpha = cx.debug_bounds("project-option-0").unwrap();
     cx.simulate_click(opt_alpha.center(), Modifiers::none());
     cx.run_until_parked();

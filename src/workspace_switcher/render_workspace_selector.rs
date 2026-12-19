@@ -31,39 +31,25 @@ impl AppState {
                     )
                 });
 
-        let (trigger_icon, trigger_label): (&'static str, String) = if creating {
-            ("icons/folder-git-2.svg", "Creating worktree…".to_string())
-        } else if is_in_worktree {
-            ("icons/folder-git.svg", "Current worktree".to_string())
-        } else if is_custom_folder {
-            let folder_name = active_dir
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Current checkout".to_string());
-            ("icons/folder.svg", folder_name)
-        } else {
-            ("icons/folder.svg", "Current checkout".to_string())
-        };
-
         let toggle_bounds = pane.workspace_toggle_bounds.clone();
         let outside_bounds = pane.workspace_toggle_bounds.clone();
         let menu_position = {
             let bounds = pane.workspace_toggle_bounds.get();
-            gpui::point(bounds.left(), bounds.top())
+            gpui::point(bounds.right(), bounds.top())
         };
 
         let menu_bg = tokens.card_bg;
-        let menu_border = tokens.card_border;
         let accent = tokens.ring;
         let hover_bg = tokens.pane_header_btn_hover;
 
-        let is_git_repo = snapshot.is_some_and(|s| s.is_git_repo)
-            || self.pane_git_branch(pane).is_some();
-        let worktree_root = snapshot.and_then(|snapshot| snapshot.repo_root.as_deref()).unwrap_or(active_dir);
-        let active_dir_display = Self::format_path_display(active_dir);
+        let is_git_repo =
+            snapshot.is_some_and(|s| s.is_git_repo) || self.pane_git_branch(pane).is_some();
+        let worktree_root = snapshot
+            .and_then(|snapshot| snapshot.repo_root.as_deref())
+            .unwrap_or(active_dir);
         let can_mutate = !pane.chat.running && !creating;
-        let can_new_worktree = can_mutate && is_git_repo;
-        let is_local_selected = !is_in_worktree && !is_custom_folder;
+        let can_toggle = can_mutate && (is_git_repo || is_in_worktree);
+        let open = pane.workspace_menu_open || pane.branch_picker.is_some();
 
         div()
             .relative()
@@ -72,22 +58,16 @@ impl AppState {
                     .id(("agent-workspace-selector", pane_id))
                     .debug_selector(|| "agent-workspace-selector".into())
                     .relative()
-                    .h(px(22.0))
-                    .px(px(7.0))
-                    .rounded(px(6.0))
+                    .size(px(26.0))
+                    .rounded_full()
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
+                    .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .text_size(px(11.5))
-                    .text_color(if is_in_worktree || pane.workspace_menu_open {
-                        tokens.text_primary
-                    } else {
-                        tokens.text_secondary
-                    })
+                    .when(open, |button| button.bg(hover_bg))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(active_dir_display.clone())
+                        gpui_component::tooltip::Tooltip::new("Additional settings")
                             .build(window, cx)
                     })
                     .child(
@@ -100,25 +80,14 @@ impl AppState {
                         .left_0()
                         .size_full(),
                     )
-                    .child(
-                        svg()
-                            .path(trigger_icon)
-                            .size(px(13.0))
-                            .flex_shrink_0()
-                            .text_color(if is_in_worktree {
-                                accent
-                            } else {
-                                tokens.text_muted
-                            }),
-                    )
-                    .child(div().truncate().child(trigger_label))
-                    .child(
-                        svg()
-                            .path("icons/chevron-down.svg")
-                            .size(px(10.0))
-                            .flex_shrink_0()
-                            .text_color(tokens.text_muted),
-                    )
+                    .child(context_icon(
+                        "icons/ellipsis.svg",
+                        if is_in_worktree || creating {
+                            accent
+                        } else {
+                            tokens.text_secondary
+                        },
+                    ))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -128,9 +97,9 @@ impl AppState {
                                 .map(|pane| this.agent_working_directory(pane));
                             let mut opened = false;
                             if let Some(pane) = this.pane_mut(pane_id) {
-                                pane.workspace_menu_open = !pane.workspace_menu_open;
+                                pane.workspace_menu_open = !open;
                                 opened = pane.workspace_menu_open;
-                                pane.project_menu_open = false;
+                                pane.context_search = None;
                                 pane.branch_picker = None;
                                 pane.permission_menu_open = false;
                                 pane.plus_menu_open = false;
@@ -142,22 +111,27 @@ impl AppState {
                         }),
                     ),
             )
+            .when(pane.branch_picker.is_some(), |container| {
+                container.children(
+                    self.render_branch_selector(pane, active_dir, snapshot, tokens, window, cx),
+                )
+            })
             .when(pane.workspace_menu_open, |container| {
-                let secondary_worktrees = snapshot.map(|s| s.secondary_worktrees()).unwrap_or_default();
+                let secondary_worktrees = snapshot
+                    .map(|s| s.secondary_worktrees())
+                    .unwrap_or_default();
                 let menu = div()
                     .id(("workspace-popover", pane_id))
                     .debug_selector(|| "agent-workspace-menu".into())
-                    .w(px(268.0))
+                    .w(px(288.0))
                     .max_w((window.viewport_size().width - px(24.0)).max(px(0.0)))
-                    .p(px(5.0))
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(menu_border)
+                    .p(px(8.0))
+                    .rounded(px(19.0))
                     .bg(menu_bg)
                     .shadow_lg()
                     .themed_shadow(cx)
                     .occlude()
-                    .text_size(px(12.0))
+                    .text_size(px(14.0))
                     .text_color(tokens.text_primary)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
@@ -173,108 +147,79 @@ impl AppState {
                     .child(
                         div()
                             .px(px(8.0))
-                            .pt(px(4.0))
-                            .pb(px(4.0))
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .py(px(3.0))
                             .text_color(tokens.text_muted)
-                            .child("Workspace"),
+                            .child("Additional settings"),
                     )
                     .child(
-                        div()
-                            .id(("workspace-option-local", pane_id))
-                            .debug_selector(|| "workspace-option-local".into())
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .min_h(px(28.0))
-                            .rounded(px(6.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .when(can_mutate, |row| {
-                                row.cursor_pointer().hover(move |s| s.bg(hover_bg))
-                            })
-                            .when(!can_mutate, |row| row.opacity(0.5))
-                            .child(
-                                svg()
-                                    .path("icons/folder.svg")
-                                    .size(px(14.0))
-                                    .flex_shrink_0()
-                                    .text_color(if is_local_selected {
-                                        accent
+                        context_row(
+                            "icons/folder-git-2.svg",
+                            if creating {
+                                "Creating worktree…"
+                            } else {
+                                "New worktree"
+                            }
+                            .into(),
+                            tokens,
+                        )
+                        .id(("workspace-option-new-worktree", pane_id))
+                        .debug_selector(|| "workspace-option-new-worktree".into())
+                        .when(can_toggle, |row| {
+                            row.cursor_pointer().hover(move |s| s.bg(hover_bg))
+                        })
+                        .when(!can_toggle, |row| row.opacity(0.5))
+                        .child(
+                            div()
+                                .w(px(31.0))
+                                .h(px(17.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .px(px(2.0))
+                                .bg(if is_in_worktree {
+                                    accent
+                                } else {
+                                    tokens.text_muted.opacity(0.35)
+                                })
+                                .when(is_in_worktree, |track| track.justify_end())
+                                .child(div().size(px(13.0)).rounded_full().bg(tokens.text_primary)),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if can_toggle {
+                                    if is_in_worktree {
+                                        this.select_current_checkout(pane_id, window, cx);
                                     } else {
-                                        tokens.text_secondary
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(if is_local_selected {
-                                        accent
-                                    } else {
-                                        tokens.text_primary
-                                    })
-                                    .child("Current checkout"),
-                            )
-                            .when(is_local_selected, |row| {
-                                row.child(
-                                    svg()
-                                        .path("icons/status-check.svg")
-                                        .size(px(13.0))
-                                        .flex_shrink_0()
-                                        .text_color(accent),
-                                )
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.select_current_checkout(pane_id, window, cx);
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(("workspace-option-new-worktree", pane_id))
-                            .debug_selector(|| "workspace-option-new-worktree".into())
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .min_h(px(28.0))
-                            .rounded(px(6.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .when(can_new_worktree, |row| {
-                                row.cursor_pointer().hover(move |s| s.bg(hover_bg))
-                            })
-                            .when(!can_new_worktree, |row| row.opacity(0.5))
-                            .child(
-                                svg()
-                                    .path("icons/folder-git-2.svg")
-                                    .size(px(14.0))
-                                    .flex_shrink_0()
-                                    .text_color(tokens.text_secondary),
-                            )
-                            .child(div().flex_1().min_w_0().child("New worktree"))
-                            .when(!is_git_repo && snapshot.is_some(), |row| {
-                                row.child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(tokens.text_muted)
-                                        .child("Not Git"),
-                                )
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    if can_new_worktree {
                                         this.create_and_switch_worktree(pane_id, window, cx);
                                     }
-                                }),
-                            ),
+                                }
+                            }),
+                        ),
                     )
+                    .children(
+                        self.render_branch_selector(pane, active_dir, snapshot, tokens, window, cx),
+                    )
+                    .when(is_custom_folder, |menu| {
+                        menu.child(
+                            context_row("icons/folder.svg", "Current checkout".into(), tokens)
+                                .id(("workspace-option-local", pane_id))
+                                .when(can_mutate, |row| {
+                                    row.cursor_pointer().hover(move |s| s.bg(hover_bg))
+                                })
+                                .when(!can_mutate, |row| row.opacity(0.5))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        if can_mutate {
+                                            this.select_current_checkout(pane_id, window, cx);
+                                        }
+                                    }),
+                                ),
+                        )
+                    })
                     .when(!secondary_worktrees.is_empty(), |menu| {
                         menu.child(div().my(px(4.0)).h(px(1.0)).bg(tokens.border_subtle))
                             .child(
@@ -397,9 +342,9 @@ impl AppState {
 
                 container.child(deferred(
                     gpui::anchored()
-                        .anchor(gpui::Anchor::BottomLeft)
+                        .anchor(gpui::Anchor::BottomRight)
                         .position(menu_position)
-                        .offset(gpui::point(px(0.0), px(-6.0)))
+                        .offset(gpui::point(px(0.0), px(-4.0)))
                         .child(menu),
                 ))
             })

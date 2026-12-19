@@ -29,6 +29,9 @@ fn branch_picker_switches_branches_and_jumps_worktrees() {
     cx.run_until_parked();
     cx.draw_frame().unwrap();
 
+    let settings = cx.debug_bounds("agent-workspace-selector").unwrap();
+    cx.simulate_click(settings.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
     let branch_btn = cx.debug_bounds("agent-branch-selector").unwrap();
     cx.simulate_click(branch_btn.center(), Modifiers::none());
     cx.draw_frame().unwrap();
@@ -48,6 +51,9 @@ fn branch_picker_switches_branches_and_jumps_worktrees() {
     );
 
     // Open branch picker again and select the branch checked out in the worktree -> switches workspace!
+    let settings = cx.debug_bounds("agent-workspace-selector").unwrap();
+    cx.simulate_click(settings.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
     let branch_btn = cx.debug_bounds("agent-branch-selector").unwrap();
     cx.simulate_click(branch_btn.center(), Modifiers::none());
     cx.draw_frame().unwrap();

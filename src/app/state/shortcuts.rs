@@ -601,7 +601,7 @@ impl AppState {
                     || pane.chat.info_open == Some(true)
                     || pane.chat.info_open_compact
                     || pane.workspace_menu_open
-                    || pane.project_menu_open
+                    || pane.context_search.is_some()
                     || pane.branch_picker.is_some()
                 {
                     return false;

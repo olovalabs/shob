@@ -1134,8 +1134,8 @@ pub struct TerminalPane {
     workspace_choice: u64,
     workspace_toggle_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     branch_picker: Option<BranchPickerState>,
-    branch_toggle_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
-    project_menu_open: bool,
+    machine_toggle_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    context_search: Option<workspace_switcher::ContextSearch>,
     project_toggle_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Files staged in the input bar; dropped, pasted, or picked. They are
     /// sent to the agent as file paths when the prompt is submitted.
@@ -1402,8 +1402,8 @@ impl TerminalPane {
             workspace_choice: 0,
             workspace_toggle_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
             branch_picker: None,
-            branch_toggle_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
-            project_menu_open: false,
+            machine_toggle_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
+            context_search: None,
             project_toggle_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
             attachments: Vec::new(),
             clipboard_image_pending: false,
