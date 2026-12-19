@@ -462,16 +462,10 @@ impl AppState {
         };
         let next = if model.is_acp() {
             self.acp_effort_for_pane(pane).and_then(|effort| {
-                let selected = pane
-                    .chat
-                    .thinking_by_model
-                    .get(&agent_model_selector(model));
-                let mut choices = effort.choices.iter();
+                let selected = effort.selected(pane.chat.preferred_acp_effort());
                 selected
-                    .and_then(|selected| {
-                        choices.find(|choice| &choice.id == selected)?;
-                        choices.next()
-                    })
+                    .and_then(|selected| effort.choices.iter().position(|choice| choice.id == selected.id))
+                    .and_then(|index| effort.choices.get(index + 1))
                     .or_else(|| effort.choices.first())
                     .map(|choice| choice.id.clone())
             })

@@ -1541,18 +1541,19 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
         });
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("model-effort-slider").is_some());
+        assert!(cx.debug_bounds("agent-model-filter").is_some());
         assert!(cx.debug_bounds("model-shortcut-0").is_some());
         let picker = cx.debug_bounds("agent-model-panel").unwrap();
         assert!((trigger.top() - picker.bottom() - px(4.0)).abs() < px(1.0));
         let open_trigger = cx.debug_bounds("select-agent-model-pill").unwrap();
         assert_eq!(cx.debug_bounds("agent-dictation"), mic);
         assert_eq!(open_trigger, trigger);
-        assert!((picker.left() - open_trigger.left().min(px(896.0))).abs() < px(1.0));
+        assert!((picker.right() - open_trigger.right()).abs() < px(1.0));
         let medium = cx.debug_bounds("model-reasoning-medium").unwrap();
         let slider = cx.debug_bounds("model-effort-slider").unwrap();
         cx.simulate_click(medium.center(), Modifiers::default());
         cx.draw_frame().unwrap();
-        assert_eq!(cx.debug_bounds("select-agent-model-pill"), Some(open_trigger));
+        assert_eq!(cx.debug_bounds("select-agent-model-pill").unwrap().right(), open_trigger.right());
         assert_eq!(cx.debug_bounds("agent-model-panel"), Some(picker));
         assert_eq!(cx.debug_bounds("model-effort-slider"), Some(slider));
         state.read_with(&cx, |s, _| {
@@ -1570,6 +1571,11 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
         let low = cx.debug_bounds("model-reasoning-low").unwrap().center();
         let outside = point(low.x, slider.bottom() + px(24.0));
         cx.simulate_mouse_down(medium.center(), gpui::MouseButton::Left, Modifiers::none());
+        let between = point(low.x + px(12.0), low.y);
+        cx.simulate_mouse_move(between, Some(gpui::MouseButton::Left), Modifiers::none());
+        cx.draw_frame().unwrap();
+        let thumb = cx.debug_bounds("model-effort-thumb").unwrap();
+        assert!((thumb.center().x - between.x).abs() <= px(1.0));
         for position in [low, outside] {
             cx.simulate_mouse_move(position, Some(gpui::MouseButton::Left), Modifiers::none());
             cx.draw_frame().unwrap();
@@ -1585,8 +1591,10 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
             state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].chat.effective_thinking_level()),
             "low"
         );
-        cx.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(point(between.x, outside.y), gpui::MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_move(medium.center(), None, Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!((cx.debug_bounds("model-effort-thumb").unwrap().center().x - low.x).abs() <= px(1.0));
         let reset = cx.debug_bounds("model-effort-reset").unwrap();
         cx.simulate_click(reset.center(), Modifiers::default());
         state.read_with(&cx, |s, _| {
@@ -1597,6 +1605,7 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
                 "inherit"
             );
         });
+        assert!(cx.debug_bounds("agent-model-0").is_some());
         cx.simulate_click(open_trigger.center(), Modifiers::default());
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("agent-model-panel").is_none());

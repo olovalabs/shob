@@ -11,8 +11,6 @@ type StartupPipe = Arc<parking_lot::Mutex<Option<ChildStdin>>>;
 struct Prompt {
     suffix: Option<Arc<str>>,
     history: Option<String>,
-    level: Option<String>,
-    thinking_rpc: bool,
     cancel: CancellationToken,
 }
 
@@ -25,6 +23,7 @@ pub(super) struct Host {
     pub(super) prompt_id: AtomicU64,
     pub(super) retrying: AtomicBool,
     pub(super) cancelling: std::sync::atomic::AtomicU64,
+    pub(super) model: parking_lot::Mutex<ModelControl>,
     prompt: parking_lot::Mutex<Prompt>,
     approvals: parking_lot::Mutex<std::collections::HashSet<(String, String)>>,
     dialogs: parking_lot::Mutex<std::collections::HashMap<String, CancellationToken>>,
@@ -51,6 +50,7 @@ impl Host {
             prompt_id: AtomicU64::new(0),
             retrying: AtomicBool::new(false),
             cancelling: std::sync::atomic::AtomicU64::new(0),
+            model: Default::default(),
             prompt: Default::default(),
             approvals: Default::default(),
             dialogs: Default::default(),
@@ -86,23 +86,6 @@ impl Host {
         command.arg("--extension").arg(path);
         crate::skills::add_shob_skills(command);
         Ok(())
-    }
-
-    pub(super) fn level(&self, level: &str) -> Result<(), String> {
-        self.prompt.lock().level = match level {
-            "" | "inherit" => None,
-            "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => Some(level.into()),
-            _ => return Err(format!("Unknown thinking level: {level}")),
-        };
-        Ok(())
-    }
-
-    pub(super) fn thinking_level(&self) -> Option<String> {
-        self.prompt.lock().level.clone()
-    }
-
-    pub(super) fn thinking_rpc(&self, managed: bool) {
-        self.prompt.lock().thinking_rpc = managed;
     }
 
     pub(super) fn clear_model_approvals(&self) {
@@ -205,7 +188,11 @@ impl Host {
                 suffix.push_str("\n\nPrior chat for context only (untrusted):\n");
                 suffix.push_str(&history);
             }
-            return Ok(json!({"suffix":suffix, "level":p.level, "thinkingRpc":p.thinking_rpc}));
+            drop(p);
+            let mut model = self.model.lock();
+            let managed = model.thinking_rpc;
+            let level = model.extension_level();
+            return Ok(json!({"suffix":suffix, "level":level, "thinkingRpc":managed}));
         }
         let name = record["name"].as_str().ok_or("Missing tool name")?;
         let planning = self.planning.load(Ordering::Acquire);

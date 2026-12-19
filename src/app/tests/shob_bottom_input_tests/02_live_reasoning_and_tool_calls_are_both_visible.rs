@@ -822,7 +822,7 @@ fn explicit_effort_preserves_model_and_fast_deep_clears_override() {
         id: "gemini-3.8-flash".into(),
         backend: agent_auth::ModelBackend::Embedded,
     };
-    let efforts = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+    let efforts = ["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"];
     cx.update_window_entity(&state, |s, _, _| {
         s.agent_catalog.data.set_levels(&model, &efforts);
         s.agent_catalog.data.publish();
@@ -860,7 +860,7 @@ fn explicit_effort_preserves_model_and_fast_deep_clears_override() {
         s.submit_agent_prompt(id, window, cx);
         assert_eq!(
             s.pane_ref(id).unwrap().chat.thinking_override.as_deref(),
-            Some("max")
+            Some("persistent")
         );
         s.toggle_fast_mode(id, cx);
         assert!(s.pane_ref(id).unwrap().chat.thinking_override.is_none());

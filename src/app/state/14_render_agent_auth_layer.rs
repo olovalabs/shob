@@ -49,13 +49,14 @@ impl AppState {
             ),
             AgentDialogPage::Auth => (self.render_agent_auth(pane_id, auth, window, cx), px(0.0)),
         };
+        let gap = px(4.0);
         let picker_top = if open_above {
-            trigger.top() - picker_height - px(4.0)
+            trigger.top() - picker_height - gap
         } else {
-            trigger.bottom() + px(4.0)
+            trigger.bottom() + gap
         };
         let max_left = (viewport.width - picker_width - px(8.0)).max(px(8.0));
-        let picker_left = trigger.left().clamp(px(8.0), max_left);
+        let picker_left = (trigger.right() - picker_width).clamp(px(8.0), max_left);
         deferred(
             div()
                 .id(("auth-layer", pane_id))
@@ -363,7 +364,7 @@ impl AppState {
             _ => true,
         });
         let reasoning = reasoning_model.and_then(|model| {
-            self.render_picker_effort(pane_id, chat, model, auth.effort_dragging.clone(), cx)
+            self.render_picker_effort(pane_id, chat, model, auth, cx)
         });
         let list_height = (row_height * model_count as f32 + px(8.0))
             .max(px(80.0))
@@ -400,7 +401,8 @@ impl AppState {
             cx.entity(),
             ("agent-model-list", pane_id),
             item_sizes,
-            move |_, range, _, cx| {
+            move |this, range, _, cx| {
+                let pane = this.pane_ref(pane_id);
                 range
                     .map(|index| {
                         let model = &models[index];
@@ -442,6 +444,18 @@ impl AppState {
                                 },
                             )
                             .child(div().flex_1().min_w_0().truncate().child(model_label(model, &acp_model_names).to_owned()))
+                            .when(pane.is_some_and(|pane| this.model_has_effort(pane, model)), |row| {
+                                row.child(div()
+                                    .id(("model-effort-indicator", index))
+                                    .debug_selector(move || format!("model-effort-indicator-{index}"))
+                                    .flex_shrink_0().w(px(18.0)).h(px(14.0))
+                                    .flex().items_center()
+                                    .aria_label("Adjustable reasoning")
+                                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Adjustable reasoning").build(window, cx))
+                                    .child(div().w_full().h(px(6.0)).rounded_full()
+                                        .bg(theme::reasoning::accent()).flex().items_center().justify_center()
+                                        .child(div().size(px(8.0)).rounded_full().bg(gpui::white()))))
+                            })
                             .when(index < MODEL_PICKER_SHORTCUTS, |row| {
                                 row.child(
                                     div()
@@ -854,7 +868,7 @@ impl AppState {
         pane_id: usize,
         chat: &PaneChat,
         model: &agent_auth::AgentModel,
-        dragging: Rc<std::cell::Cell<bool>>,
+        auth: &AuthModal,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let provider = self.agent_catalog.provider_name(&model.provider);
@@ -865,7 +879,7 @@ impl AppState {
             if effort.choices.len() < 2 { return None; }
             let preferred = chat.preferred_acp_effort();
             let choice = effort.selected(preferred).or_else(|| effort.choices.first())?;
-            (effort.choices.iter().map(|choice| choice.id.clone()).collect::<Arc<[_]>>(), choice.id.clone(), choice.name.clone(), preferred.is_some())
+            (effort.choices.iter().map(|choice| choice.id.clone()).collect::<Arc<[_]>>(), choice.id.clone(), acp_effort_label(choice).to_owned(), preferred.is_some())
         } else {
             let levels = chat.native_thinking_levels(model);
             if levels.is_empty() { return None; }
@@ -875,8 +889,7 @@ impl AppState {
             let current = current.to_owned();
             (levels, current, label, can_reset)
         };
-        let tokens = self.tokens(cx);
-        let accent = tokens.model_picker_accent;
+        let accent = theme::reasoning::accent();
         let selected = levels.iter().position(|level| level == &current);
         let active = selected.unwrap_or(0);
         let last = levels.len() - 1;
@@ -887,40 +900,49 @@ impl AppState {
                 index as f32 / last as f32
             }
         };
+        let dragging = auth.effort_drag.clone();
+        let stop = dragging.get().unwrap_or_else(|| fraction(active));
         let slider_bounds = Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
         let capture_bounds = slider_bounds.clone();
         let pointer_levels = levels.clone();
         let pointer = move |this: &mut Self, x: Pixels, cx: &mut Context<Self>| {
             let bounds = slider_bounds.get();
             let range = bounds.size.width - px(28.0);
-            if range <= px(0.0) {
-                return;
+            if range <= px(0.0) { return; }
+            let position = if last == 0 { 0.5 } else {
+                ((x - bounds.left() - px(14.0)) / range).clamp(0.0, 1.0)
+            };
+            let previous = dragging.replace(Some(position));
+            if previous == Some(position) { return; }
+            let index = |pos: f32| (pos * last as f32).round() as usize;
+            let next = index(position);
+            if previous.map(index).or(selected) != Some(next) {
+                this.set_reasoning_effort(pane_id, &pointer_levels[next], cx);
             }
-            let index = (((x - bounds.left() - px(14.0)) / range).clamp(0.0, 1.0) * last as f32)
-                .round() as usize;
-            if let Some(level) = pointer_levels.get(index)
-                && this
-                    .pane_ref(pane_id)
-                    .is_some_and(|pane| if acp {
-                        pane.chat.acp_effort(&this.agent_catalog, Some(this.agent_working_directory_ref(pane)))
-                            .and_then(|effort| effort.selected(pane.chat.preferred_acp_effort()))
-                            .is_none_or(|choice| choice.id != *level)
-                    } else { pane.chat.effective_thinking_level() != *level })
-            {
-                this.set_reasoning_effort(pane_id, level, cx);
-            }
+            cx.notify();
         };
         let drag_pointer = pointer.clone();
-        let moving = dragging.clone();
+        let moving = auth.effort_drag.clone();
         let on_move = cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-            if !event.dragging() {
-                moving.set(false);
-            } else if moving.get() {
+            if moving.get().is_none() { return; }
+            if event.dragging() {
                 cx.stop_propagation();
                 drag_pointer(this, event.position.x, cx);
+            } else {
+                moving.set(None);
+                cx.notify();
             }
         });
-        let released = dragging.clone();
+        let released = auth.effort_drag.clone();
+        let release_pointer = pointer.clone();
+        let on_release = cx.listener(move |this, event: &gpui::MouseUpEvent, _, cx| {
+            if event.button == MouseButton::Left && released.get().is_some() {
+                cx.stop_propagation();
+                release_pointer(this, event.position.x, cx);
+                released.set(None);
+                cx.notify();
+            }
+        });
         let button = |path, color| {
             div()
                 .size(px(24.0))
@@ -930,12 +952,11 @@ impl AppState {
                 .justify_center()
                 .child(svg().path(path).size(px(14.0)).text_color(color))
         };
-        let stop = fraction(active);
         let slider = div()
             .id(("picker-reasoning-levels", pane_id))
             .debug_selector(|| "model-effort-slider".into())
             .relative()
-            .h(px(28.0))
+            .h(px(31.0))
             .w_full()
             .flex_shrink_0()
             .cursor(CursorStyle::PointingHand)
@@ -950,17 +971,17 @@ impl AppState {
                 canvas(
                     move |bounds, _, _| capture_bounds.set(bounds),
                     move |bounds, _, window, _| {
-                        let radius = px(12.0);
+                        let radius = px(13.0);
                         let width = bounds.size.width;
                         let track = Bounds::new(
-                            gpui::point(bounds.left(), bounds.top() + px(2.0)),
+                            gpui::point(bounds.left(), bounds.top() + px(2.5)),
                             size(width, radius * 2.0),
                         );
                         window.paint_quad(
-                            gpui::fill(track, tokens.text_primary.opacity(0.14))
+                            gpui::fill(track, theme::reasoning::track())
                                 .corner_radii(radius),
                         );
-                        if active != 0 {
+                        if stop > 0.0 && (last != 0 || selected.is_some()) {
                             let thumb_center = px(14.0) + (width - px(28.0)) * stop;
                             // Extend the rounded end under the thumb so there's no seam.
                             let fill_width = (thumb_center + radius).min(width);
@@ -976,12 +997,9 @@ impl AppState {
                                 }
                             },
                         );
-                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-                            if phase == gpui::DispatchPhase::Capture
-                                && event.button == MouseButton::Left
-                                && released.replace(false)
-                            {
-                                cx.stop_propagation();
+                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                            if phase == gpui::DispatchPhase::Capture {
+                                on_release(event, window, cx);
                             }
                         });
                     },
@@ -1009,30 +1027,28 @@ impl AppState {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(div().size(px(4.0)).rounded_full().bg(if index < active {
-                                tokens.control_thumb.opacity(0.60)
+                            .child(div().size(px(4.0)).rounded_full().bg(if fraction(index) < stop {
+                                gpui::white().opacity(0.36)
                             } else {
-                                tokens.text_primary.opacity(0.32)
+                                gpui::white().opacity(0.25)
                             }))
                     }))
-                    .when(selected.is_some(), |track| {
-                        track.child(
-                            div()
-                                .absolute()
-                                .left(relative(stop))
-                                .ml(px(-14.0))
-                                .top_0()
-                                .size(px(28.0))
-                                .rounded_full()
-                                .bg(tokens.control_thumb),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .debug_selector(|| "model-effort-thumb".into())
+                            .absolute()
+                            .left(relative(stop))
+                            .ml(px(-15.5))
+                            .top_0()
+                            .size(px(31.0))
+                            .rounded_full()
+                            .bg(gpui::white()),
+                    ),
             )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    dragging.set(true);
                     pointer(this, event.position.x, cx);
                 }),
             )
@@ -1051,30 +1067,27 @@ impl AppState {
             }));
         Some(div()
             .id(("picker-reasoning", pane_id))
-            .h(px(MODEL_PICKER_EFFORT_HEIGHT))
             .flex_shrink_0()
-            .px(px(10.0))
+            .px(px(13.0))
+            .h(px(MODEL_PICKER_EFFORT_HEIGHT))
+            .bg(theme::reasoning::surface())
             .pt(px(6.0))
-            .pb(px(7.0))
+            .gap(px(5.0))
             .border_t_1()
-            .border_color(tokens.text_primary.opacity(0.08))
+            .border_color(theme::reasoning::pill())
             .flex()
             .flex_col()
-            .gap(px(5.0))
             .child(
                 div()
                     .h(px(24.0))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
+                    .when(acp, |row| row.child(div().size(px(24.0))))
                     .when(!acp, |row| row.child(
                         button(
                             "icons/effort-bolt.svg",
-                            if chat.fast_mode {
-                                accent
-                            } else {
-                                tokens.text_secondary
-                            },
+                            if chat.fast_mode { accent } else { theme::reasoning::secondary() },
                         )
                         .id(("picker-fast-mode", pane_id))
                         .cursor_pointer()
@@ -1099,12 +1112,12 @@ impl AppState {
                             .min_w_0()
                             .text_center()
                             .truncate()
-                            .text_size(px(13.0))
-                            .text_color(accent)
+                            .text_size(px(15.0))
+                            .text_color(theme::reasoning::label())
                             .child(label),
                     )
                     .child(
-                        button("icons/effort-reset.svg", tokens.text_secondary)
+                        button("icons/effort-reset.svg", theme::reasoning::secondary())
                             .id(("picker-effort-reset", pane_id))
                             .debug_selector(|| "model-effort-reset".into())
                             .opacity(if can_reset { 1.0 } else { 0.55 })

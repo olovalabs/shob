@@ -99,7 +99,7 @@ impl AppState {
             model_filter: ModelPickerFilter::All,
             model_scroll,
             model_cursor,
-            effort_dragging: Rc::new(std::cell::Cell::new(false)),
+            effort_drag: Rc::default(),
             provider_scroll,
             _filter_subscription: filter_subscription,
             focus,
@@ -257,7 +257,7 @@ impl AppState {
         }
         let changed_page = auth.page != page;
         if changed_page {
-            auth.effort_dragging.set(false);
+            auth.effort_drag.set(None);
             auth.live_models = None;
             auth.live_models_pending = None;
             let placeholder = if page == AgentDialogPage::Models {
@@ -304,6 +304,20 @@ impl AppState {
         cx.notify();
     }
 
+    fn model_has_effort(&self, pane: &TerminalPane, model: &agent_auth::AgentModel) -> bool {
+        if !model.is_acp() {
+            return !pane.chat.native_thinking_levels(model).is_empty();
+        }
+        let effort = if pane.chat.selected_model.as_ref() == Some(model) {
+            self.acp_effort_for_pane(pane)
+        } else if self.agent_catalog.acp_cwd.as_deref() == Some(self.agent_working_directory_ref(pane)) {
+            self.agent_catalog.acp_efforts.get(model)
+        } else {
+            None
+        };
+        effort.is_some_and(|effort| effort.choices.len() > 1)
+    }
+
     fn select_agent_model(
         &mut self,
         pane_id: usize,
@@ -318,7 +332,7 @@ impl AppState {
         let keep_picker_open = self.bot_form.is_none()
             && model.as_ref().is_some_and(|model| {
                 !pane.chat.selected_model.as_ref().is_some_and(|current| current.same_selector(model))
-                    && model.supports_reasoning_effort()
+                    && self.model_has_effort(pane, model)
             })
             && pane.chat.active
             && pane.model_picker_bounds.get().size.width > px(0.0)
@@ -345,7 +359,11 @@ impl AppState {
                 pane.chat.selected_model = model;
             }
             self.schedule_workspace_save(cx);
-            self.close_agent_auth(pane_id, window, cx);
+            if keep_picker_open {
+                cx.notify();
+            } else {
+                self.close_agent_auth(pane_id, window, cx);
+            }
             return;
         }
         if self.bot_form.is_none()

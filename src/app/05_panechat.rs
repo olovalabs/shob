@@ -316,7 +316,8 @@ impl PaneChat {
             return Some(effort);
         }
         if catalog.acp_cwd.as_deref() != cwd { return None; }
-        catalog.acp_efforts.get(model).or_else(|| catalog.acp_model_effort.as_ref().filter(|(cached, _)| cached == model).map(|(_, effort)| effort))
+        catalog.acp_model_effort.as_ref().filter(|(cached, _)| cached == model)
+            .map(|(_, effort)| effort).or_else(|| catalog.acp_efforts.get(model))
     }
 
     fn preferred_acp_effort(&self) -> Option<&str> {

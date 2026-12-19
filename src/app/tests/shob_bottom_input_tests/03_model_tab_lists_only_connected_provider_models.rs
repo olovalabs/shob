@@ -124,6 +124,7 @@ fn model_tab_lists_only_connected_provider_models() {
     }
     assert!(cx.debug_bounds("model-provider-filter-anthropic").is_none());
     let local = cx.debug_bounds("model-provider-filter-ollama").unwrap();
+    assert!(cx.debug_bounds("model-effort-indicator-0").is_some());
     assert!(
         cx.debug_bounds("picker-reasoning-provider-Google Antigravity")
             .is_some()
@@ -132,6 +133,7 @@ fn model_tab_lists_only_connected_provider_models() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-model-0").is_some());
     assert!(cx.debug_bounds("model-effort-slider").is_none());
+    assert!(cx.debug_bounds("model-effort-indicator-0").is_none());
     let cloud = cx
         .debug_bounds("model-provider-filter-ollama-cloud")
         .unwrap();
@@ -183,7 +185,12 @@ fn model_tab_lists_only_connected_provider_models() {
             models: vec![Model { id: "provider/model".into(), name: "ACP Model".into() }],
             current: Some("provider/model".into()),
             effort: Effort {
-                choices: vec![Model { id: "normal".into(), name: "Normal".into() }, Model { id: "deep-v2".into(), name: "Extended".into() }],
+                choices: vec![
+                    Model { id: "auto".into(), name: "Auto".into() },
+                    Model { id: "normal".into(), name: "Normal".into() },
+                    Model { id: "deep-v2".into(), name: "Extended".into() },
+                    Model { id: "persistent".into(), name: "persistent".into() },
+                ],
                 current: Some("normal".into()),
                 default: Some("normal".into()),
             },
@@ -199,6 +206,7 @@ fn model_tab_lists_only_connected_provider_models() {
     let acp = cx.debug_bounds("model-provider-filter-acp-opencode").unwrap();
     cx.simulate_click(acp.center(), Modifiers::default());
     cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("model-effort-indicator-0").is_some());
     let model = cx.debug_bounds("agent-model-0").unwrap();
     cx.simulate_click(model.center(), Modifiers::default());
     state.read_with(&cx, |s, _| {
@@ -209,13 +217,28 @@ fn model_tab_lists_only_connected_provider_models() {
         assert!(chat.model_explicit);
         assert!(!s.settings.default_agent_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp));
     });
-    cx.update_window_entity(&state, |s, window, cx| {
-        s.open_agent_auth(id, AgentDialogPage::Models, window, cx);
-        s.set_reasoning_effort(id, "deep-v2", cx);
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-model-filter").is_some());
+    assert!(cx.debug_bounds("agent-model-0").is_some());
+    assert!(cx.debug_bounds("model-reasoning-auto").is_some());
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.cycle_shortcut_reasoning(id, cx);
         assert_eq!(s.pane_ref(id).unwrap().chat.preferred_acp_effort(), Some("deep-v2"));
     });
+    let persistent = cx.debug_bounds("model-reasoning-persistent").unwrap();
+    cx.simulate_click(persistent.center(), Modifiers::default());
+    state.read_with(&cx, |s, cx| {
+        let chat = &s.pane_ref(id).unwrap().chat;
+        assert_eq!(chat.preferred_acp_effort(), Some("persistent"));
+        let key = agent_model_selector(chat.selected_model.as_ref().unwrap());
+        assert_eq!(s.saved_workspace(cx).projects[0].sessions[0].panes[0].chat.thinking_by_model[&key], "persistent");
+    });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("model-effort-slider").is_some());
+    let reset = cx.debug_bounds("model-effort-reset").unwrap();
+    cx.simulate_click(reset.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    let normal = cx.debug_bounds("model-reasoning-normal").unwrap();
+    assert!((cx.debug_bounds("model-effort-thumb").unwrap().center().x - normal.center().x).abs() <= px(1.0));
 }
 
 #[test]

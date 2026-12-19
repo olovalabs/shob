@@ -241,6 +241,7 @@ struct LiveDiscovery {
     skills: parking_lot::RwLock<Option<Arc<crate::skills::Catalog>>>,
     next_id: AtomicU64,
     models: Mutex<Option<PendingModels>>,
+    levels: parking_lot::RwLock<std::collections::HashMap<String, Arc<[String]>>>,
     queries: parking_lot::Mutex<Vec<PendingQuery>>,
 }
 
@@ -328,13 +329,18 @@ impl LiveDiscovery {
             }
             pending.take().unwrap()
         };
-        let catalog = if record["success"] == true {
+        let mut catalog = if record["success"] == true {
             record["data"]["models"]
                 .as_array()
                 .and_then(|models| crate::agent_auth::Catalog::from_omp_availability(models))
         } else {
             None
         };
+        if let Some(catalog) = &mut catalog
+            && !request.reply.is_closed()
+        {
+            *self.levels.write() = std::mem::take(&mut catalog.live_levels);
+        }
         let _ = request.reply.try_send(catalog);
         true
     }
@@ -359,7 +365,6 @@ pub(crate) struct RpcAgentBridge {
     binary: Option<PathBuf>,
     session_id: Arc<Mutex<Option<String>>>,
     model: Arc<Mutex<Option<String>>>,
-    model_control: Arc<Mutex<ModelControl>>,
     discovery: Arc<LiveDiscovery>,
     browser: Turn,
 }
@@ -373,6 +378,8 @@ struct ModelControl {
     inherited: Option<String>,
     applied: Option<String>,
     thinking_request: Option<String>,
+    desired: Option<String>,
+    thinking_rpc: bool,
 }
 
 impl ModelControl {
@@ -395,14 +402,22 @@ impl ModelControl {
     }
 
     fn resolve_level(&self, desired: Option<&str>) -> Option<&str> {
-        let levels = self.levels.as_ref()?;
-        match desired {
-            Some(level) => levels
-                .iter()
-                .find(|supported| *supported == level)
-                .map(String::as_str),
-            None => self.inherited.as_deref(),
+        let level = desired.or(self.inherited.as_deref())?;
+        self.levels
+            .as_ref()?
+            .iter()
+            .find(|supported| *supported == level)
+            .map(String::as_str)
+    }
+
+    // A cold prompt can precede discovery. Validate again at before_agent_start.
+    fn extension_level(&mut self) -> Option<&str> {
+        if self.thinking_rpc {
+            return None;
         }
+        let level = self.resolve_level(Some(self.desired.as_deref()?))?;
+        self.applied = Some(level.to_owned());
+        self.applied.as_deref()
     }
 }
 
@@ -524,7 +539,12 @@ impl RpcAgentBridge {
         self.host.permission.store(mode.value(), Ordering::Relaxed);
     }
     pub(crate) fn set_thinking_level(&self, level: &str) -> Result<(), String> {
-        self.host.level(level)
+        self.host.model.lock().desired = match level {
+            "" | "inherit" => None,
+            level if crate::agent_auth::native_effort(level) => Some(level.to_owned()),
+            _ => return Err(format!("Unknown thinking level: {level}")),
+        };
+        Ok(())
     }
 
     pub(super) fn request_model_switch(&self, provider: &str, id: &str) {
@@ -532,7 +552,7 @@ impl RpcAgentBridge {
             return;
         }
         let selector = format!("{provider}/{id}");
-        let mut state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.host.model.lock();
         if state.pending.is_some()
             || state.confirmed.as_deref() == Some(selector.as_str())
             || !state.confirmed.as_ref().is_some_and(|model| {
@@ -558,39 +578,46 @@ impl RpcAgentBridge {
         if self.binary.is_some() {
             return already_bound;
         }
-        let state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self.host.model.lock();
         state.pending.is_none()
             && ((!state.switched && already_bound) || state.confirmed.as_deref() == Some(selector))
     }
 
     pub(super) fn model_switch_in_progress(&self) -> bool {
-        self.model_control
+        self.host
+            .model
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
             .pending
             .as_ref()
             .is_some_and(|(_, started)| started.elapsed() < std::time::Duration::from_secs(5))
     }
 
     pub(super) fn native_thinking_levels(&self, selector: &str) -> Option<Arc<[String]>> {
-        let state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
-        if state.pending.is_some() || state.confirmed.as_deref() != Some(selector) {
-            return None;
+        let state = self.host.model.lock();
+        if state.pending.is_none()
+            && state.confirmed.as_deref() == Some(selector)
+            && let Some(levels) = &state.levels
+        {
+            return Some(levels.clone());
         }
-        state.levels.clone()
+        drop(state);
+        self.discovery.levels.read().get(selector).cloned()
     }
 
     fn prepare_thinking(&self) {
-        self.host.thinking_rpc(false);
-        if self.binary.is_some() {
-            return;
-        }
-        let desired = self.host.thinking_level();
-        let mut state = self.model_control.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(level) = state.resolve_level(desired.as_deref()) else {
-            return;
+        let mut state = self.host.model.lock();
+        state.thinking_rpc = false;
+        let level = match state.resolve_level(state.desired.as_deref()) {
+            Some(level) => level,
+            None if self.binary.is_none()
+                && state.desired.is_none()
+                && state.applied.is_some()
+                && state.inherited.is_none() =>
+            {
+                "inherit"
+            }
+            None => return,
         };
-        self.host.thinking_rpc(true);
         if state.applied.as_deref() != Some(level) {
             let level = level.to_owned();
             let id = format!("shob-thinking-{}", self.next_id);
@@ -601,12 +628,12 @@ impl RpcAgentBridge {
                 }))
                 .is_err()
             {
-                self.host.thinking_rpc(false);
                 return;
             }
             state.applied = Some(level);
             state.thinking_request = Some(id);
         }
+        state.thinking_rpc = true;
     }
 
     pub(crate) fn poll_requests(&self) -> Vec<Request> {
@@ -635,12 +662,7 @@ impl RpcAgentBridge {
                 .unwrap_or_else(|e| e.into_inner())
                 .pending
                 .is_none()
-            && self
-                .model_control
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pending
-                .is_none()
+            && self.host.model.lock().pending.is_none()
             && self.session_id().is_some()
     }
 
@@ -755,12 +777,12 @@ impl RpcAgentBridge {
         writer.send_json(json!({"type":"get_state","id":"shob-session"}))?;
         let session_id = Arc::new(Mutex::new(None));
         let model_id = Arc::new(Mutex::new(model.map(str::to_owned)));
-        let model_control = Arc::new(Mutex::new(ModelControl::default()));
-        let worker_control = Arc::clone(&model_control);
         let cleanup = Arc::new(Cleanup::default());
         let cleaned = Arc::clone(&cleanup);
         let installed = binary.is_some();
-        if !installed {
+        if installed {
+            writer.send_json(json!({"type":"get_available_thinking_levels","id":"shob-levels"}))?;
+        } else {
             request_session_stats(&writer)?;
         }
         let compacting = Arc::new(AtomicBool::new(false));
@@ -913,6 +935,7 @@ impl RpcAgentBridge {
                 let mut response_model = None;
                 let mut session_file = None;
                 let mut effort_state = None;
+                let mut pi_levels = None;
                 let mut generation = 0u64;
                 let mut state_id = String::from("shob-session");
                 let mut levels_id = String::from("shob-levels");
@@ -1085,9 +1108,9 @@ impl RpcAgentBridge {
                             .then(|| RpcResponseModel::from_pi_model(&record["data"]))
                             .flatten();
                         worker_host.clear_model_approvals();
-                        worker_control
+                        worker_host
+                            .model
                             .lock()
-                            .unwrap_or_else(|e| e.into_inner())
                             .finish_switch(next.as_ref().map(RpcResponseModel::selector));
                         if let Some(next) = next {
                             *worker_model.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1102,7 +1125,7 @@ impl RpcAgentBridge {
                         continue;
                     }
                     if record["type"] == "response" && record["command"] == "set_thinking_level" {
-                        let mut control = worker_control.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut control = worker_host.model.lock();
                         if control
                             .thinking_request
                             .as_deref()
@@ -1111,7 +1134,7 @@ impl RpcAgentBridge {
                             control.thinking_request = None;
                             if record["success"] != true {
                                 control.applied = None;
-                                worker_host.thinking_rpc(false);
+                                control.thinking_rpc = false;
                             }
                         }
                         continue;
@@ -1156,19 +1179,31 @@ impl RpcAgentBridge {
                         }
                         if record["success"] == true && (installed || response_model.is_some()) {
                             if installed {
-                                effort_state = Some(record["data"].clone());
+                                effort_state = Some(record["data"].take());
                             } else {
-                                worker_control
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .observe_state(
-                                        response_model.as_ref().map(RpcResponseModel::selector),
-                                        record["data"]["thinkingLevel"].as_str(),
+                                let data = &record["data"];
+                                let levels = crate::agent_auth::rpc_levels(
+                                    &data["model"],
+                                    data["thinkingLevels"].as_array().map(Vec::as_slice),
+                                );
+                                let known = levels.is_some();
+                                let mut control = worker_host.model.lock();
+                                control.observe_state(
+                                    response_model.as_ref().map(RpcResponseModel::selector),
+                                    data["configuredThinkingLevel"]
+                                        .as_str()
+                                        .or_else(|| data["thinkingLevel"].as_str()),
+                                );
+                                control.levels = levels;
+                                drop(control);
+                                if known {
+                                    emit(&reader_events, AgentEvent::NativeWorkerCapabilities);
+                                } else {
+                                    let _ = reply_writer.send_json(
+                                        json!({"type":"get_available_thinking_levels","id":levels_id}),
                                     );
+                                }
                             }
-                            let _ = reply_writer.send_json(
-                                json!({"type":"get_available_thinking_levels","id":levels_id}),
-                            );
                         }
                     } else if record["type"] == "response"
                         && record["command"] == "get_available_thinking_levels"
@@ -1177,27 +1212,45 @@ impl RpcAgentBridge {
                             continue;
                         }
                         if installed {
-                            if let Some(state) = effort_state.take() {
-                                let effort =
-                                    crate::acp_session::Effort::from_pi(&state, &record["data"]);
-                                emit(&reader_events, AgentEvent::AcpEffort(effort));
-                            }
+                            pi_levels = Some(if record["success"] == true {
+                                record["data"].take()
+                            } else {
+                                Value::Null
+                            });
                         } else if record["success"] == true
                             && let Some(levels) = record["data"]["levels"].as_array()
                         {
-                            let levels: Arc<[String]> = levels
-                                .iter()
-                                .take(16)
-                                .filter_map(Value::as_str)
-                                .filter(|level| level.len() <= 32)
-                                .map(str::to_owned)
-                                .collect();
-                            worker_control
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .levels = Some(levels);
+                            worker_host.model.lock().levels =
+                                crate::agent_auth::rpc_levels(&Value::Null, Some(levels));
                             emit(&reader_events, AgentEvent::NativeWorkerCapabilities);
                         }
+                    }
+                    if installed
+                        && let Some(state) = &effort_state
+                        && (state["thinkingLevels"].is_array() || pi_levels.is_some())
+                    {
+                        let effort = crate::acp_session::Effort::from_pi(
+                            state,
+                            pi_levels.as_ref().unwrap_or(&Value::Null),
+                        );
+                        let mut control = worker_host.model.lock();
+                        control.observe_state(
+                            response_model.as_ref().map(RpcResponseModel::selector),
+                            effort.current.as_deref(),
+                        );
+                        control.levels = Some(
+                            effort
+                                .choices
+                                .iter()
+                                .map(|choice| choice.id.clone())
+                                .collect(),
+                        );
+                        drop(control);
+                        effort_state = None;
+                        pi_levels = None;
+                        emit(&reader_events, AgentEvent::AcpEffort(effort));
+                    }
+                    if record["type"] == "response" && record["command"] == HEALTH_COMMAND {
                         continue;
                     }
                     if !installed && record["type"] == "response" {
@@ -1503,7 +1556,6 @@ impl RpcAgentBridge {
             binary: binary.map(Path::to_path_buf),
             session_id,
             model: model_id,
-            model_control,
             discovery,
             browser,
         })
@@ -2236,6 +2288,24 @@ mod model_control_tests {
     }
 
     #[test]
+    fn cold_prompt_and_reset_use_only_the_confirmed_models_selectors() {
+        let mut state = ModelControl {
+            desired: Some("persistent".into()),
+            ..ModelControl::default()
+        };
+        assert_eq!(state.extension_level(), None);
+        state.observe_state(Some("provider/model".into()), Some("auto"));
+        state.levels = Some(vec!["auto".into(), "low".into(), "persistent".into()].into());
+        assert_eq!(state.extension_level(), Some("persistent"));
+        assert_eq!(state.applied.as_deref(), Some("persistent"));
+        assert_eq!(state.resolve_level(None), Some("auto"));
+        state.desired = Some("max".into());
+        assert_eq!(state.extension_level(), None);
+        state.levels = Some(vec!["low".into()].into());
+        assert_eq!(state.resolve_level(None), None);
+    }
+
+    #[test]
     fn confirms_only_the_expected_live_model_and_resets_reasoning_choices() {
         let mut state = ModelControl::default();
         state.observe_state(Some("provider/first".into()), Some("medium"));
@@ -2732,7 +2802,8 @@ mod discovery_tests {
             "id":"shob-available-models-0",
             "command":"get_available_models",
             "success":true,
-            "data":{"models":[{"provider":"example","id":"model"}]}
+            "data":{"models":[{"provider":"example","id":"model","reasoning":true,
+                "thinking":{"efforts":["medium","xhigh"],"requiresEffort":true}}]}
         });
         assert!(discovery.model_response(&response));
         assert_eq!(
@@ -2750,6 +2821,10 @@ mod discovery_tests {
         assert!(discovery.model_response(&response));
         let catalog = receiver.try_recv().unwrap().unwrap();
         assert_eq!(catalog.models[0].id, "model");
+        assert_eq!(
+            &*discovery.levels.read()["example/model"],
+            ["auto", "medium", "xhigh"]
+        );
         assert!(discovery.models.lock().unwrap().is_none());
     }
 }

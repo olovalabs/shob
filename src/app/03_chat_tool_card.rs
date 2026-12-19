@@ -806,12 +806,21 @@ fn picker_provider_icon(id: &str, custom: bool) -> SharedString {
     provider_icon_path_for(id, custom)
 }
 
+fn acp_effort_label(choice: &crate::acp_session::Model) -> &str {
+    if choice.name.eq_ignore_ascii_case(&choice.id) {
+        picker_effort_label(&choice.id)
+    } else {
+        &choice.name
+    }
+}
+
 fn picker_effort_label(level: &str) -> &str {
     match level {
         "inherit" => "Shob default",
-        "low" => "Low",
+        "auto" => "Auto",
         "xhigh" => "Extra High",
         "max" => "Max",
+        "persistent" => "Persistent",
         level => reasoning_effort_label(level),
     }
 }
@@ -1517,6 +1526,7 @@ struct AgentCatalog {
     acp_model_names: Rc<AcpModelNames>,
     acp_efforts: HashMap<agent_auth::AgentModel, crate::acp_session::Effort>,
     acp_model_effort: Option<(agent_auth::AgentModel, crate::acp_session::Effort)>,
+    acp_effort_failed: Option<agent_auth::AgentModel>,
     acp_effort_pending: Option<AcpEffortProbe>,
     acp_effort_queued: Option<agent_auth::AgentModel>,
     acp_errors: [Option<String>; crate::acp_agents::AGENTS.len()],
@@ -1554,6 +1564,20 @@ impl AgentCatalog {
         });
     }
 
+    fn reset_acp_directory(&mut self, cwd: Option<PathBuf>) {
+        self.acp_pending = None;
+        self.acp_data = AgentCatalogData::default();
+        self.acp_model_names = Rc::default();
+        self.acp_efforts.clear();
+        self.acp_model_effort = None;
+        self.acp_effort_failed = None;
+        self.acp_effort_pending = None;
+        self.acp_effort_queued = None;
+        self.acp_errors = Default::default();
+        self.acp_cwd = cwd;
+        self.acp_loaded = false;
+    }
+
     fn refresh_acp(
         &mut self,
         enabled: bool,
@@ -1561,21 +1585,14 @@ impl AgentCatalog {
         force: bool,
         preferred: Option<&agent_auth::AgentModel>,
     ) {
-        let cwd = cwd.filter(|path| path.is_absolute());
+        let cwd = cwd.filter(|path| enabled && path.is_absolute());
         if !enabled || self.acp_cwd != cwd {
-            self.acp_pending = None;
-            self.acp_data = AgentCatalogData::default();
-            self.acp_model_names = Rc::default();
-            self.acp_efforts.clear();
-            self.acp_model_effort = None;
-            self.acp_effort_pending = None;
-            self.acp_effort_queued = None;
-            self.acp_errors = Default::default();
-            self.acp_cwd = None;
-            self.acp_loaded = false;
+            self.reset_acp_directory(cwd.clone());
         }
         if force {
             self.acp_pending = None;
+            self.acp_effort_failed = None;
+            self.acp_model_effort = None;
             self.acp_effort_pending = None;
             self.acp_effort_queued = None;
             crate::acp_session::clear_cached_sessions();
@@ -1583,10 +1600,6 @@ impl AgentCatalog {
         if !enabled || self.acp_pending.is_some() || (!force && self.acp_loaded) {
             return;
         }
-        self.acp_cwd.clone_from(&cwd);
-        self.acp_model_effort = None;
-        self.acp_effort_pending = None;
-        self.acp_effort_queued = None;
         use crate::acp_agents::AGENTS;
         let preferred_provider = preferred.map(|model| model.provider.clone());
         let (sender, receiver) = smol::channel::bounded(AGENTS.len());
@@ -1630,14 +1643,18 @@ impl AgentCatalog {
         if !needs_session {
             return;
         }
-        let Some(model) = model.filter(|model| model.is_acp() && !model.id.is_empty()) else { return; };
+        let Some(model) = model.filter(|model| model.is_acp()) else { return; };
+        if model.id.is_empty() && (self.acp_pending.is_some() || self.acp_efforts.contains_key(&model)) {
+            return;
+        }
         let Some(cwd) = self.acp_cwd.clone() else { return; };
         let Some(agent) = crate::acp_agents::by_id(&model.provider) else { return; };
         let ready = if agent.id == crate::acp_agents::PI_ID && crate::acp_agents::installed_pi().is_some() {
             self.acp_efforts.contains_key(&model)
                 || self.acp_model_effort.as_ref().is_some_and(|(cached, _)| cached == &model)
         } else {
-            crate::acp_session::cached_session_model(agent, &cwd).as_deref() == Some(model.id.as_str())
+            self.acp_efforts.contains_key(&model)
+                && crate::acp_session::cached_session_model(agent, &cwd).as_deref() == Some(model.id.as_str())
         };
         if ready {
             return;
@@ -1661,10 +1678,14 @@ impl AgentCatalog {
             sender.close();
             crate::agent_bridge::signal_wake();
         });
+        self.acp_effort_failed = None;
         self.acp_effort_pending = Some((model, receiver, task));
     }
 
     fn invalidate_acp(&mut self) {
+        self.acp_model_effort = None;
+        self.acp_efforts.clear();
+        self.acp_effort_failed = None;
         self.acp_pending = None;
         self.acp_effort_pending = None;
         self.acp_effort_queued = None;
@@ -1685,6 +1706,7 @@ impl AgentCatalog {
                     changed = true;
                 }
                 Err(TryRecvError::Closed) => {
+                    self.acp_effort_failed = Some(model);
                     next_effort = self.acp_effort_queued.take();
                 }
                 Err(TryRecvError::Empty) => {
@@ -1819,7 +1841,7 @@ struct AuthModal {
     model_scroll: VirtualListScrollHandle,
     // Transient keyboard highlight for this popup, not a saved selection.
     model_cursor: Rc<std::cell::Cell<Option<usize>>>,
-    effort_dragging: Rc<std::cell::Cell<bool>>,
+    effort_drag: Rc<std::cell::Cell<Option<f32>>>,
     provider_scroll: VirtualListScrollHandle,
     _filter_subscription: gpui::Subscription,
     focus: gpui::FocusHandle,
@@ -1838,7 +1860,7 @@ impl AuthModal {
     fn filter_models(&mut self, filter: ModelPickerFilter) {
         self.model_filter = filter;
         self.model_cursor.set(None);
-        self.effort_dragging.set(false);
+        self.effort_drag.set(None);
         self.model_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
     }
 

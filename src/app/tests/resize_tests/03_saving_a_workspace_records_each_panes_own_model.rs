@@ -213,6 +213,24 @@ fn restored_panes_use_the_global_model() {
             .collect();
         assert!(models.iter().all(|model| model.as_ref() == Some(&default)));
     });
+    let saved = &mut workspace.projects[0].sessions[0].panes[1].chat;
+    let omp = agent_auth::AgentModel {
+        backend: agent_auth::ModelBackend::Acp,
+        provider: crate::acp_agents::OMP_ID.into(),
+        id: "provider/model".into(),
+    };
+    saved.selected_model = Some(omp.clone());
+    saved.thinking_by_model.insert(agent_model_selector(&omp), "auto".into());
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.startup_loaded = false;
+        s.apply_saved_workspace(
+            RestoreData { workspace, scrollbacks: HashMap::new(), transcripts: HashMap::new() },
+            cx,
+        );
+        let chat = &s.projects[0].sessions[0].panes[1].chat;
+        assert_eq!(chat.selected_model.as_ref(), Some(&omp));
+        assert_eq!(chat.preferred_acp_effort(), Some("auto"));
+    });
 }
 
 #[test]

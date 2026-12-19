@@ -60,6 +60,31 @@ impl AppState {
             })
     }
 
+    fn prefetch_acp_effort(&mut self) {
+        if !self.settings.acp_agents_enabled || !self.startup_loaded || self.clear_data_running
+            || self.active_view != ActiveView::Workspace || self.agent_catalog.acp_pending.is_some()
+            || self.agent_catalog.acp_effort_pending.is_some() {
+            return;
+        }
+        let Some(pane) = self.active_session().and_then(|session| self.one_mode_pane(session)) else { return; };
+        let chat = &pane.chat;
+        if !chat.active || chat.running || chat.auth.is_some() || chat.has_inline_worker() { return; }
+        let Some(model) = chat.selected_model.as_ref().filter(|model| model.is_acp()) else { return; };
+        let cwd = self.agent_working_directory_ref(pane);
+        if !cwd.is_absolute() || chat.acp_effort(&self.agent_catalog, Some(cwd)).is_some()
+            || (chat.bridge_model.as_ref() == Some(model) && chat.bridge.is_some() && chat.cwd.as_deref() == Some(cwd))
+            || (self.agent_catalog.acp_cwd.as_deref() == Some(cwd)
+                && self.agent_catalog.acp_effort_failed.as_ref() == Some(model)) {
+            return;
+        }
+        // Restore only the visible model's controls, not every installed CLI.
+        let model = model.clone();
+        if self.agent_catalog.acp_cwd.as_deref() != Some(cwd) {
+            self.agent_catalog.reset_acp_directory(Some(cwd.to_path_buf()));
+        }
+        self.agent_catalog.probe_acp_effort(Some(model), true);
+    }
+
     fn prefetch_agent_catalog(&mut self, agent_running: bool) -> bool {
         if !self.should_prefetch_agent_catalog(agent_running) {
             return false;
@@ -563,7 +588,7 @@ impl AppState {
                             .chat
                             .bridge_model
                             .as_ref()
-                            .filter(|model| model.supports_reasoning_effort())
+                            .filter(|model| !model.is_acp() && !pane.chat.native_thinking_levels(model).is_empty())
                             .map(|_| pane.chat.effective_thinking_level());
                         if let Some(bridge) = pane.chat.bridge.as_mut() {
                             let result = bridge.restart_after_auth().and_then(|()| {
@@ -612,6 +637,7 @@ impl AppState {
             changed = true;
         }
         changed |= self.prefetch_agent_catalog(streaming);
+        self.prefetch_acp_effort();
         for (id, settled) in coordination_events {
             if settled {
                 self.finish_thread_coordination(id, cx);

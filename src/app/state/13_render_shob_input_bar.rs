@@ -28,31 +28,15 @@ impl AppState {
         };
         let selected_model = pane.chat.selected_model.as_ref();
         let model_pill = selected_model.map_or_else(|| "Select model".to_owned(), |model| model_label(model, &self.agent_catalog.acp_model_names).to_owned());
-        let model_effort = selected_model.and_then(|model| {
-            let font = gpui::font(cx.theme().font_family.clone());
-            let width = |label: &str| window.text_system().layout_line(SharedString::from(label.to_owned()), px(13.0), &[gpui::TextRun {
-                len: label.len(),
-                font: font.clone(),
-                color: tokens.model_picker_accent,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }], None).width.ceil();
+        let model_effort = selected_model.filter(|_| focused_composer).and_then(|model| {
             if model.is_acp() {
                 let effort = pane.chat.acp_effort(&self.agent_catalog, cwd)?;
                 if effort.choices.len() < 2 { return None; }
-                let choice = effort.selected(pane.chat.preferred_acp_effort())?;
-                let width = effort.choices.iter().map(|choice| width(&choice.name)).fold(px(0.0), Pixels::max).min(px(110.0));
-                Some((choice.name.clone(), width))
+                let choice = effort.selected(pane.chat.preferred_acp_effort()).or_else(|| effort.choices.first())?;
+                Some(acp_effort_label(choice).to_owned())
             } else {
-                let levels = pane.chat.native_thinking_levels(model);
-                (!levels.is_empty()).then(|| {
-                    let level = pane.chat.mode_thinking_level();
-                    let width = levels.iter().map(String::as_str).chain(["inherit"])
-                        .map(|level| width(picker_effort_label(level)))
-                        .fold(px(0.0), Pixels::max);
-                    (picker_effort_label(level).to_owned(), width)
-                })
+                (!pane.chat.native_thinking_levels(model).is_empty())
+                    .then(|| picker_effort_label(pane.chat.mode_thinking_level()).to_owned())
             }
         });
 
@@ -260,22 +244,22 @@ impl AppState {
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                .h(px(28.0))
-                .px(px(7.0))
+                .h(px(31.0))
+                .px(px(10.0))
                 .rounded_full()
+                .bg(theme::reasoning::pill())
                 .tab_index(0)
                 .role(gpui::Role::Button)
                 .aria_label("Select model and effort")
-                .focus_visible(|view| view.bg(tokens.sidebar_item_hover))
-                .text_size(px(13.0))
-                .text_color(tokens.text_primary)
+                .focus_visible(|view| view.border_1().border_color(theme::reasoning::accent()))
+                .text_size(px(14.0))
+                .text_color(gpui::white())
                 .cursor_pointer()
-                .hover(|view| view.bg(tokens.sidebar_item_hover))
+                .hover(|view| view.bg(theme::reasoning::pill().blend(gpui::white().opacity(0.06))))
                 .child(div().min_w_0().max_w(px(166.0)).truncate().child(model_pill))
-                .when_some(model_effort, |pill, (effort, width)| {
-                    // Changing effort must not move this right-aligned popup anchor.
-                    pill.child(div().w(width).flex_shrink_0().truncate()
-                        .text_color(tokens.chat().muted).child(effort))
+                .when_some(model_effort, |pill, effort| {
+                    pill.child(div().max_w(px(110.0)).truncate()
+                        .text_color(theme::reasoning::muted()).child(effort))
                 })
                 .child(
                     canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})

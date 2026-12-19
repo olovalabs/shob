@@ -58,22 +58,14 @@ fn native_provider(id: &str) -> &str {
 pub(crate) fn restore_efforts(efforts: &HashMap<String, String>) -> HashMap<String, String> {
     let mut restored = HashMap::with_capacity(efforts.len());
     for (selector, level) in efforts {
-        let parts = selector.split_once('/');
-        let level = if level == "auto"
-            && parts.is_none_or(|(provider, _)| crate::acp_agents::by_id(provider).is_none())
-        {
-            "inherit"
-        } else {
-            level.as_str()
-        };
-        if let Some((provider, model)) = parts
+        if let Some((provider, model)) = selector.split_once('/')
             && provider != native_provider(provider)
         {
             restored
                 .entry(format!("{}/{model}", native_provider(provider)))
-                .or_insert_with(|| level.to_owned());
+                .or_insert_with(|| level.clone());
         } else {
-            restored.insert(selector.clone(), level.to_owned());
+            restored.insert(selector.clone(), level.clone());
         }
     }
     restored
@@ -140,6 +132,60 @@ pub struct AuthMethods {
     pub api_key: bool,
 }
 
+pub(crate) fn native_effort(level: &str) -> bool {
+    EFFORT_LEVELS.contains(&level) || matches!(level, "auto" | "persistent")
+}
+
+// Auto is a worker selector over concrete depths, not a provider wire effort.
+// Persistent is opt-in and must never be inferred from the highest depth.
+fn native_levels<'a>(
+    levels: impl Iterator<Item = &'a str>,
+    auto: bool,
+    off: bool,
+) -> Arc<[String]> {
+    let mut efforts = smallvec::SmallVec::<[&str; 7]>::new();
+    for level in levels.take(16) {
+        if native_effort(level) && !matches!(level, "off" | "auto") && !efforts.contains(&level) {
+            efforts.push(level);
+        }
+    }
+    if efforts.is_empty() {
+        return Arc::default();
+    }
+    let auto = auto && efforts.iter().any(|level| *level != "persistent");
+    off.then_some("off")
+        .into_iter()
+        .chain(auto.then_some("auto"))
+        .chain(efforts)
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) fn rpc_levels(
+    model: &serde_json::Value,
+    selectors: Option<&[serde_json::Value]>,
+) -> Option<Arc<[String]>> {
+    if model["reasoning"] == false {
+        return Some(Arc::default());
+    }
+    let thinking = &model["thinking"];
+    let off = thinking["requiresEffort"] != true || thinking["suppressWhenOff"] == true;
+    if let Some(selectors) = selectors {
+        let advertised = |id: &str| selectors.iter().take(16).any(|level| level == id);
+        return Some(native_levels(
+            selectors.iter().filter_map(serde_json::Value::as_str),
+            advertised("auto"),
+            off && advertised("off"),
+        ));
+    }
+    let efforts = thinking["efforts"].as_array()?;
+    Some(native_levels(
+        efforts.iter().filter_map(serde_json::Value::as_str),
+        true,
+        off,
+    ))
+}
+
 #[derive(Deserialize)]
 struct CatalogModel {
     id: String,
@@ -170,6 +216,7 @@ pub(crate) struct Catalog {
     pub providers: Vec<Provider>,
     pub models: Vec<AgentModel>,
     metadata: HashMap<String, ProviderMetadata>,
+    pub(crate) live_levels: HashMap<String, Arc<[String]>>,
 }
 
 impl Catalog {
@@ -197,6 +244,11 @@ impl Catalog {
                 continue;
             }
             providers.insert(provider);
+            if let Some(levels) = rpc_levels(model, None) {
+                catalog
+                    .live_levels
+                    .insert(format!("{provider}/{id}"), levels);
+            }
             catalog.models.push(AgentModel {
                 provider: provider.to_owned(),
                 id: id.to_owned(),
@@ -250,7 +302,9 @@ pub(crate) fn catalog() -> Result<Catalog, String> {
         let mut levels = HashMap::new();
         for model in row.models {
             if !model.levels.is_empty() {
-                levels.insert(model.id.clone(), model.levels.into());
+                let off = model.levels.iter().any(|level| level == "off");
+                let choices = native_levels(model.levels.iter().map(String::as_str), true, off);
+                levels.insert(model.id.clone(), choices);
             }
             models.push(AgentModel {
                 provider: row.provider.id.clone(),
@@ -272,6 +326,7 @@ pub(crate) fn catalog() -> Result<Catalog, String> {
         providers,
         models,
         metadata,
+        live_levels: HashMap::new(),
     })
 }
 
@@ -311,7 +366,7 @@ mod tests {
         old.insert("google/model".into(), "auto".into());
         old.insert("acp-opencode/model".into(), "auto".into());
         let restored = restore_efforts(&old);
-        assert_eq!(restored["google/model"], "inherit");
+        assert_eq!(restored["google/model"], "auto");
         assert_eq!(restored["acp-opencode/model"], "auto");
     }
 }
@@ -320,6 +375,36 @@ mod tests {
 mod availability_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn native_selectors_follow_the_model_ladder_and_live_ceiling() {
+        let mut model = json!({"reasoning":true, "thinking":{
+            "efforts":["low","high","persistent"], "requiresEffort":true
+        }});
+        assert_eq!(
+            &*rpc_levels(&model, None).unwrap(),
+            ["auto", "low", "high", "persistent"]
+        );
+        let selectors = json!(["off", "auto", "low", "low", "unknown"]);
+        assert_eq!(
+            &*rpc_levels(&model, selectors.as_array().map(Vec::as_slice)).unwrap(),
+            ["auto", "low"]
+        );
+        model["thinking"]["suppressWhenOff"] = true.into();
+        assert_eq!(
+            &*rpc_levels(&model, None).unwrap(),
+            ["off", "auto", "low", "high", "persistent"]
+        );
+        for selectors in [json!([]), json!(["off"]), json!(["off", "auto"])] {
+            assert!(
+                rpc_levels(&model, selectors.as_array().map(Vec::as_slice))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        model["reasoning"] = false.into();
+        assert!(rpc_levels(&model, None).unwrap().is_empty());
+    }
 
     #[test]
     fn live_model_availability_is_deduplicated_and_is_not_auth_metadata() {

@@ -97,6 +97,7 @@ pub(crate) async fn clean_up_dictation(
 
 const MAX_FRAME: usize = 2 * 1024 * 1024;
 const MAX_MODELS: usize = 512;
+const MAX_EFFORTS: usize = 16;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(12);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(3);
 const CACHED_SESSION_TTL: Duration = Duration::from_secs(10 * 60);
@@ -992,48 +993,82 @@ impl PlanModes {
     }
 }
 
+fn effort_key(key: &str) -> bool {
+    if key.is_empty() || key.len() > 32 {
+        return false;
+    }
+    let normalized = key
+        .bytes()
+        .filter(|&b| !matches!(b, b'_' | b'-' | b' '))
+        .map(|b| b.to_ascii_lowercase());
+    [
+        "thoughtlevel",
+        "thinking",
+        "thinkinglevel",
+        "thinkingeffort",
+        "reasoning",
+        "reasoninglevel",
+        "reasoningeffort",
+        "modelreasoningeffort",
+        "effort",
+        "effortlevel",
+    ]
+    .iter()
+    .any(|alias| normalized.clone().eq(alias.bytes()))
+}
+
 fn effort_option(options: &Value) -> (Option<String>, Effort) {
-    let Some(option) = options
+    let selects = options
         .as_array()
         .into_iter()
         .flatten()
-        .find(|option| option["type"] == "select" && option["category"] == "thought_level")
-    else {
-        return (None, Effort::default());
-    };
-    let Some(id) = option["id"]
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 512)
-    else {
-        return (None, Effort::default());
-    };
-    let mut choices = Vec::new();
-    for choice in option["options"].as_array().into_iter().flatten() {
-        for value in choice["options"]
-            .as_array()
-            .map_or(std::slice::from_ref(choice), Vec::as_slice)
-        {
-            if choices.len() >= 16 {
+        .filter(|option| option["type"] == "select");
+    // ACP categories are optional. Prefer an explicit thought selector over a matching ID.
+    let standard = selects
+        .clone()
+        .filter(|option| option["category"] == "thought_level");
+    let aliases = selects.filter(|option| {
+        let category = option["category"].as_str().unwrap_or_default();
+        !matches!(category, "thought_level" | "model" | "mode" | "speed")
+            && (option["id"].as_str().is_some_and(effort_key)
+                || effort_key(category)
+                || (option["id"] == "variant" && option["name"].as_str().is_some_and(effort_key)))
+    });
+    for option in standard.chain(aliases) {
+        let Some(id) = option["id"].as_str().filter(|id| {
+            id.len() <= 512 && !id.trim().is_empty() && !id.chars().any(char::is_control)
+        }) else {
+            continue;
+        };
+        let mut choices = Vec::new();
+        let values = option["options"].as_array().into_iter().flatten();
+        for value in values.flat_map(|choice| {
+            choice["options"]
+                .as_array()
+                .map_or(std::slice::from_ref(choice), Vec::as_slice)
+        }) {
+            add_model(&mut choices, value, "value");
+            if choices.len() == MAX_EFFORTS {
                 break;
             }
-            add_model(&mut choices, value, "value");
         }
-        if choices.len() >= 16 {
-            break;
+        if choices.is_empty() {
+            continue;
         }
+        let current = option["currentValue"]
+            .as_str()
+            .filter(|current| choices.iter().any(|choice| choice.id == *current))
+            .map(str::to_owned);
+        return (
+            Some(id.to_owned()),
+            Effort {
+                choices,
+                default: current.clone(),
+                current,
+            },
+        );
     }
-    let current = option["currentValue"]
-        .as_str()
-        .filter(|current| choices.iter().any(|choice| choice.id == *current))
-        .map(str::to_owned);
-    (
-        Some(id.to_owned()),
-        Effort {
-            choices,
-            default: current.clone(),
-            current,
-        },
-    )
+    (None, Effort::default())
 }
 
 impl Session {
@@ -1127,6 +1162,9 @@ impl Session {
                 json!({"sessionId": self.id, "modelId": id}),
             ),
         };
+        // A legacy set_model may return no config at all. Never reuse another model's levels.
+        self.effort = Effort::default();
+        self.effort_id = None;
         let response = self.configure(method, params, true).await?;
         let selected = Catalog::from_session(&response);
         self.catalog.current = Some(selected.current.unwrap_or_else(|| id.to_owned()));
@@ -1891,6 +1929,35 @@ mod tests {
     }
 
     #[test]
+    fn effort_select_uses_provider_ids_but_prefers_the_standard_category() {
+        let mut options = json!([
+            {"id":"thinking", "category":"speed", "type":"select", "options":[{"value":"fast"}]},
+            {"id":"show_thinking", "type":"select", "options":[{"value":"on"}]},
+            {"id":"effort", "type":"boolean", "currentValue":true},
+            {"id":"bad\nid", "category":"thought_level", "type":"select", "options":[{"value":"on"}]},
+            {"id":"opaque", "category":"thought_level", "type":"select", "options":[]}
+        ]);
+        assert_eq!(effort_option(&options), (None, Effort::default()));
+        options.as_array_mut().unwrap().push(json!({
+            "id":"reasoning_effort", "type":"select", "currentValue":"deep-v2",
+            "options":[{"value":"base"}, {"value":"deep-v2", "name":"Extended"}, {"value":"base"}]
+        }));
+        let (id, effort) = effort_option(&options);
+        assert_eq!(id.as_deref(), Some("reasoning_effort"));
+        assert_eq!(effort.default.as_deref(), Some("deep-v2"));
+        assert_eq!(effort.selected(None).unwrap().name, "Extended");
+        assert_eq!(effort.choices.len(), 2);
+        options.as_array_mut().unwrap().push(json!({
+            "id":"custom", "category":"thought_level", "type":"select",
+            "currentValue":"invalid", "options":[{"value":"auto"}, {"value":"persistent"}]
+        }));
+        let (id, effort) = effort_option(&options);
+        assert_eq!(id.as_deref(), Some("custom"));
+        assert!(effort.current.is_none() && effort.default.is_none());
+        assert!(effort.supports("persistent") && !effort.supports("deep-v2"));
+    }
+
+    #[test]
     fn catalog_reads_legacy_model_ids_and_reports_required_authentication() {
         let catalog = Catalog::from_session(&json!({"models": {
             "currentModelId": "legacy-1",
@@ -2091,7 +2158,9 @@ printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1}}}}'
 expect '"method":"session/new"'
 printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"reuse","configOptions":[{{"id":"model","type":"select","category":"model","currentValue":"p/first","options":[{{"value":"p/first","name":"First"}},{{"value":"p/second","name":"Second"}}]}},{{"id":"verbosity","type":"select","category":"thought_level","currentValue":"base","options":[{{"value":"base","name":"Base"}},{{"value":"deep-v2","name":"Extended"}}]}}]}}}}'
 expect '"method":"session/set_config_option"' '"value":"p/second"'
-printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{"configOptions":[{{"id":"verbosity","type":"select","category":"thought_level","currentValue":"base","options":[{{"value":"base","name":"Base"}},{{"value":"deep-v2","name":"Extended"}}]}}]}}}}'
+printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{"configOptions":[{{"id":"thinkingLevel","type":"select","currentValue":"base","options":[{{"value":"base","name":"Base"}},{{"value":"deep-v2","name":"Extended"}}]}}]}}}}'
+expect '"method":"session/set_config_option"' '"value":"p/first"'
+printf '%s\n' '{{"jsonrpc":"2.0","id":4,"result":{{}}}}'
 while IFS= read -r line; do
     case "$line" in
         *'"method":"session/prompt"'*)
@@ -2121,7 +2190,11 @@ done
             let other = tempfile::tempdir().unwrap();
             assert!(!has_cached_session(agent, &executable, other.path()));
             assert!(cached_probe_at(agent, &executable, other.path()).is_none());
-            let session = open_or_cached_at(agent, &executable, root.path(), "p/second").await?;
+            let mut session =
+                open_or_cached_at(agent, &executable, root.path(), "p/second").await?;
+            assert_eq!(session.effort_id.as_deref(), Some("thinkingLevel"));
+            session.select("p/first").await?;
+            assert!(session.effort.choices.is_empty());
             drop(session);
             assert!(!has_cached_session(agent, &executable, root.path()));
             Ok::<(), String>(())

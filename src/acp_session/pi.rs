@@ -23,23 +23,26 @@ const PI_ARGS: &[&str] = &[
 
 impl Effort {
     pub(crate) fn from_pi(state: &Value, levels: &Value) -> Self {
+        // OMP's selector list includes auto and respects session ceilings. Pi has a separate RPC.
+        let advertised = state["thinkingLevels"]
+            .as_array()
+            .or_else(|| levels["levels"].as_array());
         let mut choices = Vec::new();
-        for level in levels["levels"].as_array().into_iter().flatten().take(16) {
-            if let Some(level) = level.as_str().filter(|level| {
-                matches!(
-                    *level,
-                    "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-                )
-            }) {
+        for level in advertised.into_iter().flatten().take(super::MAX_EFFORTS) {
+            if let Some(level) = level.as_str()
+                && crate::agent_auth::native_effort(level)
+                && !choices.iter().any(|choice: &Model| choice.id == level)
+            {
                 choices.push(Model {
                     id: level.into(),
                     name: level.into(),
                 });
             }
         }
-        let current = state["thinkingLevel"]
-            .as_str()
-            .filter(|id| choices.iter().any(|choice| choice.id == *id))
+        let current = [&state["configuredThinkingLevel"], &state["thinkingLevel"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .find(|id| choices.iter().any(|choice| choice.id == *id))
             .map(str::to_owned);
         Self {
             choices,
@@ -137,7 +140,11 @@ impl Wire {
     }
 
     async fn pi_effort(&mut self, state: &Value) -> Result<Effort, String> {
-        let levels = self.pi_call("get_available_thinking_levels").await?;
+        let levels = if state["thinkingLevels"].is_array() {
+            Value::Null
+        } else {
+            self.pi_call("get_available_thinking_levels").await?
+        };
         Ok(Effort::from_pi(state, &levels))
     }
 
@@ -263,15 +270,38 @@ pub(super) async fn clean_up_dictation(
         .ok_or_else(|| "Pi returned no cleaned transcript.".into())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp_agents::{PI_ID, by_id};
-    use crate::acp_session::{SETUP_TIMEOUT, probe_with_cache, with_timeout};
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
+    fn rpc_effort_uses_the_configured_selector_and_honors_model_limits() {
+        let levels = json!({"levels":["off", "low", "high", "persistent", "high", "invalid"]});
+        let pi = Effort::from_pi(&json!({"thinkingLevel":"persistent"}), &levels);
+        assert_eq!(pi.choices.len(), 4);
+        assert_eq!(pi.selected(None).unwrap().id, "persistent");
+        assert!(!pi.supports("auto"));
+
+        let state = json!({
+            "thinkingLevels":["off", "auto", "low"],
+            "configuredThinkingLevel":"auto", "thinkingLevel":"low"
+        });
+        let omp = Effort::from_pi(&state, &levels);
+        assert_eq!(omp.selected(None).unwrap().id, "auto");
+        assert_eq!(omp.default.as_deref(), Some("auto"));
+        assert!(!omp.supports("high"));
+        assert_eq!(
+            Effort::from_pi(&json!({"thinkingLevels":[]}), &levels),
+            Effort::default()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn installed_pi_probes_outside_the_project_and_cleans_only_with_the_selected_model() {
+        use crate::acp_agents::{PI_ID, by_id};
+        use crate::acp_session::{SETUP_TIMEOUT, probe_with_cache, with_timeout};
+        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("pi");
         std::fs::write(root.path().join("project-config"), b"").unwrap();

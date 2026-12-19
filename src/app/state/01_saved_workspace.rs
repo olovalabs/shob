@@ -622,10 +622,12 @@ impl AppState {
                         .chat
                         .thinking_override
                         .clone()
-                        .filter(|level| supported_thinking_effort(level));
+                        .filter(|level| level == "inherit" || agent_auth::native_effort(level));
                     pane.chat.thinking_by_model = agent_auth::restore_efforts(&saved_pane.chat.thinking_by_model);
                     pane.chat.thread_origin = saved_pane.chat.thread_origin.clone();
-                    pane.chat.model_explicit = pane.chat.thread_origin.is_some();
+                    pane.chat.model_explicit = pane.chat.thread_origin.is_some()
+                        || (saved_pane.chat.model_explicit && saved_pane.chat.selected_model
+                            .as_ref().is_some_and(agent_auth::AgentModel::is_acp));
                     pane.chat.agent_title = saved_pane.chat.agent_title.clone();
                     pane.chat.prompt_title = saved_pane.chat.prompt_title.clone();
                     pane.chat.selected_model = if pane.chat.model_explicit {

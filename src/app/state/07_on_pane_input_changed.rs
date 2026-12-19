@@ -801,6 +801,12 @@ impl AppState {
         if let Some(pane) = self.pane_mut(pane_id)
             && let Some(model) = pane.chat.selected_model.as_ref().filter(|model| model.is_acp()) {
             pane.chat.thinking_by_model.remove(&agent_model_selector(model));
+            if pane.chat.bridge_model.as_ref() == Some(model)
+                && let Some(effort) = pane.chat.acp_effort.as_mut()
+                && effort.default.is_some()
+            {
+                effort.current.clone_from(&effort.default);
+            }
             self.schedule_workspace_save(cx);
             cx.notify();
         } else {

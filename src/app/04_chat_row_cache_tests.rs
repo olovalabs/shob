@@ -1005,13 +1005,6 @@ mod chat_activity_tests {
     }
 }
 
-fn supported_thinking_effort(level: &str) -> bool {
-    matches!(
-        level,
-        "off" | "minimal" | "inherit" | "low" | "medium" | "high" | "xhigh" | "max"
-    )
-}
-
 fn reasoning_effort_label(level: &str) -> &str {
     match level {
         "inherit" => "Shob default",

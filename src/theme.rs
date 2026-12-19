@@ -281,6 +281,33 @@ impl ThemeColors {
     }
 }
 
+// The reasoning control is a fixed dark surface, including in light palettes.
+pub(crate) mod reasoning {
+    use gpui::{Hsla, rgb};
+
+    pub fn surface() -> Hsla {
+        rgb(0x2d2d2d).into()
+    }
+    pub fn track() -> Hsla {
+        rgb(0x434343).into()
+    }
+    pub fn pill() -> Hsla {
+        rgb(0x464646).into()
+    }
+    pub fn accent() -> Hsla {
+        rgb(0x0285ff).into()
+    }
+    pub fn label() -> Hsla {
+        rgb(0x99ceff).into()
+    }
+    pub fn secondary() -> Hsla {
+        rgb(0xb6b6b6).into()
+    }
+    pub fn muted() -> Hsla {
+        rgb(0xa1a1a1).into()
+    }
+}
+
 impl ThemeTokens {
     pub fn chat(&self) -> crate::agent_appearance::ChatAppearance {
         crate::agent_appearance::ChatAppearance::from_theme(self)

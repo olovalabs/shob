@@ -289,7 +289,9 @@ ACP tool approvals follow Shob’s current mode. **Full access** grants one-time
 
 An ACP reply is complete only when the adapter reports `end_turn`. If it reports `max_tokens` or another incomplete stop, Shob shows the reason, pauses queued follow-ups and leaves dependent work on hold. Partial text is not an approvable plan.
 
-When an agent exposes adjustable reasoning effort for the selected model, choose a level in the model picker. Shob remembers the choice per pane and model and applies it before the next prompt. Adapters that do not expose a reasoning setting keep their CLI default.
+Click the model pill in the composer to browse or search models. A blue slider beside a model means Shob has confirmed adjustable reasoning. Drag the slider below the model list or click a level. Shob remembers the choice per pane and model and applies it before the next prompt.
+
+With ACP enabled, Shob checks the selected agent’s reasoning options when you return to its chat. Some agents only report options after you select a model. The slider shows the levels the agent offers, including Auto and Persistent when available in Oh My Pi.
 
 The Context panel shows usage reported by the CLI; fields the CLI doesn’t report stay blank. ACP cost, when reported, covers the CLI session, not earlier sessions in the saved transcript. Shob saves the transcript and selected model; after a restart it gives a new ACP session recent context from the saved transcript rather than reopening the CLI’s session.
 
@@ -327,7 +329,7 @@ For the native **Antigravity CLI** provider, place the authorized Google desktop
 
 Only load extensions you trust. Shob checks tool calls and handles confirm, select, input, editor and form dialogs, but extensions run with your account’s permissions outside the approval gate. Forms use desktop controls, without scripts or external resources. Shob rejects forms over 512 KiB, 128 fields or 512 choices.
 
-Use `/thinking inherit` for the runtime’s default reasoning effort or select an explicit level. Shob no longer adds a separate coding toolkit, project-memory lookup, automatic effort classifier or token cache. Existing saved project notes remain on disk.
+Use `/thinking inherit` for the runtime’s default reasoning effort, or choose a level offered by the model. When available, `/thinking auto` lets the runtime choose per prompt. Existing saved project notes remain on disk.
 
 Type `/` in chat to browse commands. Use `/model` or `/login` with an optional search term, `/hotkeys` to edit shortcuts, `/resume` to search threads, and `/context` or `/subagents` to open the corresponding panel. `/export` offers JSON or offline HTML. During a native turn, `/steer message` guides the current run, `/follow-up message` waits for it to finish, and `/stop` cancels it and pauses the queue.
 

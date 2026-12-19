@@ -59,7 +59,8 @@ function catalog(registry, storage, providers) {
         const entry = row(model.provider);
         entry.provider.ready = true;
         const efforts = getSupportedEfforts(model);
-        const levels = efforts.length && !model.thinking?.requiresEffort ? ["off", ...efforts] : efforts;
+        const off = !model.thinking?.requiresEffort || model.thinking?.suppressWhenOff;
+        const levels = efforts.length && off ? ["off", ...efforts] : efforts;
         entry.models.push({ id: model.id, levels });
     }
     return { type: "catalog", rows: [...rows.values()] };
