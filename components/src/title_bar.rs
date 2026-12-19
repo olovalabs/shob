@@ -261,6 +261,7 @@ impl ControlIcon {
             .w(px(42.))
             .occlude()
             .debug_selector(move || id.to_owned())
+            .cursor_pointer()
             .h_full()
             .flex_shrink_0()
             .justify_center()

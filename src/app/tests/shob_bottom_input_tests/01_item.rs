@@ -534,7 +534,8 @@ fn completed_long_message_virtualizes_blocks_in_the_outer_chat_scroll() {
         assert_eq!(chat.messages[0].text, text);
     });
 
-    let old_estimate = px(16_000.0);
+    // Jump to the same unmeasured paragraph as the content font scales.
+    let old_estimate = cx.update(|_, cx| agent_appearance::content_size(cx) * (16_000.0 / 14.0));
     cx.update_window_entity(&state, |state, _, cx| {
         let chat = &state.pane_ref(pane_id).unwrap().chat;
         chat.list_state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: old_estimate });

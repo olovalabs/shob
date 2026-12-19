@@ -70,7 +70,7 @@ impl AppState {
         }
         self.clear_data_confirm = false;
         self.save_generation.fetch_add(1, Ordering::SeqCst);
-        if let Err(error) = settings::save_preserving_theme(&self.saved_settings()) {
+        if let Err(error) = settings::save_preserving_theme(&self.saved_settings(), &self.color_edits) {
             eprintln!("failed to save settings: {error}");
         }
         self.schedule_workspace_save(cx);
@@ -158,11 +158,17 @@ impl AppState {
     }
 
     /// Palette cards show both appearances of each built-in theme.
-    fn render_palette_scheme_picker(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_palette_scheme_picker(
+        &self,
+        narrow: bool,
+        popover: Entity<gpui_component::popover::PopoverState>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let tokens = self.tokens(cx);
         let selected_colors = [gpui_component::ThemeMode::Light, gpui_component::ThemeMode::Dark]
             .map(|mode| self.settings.theme_colors.tokens(mode, self.palette_scheme));
         let cards = PaletteScheme::ALL.into_iter().map(|scheme| {
+            let popover = popover.clone();
             let selected = self.palette_scheme == scheme;
             let swatch = |mode: gpui_component::ThemeMode| {
                 let preview = if selected {
@@ -171,27 +177,44 @@ impl AppState {
                     ThemeTokens::from_mode_with_scheme(mode, scheme)
                 };
                 div()
-                    .size(px(36.0))
-                    .rounded_full()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(72.0))
+                    .rounded(px(7.0))
                     .border_1()
-                    .border_color(if selected {
-                        tokens.ring
-                    } else {
-                        tokens.card_border
-                    })
-                    .bg(gpui::linear_gradient(
-                        135.0,
-                        gpui::linear_color_stop(preview.primary_btn_bg, 0.0),
-                        gpui::linear_color_stop(preview.pane_bg, 1.0),
-                    ))
+                    .border_color(preview.card_border)
+                    .bg(preview.pane_bg)
+                    .p(px(7.0))
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(
+                        div().flex().items_center().gap(px(5.0))
+                            .child(div().size(px(8.0)).rounded_full().bg(preview.primary_btn_bg))
+                            .child(div().text_size(px(15.0)).font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme::readable(preview.text_primary, preview.pane_bg))
+                                .child("Aa")),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            div().rounded(px(9.0)).px(px(8.0)).py(px(2.0))
+                                .border_1().border_color(preview.chat_user_border)
+                                .bg(preview.chat_user_bg)
+                                .text_color(theme::readable(preview.chat_user_fg, preview.pane_bg.blend(preview.chat_user_bg)))
+                                .text_size(px(11.0)).child("Hello"),
+                        ),
+                    )
             };
             div()
                 .id(("palette-scheme", scheme as usize))
                 .debug_selector(move || scheme.label().to_owned())
+                .role(gpui::Role::Button)
+                .aria_label(scheme.label())
+                .aria_selected(selected)
                 .tab_index(0)
                 .min_w_0()
-                .h(px(104.0))
-                .p(px(12.0))
+                .h(px(120.0))
+                .p(px(9.0))
                 .rounded(px(10.0))
                 .border_1()
                 .border_color(if selected {
@@ -205,6 +228,7 @@ impl AppState {
                 .focus_visible(move |style| style.border_color(tokens.ring))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.set_palette_scheme(scheme, Some(window), cx);
+                    popover.update(cx, |menu, cx| menu.dismiss(window, cx));
                 }))
                 .child(
                     div()
@@ -212,15 +236,19 @@ impl AppState {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(10.0))
+                        .gap(px(5.0))
                         .child(swatch(gpui_component::ThemeMode::Light))
                         .child(swatch(gpui_component::ThemeMode::Dark)),
                 )
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
                         .text_size(px(13.0))
                         .text_color(tokens.text_primary)
-                        .child(scheme.label()),
+                        .child(scheme.label())
+                        .when(selected, |row| row.child(div().size(px(8.0)).rounded_full().bg(tokens.ring))),
                 )
                 .flex()
                 .flex_col()

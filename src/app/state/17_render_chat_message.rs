@@ -124,13 +124,11 @@ impl AppState {
                             .bg(tokens.chat().user_background)
                             .border(px(0.5))
                             .border_color(tokens.chat().user_border)
-                            .text_size(agent_appearance::FONT_SIZE)
-                            .line_height(agent_appearance::LINE_HEIGHT)
                             .child(
                                 div()
                                     .min_w_0()
                                     .when(folded, |body| {
-                                        body.max_h(agent_appearance::LINE_HEIGHT * 12.)
+                                        body.max_h(agent_appearance::line_height(cx) * 12.)
                                             .overflow_hidden()
                                     })
                                     .child(
@@ -142,18 +140,8 @@ impl AppState {
                                             window,
                                             cx,
                                         )
-                                        .style(
-                                            tokens
-                                                .chat()
-                                                .markdown(
-                                                    cx.theme().is_dark(),
-                                                    true,
-                                                    cx.theme().highlight_theme.clone(),
-                                                )
-                                                .agent_context(markdown),
-                                        )
-                                        .selectable(true)
-                                        .text_size(agent_appearance::FONT_SIZE)
+                                        .style(tokens.chat().markdown(true, cx).agent_context(markdown))
+                                        .map(|view| chat_message_view(view, measurement_ready, cx))
                                         .text_color(tokens.chat().user_foreground),
                                     ),
                             )
@@ -234,8 +222,6 @@ impl AppState {
                     .flex()
                     .flex_col()
                     .gap(px(9.0))
-                    .text_size(agent_appearance::FONT_SIZE)
-                    .line_height(agent_appearance::LINE_HEIGHT)
                     .text_color(markdown_text_color);
 
                 let stream = message.stream.as_deref().filter(|_| message.streaming);
@@ -243,7 +229,6 @@ impl AppState {
                 body = body.child(chat_markdown_view(
                     id,
                     markdown_source,
-                    agent_appearance::FONT_SIZE,
                     rems(0.65),
                     markdown_text_color,
                     ChatRenderContext { tokens, window, cx, measurement_ready, markdown },
@@ -300,14 +285,13 @@ impl AppState {
                 }
                 row.into_any_element()
             }
-            ChatRole::Status if message.text.contains('\n') || message.text.len() > 70 => div()
+            ChatRole::Status if message.text.contains('\n') || message.text.len() > 70 => agent_appearance::content(div(), cx)
                 .w_full()
                 .px(px(12.0))
                 .py(px(8.0))
                 .rounded(px(8.0))
                 .bg(tokens.card_hover)
                 .text_color(tokens.text_primary)
-                .text_size(px(12.0))
                 .whitespace_normal()
                 .child(message.literal.get_or_init(|| SharedString::from(message.text.as_str())).clone())
                 .into_any_element(),
@@ -371,12 +355,9 @@ impl AppState {
                         .child("Error"),
                 )
                 .child(
-                    div()
+                    agent_appearance::code(div(), cx)
                         .w_full()
                         .whitespace_normal()
-                        .font_family(MONO_FONT)
-                        .text_size(px(11.5))
-                        .line_height(agent_appearance::LINE_HEIGHT)
                         .text_color(tokens.block_failure)
                         .child(message.text.clone()),
                 )
@@ -895,15 +876,9 @@ impl AppState {
         } else {
             let conversation = view.conversation_key.as_str();
             let host = UiHost::new(cx.weak_entity());
-            let mut column = div()
-                .w_full()
-                .min_w_0()
-                .max_w(agent_appearance::COLUMN_WIDTH)
-                .px(agent_appearance::GUTTER)
+            let mut column = agent_appearance::column(cx)
                 .py(px(16.0))
                 .font_family(cx.theme().font_family.clone())
-                .text_size(agent_appearance::FONT_SIZE)
-                .line_height(agent_appearance::LINE_HEIGHT)
                 .text_color(tokens.chat().foreground)
                 .flex()
                 .flex_col()
@@ -940,7 +915,6 @@ impl AppState {
                 column = column.child(chat_markdown(
                     format!("subagent-report-{pane_id}-{conversation}").into(),
                     result.to_owned(),
-                    agent_appearance::FONT_SIZE,
                     rems(1.0),
                     tokens.chat().foreground,
                     ChatRenderContext {
@@ -958,8 +932,7 @@ impl AppState {
                     "No transcript or report was saved for this subagent."
                 };
                 column = column.child(
-                    div()
-                        .text_size(agent_appearance::FONT_SIZE)
+                    agent_appearance::content(div(), cx)
                         .text_color(tokens.text_muted)
                         .child(text),
                 );
@@ -1184,11 +1157,7 @@ impl AppState {
             .flex()
             .justify_center()
             .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .max_w(agent_appearance::COLUMN_WIDTH)
-                    .px(agent_appearance::GUTTER)
+                agent_appearance::column(cx)
                     .py(px(16.0))
                     .flex()
                     .flex_col()
@@ -1269,11 +1238,7 @@ impl AppState {
             .flex_col()
             .child(
                 div().w_full().flex().justify_center().child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .max_w(agent_appearance::COLUMN_WIDTH)
-                        .px(agent_appearance::GUTTER)
+                    agent_appearance::column(cx)
                         .pt(px(12.0))
                         .pb(px(12.0))
                         .border_b_1()
@@ -1295,10 +1260,8 @@ impl AppState {
                                         .min_w_0()
                                         .flex_1()
                                         .child(
-                                            div()
+                                            agent_appearance::content(div(), cx)
                                                 .truncate()
-                                                .text_size(agent_appearance::FONT_SIZE)
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(tokens.text_primary)
                                                 .child(worker.display_title()),
                                         )

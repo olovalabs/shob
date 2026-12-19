@@ -92,6 +92,7 @@ impl RenderOnce for MenuItemElement {
             .relative()
             .items_center()
             .justify_between()
+            .when(!self.disabled && self.on_click.is_some(), |this| this.cursor_pointer())
             .refine_style(&self.style)
             .when_some(self.on_hover, |this, on_hover| {
                 this.on_hover(move |hovered, window, cx| (on_hover)(hovered, window, cx))

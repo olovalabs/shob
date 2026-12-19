@@ -11,7 +11,7 @@ impl SettingsSection {
     const GROUPS: [(&'static str, &'static [Self]); 3] = [
         (
             "App",
-            &[Self::Appearance, Self::Themes, Self::Beautify, Self::Voice, Self::Shortcuts, Self::Updates],
+            &[Self::Appearance, Self::Voice, Self::Shortcuts, Self::Updates],
         ),
         ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
         ("Integrations", &[Self::Acp, Self::Skills, Self::Browser]),
@@ -22,15 +22,24 @@ impl SettingsSection {
         sections: &'static [Self],
         query: &str,
     ) -> impl Iterator<Item = Self> {
-        sections.iter().copied().filter(move |section| {
+        sections.iter().copied().filter_map(move |section| {
+            if query.is_empty() {
+                return Some(section);
+            }
             let page = section.page();
-            query.split_whitespace().all(|term| {
-                [page.title, page.description, group].iter().any(|text| {
-                    text.as_bytes()
-                        .windows(term.len())
+            let matches = |description: &str| query.split_whitespace().all(|term| {
+                [page.title, description, group].iter().any(|text| {
+                    text.as_bytes().windows(term.len())
                         .any(|part| part.eq_ignore_ascii_case(term.as_bytes()))
                 })
-            })
+            });
+            if matches(page.description) {
+                Some(section)
+            } else if section == Self::Appearance && matches(Self::Colors.page().description) {
+                Some(Self::Colors)
+            } else {
+                None
+            }
         })
     }
 
@@ -39,20 +48,14 @@ impl SettingsSection {
             Self::Appearance => (
                 "settings-nav-appearance",
                 "Appearance",
-                "Choose light, dark, or system appearance.",
+                "Visual style color mode light dark system themes palette accent background foreground font shader beautify dithered clouds advanced UI content code font size style contrast reduce motion separate light and dark modes full width chats diff markers pointer cursors",
                 "icons/sun.svg",
             ),
-            Self::Themes => (
-                "settings-nav-themes",
-                "Themes",
-                "Choose a palette for Shob and the terminal.",
+            Self::Colors => (
+                "custom-colors",
+                "Customize colors",
+                "Advanced colors for chat, sidebar, terminal and status, or reset and restore defaults.",
                 "icons/palette.svg",
-            ),
-            Self::Beautify => (
-                "settings-nav-beautify",
-                "Beautify",
-                "Show dithered clouds on the new chat screen.",
-                "icons/sparkle.svg",
             ),
             Self::Shortcuts => (
                 "settings-nav-shortcuts",
@@ -259,6 +262,10 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.settings_section = section;
+        if section == SettingsSection::Appearance && self.settings_navigation_search.as_ref()
+            .is_some_and(|(search, _)| search.read(cx).text().len() != 0) {
+            self.appearance_expanded = true;
+        }
         self.clear_data_confirm = false;
         self.local_storage.confirm = None;
         self.clear_settings_navigation_search(window, cx);
@@ -607,6 +614,11 @@ impl AppState {
 
     fn render_acp_tabs(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let tokens = self.tokens(cx);
+        let tabs = [
+            (AcpTab::Agents, "ACP", "acp-tab-agents"),
+            (AcpTab::Usage, "Usage", "acp-tab-usage"),
+            (AcpTab::Updates, "Updates", "acp-tab-updates"),
+        ];
         div()
             .id("acp-tabs")
             .role(gpui::Role::TabList)
@@ -616,11 +628,7 @@ impl AppState {
             .gap(px(18.0))
             .border_b_1()
             .border_color(tokens.card_border)
-            .children([
-                (AcpTab::Agents, "ACP", "acp-tab-agents"),
-                (AcpTab::Usage, "Usage", "acp-tab-usage"),
-                (AcpTab::Updates, "Updates", "acp-tab-updates"),
-            ].map(|(tab, label, id)| {
+            .children(tabs.map(|(tab, label, id)| {
                 let selected = self.acp_tab == tab;
                 div()
                     .id(id)
@@ -947,8 +955,10 @@ impl AppState {
         let compact = width < px(720.0);
         let narrow_content = width < if compact { px(540.0) } else { SETTINGS_NAV_WIDTH + px(636.0) };
         let section = self.settings_section;
-        let is_acp = section == SettingsSection::Acp;
+        let tabbed = section == SettingsSection::Acp;
+        let visual = section == SettingsSection::Appearance;
         let page = section.page();
+        let description = page.description;
         let padding_x = px(if compact { 16.0 } else { 28.0 });
         let padding_y = px(if compact { 20.0 } else { 30.0 });
         let page_header = || {
@@ -962,20 +972,31 @@ impl AppState {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(page.title),
                 )
-                .when(!page.description.is_empty(), |header| {
+                .when(!tabbed && !description.is_empty(), |header| {
                     header.child(
                         div()
                             .text_size(px(13.0))
                             .text_color(tokens.text_secondary)
-                            .child(page.description),
+                            .child(description),
                     )
                 })
         };
         let content = match section {
-            SettingsSection::Appearance => self.render_appearance_section(narrow_content, cx),
+            SettingsSection::Appearance => self.render_visual_style(narrow_content, window, cx),
             SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
-            SettingsSection::Beautify => self.render_beautify_section(window, cx),
-            SettingsSection::Themes => self.render_themes_section(narrow_content, cx),
+            SettingsSection::Colors => div().flex().flex_col().gap(px(20.0))
+                .child(div().id("back-to-visual-style").debug_selector(|| "back-to-visual-style".into())
+                    .role(gpui::Role::Button).aria_label("Back to visual style").tab_index(0)
+                    .flex().items_center().gap(px(6.0)).cursor_pointer()
+                    .text_size(px(14.0)).text_color(tokens.text_secondary)
+                    .hover(move |s| s.text_color(tokens.text_primary))
+                    .child(svg().path("icons/arrow-left.svg").size(px(14.0)))
+                    .child("Visual style")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.select_settings_section(SettingsSection::Appearance, window, cx);
+                    })))
+                .child(self.render_custom_colors(window, cx))
+                .child(self.render_theme_file_section(cx)),
             SettingsSection::Restore => self.render_restore_section(cx),
             SettingsSection::Archive => self.render_archive_section(cx),
             SettingsSection::Storage => self.render_storage_section(cx),
@@ -1066,7 +1087,7 @@ impl AppState {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .when(is_acp, |column| {
+                            .when(tabbed, |column| {
                                 column.child(
                                     div()
                                         .flex()
@@ -1084,10 +1105,10 @@ impl AppState {
                             })
                             .child(
                                 div()
-                                    .id(if is_acp {
+                                    .id(if section == SettingsSection::Acp {
                                         ("acp-tab-scroll", self.acp_tab as usize)
                                     } else {
-                                        ("settings-page-scroll", 0)
+                                        ("settings-page-scroll", section as usize)
                                     })
                                     .flex_1()
                                     .min_h_0()
@@ -1096,15 +1117,15 @@ impl AppState {
                                         div().size_full().overflow_y_scrollbar().child(
                                             div()
                                                 .w_full()
-                                                .max_w(px(800.0))
+                                                .max_w(if visual { px(845.0) + padding_x * 2.0 } else { px(800.0) })
                                                 .mx_auto()
                                                 .px(padding_x)
-                                                .pt(if is_acp { px(16.0) } else { padding_y })
+                                                .pt(if visual { px(20.0) } else if tabbed { px(16.0) } else { padding_y })
                                                 .pb(padding_y)
                                                 .flex()
                                                 .flex_col()
                                                 .gap(px(22.0))
-                                                .when(!is_acp, |page| page.child(page_header()))
+                                                .when(!tabbed && !visual, |page| page.child(page_header()))
                                                 .child(content),
                                         ),
                                     ),
@@ -1252,9 +1273,10 @@ impl AppState {
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let page = section.page();
-        let selected = self.settings_section == section;
-        let label = match (compact, section) {
+        let parent = |section| if section == SettingsSection::Colors { SettingsSection::Appearance } else { section };
+        let page = parent(section).page();
+        let selected = parent(self.settings_section) == parent(section);
+        let label = match (compact, parent(section)) {
             (true, SettingsSection::Shortcuts) => "Shortcuts",
             (true, SettingsSection::Restore) => "Restore",
             (true, SettingsSection::Archive) => "Archive",

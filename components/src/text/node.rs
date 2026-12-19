@@ -994,7 +994,7 @@ impl Paragraph {
     }
 
     fn render(&self, node_cx: &NodeContext, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let container = div().id(self.span.unwrap_or_default());
+        let mut container = div().id(self.span.unwrap_or_default());
         let children = &self.children;
         let agent_context = node_cx.style.agent_context.as_ref();
         let agent_pane = agent_context.map(|context| context.pane_id);
@@ -1013,6 +1013,7 @@ impl Paragraph {
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = vec![];
         let mut links: Vec<(Range<usize>, LinkMark)> = vec![];
         let mut code_ranges = Vec::new();
+        let agent = node_cx.style.agent_markdown != super::AgentMarkdown::Off;
         let mut offset = 0;
 
         let mut ix = 0;
@@ -1120,8 +1121,16 @@ impl Paragraph {
                         if style.link.is_none() {
                             highlight.color = Some(colors.text_base);
                         }
+                        let code = &node_cx.style.code_block.text;
                         if !style.bold {
-                            highlight.font_weight = Some(FontWeight::MEDIUM);
+                            highlight.font_weight = Some(if agent {
+                                code.font_weight.unwrap_or(FontWeight::MEDIUM)
+                            } else {
+                                FontWeight::MEDIUM
+                            });
+                        }
+                        if agent && !style.italic {
+                            highlight.font_style = code.font_style;
                         }
                     }
 
@@ -1155,6 +1164,12 @@ impl Paragraph {
         }
 
         if text.len() > 0 {
+            // GPUI shapes all runs on a line at one size. Mixed runs keep the paragraph size.
+            if agent && child_nodes.is_empty()
+                && matches!(code_ranges.as_slice(), [range] if range.start == 0 && range.end == text.len())
+            {
+                container = container.refine_style(&node_cx.style.code_block);
+            }
             self.state.lock().unwrap().set_text(text.into());
             child_nodes.push(
                 Inline::new(
@@ -1447,14 +1462,16 @@ impl Node {
 }
 
 impl Node {
-    fn list_marker_width(index: usize, ordered: bool, checked: Option<bool>, agent: bool) -> gpui::Pixels {
+    fn list_marker_width(index: usize, ordered: bool, checked: Option<bool>, style: &TextViewStyle) -> gpui::Pixels {
+        let agent = style.agent_markdown != super::AgentMarkdown::Off;
+        let scale = if agent { style.heading_base_font_size.as_f32() / 14. } else { 1. };
         px(if checked.is_some() {
             21.
         } else if ordered {
             let indent = if agent { 20. } else { 16. };
-            indent + 8. * (index.checked_ilog10().unwrap_or(0) + 1) as f32
+            (indent + 8. * (index.checked_ilog10().unwrap_or(0) + 1) as f32) * scale
         } else {
-            17.
+            17. * scale
         })
     }
 
@@ -1469,7 +1486,7 @@ impl Node {
         let colors = node_cx.style.resolved_colors(cx);
         let prefix = list_item_prefix(ix, options.ordered, options.depth);
         let agent = node_cx.style.agent_markdown != super::AgentMarkdown::Off;
-        let width = Self::list_marker_width(ix, options.ordered, checked, agent);
+        let width = Self::list_marker_width(ix, options.ordered, checked, &node_cx.style);
         h_flex()
             .w_full()
             .flex_1()
@@ -1480,7 +1497,9 @@ impl Node {
             .child(div().w(width).flex_shrink_0().text_color(colors.text_muted).child(
                 if let Some(checked) = checked {
                     div().debug_selector(move || format!("markdown-task-{checked}"))
-                        .flex().mt(px(5.)).size(px(14.)).items_center().justify_center()
+                        .flex().mt(if agent {
+                            node_cx.style.heading_base_font_size * (23. / 28.) - px(7.)
+                        } else { px(5.) }).size(px(14.)).items_center().justify_center()
                         .rounded(px(3.)).border_1().border_color(cx.theme().primary)
                         .text_color(cx.theme().primary_foreground)
                         .when(checked, |this| this.bg(cx.theme().primary)
@@ -1557,6 +1576,7 @@ impl Node {
                     computed = table_column_fractions(&lengths);
                     &computed
                 };
+                let agent = node_cx.style.agent_markdown != super::AgentMarkdown::Off;
                 let compact_columns = column_fractions.len() <= 5;
                 let column_min = |index| {
                     if compact_columns && table.column_align(index) == ColumnumnAlign::Right {
@@ -1584,16 +1604,12 @@ impl Node {
                         })
                         .flex()
                         .flex_row()
-                        .text_size(px(13.))
-                        .line_height(px(16.))
+                        .when(!agent, |row| row.text_size(px(13.)).line_height(px(16.)).font_weight(FontWeight::NORMAL))
                         .when(is_header, |this| {
                             this.text_color(colors.table_header_text)
                                 .font_weight(FontWeight::SEMIBOLD)
                         })
-                        .when(!is_header, |this| {
-                            this.text_color(colors.text_base)
-                                .font_weight(FontWeight::NORMAL)
-                        })
+                        .when(!is_header, |this| this.text_color(colors.text_base))
                         .children({
                             let mut cells = Vec::with_capacity(column_fractions.len());
                             for (ix, weight) in column_fractions.iter().copied().enumerate() {
@@ -1847,7 +1863,10 @@ impl Node {
                     .whitespace_normal()
                     .text_size(text_size)
                     .line_height(relative(1.5))
-                    .font_weight(font_weight)
+                    .when(
+                        node_cx.style.agent_markdown == super::AgentMarkdown::Off || window.text_style().font_weight < font_weight,
+                        |heading| heading.font_weight(font_weight),
+                    )
                     .text_color(if is_muted {
                         colors.text_muted
                     } else {
@@ -1987,7 +2006,11 @@ impl Node {
                     h_flex()
                         .justify_center()
                         .min_w_full()
-                        .child(formula.render(16., cx)),
+                        .child(formula.render(if node_cx.style.agent_markdown == super::AgentMarkdown::Off {
+                            16.
+                        } else {
+                            node_cx.style.heading_base_font_size.as_f32()
+                        }, cx)),
                 )
                 .into_any_element(),
             Node::Table { .. } => {

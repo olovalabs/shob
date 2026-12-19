@@ -105,7 +105,15 @@ To bring back committed worker changes, run `shob worktree review WORKER_DIR` fr
 
 ### Themes
 
-Choose desktop and terminal palettes in **Settings → Themes** and light, dark, or system mode in **Appearance**. If you edit colors in `settings.json`, use **Reload theme** to apply them.
+Open **Settings → Appearance** to choose a color mode and theme, adjust the accent, background and foreground, and set the font for menus and controls. The font selection doesn't change terminal text. The download and copy buttons beside **Theme** export only appearance settings as JSON.
+
+Expand **Appearance → Advanced** to set interface, chat and code fonts, sizes and styles. Press Enter or leave a size field to apply it. Terminal text is independent. You can also adjust contrast, widen chats, show +/− diff markers or turn off pointer cursors. **Reduce motion** keeps animated clouds still and reduces interface animations. **System** uses the desktop preference at launch.
+
+Turn on **Separate light and dark modes** to choose different palettes and fonts for each mode. Switch color mode to edit the other one. Turning it off shares the current palette and fonts. Color overrides always stay specific to light or dark mode.
+
+Choose **Settings → Appearance → Advanced → Customize colors** to edit General, Chat, Sidebar, Terminal and Status colors or restore appearance defaults. Click a color to pick a swatch or enter a hex value and press Enter. Use **Reload theme** after editing `settings.json`.
+
+**Reset** removes one override. **Reset light colors** or **Reset dark colors** clears all overrides for that mode, including terminal colors. **Restore appearance defaults** clears both modes, selects Shob, restores system mode and font, and turns shaders off. Both bulk resets ask for confirmation.
 
 Customize `theme_colors.dark.style` and `theme_colors.light.style` separately. For example, add `"primary": "#ff00ff"` to change buttons, active controls, focus rings, links and the terminal cursor together. Other shared colors are `secondary`, `background`, `surface`, `text`, `muted`, `border`, `success`, `warning` and `danger`. Use `#RRGGBB` or `#RRGGBBAA`; terminal colors must be opaque.
 
@@ -113,9 +121,9 @@ A specific edit such as `ring`, `sidebar.bg`, `card.bg` or `terminal.cursor` tak
 
 Shob preserves JSONC comments and reads the latest saved overrides when you change appearance or palette. If a recognized color is invalid, **Reload theme** reports what to fix and leaves the active theme in place. For more control, use roles such as `primary.btn.pressed`, `link.hover`, `scrollbar.thumb`, `terminal.scrollbar`, `switch.thumb.off`, and `welcome.ink`. Programs in the terminal can still emit their own colors.
 
-### Beautify
+### Shader
 
-Open **Settings → Beautify** to show Dithered clouds on the new chat screen. The clouds disappear when the first message appears. Select **Still** for a fixed pattern or **Animated** for slow movement that pauses when the window is inactive. Select **Off** to return to your plain theme. Shob remembers your choice across restarts.
+In **Settings → Appearance**, set **Shader** to **Dithered clouds** for a still pattern or **Animated clouds** for slow movement that pauses when the window is inactive. Clouds appear only on the new chat screen and disappear when the first message appears. Select **Off** for a plain background.
 
 ### Keyboard shortcuts
 

@@ -589,6 +589,7 @@ struct AppState {
     image_viewer: Option<ImageViewerState>,
     /// User-editable settings (also mirrored to `settings.json`).
     settings: settings::AppSettings,
+    color_edits: settings::ColorEdits,
     /// Set whenever durable state changes; the 30 s autosave drains it.
     dirty: bool,
     /// Last known window geometry, captured on close and while saving.
@@ -597,6 +598,7 @@ struct AppState {
     /// writes to the saved state (read-only troubleshooting mode).
     persistence_enabled: bool,
     settings_section: SettingsSection,
+    appearance_expanded: bool,
     settings_navigation_search: Option<(Entity<InputState>, gpui::Subscription)>,
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
@@ -756,6 +758,9 @@ include!("state/sidebar_folders.rs");
 include!("state/sidebar_message_search.rs");
 include!("state/sidebar_presentation.rs");
 include!("state/settings_navigation.rs");
+include!("state/appearance_picker.rs");
+include!("state/visual_style.rs");
+include!("state/advanced_style.rs");
 include!("state/voice_models.rs");
 include!("state/voice_dictation.rs");
 include!("state/shortcuts.rs");

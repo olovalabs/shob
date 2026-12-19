@@ -650,7 +650,8 @@ fn reasoning_starts_folded_and_can_be_expanded_live_and_after_completion() {
     cx.draw_frame().expect("draw live reasoning header");
     assert!(cx.debug_bounds("thinking-body-0").is_none());
     let preview = cx.debug_bounds("thinking-live-preview-0").expect("compact live preview");
-    assert_eq!(preview.size.height, px(THINKING_PREVIEW_HEIGHT));
+    let expected_height = cx.update(|_, cx| reasoning_preview_height(agent_appearance::content_size(cx)));
+    assert_eq!(preview.size.height, expected_height);
     capture_chat_test(&mut cx, "reasoning-live.png");
     cx.update_window_entity(&state, |s, _, cx| {
         let pane = s.pane_mut(pane_id).unwrap();
@@ -1924,23 +1925,25 @@ fn reasoning_scroll_only_moves_when_visual_lines_overflow() {
     use std::time::{Duration, Instant};
     let starts = &[0, 32, 80];
     let next = &[0, 32, 80, 112];
-    let height = THINKING_PREVIEW_HEIGHT;
-    assert_eq!(reasoning_scroll_distance(starts, starts, height), 0.0);
-    assert_eq!(reasoning_scroll_distance(&[0], &[0, 32], height), 0.0);
-    let distance = reasoning_scroll_distance(starts, next, height);
+    let font_size = px(24.);
+    let height = reasoning_preview_height(font_size).as_f32();
+    let line_height = reasoning_line_height(font_size);
+    assert_eq!(reasoning_scroll_distance(starts, starts, height, line_height), 0.0);
+    assert_eq!(reasoning_scroll_distance(&[0], &[0, 32], height, line_height), 0.0);
+    let distance = reasoning_scroll_distance(starts, next, height, line_height);
     assert!(distance > 0.0);
-    assert_eq!(reasoning_scroll_distance(next, &[32, 80, 112], height), 0.0);
-    assert_eq!(reasoning_scroll_distance(next, &[32, 80, 112, 144], height), THINKING_LINE_HEIGHT);
+    assert_eq!(reasoning_scroll_distance(next, &[32, 80, 112], height, line_height), 0.0);
+    assert_eq!(reasoning_scroll_distance(next, &[32, 80, 112, 144], height, line_height), line_height);
 
     let start = Instant::now();
     let mut scroll = ReasoningScroll::default();
-    assert_eq!(scroll.sample(0.0, start, false), (0.0, false));
-    let (initial, moving) = scroll.sample(distance, start, false);
-    assert!(moving && initial <= THINKING_LINE_HEIGHT);
-    let (later, moving) = scroll.sample(0.0, start + Duration::from_millis(60), false);
+    assert_eq!(scroll.sample(0.0, line_height, start, false), (0.0, false));
+    let (initial, moving) = scroll.sample(distance, line_height, start, false);
+    assert!(moving && initial <= line_height);
+    let (later, moving) = scroll.sample(0.0, line_height, start + Duration::from_millis(60), false);
     assert!(moving && later < initial);
-    assert_eq!(scroll.sample(0.0, start + Duration::from_secs(1), false), (0.0, false));
-    assert_eq!(scroll.sample(distance, start + Duration::from_secs(1), true), (0.0, false));
+    assert_eq!(scroll.sample(0.0, line_height, start + Duration::from_secs(1), false), (0.0, false));
+    assert_eq!(scroll.sample(distance, line_height, start + Duration::from_secs(1), true), (0.0, false));
 }
 
 
@@ -1950,7 +1953,9 @@ fn reasoning_viewport_waits_for_real_wraps_and_does_not_reuse_a_different_messag
     let (mut cx, _) = open_app(&mut app);
     let mut view = ReasoningViewport::default();
     cx.update(|window, _| {
-        let viewport = gpui::size(px(200.0), px(THINKING_PREVIEW_HEIGHT));
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let line_height = reasoning_line_height(font_size);
+        let viewport = gpui::size(px(200.0), reasoning_preview_height(font_size));
         let color = gpui::black();
         let begin = "Short draft";
         assert_eq!(view.update(begin, begin.len(), viewport, color, window, false), (0.0, false));
@@ -1958,7 +1963,7 @@ fn reasoning_viewport_waits_for_real_wraps_and_does_not_reuse_a_different_messag
         assert_eq!(view.update(extended, extended.len(), viewport, color, window, false), (0.0, false));
         let wrapped = "Short draft continues.\nChecking the implementation.\nReviewing the result.\nReady for the answer.";
         let (offset, moving) = view.update(wrapped, wrapped.len(), viewport, color, window, false);
-        assert!(moving && offset > 0.0 && offset <= THINKING_LINE_HEIGHT);
+        assert!(moving && offset > 0.0 && offset <= line_height);
         let replacement = "x".repeat(wrapped.len());
         assert_eq!(view.update(&replacement, replacement.len(), viewport, color, window, false), (0.0, false));
         assert_eq!(view.layout.as_ref().unwrap().source.as_ref(), replacement.as_str());
@@ -1969,14 +1974,14 @@ fn reasoning_viewport_waits_for_real_wraps_and_does_not_reuse_a_different_messag
         // A single paragraph must behave the same way when actual native text
         // wrapping, rather than an explicit newline, creates extra rows.
         let mut flowing = ReasoningViewport::default();
-        let narrow = gpui::size(px(128.0), px(THINKING_PREVIEW_HEIGHT));
+        let narrow = gpui::size(px(128.0), reasoning_preview_height(font_size));
         assert_eq!(flowing.update(begin, begin.len(), narrow, color, window, false), (0.0, false));
         let paragraph = format!("{begin} {}", "checking the layout again ".repeat(8));
         let (offset, moving) = flowing.update(&paragraph, paragraph.len(), narrow, color, window, false);
         let layout = flowing.layout.as_ref().unwrap();
         assert_eq!(layout.lines.len(), 1);
         assert!(layout.starts.len() > 3);
-        assert!(moving && offset > 0.0 && offset <= THINKING_LINE_HEIGHT);
+        assert!(moving && offset > 0.0 && offset <= line_height);
     });
 }
 

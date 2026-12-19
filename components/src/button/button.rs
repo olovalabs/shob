@@ -423,13 +423,12 @@ impl RenderOnce for Button {
                         .tab_stop(self.tab_stop),
                 )
             })
-            .cursor_default()
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
             .cursor_default()
-            .when(self.variant.is_link(), |this| this.cursor_pointer())
+            .when(!self.disabled && !self.loading, |this| this.cursor_pointer())
             .when(cx.theme().shadow && normal_style.shadow, |this| {
                 this.shadow_xs().themed_shadow(cx)
             })

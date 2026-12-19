@@ -52,6 +52,7 @@ mod agent_rules;
 mod agent_tools;
 mod agent_writer;
 mod analytics;
+mod appearance;
 mod ascii_glow;
 mod assets;
 mod attachments;
@@ -71,6 +72,7 @@ mod chat_diff;
 mod chat_diff_card;
 #[path = "app/chat_minimap.rs"]
 mod chat_minimap;
+mod pointer_platform;
 mod thought_heading;
 mod tool_draft;
 mod tool_execution;

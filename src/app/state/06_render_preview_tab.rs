@@ -127,15 +127,9 @@ impl AppState {
                 .min_h_0()
                 .size_full()
                 .child(
-                    Input::new(input)
-                        .appearance(false)
-                        .bordered(false)
-                        .font_family(MONO_FONT)
-                        .text_size(px(13.0))
-                        .line_height(px(21.0))
+                    file_preview::code_editor(input, false, cx)
                         .px(px(0.0))
-                        .py(px(4.0))
-                        .size_full(),
+                        .py(px(4.0)),
                 )
                 .into_any_element(),
         };
@@ -161,6 +155,13 @@ impl AppState {
         let theme = cx.theme().highlight_theme.clone();
         let foreground = theme.style.editor_foreground.unwrap_or(tokens.text_primary);
         let editor_bg = cx.theme().editor_background();
+        let prefs = crate::appearance::current(cx);
+        let line_height = file_preview::code_line_height(prefs.code_size);
+        let left_padding = if prefs.diff_markers {
+            px(18.0 + f32::from(prefs.code_size))
+        } else {
+            px(18.0)
+        };
         let added = tokens.block_success.opacity(0.18);
         let removed = tokens.block_failure.opacity(0.18);
         let key = format!("inline-patch-{pane_id}-{}-{:p}", file.path, file.patch.as_ptr());
@@ -208,10 +209,17 @@ impl AppState {
                                     DiffLineKind::Removed => "inline-diff-removed".into(),
                                 }
                             })
-                            .h(px(20.0))
-                            .px(px(18.0))
-                            .when(line.kind == DiffLineKind::Added, |row| row.bg(added))
-                            .when(line.kind == DiffLineKind::Removed, |row| row.bg(removed))
+                            .h(line_height)
+                            .pl(left_padding)
+                            .pr(px(18.0))
+                            .map(|row| match line.kind {
+                                DiffLineKind::Context => row,
+                                kind if prefs.diff_markers => row.relative().child(
+                                    div().absolute().top_0().left(px(9.0)).child(kind.sign()),
+                                ),
+                                DiffLineKind::Added => row.bg(added),
+                                DiffLineKind::Removed => row.bg(removed),
+                            })
                             .child(
                                 StyledText::new(line.text.clone())
                                     .with_highlights(line.highlights.iter().cloned()),
@@ -235,9 +243,7 @@ impl AppState {
                     .id("inline-code")
                     .w_full()
                     .overflow_x_scroll()
-                    .font_family(MONO_FONT)
-                    .text_size(px(13.0))
-                    .line_height(px(20.0))
+                    .map(|body| file_preview::style_code(body, prefs, cx))
                     .text_color(foreground)
                     .whitespace_nowrap()
                     .child(code),

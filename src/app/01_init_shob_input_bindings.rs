@@ -11,8 +11,7 @@ pub enum ActiveView {
 enum SettingsSection {
     #[default]
     Appearance,
-    Themes,
-    Beautify,
+    Colors,
     Restore,
     Archive,
     Storage,
@@ -667,18 +666,16 @@ struct ChatMessageOptions<'a> {
 fn chat_markdown(
     id: SharedString,
     text: impl Into<ChatMarkdown>,
-    base: Pixels,
     paragraph_gap: Rems,
     color: Hsla,
     render: ChatRenderContext<'_>,
 ) -> TextView {
-    chat_markdown_view(id, text, base, paragraph_gap, color, render, false)
+    chat_markdown_view(id, text, paragraph_gap, color, render, false)
 }
 
 fn chat_markdown_view(
     id: SharedString,
     text: impl Into<ChatMarkdown>,
-    base: Pixels,
     paragraph_gap: Rems,
     color: Hsla,
     render: ChatRenderContext<'_>,
@@ -691,17 +688,14 @@ fn chat_markdown_view(
         measurement_ready,
         markdown,
     } = render;
-    let dark = cx.theme().is_dark();
-
-    let mut style = tokens.chat().markdown(dark, false, cx.theme().highlight_theme.clone())
-        .heading_font_size(move |level, _| base * agent_appearance::heading_scale(level))
+    let mut style = tokens.chat().markdown(false, cx)
         .paragraph_gap(paragraph_gap)
         .agent_context(markdown);
     if artifacts {
         style.fenced_block = Some(stream_artifact::parse);
         style.media = Some(stream_artifact::media::parse);
     }
-    let mut view = match text.into() {
+    let view = match text.into() {
         ChatMarkdown::Text(text) => TextView::markdown(id, text, window, cx),
         ChatMarkdown::Blocks(blocks) => TextView::markdown_blocks(id, blocks, window, cx),
         ChatMarkdown::Stream {
@@ -714,10 +708,17 @@ fn chat_markdown_view(
         }
     }
     .style(style)
-    .selectable(true)
     .w_full()
-    .text_size(base)
     .text_color(color);
+    chat_message_view(view, measurement_ready, cx)
+}
+
+fn chat_message_view(
+    view: TextView,
+    measurement_ready: Option<&ChatRowMeasurement<'_>>,
+    cx: &App,
+) -> TextView {
+    let mut view = agent_appearance::content(view, cx).selectable(true);
     if let Some(row) = measurement_ready {
         row.ready.set(row.ready.get() && view.is_measurement_ready());
         if let Some((list, index, preserve_anchor)) = row.list_row {

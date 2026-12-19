@@ -1,8 +1,8 @@
 use crate::chat_diff::{Preview, Row};
 use crate::project_diff::DiffLineKind;
 use crate::{
-    ChatEditPreview, ChatRowTarget, ChatTool, MONO_FONT, ThemeTokens, UiHost, chat_copy_button,
-    file_icons, file_name, tool_activity_chevron, tool_activity_icon, tool_edit_stat,
+    ChatEditPreview, ChatRowTarget, ChatTool, ThemeTokens, UiHost, chat_copy_button, file_icons,
+    file_name, file_preview, tool_activity_chevron, tool_activity_icon, tool_edit_stat,
     tool_paint_marker, tool_path_link,
 };
 use gpui::{
@@ -472,6 +472,18 @@ fn split_rows(rows: &[Row]) -> impl Iterator<Item = (Option<usize>, Option<usize
     })
 }
 
+fn gutter(row: &Row, before: bool, markers: bool) -> SharedString {
+    if row.gap {
+        return "…".into();
+    }
+    let sign = if markers { row.kind.sign() } else { "" };
+    let number = if before { row.old_number } else { row.number };
+    match number {
+        Some(line) => format!("{sign}{line}").into(),
+        None => sign.into(),
+    }
+}
+
 type Highlights = Vec<Vec<(Range<usize>, HighlightStyle)>>;
 
 struct Syntax {
@@ -553,6 +565,10 @@ impl RenderOnce for Code {
         }
         let syntax = (!draft).then(|| state.read(cx).as_ref()).flatten();
         let rows = &preview.files[file].rows;
+        let prefs = crate::appearance::current(cx);
+        let line_height = file_preview::code_line_height(prefs.code_size);
+        let gutter_width = px(10.0 + f32::from(prefs.code_size) * 4.5);
+        let foreground = theme.style.editor_foreground.unwrap_or(tokens.text_primary);
         let column = || {
             div()
                 .flex()
@@ -563,39 +579,35 @@ impl RenderOnce for Code {
         };
         let render_line = |index: Option<usize>, before: bool| {
             let Some(n) = index else {
-                return div().h(px(20.0)).flex_none();
+                return div().h(line_height).flex_none();
             };
             let row = &rows[n];
-            let (sign, color) = match row.kind {
-                DiffLineKind::Added => ("+", tokens.block_success),
-                DiffLineKind::Removed => ("-", tokens.block_failure),
-                DiffLineKind::Context => ("", tokens.text_muted),
-            };
-            let number = if row.gap {
-                "…".into()
-            } else {
-                let number = if before { row.old_number } else { row.number };
-                number.map_or_else(|| sign.to_owned(), |line| format!("{sign}{line}"))
+            let color = match row.kind {
+                DiffLineKind::Context => tokens.text_muted,
+                _ if prefs.diff_markers => foreground,
+                DiffLineKind::Added => tokens.block_success,
+                DiffLineKind::Removed => tokens.block_failure,
             };
             let changed = row.kind != DiffLineKind::Context;
+            let tinted = changed && !prefs.diff_markers;
             let mut line = div()
                 .flex()
-                .h(px(20.0))
+                .h(line_height)
                 .pr(px(14.0))
-                .when(changed, |line| {
+                .when(tinted, |line| {
                     line.bg(color.opacity(0.09)).text_color(color)
                 })
                 .child(
                     div()
-                        .w(px(66.0))
+                        .w(gutter_width)
                         .flex_shrink_0()
                         .text_right()
                         .pr(px(9.0))
                         .mr(px(10.0))
                         .border_r_1()
-                        .border_color(if changed { color } else { tokens.border_subtle })
+                        .border_color(if tinted { color } else { tokens.border_subtle })
                         .text_color(color)
-                        .child(number),
+                        .child(gutter(row, before, prefs.diff_markers)),
                 );
             if !row.gap {
                 line = if let Some(styles) = syntax
@@ -618,10 +630,8 @@ impl RenderOnce for Code {
             .border_t_1()
             .border_color(tokens.border_subtle)
             .bg(cx.theme().editor_background())
-            .font_family(MONO_FONT)
-            .text_size(px(13.0))
-            .line_height(px(20.0))
-            .text_color(theme.style.editor_foreground.unwrap_or(tokens.text_primary))
+            .map(|body| file_preview::style_code(body, prefs, cx))
+            .text_color(foreground)
             .whitespace_nowrap();
         if split {
             let title = |label| {
@@ -725,6 +735,12 @@ fn split_diff_aligns_uneven_replacements_and_resynchronizes_context_and_gaps() {
     let preview = Preview::applied(vec![("f".into(), patch.into())]).unwrap();
     let rows = &preview.files[0].rows;
     assert_eq!((rows[3].old_number, rows[3].number), (Some(5), Some(6)));
+    assert_eq!(gutter(&rows[0], true, false), "4");
+    assert_eq!(gutter(&rows[0], true, true), "-4");
+    assert_eq!(gutter(&rows[1], false, true), "+4");
+    assert_eq!(gutter(&rows[3], true, true), "5");
+    assert_eq!(gutter(&rows[3], false, true), "6");
+    assert_eq!(gutter(&rows[5], false, true), "…");
     assert_eq!(
         split_rows(rows).collect::<Vec<_>>(),
         [

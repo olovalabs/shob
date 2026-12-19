@@ -43,7 +43,7 @@ fn estimate_wrapped_lines(paragraph: &Paragraph, chars_per_line: usize) -> usize
     lines
 }
 
-fn estimate_table_height(table: &Table) -> f32 {
+fn estimate_table_height(table: &Table, scale: f32) -> f32 {
     let columns = table
         .children
         .first()
@@ -62,7 +62,7 @@ fn estimate_table_height(table: &Table) -> f32 {
                         .and_then(|fractions| fractions.get(col))
                         .copied()
                         .unwrap_or(1.0 / columns as f32);
-                    let width = (PROSE_CHARS_PER_LINE as f32 * fraction).round() as usize;
+                    let width = (PROSE_CHARS_PER_LINE as f32 * fraction / scale).round() as usize;
                     estimate_wrapped_lines(&cell.children, width.max(16))
                 })
                 .max()
@@ -70,9 +70,9 @@ fn estimate_table_height(table: &Table) -> f32 {
         })
         .sum();
     if lines <= 1 {
-        32.0
+        PROSE_LINE_HEIGHT * scale + 9.
     } else {
-        PROSE_LINE_HEIGHT * lines as f32 + 12.0
+        PROSE_LINE_HEIGHT * scale * lines as f32 + 12.0
     }
 }
 
@@ -102,7 +102,7 @@ impl FlowFragment {
         self.node.selected_text()
     }
 
-    fn estimate_prose_height(&self, paragraph: &Paragraph) -> f32 {
+    fn estimate_prose_height(&self, paragraph: &Paragraph, scale: f32) -> f32 {
         if paragraph.is_gallery() {
             return paragraph
                 .children
@@ -111,19 +111,25 @@ impl FlowFragment {
                 .map(|media| media.estimated_height())
                 .fold(0., f32::max);
         }
-        let lines = estimate_wrapped_lines(paragraph, PROSE_CHARS_PER_LINE);
+        let chars_per_line = (PROSE_CHARS_PER_LINE as f32 / scale).round() as usize;
+        let lines = estimate_wrapped_lines(paragraph, chars_per_line.max(1));
         if lines <= 1 {
-            return 32.0;
+            return PROSE_LINE_HEIGHT * scale + 9.;
         }
         let gap = if self.continuation || self.in_list() {
             0.0
         } else {
             9.0
         };
-        PROSE_LINE_HEIGHT * lines as f32 + gap
+        PROSE_LINE_HEIGHT * scale * lines as f32 + gap
     }
 
-    pub(crate) fn estimated_height(&self) -> f32 {
+    pub(crate) fn estimated_height(&self, style: &TextViewStyle) -> f32 {
+        let scale = if style.agent_markdown == crate::text::AgentMarkdown::Off {
+            1.
+        } else {
+            style.heading_base_font_size.as_f32() / 14.
+        };
         match &self.node {
             Node::CodeBlock(code) => {
                 if let Some(block) = &code.fenced_block {
@@ -138,12 +144,16 @@ impl FlowFragment {
                     0.0
                 };
                 let edges = 22.0 * (u8::from(first) + u8::from(last)) as f32;
-                CODE_LINE_HEIGHT.as_f32() * lines as f32 + header + edges
+                let line_height = match style.code_block.text.line_height {
+                    Some(DefiniteLength::Absolute(gpui::AbsoluteLength::Pixels(height))) => height,
+                    _ => CODE_LINE_HEIGHT,
+                };
+                line_height.as_f32() * lines as f32 + header + edges
             }
             Node::Paragraph(text) | Node::Heading { children: text, .. } => {
-                self.estimate_prose_height(text)
+                self.estimate_prose_height(text, scale)
             }
-            Node::Table(table) => estimate_table_height(table),
+            Node::Table(table) => estimate_table_height(table, scale),
             _ => 32.0,
         }
     }
@@ -210,7 +220,7 @@ impl FlowFragment {
                 FlowWrapper::Item { index, ordered, checked, marker: false } => div()
                     .w_full()
                     .min_w_0()
-                    .pl(Node::list_marker_width(*index, *ordered, *checked, context.style.agent_markdown != crate::text::AgentMarkdown::Off))
+                    .pl(Node::list_marker_width(*index, *ordered, *checked, &context.style))
                     .child(element)
                     .into_any_element(),
             };
@@ -701,14 +711,23 @@ mod tests {
         )
         .unwrap();
         let fragments = root.flow_fragments();
-        assert!((fragments[0].estimated_height() - 32.0).abs() < f32::EPSILON);
-        assert!(fragments[1].estimated_height() > 150.0);
+        let style = TextViewStyle::default();
+        assert!((fragments[0].estimated_height(&style) - 32.0).abs() < f32::EPSILON);
+        assert!(fragments[1].estimated_height(&style) > 150.0);
         let body_row = fragments
             .iter()
             .find(|fragment| {
                 matches!(&fragment.node, Node::Table(table) if !table.children[0].header)
             })
             .expect("table body row fragment");
-        assert!(body_row.estimated_height() > 150.0);
+        assert!(body_row.estimated_height(&style) > 150.0);
+
+        let larger = TextViewStyle {
+            heading_base_font_size: px(28.),
+            agent_markdown: crate::text::AgentMarkdown::Assistant,
+            ..Default::default()
+        };
+        assert!(fragments[1].estimated_height(&larger) > fragments[1].estimated_height(&style) * 2.);
+        assert!(body_row.estimated_height(&larger) > body_row.estimated_height(&style));
     }
 }

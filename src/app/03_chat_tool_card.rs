@@ -149,8 +149,14 @@ fn chat_tool_card(
 }
 
 const THINKING_PREVIEW_BYTES: usize = 2 * 1024;
-const THINKING_PREVIEW_HEIGHT: f32 = 62.0;
-const THINKING_LINE_HEIGHT: f32 = 17.0;
+
+fn reasoning_line_height(font_size: Pixels) -> f32 {
+    (font_size.as_f32() * 1.45).ceil()
+}
+
+fn reasoning_preview_height(font_size: Pixels) -> Pixels {
+    px(reasoning_line_height(font_size) * 3. + 11.)
+}
 
 fn preview_end(text: &str, published: usize) -> usize {
     let end = text.floor_char_boundary(published.min(text.len()));
@@ -159,19 +165,19 @@ fn preview_end(text: &str, published: usize) -> usize {
     if tail.is_empty() { 0 } else { start + tail.len() }
 }
 
-fn reasoning_viewport_top(rows: usize, height: f32) -> f32 {
-    (height - 5.0 - THINKING_LINE_HEIGHT * rows as f32).min(6.0)
+fn reasoning_viewport_top(rows: usize, height: f32, line_height: f32) -> f32 {
+    (height - 5.0 - line_height * rows as f32).min(6.0)
 }
 
-fn reasoning_scroll_distance(previous: &[usize], next: &[usize], height: f32) -> f32 {
+fn reasoning_scroll_distance(previous: &[usize], next: &[usize], height: f32, line_height: f32) -> f32 {
     // A shared source-byte boundary identifies the same visual line before
     // and after wrapping or pruning. Preserve its absolute position; changes
     // to text on the existing last line must not move the entire viewport.
-    let old_top = reasoning_viewport_top(previous.len(), height);
-    let new_top = reasoning_viewport_top(next.len(), height);
+    let old_top = reasoning_viewport_top(previous.len(), height, line_height);
+    let new_top = reasoning_viewport_top(next.len(), height, line_height);
     previous.iter().enumerate().rev().find_map(|(old_row, start)| {
         next.iter().position(|other| other == start).map(|new_row| {
-            (old_top - new_top + THINKING_LINE_HEIGHT * (old_row as f32 - new_row as f32))
+            (old_top - new_top + line_height * (old_row as f32 - new_row as f32))
                 .max(0.0)
         })
     }).unwrap_or(0.0)
@@ -187,6 +193,7 @@ impl ReasoningScroll {
     fn sample(
         &mut self,
         distance: f32,
+        line_height: f32,
         now: std::time::Instant,
         snap: bool,
     ) -> (f32, bool) {
@@ -199,7 +206,7 @@ impl ReasoningScroll {
         self.remaining = if snap {
             0.0
         } else {
-            (self.remaining + distance).min(THINKING_LINE_HEIGHT)
+            (self.remaining + distance).min(line_height)
         };
         if self.remaining < 0.18 {
             self.remaining = 0.0;
@@ -214,6 +221,7 @@ struct ReasoningLayout {
     end: usize,
     size: gpui::Size<Pixels>,
     font: gpui::Font,
+    font_size: Pixels,
     color: Hsla,
     lines: Vec<gpui::WrappedLine>,
     starts: Vec<usize>,
@@ -226,6 +234,7 @@ impl ReasoningLayout {
         range: std::ops::Range<usize>,
         size: gpui::Size<Pixels>,
         font: gpui::Font,
+        font_size: Pixels,
         color: Hsla,
         window: &mut Window,
     ) -> Option<Self> {
@@ -233,7 +242,7 @@ impl ReasoningLayout {
         let run = gpui::TextRun { len: text.len(), font: font.clone(), color, ..Default::default() };
         let width = (size.width - px(20.0)).max(px(1.0));
         let lines = window.text_system()
-            .shape_text(text.clone(), px(12.0), &[run], Some(width), None).ok()?;
+            .shape_text(text.clone(), font_size, &[run], Some(width), None).ok()?;
         let mut start = range.start;
         let mut starts = Vec::new();
         for line in &lines {
@@ -243,13 +252,14 @@ impl ReasoningLayout {
             }));
             start += line.len() + 1; // The newline between logical lines.
         }
-        let top = reasoning_viewport_top(starts.len(), f32::from(size.height));
+        let top = reasoning_viewport_top(starts.len(), f32::from(size.height), reasoning_line_height(font_size));
         Some(Self {
             source: text,
             start: range.start,
             end: range.end,
             size,
             font,
+            font_size,
             color,
             lines: lines.into_vec(),
             starts,
@@ -275,10 +285,13 @@ impl ReasoningViewport {
         reduced_motion: bool,
     ) -> (f32, bool) {
         let end = preview_end(text, published);
-        let font = window.text_style().font();
+        let style = window.text_style();
+        let font = style.font();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = reasoning_line_height(font_size);
         let cached = self.layout.as_ref().filter(|old| {
             old.end <= end
-                && old.size == size && old.font == font && old.color == color
+                && old.size == size && old.font == font && old.font_size == font_size && old.color == color
                 && text.get(old.start..old.end) == Some(old.source.as_ref())
         });
         let mut distance = 0.0;
@@ -295,14 +308,14 @@ impl ReasoningViewport {
             } else {
                 start
             };
-            let next = ReasoningLayout::shape(text, start..end, size, font, color, window);
+            let next = ReasoningLayout::shape(text, start..end, size, font, font_size, color, window);
             if let (Some(old), Some(new)) = (cached, next.as_ref()) {
-                distance = reasoning_scroll_distance(&old.starts, &new.starts, f32::from(size.height));
+                distance = reasoning_scroll_distance(&old.starts, &new.starts, f32::from(size.height), line_height);
                 snap |= new.start >= old.end;
             }
             self.layout = next;
         }
-        self.scroll.sample(distance, std::time::Instant::now(), snap)
+        self.scroll.sample(distance, line_height, std::time::Instant::now(), snap)
     }
 }
 
@@ -351,7 +364,7 @@ fn live_reasoning_preview(
             |bounds, (state, offset), window, cx| {
                 let state = state.borrow();
                 let Some(layout) = &state.layout else { return };
-                let line_height = px(THINKING_LINE_HEIGHT);
+                let line_height = px(reasoning_line_height(layout.font_size));
                 let mut y = bounds.top() + px(layout.top + offset);
                 for line in &layout.lines {
                     let next_y = y + line.size(line_height).height;
@@ -370,12 +383,12 @@ fn live_reasoning_preview(
             .text_color(tokens.text_muted).child("Receiving reasoning…")
             .into_any_element()
     };
-    div()
+    agent_appearance::content(div(), cx)
         .id(id)
         .debug_selector(move || format!("thinking-live-preview-{index}"))
         .w_full()
         .min_w_0()
-        .h(px(THINKING_PREVIEW_HEIGHT))
+        .h(reasoning_preview_height(agent_appearance::content_size(cx)))
         .relative()
         .overflow_hidden()
         .rounded(px(8.0))
@@ -410,10 +423,7 @@ fn chat_thinking_row(
     let running = running && message.streaming;
     let label = if running { "Thinking…" } else { "Thought" };
 
-    let title = div()
-        .flex_shrink_0()
-        .text_size(agent_appearance::FONT_SIZE)
-        .child(label);
+    let title = div().flex_shrink_0().child(label);
     let prefix = if worker { "worker-" } else { "" };
     let mut header = div()
         .id(SharedString::from(format!(
@@ -421,7 +431,7 @@ fn chat_thinking_row(
         )))
         .w_full()
         .min_w_0()
-        .h(px(33.0))
+        .min_h(px(33.0))
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -453,11 +463,10 @@ fn chat_thinking_row(
             header = header
                 .aria_label(format!("{label}: {}", heading.text))
                 .child(
-                    div()
+                    agent_appearance::content(div(), cx)
                         .debug_selector(move || format!("thinking-heading-{index}"))
                         .min_w_0()
                         .truncate()
-                        .text_size(agent_appearance::FONT_SIZE)
                         .child(heading.styled()),
                 );
         }
@@ -494,7 +503,6 @@ fn chat_thinking_row(
             .child(chat_markdown(
                 body_id,
                 markdown_source,
-                px(13.0),
                 rems(0.4),
                 tokens.text_muted,
                 ChatRenderContext { tokens, window, cx, measurement_ready, markdown },

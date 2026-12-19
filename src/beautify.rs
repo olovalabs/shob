@@ -29,32 +29,21 @@ struct Clouds {
 pub fn layer(
     mode: Beautify,
     light: bool,
-    pane_id: Option<usize>,
+    pane_id: usize,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let size = window.viewport_size();
-    let (width, height) = if pane_id.is_none() {
-        (104, 44)
-    } else {
-        let w = f32::from(size.width);
-        let h = f32::from(size.height);
-        let cell = 2.5_f32.max(w.max(h) / 1024.);
-        (
-            (w / cell).round().max(1.) as usize,
-            (h / cell).round().max(1.) as usize,
-        )
-    };
+    let w = f32::from(size.width);
+    let h = f32::from(size.height);
+    let cell = 2.5_f32.max(w.max(h) / 1024.);
     let spec = Spec {
-        width,
-        height,
+        width: (w / cell).round().max(1.) as usize,
+        height: (h / cell).round().max(1.) as usize,
         light,
-        animated: mode == Beautify::Animated,
+        animated: mode == Beautify::Animated && !cx.reduce_motion(),
     };
-    let key = match pane_id {
-        Some(id) => gpui::ElementId::from(("chat-clouds", id)),
-        None => "cloud-preview".into(),
-    };
+    let key = gpui::ElementId::from(("chat-clouds", pane_id));
     // use_keyed_state would notify the entire desktop on every animation tick.
     let view = window.with_global_id(key, |id, window| {
         window.with_element_state(id, |existing: Option<gpui::Entity<Clouds>>, window| {

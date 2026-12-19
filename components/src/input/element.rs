@@ -14,7 +14,7 @@ use crate::{
     input::{RopeExt as _, blink_cursor::CURSOR_WIDTH, text_wrapper::LineLayout},
 };
 
-use super::{InputState, LastLayout, mode::InputMode};
+use super::{InputState, LastLayout, LineChangeStyle, mode::InputMode};
 
 const BOTTOM_MARGIN_ROWS: usize = 3;
 pub(super) const RIGHT_MARGIN: Pixels = px(10.);
@@ -456,7 +456,10 @@ impl TextElement {
         style: &TextStyle,
         window: &mut Window,
     ) -> (Pixels, usize) {
-        let line_number_len = (text.lines_len().max(1).ilog10() as usize + 1).max(3);
+        let mut line_number_len = (text.lines_len().max(1).ilog10() as usize + 1).max(3);
+        if state.line_change_style == LineChangeStyle::Signs && !state.line_changes.is_empty() {
+            line_number_len += 3;
+        }
 
         let line_number_width = if state.mode.line_number() {
             let empty_line_number = window.text_system().shape_line(
@@ -632,10 +635,21 @@ impl TextElement {
                     )
                 };
 
-                let sub_line: SharedString = line[range.clone()].to_string().into();
+                let mut sub_line = line[range.clone()].to_string();
+                // Mask the one-byte patch sign only for painting, preserving copy and selection.
+                if state.line_change_style == LineChangeStyle::PatchColor
+                    && range.start == 0
+                    && state
+                        .line_changes
+                        .get(visible_range.start + ix)
+                        .is_some_and(|change| change.added || change.deleted)
+                    && sub_line.starts_with(['+', '-'])
+                {
+                    sub_line.replace_range(..1, " ");
+                }
                 let shaped_line = window
                     .text_system()
-                    .shape_line(sub_line, font_size, &line_runs, None);
+                    .shape_line(sub_line.into(), font_size, &line_runs, None);
 
                 wrapped_lines.push(shaped_line);
             }
@@ -976,23 +990,25 @@ impl Element for TextElement {
 
         if state.mode.is_single_line() || !state.soft_wrap {
             let longest_row = state.text_wrapper.longest_row.row;
-            let longest_line: SharedString = state.text.slice_line(longest_row).to_string().into();
-            longest_line_width = window
-                .text_system()
-                .shape_line(
-                    longest_line.clone(),
-                    text_size,
-                    &[TextRun {
-                        len: longest_line.len(),
-                        font: style.font(),
-                        color: text_color,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }],
-                    wrap_width,
-                )
-                .width;
+            // With proportional code fonts the longest row by bytes need not be widest.
+            if state.mode.is_code_editor() {
+                longest_line_width = lines.iter().map(|line| line.longest_width).max().unwrap_or_default();
+            }
+            if !state.mode.is_code_editor() || !last_layout.visible_range.contains(&longest_row) {
+                let longest_line: SharedString = state.text.slice_line(longest_row).to_string().into();
+                let run = TextRun {
+                    len: longest_line.len(),
+                    font: style.font(),
+                    color: text_color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window
+                    .text_system()
+                    .shape_line(longest_line, text_size, &[run], wrap_width);
+                longest_line_width = longest_line_width.max(shaped.width);
+            }
         }
         last_layout.lines = Rc::new(lines);
 
@@ -1061,7 +1077,24 @@ impl Element for TextElement {
 
             for (ix, line) in last_layout.lines.iter().enumerate() {
                 let ix = last_layout.visible_range.start + ix;
-                let line_no = format!("{:>width$}", ix + 1, width = line_number_len).into();
+                let prefix = if state.line_change_style == LineChangeStyle::Signs
+                    && !state.line_changes.is_empty()
+                {
+                    let change = state.line_changes.get(ix).copied().unwrap_or_default();
+                    match (
+                        change.added || change.modified,
+                        change.deleted || change.modified,
+                    ) {
+                        (true, true) => "+- ",
+                        (true, false) => " + ",
+                        (false, true) => " - ",
+                        (false, false) => "   ",
+                    }
+                } else {
+                    ""
+                };
+                let width = line_number_len - prefix.len();
+                let line_no = format!("{prefix}{:>width$}", ix + 1).into();
 
                 let runs = if current_row == Some(ix) {
                     &current_line_runs
@@ -1170,6 +1203,7 @@ impl Element for TextElement {
         }
 
         let line_changes = state.line_changes.clone();
+        let line_change_style = state.line_change_style;
         let active_line_color = cx.theme().highlight_theme.style.editor_active_line;
 
         let mut offset_y = px(0.);
@@ -1189,6 +1223,20 @@ impl Element for TextElement {
                             bg_color,
                         ));
                     }
+                }
+                if line_change_style == LineChangeStyle::PatchColor
+                    && let Some(change) = line_changes.get(row)
+                    && (change.added || change.deleted)
+                {
+                    let color = if change.added {
+                        cx.theme().success
+                    } else {
+                        cx.theme().danger
+                    };
+                    window.paint_quad(fill(
+                        Bounds::new(p, size(bounds.size.width, height)),
+                        color.opacity(0.18),
+                    ));
                 }
                 offset_y += height;
             }
@@ -1296,7 +1344,9 @@ impl Element for TextElement {
                     }
                 }
 
-                if let Some(change) = line_changes.get(row) {
+                if line_change_style == LineChangeStyle::Color
+                    && let Some(change) = line_changes.get(row)
+                {
                     let marker = p + point(px(1.), px(0.));
                     if change.added || change.modified {
                         let color = if change.modified {

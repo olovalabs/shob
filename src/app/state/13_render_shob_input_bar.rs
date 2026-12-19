@@ -71,12 +71,7 @@ impl AppState {
                 .overflow_y_scrollbar()
                 .flex()
                 .items_start()
-                .font_family(if pane.chat.active {
-                    cx.theme().font_family.clone()
-                } else {
-                    MONO_FONT.into()
-                })
-                .text_size(px(14.0))
+                .when(!focused_composer, |wrapper| wrapper.font_family(MONO_FONT).text_size(px(14.0)))
                 .capture_action(cx.listener(
                     move |this, _: &gpui_component::input::Paste, _, cx| {
                         if this.paste_composer_image(pane_id, cx) {
@@ -125,7 +120,7 @@ impl AppState {
                             .bordered(false)
                             .focus_bordered(false)
                             .cleanable(false)
-                            .when(focused_composer, |input| input.text_size(agent_appearance::FONT_SIZE).font_family(cx.theme().font_family.clone()))
+                            .when(focused_composer, |input| agent_appearance::content(input, cx))
                             .px_0()
                             .py_0()
                             .when(browser_mentioned, |input| {
@@ -304,11 +299,14 @@ impl AppState {
         };
         let attachment_strip = self.render_attachment_strip(pane, &tokens, cx);
         let drop_hover_bg = focused_bar_bg.blend(tokens.ring.opacity(0.08));
-        div()
+        let stack = if focused_composer {
+            agent_appearance::column(cx).mx_auto()
+        } else {
+            div().w_full()
+        };
+        stack
             .id(("shob-composer-stack", pane_id))
-            .w_full()
             .when(pane.chat.active, |stack| stack.font_family(cx.theme().font_family.clone()).text_color(tokens.chat().foreground)
-                .max_w(agent_appearance::COLUMN_WIDTH).mx_auto().px(agent_appearance::GUTTER)
                 .pb(px(if show_welcome_context { 8.0 } else { 12.0 })))
             .flex()
             .flex_col()

@@ -1,7 +1,7 @@
 use crate::{
-    ChatRowTarget, ChatTool, MONO_FONT, ThemeTokens, ToolState, UiHost, agent_bridge::AgentEvent,
-    clip_tool_text, file_icons, tool_activity_chevron, tool_activity_icon, tool_activity_row,
-    tool_detail_button, tool_path_link,
+    ChatRowTarget, ChatTool, ThemeTokens, ToolState, UiHost, agent_appearance,
+    agent_bridge::AgentEvent, clip_tool_text, file_icons, tool_activity_chevron,
+    tool_activity_icon, tool_activity_row, tool_detail_button, tool_path_link,
 };
 use gpui::{
     Div, InteractiveElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement,
@@ -816,15 +816,13 @@ fn hit_row(
         );
     }
     if let Some(text) = &row.source {
-        hit = hit.child(
+        hit = hit.child(agent_appearance::Code(
             div()
                 .min_w_0()
                 .truncate()
-                .font_family(MONO_FONT)
-                .text_size(px(12.))
                 .text_color(tokens.chat().foreground)
                 .child(text.clone()),
-        );
+        ));
     } else if let Some(note) = &row.note {
         hit = hit.child(div().min_w_0().truncate().child(note.clone()));
     }

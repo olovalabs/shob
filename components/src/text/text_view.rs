@@ -152,7 +152,12 @@ impl RenderOnce for TextViewElement {
                                     self.list_state.clone(), &content.node_cx, window, cx,
                                 ).into_any_element();
                                 if content.literal_tail {
-                                    this.child(div().font_family(cx.theme().mono_font_family.clone()).child(root))
+                                    this.child(
+                                        div()
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .refine_style(&content.node_cx.style.code_block)
+                                            .child(root),
+                                    )
                                 } else {
                                     this.child(root)
                                 }
@@ -520,7 +525,7 @@ impl BlockParseState {
         let content = if let Some(content) = incremental {
             content
         } else {
-            let mut flow = Flow::for_completed_document(blocks);
+            let mut flow = Flow::for_completed_document(blocks, &request.style);
             flow.append(parse(&text, 0)?);
             let mut content = empty_content(request);
             content.flow = Some(FlowSnapshot::new(&Arc::new(Mutex::new(flow)), text.len() <= 8 * 1024));

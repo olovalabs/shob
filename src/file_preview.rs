@@ -1,9 +1,46 @@
-use gpui_component::input::LineChange;
+use gpui::{App, Entity, Pixels, Styled, px};
+use gpui_component::input::{Input, InputState, LineChange, LineChangeStyle};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+pub(super) fn code_line_height(size: u8) -> Pixels {
+    px((f32::from(size) * 1.5).ceil())
+}
+
+pub(super) fn style_code<T: Styled>(
+    element: T,
+    prefs: crate::appearance::Preferences,
+    cx: &App,
+) -> T {
+    let element = element
+        .font_family(prefs.code_family(cx))
+        .font_weight(prefs.code_style.weight())
+        .text_size(px(f32::from(prefs.code_size)))
+        .line_height(code_line_height(prefs.code_size));
+    if prefs.code_style.italic() {
+        element.italic()
+    } else {
+        element.not_italic()
+    }
+}
+
+pub(super) fn code_editor(input: &Entity<InputState>, patch: bool, cx: &App) -> Input {
+    let prefs = crate::appearance::current(cx);
+    let markers = match (patch, prefs.diff_markers) {
+        (false, false) => LineChangeStyle::Color,
+        (false, true) => LineChangeStyle::Signs,
+        (true, false) => LineChangeStyle::PatchColor,
+        (true, true) => LineChangeStyle::PatchSigns,
+    };
+    style_code(Input::new(input), prefs, cx)
+        .line_change_style(markers)
+        .appearance(false)
+        .bordered(false)
+        .size_full()
+}
 
 pub(super) fn is_markdown_path(path: &Path) -> bool {
     path.extension()

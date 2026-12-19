@@ -55,7 +55,7 @@ fn tool_previous_page(text: &str, start: usize) -> usize {
 impl gpui::RenderOnce for ToolPlainText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let first_end = tool_page_end(&self.text, 0);
-        let output = div().w_full().min_w_0();
+        let output = agent_appearance::code(div(), cx).w_full().min_w_0();
         if first_end == self.text.len() {
             return output.child(
                 TextView::plain(self.id, self.text, window, cx)
@@ -141,9 +141,6 @@ fn chat_tool_output_block(
                 .py(px(4.0))
         })
         .whitespace_normal()
-        .font_family(MONO_FONT)
-        .text_size(px(12.0))
-        .line_height(relative(1.5))
         .text_color(if state == ToolState::Failed {
             tokens.block_failure
         } else {
@@ -1185,7 +1182,6 @@ fn tool_activity_row(tokens: ThemeTokens) -> Div {
         .overflow_hidden()
         .items_center()
         .gap(px(6.0))
-        .text_size(agent_appearance::FONT_SIZE)
         .text_color(tokens.chat().muted)
         .cursor_pointer()
 }

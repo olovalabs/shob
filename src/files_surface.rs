@@ -884,14 +884,18 @@ impl FilesSurface {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    let with_markers = |text: String| {
+                        let changes = crate::project_diff::patch_changes(&text);
+                        (text, changes)
+                    };
                     if change.status == "??" {
                         let text = read_text(&root, &change.path)?;
                         let lines: String = text.lines().map(|line| format!("+{line}\n")).collect();
-                        return Ok(format!(
+                        return Ok(with_markers(format!(
                             "--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n{lines}",
                             change.path.display(),
                             text.lines().count()
-                        ));
+                        )));
                     }
                     let path = change.path.as_os_str();
                     let staged = git(
@@ -917,17 +921,18 @@ impl FilesSurface {
                             path,
                         ],
                     )?;
-                    Ok(format!(
+                    Ok(with_markers(format!(
                         "Staged changes\n{staged}\nWorking tree changes\n{working}"
-                    ))
+                    )))
                 })
                 .await;
             let _ = target.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     match result {
-                        Ok(text) => {
+                        Ok((text, changes)) => {
                             let input = cx.new(|cx| {
                                 InputState::new(window, cx)
+                                    .line_changes(changes)
                                     .code_editor("diff")
                                     .line_number(true)
                                     .soft_wrap(false)

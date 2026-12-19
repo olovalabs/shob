@@ -1,11 +1,65 @@
-use gpui::{Hsla, Pixels, px};
-use gpui_component::highlighter::HighlightTheme;
+use crate::appearance;
+use gpui::{App, Div, FontStyle, Hsla, Pixels, StyleRefinement, Styled, div, px, relative};
+use gpui_component::ActiveTheme;
 use gpui_component::text::{AgentMarkdown, MarkdownColors, TextViewStyle};
 
 pub const COLUMN_WIDTH: Pixels = px(736. + 32.);
 pub const GUTTER: Pixels = px(16.);
-pub const FONT_SIZE: Pixels = px(14.);
-pub const LINE_HEIGHT: Pixels = px(23.);
+
+pub fn column(cx: &App) -> Div {
+    let column = div().w_full().min_w_0().px(GUTTER);
+    if appearance::current(cx).full_width {
+        column
+    } else {
+        column.max_w(COLUMN_WIDTH)
+    }
+}
+
+pub fn content_size(cx: &App) -> Pixels {
+    px(appearance::current(cx).content_size.into())
+}
+
+pub fn line_height(cx: &App) -> Pixels {
+    content_size(cx) * (23. / 14.)
+}
+
+fn styled<T: Styled>(mut element: T, style: appearance::Style) -> T {
+    element.text_style().font_style = Some(if style.italic() {
+        FontStyle::Italic
+    } else {
+        FontStyle::Normal
+    });
+    element.font_weight(style.weight())
+}
+
+pub fn content<T: Styled>(element: T, cx: &App) -> T {
+    let prefs = appearance::current(cx);
+    styled(element, prefs.content_style)
+        .font_family(prefs.content_family(cx))
+        .text_size(px(prefs.content_size.into()))
+        .line_height(relative(23. / 14.))
+}
+
+pub fn code_line_height(cx: &App) -> Pixels {
+    px(f32::from(appearance::current(cx).code_size) * (20. / 12.))
+}
+
+pub fn code<T: Styled>(element: T, cx: &App) -> T {
+    let prefs = appearance::current(cx);
+    styled(element, prefs.code_style)
+        .font_family(prefs.code_family(cx))
+        .text_size(px(prefs.code_size.into()))
+        .line_height(code_line_height(cx))
+}
+
+#[derive(gpui::IntoElement)]
+pub struct Code(pub Div);
+
+impl gpui::RenderOnce for Code {
+    fn render(self, _: &mut gpui::Window, cx: &mut App) -> impl gpui::IntoElement {
+        code(self.0, cx)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ChatAppearance {
@@ -37,12 +91,7 @@ impl ChatAppearance {
         }
     }
 
-    pub fn markdown(
-        self,
-        dark: bool,
-        user: bool,
-        highlight_theme: std::sync::Arc<HighlightTheme>,
-    ) -> TextViewStyle {
+    pub fn markdown(self, user: bool, cx: &App) -> TextViewStyle {
         use crate::theme::readable;
 
         let surface = if user {
@@ -67,9 +116,10 @@ impl ChatAppearance {
                 let path = crate::file_preview::local_link_path(target, base)?;
                 Some(crate::file_icons::icon_for_path(path.to_str()?))
             }),
-            heading_base_font_size: FONT_SIZE,
+            heading_base_font_size: content_size(cx),
             paragraph_gap: gpui::rems(0.65),
-            is_dark: dark,
+            code_block: code(StyleRefinement::default(), cx),
+            is_dark: cx.theme().is_dark(),
             colors: Some(MarkdownColors {
                 text_base: text,
                 text_muted: readable(self.muted, surface),
@@ -86,14 +136,14 @@ impl ChatAppearance {
                 table_body_bg: surface,
                 table_body_border: surface.blend(text.opacity(0.13)),
             }),
-            highlight_theme,
+            highlight_theme: cx.theme().highlight_theme.clone(),
             ..Default::default()
         }
         .heading_font_size(|level, base| base * heading_scale(level))
     }
 }
 
-pub fn heading_scale(level: u8) -> f32 {
+fn heading_scale(level: u8) -> f32 {
     match level {
         1 => 1.75,
         2 => 1.55,

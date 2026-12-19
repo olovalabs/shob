@@ -89,6 +89,7 @@ impl ChatMinimapIndex {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct ChatMinimapViewport {
     bounds: Bounds<Pixels>,
+    full_width: bool,
     count: usize,
     visible: Option<(usize, usize)>,
     current: Option<usize>,
@@ -100,6 +101,7 @@ impl ChatMinimapViewport {
         bounds: Bounds<Pixels>,
         list: &TranscriptListState,
         prompts: &[usize],
+        full_width: bool,
     ) -> Self {
         let rows = list.visible_items();
         let after_top = prompts.partition_point(|&row| row <= rows.start);
@@ -124,6 +126,7 @@ impl ChatMinimapViewport {
         });
         Self {
             bounds,
+            full_width,
             count: prompts.len(),
             visible,
             current,
@@ -137,11 +140,13 @@ impl ChatMinimapViewport {
         if self.count < 2 || height < 64. || width < 108. {
             return None;
         }
-        let gutter = (width - agent_appearance::COLUMN_WIDTH.as_f32() - SIDE_INSET.as_f32() * 2.)
-            .max(0.)
-            / 2.
-            + SIDE_INSET.as_f32()
-            + agent_appearance::GUTTER.as_f32();
+        let margin = if self.full_width {
+            0.
+        } else {
+            (width - agent_appearance::COLUMN_WIDTH.as_f32() - SIDE_INSET.as_f32() * 2.).max(0.)
+                / 2.
+        };
+        let gutter = margin + SIDE_INSET.as_f32() + agent_appearance::GUTTER.as_f32();
         let persistent = gutter >= 48.;
         let left = if persistent { 18. } else { 6. };
         let rail_height = (9. * (self.count - 1) as f32)
@@ -637,7 +642,7 @@ impl ChatMinimap {
             self.preview_bounds.set(None);
             return None;
         }
-        let line_height = agent_appearance::LINE_HEIGHT;
+        let line_height = agent_appearance::line_height(cx);
         let left = rail.left + PREVIEW_OFFSET;
         let width = (viewport.bounds.size.width - left - PREVIEW_EDGE).min(PREVIEW_WIDTH);
         let available = viewport.bounds.size.height - PREVIEW_EDGE * 2.;
@@ -671,7 +676,7 @@ impl ChatMinimap {
         let colors = self.colors;
         let entity = cx.entity().downgrade();
         Some(
-            div()
+            agent_appearance::content(div(), cx)
                 .id("chat-minimap-preview")
                 .debug_selector(|| "chat-minimap-preview".into())
                 .absolute()
@@ -689,7 +694,6 @@ impl ChatMinimap {
                 .flex_col()
                 .gap(PREVIEW_GAP)
                 .overflow_hidden()
-                .text_size(agent_appearance::FONT_SIZE)
                 .line_height(line_height)
                 .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                     if !hovered
@@ -1054,6 +1058,20 @@ mod tests {
             Preview::fingerprint("Second", &full_prefix),
             Preview::fingerprint("Second", &format!("b{}", &full_prefix[1..]))
         );
+    }
+
+    #[test]
+    fn full_width_rail_stays_outside_prompt_text_on_wide_screens() {
+        let mut viewport = ChatMinimapViewport {
+            bounds: Bounds::new(point(px(0.), px(0.)), size(px(1400.), px(800.))),
+            count: 4,
+            ..Default::default()
+        };
+        assert!(viewport.rail().unwrap().persistent);
+        viewport.full_width = true;
+        let rail = viewport.rail().unwrap();
+        assert!(!rail.persistent);
+        assert!(rail.hit_bounds(viewport).right() < SIDE_INSET + agent_appearance::GUTTER);
     }
 
     #[test]

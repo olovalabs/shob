@@ -42,6 +42,36 @@ pub enum DiffLineKind {
     Removed,
 }
 
+impl DiffLineKind {
+    pub(crate) fn sign(self) -> &'static str {
+        match self {
+            Self::Context => "",
+            Self::Added => "+",
+            Self::Removed => "-",
+        }
+    }
+}
+
+pub(crate) fn patch_changes(patch: &str) -> Vec<gpui_component::input::LineChange> {
+    let mut in_hunk = false;
+    patch
+        .lines()
+        .map(|line| {
+            let mut change = gpui_component::input::LineChange::default();
+            if in_hunk
+                && !line.is_empty()
+                && let Some((kind, _)) = split_line(line)
+            {
+                change.added = kind == DiffLineKind::Added;
+                change.deleted = kind == DiffLineKind::Removed;
+            } else if !line.starts_with('\\') {
+                in_hunk = line.starts_with("@@ ");
+            }
+            change
+        })
+        .collect()
+}
+
 pub struct DiffLine {
     pub kind: DiffLineKind,
     pub text: SharedString,
@@ -596,6 +626,30 @@ mod tests {
             }));
         }
         assert_eq!(diff.hunks[1][1].text, "/// New comment");
+
+        // File headers aren't markers; identical prefixes inside a hunk are source.
+        let raw = format!(
+            "{patch}Working tree changes\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n--- old\n+++ new\n"
+        );
+        let changes = patch_changes(&raw);
+        let marked: Vec<_> = raw
+            .lines()
+            .zip(changes)
+            .filter_map(|(line, change)| {
+                (change.added || change.deleted).then_some((line, change.added))
+            })
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                ("-\tlet value = \"旧\";", false),
+                ("+\tlet value = \"新\";", true),
+                ("-/// Old comment", false),
+                ("+/// New comment", true),
+                ("--- old", false),
+                ("+++ new", true),
+            ]
+        );
 
         let large = format!("{patch}+{}", "x".repeat(SyntaxHighlighter::MAX_BYTES));
         let diff = InlineDiff::from_patch("example.rs", &large, &HighlightTheme::default_light());

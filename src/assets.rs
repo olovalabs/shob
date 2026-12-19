@@ -81,11 +81,19 @@ pub fn load_embedded_fonts(cx: &App) {
     let _ = cx.text_system().add_fonts(fonts);
 }
 
-pub fn sync_component_fonts(cx: &mut App) {
+pub fn sync_component_fonts(font: crate::settings::InterfaceFont, cx: &mut App) {
+    let prefs = crate::appearance::current(cx);
+    let code = prefs.code_family(cx);
     let theme = gpui_component::Theme::global_mut(cx);
-    theme.font_family = SANS_FONT.into();
-    theme.mono_font_family = MONO_FONT.into();
-    theme.mono_font_size = px(13.5);
+    theme.font_family = font.family().into();
+    theme.font_size = px(f32::from(prefs.ui_size) * 16.0 / 14.0);
+    theme.mono_font_family = code;
+    theme.mono_font_size = px(f32::from(prefs.code_size));
+    let size = theme.font_size;
+    gpui_kit::component::Theme::update(cx, |kit| {
+        kit.font_family = font.family().into();
+        kit.font_size = size;
+    });
 }
 
 #[cfg(test)]

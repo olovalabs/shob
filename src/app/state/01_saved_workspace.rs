@@ -255,15 +255,16 @@ impl AppState {
         self.workspace_save_task = Some(cx.spawn(async move |this, cx| {
             let executor = cx.background_executor().clone();
             executor.timer(std::time::Duration::from_millis(300)).await;
-            let Ok((workspace, settings)) = this.update(cx, |state, cx| {
+            let Ok((workspace, settings, edits)) = this.update(cx, |state, cx| {
                 (
                     (!state.workspace_cleared).then(|| state.saved_workspace(cx)),
                     state.saved_settings(),
+                    state.color_edits.clone(),
                 )
             }) else {
                 return;
             };
-            executor
+            let saved_edits = executor
                 .spawn(async move {
                     if let Some(workspace) = workspace {
                         match workspace_state::save_if_current(
@@ -273,19 +274,29 @@ impl AppState {
                             generation,
                         ) {
                             Ok(true) => {}
-                            Ok(false) => return,
+                            Ok(false) => return false,
                             Err(error) => eprintln!("failed to save workspace state: {error}"),
                         }
                     }
                     if let Err(error) = settings::save_preserving_theme_if_current(
                         &settings,
+                        &edits,
                         &generation_counter,
                         generation,
                     ) {
                         eprintln!("failed to save settings: {error}");
+                        return false;
                     }
+                    !edits.is_empty()
                 })
                 .await;
+            if saved_edits {
+                let _ = this.update(cx, |state, _| {
+                    if state.save_generation.load(Ordering::SeqCst) == generation {
+                        state.color_edits = Default::default();
+                    }
+                });
+            }
         }));
     }
 
@@ -367,7 +378,7 @@ impl AppState {
         {
             eprintln!("failed to save workspace state: {error}");
         }
-        if let Err(error) = settings::save_preserving_theme(&self.saved_settings()) {
+        if let Err(error) = settings::save_preserving_theme(&self.saved_settings(), &self.color_edits) {
             eprintln!("failed to save settings: {error}");
         }
 
@@ -981,13 +992,20 @@ impl AppState {
         if self.palette_scheme == scheme {
             return;
         }
-        if self.persistence_path.is_some() && self.persistence_enabled {
+        if self.settings.other_mode.is_some() {
+            self.palette_scheme = scheme;
+            self.apply_theme_preference(window, cx);
+            self.schedule_workspace_save(cx);
+            return;
+        }
+        if self.persistence_path.is_some() && self.persistence_enabled && !self.color_edits.restore_defaults {
             match settings::save_theme_change(
                 &self.saved_settings(),
                 settings::ThemeChange::Palette(scheme),
             ) {
                 Ok(saved) => {
                     self.settings.theme_colors = saved.theme_colors;
+                    self.color_edits.apply(&mut self.settings.theme_colors);
                     self.theme_preference = saved.theme;
                     self.palette_scheme = saved.palette_scheme;
                 }
@@ -1013,15 +1031,18 @@ impl AppState {
         if self.theme_preference == preference {
             return;
         }
-        if self.persistence_path.is_some() && self.persistence_enabled {
+        if self.persistence_path.is_some() && self.persistence_enabled && !self.color_edits.restore_defaults {
             match settings::save_theme_change(
                 &self.saved_settings(),
                 settings::ThemeChange::Preference(preference),
             ) {
                 Ok(saved) => {
                     self.settings.theme_colors = saved.theme_colors;
+                    self.color_edits.apply(&mut self.settings.theme_colors);
                     self.theme_preference = saved.theme;
-                    self.palette_scheme = saved.palette_scheme;
+                    if self.settings.other_mode.is_none() && !self.color_edits.palette_changed {
+                        self.palette_scheme = saved.palette_scheme;
+                    }
                 }
                 Err(error) => {
                     eprintln!("failed to save theme preference: {error}");
@@ -1050,10 +1071,36 @@ impl AppState {
             .map(|w| w.appearance())
             .unwrap_or_else(|| cx.window_appearance());
         let mode = self.theme_preference.resolve_mode(appearance);
-        let colors = &self.settings.theme_colors;
-        let (tokens, palette) = colors.resolve(mode, self.palette_scheme);
+        self.settings.palette_scheme = self.palette_scheme;
+        self.settings.activate_mode(mode.is_dark());
+        self.palette_scheme = self.settings.palette_scheme;
+        let prefs = self.settings.appearance;
+        let previous = crate::appearance::current(cx);
+        let font_changed = cx.theme().font_family.as_ref() != self.settings.interface_font.family();
+        let (mut tokens, palette) = self.settings.theme_colors.resolve(mode, self.palette_scheme);
+        prefs.adjust_contrast(&mut tokens);
         let ui_changed = *theme::active_tokens(cx) != tokens;
         let terminal_changed = self.palette != palette;
+        if previous != prefs || font_changed {
+            prefs.apply(cx);
+            if !ui_changed {
+                sync_component_fonts(self.settings.interface_font, cx);
+            }
+            cx.refresh_windows();
+        }
+        if ui_changed || previous != prefs || font_changed {
+            for pane in self.projects.iter().flat_map(|p| &p.sessions).flat_map(|s| &s.panes) {
+                if let Some(view) = pane.chat.view.borrow().as_ref() {
+                    if let Some(id) = view.read(cx).minimap.as_ref().map(|v| v.entity_id()) {
+                        App::notify(cx, id);
+                    }
+                    App::notify(cx, view.entity_id());
+                }
+                if let Some(view) = pane.chat.worker_panel_view.borrow().as_ref() {
+                    App::notify(cx, view.entity_id());
+                }
+            }
+        }
         if !ui_changed && !terminal_changed {
             cx.notify();
             return;
@@ -1061,7 +1108,7 @@ impl AppState {
         self.palette = palette;
         if ui_changed {
             theme::apply_component_theme(mode, tokens, window, cx);
-            sync_component_fonts(cx);
+            sync_component_fonts(self.settings.interface_font, cx);
         }
 
         for project in &mut self.projects {

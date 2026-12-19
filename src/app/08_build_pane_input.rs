@@ -282,7 +282,7 @@ fn run_gui() -> Result<()> {
     crate::acp_agents::refresh_installed_pi();
     let startup_error = Rc::new(std::cell::Cell::new(None));
     let report_error = Rc::clone(&startup_error);
-    let platform = gpui_platform::current_platform(false);
+    let platform = pointer_platform::desktop();
     gpui::Application::with_platform(platform.clone())
         .with_assets(CombinedAssets)
         .with_quit_mode(gpui::QuitMode::Explicit)
@@ -306,7 +306,8 @@ fn run_gui() -> Result<()> {
                     }
                 }
             }
-            let app_settings = settings::load();
+            let mut app_settings = settings::load();
+            crate::appearance::load_system_motion(cx);
             #[cfg(target_os = "linux")]
             sound::set_volume(app_settings.app_volume);
             startup_mark("settings loaded");
@@ -351,9 +352,12 @@ fn run_gui() -> Result<()> {
                 move |window, cx| {
                     startup_mark("window created");
                     let mode = app_settings.theme.resolve_mode(window.appearance());
-                    let (tokens, palette) = app_settings.theme_colors.resolve(mode, app_settings.palette_scheme);
+                    app_settings.activate_mode(mode.is_dark());
+                    app_settings.appearance.apply(cx);
+                    let (mut tokens, palette) = app_settings.theme_colors.resolve(mode, app_settings.palette_scheme);
+                    app_settings.appearance.adjust_contrast(&mut tokens);
                     theme::apply_component_theme(mode, tokens, Some(window), cx);
-                    sync_component_fonts(cx);
+                    sync_component_fonts(app_settings.interface_font, cx);
                     let app_state = cx.new(|cx| AppState {
                         projects: Vec::new(),
                         scratch_dir: paths::scratch_dir(),
@@ -440,10 +444,12 @@ fn run_gui() -> Result<()> {
                         history_search: None,
                         image_viewer: None,
                         settings: app_settings.clone(),
+                        color_edits: Default::default(),
                         dirty: false,
                         last_window_bounds: app_settings.window,
                         persistence_enabled: std::env::var_os("SHOB_DISABLE_RESTORE").is_none(),
                         settings_section: SettingsSection::default(),
+                        appearance_expanded: false,
                         settings_navigation_search: None,
                         shortcut_map: shortcuts::Keymap::new(&app_settings.keybinds),
                         shortcuts_ui: ShortcutsUi::default(),

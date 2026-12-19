@@ -26,7 +26,13 @@ struct Source {
     bytes: usize,
     complete: Option<gpui::SharedString>,
     reuse_stream_prefix: bool,
-    layout: Arc<Mutex<FlowLayoutCache>>,
+    layout: Option<DocumentLayout>,
+}
+
+struct DocumentLayout {
+    content_size: Pixels,
+    code_line_height: Option<gpui::DefiniteLength>,
+    cache: Arc<Mutex<FlowLayoutCache>>,
 }
 
 #[derive(Clone)]
@@ -102,8 +108,13 @@ impl MarkdownBlocks {
         self.len() == 0
     }
     pub(crate) fn cached_height(&self) -> Pixels {
-        let layout = self.0.lock().unwrap().layout.clone();
-        px(layout.lock().unwrap().total)
+        let source = self.0.lock().unwrap();
+        let Some(layout) = &source.layout else {
+            return px(0.);
+        };
+        let cache = layout.cache.clone();
+        drop(source);
+        px(cache.lock().unwrap().total)
     }
 
     pub(crate) fn same(&self, other: &Self) -> bool {
@@ -207,10 +218,26 @@ pub(crate) struct Flow {
 }
 
 impl Flow {
-    pub(crate) fn for_completed_document(document: &MarkdownBlocks) -> Self {
-        let retained = document.0.lock().unwrap().layout.clone();
+    pub(crate) fn for_completed_document(
+        document: &MarkdownBlocks,
+        style: &super::TextViewStyle,
+    ) -> Self {
+        let mut source = document.0.lock().unwrap();
+        let content_size = style.heading_base_font_size;
+        let code_line_height = style.code_block.text.line_height;
+        // An older mounted flow may still publish measurements while the replacement parses.
+        if source.layout.as_ref().is_some_and(|layout| {
+            layout.content_size != content_size || layout.code_line_height != code_line_height
+        }) {
+            source.layout = None;
+        }
+        let layout = source.layout.get_or_insert_with(|| DocumentLayout {
+            content_size,
+            code_line_height,
+            cache: Default::default(),
+        });
         Self {
-            retained: Some(retained),
+            retained: Some(layout.cache.clone()),
             ..Self::default()
         }
     }
@@ -237,7 +264,7 @@ impl Flow {
             .as_ref()
             .and_then(|retained| retained.lock().unwrap().heights.get(&(count - 1)).copied());
         let height = cached.map_or_else(
-            || block.node.estimated_height(),
+            || block.node.estimated_height(&block.context.style),
             |measurement| measurement.height,
         );
         let sum = self.prefix(count - 1) - self.prefix(start) + height;
@@ -594,14 +621,15 @@ mod tests {
         assert_eq!(flow.prefix(flow.blocks.len()), 91. + 4_000. * 32.);
 
         let document = MarkdownBlocks::default();
-        let mut original = Flow::for_completed_document(&document);
+        let style = TextViewStyle::default();
+        let mut original = Flow::for_completed_document(&document, &style);
         original.append(parsed("first\n\nsecond\n\nthird"));
         original.update(0, 91., px(500.));
         original.update(1, 12., px(500.));
         drop(original);
         assert_eq!(document.cached_height(), px(135.));
 
-        let mut remounted = Flow::for_completed_document(&document);
+        let mut remounted = Flow::for_completed_document(&document, &style);
         remounted.append(parsed("first\n\nsecond\n\nthird"));
         assert_eq!(remounted.layout_height(), px(135.));
         assert_eq!(remounted.at(95., remounted.blocks.len()), 1);
@@ -611,6 +639,13 @@ mod tests {
             remounted.measured_at,
             [Some(px(500.)), Some(px(350.)), None]
         );
+
+        let resized = style.code_block(gpui::StyleRefinement::default().line_height(px(32.)));
+        let mut replacement = Flow::for_completed_document(&document, &resized);
+        replacement.append(parsed("first\n\nsecond\n\nthird"));
+        remounted.update(0, 200., px(500.));
+        assert_eq!(replacement.measured_at, [None; 3]);
+        assert_eq!(document.cached_height(), px(0.));
     }
 
     #[test]

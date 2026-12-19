@@ -146,6 +146,7 @@ impl RenderOnce for Radio {
         div().child(
             self.base
                 .id(self.id.clone())
+                .when(!self.disabled && self.on_click.is_some(), |this| this.cursor_pointer())
                 .when(!self.disabled, |this| {
                     this.track_focus(
                         &focus_handle

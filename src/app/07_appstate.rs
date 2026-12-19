@@ -19,6 +19,8 @@ impl Render for AppState {
         let accessible = window.is_a11y_active();
         div()
             .id("desktop-view")
+            .font_weight(self.settings.appearance.ui_style.weight())
+            .when(self.settings.appearance.ui_style.italic(), |root| root.italic())
             .when(accessible, |root| {
                 root.role(gpui::Role::Group).a11y_synthetic_children(move |tree| {
                     let mut status = gpui::accesskit::Node::new(gpui::Role::Status);
@@ -316,10 +318,8 @@ impl AppState {
                                             div()
                                                 .w_full()
                                                 .flex_shrink_0()
-                                                .max_w(if ascii_welcome {
-                                                    px(688.0)
-                                                } else {
-                                                    agent_appearance::COLUMN_WIDTH
+                                                .when(ascii_welcome && !appearance::current(cx).full_width, |bar| {
+                                                    bar.max_w(px(688.0))
                                                 })
                                                 .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
                                         )

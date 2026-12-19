@@ -1,6 +1,7 @@
 use crate::{
-    ChatRowTarget, ChatTool, MONO_FONT, ThemeTokens, ToolActivity, ToolPlainText, ToolState,
-    UiHost, chat_copy_button, tool_activity_chevron, tool_detail_button, tool_paint_marker,
+    ChatRowTarget, ChatTool, ThemeTokens, ToolActivity, ToolPlainText, ToolState, UiHost,
+    agent_appearance, chat_copy_button, tool_activity_chevron, tool_detail_button,
+    tool_paint_marker,
 };
 use gpui::{
     Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
@@ -723,12 +724,11 @@ fn git_summary(git: &GitSummary, t: ThemeTokens) -> Div {
             "D" | "deleted" => t.block_failure,
             _ => t.link,
         };
-        block = block.child(
+        block = block.child(agent_appearance::Code(
             row()
-                .font_family(MONO_FONT)
                 .child(badge(code.clone(), color))
                 .child(label(path.clone(), t.text_secondary)),
-        );
+        ));
     }
     if git.count > git.files.len() {
         block = block.child(label(
@@ -766,10 +766,7 @@ fn cell(id: SharedString, text: SharedString, color: Hsla) -> Div {
     div()
         .min_w_0()
         .w_full()
-        .font_family(MONO_FONT)
         .whitespace_normal()
-        .text_size(px(12.0))
-        .line_height(relative(1.45))
         .text_color(color)
         .child(ToolPlainText { id, text })
 }

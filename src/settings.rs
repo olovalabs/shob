@@ -214,6 +214,33 @@ pub enum Beautify {
     Animated,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceFont {
+    #[default]
+    System,
+    Plex,
+    Lilex,
+}
+
+impl InterfaceFont {
+    pub fn family(self) -> &'static str {
+        match self {
+            Self::System => ".SystemUIFont",
+            Self::Plex => crate::assets::SANS_FONT,
+            Self::Lilex => crate::assets::MONO_FONT,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeStyle {
+    pub dark: bool,
+    pub palette_scheme: PaletteScheme,
+    pub interface_font: InterfaceFont,
+    pub typography: crate::appearance::Typography,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -222,6 +249,9 @@ pub struct AppSettings {
     pub palette_scheme: PaletteScheme,
     pub theme_colors: ThemeColors,
     pub beautify: Beautify,
+    pub interface_font: InterfaceFont,
+    pub appearance: crate::appearance::Preferences,
+    pub other_mode: Option<ModeStyle>,
     pub default_agent_model: Option<AgentModel>,
     pub acp_agents_enabled: bool,
     pub app_volume: u8,
@@ -257,6 +287,24 @@ pub struct ProjectScript {
 }
 
 impl AppSettings {
+    pub fn mode_style(&self, dark: bool) -> ModeStyle {
+        ModeStyle {
+            dark,
+            palette_scheme: self.palette_scheme,
+            interface_font: self.interface_font,
+            typography: self.appearance.typography,
+        }
+    }
+
+    pub fn activate_mode(&mut self, dark: bool) {
+        if let Some(style) = self.other_mode.filter(|style| style.dark == dark) {
+            self.other_mode = Some(self.mode_style(!dark));
+            self.palette_scheme = style.palette_scheme;
+            self.interface_font = style.interface_font;
+            self.appearance.typography = style.typography;
+        }
+    }
+
     pub(crate) fn uses_local_dictation_cleanup(&self, model: &crate::speech_models::Model) -> bool {
         self.dictation_clean
             && self.dictation_cleanup_model.is_none()
@@ -272,6 +320,9 @@ impl Default for AppSettings {
             palette_scheme: PaletteScheme::default(),
             theme_colors: ThemeColors::default(),
             beautify: Beautify::Off,
+            interface_font: InterfaceFont::default(),
+            appearance: Default::default(),
+            other_mode: None,
             default_agent_model: None,
             acp_agents_enabled: false,
             app_volume: 100,
@@ -459,19 +510,71 @@ fn patch_settings(object: &CstObject, before: &Map<String, Value>, after: &Map<S
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct ColorEdits {
+    changes: std::collections::BTreeMap<(bool, &'static str), Option<u32>>,
+    reset_modes: [bool; 2],
+    pub restore_defaults: bool,
+    pub palette_changed: bool,
+}
+
+impl ColorEdits {
+    pub fn set(&mut self, dark: bool, key: &'static str, rgb: Option<u32>) {
+        self.changes.insert((dark, key), rgb);
+    }
+
+    pub fn reset_mode(&mut self, dark: bool) {
+        self.changes.retain(|&(mode, _), _| mode != dark);
+        self.reset_modes[usize::from(dark)] = true;
+    }
+
+    pub fn reset_all(&mut self) {
+        self.changes.clear();
+        self.reset_modes = [true; 2];
+        self.restore_defaults = true;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty() && !self.reset_modes.contains(&true) && !self.palette_changed
+    }
+
+    pub fn apply(&self, colors: &mut ThemeColors) {
+        if self.reset_modes[0] {
+            colors.light = Default::default();
+        }
+        if self.reset_modes[1] {
+            colors.dark = Default::default();
+        }
+        for (&(dark, key), &rgb) in &self.changes {
+            let style = if dark {
+                &mut colors.dark.style
+            } else {
+                &mut colors.light.style
+            };
+            if let Some(rgb) = rgb {
+                style.insert(key.into(), format!("#{rgb:06x}"));
+            } else {
+                style.remove(key);
+            }
+        }
+    }
+}
+
 /// Preserve manually edited theme and shortcuts during routine autosaves.
-pub fn save_preserving_theme(settings: &AppSettings) -> io::Result<()> {
-    save_preserving_theme_in(&paths::settings_path(), settings, None)
+pub fn save_preserving_theme(settings: &AppSettings, edits: &ColorEdits) -> io::Result<()> {
+    save_preserving_theme_in(&paths::settings_path(), settings, edits, None)
 }
 
 pub fn save_preserving_theme_if_current(
     settings: &AppSettings,
+    edits: &ColorEdits,
     generation: &AtomicU64,
     expected: u64,
 ) -> io::Result<()> {
     save_preserving_theme_in(
         &paths::settings_path(),
         settings,
+        edits,
         Some((generation, expected)),
     )
 }
@@ -479,16 +582,25 @@ pub fn save_preserving_theme_if_current(
 fn save_preserving_theme_in(
     path: &Path,
     settings: &AppSettings,
+    edits: &ColorEdits,
     generation: Option<(&AtomicU64, u64)>,
 ) -> io::Result<()> {
     update_settings_in(path, generation, |disk| {
         let mut merged = settings.clone();
         if let Some(disk) = disk {
-            merged.theme_colors = disk.theme_colors;
-            merged.theme = disk.theme;
-            merged.palette_scheme = disk.palette_scheme;
+            if !edits.restore_defaults {
+                merged.theme_colors = disk.theme_colors;
+                merged.theme = disk.theme;
+                if !edits.palette_changed
+                    && merged.other_mode.is_none()
+                    && disk.other_mode.is_none()
+                {
+                    merged.palette_scheme = disk.palette_scheme;
+                }
+            }
             merged.keybinds = disk.keybinds;
         }
+        edits.apply(&mut merged.theme_colors);
         merged
     })
     .map(|_| ())
@@ -604,9 +716,32 @@ fn update_settings_in(
 fn parse_settings(text: &str) -> Result<AppSettings, String> {
     let mut settings: AppSettings = parse_jsonc(text)?;
     settings.app_volume = settings.app_volume.min(100);
-    settings
-        .theme_colors
-        .migrate_generated_colors(settings.palette_scheme);
+    settings.appearance.typography.normalize();
+    settings.appearance.contrast = settings.appearance.contrast.min(100);
+    if let Some(style) = &mut settings.other_mode {
+        style.typography.normalize();
+    }
+    let colors = &mut settings.theme_colors;
+    if let Some(other) = settings
+        .other_mode
+        .filter(|s| s.palette_scheme != settings.palette_scheme)
+    {
+        let mut inactive = ThemeColors::default();
+        if other.dark {
+            inactive.dark = std::mem::take(&mut colors.dark);
+        } else {
+            inactive.light = std::mem::take(&mut colors.light);
+        }
+        colors.migrate_generated_colors(settings.palette_scheme);
+        inactive.migrate_generated_colors(other.palette_scheme);
+        if other.dark {
+            colors.dark = inactive.dark;
+        } else {
+            colors.light = inactive.light;
+        }
+    } else {
+        colors.migrate_generated_colors(settings.palette_scheme);
+    }
     Ok(settings)
 }
 
@@ -690,6 +825,7 @@ mod tests {
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
             beautify: Beautify::Animated,
+            interface_font: InterfaceFont::Lilex,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
             sidebar: SavedSidebar {
                 visible: false,
@@ -725,6 +861,41 @@ mod tests {
     }
 
     #[test]
+    fn separate_modes_survive_saves_and_share_the_active_palette_when_joined() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let mut settings = parse_settings(
+            r#"{"appearance":{"code_size":0,"ui_size":99,"contrast":200,"full_width":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.appearance.ui_size, 20);
+        assert_eq!(settings.appearance.code_size, 9);
+        assert_eq!(settings.appearance.contrast, 100);
+        let mut edits = ColorEdits::default();
+        save_preserving_theme_in(&path, &settings, &edits, None).unwrap();
+        settings.other_mode = Some(settings.mode_style(false));
+        settings.palette_scheme = PaletteScheme::Nord;
+        settings.appearance.typography.ui_size = 15;
+        settings.interface_font = InterfaceFont::Plex;
+        save_preserving_theme_in(&path, &settings, &edits, None).unwrap();
+        let mut restored = load_from(&path).unwrap();
+        restored.activate_mode(false);
+        assert_eq!(restored.appearance.ui_size, 20);
+        assert_eq!(restored.interface_font, InterfaceFont::System);
+        assert_eq!(restored.palette_scheme, PaletteScheme::Shob);
+        assert!(restored.appearance.full_width);
+        restored.activate_mode(true);
+        assert_eq!(restored, settings);
+        restored.activate_mode(false);
+        restored.other_mode = None;
+        edits.palette_changed = true;
+        save_preserving_theme_in(&path, &restored, &edits, None).unwrap();
+        let mut joined = load_from(&path).unwrap();
+        joined.activate_mode(true);
+        assert_eq!(joined, restored);
+    }
+
+    #[test]
     fn theme_changes_preserve_manual_jsonc_edits() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
@@ -755,13 +926,38 @@ mod tests {
         assert_eq!(palette.theme, ThemePreference::Light);
         assert_eq!(palette.palette_scheme, PaletteScheme::Nord);
         assert_eq!(palette.theme_colors.dark.style["primary"], "#ff00ff");
-        save_preserving_theme_in(&path, &stale, None).unwrap();
-        let text = fs::read_to_string(path).unwrap();
+        let mut edits = ColorEdits::default();
+        edits.set(false, "primary.btn.bg", Some(0x0088cc));
+        edits.set(true, "sidebar.bg", Some(0x111122));
+        save_preserving_theme_in(&path, &stale, &edits, None).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("// hand-edited root"));
         assert!(text.contains("// keep this accent"));
         assert!(text.contains(r#""future_setting": true"#));
         let saved = parse_settings(&text).unwrap();
         assert_eq!(saved.theme_colors.dark.style["primary"], "#ff00ff");
+        assert_eq!(saved.theme_colors.light.style["primary.btn.bg"], "#0088cc");
+        assert_eq!(saved.theme_colors.dark.style["sidebar.bg"], "#111122");
+        edits.set(true, "sidebar.bg", None);
+        save_preserving_theme_in(&path, &stale, &edits, None).unwrap();
+        let saved = load_from(&path).unwrap();
+        assert!(!saved.theme_colors.dark.style.contains_key("sidebar.bg"));
+        assert_eq!(saved.theme_colors.dark.style["primary"], "#ff00ff");
+        edits.reset_mode(true);
+        save_preserving_theme_in(&path, &stale, &edits, None).unwrap();
+        let saved = load_from(&path).unwrap();
+        assert_eq!(saved.theme_colors.dark, Default::default());
+        assert_eq!(saved.theme_colors.light.style["primary.btn.bg"], "#0088cc");
+        assert_eq!(saved.palette_scheme, PaletteScheme::Nord);
+        edits.reset_all();
+        edits.set(true, "terminal.cursor", Some(0x123456));
+        save_preserving_theme_in(&path, &stale, &edits, None).unwrap();
+        let saved = load_from(&path).unwrap();
+        assert_eq!(saved.palette_scheme, PaletteScheme::default());
+        assert_eq!(saved.theme, ThemePreference::System);
+        assert_eq!(saved.theme_colors.light, Default::default());
+        assert_eq!(saved.theme_colors.dark.style["terminal.cursor"], "#123456");
+        assert!(fs::read_to_string(path).unwrap().contains("future_setting"));
     }
 
     #[test]
@@ -779,11 +975,12 @@ mod tests {
         };
         let stale = AppSettings::default();
         let generation = AtomicU64::new(2);
-        save_preserving_theme_in(&path, &current, None).unwrap();
-        save_preserving_theme_in(&path, &stale, Some((&generation, 1))).unwrap();
+        let edits = ColorEdits::default();
+        save_preserving_theme_in(&path, &current, &edits, None).unwrap();
+        save_preserving_theme_in(&path, &stale, &edits, Some((&generation, 1))).unwrap();
         assert_eq!(load_from(&path), Some(current.clone()));
         save_keybinds_if_current(&path, &stale.keybinds, &generation, 1).unwrap();
-        save_preserving_theme_in(&path, &stale, Some((&generation, 2))).unwrap();
+        save_preserving_theme_in(&path, &stale, &edits, Some((&generation, 2))).unwrap();
         let restored = load_from(&path).unwrap();
         assert_eq!(restored.theme, ThemePreference::Dark);
         assert_eq!(restored.restore, stale.restore);

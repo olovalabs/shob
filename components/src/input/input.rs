@@ -25,11 +25,22 @@ pub struct InputColors {
     pub selection: Hsla,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum LineChangeStyle {
+    #[default]
+    Color,
+    Signs,
+    /// Unified patches already include the signs in the text buffer.
+    PatchColor,
+    PatchSigns,
+}
+
 #[derive(IntoElement)]
 pub struct Input {
     state: Entity<InputState>,
     style: StyleRefinement,
     colors: Option<InputColors>,
+    line_change_style: LineChangeStyle,
     size: Size,
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
@@ -70,6 +81,7 @@ impl Input {
             size: Size::default(),
             style: StyleRefinement::default(),
             colors: None,
+            line_change_style: LineChangeStyle::default(),
             prefix: None,
             suffix: None,
             height: None,
@@ -82,6 +94,11 @@ impl Input {
             tab_index: 0,
             selected: false,
         }
+    }
+
+    pub fn line_change_style(mut self, style: LineChangeStyle) -> Self {
+        self.line_change_style = style;
+        self
     }
 
     pub fn colors(mut self, colors: InputColors) -> Self {
@@ -250,6 +267,7 @@ impl RenderOnce for Input {
             state.disabled = self.disabled;
             state.size = self.size;
             state.colors = self.colors;
+            state.line_change_style = self.line_change_style;
         });
 
         let state = self.state.read(cx);

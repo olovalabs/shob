@@ -96,7 +96,7 @@ impl AppState {
                 .child(beautify::layer(
                     mode,
                     self.tokens(cx).chat().background.l > 0.5,
-                    Some(pane_id),
+                    pane_id,
                     window,
                     cx,
                 ))
@@ -134,10 +134,10 @@ impl AppState {
                     .into_any_element()
             })
             .child(
-                div()
-                    .max_w(agent_appearance::COLUMN_WIDTH)
-                    .text_size(px(27.0))
-                    .line_height(px(32.0))
+                agent_appearance::content(div(), cx)
+                    .when(!appearance::current(cx).full_width, |title| title.max_w(agent_appearance::COLUMN_WIDTH))
+                    .text_size(agent_appearance::content_size(cx) * 1.8)
+                    .line_height(relative(32. / 27.))
                     .child(title),
             )
     }
@@ -339,11 +339,8 @@ impl AppState {
         });
 
         let status = activity.filter(|_| !worker).map(|activity| {
-            div()
+            agent_appearance::column(cx)
                 .debug_selector(|| "agent-live-status".to_string())
-                .w_full()
-                .max_w(agent_appearance::COLUMN_WIDTH)
-                .px(agent_appearance::GUTTER)
                 .pb(px(6.0))
                 .flex_shrink_0()
                 .child(Self::render_chat_activity(
@@ -372,7 +369,9 @@ impl AppState {
                         if let Some((entity, viewport, rows)) = &minimap_geometry {
                             let rows = rows.borrow();
                             if let Some(index) = &rows.minimap {
-                                let geometry = ChatMinimapViewport::measure(bounds, &list_state, &index.prompts);
+                                let geometry = ChatMinimapViewport::measure(
+                                    bounds, &list_state, &index.prompts, appearance::current(cx).full_width,
+                                );
                                 if viewport.replace(geometry) != geometry {
                                     cx.notify(*entity);
                                 }
@@ -914,7 +913,6 @@ impl AppState {
                     .flex()
                     .items_center()
                     .gap(px(5.))
-                    .text_size(agent_appearance::FONT_SIZE)
                     .text_color(tokens.chat().muted)
                     .when(calls > 0, |header| header.tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(format!(
@@ -1079,7 +1077,7 @@ impl AppState {
                 if matches!(cached.rows.get(index + 1), Some(ChatRow::ToolCall { .. })) => 0.0,
             _ => 10.0,
         };
-        let mut content = div()
+        let mut content = agent_appearance::column(cx)
             .debug_selector(move || {
                 if worker {
                     "subagent-chat-row"
@@ -1088,13 +1086,7 @@ impl AppState {
                 }
                 .to_string()
             })
-            .w_full()
-            .min_w_0()
-            .max_w(agent_appearance::COLUMN_WIDTH)
-            .px(agent_appearance::GUTTER)
             .font_family(cx.theme().font_family.clone())
-            .text_size(agent_appearance::FONT_SIZE)
-            .line_height(agent_appearance::LINE_HEIGHT)
             .text_color(tokens.chat().foreground)
             .when(focused_user, |row| row.pt(px(24.0)))
             .child(inner);

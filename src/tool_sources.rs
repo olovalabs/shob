@@ -1,6 +1,7 @@
 use crate::project_diff::{self, DiffLine, DiffLineKind};
 use crate::{
-    ChatRowTarget, ChatTool, MONO_FONT, ThemeTokens, ToolState, UiHost, file_icons, tool_file_link,
+    ChatRowTarget, ChatTool, ThemeTokens, ToolState, UiHost, agent_appearance, file_icons,
+    tool_file_link,
 };
 use gpui::{
     App, Div, Entity, HighlightStyle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
@@ -175,7 +176,7 @@ impl RenderOnce for Card {
                     groups
                         .iter()
                         .enumerate()
-                        .map(|(i, group)| self.code(i, group, fg, bg)),
+                        .map(|(i, group)| self.code(i, group, fg, bg, cx)),
                 )
             }
             Body::Tree(entries) => body.child(self.tree(entries, &state)),
@@ -656,7 +657,7 @@ fn action(id: SharedString, activate: impl Fn(&mut App) + Clone + 'static) -> gp
 }
 
 impl Card {
-    fn code(&self, i: usize, group: &Group, fg: Hsla, bg: Hsla) -> Div {
+    fn code(&self, i: usize, group: &Group, fg: Hsla, bg: Hsla, cx: &App) -> Div {
         let t = self.tokens;
         let mut block = div()
             .w_full()
@@ -697,11 +698,12 @@ impl Card {
             .flex_shrink_0()
             .min_w(relative(1.))
             .py(px(4.));
+        let line_height = agent_appearance::code_line_height(cx);
         for ((number, hit), line) in group.gutter.iter().zip(&group.lines) {
             lines = lines.child(
                 div()
                     .flex()
-                    .h(px(20.))
+                    .h(line_height)
                     .pr(px(10.))
                     .when(*hit, |row| row.bg(t.link.opacity(0.07)))
                     .child(
@@ -723,15 +725,12 @@ impl Card {
             );
         }
         block.child(
-            div()
+            agent_appearance::code(div(), cx)
                 .id(SharedString::from(format!("{}-code-{i}", self.key)))
                 .w_full()
                 .min_w_0()
                 .overflow_x_scroll()
                 .bg(bg)
-                .font_family(MONO_FONT)
-                .text_size(px(13.))
-                .line_height(px(20.))
                 .text_color(fg)
                 .whitespace_nowrap()
                 .child(lines),

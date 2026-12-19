@@ -432,7 +432,6 @@ impl AppState {
                             chat_markdown(
                                 format!("plan-preview-{pane_id}-{index}").into(),
                                 message.markdown(),
-                                px(14.0),
                                 rems(0.75),
                                 tokens.text_primary,
                                 render,
@@ -650,7 +649,6 @@ impl AppState {
             .child(chat_markdown(
                 format!("plan-full-{id}-{index}").into(),
                 message.markdown(),
-                px(15.0),
                 rems(1.0),
                 tokens.text_primary,
                 ChatRenderContext {

@@ -227,10 +227,12 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         history_search: None,
         image_viewer: None,
         settings: settings::AppSettings::default(),
+        color_edits: Default::default(),
         dirty: false,
         last_window_bounds: None,
         persistence_enabled: false,
         settings_section: SettingsSection::default(),
+        appearance_expanded: false,
         settings_navigation_search: None,
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
@@ -262,7 +264,7 @@ pub(crate) fn open_app(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Ap
         let tokens = ThemeTokens::from_mode_with_scheme(mode, PaletteScheme::default());
         theme::apply_component_theme(mode, tokens, None, cx);
         load_embedded_fonts(cx);
-        sync_component_fonts(cx);
+        sync_component_fonts(settings::InterfaceFont::default(), cx);
     });
 
     let state = cx.new(build_app_state);
@@ -637,6 +639,89 @@ fn workspace_update_status_sits_left_of_the_right_panel_and_offers_restart_when_
 }
 
 #[test]
+fn appearance_edits_only_the_active_mode_and_resets_to_palette() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+    };
+    let capture = |cx: &mut VisualTestContext, name: &str| {
+        if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+            cx.update(|window, _| window.render_to_image().unwrap().save(PathBuf::from(dir).join(name)).unwrap());
+        }
+    };
+    cx.draw_frame().unwrap();
+    capture(&mut cx, "sidebar.png");
+    click(&mut cx, "sidebar-settings-entry");
+    click(&mut cx, "theme-option-dark");
+    click(&mut cx, "style-theme");
+    click(&mut cx, "Nord");
+    let original = state.read_with(&cx, |s, cx| {
+        assert_eq!(s.palette_scheme, PaletteScheme::Nord);
+        assert_eq!(s.theme_preference, ThemePreference::Dark);
+        s.tokens(cx).primary_btn_bg
+    });
+    click(&mut cx, "style-accent");
+    click(&mut cx, "style-accent-Pink");
+    assert_eq!(state.read_with(&cx, |s, cx| appearance_rgb(s.tokens(cx).primary_btn_bg)), 0xdf679c);
+    click(&mut cx, "theme-option-light");
+    assert_ne!(state.read_with(&cx, |s, cx| appearance_rgb(s.tokens(cx).primary_btn_bg)), 0xdf679c);
+    click(&mut cx, "theme-option-dark");
+    cx.simulate_resize(size(px(1200.0), px(1680.0)));
+    cx.draw_frame().unwrap();
+    click(&mut cx, "appearance-advanced");
+    click(&mut cx, "custom-colors");
+    assert_eq!(state.read_with(&cx, |s, cx| appearance_rgb(s.tokens(cx).primary_btn_bg)), 0xdf679c);
+    capture(&mut cx, "custom-colors.png");
+    click(&mut cx, "reset-primary.btn.bg");
+    assert_eq!(state.read_with(&cx, |s, cx| s.tokens(cx).primary_btn_bg), original);
+    for (tab, control) in [
+        ("colors-Chat", "color-chat.user.bg"),
+        ("colors-Terminal", "color-terminal.cursor"),
+        ("colors-Status", "color-block.success"),
+        ("colors-Sidebar", "color-sidebar.bg"),
+    ] {
+        click(&mut cx, tab);
+        assert!(cx.debug_bounds(control).is_some());
+    }
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.settings.beautify = settings::Beautify::Animated;
+        s.settings.theme_colors.light.style.insert("sidebar.bg".into(), "#abcdef".into());
+        s.edit_color("terminal.cursor", Some(0x123456), window, cx);
+        s.edit_color("chat.user.bg", Some(0x123456), window, cx);
+        s.edit_color("block.success", Some(0x12ab56), window, cx);
+        assert_eq!(appearance_rgb(s.palette.cursor()), 0x123456);
+        assert_eq!(appearance_rgb(s.tokens(cx).chat_user_bg), 0x123456);
+        assert_eq!(appearance_rgb(s.tokens(cx).block_success), 0x12ab56);
+    });
+    click(&mut cx, "reset-mode");
+    click(&mut cx, "cancel-reset");
+    assert_eq!(state.read_with(&cx, |s, _| appearance_rgb(s.palette.cursor())), 0x123456);
+    click(&mut cx, "reset-mode");
+    click(&mut cx, "confirm-reset");
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.settings.theme_colors.light.style["sidebar.bg"], "#abcdef");
+        assert_eq!(s.settings.theme_colors.dark, Default::default());
+        assert_eq!(s.palette_scheme, PaletteScheme::Nord);
+        assert_eq!(s.settings.beautify, settings::Beautify::Animated);
+        assert_eq!(s.palette.cursor(), theme::load_palette(PaletteScheme::Nord, true).cursor());
+    });
+    click(&mut cx, "reset-appearance");
+    capture(&mut cx, "confirm-appearance.png");
+    click(&mut cx, "confirm-reset");
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.theme_preference, ThemePreference::System);
+        assert_eq!(s.palette_scheme, PaletteScheme::Shob);
+        assert_eq!(s.settings.beautify, settings::Beautify::Off);
+        assert_eq!(s.settings.theme_colors, theme::ThemeColors::default());
+    });
+    click(&mut cx, "color-sidebar.bg");
+    capture(&mut cx, "color-picker.png");
+}
+
+#[test]
 fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
@@ -668,19 +753,86 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         });
         cx.draw_frame().unwrap();
     }
-    let beautify = cx.debug_bounds("settings-nav-beautify").unwrap();
-    cx.simulate_click(beautify.center(), Modifiers::default());
-    cx.draw_frame().unwrap();
-    for (id, mode) in [
-        ("beautify-still", settings::Beautify::Still),
-        ("beautify-animated", settings::Beautify::Animated),
-        ("beautify-off", settings::Beautify::Off),
-    ] {
-        let choice = cx.debug_bounds(id).unwrap();
-        cx.simulate_click(choice.center(), Modifiers::default());
+    assert!(cx.debug_bounds("settings-nav-themes").is_none());
+    assert!(cx.debug_bounds("settings-nav-beautify").is_none());
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(bounds.center(), Modifiers::none());
         cx.draw_frame().unwrap();
+    };
+    for (id, mode) in [
+        ("shader-Still", settings::Beautify::Still),
+        ("shader-Animated", settings::Beautify::Animated),
+        ("shader-Off", settings::Beautify::Off),
+    ] {
+        click(&mut cx, "style-shader");
+        click(&mut cx, id);
         assert_eq!(state.read_with(&cx, |s, _| s.settings.beautify), mode);
     }
+    click(&mut cx, "style-font");
+    click(&mut cx, "style-font-Lilex");
+    assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), MONO_FONT);
+    click(&mut cx, "theme-option-dark");
+    click(&mut cx, "style-accent");
+    click(&mut cx, "style-accent-Pink");
+    assert_eq!(state.read_with(&cx, |s, cx| appearance_rgb(s.tokens(cx).primary_btn_bg)), 0xdf679c);
+    click(&mut cx, "copy-theme");
+    let json = cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap());
+    let exported: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(exported["interface_font"], "lilex");
+    assert_eq!(exported["theme_colors"]["dark"]["style"]["primary.btn.bg"], "#df679c");
+    assert!(exported.get("trusted_shob_workspaces").is_none());
+    click(&mut cx, "style-accent");
+    click(&mut cx, "style-accent-Default");
+    click(&mut cx, "style-font");
+    click(&mut cx, "style-font-System");
+    click(&mut cx, "theme-option-system");
+    cx.simulate_resize(size(px(1200.0), px(1680.0)));
+    cx.draw_frame().unwrap();
+    click(&mut cx, "appearance-advanced");
+    screenshot(&mut cx, "advanced.png");
+    click(&mut cx, "reduce-motion-On");
+    assert!(cx.update(|_, cx| cx.reduce_motion()));
+    click(&mut cx, "reduce-motion-Off");
+    assert!(!cx.update(|_, cx| cx.reduce_motion()));
+    click(&mut cx, "reduce-motion-System");
+    let initial_border = state.read_with(&cx, |s, cx| s.tokens(cx).border);
+    click(&mut cx, "style-contrast");
+    assert_ne!(state.read_with(&cx, |s, cx| s.tokens(cx).border), initial_border);
+    click(&mut cx, "full-width");
+    click(&mut cx, "pointer-cursors");
+    click(&mut cx, "diff-markers-+/−");
+    click(&mut cx, "content-font");
+    click(&mut cx, "content-font-IBM Plex Sans");
+    click(&mut cx, "code-style");
+    click(&mut cx, "code-style-Bold");
+    click(&mut cx, "content-size");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("19");
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    cx.update(|_, cx| {
+        let prefs = crate::appearance::current(cx);
+        assert!(prefs.full_width && !prefs.pointer_cursors && prefs.diff_markers);
+        assert_eq!(prefs.content_size, 19);
+        assert_eq!(prefs.code_style.weight(), gpui::FontWeight::BOLD);
+        assert_eq!(prefs.content_family(cx), assets::SANS_FONT);
+    });
+    click(&mut cx, "theme-option-dark");
+    click(&mut cx, "separate-modes");
+    click(&mut cx, "style-font");
+    click(&mut cx, "style-font-Lilex");
+    click(&mut cx, "theme-option-light");
+    assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), settings::InterfaceFont::System.family());
+    click(&mut cx, "theme-option-dark");
+    assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), MONO_FONT);
+    screenshot(&mut cx, "advanced-dark.png");
+    click(&mut cx, "custom-colors");
+    click(&mut cx, "reset-appearance");
+    click(&mut cx, "confirm-reset");
+    assert_eq!(cx.update(|_, cx| crate::appearance::current(cx)), Default::default());
+    assert!(state.read_with(&cx, |s, _| s.settings.other_mode.is_none()));
+    click(&mut cx, "back-to-visual-style");
     for width in [1200.0, 400.0] {
         cx.simulate_resize(size(px(width), px(640.0)));
         cx.draw_frame().unwrap();
@@ -695,6 +847,13 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         assert!(cx.debug_bounds("settings-nav-no-results").is_none());
         assert!(cx.debug_bounds("settings-nav-appearance").is_some());
 
+        cx.simulate_input("appearance themes");
+        cx.simulate_keystrokes("enter");
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("style-theme").unwrap().right() <= px(width));
+        assert!(cx.debug_bounds("style-shader").unwrap().right() <= px(width));
+        assert!(cx.debug_bounds("theme-option-system").is_some());
+        cx.simulate_click(search.center(), Modifiers::none());
         cx.simulate_input("ARCHIVED thr");
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("settings-nav-archive").is_some());
@@ -870,6 +1029,7 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
             };
             s.pane_mut(1).unwrap().chat.acp_usage = Some(("acp-pi", 12000, Some(200000)));
             s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+            cx.notify();
         });
         for _ in 0..3 {
             cx.run_until_parked();
@@ -1288,10 +1448,12 @@ fn theme_picker_keeps_all_palettes_reachable_at_narrow_width() {
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |s, window, cx| {
         s.open_settings(window, cx);
-        s.settings_section = SettingsSection::Themes;
     });
     for (width, columns) in [(1200.0, 3), (500.0, 2)] {
         cx.simulate_resize(size(px(width), px(1000.0)));
+        cx.draw_frame().unwrap();
+        let themes = cx.debug_bounds("style-theme").unwrap();
+        cx.simulate_click(themes.center(), Modifiers::none());
         cx.draw_frame().unwrap();
         let bounds: Vec<_> = PaletteScheme::ALL
             .iter()
@@ -1309,6 +1471,10 @@ fn theme_picker_keeps_all_palettes_reachable_at_narrow_width() {
         }
         if columns == 3 {
             for scheme in [PaletteScheme::Matrix, PaletteScheme::Codex] {
+                if cx.debug_bounds(scheme.label()).is_none() {
+                    cx.simulate_click(themes.center(), Modifiers::none());
+                    cx.draw_frame().unwrap();
+                }
                 let card = cx.debug_bounds(scheme.label()).unwrap();
                 cx.simulate_click(card.center(), Modifiers::default());
                 cx.draw_frame().unwrap();

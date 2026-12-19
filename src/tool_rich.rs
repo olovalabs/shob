@@ -139,12 +139,13 @@ pub(super) fn diagnostics(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
         body = body.child(div().truncate().text_color(warning).child(label));
         if tool.expanded {
             body = body.children(d.messages.iter().map(|message| {
-                div()
-                    .py(px(2.))
-                    .font_family(MONO_FONT)
-                    .text_color(tokens.text_secondary)
-                    .whitespace_normal()
-                    .child(message.clone())
+                agent_appearance::Code(
+                    div()
+                        .py(px(2.))
+                        .text_color(tokens.text_secondary)
+                        .whitespace_normal()
+                        .child(message.clone()),
+                )
             }));
         }
     }

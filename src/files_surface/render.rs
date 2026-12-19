@@ -422,21 +422,17 @@ impl Render for FilesSurface {
         let input = self
             .diff
             .as_ref()
-            .map(|diff| diff.input.clone())
-            .or_else(|| editor.map(|e| e.input.clone()));
+            .map(|diff| &diff.input)
+            .or_else(|| editor.map(|e| &e.input));
         let body = if let Some(input) = input {
             div()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    Input::new(&input)
-                        .appearance(false)
-                        .bordered(false)
-                        .font_family(crate::MONO_FONT)
-                        .text_size(px(13.0))
-                        .line_height(px(21.0))
-                        .size_full(),
-                )
+                .child(crate::file_preview::code_editor(
+                    input,
+                    self.diff.is_some(),
+                    cx,
+                ))
                 .into_any_element()
         } else {
             div()
