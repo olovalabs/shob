@@ -421,12 +421,10 @@ impl AppState {
                 let detail = row.worker.activity.as_deref().and_then(worker_detail)
                     .or_else(|| row.result.and_then(worker_detail));
                 WorkerRowSnapshot {
-                    order: row.order,
                     index: row.index,
                     id: row.worker.id.clone(),
                     avatar: row.avatar,
                     inline_label: format!("{title} {status}").into(),
-                    inline_detail: detail.clone(),
                     title,
                     status,
                     detail,
@@ -626,12 +624,13 @@ impl AppState {
                         keys.contains(&ChatRowKey(start, ChatRowKind::Subagents))
                     });
                     let label = WorkerRowSnapshot::group_label(&block);
-                    let events = open.then(|| WorkerRowSnapshot::events(&block));
+                    let group = rows.len();
+                    let count = block.len();
                     rows.push(ChatRow::Subagents { start, rows: block, label, open });
-                    if let Some(events) = events {
-                        for (position, row) in events.into_iter().enumerate() {
+                    if open {
+                        for position in 0..count {
                             checkpoints.push(checkpoint);
-                            rows.push(ChatRow::WorkerEvent { start, position, row });
+                            rows.push(ChatRow::Worker { start, group, position });
                         }
                     }
                 }
@@ -952,7 +951,7 @@ impl AppState {
                     .into_any_element()
             }
             ChatRow::Subagents { rows, .. } if rows.len() == 1 => {
-                Self::render_worker_row(snapshot.pane_id, &rows[0], false, tokens, &snapshot.host)
+                Self::render_worker_row(snapshot.pane_id, &rows[0], tokens, &snapshot.host)
             }
             ChatRow::Subagents { start, rows, open, label } => {
                 let start = *start;
@@ -966,10 +965,13 @@ impl AppState {
                     .child(tool_activity_chevron(*open, tokens))
                     .into_any_element()
             }
-            ChatRow::WorkerEvent { row, .. } => tool_activity_branch(tokens)
-                .ml(px(6.)).py(px(2.))
-                .child(Self::render_worker_row(snapshot.pane_id, row, true, tokens, &snapshot.host))
-                .into_any_element(),
+            ChatRow::Worker { group, position, .. } => {
+                let ChatRow::Subagents { rows, .. } = &cached.rows[*group] else { unreachable!() };
+                tool_activity_branch(tokens)
+                    .ml(px(6.)).py(px(2.))
+                    .child(Self::render_worker_row(snapshot.pane_id, &rows[*position], tokens, &snapshot.host))
+                    .into_any_element()
+            }
             ChatRow::ToolGroup {
                 start,
                 messages,
@@ -1075,7 +1077,7 @@ impl AppState {
             ChatRow::Message { message, copy_range: None, .. }
                 if message.role == ChatRole::Assistant => 0.0,
             ChatRow::Subagents { open: true, .. } => 0.0,
-            ChatRow::WorkerEvent { .. } if matches!(cached.rows.get(index + 1), Some(ChatRow::WorkerEvent { .. })) => 0.0,
+            ChatRow::Worker { .. } if matches!(cached.rows.get(index + 1), Some(ChatRow::Worker { .. })) => 0.0,
             ChatRow::ToolGroup { open: true, .. } => 0.0,
             ChatRow::ReadGroup { summary, .. } => if summary.open { 0.0 } else { 5.0 },
             ChatRow::ReadPath { last, .. } => if *last { 5.0 } else { 0.0 },

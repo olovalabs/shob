@@ -571,6 +571,63 @@ mod chat_row_cache_tests {
     }
 
     #[test]
+    fn restored_worker_group_keeps_the_original_prompt_and_final_answer() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("default.jsonl");
+        let mut log = conversations::Log::at_path(path.clone(), u64::MAX);
+        log.append_user("Explore the project");
+        for n in 0..7 {
+            log.append_event(&AgentEvent::Subagents {
+                tool_id: "launch".into(),
+                workers: subagent_chat::runtime_workers(&serde_json::json!({
+                    "id": format!("worker-{n}"), "status": "completed"
+                }), None),
+            });
+        }
+        log.flush();
+        drop(log);
+        std::fs::rename(&path, path.with_extension("jsonl.1")).unwrap();
+        let mut log = conversations::Log::at_path(path.clone(), u64::MAX);
+        log.append_event(&AgentEvent::Text("Report".into()));
+        log.append_event(&AgentEvent::Done);
+        log.flush();
+        let chat = PaneChat { messages: conversations::restore(&path).messages, ..Default::default() };
+        let cache = build(&chat);
+        let cache = cache.borrow();
+        assert!(matches!(cache.rows.as_slice(), [
+            ChatRow::Message { message: prompt, .. }, ChatRow::Worked { open: false, .. },
+            ChatRow::Subagents { rows, .. }, ChatRow::Message { message: reply, .. }
+        ] if prompt.role == ChatRole::User && reply.role == ChatRole::Assistant
+            && rows.len() == 7 && rows.iter().all(|row| row.status == "finished")));
+    }
+
+    #[test]
+    fn expanded_subagents_keep_one_row_per_worker_after_out_of_order_completions() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default()
+            .insert(ChatRowKey(0, ChatRowKind::Subagents));
+        let update = |id: usize, status: &str| AgentEvent::Subagents {
+            tool_id: "launch".into(),
+            workers: subagent_chat::runtime_workers(&serde_json::json!({
+                "id": format!("worker-{id}"), "status": status
+            }), None),
+        };
+        for id in 0..7 {
+            apply(&mut chat, update(id, "running"));
+        }
+        build(&chat);
+        for (n, id) in [1, 5, 0, 4, 3, 2, 6].into_iter().enumerate() {
+            apply(&mut chat, update(id, "completed"));
+            let cache = build(&chat);
+            let cache = cache.borrow();
+            let ChatRow::Subagents { rows, .. } = &cache.rows[0] else { unreachable!() };
+            assert_eq!(rows[id].status, "finished");
+            assert_eq!(rows.iter().filter(|row| row.is_active()).count(), 6 - n);
+            assert_eq!(cache.rows.iter().filter(|row| matches!(row, ChatRow::Worker { .. })).count(), 7);
+        }
+    }
+
+    #[test]
     fn parallel_subagents_update_in_place_while_parent_streams() {
         let mut chat = PaneChat { running: true, ..Default::default() };
         let name = crate::agent_protocol::subagent_tool::NAME;
@@ -642,14 +699,15 @@ mod chat_row_cache_tests {
         chat.invalidate_message_row(0);
         build(&chat);
         let cache = cache.borrow();
-        let history = cache.rows.iter().filter_map(|row| match row {
-            ChatRow::WorkerEvent { row, .. } => Some((row.id.as_str(), row.status)),
+        let expanded = cache.rows.iter().filter_map(|row| match row {
+            ChatRow::Worker { group, position, .. } => {
+                let ChatRow::Subagents { rows, .. } = &cache.rows[*group] else { unreachable!() };
+                let worker = &rows[*position];
+                Some((worker.id.as_str(), worker.status))
+            }
             _ => None,
         }).collect::<Vec<_>>();
-        assert_eq!(history, [
-            ("child-a", "started working"), ("child-b", "started working"),
-            ("child-b", "finished"), ("child-a", "failed"),
-        ]);
+        assert_eq!(expanded, [("child-a", "failed"), ("child-b", "finished")]);
     }
 
     #[test]

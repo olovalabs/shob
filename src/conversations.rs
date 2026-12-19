@@ -671,14 +671,13 @@ fn load(path: &Path) -> Vec<Arc<ChatMessage>> {
 pub(crate) fn restore(path: &Path) -> RestoredConversation {
     let journal = read_recovery(path);
     let mut restored = RestoredConversation::default();
-    let Some(text) = read_bounded(path) else {
-        restored.recovery = journal.unwrap_or_default();
-        return restored;
-    };
+    // Rotation can split a prompt, a tool call, or even a single assistant reply.
+    let previous = read_bounded(&path.with_extension("jsonl.1")).unwrap_or_default();
+    let current = read_bounded(path).unwrap_or_default();
     let messages = &mut restored.messages;
     let mut pending = None;
     let mut failed = false;
-    for line in text.lines() {
+    for line in previous.lines().chain(current.lines()) {
         let line = line.trim();
         if line.is_empty() {
             continue;
@@ -816,18 +815,30 @@ impl MessageSearch {
                     break;
                 }
                 let result = entry.and_then(|entry| {
-                    let name = entry.file_name();
-                    if Path::new(&name)
-                        .extension()
-                        .is_none_or(|ext| ext != "jsonl")
-                        || !entry.file_type()?.is_file()
-                    {
+                    let path = entry.path();
+                    if !entry.file_type()?.is_file() {
                         return Ok(None);
                     }
-                    let mut file = File::open(dir.join(name))?;
+                    let previous = if path.extension().is_some_and(|ext| ext == "jsonl") {
+                        read_bounded(&path.with_extension("jsonl.1")).unwrap_or_default()
+                    } else if path.extension().is_some_and(|ext| ext == "1")
+                        && path.file_stem().is_some_and(|stem| {
+                            Path::new(stem)
+                                .extension()
+                                .is_some_and(|ext| ext == "jsonl")
+                        })
+                        && !path.with_extension("").exists()
+                    {
+                        // A crash between rename and reopen can leave only the older file.
+                        String::new()
+                    } else {
+                        return Ok(None);
+                    };
+                    let mut file = File::open(path)?;
                     let meta = file.metadata()?;
                     let snapshot = read_snapshot(&mut file, meta.len(), MAX_FILE_BYTES)?;
-                    let mut hit = self.search_transcript(&snapshot, &is_stale);
+                    let mut hit =
+                        self.search_transcript(previous.lines().chain(snapshot.lines()), &is_stale);
                     if let Some(hit) = hit.as_mut()
                         && hit.at_ms.is_none()
                     {
@@ -855,15 +866,15 @@ impl MessageSearch {
         (newest.map(|hit| (hit.role, hit.text)), failed)
     }
 
-    fn search_transcript(
+    fn search_transcript<'a>(
         &mut self,
-        snapshot: &str,
+        lines: impl Iterator<Item = &'a str>,
         is_stale: &impl Fn() -> bool,
     ) -> Option<MessageHit> {
         let mut newest = None;
         let mut assistant = String::new();
         let mut assistant_at = None;
-        for line in snapshot.lines() {
+        for line in lines {
             if is_stale() {
                 return None;
             }
@@ -1022,19 +1033,19 @@ fn sidebar_message_search_joins_assistant_deltas_and_ignores_non_messages() {
         .join("\n");
 
     let hit = MessageSearch::new("YOU'VE FOUND THE FIX")
-        .search_transcript(&snapshot, &|| false)
+        .search_transcript(snapshot.lines(), &|| false)
         .unwrap();
     assert_eq!(hit.role, ChatRole::Assistant);
     assert_eq!(hit.at_ms, Some(3));
     assert!(hit.text.ends_with("you’ve found the fix."));
     assert!(
         MessageSearch::new("Internal notes")
-            .search_transcript(&snapshot, &|| false)
+            .search_transcript(snapshot.lines(), &|| false)
             .is_none()
     );
     assert!(
         MessageSearch::new("you've")
-            .search_transcript(&snapshot, &|| true)
+            .search_transcript(snapshot.lines(), &|| true)
             .is_none()
     );
 }

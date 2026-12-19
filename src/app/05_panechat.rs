@@ -1012,12 +1012,10 @@ impl WorkerView {
     fn live_row<'a>(&self, messages: &'a [Arc<ChatMessage>]) -> Option<subagent_chat::Row<'a>> {
         if !self.live_events { return None; }
         let tool = messages.get(self.index)?.tool.as_ref()?;
-        let slot = tool.workers.iter().position(|worker| worker.id == self.id)?;
-        let worker = &tool.workers[slot];
+        let worker = tool.workers.iter().find(|worker| worker.id == self.id)?;
         Some(subagent_chat::Row {
             index: self.index,
             avatar: self.avatar,
-            order: *tool.worker_order.get(slot)?,
             worker,
             result: worker.result.as_deref(),
         })

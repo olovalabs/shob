@@ -1198,9 +1198,9 @@ First report
         .debug_bounds("subagent-row-FirstWorker")
         .expect("first worker");
     let second_row = cx
-        .debug_bounds("subagent-start-SecondWorker")
+        .debug_bounds("subagent-row-SecondWorker")
         .expect("second worker");
-    assert!(second_row.top() < row.top());
+    assert!(second_row.top() > row.top());
     assert_eq!(row.size.height, px(28.));
     let workers = |cx: &gpui::VisualTestContext| {
         state.read_with(cx, |state, _| {
@@ -1246,8 +1246,8 @@ First report
     assert_eq!((&after[1].0, after[1].1), (&before[1].0, before[1].1));
     assert_eq!(after[1].2, "Second Worker finished");
     assert_eq!(cx.debug_bounds("subagent-row-FirstWorker"), Some(row));
-    assert_eq!(cx.debug_bounds("subagent-start-SecondWorker"), Some(second_row));
-    assert!(cx.debug_bounds("subagent-row-SecondWorker").unwrap().top() > row.top());
+    assert_eq!(cx.debug_bounds("subagent-row-SecondWorker"), Some(second_row));
+    capture_chat_test(&mut cx, "subagent-group-finished.png");
 
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.draw_frame().expect("draw worker chat");
@@ -1271,9 +1271,12 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
     cx.simulate_resize(gpui::size(px(1160.), px(760.)));
     let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
     let child = |event| AgentEvent::WorkerEvent { id: "Explorer".into(), event: Box::new(event) };
+    let history = tempfile::tempdir().unwrap();
     cx.update_window_entity(&state, |s, window, cx| {
+        s.settings.restore.agent_history = true;
         s.set_chat_mode(pane_id, true, window, cx);
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.conversation = Some(conversations::Log::at_path(history.path().join("default.jsonl"), 1024 * 1024));
         chat.bridge = Some(AgentBridge::spawn_model(Path::new("."), None).unwrap());
         chat.running = true;
         chat.bridge.as_mut().unwrap().queue_replay(vec![
@@ -1367,12 +1370,18 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
     capture_chat_test(&mut cx, "subagent-panel.png");
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        let journal = chat.conversation.as_ref().unwrap();
+        journal.flush();
+        let path = journal.path().to_owned();
+        let before = std::fs::metadata(&path).unwrap().len();
         chat.bridge.as_mut().unwrap().queue_replay(vec![AgentEvent::Subagents {
             tool_id: "launch".into(),
             workers: subagent_chat::runtime_workers(&serde_json::json!({"id":"Explorer","status":"running",
                 "stage":"Checking files","toolCount":3,"completionPercent":60}), None),
         }]);
         s.poll_agent_events(cx);
+        conversations::flush_pending();
+        assert_eq!(std::fs::metadata(path).unwrap().len(), before, "live-only status was written to history");
     });
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("subagent-detail-Explorer").is_some());
@@ -1400,6 +1409,13 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
         assert!(chat.running);
         assert!(matches!(&chat.row_cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
             if rows[0].status == "finished" && rows[0].detail.as_deref() == Some("4 tools · 12s")));
+        let journal = chat.conversation.as_ref().unwrap();
+        journal.flush();
+        let restored = conversations::restore(journal.path());
+        let workers = subagent_chat::rows(&restored.messages);
+        assert_eq!(workers.len(), 1);
+        assert_eq!(workers[0].worker.status_label(), "Completed");
+        assert_eq!(workers[0].worker.activity.as_deref(), Some("4 tools · 12s"));
         chat.bridge.as_mut().unwrap().queue_replay(vec![AgentEvent::Done]);
         s.poll_agent_events(cx);
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;

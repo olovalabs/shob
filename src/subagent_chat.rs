@@ -73,6 +73,17 @@ impl Worker {
         }
     }
 
+    // Live activity is disposable; terminal activity holds the final tool count and duration.
+    pub(crate) fn needs_history_update(&self, next: &Self) -> bool {
+        (next.transcript.is_some() && self.transcript != next.transcript)
+            || (next.title != next.id && self.title != next.title)
+            || (next.result.is_some() && self.result != next.result)
+            || (!self.finished() && self.status != next.status)
+            || (next.finished()
+                && (self.status != next.status
+                    || (next.activity.is_some() && self.activity != next.activity)))
+    }
+
     fn update(&mut self, next: &Self) {
         if next.title != next.id || self.title.is_empty() {
             self.title.clone_from(&next.title);
@@ -97,44 +108,11 @@ impl Worker {
     }
 }
 
-// Rebuilt in event order during conversation replay. Different tools can finish out of order.
-#[derive(Clone, Copy)]
-pub struct WorkerOrder {
-    pub start: usize,
-    pub end: Option<usize>,
-}
-
-impl WorkerOrder {
-    fn next() -> usize {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
-        SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    }
-
-    pub fn new(worker: &Worker) -> Self {
-        Self {
-            start: Self::next(),
-            end: worker.finished().then(Self::next),
-        }
-    }
-}
-
-pub fn update_workers(
-    current: &mut Vec<Worker>,
-    order: &mut Vec<WorkerOrder>,
-    updates: Vec<Worker>,
-) {
+pub fn update_workers(current: &mut Vec<Worker>, updates: Vec<Worker>) {
     for worker in updates {
-        if let Some(index) = current.iter().position(|previous| previous.id == worker.id) {
-            let previous = &mut current[index];
+        if let Some(previous) = current.iter_mut().find(|previous| previous.id == worker.id) {
             previous.update(&worker);
-            if previous.finished() {
-                order[index].end.get_or_insert_with(WorkerOrder::next);
-            } else if order[index].end.is_some() {
-                order[index] = WorkerOrder::new(previous);
-            }
         } else {
-            order.push(WorkerOrder::new(&worker));
             current.push(worker);
         }
     }
@@ -680,7 +658,6 @@ pub(crate) fn interrupt_workers(message: &mut Arc<ChatMessage>) {
 pub struct Row<'a> {
     pub index: usize,
     pub avatar: usize,
-    pub order: WorkerOrder,
     pub worker: &'a Worker,
     pub result: Option<&'a str>,
 }
@@ -694,7 +671,7 @@ pub fn rows<M: std::ops::Deref<Target = ChatMessage>>(messages: &[M]) -> Vec<Row
             turn = index;
         }
         let Some(tool) = &message.tool else { continue };
-        for (worker, &order) in tool.workers.iter().zip(&tool.worker_order) {
+        for worker in &tool.workers {
             // Native transcripts identify a worker across turns. Old logs only
             // have names, which may be reused by a different worker later.
             let scope = worker.transcript.as_ref().map_or(Ok(turn), Err);
@@ -713,15 +690,11 @@ pub fn rows<M: std::ops::Deref<Target = ChatMessage>>(messages: &[M]) -> Vec<Row
                 };
                 if replace {
                     row.worker = worker;
-                    if row.order.end.is_none() {
-                        row.order.end = order.end;
-                    }
                 }
                 row.result = worker.result.as_deref().or(row.result);
             } else {
                 rows.push(Row {
                     index,
-                    order,
                     avatar: slot % AVATARS.len(),
                     worker,
                     result: worker.result.as_deref(),
@@ -800,10 +773,8 @@ mod tests {
         );
         assert_eq!(workers[1].activity.as_deref(), Some("~65% · Checking"));
         assert!(workers[1].result.is_none());
-        let mut order = workers.iter().map(WorkerOrder::new).collect();
         update_workers(
             &mut workers,
-            &mut order,
             structured(
                 "task",
                 &json!({"progress":[], "results":[{"id":"Build","exitCode":0,

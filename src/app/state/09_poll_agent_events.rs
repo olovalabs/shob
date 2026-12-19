@@ -344,15 +344,22 @@ impl AppState {
                                 }
                                 continue;
                             }
+                            let mut persist_event = save_history;
                             if let agent_bridge::AgentEvent::Subagents { tool_id, workers } = &event
-                                && pane.chat.messages.iter().rev()
+                                && let Some(tool) = pane.chat.messages.iter().rev()
                                     .take_while(|message| message.role != ChatRole::User)
                                     .filter_map(|message| message.tool.as_ref())
                                     .find(|tool| tool.id.as_ref() == Some(tool_id))
-                                    .is_some_and(|tool| tool.workers == *workers
-                                        || matches!(workers.as_slice(), [worker] if tool.workers.contains(worker)))
                             {
-                                continue;
+                                if tool.workers == *workers
+                                    || matches!(workers.as_slice(), [worker] if tool.workers.contains(worker))
+                                {
+                                    continue;
+                                }
+                                persist_event = save_history && workers.iter().any(|worker| {
+                                    tool.workers.iter().find(|old| old.id == worker.id)
+                                        .is_none_or(|old| old.needs_history_update(worker))
+                                });
                             }
                             match &event {
                                 agent_bridge::AgentEvent::NativePlanState { enabled } => {
@@ -417,7 +424,7 @@ impl AppState {
                                 pane.chat.finish_requested_stop(save_history);
                             }
                             pane.chat.observe_status_at(&event, event_at);
-                            if save_history
+                            if persist_event
                                 && !startup_error
                                 && let Some(log) = pane.chat.conversation.as_mut()
                                 && !matches!(

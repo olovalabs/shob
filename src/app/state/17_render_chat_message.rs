@@ -496,18 +496,13 @@ impl AppState {
     fn render_worker_row(
         pane_id: usize,
         row: &WorkerRowSnapshot,
-        history: bool,
         tokens: ThemeTokens,
         host: &UiHost,
     ) -> AnyElement {
         let chat = tokens.chat();
         Self::worker_row_button(
             tool_activity_row(tokens).h(px(28.)).gap(px(8.)),
-            if history && (row.status == "started working" || row.is_active()) {
-                ("subagent-start", "subagent-start")
-            } else {
-                ("subagent", "subagent-row")
-            },
+            ("subagent", "subagent-row"),
             pane_id,
             row,
             host,
@@ -519,14 +514,14 @@ impl AppState {
         .focus_visible(move |line| {
             line.bg(tokens.sidebar_item_hover).text_color(chat.foreground)
         })
-        .when_some(row.inline_detail.clone(), |line, detail| {
+        .when_some(row.detail.clone(), |line, detail| {
             line.aria_description(detail.clone()).tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
             })
         })
         .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
         .child(div().min_w_0().truncate().child(row.inline_label.clone()))
-        .when_some(row.inline_detail.clone(), |line, detail| {
+        .when_some(row.detail.clone(), |line, detail| {
             let id = row.id.clone();
             line.child(div().debug_selector(move || format!("subagent-detail-{id}"))
                 .flex_1().min_w_0().truncate().text_size(px(12.)).text_color(chat.muted).child(detail))

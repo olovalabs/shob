@@ -319,7 +319,6 @@ struct ChatTool {
     image: Option<std::sync::Weak<String>>,
     shell: Option<agent_bridge::ShellOutcome>,
     workers: Vec<subagent_chat::Worker>,
-    worker_order: Vec<subagent_chat::WorkerOrder>,
     worker_position: Option<(u32, usize)>,
     web_sources: Vec<String>,
     id: Option<String>,

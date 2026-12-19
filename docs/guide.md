@@ -365,6 +365,8 @@ Native Agent chat remembers your last selected model and approval mode across ta
 
 Native subagents use the parent chat’s approval mode. You can answer a subagent’s request while viewing its transcript. Allowing an exact action for one subagent does not approve it for its siblings. Open `/subagents` to see progress and inspect individual transcripts.
 
+With agent history enabled, reopening a chat restores the current and previous 8 MiB history segments together. Search covers both segments. Shob saves subagent launches, outcomes, and reports without recording every live progress update.
+
 Desktop screen readers can read Shob’s approval prompts and choose **Deny**, **Allow once**, or **Allow exact action for this session** when offered. Terminal-based agents manage their own permissions independently.
 
 ### Desktop agent runtime

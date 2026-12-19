@@ -630,6 +630,80 @@ fn running_tools_are_not_left_spinning() {
 }
 
 #[test]
+fn rotated_turn_restores_workers_and_searches_across_the_boundary() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("pane");
+    let path = dir.join("default.jsonl");
+    let mut log = Log::at_path(path.clone(), MAX_FILE_BYTES);
+    log.append_user_at("explore the project", Some(100));
+    let workers = |status: &str| AgentEvent::Subagents {
+        tool_id: "launch".into(),
+        workers: (0..7)
+            .map(|i| crate::subagent_chat::Worker {
+                id: format!("worker{i}"),
+                title: format!("Worker {i}"),
+                status: status.into(),
+                transcript: Some(PathBuf::from(format!("worker{i}.jsonl"))),
+                activity: None,
+                result: (status == "completed").then(|| format!("report {i}")),
+            })
+            .collect(),
+    };
+    log.append_event(&workers("running"));
+    log.append_event(&AgentEvent::ToolEnd {
+        id: Some("launch".into()),
+        name: "task".into(),
+        output: String::new(),
+        failed: false,
+    });
+    log.append_event(&AgentEvent::Text("Seven reports ".into()));
+    log.flush();
+    drop(log);
+    fs::rename(&path, path.with_extension("jsonl.1")).unwrap();
+    let interrupted = restore(&path);
+    assert_eq!(
+        interrupted.recovery.turn.as_deref(),
+        Some("explore the project")
+    );
+    let (hit, failed) = MessageSearch::new("explore the project").search_panes(
+        root.path(),
+        &["pane".into()],
+        || false,
+    );
+    assert!(!failed && hit.is_some());
+    assert!(
+        crate::subagent_chat::rows(&interrupted.messages)
+            .iter()
+            .all(|row| row.worker.status_label() == "Interrupted")
+    );
+    let mut log = Log::at_path(path.clone(), MAX_FILE_BYTES);
+    log.append_event(&workers("completed"));
+    log.append_event(&AgentEvent::Text("are ready.".into()));
+    log.append_event_at(&AgentEvent::Done, Some(1100));
+    log.flush();
+    let restored = restore(&path);
+    assert!(restored.recovery.is_empty());
+    assert_eq!(restored.messages[0].text, "explore the project");
+    assert_eq!(restored.messages[1].worked_ms, Some(1000));
+    assert_eq!(
+        restored.messages.last().unwrap().text,
+        "Seven reports are ready."
+    );
+    let rows = crate::subagent_chat::rows(&restored.messages);
+    assert_eq!(rows.len(), 7);
+    assert!(
+        rows.iter()
+            .all(|row| row.worker.status_label() == "Completed")
+    );
+    assert_eq!(rows[6].result, Some("report 6"));
+    for query in ["explore the project", "reports are ready"] {
+        let (hit, failed) =
+            MessageSearch::new(query).search_panes(root.path(), &["pane".into()], || false);
+        assert!(!failed && hit.is_some());
+    }
+}
+
+#[test]
 fn large_logs_rotate_and_keep_complete_lines() {
     let mut log = temp_log("rotate", 300);
     for index in 0..20 {
