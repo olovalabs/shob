@@ -237,6 +237,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
         acp_agents: crate::acp_agents::Discovery::default(),
+        acp_manager: Default::default(),
         acp_install_revisions: Default::default(),
         acp_maintenance: Default::default(),
         acp_account_usage: Default::default(),
@@ -1014,6 +1015,7 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
             use crate::acp_agents::{AGENTS, Discovery};
             use crate::acp_session::{AccountUsage, AccountUsageWindow};
             s.settings_section = SettingsSection::Acp;
+            s.init_acp_search(window, cx);
             s.settings.acp_agents_enabled = true;
             let mut installed = std::array::from_fn(|_| None);
             for (id, path, count) in [
@@ -1102,6 +1104,136 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
 }
 
 #[test]
+fn acp_custom_instance_editor_preserves_literal_arguments_and_rejects_invalid_env() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.open_settings(window, cx);
+        s.settings_section = SettingsSection::Acp;
+        s.init_acp_search(window, cx);
+        cx.notify();
+    });
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        cx.draw_frame().unwrap();
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.draw_frame().unwrap();
+    };
+    cx.simulate_resize(size(px(1200.0), px(960.0)));
+    click(&mut cx, "acp-custom");
+    if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+        cx.update(|window, _| window.render_to_image().unwrap().save(PathBuf::from(dir).join("acp-instance.png")).unwrap());
+    }
+    cx.update_window_entity(&state, |s, window, cx| {
+        let editor = s.acp_manager.editor.as_ref().unwrap();
+        for (input, value) in [
+            (&editor.name, "Work"),
+            (&editor.command, "agent"),
+            (&editor.args, r#"["--profile","team one","$HOME"]"#),
+            (&editor.env, r#"{"KEY":42}"#),
+        ] {
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    });
+    click(&mut cx, "acp-save-instance");
+    cx.update_window_entity(&state, |s, window, cx| {
+        assert!(s.acp_manager.error.is_some());
+        let editor = s.acp_manager.editor.as_ref().unwrap();
+        editor.env.update(cx, |input, cx| input.set_value(r#"{"KEY":"value"}"#, window, cx));
+        let instance = editor.instance(cx).unwrap();
+        assert_eq!(instance.launch.args, ["--profile", "team one", "$HOME"]);
+        assert_eq!(instance.launch.env["KEY"], "value");
+    });
+}
+
+#[test]
+fn acp_search_includes_unrevealed_agents_and_resets_pagination() {
+    use crate::acp_agents::Discovery;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(size(px(1200.0), px(960.0)));
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.open_settings(window, cx);
+        s.settings_section = SettingsSection::Acp;
+        s.init_acp_search(window, cx);
+        let mut paths = std::array::from_fn(|_| None);
+        paths[0] = Some("/usr/bin/opencode".into());
+        s.acp_agents = Discovery::Ready(Box::new(paths));
+        s.acp_manager.registry = [
+            ("opencode", "OpenCode"), ("opencode-v2", "OpenCode (legacy)"),
+            ("codex-acp", "Codex"), ("claude-acp", "Claude Code"),
+            ("gemini", "Gemini CLI"), ("cline", "Cline"),
+        ].into_iter().map(|(id, name)| {
+            let mut entry: AcpEntry = serde_json::from_value(serde_json::json!({
+                "id": id, "name": name, "version": "1.0.0", "distribution": {}
+            })).unwrap();
+            entry.compatible = true;
+            AcpListing::from(entry)
+        }).collect();
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let gemini = "acp-install-gemini";
+    assert!(cx.debug_bounds("acp-install-codex-acp").is_some());
+    assert!(cx.debug_bounds("acp-install-opencode").is_none());
+    assert!(cx.debug_bounds("acp-install-opencode-v2").is_none());
+    assert!(cx.debug_bounds(gemini).is_none());
+    if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+        cx.update(|window, _| window.render_to_image().unwrap().save(PathBuf::from(dir).join("acp-first-page.png")).unwrap());
+    }
+    let more = cx.debug_bounds("acp-more").unwrap();
+    cx.simulate_click(more.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds(gemini).is_some());
+    assert!(cx.debug_bounds("acp-more").is_none());
+    assert!(cx.debug_bounds("acp-install-fx").is_some());
+    if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+        cx.update(|window, _| window.render_to_image().unwrap().save(PathBuf::from(dir).join("acp-catalog.png")).unwrap());
+    }
+    let filter = |cx: &mut VisualTestContext, query: &'static str| {
+        cx.update_window_entity(&state, |s, window, cx| {
+            let input = &s.acp_manager.search.as_ref().unwrap().0;
+            input.update(cx, |input, cx| input.set_value(query, window, cx));
+        });
+        cx.draw_frame().unwrap();
+    };
+    let install = cx.debug_bounds("acp-install-cline").unwrap();
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.acp_manager.busy = Some(AcpActivity::Install {
+            key: "cline".into(),
+            status: "Installing 33%".into(),
+        });
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let progress = cx.debug_bounds("acp-install-progress").unwrap();
+    assert!((progress.center().y - install.center().y).abs() < px(2.0));
+    assert!(cx.debug_bounds("acp-install-cline").is_none());
+    assert!(cx.debug_bounds(gemini).is_some());
+    if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+        cx.update(|window, _| window.render_to_image().unwrap().save(PathBuf::from(dir).join("acp-progress.png")).unwrap());
+    }
+    filter(&mut cx, "gemini");
+    assert!(cx.debug_bounds("acp-install-progress").is_none());
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.acp_manager.busy = None;
+        cx.notify();
+    });
+    filter(&mut cx, "fx");
+    assert!(cx.debug_bounds("acp-install-fx").is_some());
+    assert!(cx.debug_bounds(gemini).is_none());
+    filter(&mut cx, "GeMiNi");
+    assert!(cx.debug_bounds(gemini).is_some());
+    assert!(cx.debug_bounds("acp-agent-2").is_none());
+    assert!(cx.debug_bounds("acp-agent-0").is_some());
+    filter(&mut cx, "");
+    assert!(cx.debug_bounds(gemini).is_none());
+    assert!(cx.debug_bounds("acp-more").is_some());
+    filter(&mut cx, "gemini");
+    assert!(cx.debug_bounds(gemini).is_some());
+}
+
+#[test]
 fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     use crate::acp_agents::{AGENTS, Discovery};
     use crate::acp_session::{AccountUsage, AccountUsageWindow};
@@ -1112,6 +1244,7 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     cx.update_window_entity(&state, |s, window, cx| {
         s.open_settings(window, cx);
         s.settings_section = SettingsSection::Acp;
+        s.init_acp_search(window, cx);
         s.settings.acp_agents_enabled = true;
         let mut installed = std::array::from_fn(|_| None);
         installed[opencode] = Some(PathBuf::from("/home/demo/.opencode/bin/opencode"));

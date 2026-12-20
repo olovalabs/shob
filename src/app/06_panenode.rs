@@ -601,6 +601,7 @@ struct AppState {
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
     acp_agents: crate::acp_agents::Discovery,
+    acp_manager: AcpManager,
     acp_install_revisions: [u32; crate::acp_agents::AGENTS.len()],
     acp_maintenance: [crate::acp_agents::Maintenance; crate::acp_agents::AGENTS.len()],
     acp_account_usage: [crate::acp_usage::Usage; crate::acp_agents::AGENTS.len()],

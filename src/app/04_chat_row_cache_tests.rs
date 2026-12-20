@@ -1096,7 +1096,7 @@ mod chat_activity_tests {
 
 fn reasoning_effort_label(level: &str) -> &str {
     match level {
-        "inherit" => "Shob default",
+        "inherit" => "Default",
         "off" => "Off",
         "minimal" => "Minimal",
         "low" => "Light",

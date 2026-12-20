@@ -241,7 +241,7 @@ impl Catalog {
             {
                 return None;
             }
-            if crate::acp_agents::by_id(provider).is_some() || !selectors.insert((provider, id)) {
+            if crate::acp_instances::reserved(provider) || !selectors.insert((provider, id)) {
                 continue;
             }
             providers.insert(provider);

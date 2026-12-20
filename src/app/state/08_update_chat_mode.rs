@@ -690,6 +690,19 @@ impl AppState {
         cx.notify();
     }
 
+    fn instances_changed(&mut self, cx: &mut Context<Self>) {
+        let previous = self.agent_catalog.instances.clone();
+        let current = crate::acp_instances::list();
+        for old in previous.iter() {
+            if !current.iter().any(|new| new.id == old.id && new.launch == old.launch) {
+                self.refresh_bridges_for_provider(&old.id);
+            }
+        }
+        self.agent_catalog.reset_acp_directory(None);
+        self.refresh_acp_agents(true, cx);
+        cx.notify();
+    }
+
     fn refresh_bridges_for_provider(&mut self, provider: &str) {
         for pane in self
             .projects

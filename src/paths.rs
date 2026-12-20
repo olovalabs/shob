@@ -42,6 +42,31 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+pub(crate) fn acp_bin_dir() -> io::Result<PathBuf> {
+    #[cfg(unix)]
+    if custom_data_dir().is_none() {
+        return base_dirs()
+            .map(|base| base.home_dir().join(".local/bin"))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No home directory"));
+    }
+    let bin = std::path::absolute(data_dir())?.join("bin");
+    if bin.is_symlink() {
+        return Err(io::Error::other("Private ACP bin directory is a symlink"));
+    }
+    Ok(bin)
+}
+
+pub(crate) fn acp_shell_path(path: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
+    let bin = acp_bin_dir().ok()?;
+    if path.is_empty() {
+        return std::env::join_paths([bin]).ok();
+    }
+    if std::env::split_paths(path).any(|dir| dir == bin) {
+        return None;
+    }
+    std::env::join_paths(std::env::split_paths(path).chain([bin])).ok()
+}
+
 /// User-editable settings (`settings.json`).
 pub fn config_dir() -> PathBuf {
     if let Some(custom) = custom_data_dir() {
@@ -224,6 +249,15 @@ mod tests {
         // SAFETY: this test is the only writer of this env var in the process.
         unsafe { std::env::set_var("SHOB_DATA_DIR", &root) };
         ensure_dirs().expect("create dirs");
+        let bin = root.join("bin");
+        assert_eq!(acp_bin_dir().unwrap(), bin);
+        let original = root.join("existing");
+        let path = acp_shell_path(original.as_os_str()).unwrap();
+        assert_eq!(
+            std::env::split_paths(&path).collect::<Vec<_>>(),
+            [original, bin]
+        );
+        assert!(acp_shell_path(&path).is_none());
         for dir in [
             data_dir(),
             config_dir(),

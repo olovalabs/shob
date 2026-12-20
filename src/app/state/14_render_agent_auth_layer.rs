@@ -301,7 +301,7 @@ impl AppState {
         let mut providers: Vec<_> = native
             .providers
             .iter()
-            .filter(|p| crate::acp_agents::by_id(&p.id).is_none())
+            .filter(|p| !crate::acp_instances::reserved(&p.id))
             .chain(&catalog.acp_data.providers)
             .filter(|p| p.ready)
             .collect();
@@ -325,7 +325,7 @@ impl AppState {
         let mut models: Vec<_> = native
             .models
             .iter()
-            .filter(|model| crate::acp_agents::by_id(&model.provider).is_none())
+            .filter(|model| !crate::acp_instances::reserved(&model.provider))
             .chain(&catalog.acp_data.models)
             .filter(|model| {
                 provider_ids.contains(model.provider.as_str())

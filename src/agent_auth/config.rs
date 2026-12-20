@@ -109,7 +109,7 @@ pub(crate) fn add_openai_compatible_provider(
         );
     }
     if native_provider(id) != id
-        || crate::acp_agents::by_id(id).is_some()
+        || crate::acp_instances::reserved(id)
         || matches!(id, "__proto__" | "constructor" | "prototype")
     {
         return Err(ID_TAKEN.into());

@@ -540,8 +540,9 @@ impl AgentBridge {
         model: &crate::agent_auth::AgentModel,
         mode: PermissionMode,
     ) -> Result<Self, String> {
-        let agent = crate::acp_agents::by_id(&model.provider).ok_or("Unknown ACP agent.")?;
-        if agent.id == crate::acp_agents::PI_ID
+        let target = crate::acp_instances::Target::resolve(&model.provider)
+            .ok_or("Unknown ACP agent. Check Settings → ACP Agents.")?;
+        if model.provider == crate::acp_agents::PI_ID
             && let Some(path) = crate::acp_agents::installed_pi()
         {
             let selector = (!model.id.is_empty()).then_some(model.id.as_str());
@@ -551,7 +552,7 @@ impl AgentBridge {
         }
         Ok(Self {
             backend: Backend::Acp(crate::acp_session::Bridge::spawn(
-                agent,
+                target,
                 cwd.to_owned(),
                 model.id.clone(),
                 mode,

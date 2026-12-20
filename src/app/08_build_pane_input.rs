@@ -280,6 +280,7 @@ fn run_gui() -> Result<()> {
         return Ok(());
     };
     crate::acp_agents::refresh_installed_pi();
+    crate::acp_instances::load();
     let startup_error = Rc::new(std::cell::Cell::new(None));
     let report_error = Rc::clone(&startup_error);
     let platform = pointer_platform::desktop();
@@ -454,6 +455,7 @@ fn run_gui() -> Result<()> {
                         shortcut_map: shortcuts::Keymap::new(&app_settings.keybinds),
                         shortcuts_ui: ShortcutsUi::default(),
                         acp_agents: crate::acp_agents::Discovery::default(),
+                        acp_manager: Default::default(),
                         acp_install_revisions: Default::default(),
                         acp_maintenance: Default::default(),
                         acp_account_usage: Default::default(),

@@ -63,6 +63,9 @@ impl AppState {
                 cmd.cwd(d);
             }
             shell_integration::configure_shell(&mut cmd, &shell_name);
+            if let Some(path) = crate::paths::acp_shell_path(cmd.get_env("PATH").unwrap_or_default()) {
+                cmd.env("PATH", path);
+            }
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
             cmd.env("TERM_PROGRAM", "shob");

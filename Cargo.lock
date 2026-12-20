@@ -7818,6 +7818,7 @@ dependencies = [
  "base64 0.22.1",
  "base64-simd",
  "block2 0.6.2",
+ "bzip2",
  "chrono",
  "cpal",
  "directories",

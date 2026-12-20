@@ -788,8 +788,8 @@ fn provider_icon_path(id: &str) -> SharedString {
 }
 
 fn provider_icon_path_for(id: &str, custom: bool) -> SharedString {
-    if let Some(agent) = crate::acp_agents::by_id(id) {
-        return agent.icon.into();
+    if let Some(target) = crate::acp_instances::Target::resolve(id) {
+        return target.agent().icon.into();
     }
     if custom {
         return SharedString::from("logos/openai-compatible.svg");
@@ -817,7 +817,6 @@ fn acp_effort_label(choice: &crate::acp_session::Model) -> &str {
 
 fn picker_effort_label(level: &str) -> &str {
     match level {
-        "inherit" => "Shob default",
         "auto" => "Auto",
         "xhigh" => "Extra High",
         "max" => "Max",
@@ -827,7 +826,8 @@ fn picker_effort_label(level: &str) -> &str {
 }
 
 fn provider_display_name(id: &str) -> String {
-    if let Some(agent) = crate::acp_agents::by_id(id) {
+    if let Some(target) = crate::acp_instances::Target::resolve(id) {
+        let agent = target.agent();
         let suffix = if id == crate::acp_agents::PI_ID { "CLI" } else { "ACP" };
         return format!("{} · {suffix}", agent.name);
     }
@@ -1550,6 +1550,8 @@ struct AgentCatalog {
     acp_effort_pending: Option<AcpEffortProbe>,
     acp_effort_queued: Option<agent_auth::AgentModel>,
     acp_errors: [Option<String>; crate::acp_agents::AGENTS.len()],
+    instances: std::sync::Arc<Vec<crate::acp_instances::Instance>>,
+    instance_errors: HashMap<String, String>,
     acp_pending: Option<(smol::channel::Receiver<AcpProbe>, smol::Task<()>)>,
     loaded: bool,
     error: Option<String>,
@@ -1594,6 +1596,7 @@ impl AgentCatalog {
         self.acp_effort_pending = None;
         self.acp_effort_queued = None;
         self.acp_errors = Default::default();
+        self.instance_errors.clear();
         self.acp_cwd = cwd;
         self.acp_loaded = false;
     }
@@ -1622,27 +1625,37 @@ impl AgentCatalog {
         }
         use crate::acp_agents::AGENTS;
         let preferred_provider = preferred.map(|model| model.provider.clone());
-        let (sender, receiver) = smol::channel::bounded(AGENTS.len());
+        self.instances = crate::acp_instances::list();
+        let instances = self.instances.clone();
+        let (sender, receiver) = smol::channel::bounded(AGENTS.len() + instances.len());
         let task = smol::spawn(async move {
-            let paths = smol::unblock(crate::acp_agents::discover).await;
+            let snapshot = instances.clone();
+            let paths = smol::unblock(move || {
+                crate::acp_agents::discover().into_iter()
+                    .chain(snapshot.iter().map(|instance| instance.agent().detect()))
+                    .collect::<Vec<_>>()
+            }).await;
             let cwd = cwd.as_deref();
             let worker = |offset| {
                 let paths = &paths;
                 let sender = &sender;
-                let preferred_provider = preferred_provider.clone();
+                let instances = &instances;
+                let preferred_provider = preferred_provider.as_deref();
                 async move {
                     for (index, path) in paths.iter().enumerate().skip(offset).step_by(3) {
+                        let agent = AGENTS.get(index).copied().unwrap_or_else(|| instances[index - AGENTS.len()].agent());
                         let result = match path {
                             Some(path) => {
-                                let retain = preferred_provider.as_deref() == Some(AGENTS[index].id);
+                                let retain = preferred_provider == Some(agent.id);
                                 Some(crate::acp_session::probe_with_cache(
-                                    &AGENTS[index],
+                                    &agent,
                                     path.clone(),
                                     cwd,
                                     retain,
                                 )
                                 .await)
                             }
+                            None if agent.launch.is_some() => Some(Err(format!("Executable not found: {}", agent.command))),
                             None => None,
                         };
                         if sender.try_send((index, result)).is_err() {
@@ -1668,13 +1681,14 @@ impl AgentCatalog {
             return;
         }
         let Some(cwd) = self.acp_cwd.clone() else { return; };
-        let Some(agent) = crate::acp_agents::by_id(&model.provider) else { return; };
+        let Some(target) = crate::acp_instances::Target::resolve(&model.provider) else { return; };
+        let agent = target.agent();
         let ready = if agent.id == crate::acp_agents::PI_ID && crate::acp_agents::installed_pi().is_some() {
             self.acp_efforts.contains_key(&model)
                 || self.acp_model_effort.as_ref().is_some_and(|(cached, _)| cached == &model)
         } else {
             self.acp_efforts.contains_key(&model)
-                && crate::acp_session::cached_session_model(agent, &cwd).as_deref() == Some(model.id.as_str())
+                && crate::acp_session::cached_session_model(&agent, &cwd).as_deref() == Some(model.id.as_str())
         };
         if ready {
             return;
@@ -1692,7 +1706,7 @@ impl AgentCatalog {
         let id = model.id.clone();
         let (sender, receiver) = smol::channel::bounded(1);
         let task = smol::spawn(async move {
-            if let Ok(effort) = crate::acp_session::prepare_selected(agent, &cwd, &id).await {
+            if let Ok(effort) = crate::acp_session::prepare_selected(target, &cwd, &id).await {
                 let _ = sender.try_send(effort);
             }
             sender.close();
@@ -1755,16 +1769,28 @@ impl AgentCatalog {
     }
 
     fn apply_acp_probe(&mut self, index: usize, result: Option<Result<crate::acp_session::Probe, String>>) {
-        let agent = &crate::acp_agents::AGENTS[index];
+        use crate::acp_agents::AGENTS;
+        let agent = AGENTS.get(index).copied().unwrap_or_else(|| self.instances[index - AGENTS.len()].agent());
         self.acp_data.providers.retain(|provider| provider.id != agent.id);
         self.acp_data.models.retain(|model| model.provider != agent.id);
         let names = Rc::make_mut(&mut self.acp_model_names);
         names.remove(agent.id);
-        self.acp_errors[index] = None;
+        if let Some(error) = self.acp_errors.get_mut(index) {
+            *error = None;
+        } else {
+            self.instance_errors.remove(agent.id);
+        }
         self.acp_efforts.retain(|model, _| model.provider != agent.id);
         let probe = match result {
             Some(Ok(probe)) => probe,
-            Some(Err(error)) => { self.acp_errors[index] = Some(error); return; }
+            Some(Err(error)) => {
+                if let Some(slot) = self.acp_errors.get_mut(index) {
+                    *slot = Some(error);
+                } else {
+                    self.instance_errors.insert(agent.id.to_owned(), error);
+                }
+                return;
+            }
             None => return,
         };
         self.acp_data.providers.push(agent_auth::Provider {

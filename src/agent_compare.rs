@@ -93,7 +93,7 @@ fn selectors(catalog: &agent_auth::Catalog) -> Vec<SharedString> {
     let ready: HashSet<_> = catalog
         .providers
         .iter()
-        .filter(|p| p.ready && crate::acp_agents::by_id(&p.id).is_none())
+        .filter(|p| p.ready && !crate::acp_instances::reserved(&p.id))
         .map(|p| p.id.as_str())
         .collect();
     let mut models: Vec<SharedString> = catalog

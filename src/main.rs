@@ -33,6 +33,8 @@ use std::sync::atomic::Ordering;
 use terminal::{ColorPalette, ShellEvent, TerminalConfig, TerminalView};
 
 mod acp_agents;
+mod acp_instances;
+mod acp_registry;
 mod acp_session;
 mod acp_usage;
 mod agent_appearance;

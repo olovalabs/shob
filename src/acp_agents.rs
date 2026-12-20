@@ -13,10 +13,12 @@ pub(crate) enum DictationCleanup {
     OpenCodeAcp,
 }
 
-pub(crate) struct Agent {
-    pub(crate) id: &'static str,
-    pub(crate) name: &'static str,
-    pub(crate) command: &'static str,
+#[derive(Clone, Copy)]
+pub(crate) struct Agent<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) command: &'a str,
+    pub(crate) launch: Option<&'a crate::acp_instances::Launch>,
     pub(crate) args: &'static [&'static str],
     pub(crate) login: &'static str,
     pub(crate) icon: &'static str,
@@ -25,7 +27,7 @@ pub(crate) struct Agent {
     pub(crate) auth: &'static [(&'static str, &'static [&'static str])],
 }
 
-pub(crate) static AGENTS: [Agent; 10] = [
+pub(crate) static AGENTS: [Agent<'static>; 13] = [
     Agent {
         id: OPENCODE_ID,
         name: "OpenCode",
@@ -33,6 +35,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &["acp"],
         login: "opencode auth login",
         icon: "icons/acp/opencode.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::OpenCodeAcp,
         auth: &[],
@@ -44,6 +47,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &["acp"],
         login: "agy",
         icon: "icons/acp/antigravity.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[("gemini-api-key", &["GEMINI_API_KEY"])],
@@ -55,6 +59,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &[],
         login: "codex login",
         icon: "icons/acp/openai-codex.svg",
+        launch: None,
         adapter: true,
         dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[],
@@ -66,6 +71,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &[],
         login: "claude auth login",
         icon: "icons/acp/claudeai.svg",
+        launch: None,
         adapter: true,
         dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[],
@@ -77,6 +83,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &["acp"],
         login: "cursor-agent login",
         icon: "icons/acp/cursor-ai.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[],
@@ -88,6 +95,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &["acp"],
         login: "devin auth login",
         icon: "icons/acp/devin.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[
@@ -108,6 +116,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         ],
         login: "grok login",
         icon: "icons/acp/grok.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[
@@ -122,6 +131,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &["exec", "--output-format", "acp"],
         login: "droid",
         icon: "icons/acp/factory.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::Unavailable,
         auth: &[("factory-api-key", &["FACTORY_API_KEY"])],
@@ -133,6 +143,7 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &[],
         login: "pi",
         icon: "icons/acp/pi.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::PiRpc,
         auth: &[],
@@ -144,13 +155,50 @@ pub(crate) static AGENTS: [Agent; 10] = [
         args: &["acp"],
         login: "omp",
         icon: "icons/acp/omp.svg",
+        launch: None,
         adapter: false,
         dictation_cleanup: DictationCleanup::WorkerRpc,
         auth: &[("agent", &[])],
     },
+    Agent {
+        id: "acp-kiro",
+        name: "Kiro CLI",
+        command: "kiro-cli",
+        args: &["acp"],
+        login: "kiro-cli login",
+        icon: "icons/editors/kiro.svg",
+        launch: None,
+        adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
+        auth: &[],
+    },
+    Agent {
+        id: "acp-muse",
+        name: "Muse Code",
+        command: "muse",
+        args: &["acp"],
+        login: "muse login",
+        icon: "icons/terminal.svg",
+        launch: None,
+        adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
+        auth: &[],
+    },
+    Agent {
+        id: "acp-fx",
+        name: "fx",
+        command: "fx",
+        args: &["acp"],
+        login: "fx login",
+        icon: "icons/terminal.svg",
+        launch: None,
+        adapter: false,
+        dictation_cleanup: DictationCleanup::Unavailable,
+        auth: &[],
+    },
 ];
 
-pub(crate) fn by_id(id: &str) -> Option<&'static Agent> {
+pub(crate) fn by_id(id: &str) -> Option<&'static Agent<'static>> {
     AGENTS.iter().find(|agent| agent.id == id)
 }
 
@@ -165,8 +213,11 @@ pub(crate) fn refresh_installed_pi() {
     let _ = by_id(PI_ID).unwrap().detect();
 }
 
-impl Agent {
+impl Agent<'_> {
     pub(crate) fn detect(&self) -> Option<PathBuf> {
+        if Path::new(self.command).is_absolute() {
+            return is_executable(Path::new(self.command)).then(|| self.command.into());
+        }
         let path = self.detect_in(search_dirs());
         self.remember_pi(path.as_deref());
         path
@@ -180,14 +231,18 @@ impl Agent {
     }
 
     fn detect_in(&self, dirs: impl IntoIterator<Item = impl AsRef<Path>>) -> Option<PathBuf> {
+        let lookup = |dir: &Path, command: &str| {
+            executable_in(dir, command)
+                .filter(|path| self.launch.is_some() || !crate::acp_instances::cli::is_alias(path))
+        };
         let mut fallback = None;
         for dir in dirs {
             let dir = dir.as_ref();
-            if let Some(path) = executable_in(dir, self.command) {
+            if let Some(path) = lookup(dir, self.command) {
                 return Some(path);
             }
             if self.id == PI_ID && fallback.is_none() {
-                fallback = executable_in(dir, "pi-acp");
+                fallback = lookup(dir, "pi-acp");
             }
         }
         fallback
@@ -239,7 +294,7 @@ pub(crate) fn discover() -> Detected {
     paths
 }
 
-fn search_dirs() -> impl Iterator<Item = PathBuf> {
+pub(crate) fn search_dirs() -> impl Iterator<Item = PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let home = directories::BaseDirs::new();
     std::env::split_paths(&path)
@@ -275,7 +330,7 @@ pub(crate) fn executable_in(dir: &Path, command: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|path| is_executable(path))
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
     };

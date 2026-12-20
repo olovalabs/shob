@@ -13,6 +13,7 @@ use smol::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use smol::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::acp_agents::Agent;
+use crate::acp_instances::Target;
 use crate::agent_bridge::{
     AgentEvent, ContextCost, ContextUpdate, PermissionMode, coalesce_events, signal_wake,
 };
@@ -209,12 +210,7 @@ impl Approvals {
 }
 
 impl Bridge {
-    pub(crate) fn spawn(
-        agent: &'static Agent,
-        cwd: PathBuf,
-        model: String,
-        mode: PermissionMode,
-    ) -> Self {
+    pub(crate) fn spawn(target: Target, cwd: PathBuf, model: String, mode: PermissionMode) -> Self {
         let (prompts, incoming) = smol::channel::bounded::<Prompt>(1);
         let (cancel, stop) = smol::channel::bounded(1);
         let (request_sender, requests) = smol::channel::bounded(1);
@@ -223,10 +219,11 @@ impl Bridge {
         let events = Arc::new(EventQueue::default());
         let output = events.clone();
         let task = smol::spawn(async move {
+            let agent = &target.agent();
             // Open eagerly so process startup overlaps the host handing us the
             // first prompt. Prepared model-picker sessions are reused here.
             let opened = race(
-                async { Some(open_or_cached(agent, &cwd, &model).await) },
+                async { Some(open_or_cached(&target, &cwd, &model).await) },
                 async {
                     let _ = stop.recv().await;
                     None
@@ -381,7 +378,7 @@ async fn emit(events: &EventQueue<AgentEvent>, event: AgentEvent) {
 }
 
 pub(crate) async fn probe_with_cache(
-    agent: &'static Agent,
+    agent: &Agent<'_>,
     path: PathBuf,
     cwd: Option<&Path>,
     retain: bool,
@@ -501,11 +498,13 @@ pub(crate) fn clear_cached_sessions() {
 }
 
 pub(crate) async fn prepare_selected(
-    agent: &'static Agent,
+    target: Target,
     cwd: &Path,
     model: &str,
 ) -> Result<Effort, String> {
-    let path = smol::unblock(move || agent.detect())
+    let owned = target.clone();
+    let agent = &target.agent();
+    let path = smol::unblock(move || owned.agent().detect())
         .await
         .ok_or("ACP agent no longer installed.")?;
     if agent.uses_pi_rpc(&path) {
@@ -517,7 +516,7 @@ pub(crate) async fn prepare_selected(
 }
 
 async fn prepare_selected_at(
-    agent: &'static Agent,
+    agent: &Agent<'_>,
     path: &Path,
     cwd: &Path,
     model: &str,
@@ -553,7 +552,7 @@ async fn prepare_selected_at(
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct SessionKey {
-    agent: &'static str,
+    agent: String,
     cwd: PathBuf,
 }
 
@@ -633,7 +632,7 @@ impl Session {
 
 fn session_key(agent: &Agent, cwd: &Path) -> SessionKey {
     SessionKey {
-        agent: agent.id,
+        agent: agent.id.to_owned(),
         cwd: cwd.to_owned(),
     }
 }
@@ -745,7 +744,7 @@ fn is_preparing(key: &SessionKey) -> bool {
     })
 }
 
-async fn wait_for_preparation(agent: &Agent, path: &Path, cwd: &Path) {
+async fn wait_for_preparation(agent: &Agent<'_>, path: &Path, cwd: &Path) {
     let key = session_key(agent, cwd);
     let deadline = Instant::now() + SETUP_TIMEOUT;
     while is_preparing(&key) && !has_cached_session(agent, path, cwd) {
@@ -757,7 +756,7 @@ async fn wait_for_preparation(agent: &Agent, path: &Path, cwd: &Path) {
 }
 
 async fn open_selected_at(
-    agent: &'static Agent,
+    agent: &Agent<'_>,
     path: &Path,
     cwd: &Path,
     id: &str,
@@ -771,13 +770,17 @@ async fn open_selected_at(
     .map_err(|error| agent.format_error(error))
 }
 
-async fn open_or_cached(agent: &'static Agent, cwd: &Path, id: &str) -> Result<Session, String> {
-    let path = smol::unblock(move || agent.detect()).await.ok_or_else(|| {
-        format!(
-            "{} is no longer installed. Check Settings → ACP Agents.",
-            agent.name
-        )
-    })?;
+async fn open_or_cached(target: &Target, cwd: &Path, id: &str) -> Result<Session, String> {
+    let agent = &target.agent();
+    let owned = target.clone();
+    let path = smol::unblock(move || owned.agent().detect())
+        .await
+        .ok_or_else(|| {
+            format!(
+                "{} is no longer installed. Check Settings → ACP Agents.",
+                agent.name
+            )
+        })?;
     if agent.uses_pi_rpc(&path) {
         return Err("Pi installation changed. Retry to use the installed Pi CLI.".into());
     }
@@ -785,7 +788,7 @@ async fn open_or_cached(agent: &'static Agent, cwd: &Path, id: &str) -> Result<S
 }
 
 async fn open_or_cached_at(
-    agent: &'static Agent,
+    agent: &Agent<'_>,
     path: &Path,
     cwd: &Path,
     id: &str,
@@ -1072,13 +1075,19 @@ fn effort_option(options: &Value) -> (Option<String>, Effort) {
 }
 
 impl Session {
-    async fn open(agent: &Agent, path: &Path, cwd: &Path, chat: bool) -> Result<Self, String> {
-        let wire = Wire::spawn(path, agent.args, cwd).await?;
+    async fn open(agent: &Agent<'_>, path: &Path, cwd: &Path, chat: bool) -> Result<Self, String> {
+        let wire = if let Some(launch) = agent.launch {
+            Wire::spawn_with_env(path, launch.args.clone(), cwd, launch.env.clone()).await?
+        } else if agent.id == "acp-muse" {
+            Wire::spawn_with_env(path, agent.args, cwd, [("MUSE_EXPERIMENTAL_ACP", "on")]).await?
+        } else {
+            Wire::spawn(path, agent.args, cwd).await?
+        };
         Self::open_wire(agent, wire, cwd, None, chat).await
     }
 
     async fn open_wire(
-        agent: &Agent,
+        agent: &Agent<'_>,
         mut wire: Wire,
         cwd: &Path,
         required_mode: Option<&str>,
@@ -1111,7 +1120,13 @@ impl Session {
         let mut response = wire.call("session/new", params.clone()).await;
         if response.as_ref().is_err_and(|error| error == AUTH_MESSAGE)
             && let Some(method) = existing_auth_method(agent, &init["authMethods"], |key| {
-                std::env::var(key).is_ok_and(|value| !value.trim().is_empty())
+                agent
+                    .launch
+                    .and_then(|launch| launch.env.get(key))
+                    .map_or_else(
+                        || std::env::var(key).is_ok_and(|value| !value.trim().is_empty()),
+                        |value| !value.trim().is_empty(),
+                    )
             })
         {
             wire.call("authenticate", json!({"methodId": method}))
@@ -1752,14 +1767,16 @@ impl Wire {
         args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>> + Send + 'static,
         cwd: &Path,
     ) -> Result<Self, String> {
-        Self::spawn_with_env(path, args, cwd, Vec::new()).await
+        Self::spawn_with_env(path, args, cwd, std::iter::empty::<(&str, &str)>()).await
     }
 
     async fn spawn_with_env(
         path: &Path,
         args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>> + Send + 'static,
         cwd: &Path,
-        env: Vec<(&'static str, std::ffi::OsString)>,
+        env: impl IntoIterator<Item = (impl AsRef<std::ffi::OsStr>, impl AsRef<std::ffi::OsStr>)>
+        + Send
+        + 'static,
     ) -> Result<Self, String> {
         let path = path.to_owned();
         let cwd = cwd.to_owned();
@@ -2137,6 +2154,46 @@ printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
             Ok(())
         }))
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configured_agents_keep_literal_arguments_and_separate_environments() {
+        use crate::acp_instances::{Instance, Launch};
+        let cwd = tempfile::tempdir().unwrap();
+        let script = r#"
+            test "$1" = 'literal $HOME with spaces' || exit 1
+            read -r init
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+            read -r new
+            printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","models":{"currentModelId":"%s","availableModels":[{"modelId":"%s"}]}}}\n' "$PROFILE" "$PROFILE"
+        "#;
+        for profile in ["first", "second"] {
+            let instance = Instance {
+                id: format!("acp-instance-{profile}"),
+                name: "Example".into(),
+                launch: Launch {
+                    command: "/bin/sh".into(),
+                    args: vec![
+                        "-c".into(),
+                        script.into(),
+                        "agent".into(),
+                        "literal $HOME with spaces".into(),
+                    ],
+                    env: [("PROFILE".into(), profile.into())].into(),
+                },
+                ..Default::default()
+            };
+            let agent = instance.agent();
+            let result = smol::block_on(probe_with_cache(
+                &agent,
+                agent.detect().unwrap(),
+                Some(cwd.path()),
+                false,
+            ))
+            .unwrap();
+            assert_eq!(result.current.as_deref(), Some(profile));
+        }
     }
 
     #[cfg(unix)]

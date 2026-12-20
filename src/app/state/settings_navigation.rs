@@ -131,6 +131,8 @@ impl SettingsSection {
     }
 }
 
+include!("acp_manager.rs");
+
 const ACP_INSTALLED: usize = 0;
 const ACP_AVAILABLE: usize = 1;
 
@@ -158,6 +160,7 @@ fn acp_logo(id: &str) -> Option<(&'static str, bool)> {
         "acp-grok" => Some(("logos/grok.png", true)),
         "acp-pi" => Some(("logos/pi.png", false)),
         "acp-omp" => Some(("logos/omp.png", false)),
+        "acp-kiro" => Some(("icons/editors/kiro.svg", false)),
         _ => None,
     }
 }
@@ -298,6 +301,7 @@ impl AppState {
             SettingsSection::Shortcuts => self.enter_shortcut_settings(window, cx),
             SettingsSection::Skills => self.enter_skills_settings(window, cx),
             SettingsSection::Acp => {
+                self.init_acp_search(window, cx);
                 self.refresh_acp_agents(false, cx);
                 self.refresh_acp_usage(cx);
                 self.check_acp_updates(cx);
@@ -356,6 +360,7 @@ impl AppState {
 
     fn check_acp_updates(&mut self, cx: &mut Context<Self>) {
         use crate::acp_agents::{AGENTS, Discovery, Maintenance};
+        self.refresh_acp_registry(false, cx);
         if self.acp_maintenance.iter().any(|state| matches!(state, Maintenance::Updating(_))) { return; }
         let Discovery::Ready(paths) = &self.acp_agents else { return; };
         let paths = paths.as_ref().clone();
@@ -421,14 +426,19 @@ impl AppState {
         use crate::acp_agents::{AGENTS, Maintenance};
         let tokens = self.tokens(cx);
         let busy = matches!(self.acp_agents, crate::acp_agents::Discovery::Checking(_))
-            || self.acp_maintenance.iter().any(Maintenance::busy);
+            || self.acp_maintenance.iter().any(Maintenance::busy)
+            || self.acp_manager.fetching || self.acp_manager.busy.is_some();
         let mut section = div().flex().flex_col().gap(px(12.0))
             .child(div().flex().items_center().justify_between()
                 .child(div().text_size(px(16.0)).font_weight(gpui::FontWeight::MEDIUM).child("Agent updates"))
                 .child(Button::new("acp-check-updates").small().child(if busy { "Working…" } else { "Check for updates" })
                     .debug_selector(|| "acp-check-updates".into())
                     .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.check_acp_updates(cx)))));
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh_acp_registry(true, cx);
+                        this.check_acp_updates(cx);
+                    }))))
+            .child(self.render_acp_instance_updates(cx));
         if let Some(paths) = self.acp_agents.paths() {
             for (index, agent) in AGENTS.iter().enumerate().filter(|(i, _)| paths[*i].is_some()) {
                 let (message, can_update, detail) = match &self.acp_maintenance[index] {
@@ -676,20 +686,22 @@ impl AppState {
         if self.acp_tab == AcpTab::Agents {
             return self.render_acp_agents(narrow, cx);
         }
+        if self.acp_tab == AcpTab::Updates {
+            return self.render_acp_maintenance(cx).text_size(px(13.0));
+        }
         let tokens = self.tokens(cx);
         let content = match self.acp_agents.paths() {
             None => div().text_color(tokens.text_secondary).child("Looking for local agents…"),
             Some(paths) if !paths.iter().any(Option::is_some) => {
                 div().text_color(tokens.text_secondary).child("No agents found")
             }
-            Some(_) if self.acp_tab == AcpTab::Usage => self.render_acp_usage(cx),
-            Some(_) => self.render_acp_maintenance(cx),
+            Some(_) => self.render_acp_usage(cx),
         };
         content.text_size(px(13.0))
     }
 
     fn render_acp_agents(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
-        use crate::acp_agents::{AGENTS, Discovery};
+        use crate::acp_agents::Discovery;
         let tokens = self.tokens(cx);
         let enabled = self.settings.acp_agents_enabled;
         let busy = matches!(self.acp_agents, Discovery::Checking(_)) || self.agent_catalog.acp_pending.is_some();
@@ -743,32 +755,48 @@ impl AppState {
             .child(if busy { "Rescanning…" } else { "Rescan" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !busy {
+                    this.refresh_acp_registry(true, cx);
                     this.refresh_acp_agents(true, cx);
                 }
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if !busy && matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
+                    this.refresh_acp_registry(true, cx);
                     this.refresh_acp_agents(true, cx);
                 }
             }));
-        let installed: Vec<usize> = paths.map_or_else(Vec::new, |paths| (0..AGENTS.len()).filter(|&index| paths[index].is_some()).collect());
-        let available: Vec<usize> = paths.map_or_else(Vec::new, |paths| (0..AGENTS.len()).filter(|&index| paths[index].is_none()).collect());
-        let installed_body = if paths.is_none() {
-            div().text_size(px(12.0)).text_color(tokens.text_secondary).child("Looking for local agents…")
-        } else if installed.is_empty() {
-            div().text_size(px(12.0)).text_color(tokens.text_secondary).child("No agents found")
+        let manager = &self.acp_manager;
+        let instances = crate::acp_instances::list();
+        let installed_body = if self.acp_collapsed[ACP_INSTALLED] {
+            div()
+        } else if instances.is_empty() && paths.is_none_or(|paths| paths.iter().all(Option::is_none)) {
+            div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                .child(if paths.is_none() { "Looking for local agents…" } else { "No agents installed" })
         } else {
-            self.render_acp_grid(&installed, paths, columns, cx)
+            acp_grid(columns)
+                .children(paths.into_iter().flatten().enumerate().filter_map(|(index, path)| {
+                    Some(self.render_acp_agent(index, Some(path.as_deref()?), cx))
+                }))
+                .children((0..instances.len()).map(|index| self.render_configured_agent(&instances, index, cx)))
+        };
+        let available = if self.acp_collapsed[ACP_AVAILABLE] {
+            div()
+        } else {
+            self.render_available_agents(paths, &instances, columns, cx)
         };
         div()
-            .flex().flex_col().gap(px(28.0))
+            .flex().flex_col().gap(px(24.0))
             .text_size(px(13.0)).text_color(tokens.text_primary)
             .child(div().flex().items_center().gap(px(8.0)).child(toggle).child(rescan))
-            .child(self.render_acp_group(ACP_INSTALLED, "Installed", installed_body, cx))
-            .when(!available.is_empty(), |page| {
-                page.child(self.render_acp_group(ACP_AVAILABLE, "Not installed", self.render_acp_grid(&available, paths, columns, cx), cx))
+            .when_some(manager.error.clone(), |page, error| page.child(div().text_color(tokens.block_failure).child(error)))
+            .when_some(manager.busy.as_ref(), |page, activity| match activity {
+                AcpActivity::Change(message) => page.child(div().text_color(tokens.text_secondary).child(*message)),
+                AcpActivity::Install { .. } => page,
             })
+            .when_some(manager.editor.as_ref().filter(|_| manager.busy.is_none()), |page, editor| page.child(self.render_acp_editor(editor, cx)))
+            .child(self.render_acp_group(ACP_INSTALLED, "Installed", installed_body, cx))
+            .child(self.render_acp_group(ACP_AVAILABLE, "Not installed", available, cx))
     }
 
     fn render_acp_group(&self, group: usize, label: &'static str, body: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
@@ -806,21 +834,6 @@ impl AppState {
             .when(!collapsed, |section| section.child(body))
     }
 
-    fn render_acp_grid(
-        &self,
-        indexes: &[usize],
-        paths: Option<&[Option<PathBuf>]>,
-        columns: u16,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        div()
-            .grid()
-            .grid_cols(columns)
-            .gap_x(px(40.0))
-            .gap_y(px(26.0))
-            .children(indexes.iter().map(|&index| self.render_acp_agent(index, paths.and_then(|paths| paths[index].as_deref()), cx)))
-    }
-
     fn render_acp_agent(&self, index: usize, path: Option<&Path>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         use gpui_component::button::ButtonVariants as _;
         use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -853,6 +866,7 @@ impl AppState {
         };
         let detail: SharedString = match path {
             Some(path) => error.map_or_else(|| path.display().to_string(), str::to_owned).into(),
+            None if agent.id == "acp-fx" => "Install fx from releases.fx.sh, then choose Manage sign-in.".into(),
             None => format!("Install {}, then run `{}` to sign in.", agent.command, agent.login).into(),
         };
         let sign_in = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -879,14 +893,55 @@ impl AppState {
                 .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                     let refresh = state.clone();
                     let manage = state.clone();
+                    let duplicate = state.clone();
                     menu.item(PopupMenuItem::new("Refresh models").on_click(move |_, _, cx| {
                         let _ = refresh.update(cx, |this, cx| this.refresh_acp_agents(true, cx));
                     }))
                     .item(PopupMenuItem::new("Manage sign-in").on_click(move |_, window, cx| {
                         let _ = manage.update(cx, |this, cx| sign_in(this, window, cx));
                     }))
+                    .item(PopupMenuItem::new("Add instance").on_click(move |_, window, cx| {
+                        let _ = duplicate.update(cx, |this, cx| {
+                            let instance = AcpInstance {
+                                name: format!("{} copy", agent.name),
+                                launch: AcpLaunch {
+                                    // Native Pi speaks RPC, so additional ACP instances need its adapter.
+                                    command: if agent.id == crate::acp_agents::PI_ID { "pi-acp" } else { agent.command }.into(),
+                                    args: agent.args.iter().map(|arg| (*arg).to_owned()).collect(),
+                                    env: if agent.id == "acp-muse" {
+                                        [("MUSE_EXPERIMENTAL_ACP".into(), "on".into())].into()
+                                    } else {
+                                        Default::default()
+                                    },
+                                },
+                                ..Default::default()
+                            };
+                            this.edit_acp_instance(instance, window, cx);
+                        });
+                    }))
                 })
                 .into_any_element(),
+            None if agent.id == "acp-fx" => {
+                let supported = crate::acp_registry::FX_SUPPORTED;
+                let failure = self.acp_manager.install_failure("fx");
+                if let Some(status) = self.acp_manager.install_status("fx", tokens) {
+                    status.into_any_element()
+                } else {
+                    Button::new("acp-install-fx").small().ghost()
+                        .debug_selector(|| "acp-install-fx".into())
+                        .disabled(!supported || self.acp_manager.busy.is_some() || self.acp_manager.editor.is_some())
+                        .tooltip(failure.clone().unwrap_or_else(|| if supported { "Install fx from releases.fx.sh".into() } else { "fx requires Linux or macOS on Intel or ARM64".into() }))
+                        .child(if failure.is_some() { "Retry" } else if supported { "Install" } else { "Unsupported" })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mutate_acp_instance("", AcpActivity::installing("fx"), |progress| {
+                                let entry = crate::acp_registry::fx_release()?;
+                                let instance = AcpInstance { name: entry.name.clone(), ..Default::default() };
+                                install_managed_agent(&entry, instance, progress)
+                            }, cx);
+                        }))
+                        .into_any_element()
+                }
+            }
             None => {
                 let hint = if agent.adapter {
                     format!("Needs the {} adapter", agent.command)
@@ -943,6 +998,8 @@ impl AppState {
         self.shortcut_map.cancel();
         self.clear_data_confirm = false;
         self.settings_navigation_search = None;
+        self.acp_manager.search = None;
+        self.acp_manager.editor = None;
         self.local_storage.confirm = None;
         self.active_view = ActiveView::Workspace;
         if let Some(pane_id) = self.focused_pane_id {
@@ -976,7 +1033,14 @@ impl AppState {
                     div()
                         .text_size(px(25.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(page.title),
+                        .child(page.title)
+                        .when(tabbed, |title| {
+                            let total = crate::acp_agents::AGENTS.len()
+                                + self.acp_manager.registry.iter().filter(|item| item.featured.is_none()).count();
+                            title.flex().items_center().justify_between()
+                                .child(acp_badge(format!("{total} agents"), tokens.ring)
+                                    .text_size(px(12.0)).px(px(10.0)).py(px(4.0)))
+                        }),
                 )
                 .when(!tabbed && !description.is_empty(), |header| {
                     header.child(
