@@ -468,7 +468,7 @@ impl AppState {
         let input_to_focus = auth.input.clone();
         auth.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
-            state.set_placeholder("API key, or leave blank for setup prompts", window, cx);
+            state.set_placeholder("API key", window, cx);
             state.focus(window, cx);
         });
         auth.selected = Some(provider.clone());

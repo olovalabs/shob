@@ -162,14 +162,20 @@ impl AppState {
                                                 div()
                                                     .id(("models-tab", pane_id))
                                                     .debug_selector(|| "agent-model-back".into())
-                                                    .size(px(24.0))
+                                                    .role(gpui::Role::Button)
+                                                    .aria_label(if browsing { "Back to models" } else { "Back to integrations" })
+                                                    .h(px(26.0))
+                                                    .px(px(9.0))
                                                     .flex_shrink_0()
-                                                    .rounded(px(6.0))
+                                                    .rounded_full()
                                                     .flex()
                                                     .items_center()
-                                                    .justify_center()
+                                                    .gap(px(4.0))
+                                                    .bg(tokens.text_primary.opacity(0.06))
+                                                    .text_color(tokens.text_primary)
+                                                    .text_size(px(12.0))
                                                     .cursor(CursorStyle::PointingHand)
-                                                    .hover(move |view| view.bg(tokens.card_hover))
+                                                    .hover(move |view| view.bg(tokens.text_primary.opacity(0.12)))
                                                     .tooltip(move |window, cx| {
                                                         gpui_component::tooltip::Tooltip::new(
                                                             if browsing { "Back to models" } else { "Back to integrations" },
@@ -180,8 +186,10 @@ impl AppState {
                                                         svg()
                                                             .path("icons/arrow-left.svg")
                                                             .size(px(14.0))
-                                                            .text_color(tokens.text_secondary),
+                                                            .flex_shrink_0()
+                                                            .text_color(tokens.text_primary),
                                                     )
+                                                    .child(if browsing { "Models" } else { "Integrations" })
                                                     .on_mouse_down(
                                                         MouseButton::Left,
                                                         cx.listener(move |this, _, window, cx| {
@@ -199,32 +207,32 @@ impl AppState {
                                                         }),
                                                     ),
                                             )
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .pt(px(3.0))
-                                                    .text_size(px(13.0))
-                                                    .line_height(px(18.0))
-                                                    .child("Integrations")
-                                                    .when(browsing, |title| {
-                                                        title.child(
+                                            .when(browsing, |header| {
+                                                header.child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .pt(px(3.0))
+                                                        .text_size(px(13.0))
+                                                        .line_height(px(18.0))
+                                                        .child("Integrations")
+                                                        .child(
                                                             div()
                                                                 .truncate()
                                                                 .mt(px(4.0))
                                                                 .text_size(px(12.0))
                                                                 .text_color(tokens.text_secondary)
                                                                 .child("Connect services so Shob can use them."),
-                                                        )
-                                                    }),
-                                            ),
+                                                        ),
+                                                )
+                                            }),
                                     )
                                     .child(
                                         div()
                                             .id(("auth-close", pane_id))
                                             .debug_selector(|| "agent-dialog-close".into())
-                                            .size(px(24.0))
+                                            .size(px(28.0))
                                             .flex_shrink_0()
-                                            .rounded(px(6.0))
+                                            .rounded_full()
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -941,8 +949,17 @@ impl AppState {
         size: Pixels,
         color: Hsla,
     ) -> AnyElement {
-        if provider == "google-antigravity" {
-            gpui::img("icons/provider/antigravity.png")
+        let path = if provider == "google-antigravity" {
+            "icons/provider/antigravity.png".into()
+        } else {
+            path
+        };
+        Self::render_provider_icon(path, size, color)
+    }
+
+    fn render_provider_icon(path: SharedString, size: Pixels, color: Hsla) -> AnyElement {
+        if path.ends_with(".png") {
+            gpui::img(path)
                 .size(size)
                 .flex_shrink_0()
                 .into_any_element()

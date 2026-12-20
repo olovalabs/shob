@@ -56,7 +56,7 @@ impl AppState {
         let form = if let Some(fields) = &auth.custom_provider {
             self.render_custom_provider_form(pane_id, auth, fields, window, cx)
         } else if let Some(selected) = &auth.selected {
-            self.render_provider_credentials(pane_id, auth, selected, window, cx)
+            self.render_provider_credentials(pane_id, auth, selected, cx)
         } else {
             unreachable!()
         };
@@ -73,7 +73,20 @@ impl AppState {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .child(div().p(px(14.0)).child(form)),
+                    .child(
+                        div()
+                            .p(px(14.0))
+                            .when(auth.custom_provider.is_none(), |body| {
+                                body.min_h(relative(1.0))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    // Balance the fixed header above the scroll area.
+                                    .pb(px(64.0))
+                            })
+                            .child(form),
+                    ),
             )
             .when(auth.custom_provider.is_some(), |panel| {
                 panel.child(self.render_compatible_provider_footer(pane_id, auth, cx))
@@ -135,7 +148,7 @@ impl AppState {
                 ProviderRow {
                     id: provider.id.clone(),
                     name: name.to_owned().into(),
-                    icon: provider_icon_path_for(&provider.id, provider.custom),
+                    icon: integration_icon_path(&provider.id, provider.custom),
                     ready: provider.ready,
                     stored: provider.source.as_deref() == Some("stored"),
                     custom: provider.custom,
@@ -220,13 +233,9 @@ impl AppState {
                                     .cursor_pointer()
                                     .hover(move |row| row.bg(hover))
                                     .focus_visible(move |row| row.bg(hover))
-                                    .child(
-                                        svg()
-                                            .path(item.icon.clone())
-                                            .size(px(16.0))
-                                            .flex_shrink_0()
-                                            .text_color(tokens.text_secondary),
-                                    )
+                                    .child(Self::render_provider_icon(
+                                        item.icon.clone(), px(16.0), tokens.text_primary,
+                                    ))
                                     .child(
                                         div().min_w_0().truncate().child(item.name.clone()).when(
                                             ready,
@@ -510,7 +519,6 @@ impl AppState {
         pane_id: usize,
         auth: &AuthModal,
         selected: &str,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let tokens = self.tokens(cx);
@@ -520,27 +528,69 @@ impl AppState {
         let provider = catalog.data.providers.iter().find(|p| p.id == selected);
         let connected = provider.is_some_and(|p| p.ready);
         let stored = provider.is_some_and(|p| p.source.as_deref() == Some("stored"));
-        let focused = auth.input.read(cx).focus_handle().is_focused(window);
+        let icon = integration_icon_path(selected, provider.is_some_and(|p| p.custom));
+        let input = || {
+            Input::new(&auth.input)
+                .cleanable(true)
+                .appearance(false)
+                .bordered(false)
+                .focus_bordered(false)
+                .colors(gpui_component::input::InputColors {
+                    foreground: tokens.text_primary,
+                    placeholder: tokens.text_secondary,
+                    caret: tokens.text_primary,
+                    selection: tokens.selection,
+                })
+                .w_full()
+                .h(px(38.0))
+                .rounded(px(8.0))
+                .bg(tokens.pane_bg)
+                .text_size(px(13.0))
+        };
         div()
+            .w_full()
+            .max_w(px(360.0))
+            .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .items_center()
+            .gap(px(16.0))
+            .child(Self::render_provider_icon(icon, px(36.0), tokens.text_primary))
             .child(
                 div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .debug_selector(|| "auth-credential-title".into())
-                    .child(format!("Configure {name}")),
+                    .w_full()
+                    .text_center()
+                    .child(
+                        div()
+                            .text_size(px(18.0))
+                            .line_height(px(24.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .debug_selector(|| "auth-credential-title".into())
+                            .child(name),
+                    )
+                    .when(!connected && !stored && auth.login.is_none(), |header| {
+                        let description = match (methods.oauth, methods.api_key) {
+                            (true, true) => "Sign in with OAuth or enter your API key.",
+                            (true, false) => "Authorize Shob to use your account.",
+                            (false, true) => "Enter your API key or leave it blank for guided setup.",
+                            (false, false) => "Set credentials in your environment or Shob settings.",
+                        };
+                        header.child(
+                            div()
+                                .mt(px(6.0))
+                                .text_size(px(13.0))
+                                .line_height(px(19.0))
+                                .text_color(tokens.text_secondary)
+                                .child(description),
+                        )
+                    }),
             )
             .when_some(
                 auth.error.as_ref().or(catalog.error.as_ref()).cloned(),
-                |form, error| form.child(div().text_color(tokens.block_failure).child(error)),
+                |form, error| form.child(div().text_center().text_color(tokens.block_failure).child(error)),
             )
-            .when(!connected && !stored && !methods.oauth && !methods.api_key, |form| {
-                form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
-                    .child("Configure credentials for this provider in your environment or Shob settings."))
-            })
             .when(connected && !stored, |form| {
-                form.child(div().text_size(px(12.0)).text_color(tokens.text_secondary)
+                form.child(div().text_center().text_size(px(12.0)).text_color(tokens.text_secondary)
                     .child("Connected through the environment or models.yml. Remove that setting to disconnect."))
             })
             .when(stored, |form| {
@@ -549,7 +599,7 @@ impl AppState {
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
+                        .gap(px(12.0))
                         .child(
                             div()
                                 .text_size(px(12.0))
@@ -615,45 +665,18 @@ impl AppState {
                 )
             })
             .when(methods.api_key && auth.login.is_none(), |form| {
-                form.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .when(methods.oauth, |section| {
-                            section
-                                .border_t_1()
-                                .border_color(tokens.border_subtle)
-                                .pt(px(8.0))
-                        })
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(tokens.text_secondary)
-                                .child("API key or provider setup"),
-                        )
-                        .child(style_auth_input(
-                            Input::new(&auth.input).cleanable(true),
-                            tokens,
-                            focused,
-                        ))
-                        .child(
-                            div().flex().justify_end().child(
-                                provider_form_action(
-                                    pane_id,
-                                    "save-api-key-btn",
-                                    "Continue",
-                                    !methods.oauth,
-                                    true,
-                                    tokens,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.submit_agent_auth(pane_id, window, cx)
-                                    },
-                                )),
-                            ),
-                        ),
+                form.child(input()).child(
+                    provider_form_action(
+                        pane_id,
+                        "save-api-key-btn",
+                        "Continue",
+                        !methods.oauth,
+                        true,
+                        tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.submit_agent_auth(pane_id, window, cx)
+                    })),
                 )
             })
             .when(auth.login.is_some(), |form| {
@@ -661,6 +684,7 @@ impl AppState {
                     form.child(
                         div()
                             .id(("auth-output", pane_id))
+                            .w_full()
                             .max_h(px(120.0))
                             .overflow_y_scrollbar()
                             .text_size(px(11.0))
@@ -668,11 +692,7 @@ impl AppState {
                             .child(auth.output.clone()),
                     )
                 })
-                .child(style_auth_input(
-                    Input::new(&auth.input).cleanable(true),
-                    tokens,
-                    focused,
-                ))
+                .child(input())
                 .child(
                     div()
                         .text_size(px(11.0))
@@ -693,10 +713,10 @@ fn provider_form_action(
 ) -> gpui::Stateful<gpui::Div> {
     let (bg, fg, hover, border) = if primary {
         (
-            tokens.primary_btn_bg,
-            tokens.primary_btn_fg,
-            tokens.primary_btn_hover,
-            tokens.primary_btn_bg,
+            tokens.text_primary,
+            tokens.card_bg,
+            tokens.text_primary.blend(tokens.card_bg.opacity(0.12)),
+            tokens.text_primary.opacity(0.0),
         )
     } else {
         (
@@ -710,14 +730,14 @@ fn provider_form_action(
         .id((id, pane_id))
         .debug_selector(move || id.into())
         .role(gpui::Role::Button)
-        .h(px(34.0))
-        .px(px(12.0))
-        .rounded(px(6.0))
+        .h(px(36.0))
+        .px(px(16.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(border)
         .bg(bg)
         .text_color(fg)
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .flex()
         .items_center()

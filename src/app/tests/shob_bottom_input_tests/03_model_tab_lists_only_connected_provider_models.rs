@@ -260,6 +260,19 @@ fn provider_icons_resolve_to_the_downloaded_set() {
         provider_icon_path("not-a-provider").as_ref(),
         "icons/provider/synthetic.svg"
     );
+    let rules: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"), "/runtime/packages/catalog/src/compat/rules.json"
+    ))).unwrap();
+    let frozen: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"), "/provider/src/data/providers.json"
+    ))).unwrap();
+    for provider in rules["auth"]["providers"].as_array().unwrap().iter().chain(frozen.as_array().unwrap()) {
+        let id = provider["id"].as_str().unwrap();
+        let path = integration_icon_path(id, false);
+        assert_ne!(path.as_ref(), "icons/provider/synthetic.svg", "missing brand for {id}");
+        assert!(assets::AppAssets::get(&path).is_some(), "missing {path} for {id}");
+    }
+    assert_eq!(integration_icon_path("openai", true).as_ref(), "logos/openai-compatible.svg");
     for agent in &crate::acp_agents::AGENTS {
         let path = provider_icon_path(agent.id);
         assert_eq!(path.as_ref(), agent.icon);

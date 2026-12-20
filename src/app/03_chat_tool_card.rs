@@ -742,16 +742,29 @@ fn update_chat_tool(
     }
 }
 
-static PROVIDER_ICONS: std::sync::LazyLock<HashMap<String, SharedString>> =
+#[derive(Default)]
+struct ProviderIcons {
+    monochrome: Option<SharedString>,
+    color: Option<SharedString>,
+}
+
+static PROVIDER_ICONS: std::sync::LazyLock<HashMap<String, ProviderIcons>> =
     std::sync::LazyLock::new(collect_provider_icons);
 
-fn collect_provider_icons() -> HashMap<String, SharedString> {
-        assets::AppAssets::iter()
-            .filter_map(|path| {
-                let stem = path.strip_prefix("icons/provider/")?.strip_suffix(".svg")?;
-                Some((stem.to_owned(), SharedString::from(path.into_owned())))
-            })
-            .collect()
+fn collect_provider_icons() -> HashMap<String, ProviderIcons> {
+    let mut icons = HashMap::<String, ProviderIcons>::new();
+    for path in assets::AppAssets::iter() {
+        let Some((stem, extension)) = path.strip_prefix("icons/provider/").and_then(|p| p.rsplit_once('.')) else {
+            continue;
+        };
+        let entry = icons.entry(stem.to_owned()).or_default();
+        match extension {
+            "svg" => entry.monochrome = Some(path.into_owned().into()),
+            "png" => entry.color = Some(path.into_owned().into()),
+            _ => {}
+        }
+    }
+    icons
 }
 
 fn load_provider_icons() {
@@ -765,14 +778,28 @@ fn provider_icon_stem(id: &str) -> &str {
         "xai-oauth" => "xai",
         "lm-studio" => "lmstudio",
         "ollama" => "ollama-cloud",
-        "fireworks" => "fireworks-ai",
+        "fireworks" | "firepass" => "fireworks-ai",
+        "anthropic-long-lived" => "anthropic",
+        "alibaba-token-plan" | "qwen-token-plan" | "qwen-token-plan-cn"
+        | "qwen-token-plan-individual" | "qwen-token-plan-individual-cn" => "qwen-portal",
+        "coralbricks-subscription" => "coralbricks",
+        "devin-cli" | "devin-windsurf" => "devin",
+        "llama.cpp" => "llama-cpp",
+        "minimax-cn" | "minimax-code" | "minimax-code-cn" => "minimax",
+        "muse-code" => "meta",
+        "nanogpt" => "nano-gpt",
+        "siliconflow-cn" => "siliconflow",
+        "singularityapi-tech" => "singularityapi-dev",
+        "vercel-ai-gateway" => "vercel",
+        "xiaomi-token-plan-ams" | "xiaomi-token-plan-cn" | "xiaomi-token-plan-sgp" => "xiaomi",
+        "zhipu-coding-plan" => "zhipuai-coding-plan",
         "novita" => "novita-ai",
         "together" => "togetherai",
         "cloudflare" => "cloudflare-workers-ai",
         "azure-openai" => "azure",
-        "bedrock" | "aws-bedrock" => "amazon-bedrock",
+        "bedrock" | "aws-bedrock" | "bedrock-mantle" => "amazon-bedrock",
         "copilot" => "github-copilot",
-        "kimi" | "kimi-code" => "kimi-for-coding",
+        "kimi" | "kimi-code" | "kimi-code-global" => "kimi-for-coding",
         "zhipu" => "zhipuai",
         "moonshot" => "moonshotai",
         "openai-codex" | "openai-codex-device" => "openai",
@@ -796,8 +823,25 @@ fn provider_icon_path_for(id: &str, custom: bool) -> SharedString {
     }
     std::sync::LazyLock::get(&PROVIDER_ICONS)
         .and_then(|icons| icons.get(provider_icon_stem(id)))
-        .cloned()
+        .and_then(|icon| icon.monochrome.clone())
         .unwrap_or_else(|| "icons/provider/synthetic.svg".into())
+}
+
+fn integration_icon_path(id: &str, custom: bool) -> SharedString {
+    if custom {
+        return provider_icon_path_for(id, true);
+    }
+    let stem = match id {
+        "local" => return "icons/monitor.svg".into(),
+        "web" => return "icons/globe.svg".into(),
+        "antigravity-cli" | "google-antigravity" => "antigravity",
+        other => provider_icon_stem(other),
+    };
+    std::sync::LazyLock::get(&PROVIDER_ICONS)
+        .and_then(|icons| icons.get(stem))
+        .and_then(|icon| icon.color.as_ref().or(icon.monochrome.as_ref()))
+        .cloned()
+        .unwrap_or_else(|| provider_icon_path_for(id, false))
 }
 
 fn picker_provider_icon(id: &str, custom: bool) -> SharedString {

@@ -1,3 +1,17 @@
+Additional provider icons adapted from @lobehub/icons-static-svg 1.107.0
+https://github.com/lobehub/lobe-icons
+Copyright (c) 2023 LobeHub (MIT license below)
+
+llama-cpp.svg: https://github.com/ggml-org/llama-brand/tree/master/logo/svg/app/web
+Provider site icons, resized for the Integrations list:
+abliteration.ai, aiand.com, arkanecloud.com, getbifrost.ai, hyper.charm.land,
+chutes.ai, coralbricks.ai, coreweave.com, factory.ai, gitlab.com, groq.com,
+helmcode.com, kilo.ai, kimi.com, docs.litellm.ai, lmstudio.ai, mi.com,
+modal.com, modular.com, console.nace.ai, openrouter.ai, otari.ai, parallel.ai,
+refuseless.com, scaleway.com, singularityapi.dev, stencil.so, subq.ai,
+synthetic.new, typesafe.ai, umans.ai (via Google favicons), verda.com,
+yolo-auto.com, zenmux.ai. Brand marks belong to their respective owners.
+
 Provider icons copied from OpenCode
 https://github.com/anomalyco/opencode/tree/dev/packages/ui/src/assets/icons/provider
 
