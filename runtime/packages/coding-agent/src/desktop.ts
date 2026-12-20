@@ -306,9 +306,6 @@ async function start(selector: string | undefined, args: string[]): Promise<void
 		const { runShellProcess } = await import("./exec/shell-process-worker");
 		return runShellProcess(args);
 	}
-	if (selector === "local-desktop" && !args.length) {
-		return (await import("./desktop-local")).localDesktop();
-	}
 	if (selector === "pdf-page" && !args.length) {
 		// Only the isolated renderer loads the native addon on this path; version does not need it.
 		return (await import("./desktop-media")).pdfPage();

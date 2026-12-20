@@ -128,9 +128,6 @@ impl AppState {
         images: Arc<[serde_json::Value]>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if crate::shob_runtime::local_desktop::command(&prompt).is_some() {
-            return false;
-        }
         if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
             pane.chat.running || pane.chat.plan_transition || pane.chat.deferred_delegation.is_some() || pane.chat.native_follow_up.is_some()
                 || pane.chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting)

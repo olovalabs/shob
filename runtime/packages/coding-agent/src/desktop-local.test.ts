@@ -36,7 +36,7 @@ function fixture() {
 		},
 		close: async () => { events.push("close"); },
 	};
-	const run = (input: unknown) => runLocalDesktop(input, () => session);
+	const run = (input: unknown) => runLocalDesktop(input, () => true, () => session);
 	const list = async () => {
 		const result = await run({ action: "windows" });
 		const id = result.windows![0]!;
@@ -53,7 +53,7 @@ test("rejects invalid, oversized and extra actions before opening a desktop sess
 	for (const input of [null, { action: "eval" }, { action: "windows", capture: true },
 		{ action: "windows", filter: "a".repeat(1000) }, { action: "inspect", key: "desktop" },
 		{ action: "focus", key: "a".repeat(64), control: "Find\nSend" }]) {
-		const reply = await runLocalDesktop(input, () => { throw Error("unexpected open"); });
+		const reply = await runLocalDesktop(input, () => true, () => { throw Error("unexpected open"); });
 		expect(reply.message).toMatch(/Invalid/);
 	}
 });
@@ -123,20 +123,19 @@ test("reused native ids and stale panel authorization cannot raise a window", as
 		current = false;
 		return [window];
 	};
-	await runLocalDesktop({ action: "focus", key }, () => session, () => current);
+	await runLocalDesktop({ action: "focus", key }, () => current, () => session);
 	expect(events).not.toContain("raise " + window.id);
 });
 
 test("panel permission check never lists windows or exposes display addresses", async () => {
 	const { session, events, run } = fixture();
 	session.capabilities.displayServer = "PRIVATE";
-	expect((await run({ action: "check" })).message).toMatch(/Invalid/);
-	const result = await runLocalDesktop({ action: "check" }, () => session, () => true);
+	const result = await run({ action: "check" });
 	expect(result.access).toEqual({ backend: "x11", ax: true, focus: true });
 	expect(JSON.stringify(result)).not.toContain("PRIVATE");
 	expect(events).toEqual(["close"]);
 	session.capabilities.secureInput = true;
-	expect((await runLocalDesktop({ action: "check" }, () => session, () => true)).access).toBeUndefined();
+	expect((await run({ action: "check" })).access).toBeUndefined();
 });
 
 test("an ambiguous dispatch is observed once and never repeated", async () => {

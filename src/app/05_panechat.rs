@@ -1320,7 +1320,6 @@ pub struct TerminalPane {
     /// Prevent duplicate submissions while physical PTY writes are outstanding.
     input_submitting: bool,
     input_cancel: Option<smol::channel::Sender<()>>,
-    desktop_roster: crate::shob_runtime::local_desktop::Roster,
     /// Open completion menu (Shob-style suggestions above the input).
     pub completion_menu: Option<CompletionMenuState>,
     pub bottom_input_visible: bool,
@@ -1450,23 +1449,22 @@ fn agent_slash_completions(
     native: bool,
 ) -> Vec<completion::CompletionItem> {
     if value.starts_with('@') && !value.chars().any(char::is_whitespace) {
-        let query = value.to_lowercase();
-        let browser = if crate::browser_automation::SUPPORTED {
+        let mention = "@browser";
+        if !mention.get(..value.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(value)) {
+            return Vec::new();
+        }
+        let detail = if crate::browser_automation::SUPPORTED {
             "Use the Browser pane for this request"
         } else {
             "Use agent-browser for this request"
         };
-        return [("@browser", browser), ("@desktop", "List, inspect or focus windows locally. No model or screenshots.")]
-            .into_iter()
-            .filter(|(mention, _)| mention.starts_with(&query))
-            .map(|(mention, detail)| completion::CompletionItem {
-                value: mention.into(),
-                display: mention.into(),
-                detail: detail.into(),
-                kind: completion::CompletionKind::Command,
-                is_dir: false,
-            })
-            .collect();
+        return vec![completion::CompletionItem {
+            value: mention.into(),
+            display: mention.into(),
+            detail: detail.into(),
+            kind: completion::CompletionKind::Command,
+            is_dir: false,
+        }];
     }
     if !value.starts_with('/') || value.chars().any(char::is_whitespace) {
         return Vec::new();
@@ -1599,7 +1597,6 @@ impl TerminalPane {
             pending_draft: String::new(),
             input_submitting: false,
             input_cancel: None,
-            desktop_roster: Default::default(),
             completion_menu: None,
             bottom_input_visible: true,
             plus_menu_open: false,

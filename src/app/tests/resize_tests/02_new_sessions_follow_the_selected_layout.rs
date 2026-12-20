@@ -903,8 +903,16 @@ fn browser_completion_inserts_mention_without_sending() {
     cx.update_window_entity(&state, |s, window, cx| {
         s.set_chat_mode(pane_id, true, window, cx);
         let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
-        set_input_text(&input, "@bro".into(), window, cx);
+        set_input_text(&input, "@".into(), window, cx);
         s.on_pane_input_changed(pane_id, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+        let path = PathBuf::from(dir).join("composer-mentions.png");
+        cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+    }
+    cx.update_window_entity(&state, |s, window, cx| {
+        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
         s.accept_completion_at(pane_id, 0, window, cx);
         assert_eq!(input.read(cx).value().as_str(), "@browser ");
         assert!(s.pane_ref(pane_id).unwrap().chat.messages.is_empty());
@@ -1055,6 +1063,9 @@ fn agent_slash_menu_filters_only_command_input() {
     assert!(names("/thinking high").is_empty());
     assert!(names("explain /model").is_empty());
     assert!(names("/unknown").is_empty());
+    assert_eq!(names("@"), vec!["@browser"]);
+    assert!(names("@desktop").is_empty());
+    assert_eq!(names("/desktop"), vec!["/desktop"]);
     assert_eq!(names("@bro"), vec!["@browser"]);
     assert!(names("@browser open example.com").is_empty());
 }

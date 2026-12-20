@@ -7,8 +7,6 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-pub(crate) mod local_desktop;
-
 struct Worker {
     archive: &'static [u8],
     release: &'static str,
@@ -85,11 +83,6 @@ pub(super) fn start_isolated(
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
     let dir = builder.tempdir().map_err(|error| error.to_string())?;
-    if selector == "local-desktop" {
-        command
-            .env("SHOB_CODING_AGENT_DIR", dir.path())
-            .env("SHOB_OFFLINE", "1");
-    }
     command.current_dir(dir.path()).arg(selector);
     #[cfg(windows)]
     {

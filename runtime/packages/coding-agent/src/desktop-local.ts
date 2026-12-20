@@ -82,10 +82,10 @@ function access(session: LocalSession) {
 	return { backend, ax, focus: !wayland && (backend !== "quartz" || ax) };
 }
 
-async function execute(session: LocalSession, request: Request, current?: () => boolean): Promise<Reply> {
+async function execute(session: LocalSession, request: Request, current: () => boolean): Promise<Reply> {
 	session.setRunDeadline(5000);
 	if (protectedScreen(session)) return protectedDesktop;
-	if (current && !current()) return stale;
+	if (!current()) return stale;
 	if (request.action === "check") {
 		const status = access(session);
 		return status ? { message: "", access: status } : unavailable;
@@ -94,38 +94,31 @@ async function execute(session: LocalSession, request: Request, current?: () => 
 		const filter = request.filter?.toLowerCase() ?? "";
 		const matches = (await roster(session)).filter(win => win.app.toLowerCase().includes(filter));
 		if (protectedScreen(session)) return protectedDesktop;
-		if (current && !current()) return stale;
+		if (!current()) return stale;
 		const windows = matches.slice(0, 8).map(win => ({ key: keyFor(win), label: labelFor(win) }));
-		if (current) {
-			const status = access(session);
-			if (!status) return unavailable;
-			const message = !windows.length ? "No accessible windows matched."
-				: matches.length > 8 ? "Showing the first 8 windows. Narrow the list by app." : "";
-			return { message, windows, access: status };
-		}
-		const message = !windows.length ? "No accessible windows matched. Check OS accessibility permissions."
-			: matches.length > 8 ? "First 8. Narrow with @desktop windows <app>." : "Use @desktop inspect <code> or @desktop focus <code>.";
-		return { message, windows };
+		const status = access(session);
+		if (!status) return unavailable;
+		const message = !windows.length ? "No accessible windows matched."
+			: matches.length > 8 ? "Showing the first 8 windows. Narrow the list by app." : "";
+		return { message, windows, access: status };
 	}
 
 	const win = await selected(session, request.key);
-	if (!win || (current && !current())) return stale;
+	if (!win || !current()) return stale;
 	if (protectedScreen(session)) return protectedDesktop;
 	const status = access(session);
 	if (!status) return unavailable;
 	if (request.action === "inspect") {
 		if (!status.ax) return unavailable;
 		const { nodes, complete } = await session.axFind(win.id, { role: "button", limit: 16 });
-		if (!(await selected(session, request.key)) || (current && !current())) return stale;
+		if (!(await selected(session, request.key)) || !current()) return stale;
 		if (protectedScreen(session)) return protectedDesktop;
 		const labels = nodes.filter(node => node.role === "button" && isLabel(node.title))
 			.slice(0, 8).map(node => "• " + node.title + (!node.enabled ? " (disabled)" : node.focused ? " (focused)" : ""));
 		const message = labels.length ? "Accessible buttons (up to 8):\n" + labels.join("\n")
 			: complete ? "No named buttons among the first 16 accessible buttons."
 			: "Inspection was incomplete. No named buttons found in the accessible portion.";
-		return current
-			? { message, access: status, windows: [{ key: request.key, label: labelFor(win) }] }
-			: { message };
+		return { message, access: status, windows: [{ key: request.key, label: labelFor(win) }] };
 	}
 
 	if (win.focused) return { message: "That window already has focus." };
@@ -134,7 +127,7 @@ async function execute(session: LocalSession, request: Request, current?: () => 
 			: { message: "Wayland requires you to switch windows yourself. You can still inspect accessible buttons." };
 	}
 	const target = await selected(session, request.key);
-	if (!target || (current && !current())) return stale;
+	if (!target || !current()) return stale;
 	if (protectedScreen(session)) return protectedDesktop;
 	if (!access(session)?.focus) return unavailable;
 	if (target.focused) return { message: "That window already has focus." };
@@ -152,10 +145,10 @@ async function execute(session: LocalSession, request: Request, current?: () => 
 
 export async function runLocalDesktop(
 	input: unknown,
+	current: () => boolean,
 	open: () => LocalSession = () => createDesktopSession({}),
-	current?: () => boolean,
 ): Promise<Reply> {
-	if (!valid(input) || (input.action === "check" && !current)) return invalid;
+	if (!valid(input)) return invalid;
 	let session: LocalSession | undefined;
 	try {
 		session = open();
@@ -165,20 +158,4 @@ export async function runLocalDesktop(
 	} finally {
 		await session?.close().catch(() => {});
 	}
-}
-
-export async function localDesktop(): Promise<void> {
-	let reply = invalid;
-	try {
-		const bytes = new Uint8Array(1024);
-		let length = 0;
-		for await (const chunk of Bun.stdin.stream()) {
-			if (length + chunk.byteLength > bytes.length) throw Error("Oversized desktop request");
-			bytes.set(chunk, length);
-			length += chunk.byteLength;
-		}
-		const input: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
-		reply = await runLocalDesktop(input);
-	} catch {}
-	process.stdout.write(JSON.stringify(reply) + "\n");
 }

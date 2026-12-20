@@ -111,7 +111,7 @@ export async function desktop(
 		: target ? { action: action === "desktopFocus" ? "focus" : "inspect", key: target.key }
 		: (action === "desktop" && !initial.observationBlock) || enable ? { action: "check" }
 		: undefined;
-	const result = request ? await runLocalDesktop(request, undefined, current)
+	const result = request ? await runLocalDesktop(request, current)
 		: { message: initial.observationBlock ?? "", access: undefined, windows: undefined };
 	let message = result.message;
 	if (action === "desktopComputer") {
