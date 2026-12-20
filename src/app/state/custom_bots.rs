@@ -131,12 +131,12 @@ impl AppState {
                     Ok(project) => {
                         this.bots.insert(bot.id.clone(), bot);
                         this.projects[project].expanded = true;
-                        let scope = this.sidebar_scope_indices();
-                        if !scope.is_empty() && !scope.contains(&project) {
-                            this.settings.sidebar.project_scope = None;
-                            this.settings.sidebar.extra_project_scopes.clear();
-                        }
                         this.rebuild_session_index();
+                        if this.settings.sidebar.layout == settings::SidebarLayout::ProjectRail {
+                            this.select_rail_project(project, window, cx);
+                        } else {
+                            this.reveal_session_project(Some(project));
+                        }
                         this.sidebar_inbox_scroll.set_offset(gpui::Point::default());
                         this.schedule_workspace_save(cx);
                         cx.notify();

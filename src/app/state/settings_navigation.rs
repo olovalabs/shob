@@ -13,7 +13,7 @@ impl SettingsSection {
             "App",
             &[Self::Appearance, Self::Voice, Self::Shortcuts, Self::Updates],
         ),
-        ("Workspace", &[Self::Restore, Self::Archive, Self::Storage]),
+        ("Workspace", &[Self::Sidebar, Self::Restore, Self::Archive, Self::Storage]),
         ("Integrations", &[Self::Acp, Self::Skills, Self::Browser]),
     ];
 
@@ -62,6 +62,12 @@ impl SettingsSection {
                 "Keyboard shortcuts",
                 "Customize keyboard shortcuts for Shob, the agent, and the terminal.",
                 "icons/keyboard.svg",
+            ),
+            Self::Sidebar => (
+                "settings-nav-sidebar",
+                "Sidebar",
+                "Choose a layout: Inbox, Project folders with optional multi-line rows, or Project rail.",
+                "icons/panel-left.svg",
             ),
             Self::Restore => (
                 "settings-nav-restore",
@@ -997,6 +1003,7 @@ impl AppState {
                     })))
                 .child(self.render_custom_colors(window, cx))
                 .child(self.render_theme_file_section(cx)),
+            SettingsSection::Sidebar => self.render_sidebar_settings(narrow_content, cx),
             SettingsSection::Restore => self.render_restore_section(cx),
             SettingsSection::Archive => self.render_archive_section(cx),
             SettingsSection::Storage => self.render_storage_section(cx),

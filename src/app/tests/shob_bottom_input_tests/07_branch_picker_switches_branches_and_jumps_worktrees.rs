@@ -182,7 +182,7 @@ fn sidebar_quick_settle_moves_active_thread_to_settled() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |state, _, cx| {
-        state.settings.sidebar.project_folders = true;
+        state.settings.sidebar.layout = settings::SidebarLayout::ProjectFolders;
         cx.notify();
     });
     cx.draw_frame().unwrap();
@@ -497,7 +497,7 @@ fn sidebar_snooze_orders_deadlines_without_losing_working_or_pinned_placement() 
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
     cx.update_window_entity(&state, |state, window, cx| {
-        state.settings.sidebar.project_folders = false;
+        state.settings.sidebar.layout = settings::SidebarLayout::Inbox;
         state.create_project_session(0, SessionKind::Terminal, window, cx);
         state.create_project_session(0, SessionKind::Terminal, window, cx);
         for session in &mut state.projects[0].sessions {

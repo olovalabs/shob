@@ -727,20 +727,12 @@ impl AppState {
                     && sidebar_matches(query, &project.path.to_string_lossy())))
             .then_some(ScopePickerTarget::Project(index))
         });
-        sidebar_matches(query, "All projects")
+        (self.settings.sidebar.layout != settings::SidebarLayout::ProjectRail
+            && sidebar_matches(query, "All projects"))
             .then_some(ScopePickerTarget::AllProjects)
             .into_iter()
             .chain(projects)
             .chain(sidebar_matches(query, "Add project").then_some(ScopePickerTarget::AddProject))
-            .chain(
-                sidebar_matches(query, "Project folders")
-                    .then_some(ScopePickerTarget::ProjectFolders),
-            )
-            .chain(
-                (self.settings.sidebar.project_folders
-                    && sidebar_matches(query, "Multi-line folder rows"))
-                .then_some(ScopePickerTarget::MultilineFolderRows),
-            )
     }
 
     fn choose_scope_target(
@@ -753,7 +745,9 @@ impl AppState {
         match target {
             ScopePickerTarget::AllProjects => self.set_sidebar_project_scope(None, window, cx),
             ScopePickerTarget::Project(index) => {
-                if shift {
+                if self.settings.sidebar.layout == settings::SidebarLayout::ProjectRail {
+                    self.select_rail_project(index, window, cx);
+                } else if shift {
                     self.toggle_sidebar_project_scope(index, cx);
                 } else {
                     self.set_sidebar_project_scope(Some(index), window, cx);
@@ -763,21 +757,7 @@ impl AppState {
                 self.close_sidebar_project_picker(window, cx);
                 self.select_folder_and_add_project(window, cx);
             }
-            ScopePickerTarget::ProjectFolders => self.toggle_sidebar_folder_option(false, cx),
-            ScopePickerTarget::MultilineFolderRows => self.toggle_sidebar_folder_option(true, cx),
         }
-    }
-
-    fn toggle_sidebar_folder_option(&mut self, multiline: bool, cx: &mut Context<Self>) {
-        let sidebar = &mut self.settings.sidebar;
-        if multiline {
-            sidebar.multiline_folder_rows = !sidebar.multiline_folder_rows;
-        } else {
-            sidebar.project_folders = !sidebar.project_folders;
-        }
-        self.sidebar_inbox_scroll.set_offset(Point::default());
-        self.schedule_workspace_save(cx);
-        cx.notify();
     }
 
     fn new_session_project_matches<'a>(
@@ -866,6 +846,9 @@ impl AppState {
     }
 
     fn reveal_session_project(&mut self, project_idx: Option<usize>) {
+        if self.settings.sidebar.layout == settings::SidebarLayout::ProjectRail {
+            return;
+        }
         let scope = self.sidebar_scope_indices();
         if !scope.is_empty() && project_idx.is_none_or(|index| !scope.contains(&index)) {
             self.settings.sidebar.project_scope = None;
@@ -911,6 +894,9 @@ impl AppState {
 
     fn sidebar_scope_indices(&self) -> Vec<usize> {
         let sidebar = &self.settings.sidebar;
+        if sidebar.layout == settings::SidebarLayout::ProjectRail {
+            return self.active_project().map(|_| self.active_project_idx).into_iter().collect();
+        }
         self.projects
             .iter()
             .enumerate()
@@ -920,15 +906,6 @@ impl AppState {
             })
             .map(|(index, _)| index)
             .collect()
-    }
-
-    fn sidebar_visible_project_indices(&self) -> Vec<usize> {
-        let scoped = self.sidebar_scope_indices();
-        if scoped.is_empty() {
-            (0..self.projects.len()).collect()
-        } else {
-            scoped
-        }
     }
 
     fn set_sidebar_project_scope(

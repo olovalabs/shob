@@ -233,12 +233,12 @@ impl AppState {
         };
         let parent = if in_search {
             None
-        } else if !self.settings.sidebar.project_folders && session.status == SessionStatus::Working
+        } else if self.settings.sidebar.layout == settings::SidebarLayout::Inbox && session.status == SessionStatus::Working
             && row.section == SidebarSection::Active {
             Some(SidebarNavKey::Shelf("Working"))
         } else {
             match row.section {
-                SidebarSection::Active if self.settings.sidebar.project_folders =>
+                SidebarSection::Active if self.settings.sidebar.layout == settings::SidebarLayout::ProjectFolders =>
                     Some(SidebarNavKey::Folder(self.projects[row.project_idx].id)),
                 SidebarSection::Snoozed => Some(SidebarNavKey::Shelf("Snoozed")),
                 SidebarSection::Settled => Some(SidebarNavKey::Shelf("Settled")),
@@ -362,7 +362,7 @@ impl AppState {
         else {
             return div().id(("missing-sidebar-card", row.session_idx));
         };
-        if self.bots.contains_key(&session.uid) {
+        if self.settings.sidebar.layout == settings::SidebarLayout::ProjectRail || self.bots.contains_key(&session.uid) {
             return self.render_sidebar_compact_row(row, active_key, now_ms, tokens, false, cx);
         }
         let project = &self.projects[row.project_idx];
@@ -522,7 +522,7 @@ impl AppState {
             })
             .when(!active, |row| row.hover(move |style| style.bg(tokens.sidebar_item_hover)))
             .cursor(CursorStyle::PointingHand)
-            .when(!folder && bot.is_none(), |row| {
+            .when(!folder && bot.is_none() && self.settings.sidebar.layout != settings::SidebarLayout::ProjectRail, |row| {
                 let icon = || project_favicon(&self.projects[project_idx], tokens, SIDEBAR_THREAD_ICON_SIZE);
                 if settled {
                     row.child(settled_icon(ProjectFavicon { grayscale: true, ..icon() }, icon()))

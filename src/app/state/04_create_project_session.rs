@@ -261,6 +261,18 @@ impl AppState {
         }
     }
 
+    fn select_rail_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_sidebar_project_picker(window, cx);
+        self.close_sidebar_thread_menu(cx);
+        self.clear_sidebar_search(window, cx);
+        self.cancel_renaming_project(cx);
+        self.sidebar_selection = SidebarSelection::default();
+        self.settled_visible_count = SIDEBAR_SETTLED_INITIAL_COUNT;
+        self.sidebar_inbox_scroll.set_offset(Point::default());
+        self.reset_sidebar_motion();
+        self.activate_project(index, window, cx);
+    }
+
     fn handle_sidebar_new_session(
         &mut self,
         local: bool,
@@ -315,7 +327,7 @@ impl AppState {
         for (project_idx, project) in self.projects.iter().enumerate() {
             for (session_idx, session) in project.sessions.iter().enumerate() {
                 let state = self.sidebar_thread_state(&session.uid);
-                if state.archived && self.sidebar_has_title(session, state) {
+                if state.archived {
                     rows.push((project_idx, session_idx, self.sidebar_thread_title(session).to_string()));
                 }
             }
@@ -347,18 +359,23 @@ impl AppState {
 
     fn sidebar_thread_groups(&self) -> SidebarThreadGroups {
         let now_ms = sidebar_now_ms();
-        let visible_projects: HashSet<usize> =
-            self.sidebar_visible_project_indices().into_iter().collect();
+        let layout = self.settings.sidebar.layout;
+        let rail = layout == settings::SidebarLayout::ProjectRail;
+        let scoped = self.sidebar_scope_indices();
         let active_key = self.sidebar_active_thread_key();
         let mut groups = SidebarThreadGroups::default();
         for (project_idx, project) in self.projects.iter().enumerate() {
+            let visible = scoped.is_empty() || scoped.contains(&project_idx);
+            if !visible && project_idx != self.active_project_idx {
+                continue;
+            }
             for (session_idx, session) in project.sessions.iter().enumerate() {
                 let is_active = active_key == Some((project_idx, session_idx));
-                if !visible_projects.contains(&project_idx) && !is_active {
+                if !visible && !is_active {
                     continue;
                 }
                 let state = self.sidebar_thread_state(&session.uid);
-                if !self.sidebar_has_title(session, state) {
+                if !rail && !self.sidebar_has_title(session, state) {
                     continue;
                 }
                 let active_section = if state.pinned {
@@ -379,7 +396,7 @@ impl AppState {
                     pinned: state.pinned,
                     revealed_active: is_active,
                 };
-                if !self.settings.sidebar.project_folders
+                if layout == settings::SidebarLayout::Inbox
                     && session.status == SessionStatus::Working
                     && !state.archived
                     && section == SidebarSection::Active
@@ -427,7 +444,7 @@ impl AppState {
             )
         });
 
-        let active_limit = if self.settings.sidebar.project_folders {
+        let active_limit = if layout != settings::SidebarLayout::Inbox {
             usize::MAX
         } else {
             self
@@ -486,7 +503,8 @@ impl AppState {
         for (project_idx, project) in self.projects.iter().enumerate() {
             for (session_idx, session) in project.sessions.iter().enumerate() {
                 let state = self.sidebar_thread_state(&session.uid);
-                if state.archived || !self.sidebar_has_title(session, state) {
+                if state.archived || (self.settings.sidebar.layout != settings::SidebarLayout::ProjectRail
+                    && !self.sidebar_has_title(session, state)) {
                     continue;
                 }
                 if !sidebar_matches(&query, self.sidebar_thread_title(session).as_str())

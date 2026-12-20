@@ -599,6 +599,170 @@ impl AppState {
             )
     }
 
+    fn sidebar_layout_preview(
+        &self,
+        layout: settings::SidebarLayout,
+        narrow: bool,
+        tokens: ThemeTokens,
+    ) -> Div {
+        use settings::SidebarLayout;
+        let unit = |n: f32| px(if narrow { n * 0.75 } else { n });
+        let ink = tokens.sidebar_fg;
+        let bar = |width, height, color| {
+            div().w(gpui::relative(width)).h(unit(height)).rounded_full().bg(color)
+        };
+        let icon = |path: &'static str| {
+            svg().path(path).flex_none().size(unit(13.)).text_color(tokens.sidebar_icon)
+        };
+        let tile = |color: Hsla, size| {
+            div().flex_none().size(unit(size)).rounded(unit(size * 0.3)).bg(color.opacity(0.65))
+        };
+        let projects = [tokens.ring, tokens.block_success, tokens.block_warning];
+        let multiline = layout == SidebarLayout::ProjectFolders && self.settings.sidebar.multiline_folder_rows;
+        let row = || div().flex().items_center().gap(unit(6.)).px(unit(5.)).h(unit(22.)).rounded(unit(5.));
+        let session = |width, active, project: usize| {
+            let color = if active { tokens.sidebar_item_active_fg } else { ink };
+            row()
+                .when(active, |item| item.bg(tokens.sidebar_item_active))
+                .when(layout == SidebarLayout::ProjectFolders, |item| item.pl(unit(22.)))
+                .when(layout == SidebarLayout::Inbox, |item| item.child(tile(projects[project], 12.)))
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().gap(unit(3.))
+                        .child(bar(width, 5., color.opacity(if active { 0.68 } else { 0.4 })))
+                        .when(multiline, |lines| lines.child(bar(0.4, 3., color.opacity(0.23)))),
+                )
+                .child(div().flex_none().size(unit(5.)).rounded_full().bg(color.opacity(0.24)))
+        };
+        let heading = |path, width| {
+            row().child(icon(path)).child(bar(width, 5., ink.opacity(0.58)))
+        };
+        let list = div().flex_1().min_w_0().flex().flex_col().p(unit(7.));
+        let preview = div().flex().h(unit(178.)).rounded(unit(7.)).overflow_hidden()
+            .bg(tokens.sidebar_bg).border_1().border_color(tokens.sidebar_border);
+        match layout {
+            SidebarLayout::Inbox => preview.child(
+                list.child(session(0.78, true, 0))
+                    .child(session(0.51, false, 1))
+                    .child(session(0.65, false, 0))
+                    .child(session(0.86, false, 2))
+                    .child(session(0.58, false, 1))
+                    .child(div().flex_1())
+                    .child(heading("icons/chevron-right.svg", 0.36))
+                    .child(heading("icons/chevron-right.svg", 0.47)),
+            ),
+            SidebarLayout::ProjectFolders => preview.child(
+                list.child(heading("icons/folder.svg", 0.52))
+                    .child(session(0.76, true, 0))
+                    .child(session(0.49, false, 0))
+                    .child(heading("icons/folder.svg", 0.38).mt(unit(6.)))
+                    .child(session(0.63, false, 1))
+                    .child(session(0.85, false, 1))
+                    .child(div().flex_1())
+                    .child(heading("icons/chevron-right.svg", 0.47)),
+            ),
+            SidebarLayout::ProjectRail => preview
+                .child(
+                    div().flex_none().flex().flex_col().items_center().w(unit(34.))
+                        .pt(unit(9.)).gap(unit(9.)).border_r_1().border_color(tokens.sidebar_border)
+                        .bg(ink.opacity(0.04))
+                        .child(tile(projects[0], 20.).border_2().border_color(tokens.ring))
+                        .child(tile(projects[1], 20.))
+                        .child(tile(projects[2], 20.))
+                        .child(icon("icons/plus.svg")),
+                )
+                .child(
+                    list.child(
+                        div().flex().flex_col().gap(unit(5.)).p(unit(5.))
+                            .child(bar(0.56, 6., ink.opacity(0.7)))
+                            .child(bar(0.84, 4., ink.opacity(0.27))),
+                    )
+                    .child(heading("icons/plus.svg", 0.48).my(unit(7.))
+                        .border_1().border_color(tokens.sidebar_border).bg(ink.opacity(0.05)))
+                    .child(session(0.82, true, 0))
+                    .child(session(0.53, false, 0))
+                    .child(session(0.69, false, 0))
+                    .child(session(0.44, false, 0)),
+                ),
+        }
+    }
+
+    fn render_sidebar_settings(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+        use settings::SidebarLayout;
+        let tokens = self.tokens(cx);
+        let layout = self.settings.sidebar.layout;
+        let choices = [
+            (SidebarLayout::Inbox, "Inbox", "All sessions in one list"),
+            (SidebarLayout::ProjectFolders, "Project folders", "Sessions grouped by project"),
+            (SidebarLayout::ProjectRail, "Project rail", "One project at a time"),
+        ];
+        let cards = choices.into_iter().map(|(value, label, description)| {
+            let selected = layout == value;
+            div()
+                .id(("sidebar-layout", value as usize))
+                .debug_selector(move || format!("sidebar-layout-{label}"))
+                .role(gpui::Role::Button).aria_label(label).aria_selected(selected).tab_index(0)
+                .min_w_0().p(px(if narrow { 3. } else { 6. })).rounded(px(12.))
+                .border_2().border_color(if selected { tokens.ring } else { tokens.card_border })
+                .bg(if selected { tokens.ring.opacity(0.06) } else { tokens.card_bg })
+                .cursor_pointer()
+                .hover(move |card| card.bg(tokens.card_hover))
+                .focus_visible(move |card| card.border_color(tokens.text_primary))
+                .child(self.sidebar_layout_preview(value, narrow, tokens))
+                .child(
+                    div().flex().items_center().pt(px(8.)).pb(px(4.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .when_else(
+                            narrow,
+                            |row| row.justify_center().text_center().text_size(px(11.)),
+                            |row| row.justify_between().px(px(5.)),
+                        )
+                        .child(label)
+                        .when(selected && !narrow, |row| row.child(svg().path("icons/status-check.svg")
+                            .size(px(14.)).text_color(tokens.ring))),
+                )
+                .when(!narrow, |card| card.child(
+                    div().px(px(5.)).pb(px(5.)).text_size(px(12.))
+                        .text_color(tokens.text_secondary).child(description),
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.settings.sidebar.layout != value {
+                        this.settings.sidebar.layout = value;
+                        this.sidebar_selection = SidebarSelection::default();
+                        this.reset_sidebar_motion();
+                        this.sidebar_layout_changed(cx);
+                    }
+                }))
+        });
+        div()
+            .text_size(px(13.0))
+            .child(div().grid().grid_cols(3).gap(px(if narrow { 6. } else { 12. })).pb(px(18.)).children(cards))
+            .when(layout == SidebarLayout::ProjectFolders, |page| {
+                let app = cx.weak_entity();
+                let switch = gpui_component::switch::Switch::new("sidebar-multiline")
+                    .small()
+                    .checked(self.settings.sidebar.multiline_folder_rows)
+                    .on_click(move |value, _, cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            this.settings.sidebar.multiline_folder_rows = *value;
+                            this.sidebar_layout_changed(cx);
+                        });
+                    });
+                page.child(style_row(
+                    "Multi-line folder rows",
+                    "Show the Git branch below each session when available.",
+                    div().debug_selector(|| "sidebar-multiline".into()).child(switch),
+                    narrow,
+                    tokens,
+                ))
+            })
+    }
+
+    fn sidebar_layout_changed(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_inbox_scroll.set_offset(Point::default());
+        self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
     fn render_restore_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = self.tokens(cx);
         let restore = self.settings.restore.clone();

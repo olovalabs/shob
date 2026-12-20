@@ -908,6 +908,38 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         cx.draw_frame().unwrap();
     }
 
+    use settings::SidebarLayout;
+    click(&mut cx, "settings-nav-sidebar");
+    assert!(cx.debug_bounds("sidebar-multiline").is_none());
+    for width in [1200., 720., 360., 400.] {
+        cx.simulate_resize(size(px(width), px(640.)));
+        cx.draw_frame().unwrap();
+        let inbox = cx.debug_bounds("sidebar-layout-Inbox").unwrap();
+        let folders = cx.debug_bounds("sidebar-layout-Project folders").unwrap();
+        let rail = cx.debug_bounds("sidebar-layout-Project rail").unwrap();
+        assert!(inbox.right() <= folders.left() && folders.right() <= rail.left());
+        assert!(rail.right() <= px(width) && rail.bottom() <= px(640.));
+    }
+    screenshot(&mut cx, "sidebar-compact.png");
+    click(&mut cx, "sidebar-layout-Project rail");
+    assert_eq!(state.read_with(&cx, |s, _| s.settings.sidebar.layout), SidebarLayout::ProjectRail);
+    assert!(cx.debug_bounds("sidebar-multiline").is_none());
+    screenshot(&mut cx, "sidebar-rail-compact.png");
+    cx.simulate_resize(size(px(1200.), px(780.)));
+    cx.draw_frame().unwrap();
+    screenshot(&mut cx, "sidebar-rail.png");
+    click(&mut cx, "sidebar-layout-Project folders");
+    click(&mut cx, "sidebar-multiline");
+    screenshot(&mut cx, "sidebar.png");
+    click(&mut cx, "sidebar-layout-Project rail");
+    assert!(cx.debug_bounds("sidebar-multiline").is_none());
+    click(&mut cx, "sidebar-layout-Inbox");
+    assert!(cx.debug_bounds("sidebar-multiline").is_none());
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.settings.sidebar.layout, SidebarLayout::Inbox);
+        assert!(s.settings.sidebar.multiline_folder_rows);
+    });
+
     for (section, visible, hidden) in [
         ("settings-nav-restore", "restore-sessions", "archived-threads"),
         ("settings-nav-archive", "archived-threads", "restore-sessions"),

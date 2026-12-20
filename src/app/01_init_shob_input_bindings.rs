@@ -12,6 +12,7 @@ enum SettingsSection {
     #[default]
     Appearance,
     Colors,
+    Sidebar,
     Restore,
     Archive,
     Storage,

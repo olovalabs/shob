@@ -1517,9 +1517,10 @@ mod thread_coordination_tests {
             assert!(!app.settings.sidebar.working_expanded);
         });
 
-        for folders in [false, true] {
+        use settings::SidebarLayout;
+        for layout in [SidebarLayout::Inbox, SidebarLayout::ProjectFolders, SidebarLayout::ProjectRail] {
             cx.update_window_entity(&state, |app, _, cx| {
-                app.settings.sidebar.project_folders = folders;
+                app.settings.sidebar.layout = layout;
                 cx.notify();
             });
             cx.draw_frame().unwrap();
@@ -1528,7 +1529,7 @@ mod thread_coordination_tests {
             cx.draw_frame().unwrap();
             assert!(
                 cx.debug_bounds("session-row-2").is_some(),
-                "linked work is visible with project_folders={folders}"
+                "linked work is visible with {layout:?}"
             );
         }
         let row = cx.debug_bounds("session-row-2").unwrap();

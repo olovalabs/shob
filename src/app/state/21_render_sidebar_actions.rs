@@ -144,7 +144,7 @@ impl AppState {
             .sidebar_project_picker
             .as_ref()
             .map(|picker| picker.mode);
-        let scoped = self.sidebar_scope_indices();
+        let rail = self.settings.sidebar.layout == settings::SidebarLayout::ProjectRail;
         let search_query = self.sidebar_search_query(cx);
         self.sidebar_navigation_begin(!search_query.is_empty(), accessible);
         if !search_query.is_empty() {
@@ -152,7 +152,8 @@ impl AppState {
         }
         let scope_open = picker_mode == Some(SidebarProjectPickerMode::Scope);
         let mut controls = div().flex().flex_shrink_0().items_center();
-        if !self.projects.is_empty() {
+        if !rail && !self.projects.is_empty() {
+            let scoped = self.sidebar_scope_indices();
             let label: SharedString = if scoped.is_empty() {
                 "Projects".into()
             } else {
@@ -208,39 +209,21 @@ impl AppState {
                 button, "sidebar-project-filter", label, SidebarTooltipSide::Top, tokens, cx,
             ));
         }
-        controls = controls.child(self.render_new_thread_button(
-            "sidebar-new-thread",
-            SidebarTooltipSide::Top,
-            tokens,
-            cx,
-        ));
-        let mut sidebar = div()
-            .id("sidebar-actions")
-            .debug_selector(|| "sidebar-actions".into())
-            .relative()
+        if !rail {
+            controls = controls.child(self.render_new_thread_button(
+                "sidebar-new-thread",
+                SidebarTooltipSide::Top,
+                tokens,
+                cx,
+            ));
+        }
+        let content = div()
             .flex()
             .flex_col()
-            .h_full()
-            .w_full()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .h(SIDEBAR_CHROME_HEIGHT)
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .pl(px(9.0))
-                    .pr(px(12.0))
-                    .gap(px(4.0))
-                    .child(self.render_sidebar_toggle(true, tokens, cx))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Shob"),
-                    )
-                    .child(self.render_navigation_buttons(tokens, cx)),
-            )
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .when(rail, |column| column.child(self.render_rail_header(tokens, cx)))
             .child(
                 div()
                     .id("sidebar-header")
@@ -298,10 +281,10 @@ impl AppState {
                                     }),
                             ),
                     )
-                    .child(controls),
+                    .when(!rail, |header| header.child(controls)),
             );
 
-        sidebar = sidebar.child(
+        let content = content.child(
             div()
                 .id("sidebar-thread-list")
                 .debug_selector(|| "sidebar-thread-list".into())
@@ -319,7 +302,34 @@ impl AppState {
                     list.child(self.render_sidebar_search_results(&search_query, tokens, cx))
                 }),
         );
-        sidebar = sidebar.child(self.render_sidebar_footer(tokens, cx));
+        let mut sidebar = div()
+            .id("sidebar-actions")
+            .debug_selector(|| "sidebar-actions".into())
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .h(SIDEBAR_CHROME_HEIGHT)
+                    .w_full()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .pl(px(9.0))
+                    .pr(px(12.0))
+                    .gap(px(4.0))
+                    .child(self.render_sidebar_toggle(true, tokens, cx))
+                    .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child("Shob"))
+                    .child(self.render_navigation_buttons(tokens, cx)),
+            )
+            .child(
+                div().flex().flex_1().min_h_0()
+                    .when(rail, |row| row.child(self.render_project_rail(tokens, cx)))
+                    .child(content),
+            )
+            .child(self.render_sidebar_footer(tokens, cx));
         if self.system_monitor_open {
             sidebar = sidebar.child(deferred(self.render_system_monitor(cx)).priority(101));
         }
@@ -342,6 +352,7 @@ impl AppState {
         let tokens = self.tokens(cx);
         let top = (window.viewport_size().height * 0.08).clamp(px(16.0), px(64.0));
         let query = self.sidebar_project_picker_query(cx);
+        let rail = self.settings.sidebar.layout == settings::SidebarLayout::ProjectRail;
         let (modal_id, search_id, close_id, hints_id, section_title, list, hints) =
             match picker.mode {
                 SidebarProjectPickerMode::NewSession => (
@@ -375,14 +386,19 @@ impl AppState {
                     "sidebar-project-picker-search",
                     "sidebar-project-picker-close",
                     "sidebar-project-picker-hints",
-                    "Filter sidebar to",
+                    if rail { "Switch project" } else { "Filter sidebar to" },
                     self.render_scope_project_list(picker, &query, tokens, cx),
-                    vec![
-                        (&["↑", "↓"][..], "Navigate"),
-                        (&["Enter"][..], "Select"),
-                        (&["Shift", "Click"][..], "Multi-select"),
-                        (&["Esc"][..], "Close"),
-                    ],
+                    {
+                        let mut hints = vec![
+                            (&["↑", "↓"][..], "Navigate"),
+                            (&["Enter"][..], "Select"),
+                        ];
+                        if !rail {
+                            hints.push((&["Shift", "Click"][..], "Multi-select"));
+                        }
+                        hints.push((&["Esc"][..], "Close"));
+                        hints
+                    },
                 ),
             };
         let hint_elements = hints.into_iter().map(|(keys, label)| {
@@ -716,8 +732,6 @@ impl AppState {
                         highlighted,
                         active,
                         None,
-                        gpui::Role::Button,
-                        None,
                         tokens,
                         cx,
                     )
@@ -740,8 +754,6 @@ impl AppState {
                         highlighted,
                         active,
                         project_id,
-                        gpui::Role::Button,
-                        None,
                         tokens,
                         cx,
                     );
@@ -773,64 +785,12 @@ impl AppState {
                         highlighted,
                         false,
                         None,
-                        gpui::Role::Button,
-                        None,
                         tokens,
                         cx,
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_scope_target(target, false, window, cx);
                     })),
-                ScopePickerTarget::ProjectFolders | ScopePickerTarget::MultilineFolderRows => {
-                    let (id, label, active) = match target {
-                        ScopePickerTarget::ProjectFolders => (
-                            "sidebar-project-folders-option",
-                            "Project folders",
-                            self.settings.sidebar.project_folders,
-                        ),
-                        ScopePickerTarget::MultilineFolderRows => (
-                            "sidebar-project-multiline-option",
-                            "Multi-line folder rows",
-                            self.settings.sidebar.multiline_folder_rows,
-                        ),
-                        _ => unreachable!(),
-                    };
-                    self.scope_modal_row(
-                        id.into(),
-                        id,
-                        label,
-                        None,
-                        div()
-                            .size(px(18.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(active, |slot| {
-                                slot.child(
-                                    svg()
-                                        .path("icons/status-check.svg")
-                                        .size(px(14.0))
-                                        .text_color(tokens.text_secondary),
-                                )
-                            })
-                            .into_any_element(),
-                        highlighted,
-                        false,
-                        None,
-                        gpui::Role::CheckBox,
-                        Some(if active {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        }),
-                        tokens,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose_scope_target(target, false, window, cx);
-                    }))
-                }
             };
             list = list.child(row);
         }
@@ -858,8 +818,6 @@ impl AppState {
         highlighted: bool,
         active: bool,
         project_id: Option<usize>,
-        role: gpui::Role,
-        toggled: Option<gpui::Toggled>,
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -872,10 +830,9 @@ impl AppState {
         let mut row = div()
             .id(id)
             .debug_selector(move || debug_id.into())
-            .role(role)
+            .role(gpui::Role::Button)
             .aria_label(label.clone())
             .aria_selected(highlighted)
-            .when_some(toggled, |row, toggled| row.aria_toggled(toggled))
             .w_full()
             .px(px(8.0))
             .py(px(6.0))
@@ -1004,7 +961,7 @@ impl AppState {
         let groups = self.sidebar_thread_groups();
         let active_key = self.sidebar_active_thread_key();
         let now_ms = sidebar_now_ms();
-        let folders = self.settings.sidebar.project_folders;
+        let folders = self.settings.sidebar.layout == settings::SidebarLayout::ProjectFolders;
         let mut list = div()
             .w_full()
             .min_h(gpui::relative(1.0))
@@ -1035,7 +992,8 @@ impl AppState {
         }
         let all_active = self.projects.first()
             .is_some_and(|project| project.visible_session_count == usize::MAX);
-        if !folders && (groups.hidden_active > 0 || all_active && groups.active.len() > SIDEBAR_ACTIVE_INITIAL_COUNT) {
+        if self.settings.sidebar.layout == settings::SidebarLayout::Inbox
+            && (groups.hidden_active > 0 || all_active && groups.active.len() > SIDEBAR_ACTIVE_INITIAL_COUNT) {
             let label = if all_active {
                 "Show less".into()
             } else {
@@ -1154,7 +1112,7 @@ impl AppState {
             .text_center()
             .text_color(tokens.sidebar_muted)
             .child(label)
-            .when(!has_projects || !scoped.is_empty(), |empty| {
+            .when(!has_projects || (!scoped.is_empty() && self.settings.sidebar.layout != settings::SidebarLayout::ProjectRail), |empty| {
                 empty.child(
                     div()
                         .id("sidebar-empty-action")

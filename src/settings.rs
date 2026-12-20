@@ -87,6 +87,31 @@ impl SavedWindow {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarLayout {
+    #[default]
+    Inbox,
+    ProjectFolders,
+    ProjectRail,
+}
+
+fn deserialize_sidebar_layout<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SidebarLayout, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Layout {
+        Current(SidebarLayout),
+        ProjectFolders(bool),
+    }
+    Ok(match Layout::deserialize(deserializer)? {
+        Layout::Current(layout) => layout,
+        Layout::ProjectFolders(true) => SidebarLayout::ProjectFolders,
+        Layout::ProjectFolders(false) => SidebarLayout::Inbox,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedSidebar {
     #[serde(default = "default_true")]
@@ -104,8 +129,12 @@ pub struct SavedSidebar {
     pub snoozed_expanded: bool,
     #[serde(default)]
     pub settled_expanded: bool,
-    #[serde(default)]
-    pub project_folders: bool,
+    #[serde(
+        default,
+        alias = "project_folders",
+        deserialize_with = "deserialize_sidebar_layout"
+    )]
+    pub layout: SidebarLayout,
     #[serde(default)]
     pub multiline_folder_rows: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -126,7 +155,7 @@ impl Default for SavedSidebar {
             working_expanded: true,
             snoozed_expanded: false,
             settled_expanded: false,
-            project_folders: false,
+            layout: SidebarLayout::Inbox,
             multiline_folder_rows: false,
             project_order: Vec::new(),
             pinned_projects: Vec::new(),
@@ -704,6 +733,12 @@ fn update_settings_in(
             let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
                 return Err(io::Error::other("expected a settings object"));
             };
+            if disk.sidebar.layout != next.sidebar.layout
+                && let Some(sidebar) = object.get("sidebar").and_then(|p| p.object_value())
+                && let Some(legacy) = sidebar.get("project_folders")
+            {
+                legacy.remove();
+            }
             patch_settings(&object, before, after);
             write_unlocked(path, root.to_string().as_bytes())?;
         }
@@ -835,7 +870,7 @@ mod tests {
                 working_expanded: true,
                 snoozed_expanded: true,
                 settled_expanded: true,
-                project_folders: true,
+                layout: SidebarLayout::ProjectRail,
                 multiline_folder_rows: true,
                 project_order: vec![PathBuf::from("/tmp/two"), PathBuf::from("/tmp/one")],
                 pinned_projects: vec![PathBuf::from("/tmp/two")],
@@ -1214,5 +1249,23 @@ mod memory_settings_tests {
         assert!(legacy.sidebar.project_scope.is_none());
         let old: AppSettings = serde_json::from_str(r#"{"sidebar":{"style":"projects"}}"#).unwrap();
         assert_eq!(old.sidebar, SavedSidebar::default());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        for (enabled, layout) in [
+            (true, SidebarLayout::ProjectFolders),
+            (false, SidebarLayout::Inbox),
+        ] {
+            fs::write(
+                &path,
+                format!(r#"{{"sidebar":{{"project_folders":{enabled},"future":1}}}}"#),
+            )
+            .unwrap();
+            let mut settings = load_from(&path).unwrap();
+            assert_eq!(settings.sidebar.layout, layout);
+            settings.sidebar.layout = SidebarLayout::ProjectRail;
+            save_preserving_theme_in(&path, &settings, &ColorEdits::default(), None).unwrap();
+            assert_eq!(load_from(&path).unwrap().sidebar, settings.sidebar);
+            assert!(fs::read_to_string(&path).unwrap().contains("future"));
+        }
     }
 }

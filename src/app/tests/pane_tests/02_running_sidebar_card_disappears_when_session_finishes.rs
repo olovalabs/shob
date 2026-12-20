@@ -32,7 +32,7 @@ fn desktop_accessibility_tree_sidebar_rows_and_attention() {
     cx.update_window_entity(&state, |state, _, cx| {
         let project = &mut state.projects[0];
         state.settings.sidebar.project_scope = Some(project.path.clone());
-        state.settings.sidebar.project_folders = false;
+        state.settings.sidebar.layout = settings::SidebarLayout::Inbox;
         project.sessions.push(Session {
             id: 2,
             uid: paths::uid("s"),
@@ -80,7 +80,7 @@ fn desktop_accessibility_tree_sidebar_rows_and_attention() {
     );
 
     cx.update_window_entity(&state, |state, _, cx| {
-        state.settings.sidebar.project_folders = true;
+        state.settings.sidebar.layout = settings::SidebarLayout::ProjectFolders;
         state.projects[0].sessions[1].status = SessionStatus::Done;
         state.pending_alerts.push(attention::AppAlert {
             pane_id: 1,
@@ -134,6 +134,80 @@ fn desktop_accessibility_tree_sidebar_rows_and_attention() {
 }
 
 #[test]
+fn sidebar_project_rail_switches_sessions_and_preserves_inbox_scope() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("Design");
+    std::fs::create_dir(&other).unwrap();
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.settings.sidebar.layout = settings::SidebarLayout::ProjectRail;
+        s.settings.sidebar.project_scope = Some(s.projects[0].path.clone());
+        s.open_project_path(other.clone(), window, cx);
+        s.projects[0].sessions[0].status = SessionStatus::Blocked;
+        s.sidebar_width = SIDEBAR_MIN_WIDTH;
+    });
+    cx.simulate_resize(size(px(960.), px(640.)));
+    cx.draw_frame().unwrap();
+    let first = cx.debug_bounds("sidebar-rail-project-1").unwrap();
+    let second = cx.debug_bounds("sidebar-rail-project-2").unwrap();
+    let add = cx.debug_bounds("sidebar-rail-add").unwrap();
+    let header = cx.debug_bounds("sidebar-rail-header").unwrap();
+    let rail = cx.debug_bounds("sidebar-project-rail").unwrap();
+    let sidebar = cx.debug_bounds("sidebar-actions").unwrap();
+    assert_eq!(rail.top(), sidebar.top() + SIDEBAR_CHROME_HEIGHT);
+    assert_eq!(header.top(), rail.top());
+    assert!(first.bottom() <= second.top() && second.bottom() <= add.top());
+    assert!(first.right() <= header.left());
+    assert!(cx.debug_bounds("sidebar-rail-status-1").is_some());
+    assert!(cx.debug_bounds("sidebar-project-filter").is_none());
+    assert!(cx.debug_bounds("session-row-1").is_none());
+    assert!(cx.debug_bounds("session-row-2").is_some());
+
+    cx.simulate_click(first.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("session-row-1").is_some());
+    assert!(cx.debug_bounds("session-row-2").is_none());
+    let new = cx.debug_bounds("sidebar-rail-new-session").unwrap();
+    cx.simulate_click(new.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    cx.background_executor.advance_clock(SIDEBAR_ROW_MOTION);
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    let created = state.read_with(&cx, |s, _| {
+        assert_eq!(s.active_project_idx, 0);
+        assert_eq!(s.projects[0].sessions.len(), 2);
+        assert_eq!(s.projects[1].sessions.len(), 1);
+        let id = s.active_session().unwrap().id;
+        assert!(s.sidebar_row_bounds(SidebarNavKey::Thread(id)).is_some());
+        id
+    });
+    if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+        let path = PathBuf::from(dir).join("project-rail.png");
+        cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+    }
+
+    cx.simulate_click(second.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, cx| {
+        assert_eq!(s.active_session().unwrap().id, 2);
+        assert_eq!(s.saved_workspace(cx).active_project.as_ref(), Some(&other));
+        assert_eq!(s.settings.sidebar.project_scope.as_ref(), Some(&s.projects[0].path));
+    });
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.open_sidebar_project_picker(SidebarProjectPickerMode::Scope, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    cx.simulate_input("shob");
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.active_session().unwrap().id, created);
+        assert!(s.sidebar_project_picker.is_none());
+    });
+}
+
+#[test]
 fn sidebar_renders_collapsed_and_expanded_projects() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);
@@ -141,7 +215,7 @@ fn sidebar_renders_collapsed_and_expanded_projects() {
 
     let dir = scratch_project_dir("shob-multi-project-collapse");
     cx.update_window_entity(&app_state, |state, window, cx| {
-        state.settings.sidebar.project_folders = true;
+        state.settings.sidebar.layout = settings::SidebarLayout::ProjectFolders;
         state.open_project_path(dir, window, cx);
         let pane_id = state.focused_pane_id.unwrap();
         state.pane_mut(pane_id).unwrap().chat.set_agent_title("Review project".into());
@@ -741,7 +815,6 @@ fn sidebar_project_filter_opens_as_modal_and_filters_scope() {
     assert!(modal_bounds.right() > sidebar_bounds.right());
     assert!(modal_bounds.contains(&hints_bounds.center()));
     assert!(cx.debug_bounds("sidebar-add-project").is_some());
-    assert!(cx.debug_bounds("sidebar-project-folders-option").is_some());
 
     cx.simulate_input("Scoped");
     cx.draw_frame().unwrap();
@@ -764,14 +837,9 @@ fn sidebar_project_filter_opens_as_modal_and_filters_scope() {
     let filter_btn = cx.debug_bounds("sidebar-project-filter").unwrap();
     cx.simulate_click(filter_btn.center(), Modifiers::none());
     cx.draw_frame().unwrap();
-    let folders_opt = cx.debug_bounds("sidebar-project-folders-option").unwrap();
-    cx.simulate_click(folders_opt.center(), Modifiers::none());
+    cx.simulate_input("Project folders");
     cx.draw_frame().unwrap();
-    state.read_with(&cx, |state, _| {
-        assert!(state.sidebar_project_picker.is_some());
-        assert!(state.settings.sidebar.project_folders);
-    });
-
+    assert!(cx.debug_bounds("sidebar-project-picker-empty").is_some());
     cx.simulate_keystrokes("escape");
     cx.draw_frame().unwrap();
     state.read_with(&cx, |state, _| {

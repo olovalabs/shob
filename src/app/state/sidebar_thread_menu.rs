@@ -610,7 +610,7 @@ impl AppState {
                     ));
                 }
             }
-            if !project.projectless {
+            if !project.projectless && self.settings.sidebar.layout != settings::SidebarLayout::ProjectRail {
                 let scoped = self.sidebar_scope_indices() == [project_idx];
                 let label = if scoped {
                     "Show all projects".into()

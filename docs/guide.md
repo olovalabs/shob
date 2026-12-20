@@ -77,7 +77,13 @@ The built-in desktop agent can edit by line against a complete file read. If the
 
 ### Sidebar
 
-The sidebar groups pinned and active threads above the Working, Snoozed, and Settled shelves. In the project filter, Shift-click projects to combine scopes or turn on **Project folders** for collapsible project groups. Ctrl/Cmd-click threads to select multiple rows; Shift-click extends the selection. Drag or right-click to act on the selection. Archived threads can be restored from Settings.
+Choose a layout in **Settings → Sidebar**:
+
+- **Inbox** shows active threads together, with working threads on a separate shelf.
+- **Project folders** groups threads by project. Enable **Multi-line folder rows** to show Git branches.
+- **Project rail** shows project icons on the left. Select an icon to return to that project's last session, use **+** to add a project, or choose **New session** to start a chat in the selected project. Search still covers all projects.
+
+In Inbox and Project folders, Shift-click projects in the project filter to combine scopes. Ctrl/Cmd-click threads to select multiple rows; Shift-click extends the selection. Drag or right-click to act on the selection. Archived threads can be restored from Settings.
 
 **New thread** (`Ctrl/Cmd+N`) opens the picker. Choose a project to start an agent chat, or choose **No project** (shortcut: `Ctrl+Alt+N`, or `Cmd+Option+N` on macOS) to start one without opening a folder.
 

@@ -230,8 +230,6 @@ enum ScopePickerTarget {
     AllProjects,
     Project(usize),
     AddProject,
-    ProjectFolders,
-    MultilineFolderRows,
 }
 
 const CREATE_BOT_LABEL: &str = "Create bot";
@@ -755,6 +753,7 @@ include!("state/sidebar_thread_menu.rs");
 include!("state/sidebar_navigation.rs");
 include!("state/custom_bots.rs");
 include!("state/sidebar_folders.rs");
+include!("state/sidebar_rail.rs");
 include!("state/sidebar_message_search.rs");
 include!("state/sidebar_presentation.rs");
 include!("state/settings_navigation.rs");
