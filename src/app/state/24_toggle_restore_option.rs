@@ -353,7 +353,6 @@ impl AppState {
 
     fn render_empty_terminal(&self, cx: &mut Context<Self>) -> gpui::Div {
         let has_project = self.active_project().is_some_and(|project| !project.projectless);
-        let project_idx = has_project.then_some(self.active_project_idx);
         let tokens = self.tokens(cx);
         div()
             .size_full()
@@ -421,7 +420,7 @@ impl AppState {
                         false,
                         &tokens,
                         cx.listener::<MouseDownEvent>(move |this, _, window, cx| {
-                            this.choose_new_session_project(project_idx, window, cx);
+                            this.open_new_session_picker(Some(this.active_project_idx), window, cx);
                         }),
                     )),
             )

@@ -83,15 +83,15 @@ Choose a layout in **Settings → Sidebar**:
 
 - **Inbox** shows active threads together, with working threads on a separate shelf.
 - **Project folders** groups threads by project. Enable **Multi-line folder rows** to show Git branches.
-- **Project rail** shows project icons on the left. Select an icon to return to that project's last session, use **+** to add a project, or choose **New session** to start a chat in the selected project. Search still covers all projects.
+- **Project rail** shows project icons on the left. Select an icon to return to that project's last session or use **+** to add a project. Search still covers all projects.
 
 In Inbox and Project folders, Shift-click projects in the project filter to combine scopes. Ctrl/Cmd-click threads to select multiple rows; Shift-click extends the selection. Drag or right-click to act on the selection. Archived threads can be restored from Settings.
 
-**New thread** (`Ctrl/Cmd+N`) opens the picker. Choose a project to start an agent chat, or choose **No project** (shortcut: `Ctrl+Alt+N`, or `Cmd+Option+N` on macOS) to start one without opening a folder.
+**New thread** (`Ctrl/Cmd+N`) and **New session** open the same picker in every layout. The rail preselects the active project. A folder's **+** or **New thread** menu item preselects that folder. Press Enter to confirm, choose another project, or press Escape to cancel. Choose **No project** (shortcut: `Ctrl+Alt+N`, or `Cmd+Option+N` on macOS) to start a chat without opening a folder.
 
 Choose **Terminal** in the same picker to open a standalone shell as a sidebar session, not as a tab in the right panel. It starts in the current project's folder, or in its own working directory under `scratch/` in the Shob data directory if no project is active. Projectless chats also get their own scratch directories. The terminal session restores like other workspace sessions; the shell process does not survive a restart.
 
-`Ctrl/Cmd+Shift+N` starts a thread in the current context, `Ctrl/Cmd+K` searches titles and saved conversation messages, and `Ctrl/Cmd+B` toggles the sidebar. Use `F6` to move between the sidebar and workspace. Double-click the resize edge to reset its width. Labels, ordering, and shelf state survive restart; the current multi-selection does not.
+`Ctrl/Cmd+Shift+N` or Shift-clicking **New thread** opens the picker with the current project selected. `Ctrl/Cmd+K` searches titles and saved conversation messages, and `Ctrl/Cmd+B` toggles the sidebar. Use `F6` to move between the sidebar and workspace. Double-click the resize edge to reset its width. Labels, ordering, and shelf state survive restart; the current multi-selection does not.
 
 Desktop screen readers can find, focus, and open sidebar sessions. Each session exposes its title and agent status without the changing elapsed-time label.
 

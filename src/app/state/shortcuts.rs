@@ -313,7 +313,8 @@ impl AppState {
                 }
             }
             NewThread | NewLocal => {
-                self.handle_sidebar_new_session(command == NewLocal, window, cx)
+                let preferred = (command == NewLocal).then_some(self.active_project_idx);
+                self.open_new_session_picker(preferred, window, cx)
             }
             NewScratch => self.choose_new_session_target(NewSessionTarget::NoProject, window, cx),
             NewTerminal => self.new_terminal_in_active_project(window, cx),

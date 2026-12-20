@@ -337,6 +337,9 @@ fn sidebar_new_button_chooses_project_before_creating_thread() {
             },
         );
         cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("new-session-project-modal").is_some());
+        cx.simulate_keystrokes("enter");
+        cx.draw_frame().unwrap();
         assert!(cx.debug_bounds("new-session-project-modal").is_none());
     };
     new_local_thread(&mut cx);

@@ -273,17 +273,23 @@ impl AppState {
         self.activate_project(index, window, cx);
     }
 
-    fn handle_sidebar_new_session(
+    fn open_new_session_picker(
         &mut self,
-        local: bool,
+        preferred_project: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if local {
-            let project_idx = self.active_project().map(|_| self.active_project_idx);
-            self.choose_new_session_project(project_idx, window, cx);
+        self.open_sidebar_project_picker(SidebarProjectPickerMode::NewSession, window, cx);
+        let Some(index) = preferred_project else { return };
+        let target = if self.projects.get(index).is_some_and(|project| !project.projectless) {
+            NewSessionTarget::Project(index)
         } else {
-            self.open_sidebar_project_picker(SidebarProjectPickerMode::NewSession, window, cx);
+            NewSessionTarget::NoProject
+        };
+        let selected = self.new_session_project_matches("").position(|item| item == target);
+        if let (Some(selected), Some(picker)) = (selected, &mut self.sidebar_project_picker) {
+            picker.selected = selected;
+            picker.scroll.scroll_to_item(selected);
         }
     }
 

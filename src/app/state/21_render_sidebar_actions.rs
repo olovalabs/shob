@@ -124,10 +124,11 @@ impl AppState {
     ) -> AnyElement {
         let button = sidebar_icon_action(id, "icons/square-pen.svg", "New thread", false, tokens)
             .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                this.handle_sidebar_new_session(event.modifiers().shift, window, cx);
+                let preferred = event.modifiers().shift.then_some(this.active_project_idx);
+                this.open_new_session_picker(preferred, window, cx);
             }));
         let tooltip = if self.projects.len() > 1 {
-            "New thread\nNew thread in current project: Shift+click"
+            "New thread\nPreselect current project: Shift+click"
         } else {
             "New thread"
         };

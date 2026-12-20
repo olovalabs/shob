@@ -171,6 +171,11 @@ fn sidebar_project_rail_switches_sessions_and_preserves_inbox_scope() {
     let new = cx.debug_bounds("sidebar-rail-new-session").unwrap();
     cx.simulate_click(new.center(), Modifiers::none());
     cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-project-modal").is_some());
+    assert_eq!(state.read_with(&cx, |s, _| s.projects[0].sessions.len()), 1);
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-project-modal").is_none());
     cx.background_executor.advance_clock(SIDEBAR_ROW_MOTION);
     cx.run_until_parked();
     cx.draw_frame().unwrap();
@@ -224,6 +229,20 @@ fn sidebar_renders_collapsed_and_expanded_projects() {
     cx.draw_frame().expect("frame with two expanded projects");
 
     let folder = cx.debug_bounds("sidebar-project-folder-1").unwrap();
+    cx.simulate_mouse_move(folder.center(), None, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let plus = cx.debug_bounds("sidebar-folder-new-1").unwrap();
+    cx.simulate_click(plus.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-project-modal").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-project-modal").is_none());
+    app_state.read_with(&cx, |s, _| {
+        assert_eq!(s.active_project_idx, 1);
+        assert_eq!(s.projects[0].sessions.len(), 1);
+        assert!(s.projects[0].expanded);
+    });
     cx.simulate_click(folder.center(), Modifiers::none());
     cx.draw_frame().expect("frame with one collapsed project");
     cx.background_executor.advance_clock(SIDEBAR_ROW_MOTION);
@@ -266,6 +285,24 @@ fn sidebar_renders_collapsed_and_expanded_projects() {
     cx.simulate_click(pin.center(), Modifiers::none());
     app_state.read_with(&cx, |state, _| {
         assert_eq!(state.sidebar_thread_groups().pinned.len(), 2);
+    });
+    cx.draw_frame().unwrap();
+    let other = cx.debug_bounds("sidebar-project-folder-2").unwrap();
+    cx.simulate_mouse_down(other.center(), MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(other.center(), MouseButton::Right, Modifiers::none());
+    cx.draw_frame().unwrap();
+    let new = cx.debug_bounds("sidebar-folder-menu-new").unwrap();
+    cx.simulate_click(new.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("new-session-project-modal").is_some());
+    assert!(cx.debug_bounds("sidebar-folder-menu-new").is_none());
+    assert_eq!(app_state.read_with(&cx, |s, _| s.active_project_idx), 0);
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    app_state.read_with(&cx, |s, _| {
+        assert_eq!(s.active_project_idx, 1);
+        assert_eq!(s.active_session().unwrap().kind, SessionKind::Agent);
+        assert!(s.sidebar_project_picker.is_none());
     });
 }
 

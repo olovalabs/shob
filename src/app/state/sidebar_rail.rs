@@ -203,7 +203,7 @@ impl AppState {
                     .child(svg().path("icons/square-pen.svg").size(px(14.0)).text_color(tokens.sidebar_icon))
                     .child(div().min_w_0().truncate().child("New session"))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.handle_sidebar_new_session(true, window, cx);
+                        this.open_new_session_picker(Some(this.active_project_idx), window, cx);
                     })),
             )
     }

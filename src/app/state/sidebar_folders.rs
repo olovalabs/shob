@@ -108,6 +108,7 @@ impl AppState {
             let pinned = self.settings.sidebar.pinned_projects.contains(&project.path);
             let renaming = self.renaming_project.as_ref().filter(|rename| rename.project_id == id);
             let action = sidebar_icon_action("sidebar-folder-new", "icons/plus.svg", "New thread", false, tokens)
+                .debug_selector(move || format!("sidebar-folder-new-{id}"))
                 .size(px(20.0))
                 .aria_label(format!("New thread in {}", project.name))
                 .opacity(0.)
@@ -116,7 +117,7 @@ impl AppState {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if let Some(index) = this.projects.iter().position(|project| project.id == id) {
-                        this.create_new_sidebar_session(Some(index), SessionKind::Agent, window, cx);
+                        this.open_new_session_picker(Some(index), window, cx);
                     }
                 }));
             let header = div()
@@ -219,7 +220,7 @@ impl AppState {
         let new = self.sidebar_thread_menu_row("sidebar-folder-menu-new", "New thread", "icons/square-pen.svg", tokens,
             move |this, window, cx| {
                 if let Some(index) = this.projects.iter().position(|project| project.id == id) {
-                    this.create_new_sidebar_session(Some(index), SessionKind::Agent, window, cx);
+                    this.open_new_session_picker(Some(index), window, cx);
                 }
             }, cx).track_focus(&self.sidebar_menu_focus);
         let panel = self.sidebar_context_panel("sidebar-folder-menu", "Project actions", tokens, cx)
