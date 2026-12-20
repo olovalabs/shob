@@ -479,6 +479,13 @@ fn run_gui() -> Result<()> {
                         state.ensure_sidebar_search(window, cx);
                         state.observe_appearance(window, cx);
                         state.refresh_project_editors(cx);
+                        #[cfg(embedded_browser)]
+                        {
+                            crate::browser_engine::install_on_startup(cx);
+                            cx.observe_global::<crate::browser_engine::InstallStatus>(|_, cx| {
+                                cx.notify();
+                            }).detach();
+                        }
                         state.check_browser_install(cx);
                         if state.settings.default_voice_model.is_some() {
                             state.scan_voice_models(cx);

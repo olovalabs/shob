@@ -345,11 +345,19 @@ impl BrowserSurface {
             });
         let view = cx.weak_entity();
         let parent = view.clone();
-        let viewport = cx.new(|_| BrowserViewport {
-            parent,
-            frame: None,
-            pointer: None,
-            pointer_task: None,
+        let viewport = cx.new(|cx: &mut Context<BrowserViewport>| {
+            cx.observe_global::<browser_engine::InstallStatus>(|viewport, cx| {
+                if viewport.frame.is_none() {
+                    cx.notify();
+                }
+            })
+            .detach();
+            BrowserViewport {
+                parent,
+                frame: None,
+                pointer: None,
+                pointer_task: None,
+            }
         });
         let window_visibility = window.observe_window_visibility(move |visibility, _, cx| {
             let _ = view.update(cx, |this, cx| {
@@ -1566,7 +1574,11 @@ impl Render for BrowserViewport {
                 } else if page.interactive() {
                     Some("Loading page…".into())
                 } else {
-                    Some("Starting Chromium… First use downloads the browser engine.".into())
+                    Some(
+                        cx.try_global::<browser_engine::InstallStatus>()
+                            .and_then(|status| status.label.clone())
+                            .unwrap_or_else(|| "Starting Chromium…".into()),
+                    )
                 }
             });
         let weak = self.parent.clone();

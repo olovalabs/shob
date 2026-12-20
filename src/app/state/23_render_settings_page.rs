@@ -87,6 +87,11 @@ impl AppState {
         use gpui_component::button::ButtonVariants as _;
         let tokens = self.tokens(cx);
         let native = crate::browser_automation::SUPPORTED;
+        #[cfg(embedded_browser)]
+        let engine_status = cx.try_global::<crate::browser_engine::InstallStatus>()
+            .map(|status| status.label.clone().unwrap_or_else(|| "Chromium is installed.".into()));
+        #[cfg(not(embedded_browser))]
+        let engine_status: Option<SharedString> = None;
         let message: SharedString = match &self.browser_install {
             Checking => "Checking for browser support…".into(),
             Unsupported => "Browser installation is unavailable on this platform.".into(),
@@ -113,8 +118,11 @@ impl AppState {
                     div()
                         .text_size(px(13.0))
                         .text_color(tokens.text_secondary)
-                        .child("Agents can use the Browser pane automatically outside Plan Mode. @browser is optional. Shared tabs allow actions without confirmation. The browser engine downloads on first use."),
+                        .child("Agents can use the Browser pane automatically outside Plan Mode. @browser is optional. Shared tabs allow actions without confirmation. Shob installs the browser engine in the background at startup."),
                 )
+            })
+            .when_some(engine_status, |page, status| {
+                page.child(div().text_size(px(13.0)).text_color(tokens.text_secondary).child(status))
             })
             .when(!native || matches!(self.browser_install, Installed(..) | Removing), |page| {
                 page.child(

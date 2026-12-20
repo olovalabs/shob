@@ -27,22 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use super::{
-    Artifact, LatestFrames, MAX_ENTRIES, MAX_EXTRACTED, MAX_FRAME_SIDE, Outbound, frame_len,
-};
-
-#[cfg(target_arch = "aarch64")]
-pub(super) const ARTIFACT: Artifact = Artifact {
-    sha: "4c1b56023a78fc343920c1917a5af4589a201fe2e6083d16918b626c85404f1a",
-    size: 129_843_665,
-    filename: "OpenCode-Browser-Engine-156.0.26.40-macos-arm64.zip",
-};
-#[cfg(target_arch = "x86_64")]
-pub(super) const ARTIFACT: Artifact = Artifact {
-    sha: "2749970008bf0c3189468bdcb41e3cb0ca5381439c577b74e54f27bcd317f311",
-    size: 146_814_058,
-    filename: "OpenCode-Browser-Engine-156.0.26.40-macos-x64.zip",
-};
+use super::{LatestFrames, MAX_ENTRIES, MAX_EXTRACTED, MAX_FRAME_SIDE, Outbound, frame_len};
 
 pub(super) const BUNDLE: &str = "OpenCode Browser Engine.app";
 const EXECUTABLE: &str = "Contents/MacOS/opencode-browser-engine";
@@ -450,6 +435,7 @@ pub(super) fn command(bundle: &Path, profile: &Path, socket: &Path) -> Command {
 pub(super) fn unpack(
     source: File,
     destination: &Path,
+    archive_root: &str,
     commands: &Receiver<Outbound>,
 ) -> Result<()> {
     let mut archive = zip::ZipArchive::new(BufReader::new(source))?;
@@ -468,7 +454,7 @@ pub(super) fn unpack(
             .context("unsafe browser archive path")?;
         let mut components = path.components();
         ensure!(
-            components.next() == Some(Component::Normal(BUNDLE.as_ref()))
+            components.next() == Some(Component::Normal(archive_root.as_ref()))
                 && components.all(|component| matches!(component, Component::Normal(_))),
             "unsafe browser archive path: {}",
             path.display()
@@ -534,7 +520,7 @@ pub(super) fn unpack(
         symlink(target, path)?;
     }
     if !links.is_empty() {
-        let root = destination.join(BUNDLE).canonicalize()?;
+        let root = destination.join(archive_root).canonicalize()?;
         for (path, _) in links {
             ensure!(
                 path.canonicalize()?.starts_with(&root),
@@ -592,7 +578,7 @@ mod tests {
                 )?;
             }
             let (_commands, incoming) = smol::channel::bounded(1);
-            let result = unpack(zip.finish()?, stage.path(), &incoming);
+            let result = unpack(zip.finish()?, stage.path(), BUNDLE, &incoming);
             if escapes {
                 let Err(error) = result else {
                     panic!("archive accepted a symlink that escapes the bundle");

@@ -42,7 +42,9 @@ If several chats share a branch, use **Link pull request** in the chat menu or t
 
 **Clear saved sessions & history** leaves live shells open but pauses workspace and scrollback saves until you restart Shob. Settings are kept.
 
-Browser runs on x64 and ARM64 Linux, macOS, and Windows. The address bar opens HTTP and HTTPS URLs, including local development servers, and sends keywords to Google Search. The first page downloads and verifies the OpenCode Rune Chromium engine. On Linux, install `bubblewrap` and enable unprivileged user namespaces: Shob isolates this engine from your home directory and desktop session because the upstream Linux bundle disables Chromium's sandbox. Windows may require the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Shob caps Browser frames at roughly two megapixels; pages can look softer in large panes. Your tabs and site data restore; back/forward history does not.
+Browser runs on x64 and ARM64 Linux, macOS, and Windows. The address bar opens HTTP and HTTPS URLs, including local development servers, and sends keywords to Google Search. At desktop startup, Shob installs the verified OpenCode Rune engine approved for this Shob release in the background (about 134–157 MB on first install). Chromium only starts when needed. **Settings → Browser** shows progress. Interrupted downloads resume automatically. If setup fails, opening a page retries it. Shob updates that use the same Chromium runtime need only the smaller browser wrapper. Shob removes superseded split installations once they are no longer in use.
+
+On Linux, install `bubblewrap` and enable unprivileged user namespaces: Shob isolates the browser from your home directory and desktop session. Windows may require the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Shob caps Browser frames at roughly two megapixels; pages can look softer in large panes. Your tabs and site data restore; back/forward history does not.
 
 Use **Browser menu → Unload background tabs** to free memory. Shob keeps the URLs and reloads each tab when selected. Unsaved edits, playback position and page history are lost. The current tab, tabs playing audio, loading pages and shared agent tabs stay open.
 
@@ -52,7 +54,7 @@ On Linux, Browser audio plays through PulseAudio or PipeWire’s PulseAudio comp
 
 On Linux, open **System monitor** at the bottom of the sidebar to adjust **Shob volume**. Drag the slider or use **−** and **+** for 5% steps. The level is saved and applies to playing Browser tabs and video previews, and to new alerts and Read aloud sessions. For Browser audio, 75% plays at the original level and 100% (the default) boosts quieter audio by up to 6 dB while limiting peaks. At 0% Shob is muted. Other apps, terminal commands and the desktop mixer are unchanged.
 
-To install the shared Chromium engine without opening the panel, run `shob browser install` (or `cargo run --locked -- browser install` from source). To see Chromium’s terminal logs, start Shob with `SHOB_DIAGNOSTICS=1`.
+To install the shared Chromium engine without opening the panel, run `shob browser install` (or `cargo run --locked -- browser install` from source). On Linux and Windows, Shob skips unused Chromium interface language packs without changing which languages websites can display. To see Chromium’s terminal logs, start Shob with `SHOB_DIAGNOSTICS=1`.
 
 ### Images and videos in agent chat
 
@@ -67,7 +69,7 @@ Ask the agent to show a picture, compare screenshots, or embed a clip. A single 
 
 Images appear while the reply streams. Paths resolve from the pane’s working directory. Remote images and video thumbnails load when displayed. YouTube, Vimeo and Dailymotion links get automatic thumbnails. For local files and direct HTTP(S) videos, use the optional `poster:` title above to supply a still.
 
-Click an image or video to open a larger preview that fits the window. **Esc**, the close button, or a click outside the preview closes it and stops playback. Videos use the shared Chromium engine, which may download on first use. Use the external-link button in the preview if the host blocks embedding or Chromium lacks the codec. Replies save the source links, not copies of the media or playback position.
+Click an image or video to open a larger preview that fits the window. **Esc**, the close button, or a click outside the preview closes it and stops playback. Videos use the shared Chromium engine. Use the external-link button in the preview if the host blocks embedding or Chromium lacks the codec. Replies save the source links, not copies of the media or playback position.
 
 ### Charts and diagrams
 

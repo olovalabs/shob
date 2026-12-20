@@ -3,23 +3,26 @@
 
 #[cfg(target_os = "linux")]
 mod audio;
+mod installer;
 #[cfg(target_os = "macos")]
 mod macos;
+mod release;
+mod transfer;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "macos")]
-use macos::{ARTIFACT, BUNDLE, check_bundle, command as desktop_command};
+use macos::{BUNDLE, check_bundle, command as desktop_command};
 #[cfg(windows)]
-use windows::{ARTIFACT, BUNDLE, check_bundle, command as desktop_command};
+use windows::{BUNDLE, check_bundle, command as desktop_command};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use async_process::{Child, Command};
 use base64_simd::STANDARD;
+use installer::Installed;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use smol::Timer;
 use smol::channel::{Receiver, Sender, bounded};
 use smol::future::race;
@@ -29,14 +32,14 @@ use smol::io::{
 #[cfg(unix)]
 use smol::net::unix::UnixStream;
 use std::collections::HashMap;
+use std::fs;
 #[cfg(not(target_os = "macos"))]
 use std::fs::OpenOptions;
-use std::fs::{self, File};
 #[cfg(unix)]
 use std::fs::{DirBuilder, Permissions};
 #[cfg(not(target_os = "macos"))]
-use std::io::BufReader as FileReader;
-use std::io::{self, Read, Write};
+use std::io::Read;
+use std::io::{self, Write};
 use std::ops::Range;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -48,7 +51,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::browser_automation::Reply;
 
@@ -56,29 +59,6 @@ use crate::browser_automation::Reply;
 const BUNDLE: &str = "OpenCode Browser Engine";
 #[cfg(target_os = "linux")]
 const EXECUTABLE: &str = "opencode-browser-engine";
-#[cfg(target_os = "linux")]
-const CACHE: &str = "opencode-browser-engine-156.0.26-28";
-#[cfg(not(target_os = "linux"))]
-const CACHE: &str = "opencode-browser-engine-156.0.26-40";
-
-struct Artifact {
-    sha: &'static str,
-    size: u64,
-    filename: &'static str,
-}
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const ARTIFACT: Artifact = Artifact {
-    sha: "7ebdb6b516b081fe4b2488805f720ae168b50dfcb2ba46a4f803bdfe5ed41b9e",
-    size: 133_097_195,
-    filename: "OpenCode-Browser-Engine-156.0.26.28-linux-x64.tar.zst",
-};
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-const ARTIFACT: Artifact = Artifact {
-    sha: "0528000159e8255741840cdc386bc005dbe314c21c1bef01e5894f33ec7d360f",
-    size: 129_212_872,
-    filename: "OpenCode-Browser-Engine-156.0.26.28-linux-arm64.tar.zst",
-};
 const MAX_EXTRACTED: u64 = 768 * 1024 * 1024;
 const MAX_ENTRIES: usize = 512;
 #[cfg(unix)]
@@ -97,6 +77,7 @@ const MAX_LINE: usize = (MAX_PAINT_PIXELS * 4).div_ceil(3) * 4 + 1024;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+const FRAME_BUFFER_IDLE: Duration = Duration::from_secs(2);
 const STARTUP_POLL: Duration = Duration::from_millis(50);
 
 pub(crate) enum Event {
@@ -356,9 +337,26 @@ impl LatestFrames {
     }
 
     async fn decode(&self) {
-        while self.decode_ready.recv().await.is_ok() {
+        let mut recycle_large = false;
+        loop {
+            let wake = self.decode_ready.recv();
+            let result = if recycle_large {
+                race(wake, async {
+                    Timer::after(FRAME_BUFFER_IDLE).await;
+                    drop(self.take_spare());
+                    self.decode_ready.recv().await
+                })
+                .await
+            } else {
+                wake.await
+            };
+            if result.is_err() {
+                return;
+            }
+            recycle_large = false;
             while let Some((request, frame)) = self.take() {
                 let (image, buffer) = frame.decode();
+                recycle_large |= buffer.capacity() > 64 * 1024;
                 self.finish(request, buffer, image);
             }
         }
@@ -372,9 +370,10 @@ pub(crate) fn start(
     let (commands, incoming) = bounded(INPUT_QUEUE);
     let (outgoing, events) = bounded(EVENT_QUEUE);
     start_decoder(cx, &frames);
+    let progress = cx.try_global::<InstallStatus>().map(|s| s.sender.clone());
     cx.background_executor()
         .spawn(async move {
-            let result = run(&incoming, &outgoing, &frames).await;
+            let result = run(&incoming, &outgoing, &frames, progress).await;
             let canceled = incoming.is_closed();
             drop(incoming);
             if let Err(error) = result
@@ -412,9 +411,10 @@ async fn run(
     commands: &Receiver<Outbound>,
     events: &Sender<Event>,
     frames: &Arc<LatestFrames>,
+    progress: Option<Sender<String>>,
 ) -> Result<()> {
     let guard = commands.clone();
-    let Some(mut process) = smol::unblock(move || prepare(&guard)).await? else {
+    let Some(mut process) = smol::unblock(move || prepare(&guard, progress.as_ref())).await? else {
         return Ok(());
     };
     #[cfg(target_os = "linux")]
@@ -483,6 +483,7 @@ async fn run(
 
 struct EngineProcess {
     child: Child,
+    _installation: Installed,
     #[cfg(unix)]
     socket_dir: tempfile::TempDir,
     #[cfg(windows)]
@@ -491,7 +492,10 @@ struct EngineProcess {
     audio: Option<audio::Playback>,
 }
 
-fn prepare(commands: &Receiver<Outbound>) -> Result<Option<EngineProcess>> {
+fn prepare(
+    commands: &Receiver<Outbound>,
+    progress: Option<&Sender<String>>,
+) -> Result<Option<EngineProcess>> {
     if commands.is_closed() {
         return Ok(None);
     }
@@ -502,8 +506,8 @@ fn prepare(commands: &Receiver<Outbound>) -> Result<Option<EngineProcess>> {
         .find(|path| fs::metadata(path).is_ok_and(|m| m.is_file() && executable(&m)))
         .context("Browser requires Bubblewrap (bwrap) with Linux user namespaces enabled")?;
     let data = std::path::absolute(crate::paths::data_dir())?;
-    let bundle =
-        install(&data.join("tools"), commands, false).context("installing browser engine")?;
+    let installation = installer::install(&data.join("tools"), commands, progress)?;
+    let bundle = &installation.bundle;
     if commands.is_closed() {
         return Ok(None);
     }
@@ -534,9 +538,9 @@ fn prepare(commands: &Receiver<Outbound>) -> Result<Option<EngineProcess>> {
     #[cfg(windows)]
     let socket_dir = windows::socket_dir()?;
     #[cfg(target_os = "linux")]
-    let (mut cmd, audio) = sandbox_command(bwrap, &bundle, &profile, socket_dir.path());
+    let (mut cmd, audio) = sandbox_command(bwrap, bundle, &profile, socket_dir.path());
     #[cfg(not(target_os = "linux"))]
-    let mut cmd = desktop_command(&bundle, &profile, &socket_dir.path().join(SOCKET_NAME));
+    let mut cmd = desktop_command(bundle, &profile, &socket_dir.path().join(SOCKET_NAME));
     let stderr = if crate::diagnostics::enabled() {
         Stdio::inherit()
     } else {
@@ -551,6 +555,7 @@ fn prepare(commands: &Receiver<Outbound>) -> Result<Option<EngineProcess>> {
         .context("starting the browser engine")?;
     Ok(Some(EngineProcess {
         child,
+        _installation: installation,
         socket_dir,
         #[cfg(target_os = "linux")]
         audio,
@@ -566,7 +571,7 @@ fn sandbox_command(
 ) -> (Command, Option<audio::Playback>) {
     let audio = audio::Playback::bind(socket_dir).ok().flatten();
     let mut cmd = Command::new(bwrap);
-    // This Linux pin disables CEF's own sandbox. Never execute it outside containment.
+    // CEF may fall back to unsandboxed mode. Never execute it outside containment.
     cmd.env_clear().args([
         "--unshare-all",
         "--unshare-user",
@@ -640,7 +645,13 @@ fn sandbox_command(
             "--",
             "/engine/opencode-browser-engine",
         ])
-        .args(["--socket", "/ipc/engine.sock", "--lang", "en-US"]);
+        .args([
+            "--socket",
+            "/ipc/engine.sock",
+            "--lang",
+            "en-US",
+            "--cpu-frames",
+        ]);
     (cmd, audio)
 }
 
@@ -658,6 +669,7 @@ async fn negotiate(
         "extensions": false,
         "download_save": false,
         "tab_lifecycle": true,
+        "software_frames": !cfg!(target_os = "macos"),
     });
     let mut hello = serde_json::to_vec(&hello)?;
     hello.push(b'\n');
@@ -666,7 +678,7 @@ async fn negotiate(
         .context("reading the browser engine handshake")?;
     ensure!(
         message["type"] == "ready"
-            && message["chromium_major"] == 156
+            && message["chromium_major"] == release::MAJOR
             && message["pid"].as_u64().is_some_and(|pid| pid != 0)
             && message["tab_lifecycle"] == true,
         "incompatible browser engine handshake"
@@ -904,15 +916,30 @@ impl Paint {
     }
 }
 
-// Rune sends dimensions before the payload. A fragmented or reordered header
-// just misses this allocation hint; Incoming still validates the complete line.
-fn frame_capacity(prefix: &[u8]) -> Option<usize> {
+// Rune normally sends the pixels last. Parse only the small header; the SIMD
+// decoder validates the base64 without a second JSON scan of the entire frame.
+fn frame_header(prefix: &[u8]) -> Option<(u64, Paint)> {
+    const PAYLOAD: &str = r#","bgra_b64":""#;
     let prefix = std::str::from_utf8(&prefix[..prefix.len().min(256)]).ok()?;
-    let (header, _) = prefix.split_once(r#","bgra_b64":""#)?;
-    let (_, dimensions) = header.split_once(r#","width":"#)?;
-    let (width, height) = dimensions.split_once(r#","height":"#)?;
-    let bytes = frame_len(width.parse().ok()?, height.parse().ok()?).ok()?;
-    Some(bytes.div_ceil(3) * 4 + 256)
+    let (header, _) = prefix.split_once(PAYLOAD)?;
+    let start = header.len() + PAYLOAD.len();
+    let mut json = [0; 256];
+    json[..header.len()].copy_from_slice(header.as_bytes());
+    json[header.len()] = b'}';
+    let message: Incoming<'_> = serde_json::from_slice(&json[..=header.len()]).ok()?;
+    if message.kind != "cpu_frame" || message.bgra_b64.is_some() {
+        return None;
+    }
+    let (width, height) = (message.width?, message.height?);
+    let bytes = frame_len(width, height).ok()?;
+    Some((
+        message.tab_id?,
+        Paint {
+            width,
+            height,
+            bgra: start..start + bytes.div_ceil(3) * 4,
+        },
+    ))
 }
 
 async fn read_events(
@@ -927,18 +954,28 @@ async fn read_events(
         }
         // Wait for input before borrowing a large buffer, so hiding the final tab can free it.
         let prefix = reader.fill_buf().await?;
+        let mut header = None;
         if prefix.starts_with(br#"{"type":"cpu_frame""#) {
             let spare = frames.take_spare();
             if spare.capacity() > buffer.capacity() {
                 buffer = spare;
             }
-            if let Some(capacity) = frame_capacity(prefix)
-                && buffer.capacity() < capacity
-            {
-                buffer = Vec::with_capacity(capacity);
+            header = frame_header(prefix);
+            if let Some((_, paint)) = &header {
+                let capacity = paint.bgra.end + 3;
+                if buffer.capacity() < capacity {
+                    buffer = Vec::with_capacity(capacity);
+                }
             }
         }
         let line = read_line(&mut reader, &mut buffer, MAX_LINE).await?;
+        if let Some((id, paint)) = header
+            && line.get(paint.bgra.end..) == Some(b"\"}")
+        {
+            frames.replace(id, Ok(paint), &mut buffer)?;
+            continue;
+        }
+        // Fragmented, reordered or extended messages still use the general parser.
         let incoming: Incoming<'_> =
             serde_json::from_slice(line).context("invalid browser engine message")?;
         if matches!(incoming.kind, "cdp_event" | "cdp_response") && line.len() > MAX_MESSAGE {
@@ -984,6 +1021,18 @@ fn executable(metadata: &fs::Metadata) -> bool {
 
 #[cfg(target_os = "linux")]
 fn check_bundle(bundle: &Path) -> Result<()> {
+    for name in ["libcef.so", "resources.pak", "icudtl.dat"] {
+        ensure!(
+            fs::symlink_metadata(bundle.join(name))?.is_file(),
+            "missing Chromium resource {name}"
+        );
+    }
+    let locales = bundle.join("locales");
+    ensure!(
+        fs::symlink_metadata(&locales)?.is_dir()
+            && fs::symlink_metadata(locales.join("en-US.pak"))?.is_file(),
+        "invalid browser engine locale"
+    );
     for filename in [EXECUTABLE, "opencode-browser-engine-helper"] {
         let path = bundle.join(filename);
         let metadata = fs::symlink_metadata(&path)
@@ -1010,102 +1059,47 @@ fn installed_bundle(directory: &Path) -> Result<PathBuf> {
     Ok(bundle)
 }
 
-pub(crate) fn install_cli() -> Result<()> {
+pub(crate) struct InstallStatus {
+    sender: Sender<String>,
+    pub(crate) label: Option<gpui::SharedString>,
+}
+
+impl gpui::Global for InstallStatus {}
+
+pub(crate) fn install_on_startup(cx: &mut gpui::App) {
+    let (sender, updates) = bounded::<String>(1);
+    cx.set_global(InstallStatus {
+        sender: sender.clone(),
+        label: Some("Checking Chromium installation…".into()),
+    });
+    cx.spawn(async move |cx| {
+        while let Ok(message) = updates.recv().await {
+            cx.update(|cx| {
+                let sender = cx.global::<InstallStatus>().sender.clone();
+                let label = (!message.is_empty()).then(|| message.into());
+                cx.set_global(InstallStatus { sender, label });
+            });
+        }
+    })
+    .detach();
+    cx.background_executor()
+        .spawn(smol::unblock(move || {
+            if let Err(error) = ensure_installed(Some(&sender)) {
+                eprintln!("Browser setup failed; opening a page will retry: {error:#}");
+            }
+        }))
+        .detach();
+}
+
+fn ensure_installed(progress: Option<&Sender<String>>) -> Result<Installed> {
     let (_keep_open, commands) = bounded(1);
     let tools = std::path::absolute(crate::paths::data_dir())?.join("tools");
-    let bundle = install(&tools, &commands, true).context("installing Shob's browser engine")?;
-    println!("Browser engine ready at {}", bundle.display());
-    Ok(())
+    installer::install(&tools, &commands, progress)
 }
 
-fn install(tools: &Path, commands: &Receiver<Outbound>, verbose: bool) -> Result<PathBuf> {
-    let destination = tools.join(CACHE);
-    match fs::symlink_metadata(&destination) {
-        Ok(_) => return installed_bundle(&destination),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("accessing the browser engine cache"),
-    }
-    fs::create_dir_all(tools)?;
-    let temporary = tempfile::Builder::new()
-        .prefix(".browser-engine-")
-        .tempdir_in(tools)?;
-    let archive = temporary.path().join("engine");
-    let stage = temporary.path().join("stage");
-    if verbose {
-        eprintln!(
-            "Downloading Chromium (about {} MB)…",
-            ARTIFACT.size.div_ceil(1_000_000)
-        );
-    }
-    download(&archive, commands).context("downloading the pinned OpenCode browser engine")?;
-    if verbose {
-        eprintln!("Unpacking Chromium…");
-    }
-    fs::create_dir(&stage)?;
-    let file = File::open(archive)?;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let mut decoder = zstd::stream::read::Decoder::with_buffer(FileReader::new(file))?;
-        decoder.window_log_max(27)?;
-        unpack(decoder, &stage, commands).context("extracting browser engine bundle")?;
-    }
-    #[cfg(target_os = "macos")]
-    macos::unpack(file, &stage, commands).context("extracting browser engine bundle")?;
-    let bundle = installed_bundle(&stage)?;
-    #[cfg(windows)]
-    windows::prepare_bundle(&bundle)?;
-    #[cfg(not(windows))]
-    let _ = bundle;
-    ensure!(!commands.is_closed(), "browser closed during installation");
-    match fs::rename(&stage, &destination) {
-        Ok(()) => Ok(destination.join(BUNDLE)),
-        // Another process may have installed the same pin while we were downloading.
-        Err(error) => installed_bundle(&destination)
-            .with_context(|| format!("publishing browser engine bundle: {error}")),
-    }
-}
-
-fn download(archive: &Path, commands: &Receiver<Outbound>) -> Result<()> {
-    let Artifact {
-        sha,
-        size,
-        filename,
-    } = ARTIFACT;
-    let url = format!("https://anoma.ly/release/opencode-rune/files/{sha}/{filename}");
-    let client = reqwest::blocking::Client::builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(120))
-        .build()?;
-    let start = Instant::now();
-    let mut response = client.get(url).send()?.error_for_status()?;
-    if let Some(length) = response.content_length() {
-        ensure!(length == size, "incorrect browser engine download length");
-    }
-    let mut output = File::create_new(archive)?;
-    let mut hash = Sha256::new();
-    let mut total = 0;
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        ensure!(!commands.is_closed(), "browser closed during installation");
-        ensure!(
-            start.elapsed() < Duration::from_secs(180),
-            "browser download timed out"
-        );
-        let count = response.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        total += count as u64;
-        ensure!(total <= size, "browser engine download is too large");
-        hash.update(&buffer[..count]);
-        output.write_all(&buffer[..count])?;
-    }
-    ensure!(total == size, "incorrect browser engine download length");
-    ensure!(
-        format!("{:x}", hash.finalize()) == sha,
-        "incorrect browser engine download SHA-256"
-    );
+pub(crate) fn install_cli() -> Result<()> {
+    let installation = ensure_installed(None)?;
+    println!("Browser engine ready at {}", installation.bundle.display());
     Ok(())
 }
 
@@ -1121,9 +1115,17 @@ fn bundle_path(path: &Path) -> Result<&Path> {
     Ok(path)
 }
 
+// Both launchers force --lang en-US. Leave the signed macOS app intact.
+#[cfg(not(target_os = "macos"))]
+fn unused_locale(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name != "en-US.pak")
+        && path.extension().is_some_and(|ext| ext == "pak")
+}
+
 #[cfg(not(target_os = "macos"))]
 fn unpack(source: impl Read, destination: &Path, commands: &Receiver<Outbound>) -> Result<()> {
     let mut archive = tar::Archive::new(source);
+    let locales = destination.join(BUNDLE).join("locales");
     let mut remaining = MAX_EXTRACTED;
     for (index, entry) in archive.entries()?.raw(true).enumerate() {
         ensure!(!commands.is_closed(), "browser closed during installation");
@@ -1142,6 +1144,9 @@ fn unpack(source: impl Read, destination: &Path, commands: &Receiver<Outbound>) 
             remaining = remaining
                 .checked_sub(size)
                 .context("browser engine archive is too large")?;
+            if path.parent() == Some(locales.as_path()) && unused_locale(&path) {
+                continue;
+            }
             fs::create_dir_all(path.parent().context("missing browser archive parent")?)?;
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
@@ -1180,15 +1185,42 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn installs_only_the_requested_locale_without_removing_other_resources() -> Result<()> {
+        let mut archive = tar::Builder::new(Vec::new());
+        for name in ["locales/en-US.pak", "locales/fr.pak", "resources.pak"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(1);
+            header.set_mode(0o644);
+            archive.append_data(&mut header, Path::new(BUNDLE).join(name), &b"x"[..])?;
+        }
+        let stage = tempfile::tempdir()?;
+        let (_sender, commands) = bounded(1);
+        unpack(&archive.into_inner()?[..], stage.path(), &commands)?;
+        let bundle = stage.path().join(BUNDLE);
+        let french = bundle.join("locales/fr.pak");
+        assert!(!french.exists());
+        assert_eq!(fs::read(bundle.join("locales/en-US.pak"))?, b"x");
+        assert_eq!(fs::read(bundle.join("resources.pak"))?, b"x");
+        Ok(())
+    }
+
     #[test]
     fn decodes_bgra_without_swapping_channels() {
         let line = br#"{"type":"cpu_frame","tab_id":5,"frame_id":7,"width":1,"height":1,"bgra_b64":"AQID/w=="}"#;
-        let capacity = frame_capacity(line).unwrap();
-        assert!(capacity > line.len());
-        assert_eq!(frame_capacity(&line[..50]), None);
+        let (id, paint) = frame_header(line).unwrap();
+        assert_eq!(id, 5);
         assert_eq!(
-            frame_capacity(br#"{"type":"cpu_frame","width":99999,"height":1,"bgra_b64":""}"#),
-            None
+            paint.decode(line).unwrap().as_bytes(0),
+            Some(&[1, 2, 3, 255][..])
+        );
+        assert!(frame_header(&line[..50]).is_none());
+        assert!(
+            frame_header(
+                br#"{"type":"cpu_frame","tab_id":5,"width":99999,"height":1,"bgra_b64":""}"#
+            )
+            .is_none()
         );
         let msg: Incoming<'_> = serde_json::from_slice(line).unwrap();
         assert_eq!(msg.tab_id, Some(5));

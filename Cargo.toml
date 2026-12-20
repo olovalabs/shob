@@ -51,7 +51,7 @@ unicode-width = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 gpui-updater-core = { version = "=0.4.4", features = ["delta"] }
 tempfile = "3"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "rt", "time", "net"] }
 tokio-util = "0.7"
 async-process = "2"
 earshot = "1.2.2"

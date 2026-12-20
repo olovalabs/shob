@@ -39,26 +39,13 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
 
-use super::{Artifact, SOCKET_NAME};
+use super::SOCKET_NAME;
 
 pub(super) const BUNDLE: &str = "OpenCode Browser Engine";
 const BOOTSTRAP: &str = "opencode-browser-engine.exe";
 const SOCKET_PATH_MAX: usize = 107;
 const SOCKET_PREFIX: &str = "shob-";
 const SOCKET_RANDOM_LEN: usize = 12;
-
-#[cfg(target_arch = "x86_64")]
-pub(super) const ARTIFACT: Artifact = Artifact {
-    sha: "e1a909740348f7a86c1da8a450ab9288d0edcc4e11b3a8db40bcebb1355b8cf3",
-    size: 144_549_321,
-    filename: "OpenCode-Browser-Engine-156.0.26.40-windows-x64.tar.zst",
-};
-#[cfg(target_arch = "aarch64")]
-pub(super) const ARTIFACT: Artifact = Artifact {
-    sha: "c71e108da9d2ff333d65c7d8f0604ffb20cbadb4d4178e1634b3819c559d3262",
-    size: 133_690_847,
-    filename: "OpenCode-Browser-Engine-156.0.26.40-windows-arm64.tar.zst",
-};
 
 #[derive(Clone)]
 pub(super) struct Socket(Arc<Async<UnixStream>>);
