@@ -827,6 +827,8 @@ impl AppState {
                     }))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
@@ -845,21 +847,9 @@ impl AppState {
                             ),
                     )
                     .child(
-                        div()
-                            .w(px(34.0))
-                            .h(px(20.0))
+                        gpui_component::switch::Switch::new("restore-switch")
                             .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .when(on, |switch| switch.justify_end())
-                            .p(px(2.0))
-                            .rounded_full()
-                            .bg(if on {
-                                tokens.ring
-                            } else {
-                                tokens.pill_inactive_bg
-                            })
-                            .child(div().size(px(16.0)).rounded_full().bg(tokens.text_primary)),
+                            .checked(on),
                     )
             })
             .collect::<Vec<_>>();

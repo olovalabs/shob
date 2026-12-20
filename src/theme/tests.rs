@@ -382,6 +382,11 @@ fn shob_scheme_is_default_and_overrides_tokens() {
                 (chat.user_foreground, chat.user_background),
                 (tokens.sidebar_muted, tokens.sidebar_item_active),
                 (tokens.primary_btn_fg, tokens.primary_btn_bg),
+                (tokens.control_thumb, tokens.card_bg.blend(tokens.ring)),
+                (
+                    tokens.switch_thumb_off,
+                    tokens.card_bg.blend(tokens.secondary_btn_bg),
+                ),
                 (tokens.block_success, chat.surface),
                 (tokens.block_warning, chat.surface),
                 (tokens.block_failure, chat.surface),

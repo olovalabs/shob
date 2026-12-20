@@ -887,7 +887,7 @@ impl AppState {
             .child(step("volume-down", "Decrease Shob volume", "−", -5))
             .child(gpui_component::slider::Slider::new(&self.volume_slider)
                 .dimensions(px(4.0), px(12.0))
-                .bg(tokens.primary_btn_bg)
+                .bg(tokens.ring)
                 .text_color(tokens.control_thumb))
             .child(step("volume-up", "Increase Shob volume", "+", 5))
     }

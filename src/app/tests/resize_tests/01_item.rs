@@ -951,6 +951,9 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         cx.draw_frame().unwrap();
         assert!(cx.debug_bounds(visible).is_some(), "missing {visible}");
         assert!(cx.debug_bounds(hidden).is_none(), "unexpected {hidden}");
+        if section == "settings-nav-restore" {
+            screenshot(&mut cx, "session-restore.png");
+        }
     }
     cx.run_until_parked();
     cx.simulate_resize(size(px(1200.0), px(1000.0)));
@@ -979,6 +982,7 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     });
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("storage-chart").is_some());
+    screenshot(&mut cx, "storage-usage.png");
     let clear = cx.debug_bounds("clear-saved-data").unwrap();
     cx.simulate_click(clear.center(), Modifiers::default());
     cx.draw_frame().unwrap();
@@ -1309,6 +1313,9 @@ fn acp_settings_grid_collapses_groups_and_routes_row_actions() {
     assert!(cx.debug_bounds("acp-refresh-usage").is_some());
     let card = cx.debug_bounds(name("acp-usage-card", opencode)).unwrap();
     let meter = cx.debug_bounds(name(&format!("acp-usage-meter-{opencode}"), 0)).unwrap();
+    if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+        cx.update(|window, _| window.render_to_image().unwrap().save(PathBuf::from(dir).join("acp-usage.png")).unwrap());
+    }
     assert!(meter.left() > card.left() && meter.right() < card.right());
     for index in [opencode, antigravity, pi] {
         assert!(cx.debug_bounds(name("acp-usage-card", index)).is_some());
@@ -1663,7 +1670,7 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
     let (mut cx, state) = open_app(&mut app);
     for agent_layout in [true, false] {
         cx.update_window_entity(&state, |s, _, cx| {
-            s.theme_preference = ThemePreference::Dark;
+            s.theme_preference = if agent_layout { ThemePreference::Dark } else { ThemePreference::Light };
             s.settings.default_voice_model = Some(crate::speech_models::CATALOG[0].id.clone());
             s.projects[0].sessions[0].kind = if agent_layout {
                 SessionKind::Agent
@@ -1729,7 +1736,9 @@ fn model_picker_opens_above_trigger_and_sets_reasoning() {
                 "medium"
             );
         });
-        if agent_layout && let Some(path) = std::env::var_os("SHOB_MODEL_PICKER_SCREENSHOT") {
+        if let Some(path) = std::env::var_os("SHOB_MODEL_PICKER_SCREENSHOT") {
+            let mut path = PathBuf::from(path);
+            if !agent_layout { path.set_file_name("model-picker-light.png"); }
             cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
         }
         let shelf = cx.debug_bounds("sidebar-shelf");

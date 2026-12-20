@@ -62,6 +62,8 @@ pub struct Theme {
     pub shadow_color: Hsla,
     #[serde(default)]
     pub switch_thumb_off: Option<Hsla>,
+    #[serde(default)]
+    pub switch_track_on: Option<Hsla>,
     pub transparent: Hsla,
 
     pub scrollbar_show: ScrollbarShow,
@@ -221,6 +223,7 @@ impl From<&ThemeColor> for Theme {
             shadow: true,
             shadow_color: gpui::black(),
             switch_thumb_off: None,
+            switch_track_on: None,
             scrollbar_show: ScrollbarShow::default(),
             tile_grid_size: px(8.),
             tile_shadow: true,

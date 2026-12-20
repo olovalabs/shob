@@ -600,7 +600,7 @@ impl AppState {
         tokens: &crate::theme::ThemeTokens,
     ) -> gpui::Div {
         let remaining = 100.0 - window.used_percent;
-        let fill = if remaining <= 10.0 { tokens.block_failure } else if remaining <= 25.0 { tokens.block_warning } else { tokens.block_success };
+        let fill = if remaining <= 10.0 { tokens.block_failure } else if remaining <= 25.0 { tokens.block_warning } else { tokens.ring };
         let until_reset = window.resets_at.map(|reset| reset.saturating_sub(now));
         let pace = until_reset.and_then(|seconds| acp_usage_pace(window, seconds, tokens));
         let dot = pace.as_ref().map_or(fill, |pace| pace.tone);
@@ -617,11 +617,11 @@ impl AppState {
             .child(div().id(("acp-usage-meter", index))
                 .debug_selector(move || format!("acp-usage-meter-{agent_index}-{index}"))
                 .role(gpui::Role::ProgressIndicator).aria_label(window.label.clone()).aria_value(left.clone())
-                .relative().w_full().h(px(8.0)).overflow_hidden().rounded_full().bg(tokens.pill_inactive_bg)
+                .relative().w_full().h(px(8.0)).overflow_hidden().rounded_full().bg(tokens.meter_track())
                 .child(div().h_full().w(relative(remaining as f32 / 100.0)).rounded_full().bg(fill))
                 .when_some(pace.as_ref().filter(|_| remaining > 0.0 && remaining < 100.0), |track, pace| {
                     track.child(div().absolute().top_0().left(relative(pace.expected_remaining as f32 / 100.0))
-                        .ml(px(-4.0)).w(px(8.0)).h_full().flex().justify_center().bg(tokens.card_bg)
+                        .ml(px(-2.0)).w(px(4.0)).h_full().flex().justify_center().bg(tokens.card_bg)
                         .child(div().w(px(2.0)).h_full().rounded_full().bg(pace.tone)))
                 }))
             .child(captions().child(left).when_some(reset, |row, reset| row.child(reset)))
@@ -732,11 +732,8 @@ impl AppState {
             }))
             .child(div().min_w_0().flex_1().text_size(px(14.0))
                 .font_weight(gpui::FontWeight::MEDIUM).child("Show ACP agents in model picker"))
-            .child(div().w(px(34.0)).h(px(20.0)).flex_shrink_0().flex().items_center()
-                .when(enabled, |switch| switch.justify_end())
-                .p(px(2.0)).rounded_full()
-                .bg(if enabled { tokens.ring } else { tokens.pill_inactive_bg })
-                .child(div().size(px(16.0)).rounded_full().bg(tokens.text_primary)));
+            .child(gpui_component::switch::Switch::new("acp-enabled-switch")
+                .flex_shrink_0().checked(enabled));
         let rescan = div()
             .id("refresh-acp-models")
             .debug_selector(|| "refresh-acp-models".into())

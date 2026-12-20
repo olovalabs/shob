@@ -68,11 +68,16 @@ impl AppState {
         let busy = storage.busy || self.clear_data_running;
         let color = |category| match category {
             Category::Scrollback => tokens.block_success,
-            Category::AgentHistory => tokens.ring,
-            Category::Voice => tokens.model_picker_accent,
-            Category::Worktrees | Category::Scratch => tokens.block_warning,
-            Category::Logs | Category::Backups => tokens.block_failure,
-            _ => tokens.text_muted,
+            Category::AgentHistory => tokens.chart_accent,
+            Category::Voice => tokens.chart_contrast,
+            Category::Worktrees => tokens.block_warning,
+            Category::Scratch => tokens.block_warning.blend(tokens.text_primary.opacity(0.4)),
+            Category::Logs => tokens.block_failure,
+            Category::Backups => tokens.block_failure.blend(tokens.text_primary.opacity(0.4)),
+            Category::Workspace => tokens.text_secondary,
+            Category::Settings => tokens.text_primary,
+            Category::Skills => tokens.block_success.blend(tokens.text_primary.opacity(0.4)),
+            Category::Other => tokens.ring,
         };
         div()
             .debug_selector(|| "local-storage-usage".into())
@@ -96,9 +101,9 @@ impl AppState {
                 let total = report.total();
                 card.child(
                     div().debug_selector(|| "storage-chart".into())
-                        .flex().w_full().h(px(12.0)).overflow_hidden().rounded_full().bg(tokens.border_subtle)
+                        .flex().w_full().h(px(8.0)).overflow_hidden().rounded_full().bg(tokens.meter_track())
                         .children(report.usage.iter().filter(|row| row.bytes > 0).map(|row| {
-                            div().h_full().flex_shrink_0().w(relative((row.bytes as f64 / total as f64) as f32))
+                            div().h_full().min_w(px(2.0)).w(relative((row.bytes as f64 / total as f64) as f32))
                                 .bg(color(row.category))
                         })),
                 )

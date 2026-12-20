@@ -791,7 +791,7 @@ impl AppState {
                             .h(px(4.0))
                             .w_full()
                             .rounded_full()
-                            .bg(tokens.pill_inactive_bg)
+                            .bg(tokens.meter_track())
                             .overflow_hidden()
                             .child(
                                 div()

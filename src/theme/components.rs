@@ -74,9 +74,9 @@ pub(crate) fn apply_component_theme(
             $c.description_list_label_foreground = tokens.text_secondary;
             $c.drag_border = tokens.ring;
             $c.drop_target = tokens.ring.opacity(0.16);
-            $c.progress_bar = tokens.primary_btn_bg;
+            $c.progress_bar = tokens.ring;
             $c.skeleton = tokens.text_muted.opacity(0.2);
-            $c.slider_bar = tokens.primary_btn_bg;
+            $c.slider_bar = tokens.ring;
             $c.slider_thumb = tokens.control_thumb;
             $c.switch = tokens.secondary_btn_bg;
             $c.switch_thumb = tokens.control_thumb;
@@ -142,6 +142,7 @@ pub(crate) fn apply_component_theme(
     let previous_highlight = gpui_component::Theme::global(cx).highlight_theme.clone();
     gpui_component::Theme::apply_application_theme(mode, tokens, cx, |component| {
         component.shadow_color = tokens.shadow;
+        component.switch_track_on = Some(tokens.ring);
         component.switch_thumb_off = Some(tokens.switch_thumb_off);
         let c = &mut component.colors;
         map_colors!(c);

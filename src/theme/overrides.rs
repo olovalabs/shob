@@ -139,7 +139,11 @@ impl ThemeTokens {
         self.scrollbar_thumb = scrollbar_thumb(self.text_primary);
         self.scrollbar_thumb_hover = scrollbar_thumb_hover(self.text_primary);
         self.terminal_scrollbar = self.text_secondary;
-        self.switch_thumb_off = self.control_thumb;
+        self.control_thumb = on_color(self.card_bg.blend(self.ring));
+        self.switch_thumb_off = readable(
+            self.text_secondary,
+            self.card_bg.blend(self.secondary_btn_bg),
+        );
     }
 }
 
@@ -248,7 +252,7 @@ ui_fields! {
     shadow: "shadow";
     scrim: "scrim";
     on_scrim: "on.scrim" <- scrim => on_color;
-    control_thumb: "control.thumb" <- primary_btn_bg => on_color;
+    control_thumb: "control.thumb" <- ring => on_color;
     overlay: "overlay" <- scrim => overlay;
     chart_accent: "chart.accent";
     chart_contrast: "chart.contrast";
@@ -424,7 +428,9 @@ impl AppearanceColors {
         {
             t.text_primary = readable(t.text_primary, base.pane_bg.blend(t.pane_bg));
         }
-        if (t.secondary_btn_bg != base.secondary_btn_bg || t.control_thumb != base.control_thumb)
+        if (t.secondary_btn_bg != base.secondary_btn_bg
+            || t.card_bg != base.card_bg
+            || t.control_thumb != base.control_thumb)
             && self
                 .color(
                     "switch.thumb.off",

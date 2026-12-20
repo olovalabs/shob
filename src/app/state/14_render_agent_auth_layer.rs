@@ -464,8 +464,8 @@ impl AppState {
                                     .aria_label("Adjustable reasoning")
                                     .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Adjustable reasoning").build(window, cx))
                                     .child(div().w_full().h(px(6.0)).rounded_full()
-                                        .bg(theme::reasoning::accent()).flex().items_center().justify_center()
-                                        .child(div().size(px(8.0)).rounded_full().bg(gpui::white()))))
+                                        .bg(tokens.model_picker_accent).flex().items_center().justify_center()
+                                        .child(div().size(px(8.0)).rounded_full().bg(tokens.model_picker_bg))))
                             })
                             .when(index < MODEL_PICKER_SHORTCUTS, |row| {
                                 row.child(
@@ -999,7 +999,9 @@ impl AppState {
             let current = current.to_owned();
             (levels, current, label, can_reset)
         };
-        let accent = theme::reasoning::accent();
+        let tokens = self.tokens(cx);
+        let accent = tokens.model_picker_accent;
+        let track_color = tokens.model_picker_bg.blend(tokens.text_primary.opacity(0.12));
         let selected = levels.iter().position(|level| level == &current);
         let active = selected.unwrap_or(0);
         let last = levels.len() - 1;
@@ -1088,7 +1090,7 @@ impl AppState {
                             size(width, radius * 2.0),
                         );
                         window.paint_quad(
-                            gpui::fill(track, theme::reasoning::track())
+                            gpui::fill(track, track_color)
                                 .corner_radii(radius),
                         );
                         if stop > 0.0 && (last != 0 || selected.is_some()) {
@@ -1138,9 +1140,9 @@ impl AppState {
                             .items_center()
                             .justify_center()
                             .child(div().size(px(4.0)).rounded_full().bg(if fraction(index) < stop {
-                                gpui::white().opacity(0.36)
+                                tokens.model_picker_bg.opacity(0.65)
                             } else {
-                                gpui::white().opacity(0.25)
+                                tokens.text_primary.opacity(0.35)
                             }))
                     }))
                     .child(
@@ -1152,7 +1154,9 @@ impl AppState {
                             .top_0()
                             .size(px(31.0))
                             .rounded_full()
-                            .bg(gpui::white()),
+                            .border_1()
+                            .border_color(tokens.text_primary.opacity(0.22))
+                            .bg(tokens.control_thumb),
                     ),
             )
             .on_mouse_down(
@@ -1180,11 +1184,11 @@ impl AppState {
             .flex_shrink_0()
             .px(px(13.0))
             .h(px(MODEL_PICKER_EFFORT_HEIGHT))
-            .bg(theme::reasoning::surface())
+            .bg(tokens.model_picker_bg)
             .pt(px(6.0))
             .gap(px(5.0))
             .border_t_1()
-            .border_color(theme::reasoning::pill())
+            .border_color(tokens.card_border)
             .flex()
             .flex_col()
             .child(
@@ -1197,7 +1201,7 @@ impl AppState {
                     .when(!acp, |row| row.child(
                         button(
                             "icons/effort-bolt.svg",
-                            if chat.fast_mode { accent } else { theme::reasoning::secondary() },
+                            if chat.fast_mode { accent } else { tokens.text_secondary },
                         )
                         .id(("picker-fast-mode", pane_id))
                         .cursor_pointer()
@@ -1223,11 +1227,11 @@ impl AppState {
                             .text_center()
                             .truncate()
                             .text_size(px(15.0))
-                            .text_color(theme::reasoning::label())
+                            .text_color(accent)
                             .child(label),
                     )
                     .child(
-                        button("icons/effort-reset.svg", theme::reasoning::secondary())
+                        button("icons/effort-reset.svg", tokens.text_secondary)
                             .id(("picker-effort-reset", pane_id))
                             .debug_selector(|| "model-effort-reset".into())
                             .opacity(if can_reset { 1.0 } else { 0.55 })
