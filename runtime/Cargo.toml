@@ -95,16 +95,16 @@ split-debuginfo = "off"
 opt-level = 3
 codegen-units = 16
 
-# Keep the desktop cdylib build within the memory available on hosted runners.
+# Optimize the bundled addon for size without cross-crate LTO's peak memory on hosted runners.
 [profile.desktop]
 inherits = "release"
-opt-level = 1
+opt-level = "s"
 lto = "off"
-codegen-units = 16
+codegen-units = 8
 
 [profile.desktop.package."*"]
-opt-level = 1
-codegen-units = 16
+opt-level = "s"
+codegen-units = 8
 
 [profile.local]
 inherits = "release"

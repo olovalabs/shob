@@ -27,7 +27,7 @@ const result = await Bun.build({
 	splitting: true,
 	// Same-named facade chunks can have identical contents; include their source directories.
 	naming: { chunk: "chunks/[dir]/[name]-[hash].[ext]" },
-	minify: { identifiers: true, keepNames: true },
+	minify: { identifiers: true, whitespace: true, keepNames: true },
 	plugins: [createJsonParsePlugin(), await createLegacyPiVirtualModulePlugin()],
 	compile: {
 		outfile,

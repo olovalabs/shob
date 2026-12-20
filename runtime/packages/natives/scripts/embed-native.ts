@@ -8,7 +8,7 @@ export async function embeddedAddonFiles(library: string): Promise<Record<string
 	const filename = `shob_natives.${platformTag}.node`;
 	const bytes = await readFile(library);
 	const hash = Bun.hash.xxHash64(bytes).toString(16).padStart(16, "0");
-	const frame = await Bun.zstdCompress(bytes, { level: 19 });
+	const frame = await Bun.zstdCompress(bytes, { level: 21 });
 	const manifest = `import zstdPath from ${JSON.stringify(`./${filename}.zst`)} with { type: "file" };
 export const embeddedAddon = {
 	platformTag: ${JSON.stringify(platformTag)},

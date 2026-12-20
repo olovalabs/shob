@@ -131,7 +131,12 @@ fn bundle_shob_worker() {
         "Invalid desktop worker. {BUILD}"
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let archive = out.join("shob-worker.zst");
+    let level = if env::var("PROFILE").as_deref() == Ok("release") {
+        19
+    } else {
+        3
+    };
+    let archive = out.join(format!("shob-worker-{level}.zst"));
     let verified = |reader: &mut dyn Read| -> io::Result<bool> {
         let mut hash = Sha256::new();
         let bytes = io::copy(&mut reader.take(size + 1), &mut hash)?;
@@ -145,11 +150,6 @@ fn bundle_shob_worker() {
     );
     if !verify_archive(&archive).unwrap_or(false) {
         let mut staged = tempfile::NamedTempFile::new_in(&out).unwrap();
-        let level = if env::var("PROFILE").as_deref() == Ok("release") {
-            15
-        } else {
-            3
-        };
         use std::io::Seek;
         worker.rewind().unwrap();
         zstd::stream::copy_encode(worker, &mut staged, level).expect("Compress desktop worker");
