@@ -10,7 +10,7 @@ use gpui_component::text::{FencedBlock, TextViewStyle};
 const SLIDES: &str =
     "Use a fenced `carousel` block with `<!-- slide -->` on its own line between Markdown slides.";
 
-fn requested_formats(prompt: &str) -> (bool, bool) {
+fn requested_formats(prompt: &str) -> (bool, bool, bool) {
     use std::sync::LazyLock;
     static CHART: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"(?i)\b(shob-chart|(?:interactive|stacked)(?: bar)? charts?)\b").unwrap()
@@ -18,16 +18,23 @@ fn requested_formats(prompt: &str) -> (bool, bool) {
     static CAROUSEL: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"(?i)\b(carousel|slide deck|markdown slides|multi-slide)\b").unwrap()
     });
-    (CHART.is_match(prompt), CAROUSEL.is_match(prompt))
+    static DIAGRAM: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(mermaid|diagrams?|flow[ -]?charts?)\b").unwrap()
+    });
+    (
+        CHART.is_match(prompt),
+        CAROUSEL.is_match(prompt),
+        DIAGRAM.is_match(prompt),
+    )
 }
 
 pub(crate) fn requests_format(prompt: &str) -> bool {
-    requested_formats(prompt) != (false, false)
+    requested_formats(prompt) != (false, false, false)
 }
 
 pub(crate) fn prompt_suffix(prompt: &str, bot: Option<&Arc<str>>) -> Option<Arc<str>> {
-    let (chart, slides) = requested_formats(prompt);
-    if !chart && !slides && bot.is_none() {
+    let (chart, slides, diagram) = requested_formats(prompt);
+    if !chart && !slides && !diagram && bot.is_none() {
         static MEDIA: std::sync::LazyLock<Arc<str>> =
             std::sync::LazyLock::new(|| media::INSTRUCTIONS.into());
         return Some(MEDIA.clone());
@@ -38,6 +45,7 @@ pub(crate) fn prompt_suffix(prompt: &str, bot: Option<&Arc<str>>) -> Option<Arc<
         Some(media::INSTRUCTIONS),
         chart.then_some(artifact::INSTRUCTIONS),
         slides.then_some(SLIDES),
+        diagram.then_some("For diagrams, use fenced `mermaid` Markdown with `flowchart TD` or `flowchart LR` and simple boxes linked by -->, or a simple sequenceDiagram. Keep flowcharts layered without cycles, skipped layers, subgraphs or styling."),
     ]
     .into_iter()
     .flatten()
@@ -120,6 +128,8 @@ mod tests {
                     .starts_with(&*bot)
             );
         }
+        let diagram = prompt_suffix("Draw an architecture diagram", None).unwrap();
+        assert!(diagram.contains("mermaid") && !diagram.contains("shob-chart"));
         let chart = prompt_suffix("Show an interactive bar chart", None).unwrap();
         assert!(chart.contains("shob-chart") && !chart.contains("carousel"));
         let slides = prompt_suffix("Create a slide deck", None).unwrap();

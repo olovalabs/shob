@@ -11,7 +11,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    ActiveTheme, Sizable, WindowExt,
+    ActiveTheme, IconName, Sizable, WindowExt,
     button::{Button, ButtonVariants},
     text::{FencedBlock, TextViewStyle},
 };
@@ -21,13 +21,13 @@ pub(super) const LANGUAGE: &str = "mermaid";
 const MAX_SOURCE_BYTES: usize = 8 * 1024;
 const MAX_SVG_BYTES: usize = 256 * 1024;
 const MAX_IMAGE_SIDE: f32 = 1280.0;
-const PREVIEW_HEIGHT: f32 = 208.0;
 
 #[derive(Debug)]
 struct Diagram {
     id: usize,
     source: SharedString,
     svg: Arc<str>,
+    height: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,10 +50,12 @@ impl DiagramColors {
             ".node, .label {{ fill: #{:06x}; fill-opacity: {}; }}
              .node {{ stroke: #{:06x}; stroke-opacity: {}; }}
              .line {{ stroke: #{line:06x}; stroke-opacity: {opacity}; }}
-             .arrow {{ fill: #{line:06x}; fill-opacity: {opacity}; }}
+             .arrow {{ fill: #{:06x}; fill-opacity: {}; }}
              text {{ fill: #{:06x}; fill-opacity: {}; }}",
             rgb(self.fill),
             self.fill.a,
+            rgb(self.border),
+            self.border.a,
             rgb(self.border),
             self.border.a,
             rgb(self.ink),
@@ -105,16 +107,17 @@ impl Preview {
 }
 
 pub(super) fn parse(source: &str) -> Option<Arc<dyn FencedBlock>> {
-    let svg = render_svg(source)?;
+    let (svg, height) = render_svg(source)?;
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
     Some(Arc::new(Diagram {
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         source: source.into(),
         svg: svg.into(),
+        height: (height as f32 + 16.0).clamp(144.0, 400.0),
     }))
 }
 
-fn render_svg(source: &str) -> Option<String> {
+fn render_svg(source: &str) -> Option<(String, i32)> {
     if source.len() > MAX_SOURCE_BYTES
         || source.lines().count() > 96
         || source.trim_start().starts_with("---")
@@ -128,13 +131,12 @@ fn render_svg(source: &str) -> Option<String> {
 fn rasterize(svg: &str, colors: DiagramColors) -> Option<Arc<RenderImage>> {
     static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
         let mut db = usvg::fontdb::Database::new();
-        db.load_font_data(include_bytes!("../../assets/fonts/IBMPlexSans-Regular.ttf").to_vec());
-        db.set_sans_serif_family("IBM Plex Sans");
+        db.load_font_data(include_bytes!("../../assets/fonts/Lilex-Regular.ttf").to_vec());
         Arc::new(db)
     });
     let options = usvg::Options {
         style_sheet: Some(colors.style_sheet()),
-        font_family: "IBM Plex Sans".into(),
+        font_family: "Lilex".into(),
         fontdb: FONTS.clone(),
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
@@ -161,9 +163,61 @@ fn rasterize(svg: &str, colors: DiagramColors) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new([frame])))
 }
 
+fn open_diagram(image: Arc<RenderImage>, window: &mut Window, cx: &mut App) {
+    let size = image.size(0);
+    let aspect = u32::from(size.width) as f32 / u32::from(size.height) as f32;
+    window.open_dialog(cx, move |dialog, window, _| {
+        let viewport = window.viewport_size();
+        let padding = px(12.);
+        let frame = padding * 2. + px(2.);
+        let header = px(28.);
+        let gap = px(6.);
+        let chrome = frame + header + gap;
+        // The dialog slides down 30 px from its initial margin.
+        let slide = px(30.);
+        let max_width = (viewport.width - px(48.) - frame).clamp(px(1.), px(1174.));
+        let max_height = (viewport.height - slide * 2. - chrome).max(px(1.));
+        let width = max_width.min((max_height * aspect).max(px(240.)));
+        let height = max_height.min((width / aspect).max(px(80.)));
+        dialog
+            .close_button(false)
+            .p(padding)
+            .gap(gap)
+            .width(width + frame)
+            .margin_top(((viewport.height - height - chrome) / 2. - slide).max(px(0.)))
+            .title(
+                div()
+                    .debug_selector(|| "mermaid-header".into())
+                    .h(header)
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_sm()
+                    .child("Mermaid diagram")
+                    .child(
+                        Button::new("close-diagram")
+                            .small()
+                            .ghost()
+                            .size(header)
+                            .icon(IconName::Close)
+                            .tooltip("Close (Esc)")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "mermaid-expanded".into())
+                    .w_full()
+                    .h(height)
+                    .child(img(image.clone()).size_full()),
+            )
+    });
+}
+
 impl FencedBlock for Diagram {
     fn estimated_height(&self) -> f32 {
-        PREVIEW_HEIGHT + 55.0
+        self.height + 55.0
     }
 
     fn render(&self, style: &TextViewStyle, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -192,7 +246,7 @@ impl FencedBlock for Diagram {
         let show_source = preview.show_source;
         let finished = preview.finished;
         let image = preview.image.as_ref().filter(|_| !show_source).cloned();
-        let expand = image.is_some().then(|| state.clone());
+        let expand = image.clone();
         let source = self.source.clone();
         let mono = cx.theme().mono_font_family.clone();
         div()
@@ -241,7 +295,7 @@ impl FencedBlock for Diagram {
                                     }),
                             ),
                     )
-                    .when_some(expand, |header, preview| {
+                    .when_some(expand, |header, image| {
                         header.child(
                             div().debug_selector(|| "mermaid-expand".into()).child(
                                 Button::new("mermaid-expand")
@@ -249,32 +303,7 @@ impl FencedBlock for Diagram {
                                     .ghost()
                                     .label("Expand diagram")
                                     .on_click(move |_, window, cx| {
-                                        let preview = preview.clone();
-                                        window.open_dialog(cx, move |dialog, window, cx| {
-                                            let viewport = window.viewport_size();
-                                            let image = preview.read(cx).image.clone();
-                                            dialog
-                                                .title("Mermaid diagram")
-                                                .width(
-                                                    (viewport.width - px(64.0))
-                                                        .clamp(px(240.0), px(1200.0)),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            "mermaid-expanded".into()
-                                                        })
-                                                        .when_some(image, |body, image| {
-                                                            body.child(
-                                                                img(image)
-                                                                    .w_full()
-                                                                    .h((viewport.height
-                                                                        - px(160.0))
-                                                                    .max(px(100.0))),
-                                                            )
-                                                        }),
-                                                )
-                                        });
+                                        open_diagram(image.clone(), window, cx);
                                     }),
                             ),
                         )
@@ -289,7 +318,7 @@ impl FencedBlock for Diagram {
                             }),
                     ),
             )
-            .child(div().w_full().h(px(PREVIEW_HEIGHT)).child(if show_source {
+            .child(div().w_full().h(px(self.height)).child(if show_source {
                 div()
                     .id("mermaid-source")
                     .debug_selector(|| "mermaid-source".into())
@@ -344,7 +373,7 @@ mod tests {
             "flowchart LR\n  A[Build] --> B[Check]",
             "sequenceDiagram\n  A->>B: Run checks",
         ] {
-            let svg = render_svg(source).expect("supported diagram");
+            let (svg, _) = render_svg(source).expect("supported diagram");
             assert!(svg.contains("<text"), "SVG needs native text labels");
             let mut palette = colors();
             let borders = [(0xff00ff, [255, 0, 255, 255]), (0xff0000, [0, 0, 255, 255])];
@@ -361,7 +390,7 @@ mod tests {
 
     #[test]
     fn mermaid_preserves_branch_labels_aliases_and_literal_text() {
-        let flow = render_svg(
+        let (flow, _) = render_svg(
             "graph TD; A[Build & check]-->B{Ready?}; B -->|yes| C([Ship]); B -.->|no| D[<Retry>]",
         )
         .unwrap();
@@ -370,7 +399,7 @@ mod tests {
         }
         assert_eq!(flow.matches("Ready?").count(), 1);
         assert!(rasterize(&flow, colors()).is_some());
-        let sequence = render_svg(
+        let (sequence, _) = render_svg(
             "sequenceDiagram\nparticipant A as Client\nA->>B: Send <request>\nB-->>A: OK",
         )
         .unwrap();
@@ -380,12 +409,28 @@ mod tests {
     }
 
     #[test]
+    fn mermaid_grouped_branches_match_individual_connections() {
+        for direction in ["TD", "BT", "LR", "RL"] {
+            let grouped = format!("graph {direction}; A & B & C --> Hub --> D & E & F & G");
+            let separate = format!(
+                "graph {direction}; A; B; C; A --> Hub; B --> Hub; C --> Hub; Hub --> D; Hub --> E; Hub --> F; Hub --> G"
+            );
+            assert_eq!(
+                render_svg(&grouped).unwrap(),
+                render_svg(&separate).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn mermaid_rejects_unbounded_source_and_source_configuration() {
         for source in [
             "not a diagram".to_owned(),
             "flowchart TD\nA --> B\nB --> A".to_owned(),
             "flowchart LR\nA --> B\nsubgraph Other\nC --> D\nend".to_owned(),
             "flowchart LR\nA --> B[unfinished".to_owned(),
+            "flowchart TD\nA & --> B".to_owned(),
+            "flowchart TD\nA --> B &".to_owned(),
             "sequenceDiagram\nA->>B: hello\nloop again\nend".to_owned(),
             "graph LR\nA".to_owned() + &"-->B-->A".repeat(50),
             "pie\n\"Work\" : 1".to_owned(),

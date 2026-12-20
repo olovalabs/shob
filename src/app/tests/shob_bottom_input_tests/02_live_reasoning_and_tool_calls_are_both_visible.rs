@@ -1674,7 +1674,7 @@ fn mermaid_reply_opens_a_larger_diagram_from_the_transcript() {
         s.set_chat_mode(pane_id, true, window, cx);
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
         chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant,
-            "Here's the review flow.\n\n```mermaid\nflowchart LR\n  A[Open PR] --> B{Checks pass?}\n  B -->|Yes| C[Merge]\n  B -->|No| D[Revise]\n```\n".into(),
+            "Session architecture\n\n```mermaid\nflowchart TD\n  A[Shob Desktop] & B[Remote Desktop] & C[Mobile / Browser] --> D[Shob Session Daemon]\n  D --> E[Terminal PTYs] & F[Agent Runtime Workers] & G[Session Storage] & H[Status Bus]\n```\n".into(),
         )));
         chat.notify_content(cx);
     });
@@ -1693,8 +1693,24 @@ fn mermaid_reply_opens_a_larger_diagram_from_the_transcript() {
     capture_chat_test(&mut cx, "shob-mermaid-inline.png");
     cx.simulate_click(expand.center(), Modifiers::none());
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("mermaid-expanded").is_some());
-    capture_chat_test(&mut cx, "shob-mermaid-expanded.png");
+    cx.background_executor.advance_clock(std::time::Duration::from_millis(300));
+    for (width, height, name) in [
+        (1422., 980., "shob-mermaid-expanded.png"),
+        (820., 360., "shob-mermaid-short.png"),
+        (460., 640., "shob-mermaid-narrow.png"),
+    ] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        cx.draw_frame().unwrap();
+        let header = cx.debug_bounds("mermaid-header").unwrap();
+        let diagram = cx.debug_bounds("mermaid-expanded").unwrap();
+        assert!((diagram.center().x - px(width / 2.)).abs() <= px(1.));
+        assert!((header.top() + diagram.bottom() - px(height)).abs() <= px(2.));
+        assert!(header.top() > px(12.) && diagram.bottom() < px(height - 12.));
+        capture_chat_test(&mut cx, name);
+    }
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("mermaid-expanded").is_none());
 }
 
 #[test]

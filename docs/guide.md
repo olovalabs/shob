@@ -71,7 +71,7 @@ Click an image or video to open a larger preview that fits the window. **Esc**, 
 
 ### Charts and diagrams
 
-Desktop agent chat renders supported `shob-chart` blocks as interactive charts and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and slide selections are temporary. Simple Mermaid flowcharts and sequence diagrams open as expandable previews rendered locally without JavaScript. Unsupported diagrams remain readable as source.
+Desktop agent chat renders supported `shob-chart` blocks as interactive charts and `carousel` blocks as Markdown slides separated by `<!-- slide -->` on its own line. The source is saved with the reply; chart and slide selections are temporary. Fenced `mermaid` blocks show simple layered flowcharts and sequence diagrams inline, with options to expand the diagram or copy its source. Use `&` to group branches, for example `A & B --> Hub --> C & D` under `flowchart TD`. Rendering is local, without JavaScript. Unsupported diagrams remain readable as source.
 
 The built-in desktop agent can edit by line against a complete file read. If the file changed since that read, the agent must read it again. When a language server is already running for the project, successful file edits can report new diagnostics. No diagnostics is not proof that the code passes tests.
 

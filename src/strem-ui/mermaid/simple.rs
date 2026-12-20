@@ -16,6 +16,7 @@ struct Node<'a> {
     label: &'a str,
     shape: Shape,
     rank: usize,
+    rail: Option<i32>,
     x: i32,
     y: i32,
 }
@@ -76,6 +77,7 @@ impl<'a> Graph<'a> {
                 label: id,
                 shape: Shape::Box,
                 rank: 0,
+                rail: None,
                 x: 0,
                 y: 0,
             });
@@ -124,8 +126,21 @@ impl<'a> Graph<'a> {
         self.node(id, None)
     }
 
+    fn group(&mut self, line: &mut &'a str) -> Option<smallvec::SmallVec<[usize; 4]>> {
+        let mut nodes = smallvec::smallvec![self.flow_node(line)?];
+        while let Some(rest) = line.strip_prefix('&') {
+            *line = rest;
+            let index = self.flow_node(line)?;
+            if nodes.contains(&index) {
+                return None;
+            }
+            nodes.push(index);
+        }
+        Some(nodes)
+    }
+
     fn flow(&mut self, mut line: &'a str) -> Option<()> {
-        let mut from = self.flow_node(&mut line)?;
+        let mut from = self.group(&mut line)?;
         while !line.is_empty() {
             let arrow = ["-->", "-.->", "==>", "---", "--"]
                 .into_iter()
@@ -142,8 +157,12 @@ impl<'a> Graph<'a> {
             } else {
                 ""
             };
-            let to = self.flow_node(&mut line)?;
-            self.edge(from, to, text, arrow)?;
+            let to = self.group(&mut line)?;
+            for &a in &from {
+                for &b in &to {
+                    self.edge(a, b, text, arrow)?;
+                }
+            }
             from = to;
         }
         Some(())
@@ -202,37 +221,53 @@ impl<'a> Graph<'a> {
         }
         let last = self.nodes.iter().map(|n| n.rank).max()?;
         let horizontal = matches!(direction, "LR" | "RL");
-        let lane = if horizontal {
-            112
-        } else {
-            (width + 36).max(gap * 2)
+        let lane = |node: &Node| {
+            if horizontal {
+                112
+            } else {
+                (node.width() + 48).max(gap * 2)
+            }
         };
         let mut span = 0;
         let mut depth = 12;
+        let spacing = if horizontal { gap } else { 88 };
         for rank in 0..=last {
             let layer = self.nodes.iter().filter(|node| node.rank == rank);
-            let count = layer.clone().count() as i32;
+            let breadth = layer.clone().map(lane).sum::<i32>();
             let size = if horizontal {
                 layer.map(Node::width).max()?
             } else {
                 68
             };
-            span = span.max(count * lane);
-            for (i, node) in self
-                .nodes
-                .iter_mut()
-                .filter(|node| node.rank == rank)
-                .enumerate()
-            {
+            span = span.max(breadth);
+            let mut offset = -breadth / 2;
+            // A shared rail must not imply connections between unrelated nodes.
+            let mut edges = self
+                .edges
+                .iter()
+                .filter(|e| self.nodes[e.from].rank == rank);
+            let rail = edges.next().and_then(|first| {
+                (first.label.is_empty()
+                    && edges
+                        .clone()
+                        .all(|e| e.label.is_empty() && e.arrow == first.arrow)
+                    && (edges.clone().all(|e| e.from == first.from)
+                        || edges.all(|e| e.to == first.to)))
+                .then_some(depth + size + spacing / 2)
+            });
+            for node in self.nodes.iter_mut().filter(|node| node.rank == rank) {
                 node.x = depth + size / 2;
-                node.y = (2 * i as i32 + 1 - count) * lane / 2;
+                node.rail = rail;
+                node.y = offset + lane(node) / 2;
+                offset += lane(node);
             }
-            depth += size + if horizontal { gap } else { 56 };
+            depth += size + spacing;
         }
-        depth += 12 - if horizontal { gap } else { 56 };
+        depth += 12 - spacing;
         for node in &mut self.nodes {
             if matches!(direction, "BT" | "RL") {
                 node.x = depth - node.x;
+                node.rail = node.rail.map(|mid| depth - mid);
             }
             node.y += span / 2;
             if !horizontal {
@@ -260,7 +295,7 @@ fn text(svg: &mut String, x: i32, y: i32, label: &str) {
     svg.push_str("</text>");
 }
 
-pub(super) fn render(source: &str) -> Option<String> {
+pub(super) fn render(source: &str) -> Option<(String, i32)> {
     let mut lines = source
         .lines()
         .map(str::trim)
@@ -309,7 +344,7 @@ pub(super) fn render(source: &str) -> Option<String> {
         return None;
     }
     let mut svg = format!(
-        "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' font-family='IBM Plex Sans' font-size='15' text-anchor='middle'><defs><marker id='arrow' markerWidth='8' markerHeight='8' refX='7' refY='4' orient='auto'><path d='M0 0L7 4L0 8Z' class='arrow'/></marker></defs>"
+        "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' font-family='Lilex' font-size='15' text-anchor='middle'><defs><marker id='arrow' markerUnits='userSpaceOnUse' markerWidth='12' markerHeight='12' refX='11' refY='6' orient='auto'><path d='M0 0L11 6L0 12Z' class='arrow'/></marker></defs>"
     );
     for node in &graph.nodes {
         let (x, y) = (node.x, node.y);
@@ -321,7 +356,7 @@ pub(super) fn render(source: &str) -> Option<String> {
                 "<path d='M{x} 52V{h}' class='line' stroke-dasharray='4 4'/>"
             );
         }
-        svg.push_str("<g class='node' stroke-width='1.6'>");
+        svg.push_str("<g class='node' stroke-width='1'>");
         if node.shape == Shape::Decision {
             let _ = write!(
                 svg,
@@ -329,12 +364,13 @@ pub(super) fn render(source: &str) -> Option<String> {
                 y - 34
             );
         } else {
-            let radius = if node.shape == Shape::Round { 20 } else { 6 };
+            let radius = if node.shape == Shape::Round { 30 } else { 0 };
+            let height = if sequence { 40 } else { 60 };
             let _ = write!(
                 svg,
-                "<rect x='{}' y='{}' width='{width}' height='40' rx='{radius}'/>",
+                "<rect x='{}' y='{}' width='{width}' height='{height}' rx='{radius}'/>",
                 x - half,
-                y - 20
+                y - height / 2
             );
         }
         svg.push_str("</g>");
@@ -353,7 +389,7 @@ pub(super) fn render(source: &str) -> Option<String> {
             x += sign * (a.width() / 2);
             u -= sign * (b.width() / 2);
         } else {
-            let height = |n: &Node| if n.shape == Shape::Decision { 34 } else { 20 };
+            let height = |n: &Node| if n.shape == Shape::Decision { 34 } else { 30 };
             let sign = (v - y).signum();
             y += sign * height(a);
             v -= sign * height(b);
@@ -364,11 +400,18 @@ pub(super) fn render(source: &str) -> Option<String> {
         } else {
             (x, my, u, my)
         };
-        let stroke = if edge.arrow == "==>" { 3 } else { 2 };
-        let _ = write!(
-            svg,
-            "<path d='M{x} {y}C{p} {q} {r} {s} {u} {v}' fill='none' class='line' stroke-width='{stroke}'"
-        );
+        let stroke = if edge.arrow == "==>" { 3 } else { 1 };
+        let _ = write!(svg, "<path d='M{x} {y}");
+        if let Some(mid) = a.rail {
+            if horizontal {
+                let _ = write!(svg, "H{mid}V{v}H{u}");
+            } else {
+                let _ = write!(svg, "V{mid}H{u}V{v}");
+            }
+        } else {
+            let _ = write!(svg, "C{p} {q} {r} {s} {u} {v}");
+        }
+        let _ = write!(svg, "' fill='none' class='line' stroke-width='{stroke}'");
         if edge.arrow != "---" {
             svg.push_str(" marker-end='url(#arrow)'");
         }
@@ -389,5 +432,5 @@ pub(super) fn render(source: &str) -> Option<String> {
         }
     }
     svg.push_str("</svg>");
-    (svg.len() <= MAX_SVG_BYTES).then_some(svg)
+    (svg.len() <= MAX_SVG_BYTES).then_some((svg, h))
 }
