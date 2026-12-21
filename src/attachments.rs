@@ -142,7 +142,9 @@ fn attachment_from_token(token: &str) -> Option<AttachedFile> {
 
 /// The initial selection resolves legitimate symlinks. Reject replacements
 /// (including FIFOs) on the actual handle used to probe, preview or send.
-fn open_image_file(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), &'static str> {
+pub(crate) fn open_image_file(
+    path: &Path,
+) -> Result<(std::fs::File, std::fs::Metadata), &'static str> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
