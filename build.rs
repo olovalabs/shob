@@ -39,10 +39,14 @@ fn main() {
         let patch = env!("CARGO_PKG_VERSION_PATCH");
         let resource =
             std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("shob.rc");
+        // GPUI Kit leaves Common Controls v6 (TaskDialogIndirect) to the host.
+        let manifest = "components/gpui/resources/windows/gpui.manifest.xml";
+        println!("cargo:rerun-if-changed={manifest}");
         std::fs::write(
             &resource,
             format!(
-                r#"1 VERSIONINFO
+                r#"1 24 "{manifest}"
+1 VERSIONINFO
 FILEVERSION {major},{minor},{patch},0
 PRODUCTVERSION {major},{minor},{patch},0
 FILEOS 0x40004L
