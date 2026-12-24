@@ -64,8 +64,10 @@ export {
 	BTW_INJECT_MESSAGE_TYPE,
 } from "./transcript/messages";
 import { calculateContextTokens } from "@shob/agent-core/compaction";
+import { ContextCheckpoints } from "@shob/agent-core/compaction/context-history";
 import {
 	invalidateMessageCache,
+	isEstimateCacheable,
 	registerMessageCacheInvalidator,
 } from "@shob/agent-core/compaction/message-cache";
 import { convertMessageToLlm } from "@shob/agent-core/compaction/messages";
@@ -1628,7 +1630,8 @@ function convertOneCached(
 			if (details?.bodyRichText !== undefined || details?.argsRichText !== undefined) key = projection;
 		}
 	}
-	const cached = convertCache.get(m);
+	const settled = isEstimateCacheable(m);
+	const cached = settled ? convertCache.get(m) : undefined;
 	if (cached !== undefined && cached.interruptedNext === interruptedNext && cached.projection === key) {
 		return cached.fragment;
 	}
@@ -1637,8 +1640,14 @@ function convertOneCached(
 		copyPerCallContextMessage(message, m);
 		copySideRequestStart(message, m);
 	}
-	convertCache.set(m, { interruptedNext, projection: key, fragment });
+	if (settled) convertCache.set(m, { interruptedNext, projection: key, fragment });
 	return fragment;
+}
+
+/** Session-owned index for histories rebuilt by context hooks. Never pin stowed message payloads. */
+export class ReplayHistory {
+	readonly checkpoints = new ContextCheckpoints();
+	previous?: WeakRef<ConvertArrayMemo>;
 }
 
 /** A turn the user wrote: a user message, or a user-initiated custom prompt (`/skill:`, collab). */
@@ -1665,26 +1674,32 @@ export function isUserAuthoredMessage(message: AgentMessage): boolean {
  * {@link convertMessageAt}; it stays separate so the index mapping `/context`
  * needs adds no cost here.
  */
-export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator?: SecretObfuscator): Message[] {
+export function convertToLlm(
+	messages: AgentMessage[],
+	model?: Model,
+	obfuscator?: SecretObfuscator,
+	history?: ReplayHistory,
+): Message[] {
 	const projection = obfuscator?.projectionKey;
 	const len = messages.length;
 	const includeInterruptedThinking = model !== undefined && readerIncludesThinking(model);
 	const supportsVideoRead =
 		model?.compat !== undefined && "supportsVideoRead" in model.compat && model.compat.supportsVideoRead === true;
 	const memo = convertArrayCache.get(messages);
-	const reusable =
-		memo !== undefined &&
-		memo.generation === convertGeneration &&
-		memo.projection === projection &&
-		memo.includeInterruptedThinking === includeInterruptedThinking &&
-		memo.supportsVideoRead === supportsVideoRead;
+	const compatible = (entry: ConvertArrayMemo | undefined): entry is ConvertArrayMemo =>
+		entry !== undefined &&
+		entry.generation === convertGeneration &&
+		entry.projection === projection &&
+		entry.includeInterruptedThinking === includeInterruptedThinking &&
+		entry.supportsVideoRead === supportsVideoRead;
+	const reusable = compatible(memo);
 	const tail = len > 0 ? messages[len - 1] : undefined;
 
 	// Exact-repeat: same array, same length, same trailing identity → reuse the
 	// outer array. The tail-identity check rejects the streaming snapshot swap
 	// (partial → settled trailing keeps array identity/length but mints a fresh
 	// tail), so a settled tail never reads a stale mid-stream fragment.
-	if (reusable && memo.length === len && tail === memo.tail) {
+	if (reusable && memo.length === len && tail === memo.tail && (!tail || isEstimateCacheable(tail))) {
 		return memo.output;
 	}
 
@@ -1698,6 +1713,7 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 	let out: Message[];
 	let start: number;
 	const voice: VoiceScope = { open: false };
+	let index: ContextCheckpoints | undefined;
 	if (
 		reusable &&
 		len > memo.length &&
@@ -1708,6 +1724,26 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 		out = memo.output.slice(0, memo.prefixOutputLen);
 		start = memo.length - 1;
 		voice.open = memo.prefixVoiceOpen;
+	} else if (history && ContextCheckpoints.accepts(len)) {
+		index = history.checkpoints;
+		const previous = history.previous?.deref();
+		const matched = index.resume(messages, true);
+		if (matched && compatible(previous)) {
+			start = matched;
+			// Restore both the variable-width projection and the voice scope at the cut.
+			const checkpoint = index.checkpoint(start);
+			voice.open = checkpoint % 2 === 1;
+			out = previous.output.slice(0, Math.floor(checkpoint / 2));
+			if (start === len) {
+				const next = { ...previous, output: out };
+				convertArrayCache.set(messages, next);
+				history.previous = new WeakRef(next);
+				return out;
+			}
+		} else {
+			start = 0;
+			out = [];
+		}
 	} else {
 		out = [];
 		start = 0;
@@ -1726,12 +1762,13 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 		}
 		const fragment = convertMessageAt(messages, i, includeInterruptedThinking, voice, convert, supportsVideoRead);
 		for (const msg of fragment) out.push(msg);
+		index?.record(i, out.length * 2 + Number(voice.open));
 	}
 	if (len === 0) prefixOutputLen = 0;
 
 	// Record for the next call's shortcuts. `out` is a fresh array (slice or new),
 	// so a prior caller holding the previous memo output never sees it grow.
-	convertArrayCache.set(messages, {
+	const next: ConvertArrayMemo = {
 		generation: convertGeneration,
 		projection,
 		includeInterruptedThinking,
@@ -1741,6 +1778,11 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 		tail,
 		prefixOutputLen,
 		prefixVoiceOpen,
-	});
+	};
+	convertArrayCache.set(messages, next);
+	if (index && history) {
+		index.commit(start, len);
+		history.previous = new WeakRef(next);
+	}
 	return out;
 }

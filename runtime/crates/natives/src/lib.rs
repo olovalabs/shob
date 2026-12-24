@@ -32,8 +32,10 @@ pub mod block;
 mod bundled_libc;
 pub mod chromium;
 pub mod clipboard;
+pub mod codex_prefix;
 pub mod console_input;
 pub mod console_threads;
+pub mod context_history;
 pub mod crash_handler;
 #[cfg(target_os = "linux")]
 mod dbus_rt;

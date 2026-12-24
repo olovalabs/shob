@@ -23,6 +23,7 @@ import * as natives from "@shob/natives";
 import { isRecord, materializeString, stringifyJson } from "@shob/utils";
 import { LRUCache } from "@shob/utils/lru";
 import * as snapcompact from "@shob/snapcompact";
+import { ContextCheckpoints } from "./compaction/context-history";
 import { isEstimateCacheable, messageEstimateVersion } from "./compaction/message-cache";
 import { base64ImageSize, estimateImageTokens, type ImageDetail, type ImageSize } from "./image-tokens";
 import { isExcludedFromContext } from "./message-context";
@@ -405,6 +406,8 @@ export class Tokenizer {
 	 * count.
 	 */
 	#estimates = new WeakMap<AgentMessage, MessageEstimate>();
+	#history?: ContextCheckpoints;
+	#floorHistory?: ContextCheckpoints;
 
 	/**
 	 * Counts what `streamSimple` sends `model`. Its catalog compat decides
@@ -510,8 +513,23 @@ export class Tokenizer {
 
 	/** Sum of {@link countMessage} over `messages`. */
 	countMessages(messages: readonly AgentMessage[], options?: MessageCountOptions): number {
-		let total = 0;
-		for (const message of messages) total += this.countMessage(message, options);
+		const length = messages.length;
+		// A memoized count is cheaper than a projection; amortize the native crossing later.
+		if (length < 256 || !ContextCheckpoints.accepts(length)) {
+			let total = 0;
+			for (const message of messages) total += this.countMessage(message, options);
+			return total;
+		}
+		const history = options?.excludeEncryptedReasoning
+			? (this.#floorHistory ??= new ContextCheckpoints())
+			: (this.#history ??= new ContextCheckpoints());
+		const start = history.resume(messages, false);
+		let total = start ? history.checkpoint(start) : 0;
+		for (let i = start; i < length; i++) {
+			total += this.countMessage(messages[i], options);
+			history.record(i, total);
+		}
+		history.commit(start, length);
 		return total;
 	}
 

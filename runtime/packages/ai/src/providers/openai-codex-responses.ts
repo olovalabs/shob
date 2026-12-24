@@ -1,5 +1,6 @@
 import { scheduler } from "node:timers/promises";
 import { type } from "@shob/types";
+import { CodexInputHistory } from "@shob/natives/context-history";
 import { minimumSupportedEffort } from "@shob/catalog/model-thinking";
 import { calculateCost } from "@shob/catalog/models";
 import {
@@ -149,7 +150,7 @@ import {
 	appendResponsesToolResultMessages,
 	applyOpenAIServiceTier,
 	applyReasoningSummaryDone,
-	buildResponsesDeltaInput,
+	codexContinuation,
 	computerCallMetadata,
 	convertResponsesAssistantMessage,
 	convertResponsesInputContent,
@@ -407,6 +408,11 @@ export interface OpenAICodexTurnRequestDiagnostics {
 	toolsHash?: string;
 	optionsHash: string;
 	canAppendBeforeRequest: boolean;
+	continuationReason: string;
+	/** Exact request + response items matched before a websocket cut. */
+	matchedItems?: number;
+	/** Diagnostic only: identical serialized input items across consecutive full frames. */
+	wirePrefixItems?: number;
 }
 
 /** Raw provider usage plus the normalized buckets OMP displays for the latest Codex turn. */
@@ -414,6 +420,8 @@ export interface OpenAICodexTurnUsageDiagnostics {
 	rawInputTokens: number;
 	rawCachedTokens: number;
 	rawUncachedTokens: number;
+	/** Provider-reported cached fraction, absent when usage omits cache accounting. */
+	cachedInputFraction?: number;
 	rawOutputTokens: number;
 	rawTotalTokens?: number;
 	rawOrchestrationInputTokens?: number;
@@ -476,6 +484,7 @@ export type CodexWebSocketSessionState = {
 	lastFallbackAt?: number;
 	prewarmed: boolean;
 	stats: OpenAICodexWebSocketDebugStats;
+	debugInputHistory?: CodexInputHistory;
 };
 
 interface CodexTurnStateCell {
@@ -1773,7 +1782,8 @@ async function openCodexWebSocketTransport(
 }> {
 	const onSseEvent = codexRawEventObserver(options, model);
 	let canAppendBeforeRequest = websocketState.canAppend === true;
-	let chainedBody = buildCodexChainedRequestBody(requestContext.transformedBody, websocketState);
+	const continuation = buildCodexChainedRequestBody(requestContext.transformedBody, websocketState);
+	let chainedBody = continuation.body;
 	const websocketHeaders = createCodexHeaders(
 		requestContext.requestHeaders,
 		requestContext.accountId,
@@ -1819,9 +1829,8 @@ async function openCodexWebSocketTransport(
 		// Input the server already holds for a chained request (everything before
 		// the delta); a hook that drops `previous_response_id` must resend it.
 		const fullInput = requestContext.transformedBody.input ?? [];
-		let chainCarriedInput: InputItem[] = chainedBody.previous_response_id
-			? fullInput.slice(0, fullInput.length - (chainedBody.input?.length ?? 0))
-			: [];
+		const carriedCount = fullInput.length - (chainedBody.input?.length ?? 0);
+		let carriedSteers: InputItem[] | undefined;
 		const timeouts: CodexWebSocketRequestTimeouts = {
 			idleTimeoutMs: requestSetup.websocketIdleTimeoutMs,
 			firstEventTimeoutMs: requestSetup.websocketFirstEventTimeoutMs,
@@ -1838,7 +1847,7 @@ async function openCodexWebSocketTransport(
 			if (plan.kind === "attach") {
 				const notification = websocketConnection.notifyHandshake(options?.onResponse, model);
 				if (notification) await notification;
-				recordCodexTurnRequestDiagnostics(websocketState, chainedBody, "websocket", canAppendBeforeRequest);
+				recordCodexTurnRequestDiagnostics(websocketState, chainedBody, "websocket", canAppendBeforeRequest, continuation);
 				requestContext.rawRequestDump.body = chainedBody;
 				return {
 					eventStream: websocketConnection.streamRequest(
@@ -1856,7 +1865,7 @@ async function openCodexWebSocketTransport(
 			if (plan.kind === "create") {
 				// The server prepends the accepted steering itself; it is carried too.
 				const delta = chainedBody.input ?? [];
-				chainCarriedInput = [...chainCarriedInput, ...delta.filter(item => !plan.input.includes(item))];
+				if (options?.onPayload) carriedSteers = delta.filter(item => !plan.input.includes(item));
 				chainedBody = { ...chainedBody, input: plan.input };
 			} else {
 				// The server continues from input this request cannot line up with; a
@@ -1904,9 +1913,11 @@ async function openCodexWebSocketTransport(
 		if (chainedBody.previous_response_id && !websocketRequest.previous_response_id) {
 			websocketRequest.input = Bun.deepEquals(websocketRequest.input, chainedBody.input)
 				? requestContext.transformedBody.input
-				: [...chainCarriedInput, ...(websocketRequest.input ?? [])];
+				: fullInput.slice(0, carriedCount).concat(carriedSteers ?? [], websocketRequest.input ?? []);
 		}
-		recordCodexTurnRequestDiagnostics(websocketState, websocketRequest, "websocket", canAppendBeforeRequest);
+		recordCodexTurnRequestDiagnostics(
+			websocketState, websocketRequest, "websocket", canAppendBeforeRequest, continuation,
+		);
 		const requestBodyForState = cloneJsonTree(requestContext.transformedBody);
 		// `onPayload` may rewrite the outgoing frame (e.g. drop `stream_options` or
 		// change `service_tier`); recorded state must reflect what was actually
@@ -3747,23 +3758,45 @@ function createCodexOptionsHash(request: Record<string, unknown>): string {
 }
 
 function buildCodexTurnRequestDiagnostics(
+	state: CodexWebSocketSessionState,
 	request: Record<string, unknown>,
 	transport: CodexTransport,
 	canAppendBeforeRequest: boolean,
+	continuation?: CodexContinuation,
 ): OpenAICodexTurnRequestDiagnostics {
 	const input = request.input;
 	const inputItems = Array.isArray(input) ? input : [];
 	const inputItemTypes = inputItems.map(describeCodexInputItemType);
 	const promptCacheKey = typeof request.prompt_cache_key === "string" ? request.prompt_cache_key : undefined;
 	const toolsHash = request.tools === undefined ? undefined : hashJson(request.tools);
+	const previousResponseIdPresent =
+		typeof request.previous_response_id === "string" && request.previous_response_id.length > 0;
+	const inputJson = JSON.stringify(inputItems);
+	let wirePrefixItems: number | undefined;
+	if (CODEX_DEBUG) {
+		if (previousResponseIdPresent || inputItems.length > 16_384) {
+			state.debugInputHistory = undefined;
+		} else {
+			const previous = state.debugInputHistory;
+			const matched = (state.debugInputHistory ??= new CodexInputHistory()).observe(inputJson);
+			if (matched < 0) state.debugInputHistory = undefined;
+			else if (previous) wirePrefixItems = matched;
+		}
+	}
+	let continuationReason = continuation?.reason ?? "sse";
+	if (continuationReason === "incremental" && !previousResponseIdPresent) {
+		continuationReason = canAppendBeforeRequest ? "payload_hook_reset" : "connection_reset";
+	}
 	return {
 		transport,
-		previousResponseIdPresent:
-			typeof request.previous_response_id === "string" && request.previous_response_id.length > 0,
+		previousResponseIdPresent,
+		continuationReason,
+		matchedItems: continuation?.matchedItems,
+		wirePrefixItems,
 		inputItemCount: inputItems.length,
 		inputItemTypes,
 		...(inputItemTypes[0] ? { firstInputItemType: inputItemTypes[0] } : {}),
-		inputJsonBytes: Buffer.byteLength(JSON.stringify(inputItems), "utf8"),
+		inputJsonBytes: Buffer.byteLength(inputJson, "utf8"),
 		...(promptCacheKey !== undefined ? { promptCacheKey } : {}),
 		...(toolsHash !== undefined ? { toolsHash } : {}),
 		optionsHash: createCodexOptionsHash(request),
@@ -3776,6 +3809,7 @@ function recordCodexTurnRequestDiagnostics(
 	request: Record<string, unknown>,
 	transport: CodexTransport,
 	canAppendBeforeRequest: boolean,
+	continuation?: CodexContinuation,
 ): void {
 	if (!state) return;
 	const input = request.input;
@@ -3794,9 +3828,12 @@ function recordCodexTurnRequestDiagnostics(
 	// Measured at send time: the request object may be reused or mutated by an
 	// `onPayload` hook afterwards, and retaining it would pin the transcript.
 	state.stats.lastTurn = {
-		request: buildCodexTurnRequestDiagnostics(request, transport, canAppendBeforeRequest),
+		request: buildCodexTurnRequestDiagnostics(state, request, transport, canAppendBeforeRequest, continuation),
 	};
-	CODEX_DEBUG && logger.debug("[codex] codex turn request diagnostics", { diagnostics: state.stats.lastTurn.request });
+	if (CODEX_DEBUG) {
+		const { continuationReason, matchedItems, wirePrefixItems, inputItemCount } = state.stats.lastTurn.request;
+		logger.debug("[codex] continuation", { transport, continuationReason, matchedItems, wirePrefixItems, inputItemCount });
+	}
 }
 
 function recordCodexTurnUsageDiagnostics(
@@ -3808,11 +3845,13 @@ function recordCodexTurnUsageDiagnostics(
 	const details = rawUsage.input_tokens_details;
 	const outputDetails = rawUsage.output_tokens_details;
 	const rawInputTokens = rawUsage.input_tokens ?? 0;
-	const rawCachedTokens = details?.cached_tokens ?? rawUsage.prompt_cache_hit_tokens ?? 0;
+	const reportedCached = details?.cached_tokens ?? rawUsage.prompt_cache_hit_tokens;
+	const rawCachedTokens = reportedCached ?? 0;
 	const usageDiagnostics: OpenAICodexTurnUsageDiagnostics = {
 		rawInputTokens,
 		rawCachedTokens,
 		rawUncachedTokens: Math.max(0, rawInputTokens - rawCachedTokens),
+		...(rawInputTokens > 0 && reportedCached != null ? { cachedInputFraction: reportedCached / rawInputTokens } : {}),
 		rawOutputTokens: rawUsage.output_tokens ?? 0,
 		...(typeof rawUsage.total_tokens === "number" ? { rawTotalTokens: rawUsage.total_tokens } : {}),
 		...(typeof details?.orchestration_input_tokens === "number"
@@ -3837,18 +3876,20 @@ function recordCodexTurnUsageDiagnostics(
 		...state.stats.lastTurn,
 		usage: usageDiagnostics,
 	};
-	CODEX_DEBUG && logger.debug("[codex] codex turn diagnostics", { diagnostics: state.stats.lastTurn });
+	CODEX_DEBUG && logger.debug("[codex] cache usage", { diagnostics: usageDiagnostics });
 }
 
-const CODEX_CHAIN_TOP_LEVEL_EXCLUDE_MAP = {
-	service_tier: true,
-};
+interface CodexContinuation {
+	body: RequestBody;
+	reason: string;
+	matchedItems: number;
+}
 
 /**
  * Shape the next websocket turn's request body: when the session's strict
- * history prefix is intact and request options other than the per-turn
- * service_tier match, chain via previous_response_id + delta-only input;
- * replay the full transcript. SSE requests never chain — the HTTP endpoint's
+ * history prefix is intact and context properties match, chain via
+ * previous_response_id + delta-only input, otherwise replay the full
+ * transcript. SSE requests never chain — the HTTP endpoint's
  * request schema has no `previous_response_id` (codex-rs carries it only on
  * websocket `response.create` frames) and strict gateway validators 400 it
  * with `{"detail":"Unsupported parameter: previous_response_id"}`.
@@ -3859,33 +3900,20 @@ const CODEX_CHAIN_TOP_LEVEL_EXCLUDE_MAP = {
  */
 function buildCodexChainedRequestBody(
 	requestBody: RequestBody,
-	state: CodexWebSocketSessionState | undefined,
-): RequestBody {
-	const chainable =
-		state?.canAppend === true &&
-		(state.lastRequest?.service_tier === "ultrafast") === (requestBody.service_tier === "ultrafast");
-	const appendInput = chainable
-		? buildResponsesDeltaInput(
-				state.lastRequest,
-				state.lastResponseItems,
-				requestBody,
-				CODEX_CHAIN_TOP_LEVEL_EXCLUDE_MAP,
-			)
-		: null;
-	if (appendInput && appendInput.length > 0 && state?.lastResponseId) {
-		return { ...requestBody, previous_response_id: state.lastResponseId, input: appendInput };
+	state: CodexWebSocketSessionState,
+): CodexContinuation {
+	if (!state.canAppend) return { body: requestBody, reason: "no_previous_response", matchedItems: 0 };
+	const { delta, reason, matchedItems } = codexContinuation(state.lastRequest, state.lastResponseItems, requestBody);
+	if (delta !== undefined && state.lastResponseId) {
+		return {
+			body: { ...requestBody, previous_response_id: state.lastResponseId, input: delta },
+			reason,
+			matchedItems,
+		};
 	}
-	if (state?.canAppend) {
-		// Chaining was eligible but the prefix/options check failed: history
-		// mutated or options changed — break the chain.
-		CODEX_DEBUG &&
-			logger.debug("[codex] codex append reset", {
-				hadModelsEtagHeader: Boolean(state.modelsEtag),
-			});
-		resetCodexWebSocketAppendState(state);
-		state.modelsEtag = undefined;
-	}
-	return requestBody;
+	resetCodexWebSocketAppendState(state);
+	state.modelsEtag = undefined;
+	return { body: requestBody, reason: delta === undefined ? reason : "no_previous_response_id", matchedItems };
 }
 
 function headersToRecord(headers: Headers): Record<string, string> {

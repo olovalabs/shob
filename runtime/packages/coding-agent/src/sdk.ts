@@ -266,6 +266,7 @@ import { PersistentThinking } from "./session/persistent-thinking";
 import {
 	type CustomMessage,
 	convertToLlm,
+	ReplayHistory,
 	LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE,
 	replaceLlmImagesWithText,
 	USER_INTERRUPT_LABEL,
@@ -5384,8 +5385,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// whose blocks would otherwise be normalized and published for nothing.
 		// Read both dynamically so a `/model` switch or setting change takes
 		// effect on the next turn.
+		const replayHistory = new ReplayHistory();
 		const convertToLlmWithBlockImages = (messages: AgentMessage[], reader: Model | undefined): Message[] => {
-			const converted = convertToLlm(messages, reader, secrets.obfuscator);
+			const converted = convertToLlm(messages, reader, secrets.obfuscator, replayHistory);
 			if (cfgImagesBlockImages.get(settings)) {
 				return replaceLlmImagesWithText(converted, "Image reading is disabled.");
 			}

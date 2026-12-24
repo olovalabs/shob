@@ -129,7 +129,7 @@ import { getNativeFinishReasonError } from "./native-finish-reason";
 import { customToolInput } from "./grammar";
 import { isOpenAIRequestValidationError } from "./openai-request-error";
 import type { ChatCompletionCreateParamsStreaming } from "./openai-chat-wire";
-import { type InputItem, sanitizeCodexCallId } from "./openai-codex/request-transformer";
+import { type InputItem, type RequestBody as CodexRequest, sanitizeCodexCallId } from "./openai-codex/request-transformer";
 import type {
 	Response as OpenAIResponse,
 	ResponseClientVideoReference,
@@ -5239,26 +5239,25 @@ export function populateResponsesUsageFromResponse(
  * A defined value differing across sides IS a difference; a key undefined or
  * absent on both stays equal. Nested values use full {@link Bun.deepEquals}.
  */
-function deepEqualsWithout(
+function firstWireDifference(
 	a: unknown,
 	b: unknown,
-	omitKeys?: Readonly<Record<string, boolean>>,
-	additionalOmitKeys?: Readonly<Record<string, boolean>>,
-): boolean {
-	if (!a || !b || typeof a !== "object" || typeof b !== "object") return Bun.deepEquals(a, b);
+	omitKeys: Readonly<Record<string, boolean>>,
+): string | undefined {
+	if (!a || !b || typeof a !== "object" || typeof b !== "object") return Bun.deepEquals(a, b) ? undefined : "value";
 	const ao = a as Record<string, unknown>;
 	const bo = b as Record<string, unknown>;
 	for (const key in ao) {
-		if (omitKeys?.[key] || additionalOmitKeys?.[key]) continue;
+		if (omitKeys[key] === true) continue;
 		const av = ao[key];
 		const bv = bo[key];
-		if (av !== bv && !Bun.deepEquals(av, bv)) return false;
+		if (av !== bv && !Bun.deepEquals(av, bv)) return key;
 	}
 	for (const key in bo) {
-		if (omitKeys?.[key] || additionalOmitKeys?.[key]) continue;
-		if (bo[key] !== undefined && !(key in ao)) return false;
+		if (omitKeys[key] === true) continue;
+		if (bo[key] !== undefined && !Object.hasOwn(ao, key)) return key;
 	}
-	return true;
+	return undefined;
 }
 
 const TOP_LEVEL_EXCLUDE_MAP = {
@@ -5288,8 +5287,7 @@ const REPLAY_SANITIZED_ITEM_EXCLUDE_MAP = {
 };
 
 /**
- * Strict-prefix delta for stateful `previous_response_id` chaining, shared by
- * standard Responses HTTP/WS and Codex WS:
+ * Strict-prefix delta for standard Responses HTTP/WS `previous_response_id` chaining:
  * returns the input items the current request appends beyond the previous
  * request's input plus the previous response's output items, or null when the
  * request options differ or history mutated (the chain must break). Per-turn
@@ -5300,34 +5298,94 @@ export function buildResponsesDeltaInput<TItem extends ResponseInputItem | Input
 	previous: { input?: string | TItem[] | null } | undefined,
 	previousResponseItems: readonly TItem[] | undefined,
 	current: { input?: string | TItem[] | null },
-	additionalTopLevelExcludeMap?: Readonly<Record<string, boolean>>,
 ): TItem[] | null {
-	if (!previous) return null;
-	if (!Array.isArray(previous.input) || !Array.isArray(current.input)) return null;
-	if (!deepEqualsWithout(previous, current, TOP_LEVEL_EXCLUDE_MAP, additionalTopLevelExcludeMap)) {
+	if (!Array.isArray(previous?.input) || !Array.isArray(current.input)) return null;
+	const baseline = previous.input.length + (previousResponseItems?.length ?? 0);
+	if (current.input.length <= baseline || firstWireDifference(previous, current, TOP_LEVEL_EXCLUDE_MAP) !== undefined) {
 		return null;
 	}
+	return matchingResponseItems(previous.input, previousResponseItems, current.input, false) === baseline
+		? current.input.slice(baseline) as TItem[]
+		: null;
+}
 
-	const baselineLen = (previous.input?.length ?? 0) + (previousResponseItems?.length ?? 0);
-	if (current.input.length <= baselineLen) return null;
+const CODEX_MESSAGE_EXCLUSIONS = { ...REPLAY_SANITIZED_ITEM_EXCLUDE_MAP, internal_chat_message_metadata_passthrough: true };
 
+function matchingResponseItems(
+	input: readonly (ResponseInputItem | InputItem)[],
+	output: readonly (ResponseInputItem | InputItem)[] | undefined,
+	current: readonly (ResponseInputItem | InputItem)[],
+	codex: boolean,
+): number {
 	let index = 0;
-	for (const series of [previous.input, previousResponseItems]) {
+	for (const series of [input, output]) {
 		if (!series) continue;
 		for (const item of series) {
+			if (index >= current.length) return index;
 			const type = item.type;
-			const omitKeys =
-				type === "message" || type === "function_call" || type === "custom_tool_call"
+			const omit = codex && type === "message"
+				? CODEX_MESSAGE_EXCLUSIONS
+				: type === "message" || type === "function_call" || type === "custom_tool_call"
 					? REPLAY_SANITIZED_ITEM_EXCLUDE_MAP
 					: ITEM_LIFECYCLE_EXCLUDE_MAP;
-			if (deepEqualsWithout(item, current.input[index], omitKeys)) {
-				index++;
-			} else {
-				return null;
-			}
+			if (firstWireDifference(item, current[index], omit) !== undefined) return index;
+			index++;
 		}
 	}
-	return current.input.slice(index) as TItem[];
+	return index;
+}
+
+// Codex response.create delivery settings travel on each frame, not in the cached context.
+const CODEX_FRAME_FIELDS = {
+	...TOP_LEVEL_EXCLUDE_MAP,
+	stream_options: true,
+	request_country: true,
+	access_programs: true,
+	service_tier: true,
+};
+const CODEX_CONTEXT_FIELDS: Record<string, true> = {
+	model: true,
+	instructions: true,
+	tools: true,
+	tool_choice: true,
+	parallel_tool_calls: true,
+	reasoning: true,
+	store: true,
+	stream: true,
+	include: true,
+	prompt_cache_key: true,
+	prompt_cache_options: true,
+	prompt_cache_retention: true,
+	text: true,
+};
+
+/** Codex websocket continuation, including an empty suffix. Never log caller-supplied field names. */
+export function codexContinuation(
+	previous: CodexRequest | undefined,
+	output: readonly InputItem[] | undefined,
+	current: CodexRequest,
+): { reason: string; matchedItems: number; delta?: InputItem[] } {
+	if (!previous) return { reason: "no_previous_request", matchedItems: 0 };
+	if (!output) return { reason: "no_previous_response", matchedItems: 0 };
+	if (!Array.isArray(previous.input) || !Array.isArray(current.input)) {
+		return { reason: "missing_input", matchedItems: 0 };
+	}
+	// Shob allows per-turn tier changes except across the separate ultrafast serving path.
+	if ((previous.service_tier === "ultrafast") !== (current.service_tier === "ultrafast")) {
+		return { reason: "service_tier_changed", matchedItems: 0 };
+	}
+	const field = firstWireDifference(previous, current, CODEX_FRAME_FIELDS);
+	if (field !== undefined) {
+		return {
+			reason: Object.hasOwn(CODEX_CONTEXT_FIELDS, field) ? `${field}_changed` : "request_property_changed",
+			matchedItems: 0,
+		};
+	}
+	const matchedItems = matchingResponseItems(previous.input, output, current.input, true);
+	if (matchedItems < previous.input.length + output.length) {
+		return { reason: matchedItems === current.input.length ? "input_shortened" : "input_mismatch", matchedItems };
+	}
+	return { reason: "incremental", matchedItems, delta: current.input.slice(matchedItems) };
 }
 
 /** Stored HTTP responses and socket-local WS anchors use the same rejection vocabulary. */
