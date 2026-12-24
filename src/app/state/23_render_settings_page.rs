@@ -799,12 +799,6 @@ impl AppState {
                 "Keep conversation transcripts and resume shob sessions after a restart.",
                 restore.agent_history,
             ),
-            (
-                "share-launch-stats",
-                "Share daily launch statistics",
-                "Starting next launch, send install ID, OS, architecture, version, theme, startup time range, restore setting and workspace size and modes. No content or providers. Reports kept 30 days.",
-                self.settings.share_launch_stats,
-            ),
         ];
         let toggle_rows = toggles
             .into_iter()

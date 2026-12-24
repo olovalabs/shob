@@ -362,7 +362,7 @@ impl Default for AppSettings {
             desktop_dictation_shortcut: None,
             desktop_dictation_terminal_paste: false,
             close_to_background: true,
-            share_launch_stats: false,
+            share_launch_stats: true,
             permission_mode: crate::agent_bridge::PermissionMode::Ask,
             favorite_agent_models: Vec::new(),
             trusted_shob_workspaces: Vec::new(),
@@ -835,13 +835,16 @@ mod tests {
 
     #[test]
     fn settings_roundtrip() {
+        let defaults: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(defaults.share_launch_stats);
+
         let settings = AppSettings {
             preferred_editor: Some("Zed".into()),
             voice_input_device: Some("test-usb-microphone".into()),
             desktop_dictation_shortcut: Some("Ctrl+Alt+D".into()),
             desktop_dictation_terminal_paste: true,
             close_to_background: false,
-            share_launch_stats: true,
+            share_launch_stats: false,
             app_volume: 35,
             keybinds: [
                 ("prompt.submit".into(), "mod+enter, f8 enter".into()),

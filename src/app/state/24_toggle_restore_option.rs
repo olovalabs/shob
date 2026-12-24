@@ -57,7 +57,6 @@ impl AppState {
             "close-to-background" => {
                 self.settings.close_to_background = !self.settings.close_to_background
             }
-            "share-launch-stats" => self.settings.share_launch_stats = !self.settings.share_launch_stats,
             "restore-sessions" => self.settings.restore.sessions = !self.settings.restore.sessions,
             "restore-scrollback" => {
                 self.settings.restore.scrollback = !self.settings.restore.scrollback;

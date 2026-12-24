@@ -161,11 +161,13 @@ If your current release predates the updater, install the first release that inc
 
 With `shob` on your `PATH`, run `shob` to open the desktop workspace. Use `/auth` in native chat to connect a provider. `shob --help` lists Shob’s desktop and integration commands. To use a standalone terminal agent, install it separately and run it in a terminal pane.
 
-### Install count
+### Install count and daily launch statistics
 
 By default, Shob sends a random local install ID to `telemetry.peermeld.com` once on desktop launch and retries on later launches until acknowledged. This counts installs, not people. The server retains a keyed digest and first registration day, not the raw ID, and uses the source IP for rate limiting. Scratch launches with `SHOB_DISABLE_RESTORE=1` send nothing.
 
-**Settings → Session restore → Share daily launch statistics** (`share_launch_stats`, off by default) takes effect next launch. When enabled, the first successful report each UTC day sends the same ID, OS family, CPU architecture, Shob version, theme preference, GUI startup-to-workspace-load time range, restore setting, saved project/tab/pane count ranges, split presence and pane modes (terminal/chat/both/neither). It does not track sessions left running or collect providers, models, agent names, paths, commands or conversations. These reports are pseudonymous, linked by install digest for up to 30 days. The private dashboard hides launch groups below 10 installs. Turn the switch off to stop future reports; this does not erase the original install count.
+Daily launch statistics are on by default. To opt out, set `"share_launch_stats": false` in `settings.json` before the next launch. This does not affect the install count.
+
+The first successful report each UTC day sends the same ID, OS family, CPU architecture, Shob version, theme preference, GUI startup-to-workspace-load time range, restore setting, saved project/tab/pane count ranges, split presence and pane modes (terminal/chat/both/neither). It does not track sessions left running or collect providers, models, agent names, paths, commands or conversations. These reports are pseudonymous, linked by install digest for up to 30 days. The private dashboard hides launch groups below 10 installs.
 
 ### npm launcher
 
