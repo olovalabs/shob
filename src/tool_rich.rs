@@ -5,8 +5,14 @@ use serde_json::Value;
 
 mod structured;
 pub(crate) use structured::Structured;
-pub(super) fn structured(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
-    structured::render(tool, tokens)
+pub(super) fn structured(
+    target: ChatRowTarget,
+    index: usize,
+    tool: &ChatTool,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> Option<Div> {
+    structured::render(target, index, tool, tokens, host)
 }
 
 pub(crate) const MAX_IMAGES: usize = 4;
@@ -36,19 +42,24 @@ fn bounded(value: &Value, bytes: usize) -> String {
 }
 
 pub(crate) fn supplements(record: &Value, event: &AgentEvent) -> Option<AgentEvent> {
-    let AgentEvent::ToolEnd {
-        id: Some(id),
-        name,
-        output,
-        ..
-    } = event
-    else {
-        return None;
+    let (id, name, output, live) = match event {
+        AgentEvent::ToolEnd {
+            id: Some(id),
+            name,
+            output,
+            ..
+        } => (id, name, output, false),
+        AgentEvent::ToolUpdate {
+            id: Some(id),
+            name,
+            output,
+        } if name == "eval" => (id, name, output, true),
+        _ => return None,
     };
     if id.len() > 512 {
         return None;
     }
-    let result = &record["result"];
+    let result = &record[if live { "partialResult" } else { "result" }];
     let mut diagnostics = Vec::new();
     if crate::agent_bridge::is_diff_tool(name) {
         let details = &result["details"];
@@ -86,8 +97,19 @@ pub(crate) fn supplements(record: &Value, event: &AgentEvent) -> Option<AgentEve
             }
         }
     }
-    let images = image_data(&result["content"]);
-    let structured = Structured::read(name, &result["details"], output);
+    let images = image_data(if live {
+        &result["details"]["images"]
+    } else {
+        &result["content"]
+    });
+    let structured = (name == "eval")
+        .then(|| Structured::eval(&result["details"], live))
+        .flatten()
+        .or_else(|| {
+            (!live)
+                .then(|| Structured::read(name, &result["details"], output))
+                .flatten()
+        });
     (!diagnostics.is_empty() || !images.is_empty() || structured.is_some()).then(|| {
         AgentEvent::ToolDetails {
             tool_id: id.clone(),

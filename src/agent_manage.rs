@@ -26,8 +26,10 @@ mod goals;
 mod history;
 mod memory;
 mod plugins;
+mod security;
 mod servers;
 mod settings;
+mod sharing;
 mod skills;
 mod usage;
 mod voice;
@@ -36,12 +38,15 @@ pub(crate) use voice::voice_recording;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Tab {
+    Sharing(sharing::Intent),
+    Advisor,
     Settings,
     Plugins,
     History,
     Usage,
     Voice,
     Goals,
+    Security,
     Desktop,
     Memory,
     Skills,
@@ -53,14 +58,16 @@ impl Tab {
         Some(match command {
             "/manage" | "/memory" => Self::Memory,
             "/runtime-settings" => Self::Settings,
+            "/advisor configure" => Self::Advisor,
             "/plugins" | "/plugin" | "/marketplace" => Self::Plugins,
             "/mcp" => Self::Mcp,
             "/history" | "/rewind" | "/checkpoint" | "/checkpoints" => Self::History,
             "/usage" => Self::Usage,
             "/live" | "/dictation" => Self::Voice,
             "/goal" | "/goals" => Self::Goals,
+            "/security" => Self::Security,
             "/desktop" | "/computer" => Self::Desktop,
-            _ => return None,
+            _ => Self::Sharing(sharing::Intent::command(command)?),
         })
     }
 
@@ -69,13 +76,15 @@ impl Tab {
             Self::Memory => "memory",
             Self::Skills => "skills",
             Self::Mcp => "mcp",
-            Self::Settings => "settings",
+            Self::Settings | Self::Advisor => "settings",
             Self::Plugins => "plugins",
             Self::History => "history",
             Self::Usage => "usage",
             Self::Voice => "voice",
             Self::Goals => "goals",
+            Self::Security => "security",
             Self::Desktop => "desktop",
+            Self::Sharing(_) => "sharing",
         }
     }
 }
@@ -102,7 +111,9 @@ enum Data {
     Usage(usage::Panel),
     Voice(voice::Panel),
     Goals(goals::Panel),
+    Security(security::Panel),
     Desktop(desktop::Panel),
+    Sharing(sharing::Panel),
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -192,11 +203,20 @@ pub(crate) fn selected_panel(
         window.defer(cx, move |_, cx| {
             let _ = handle.update(cx, |this, cx| this.refresh(cx));
         });
+        let settings = settings::Fields::new(window, cx);
+        let tab = if tab == Tab::Advisor {
+            settings
+                .query
+                .update(cx, |field, cx| field.set_value("advisor.", window, cx));
+            Tab::Settings
+        } else {
+            tab
+        };
         Manage {
             owner,
             pane_id,
             tab,
-            settings: settings::Fields::new(window, cx),
+            settings,
             plugins: plugins::Fields::new(window, cx),
             history: history::Fields::new(window, cx),
             usage: usage::Fields::new(window, cx),
@@ -281,12 +301,14 @@ impl Manage {
             .ok_or_else(|| "This pane has closed.".to_owned())
             .and_then(|owner| {
                 let app = owner.read(cx);
-                if !app.management_binding(self.pane_id)?.1 {
+                let (binding, ready) = app.management_binding(self.pane_id)?;
+                if !ready {
                     return Err("Refresh to connect the bundled agent in this chat.".into());
                 }
-                app.agent_query(self.pane_id, command)
+                let rx = app.agent_query(self.pane_id, command)?;
+                Ok((rx, (action == "sharingAccept").then_some(binding)))
             });
-        let rx = match response {
+        let (rx, sharing_binding) = match response {
             Ok(rx) => rx,
             Err(error) => {
                 if self.tab == Tab::Voice {
@@ -313,6 +335,8 @@ impl Manage {
                             if old.context == reply.context && match (&old.data, &reply.data) {
                                 (Data::Mcp(a), Data::Mcp(b)) => a == b,
                                 (Data::Goals(a), Data::Goals(b)) => a == b,
+                                (Data::Sharing(a), Data::Sharing(b)) => a == b,
+                                (Data::Security(a), Data::Security(b)) => a == b,
                                 _ => false,
                             } {
                                 this.schedule_monitor(cx);
@@ -321,7 +345,12 @@ impl Manage {
                             reply.note = old.note.take();
                         }
                         this.reply = Some(reply);
-                        this.schedule_monitor(cx);
+                        if !poll && matches!(this.tab, Tab::Sharing(_)) {
+                            this.sharing_received(sharing_binding, cx);
+                        }
+                        if this.request.is_none() {
+                            this.schedule_monitor(cx);
+                        }
                     }
                     Err(error) => {
                         if this.tab == Tab::Voice { this.leave_voice(cx); }
@@ -351,10 +380,12 @@ impl Manage {
         let (action, params) = match self.reply.as_ref().map(|reply| &reply.data) {
             Some(Data::Mcp(servers)) => ("mcp", servers.monitor_params()),
             Some(Data::Goals(goals)) if goals.monitor => ("goals", json!({})),
+            Some(Data::Sharing(panel)) if panel.monitor() => ("sharing", json!({})),
+            Some(Data::Security(panel)) if panel.monitor() => ("security", json!({})),
             _ => return,
         };
         self.monitor = Some(cx.spawn(async move |this, cx| {
-            smol::Timer::after(Duration::from_secs(6)).await;
+            smol::Timer::after(Duration::from_secs(if action == "sharing" { 2 } else { 6 })).await;
             let _ = this.update(cx, |this, cx| this.query_worker(action, params, true, cx));
         }));
     }
@@ -412,6 +443,7 @@ impl Manage {
                 | "pluginsRemove"
                 | "pluginsSourceRemove"
                 | "goalsDrop"
+                | "securityCancel"
                 | "historyForget"
         );
         card(t)
@@ -487,8 +519,10 @@ impl Render for Manage {
             (Tab::History, "History"),
             (Tab::Usage, "Usage"),
             (Tab::Goals, "Goals"),
+            (Tab::Security, "Security"),
             (Tab::Voice, "Voice"),
             (Tab::Desktop, "Desktop"),
+            (Tab::Sharing(sharing::Intent::Open), "Sharing"),
         ] {
             nav = nav.child(
                 button(tab.action(), label)
@@ -527,7 +561,9 @@ impl Render for Manage {
                 Data::Usage(data) => self.render_usage(data, cx),
                 Data::Voice(data) => self.render_voice(data, cx),
                 Data::Goals(data) => self.render_goals(data, cx),
+                Data::Security(data) => self.render_security(data, cx),
                 Data::Desktop(data) => self.render_desktop(data, cx),
+                Data::Sharing(data) => self.render_sharing(data, t, cx),
             };
             body = body.child(page);
         }

@@ -359,8 +359,10 @@ impl Log {
                 | AgentEvent::ToolDraftAbandoned { .. }
                 | AgentEvent::NativePlanState { .. }
                 | AgentEvent::NativePlanError(_)
+                | AgentEvent::Extension(_)
         ) || matches!(event, AgentEvent::ToolDetails { diagnostics, structured: None, .. } if diagnostics.is_empty())
-            || matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME)
+            || matches!(event, AgentEvent::ToolDetails { structured: Some(view), .. } if view.is_live_eval())
+            || matches!(event, AgentEvent::ToolUpdate { name, .. } if name == crate::agent_protocol::subagent_tool::NAME || name == "eval")
             || matches!(event, AgentEvent::Codemode { report, .. } if report.elapsed_ms.is_none())
         {
             return;
@@ -553,7 +555,9 @@ fn project_event(event: &AgentEvent) -> AgentEvent {
             structured: structured.clone(),
             images: Vec::new(),
         },
-        AgentEvent::WorkerEvent { .. }
+        AgentEvent::Notice(kind, text) => AgentEvent::Notice(*kind, capped(text, MAX_ENTRY_BYTES)),
+        AgentEvent::Extension(_)
+        | AgentEvent::WorkerEvent { .. }
         | AgentEvent::WorkerPrompt(_)
         | AgentEvent::ToolDraft { .. }
         | AgentEvent::ToolDraftAbandoned { .. } => {

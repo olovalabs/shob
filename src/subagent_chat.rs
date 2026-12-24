@@ -57,6 +57,7 @@ impl Worker {
             "cancelled" | "canceled" | "aborted" => "Cancelled",
             "interrupted" => "Interrupted",
             "idle" => "Idle",
+            "parked" => "Parked",
             _ => "Reported",
         }
     }
@@ -164,6 +165,7 @@ fn activity(entry: &Value) -> Option<String> {
     if let Some(tools) = tool_count(entry) {
         parts.push(tools);
     }
+    append_usage(entry, &mut parts);
     let streaming = &entry["streaming"];
     let field = |key: &str| entry[key].as_str().filter(|text| !text.is_empty());
     let retry = entry["retryState"]["attempt"]
@@ -202,15 +204,188 @@ fn tool_count(entry: &Value) -> Option<String> {
     Some(format!("{n} {}", if n == 1 { "tool" } else { "tools" }))
 }
 
+fn append_usage(entry: &Value, parts: &mut Vec<String>) {
+    if let Some(count) = entry["unread"].as_u64().filter(|n| *n > 0) {
+        parts.push(format!("{count} unread"));
+    }
+    if let Some(tokens) = entry["tokens"].as_u64().filter(|n| *n > 0) {
+        parts.push(format!("{tokens} tokens"));
+    }
+    if let Some(requests) = entry["requests"].as_u64().filter(|n| *n > 0) {
+        parts.push(format!(
+            "{requests} {}",
+            if requests == 1 { "request" } else { "requests" }
+        ));
+    }
+    if let Some(cost) = entry["usage"]["cost"]["total"]
+        .as_f64()
+        .or_else(|| entry["cost"].as_f64())
+        .filter(|n| *n > 0.0)
+    {
+        parts.push(if cost < 0.001 {
+            "<$0.001".into()
+        } else {
+            format!("${cost:.3}")
+        });
+    }
+    if entry["advisor"] == true {
+        parts.push("Advisor enabled".into());
+    }
+}
+
 fn outcome_stats(entry: &Value) -> Option<String> {
-    let tools = tool_count(entry);
-    let duration = entry["durationMs"]
-        .as_u64()
-        .filter(|n| *n > 0)
-        .map(crate::agent_appearance::work_duration);
-    match (tools, duration) {
-        (Some(tools), Some(duration)) => Some(format!("{tools} · {duration}")),
-        (tools, duration) => tools.or(duration),
+    let mut parts = Vec::new();
+    parts.extend(tool_count(entry));
+    parts.extend(
+        entry["durationMs"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .map(crate::agent_appearance::work_duration),
+    );
+    append_usage(entry, &mut parts);
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct HubWorker {
+    pub worker: Worker,
+    pub advisor: bool,
+    pub can_message: bool,
+    pub model: Option<String>,
+    pub generation: u64,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct Hub {
+    pub session: String,
+    pub agents: std::collections::BTreeMap<String, HubWorker>,
+    pub advisors: Vec<String>,
+    pub spend: Option<String>,
+}
+
+impl Hub {
+    pub fn parse(payload: &Value, session: &str) -> Option<Self> {
+        if payload["rootSessionId"].as_str()? != session {
+            return None;
+        }
+        let mut agents = std::collections::BTreeMap::new();
+        let root = crate::paths::shob_sessions_dir();
+        let mut spend = 0.0;
+        for entry in payload["hub"].as_array()? {
+            let Some(generation) = entry["generation"].as_u64() else {
+                continue;
+            };
+            let Some(mut worker) = runtime_workers(entry, None).into_iter().next() else {
+                continue;
+            };
+            let Some(file) = worker.transcript.as_ref() else {
+                continue;
+            };
+            if !file.starts_with(&root)
+                || file
+                    .components()
+                    .any(|p| p == std::path::Component::ParentDir)
+            {
+                continue;
+            }
+            spend += entry["cost"].as_f64().unwrap_or_default();
+            let advisor = entry["kind"] == "advisor";
+            if advisor {
+                worker.title.insert_str(0, "Advisor: ");
+            }
+            agents.insert(
+                worker.id.clone(),
+                HubWorker {
+                    worker,
+                    advisor,
+                    can_message: entry["kind"] == "sub" && entry["canMessage"] == true,
+                    model: entry["model"].as_str().map(str::to_owned),
+                    generation,
+                },
+            );
+        }
+        let advisors = payload["advisors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|advisor| {
+                let name = advisor["name"].as_str()?;
+                let status = advisor["status"].as_str()?.replace('_', " ");
+                let mut detail = format!("Advisor · {name} · {status}");
+                if let Some(model) = advisor["model"]["id"].as_str() {
+                    detail.push_str(" · ");
+                    detail.push_str(model);
+                }
+                if let Some(n) = advisor["backlog"].as_u64().filter(|n| *n > 0) {
+                    detail.push_str(&format!(" · {n} pending"));
+                }
+                Some(detail)
+            })
+            .collect();
+        Some(Self {
+            session: session.to_owned(),
+            agents,
+            advisors,
+            spend: (spend > 0.0).then(|| format!(" · Workers ${spend:.3}")),
+        })
+    }
+
+    pub fn lookup(&self, worker: &Worker) -> Option<&HubWorker> {
+        self.agents
+            .get(&worker.id)
+            .filter(|agent| agent.worker.transcript == worker.transcript)
+    }
+
+    // Restored agents and passive advisors need not have a visible parent tool call.
+    pub fn supplement<'a>(&'a self, rows: &mut Vec<Row<'a>>) {
+        if self.agents.is_empty() {
+            return;
+        }
+        let present: std::collections::HashSet<_> = rows
+            .iter()
+            .filter_map(|row| {
+                self.lookup(row.worker)
+                    .map(|agent| agent.worker.id.as_str())
+            })
+            .collect();
+        for agent in self.agents.values() {
+            if !present.contains(agent.worker.id.as_str()) {
+                rows.push(Row {
+                    index: usize::MAX,
+                    avatar: rows.len() % AVATARS.len(),
+                    worker: &agent.worker,
+                    result: None,
+                });
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum HubFilter {
+    #[default]
+    All,
+    Running,
+    Parked,
+    Advisors,
+    Failed,
+}
+
+impl HubFilter {
+    pub fn includes(self, worker: &Worker, agent: Option<&HubWorker>) -> bool {
+        let current = agent.map_or(worker, |a| &a.worker);
+        match self {
+            Self::All => true,
+            Self::Running => current.is_active(),
+            Self::Parked => current.status == "parked",
+            Self::Advisors => agent.is_some_and(|a| a.advisor),
+            Self::Failed => {
+                matches!(
+                    worker.status_label(),
+                    "Failed" | "Cancelled" | "Interrupted"
+                ) || current.status == "aborted"
+            }
+        }
     }
 }
 
@@ -275,15 +450,17 @@ fn collect_workers(
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from)
                 .or_else(|| session.and_then(|path| transcript_path(path, &id))),
-            result: entry["resultText"]
-                .as_str()
-                .or_else(|| entry["output"].as_str().filter(|text| !text.is_empty()))
-                .or_else(|| entry["error"].as_str())
-                .or_else(|| entry["abortReason"].as_str())
-                .or_else(|| entry["retryFailure"]["errorMessage"].as_str())
-                .map(result_body)
-                .filter(|body| !body.is_empty())
-                .map(str::to_owned),
+            result: crate::review::structured_result(entry).or_else(|| {
+                entry["resultText"]
+                    .as_str()
+                    .or_else(|| entry["output"].as_str().filter(|text| !text.is_empty()))
+                    .or_else(|| entry["error"].as_str())
+                    .or_else(|| entry["abortReason"].as_str())
+                    .or_else(|| entry["retryFailure"]["errorMessage"].as_str())
+                    .map(result_body)
+                    .filter(|body| !body.is_empty())
+                    .map(str::to_owned)
+            }),
             id,
         };
         let index = workers.len();
@@ -727,9 +904,18 @@ pub(crate) fn interrupt_workers(message: &mut Arc<ChatMessage>, include_detached
         .is_some_and(|tool| tool.workers.iter().any(interrupt))
     {
         let tool = Arc::make_mut(message).tool.as_mut().unwrap();
+        if let Some(child) = &mut tool.acp_child {
+            crate::finish_chat_tools(&mut child.stream.messages);
+        }
         for worker in &mut tool.workers {
             if interrupt(worker) {
-                worker.mark_interrupted();
+                if tool.acp_child.is_some() && tool.state == crate::ToolState::Completed {
+                    // The launch receipt doesn't tell us how the background session ended.
+                    worker.status = "reported".into();
+                    worker.activity = None;
+                } else {
+                    worker.mark_interrupted();
+                }
             }
         }
     }
@@ -819,6 +1005,44 @@ mod tests {
     use super::*;
     use crate::{agent_bridge::AgentEvent, push_chat_event};
     use serde_json::json;
+
+    #[test]
+    fn hub_scopes_reused_ids_and_keeps_advisors_read_only() {
+        let path = crate::paths::shob_sessions_dir().join("a");
+        let payload = json!({"rootSessionId":"a",
+            "advisors":[{"name":"Risk","status":"no_model","backlog":2}], "hub":[
+            {"id":"Scout","kind":"sub","sessionFile":path.join("Scout.jsonl"),
+             "generation":2,"status":"parked","canMessage":true,"tokens":120,"cost":0.003,"unread":2},
+            {"id":"Audit","kind":"advisor","sessionFile":path.join("Audit.jsonl"),
+             "generation":4,"status":"idle","canMessage":true},
+            {"id":"Escape","kind":"sub","sessionFile":path.join("../../Escape.jsonl"),
+             "generation":3,"status":"running","canMessage":true}
+        ]});
+        assert!(Hub::parse(&payload, "b").is_none());
+        let hub = Hub::parse(&payload, "a").unwrap();
+        assert_eq!(hub.advisors, ["Advisor · Risk · no model · 2 pending"]);
+        let mut previous = hub.agents["Scout"].worker.clone();
+        previous.transcript = Some(path.join("old.jsonl"));
+        assert!(hub.lookup(&previous).is_none());
+        let mut rows = vec![Row {
+            index: 1,
+            avatar: 0,
+            worker: &previous,
+            result: None,
+        }];
+        hub.supplement(&mut rows);
+        assert_eq!(rows.len(), 3);
+        let scout = &hub.agents["Scout"];
+        assert_eq!(
+            scout.worker.activity.as_deref(),
+            Some("2 unread · 120 tokens · $0.003")
+        );
+        assert!(hub.spend.as_deref().unwrap().contains("$0.003"));
+        assert!(HubFilter::Parked.includes(&scout.worker, Some(scout)));
+        let audit = &hub.agents["Audit"];
+        assert!(HubFilter::Advisors.includes(&audit.worker, Some(audit)));
+        assert!(!audit.can_message);
+    }
 
     #[test]
     fn structured_updates_keep_workers_in_their_original_rows() {

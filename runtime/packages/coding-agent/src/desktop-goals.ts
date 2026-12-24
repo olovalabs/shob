@@ -69,6 +69,7 @@ export async function goals(
 		if (!cfgGoalEnabled.get(session.settings)) return "Goal mode is disabled in runtime settings.";
 		if (session.restrictToolNames) return "Goal mode is unavailable in this no-tools chat.";
 		if (session.getPlanModeState()?.enabled) return "Exit Plan mode before starting or resuming a goal.";
+		if (session.getVibeModeState()?.enabled) return "Use /vibe off before starting or resuming a goal.";
 		return undefined;
 	};
 	const panel = (note?: string) => {

@@ -1,4 +1,42 @@
 #[test]
+fn runtime_ui_preserves_drafts_and_displays_advice_and_rules() {
+    use crate::runtime_ui::{Notice, Placement, Update};
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(880.0), px(740.0)));
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.sidebar_visible = false;
+        s.set_chat_mode(pane_id, true, window, cx);
+        let pane = s.pane_mut(pane_id).unwrap();
+        set_input_text(pane.input_state.as_ref().unwrap(), "Keep this".into(), window, cx);
+        pane.chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Check the changes".into())));
+        for kind in [Notice::Blocker, Notice::Rule] {
+            push_chat_event(&mut pane.chat.messages, agent_bridge::AgentEvent::Notice(kind,
+                if kind == Notice::Rule { "Validation\nValidate inputs before saving." } else { "Missing validation" }.into()));
+        }
+        pane.chat.extensions.apply(Update::Widget(Placement::Above, "progress".into(), "Reviewing changes".into()));
+        pane.chat.extensions.apply(Update::Widget(Placement::Status, "checks".into(), "Checks pending".into()));
+        pane.chat.extensions.apply(Update::Draft(" and add tests".into()));
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    for id in ["extension-above", "extension-below", "runtime-notice-1", "runtime-notice-2"] {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    capture_chat_test(&mut cx, "runtime-ui.png");
+    let insert = cx.debug_bounds("extension-insert").unwrap();
+    cx.simulate_click(insert.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("extension-insert").is_none());
+    state.read_with(&cx, |s, cx| {
+        let pane = s.pane_ref(pane_id).unwrap();
+        assert_eq!(pane.input_state.as_ref().unwrap().read(cx).value().as_str(), "Keep this and add tests");
+        assert!(!pane.chat.running);
+    });
+}
+
+#[test]
 fn live_reasoning_and_tool_calls_are_both_visible() {
     let mut cx = TestAppContext::new();
     let (mut cx, state) = open_app(&mut cx);
@@ -216,6 +254,55 @@ fn agent_tools_switches_panels_and_preserves_the_active_chat() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-tools-content").is_none());
     assert_eq!(state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].chat.messages[0].text.clone()), "Check the renderer");
+}
+
+#[test]
+fn runtime_ui_eval_shows_progress_before_completion_and_retains_raw_output() {
+    use agent_bridge::AgentEvent;
+    use serde_json::json;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    cx.simulate_resize(gpui::size(px(880.0), px(740.0)));
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_chat_mode(pane_id, true, window, cx);
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.running = true;
+        push_chat_event(&mut chat.messages, AgentEvent::ToolStart {
+            id: Some("cell".into()), name: "eval".into(), input: r#"{"language":"js","code":"phase('Inspect')"}"#.into(),
+        });
+        let event = AgentEvent::ToolUpdate { id: Some("cell".into()), name: "eval".into(), output: String::new() };
+        let record = json!({"partialResult":{"details":{"cells":[{
+            "status":"running","language":"js","index":0,"code":"phase('Inspect')",
+            "statusEvents":[{"op":"phase","title":"Inspect"},{"op":"log","message":"Checking results"}]
+        }]}}});
+        push_chat_event(&mut chat.messages, tool_rich::supplements(&record, &event).unwrap());
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("eval-phase").is_some());
+    assert!(cx.debug_bounds("eval-log").is_some());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        let event = AgentEvent::ToolEnd { id: Some("cell".into()), name: "eval".into(), output: "summary".into(), failed: false };
+        let record = json!({"result":{"details":{"cells":[{
+            "status":"complete","language":"js","index":0,"output":"summary",
+            "views":[{"text":"summary","view":{"kind":"json","value":{"passed":5}}}]
+        }]}}});
+        let details = tool_rich::supplements(&record, &event).unwrap();
+        push_chat_event(&mut chat.messages, event);
+        push_chat_event(&mut chat.messages, details);
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("eval-json").is_some());
+    assert!(cx.debug_bounds("eval-phase").is_none());
+    capture_chat_test(&mut cx, "eval-result.png");
+    let disclosure = cx.debug_bounds("script-output-0").unwrap();
+    cx.simulate_click(disclosure.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-output-0").is_some());
 }
 
 #[test]

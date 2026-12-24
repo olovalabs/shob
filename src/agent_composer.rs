@@ -173,12 +173,7 @@ fn agent_inline_worker_approvals_survive_cancellation_and_replacement() {
                 }],
             },
         );
-        chat.worker_view = Some(WorkerView::new(
-            0,
-            "Reviewer".into(),
-            false,
-            gpui::Task::ready(()),
-        ));
+        chat.worker_view = Some(WorkerView::new(0, "Reviewer".into(), false, None));
         chat.requests.extend([first, second]);
         cx.notify();
     });

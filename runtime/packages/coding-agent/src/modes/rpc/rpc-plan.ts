@@ -4,6 +4,7 @@ import { resolvePlanTitle } from "../../plan-mode/approved-plan";
 import { autosaveApprovedPlan } from "../../plan-mode/plan-autosave";
 import { enterPlanTools, leavePlanTools, type PlanToolSnapshot } from "../../plan-mode/plan-tools";
 import type { AgentSession } from "../../session/agent-session";
+import { RpcVibe } from "./rpc-vibe";
 import { ToolError } from "../../tools/tool-errors";
 
 const DEFAULT_ARTIFACT = "local://PLAN.md";
@@ -63,8 +64,15 @@ export class RpcPlan {
 	#sessionId: string | undefined;
 	#review: Review | undefined;
 	#buildTools: PlanToolSnapshot | undefined;
+	readonly vibe: RpcVibe;
 
 	constructor(private readonly session: AgentSession, private readonly output: (frame: object) => void) {
+		this.vibe = new RpcVibe(session);
+		session.setSessionBeforeSwitchReconciler(async () => {
+			if (!session.getVibeModeState()?.enabled) return;
+			this.#sessionId = undefined;
+			await this.vibe.detach();
+		});
 		session.setSessionSwitchReconciler(() => {
 			// A reload can replace the active branch without changing the transcript ID.
 			this.#sessionId = undefined;
@@ -93,6 +101,7 @@ export class RpcPlan {
 		const sessionId = this.session.sessionManager.getSessionId();
 		const wasPlanning = this.enabled;
 		if (this.#buildTools) await this.#reset();
+		await this.vibe.detach();
 		const saved = this.session.sessionManager.getBranchView().findLast(
 			entry => entry.type === "mode_change" && entry.data?.shobRpcPlan === true,
 		);
@@ -104,6 +113,9 @@ export class RpcPlan {
 				this.#review = { planFilePath: path, revision: saved.data.revision, title };
 				this.#setReviewPending(path, true);
 			}
+		}
+		if (!this.enabled && await this.vibe.restore()) {
+			this.output({ type: "command_output", text: "Vibe mode restored. Use /vibe off to stop directing workers." });
 		}
 		this.#sessionId = sessionId;
 		if (saved || wasPlanning) this.report();
@@ -151,6 +163,7 @@ export class RpcPlan {
 	}
 
 	#assertIdle(): void {
+		if (this.session.getVibeModeState()?.enabled) throw new Error("Use /vibe off before entering Plan mode.");
 		if (this.session.isBusyForSnapshot || this.session.agent.peekSteeringQueue().length ||
 			this.session.agent.peekFollowUpQueue().length || this.session.heldQueuedMessages.size) {
 			throw new Error("Wait for the current turn and its queued messages before changing Plan mode.");

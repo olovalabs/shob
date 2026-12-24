@@ -156,6 +156,7 @@ enum ChatRole {
 #[derive(Clone)]
 struct ChatMessage {
     role: ChatRole,
+    notice: Option<runtime_ui::Notice>,
     text: String,
     // Most history rows have neither a tool nor a live stream.
     tool: Option<Box<ChatTool>>,
@@ -321,6 +322,7 @@ struct ChatTool {
     images: Arc<[std::sync::Weak<String>]>,
     shell: Option<agent_bridge::ShellOutcome>,
     workers: Vec<subagent_chat::Worker>,
+    acp_child: Option<Box<acp_child::Child>>,
     worker_position: Option<(u32, usize)>,
     web_sources: Vec<String>,
     id: Option<String>,
@@ -382,6 +384,7 @@ impl ChatMessage {
         };
         Self {
             role,
+            notice: None,
             text,
             tool: None,
             plan_id: None,
@@ -806,6 +809,8 @@ fn tool_title(name: &str) -> String {
         "find" | "glob" => "Glob".into(),
         "grep" | "rg" => "rg".into(),
         "ast_grep" | "search" => "Search".into(),
+        "ast_edit" => "AST edit".into(),
+        "debug" => "Debugger".into(),
         "webfetch" | "web_fetch" | "fetch" => "Webfetch".into(),
         "websearch" | "web_search" | "search_web" => "Web Search".into(),
         "shell" | "bash" | "powershell" | "run" | "run_command" | "exec" | "execute"

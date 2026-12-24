@@ -1,6 +1,8 @@
 import * as fs from "node:fs/promises";
 import { isEnoent } from "@shob/utils";
+import { IrcBus } from "../../irc/bus";
 import { type AgentRef, AgentRegistry } from "../../registry/agent-registry";
+import { isSessionTreeRef } from "../../registry/persisted-agents";
 import type { AgentSessionHandle } from "../../session/agent-session-handle";
 import type { FileEntry, SessionMessageEntry } from "../../session/session-entries";
 import { parseSessionEntries } from "../../session/session-loader";
@@ -15,6 +17,8 @@ import {
 import type { EventBus } from "../../utils/event-bus";
 import { RPC_SUBAGENT_DELTA_CHANNEL } from "./rpc-session-events";
 import type {
+	RpcHubTarget,
+	RpcHubWorker,
 	RpcMessageUpdates,
 	RpcSubagentEventFrame,
 	RpcSubagentFrame,
@@ -279,6 +283,59 @@ export class RpcSubagentRegistry {
 
 		throw new Error("get_subagent_messages requires subagentId or sessionFile");
 	}
+}
+
+interface HubRoot {
+	readonly sessionFile: string | undefined;
+	readonly sessionManager: { getSessionId(): string };
+}
+
+function belongsToHub(root: HubRoot, ref: AgentRef): ref is AgentRef & { sessionFile: string; kind: "advisor" | "sub" } {
+	return ref.kind !== "main" && !!ref.sessionFile && !!root.sessionFile && ref.sessionFile !== root.sessionFile &&
+		(ref.history?.rootSessionId === undefined || ref.history.rootSessionId === root.sessionManager.getSessionId()) &&
+		isSessionTreeRef(ref, root.sessionFile);
+}
+
+/** Includes persisted workers the task event bus no longer tracks, without exposing other sessions' refs. */
+export function rpcHubRows(root: HubRoot, registry = AgentRegistry.global()): RpcHubWorker[] {
+	const rows: RpcHubWorker[] = [];
+	for (const ref of registry.list()) {
+		if (!belongsToHub(root, ref)) continue;
+		const usage = ref.session?.sessionManager.getUsageStatistics();
+		const metrics = ref.history?.metrics;
+		rows.push({
+			id: ref.id,
+			label: ref.displayName,
+			kind: ref.kind,
+			generation: ref.generation,
+			sessionFile: ref.sessionFile,
+			status: ref.session?.isStreaming ? "running" : ref.status,
+			unread: IrcBus.existing()?.unreadCount(ref.id),
+			model: ref.session?.model?.id ?? ref.history?.resolvedModel,
+			tokens: usage ? usage.input + usage.output + usage.cacheWrite : metrics?.tokens,
+			cost: usage ? usage.cost - usage.subagentCost : ref.history?.directCost ?? metrics?.cost,
+			requests: metrics?.requests,
+			toolCount: metrics?.tools,
+			durationMs: metrics?.durationMs,
+			canMessage: ref.kind === "sub" && ref.status !== "aborted" &&
+				(ref.runsElsewhere ? ref.status === "running" : !!ref.session || ref.status === "parked"),
+		});
+	}
+	return rows;
+}
+
+export function resolveHubTarget(
+	root: HubRoot,
+	id: string,
+	target: RpcHubTarget,
+	registry = AgentRegistry.global(),
+): AgentRef | undefined {
+	if (!target || root.sessionManager.getSessionId() !== target.rootSessionId) return undefined;
+	const ref = registry.get(id);
+	if (!ref || ref.kind !== "sub" || ref.status === "aborted" || ref.generation !== target.generation ||
+		ref.sessionFile !== target.sessionFile || !belongsToHub(root, ref)) return undefined;
+	if (ref.runsElsewhere) return ref.status === "running" ? ref : undefined;
+	return ref.session || ref.status === "parked" ? ref : undefined;
 }
 
 /** A running subagent from this session's roster, bound to its live registry ref. */

@@ -216,7 +216,9 @@ fn timeline_row(index: usize, message: &ChatMessage, t: ThemeTokens) -> Div {
             ChatRole::Assistant => ("Assistant", t.text_primary),
             ChatRole::Tool => ("Tool", t.text_secondary),
             ChatRole::Error => ("Error", t.block_failure),
-            ChatRole::Status => ("Status", t.text_secondary),
+            ChatRole::Status => message.notice.map_or(("Status", t.text_secondary), |kind| {
+                (kind.label(), kind.color(t))
+            }),
             ChatRole::Plan => ("Plan", t.chart_accent),
         };
         let detail = if message.role == ChatRole::Thinking {

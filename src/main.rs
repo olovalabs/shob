@@ -33,6 +33,7 @@ use std::sync::atomic::Ordering;
 use terminal::{ColorPalette, ShellEvent, TerminalConfig, TerminalView};
 
 mod acp_agents;
+mod acp_child;
 mod acp_instances;
 mod acp_registry;
 mod acp_session;
@@ -104,6 +105,8 @@ mod logos;
 mod paths;
 mod project_diff;
 mod queued_prompts;
+mod review;
+mod runtime_ui;
 mod session_context;
 #[cfg(unix)]
 mod shob_compat;

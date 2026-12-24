@@ -136,6 +136,7 @@ pub(super) fn render(
     };
     let key_answer = Arc::clone(message);
     let key_speech = Arc::clone(message);
+    let annotate = Arc::clone(message);
     div()
         .flex()
         .items_center()
@@ -174,6 +175,16 @@ pub(super) fn render(
             })
             .on_click(move |_, window, cx| toggle_read_aloud(&speech, view, window, cx)),
         )
+        .children((!worker).then(|| {
+            button(
+                "chat-annotate-answer",
+                "Annotate a line",
+                "icons/pencil.svg",
+            )
+            .on_click(host.listener(move |this, _, window, cx| {
+                this.annotate_message(pane_id, annotate.clone(), window, cx);
+            }))
+        }))
         .child(
             button("chat-response-more", "More actions", "icons/ellipsis.svg").dropdown_menu(
                 move |menu, _, _| {

@@ -4,6 +4,7 @@ import { goals } from "./desktop-goals";
 import { history } from "./desktop-history";
 import { mcp } from "./desktop-mcp";
 import { plugins } from "./desktop-plugins";
+import { security } from "./desktop-security";
 import { settings } from "./desktop-settings";
 import { usage } from "./desktop-usage";
 import { type VoiceControllers, voice } from "./desktop-voice";
@@ -215,7 +216,7 @@ async function skills(session: AgentSession, action: string, p: Params, reload: 
 	};
 }
 
-const panels = { desktop, plugins, settings, history, usage };
+const panels = { desktop, plugins, settings, history, usage, security };
 
 export async function manage(
 	session: AgentSession, manager: MCPManager | undefined, action: string, params: Params, reloadPluginState: () => Promise<void>,

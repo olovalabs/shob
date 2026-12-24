@@ -289,6 +289,20 @@ impl AppState {
                                 cx,
                             ))
                             .into_any_element()
+                    } else if pane.chat.active && pane.subagents_tab_selected && !pane.tool_panel_hidden {
+                        div().size_full().flex()
+                            .child(div().flex_1().min_w_0().h_full().child(self.render_agent_chat(pane, window, cx)))
+                            .child(div().flex_1().min_w_0().h_full().border_l_1().border_color(tokens.border_subtle)
+                                .flex().flex_col()
+                                .child(div().flex().justify_end().child(
+                                    gpui_component::button::Button::new(("close-subagents", pane_id))
+                                        .label("Close subagents")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.close_subagents_tab(pane_id, window, cx);
+                                        }))
+                                ))
+                                .child(div().flex_1().min_h_0().child(self.render_subagents_surface(pane, window, cx))))
+                            .into_any_element()
                     } else if pane.chat.active {
                         self.render_agent_chat(pane, window, cx)
                     } else {

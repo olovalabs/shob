@@ -66,6 +66,8 @@ export interface SlashCommandRuntime {
 	warn?: (text: string) => void;
 	/** Show a titled read-only listing; absent where the host has no report surface (callers then use `output`). */
 	report?: (title: string, text: string) => void;
+	/** Host-owned persistent director mode. */
+	vibe?: (args: string, output: SlashCommandRuntime["output"]) => Promise<SlashCommandResult>;
 	/** Re-advertise the available command list (no-op outside ACP). */
 	refreshCommands: () => Promise<void> | void;
 	/** Reload plugin state (caches, skills, slash commands, project registries) and re-emit available commands. */

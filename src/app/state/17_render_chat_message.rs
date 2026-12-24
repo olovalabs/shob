@@ -165,7 +165,18 @@ impl AppState {
                             ))
                             .when(!is_worker, |actions| {
                                 let text = text.clone();
+                                let annotate = message.clone();
                                 actions.child(
+                                    tool_path_link(
+                                        format!("chat-annotate-user-{pane_id}-{index}").into(),
+                                        "Annotate a line".into(),
+                                        host,
+                                        move |this, window, cx| this.annotate_message(pane_id, annotate.clone(), window, cx),
+                                    )
+                                    .px(px(4.)).text_size(px(11.)).text_color(tokens.chat().muted)
+                                    .hover(move |s| s.text_color(tokens.chat().foreground))
+                                    .child("Annotate"),
+                                ).child(
                                     div()
                                         .id(SharedString::from(format!(
                                             "chat-edit-user-{pane_id}-{index}"
@@ -284,6 +295,17 @@ impl AppState {
                     row = row.child(chat_stream_copy(host, pane_id, index, tokens));
                 }
                 row.into_any_element()
+            }
+            ChatRole::Status if let Some(kind) = message.notice => {
+                let accent = kind.color(tokens);
+                agent_appearance::content(div(), cx)
+                    .debug_selector(move || format!("runtime-notice-{index}"))
+                    .w_full().px_3().py_2().rounded_md().bg(tokens.card_hover)
+                    .border_l_2().border_color(accent)
+                    .child(div().text_xs().text_color(accent).child(kind.label()))
+                    .child(div().mt_1().whitespace_normal().text_color(tokens.text_primary)
+                        .child(message.literal.get_or_init(|| SharedString::from(message.text.as_str())).clone()))
+                    .into_any_element()
             }
             ChatRole::Status if message.text.contains('\n') || message.text.len() > 70 => agent_appearance::content(div(), cx)
                 .w_full()
@@ -530,13 +552,273 @@ impl AppState {
         .into_any_element()
     }
 
+    fn worker_reconnect(pane: &TerminalPane, cx: &mut Context<Self>) -> Option<Button> {
+        use gpui_component::button::ButtonVariants as _;
+        if pane.chat.shob_session_id.is_none() || pane.chat.bridge.as_ref().is_some_and(ModelBridge::worker_available)
+            || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+        {
+            return None;
+        }
+        let pane_id = pane.id;
+        Some(Button::new(("subagent-connect", pane_id)).small().ghost()
+            .label("Connect to Agent Hub")
+            .debug_selector(|| "subagent-connect".into())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let Some(pane) = this.pane_ref(pane_id) else { return };
+                if this.clear_data_running || pane.chat.running || pane.chat.shob_session_id.is_none()
+                    || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+                { return; }
+                let cwd = this.agent_working_directory(pane);
+                if this.native_warmup.as_ref().is_some_and(|warm| warm.pane_id == pane_id) {
+                    this.native_warmup = None;
+                }
+                let Some(pane) = this.pane_mut(pane_id) else { return };
+                let restore = pane.chat.worker_view.as_ref().map(|view| (view.index, view.id.clone(), view.in_right_panel));
+                if let Err(error) = pane.chat.ensure_agent(cwd, None) {
+                    window.push_notification(Notification::new().title("Could not connect to Agent Hub")
+                        .message(error), cx);
+                    return;
+                }
+                if let Some((index, id, right)) = restore {
+                    this.attach_worker_view(pane_id, index, &id, right, cx);
+                }
+                if let Some(pane) = this.pane_ref(pane_id) {
+                    pane.chat.notify_worker_view(cx);
+                }
+                cx.notify();
+            })))
+    }
+
+    fn watch_worker_hub(pane: &TerminalPane, cx: &mut Context<Self>) {
+        let mut poll = pane.chat.worker_poll.borrow_mut();
+        if poll.is_some() || !pane.chat.bridge.as_ref().is_some_and(ModelBridge::worker_available) {
+            return;
+        }
+        let pane_id = pane.id;
+        *poll = Some(cx.spawn(async move |this, cx| {
+            use std::time::Duration;
+            loop {
+                let Ok(Some(query)) = this.update(cx, |this, _| {
+                    let pane = this.pane_ref(pane_id)?;
+                    let visible = this.active_session().is_some_and(|s| s.panes.iter().any(|p| p.id == pane_id))
+                        && (pane.chat.has_inline_worker() || pane.subagents_tab_selected && !pane.tool_panel_hidden);
+                    if !pane.chat.active || (!visible && !pane.chat.worker_hub.agents.values().any(|a| a.worker.is_active())
+                        && pane.chat.worker_view.as_ref().is_none_or(|v| v.sending.is_none())) {
+                        return None;
+                    }
+                    let bridge = pane.chat.bridge.as_ref().filter(|bridge| bridge.worker_available())?;
+                    Some(bridge.session_id().map(|session| {
+                        let reply = bridge.agent_query(serde_json::json!({
+                            "type": "get_subagents", "rootSessionId": session,
+                        }));
+                        (session, reply)
+                    }))
+                }) else { break };
+                if let Some((session, reply)) = query {
+                    let result = match reply {
+                        Ok(reply) => smol::future::race(
+                            async { reply.recv().await.map_err(|_| "The agent disconnected.".to_owned())? },
+                            async {
+                                cx.background_executor().timer(Duration::from_secs(10)).await;
+                                Err("Agent Hub did not respond.".to_owned())
+                            },
+                        ).await,
+                        Err(error) => Err(error),
+                    };
+                    let result = result.and_then(|data| subagent_chat::Hub::parse(&data, &session)
+                        .ok_or_else(|| "Agent Hub is unavailable for this session.".to_owned()));
+                    let _ = this.update(cx, |this, cx| {
+                        let Some(pane) = this.pane_mut(pane_id) else { return };
+                        if pane.chat.bridge.as_ref().and_then(ModelBridge::session_id).as_ref() != Some(&session) {
+                            return;
+                        }
+                        match result {
+                            Ok(hub) => {
+                                if pane.chat.worker_hub_error.take().is_none() && pane.chat.worker_hub == hub {
+                                    return;
+                                }
+                                pane.chat.worker_hub = hub;
+                            }
+                            Err(error) => {
+                                if pane.chat.worker_hub_error.as_deref() == Some(error.as_str()) {
+                                    return;
+                                }
+                                pane.chat.worker_hub_error = Some(error.into());
+                            }
+                        }
+                        pane.chat.notify_worker_view(cx);
+                    });
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+            let _ = this.update(cx, |this, _| {
+                if let Some(pane) = this.pane_mut(pane_id) {
+                    pane.chat.worker_poll.take();
+                }
+            });
+        }));
+    }
+
+    fn worker_at<'a>(pane: &'a TerminalPane, index: usize, id: &str) -> Option<&'a subagent_chat::Worker> {
+        if index == usize::MAX {
+            return Some(&pane.chat.worker_hub.agents.get(id)?.worker);
+        }
+        pane.chat.visible_messages().get(index)?.tool.as_ref()?.workers.iter().find(|w| w.id == id)
+    }
+
+    fn hub_target(pane: &TerminalPane, index: usize, id: &str) -> Option<serde_json::Value> {
+        let hub = &pane.chat.worker_hub;
+        let agent = hub.lookup(Self::worker_at(pane, index, id)?)?;
+        let bridge = pane.chat.bridge.as_ref()?;
+        if !agent.can_message || pane.chat.worker_hub_error.is_some() || bridge.session_id()?.as_str() != hub.session {
+            return None;
+        }
+        Some(serde_json::json!({
+            "rootSessionId": hub.session,
+            "sessionFile": agent.worker.transcript,
+            "generation": agent.generation,
+        }))
+    }
+
+    fn send_worker_message(
+        &mut self,
+        pane_id: usize,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_mut(pane_id) else { return };
+        let Some(view) = pane.chat.worker_view.as_ref() else { return };
+        let Some((current, _, generation)) = view.composer.get() else { return };
+        if view.sending.is_some() || current != input
+            || pane.chat.worker_hub.agents.get(&view.id).is_none_or(|a| a.generation != *generation)
+        {
+            return;
+        }
+        let text = input.read(cx).value();
+        let message = text.trim();
+        if message.is_empty() { return; }
+        let Some(target) = Self::hub_target(pane, view.index, &view.id) else { return };
+        let Some(bridge) = pane.chat.bridge.as_ref() else { return };
+        let reply = bridge.agent_query(serde_json::json!({
+            "type": "steer_subagent", "subagentId": view.id, "message": message, "target": target,
+        }));
+        let input = input.clone();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => smol::future::race(
+                    async { reply.recv().await.map_err(|_| "The agent disconnected.".to_owned())? },
+                    async {
+                        cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
+                        Err("No response. Check the transcript before sending again.".to_owned())
+                    },
+                ).await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(pane) = this.pane_mut(pane_id) else { return };
+                let Some(view) = pane.chat.worker_view.as_mut() else { return };
+                if view.composer.get().is_none_or(|(current, _, _)| current != &input) { return; }
+                view.sending = None;
+                view.delivery = Some(match result {
+                    Ok(_) => {
+                        // Keep this worker's bridge alive until the next authoritative
+                        // snapshot, even when the operator immediately switches panes.
+                        if let Some(agent) = pane.chat.worker_hub.agents.get_mut(&view.id) {
+                            agent.worker.status = "running".into();
+                        }
+                        if input.read(cx).value() == text {
+                            input.update(cx, |state, cx| state.set_value("", window, cx));
+                        }
+                        view.show_result = false;
+                        view.list_state.follow_tail();
+                        Ok("Message accepted".into())
+                    }
+                    Err(error) => Err(error.into()),
+                });
+                pane.chat.notify_worker_view(cx);
+            });
+        });
+        let view = pane.chat.worker_view.as_mut().unwrap();
+        view.sending = Some(task);
+        view.delivery = None;
+        pane.chat.notify_worker_view(cx);
+    }
+
+    fn worker_composer(
+        pane: &TerminalPane,
+        view: &WorkerView,
+        row: &subagent_chat::Row<'_>,
+        tokens: ThemeTokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        use gpui_component::button::ButtonVariants as _;
+        let pane_id = pane.id;
+        if let Some(connect) = Self::worker_reconnect(pane, cx) {
+            return Some(div().p(px(8.)).child(connect));
+        }
+        if let Some(error) = &pane.chat.worker_hub_error {
+            return Some(div().p(px(8.)).text_size(px(12.)).text_color(tokens.block_failure).child(error.clone()));
+        }
+        let agent = pane.chat.worker_hub.lookup(row.worker)?;
+        let mut footer = div().w_full().flex().flex_col().gap(px(5.)).p(px(8.))
+            .text_size(px(12.)).text_color(tokens.text_secondary);
+        if let Some(model) = &agent.model {
+            footer = footer.child(div().min_w_0().truncate().child(model.clone()));
+        }
+        if row.index != usize::MAX && let Some(usage) = &agent.worker.activity {
+            footer = footer.child(usage.clone());
+        }
+        if agent.can_message && pane.chat.bridge.as_ref().is_some_and(ModelBridge::worker_available) {
+            let (input, _, generation) = view.composer.get_or_init(|| {
+                let input = cx.new(|cx| InputState::new(window, cx)
+                    .placeholder("Message this subagent").max_bytes(65536));
+                let sub = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                        this.send_worker_message(pane_id, input, window, cx);
+                    }
+                });
+                (input, sub, agent.generation)
+            });
+            if *generation != agent.generation {
+                return Some(footer.child("Worker replaced. Reopen it to send a message."));
+            }
+            let submit = input.clone();
+            let label = match agent.worker.status.as_str() {
+                _ if view.sending.is_some() => "Sending…",
+                "running" => "Steer",
+                "parked" => "Revive & send",
+                _ => "Send",
+            };
+            footer = footer.child(div().flex().items_center().gap(px(6.))
+                .child(div().flex_1().min_w_0().child(Input::new(input).small()))
+                .child(Button::new(("subagent-send", pane_id)).small().primary().label(label)
+                    .debug_selector(|| "subagent-send".into())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.send_worker_message(pane_id, &submit, window, cx);
+                    }))));
+        }
+        if let Some(delivery) = &view.delivery {
+            footer = footer.child(match delivery {
+                Ok(note) => div().text_color(tokens.text_muted).child(note.clone()),
+                Err(error) => div().text_color(tokens.block_failure).child(error.clone()),
+            });
+        }
+        Some(footer)
+    }
+
     fn worker_cancel_selector<'a>(
         pane: &'a TerminalPane,
         index: usize,
         id: &str,
     ) -> Option<(&'a str, Option<&'a str>)> {
+        let worker = Self::worker_at(pane, index, id)?;
+        if let Some(agent) = pane.chat.worker_hub.lookup(worker) {
+            return (agent.can_message && agent.worker.status == "running" && pane.chat.worker_hub_error.is_none())
+                .then_some((worker.transcript.as_deref()?.to_str()?, None));
+        }
         let tool = pane.chat.visible_messages().get(index)?.tool.as_ref()?;
-        let worker = tool.workers.iter().find(|worker| worker.id == id)?;
         if worker.status != "running" || !is_agent_tool(&tool.name) {
             return None;
         }
@@ -564,6 +846,7 @@ impl AppState {
         let conversation = pane.chat.conversation_key.clone();
         let file = file.to_owned();
         let tool = tool.map(str::to_owned);
+        let target = Self::hub_target(pane, index, &id);
         let detail = format!("Stop {title}? Any work already done will remain.");
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
@@ -581,6 +864,7 @@ impl AppState {
                 let pane = this.pane_mut(pane_id)?;
                 let still_owned = pane.chat.conversation_key == conversation
                     && pane.chat.bridge.as_ref().and_then(ModelBridge::session_id).as_ref() == Some(&session)
+                    && Self::hub_target(pane, index, &id) == target
                     && Self::worker_cancel_selector(pane, index, &id) == Some((file.as_str(), tool.as_deref()));
                 let view = pane.chat.worker_view.as_mut()
                     .filter(|view| view.index == index && view.id == id)?;
@@ -593,6 +877,9 @@ impl AppState {
                 let mut request = json!({"type": "cancel_subagent", "subagentId": id, "sessionFile": file});
                 if let Some(tool) = &tool {
                     request["parentToolCallId"] = json!(tool);
+                }
+                if let Some(target) = target {
+                    request["target"] = target;
                 }
                 let reply = pane.chat.bridge.as_ref().unwrap().agent_query(request);
                 view.cancellation = Some(WorkerCancellation::Sending);
@@ -692,7 +979,10 @@ impl AppState {
         let Some(pane) = self.pane_mut(pane_id) else {
             return false;
         };
-        let rows = subagent_chat::rows(pane.chat.visible_messages());
+        let mut rows = subagent_chat::rows(pane.chat.visible_messages());
+        if index == usize::MAX {
+            pane.chat.worker_hub.supplement(&mut rows);
+        }
         let Some(row) = rows
             .iter()
             .find(|row| row.index == index && row.worker.id == id)
@@ -706,14 +996,24 @@ impl AppState {
         let path = row.worker.transcript.clone().filter(|path| {
             path.starts_with(&shob_session_root) || path.starts_with(&legacy_session_root)
         });
-        let tool = pane.chat.visible_messages()[index].tool.as_ref();
+        let tool = pane.chat.visible_messages().get(index).and_then(|message| message.tool.as_ref());
+        if tool.is_some_and(|tool| tool.acp_child.is_some()) {
+            pane.chat.park_worker_view();
+            let mut view = WorkerView::new(index, id.to_owned(), in_right_panel, None);
+            view.avatar = avatar;
+            pane.chat.worker_view = Some(view);
+            pane.chat.sync_worker_preview();
+            return true;
+        }
         let native = tool.is_some_and(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME);
+        let watch_transcript = index == usize::MAX || path.as_ref().is_some_and(|file| file.starts_with(&shob_session_root))
+            || native;
         let tool_id = tool.and_then(|tool| tool.id.clone());
         pane.chat.park_worker_view();
         let id = id.to_owned();
         // A completed transcript may share a display id with a new launch.
         let cached = if running { pane.chat.worker_streams.get(&id) } else { None };
-        let accepts_events = running && cached.is_none_or(|stream| stream.bytes != usize::MAX);
+        let accepts_events = index != usize::MAX && running && cached.is_none_or(|stream| stream.bytes != usize::MAX);
         let stream = accepts_events.then(|| pane.chat.worker_streams.remove(&id)).flatten();
         let worker_id = id.clone();
         let load_id = id.clone();
@@ -738,8 +1038,7 @@ impl AppState {
                         if view.id != load_id || view.index != index {
                             return None;
                         }
-                        let tool = pane.chat.visible_messages().get(index)?.tool.as_ref()?;
-                        let worker = tool.workers.iter().find(|worker| worker.id == load_id)?;
+                        let worker = Self::worker_at(pane, index, &load_id)?;
                         // The launch receipt can precede creation of the child session.
                         if let Some(file) = worker.transcript.as_ref()
                             .filter(|file| file.starts_with(&shob_session_root) || file.starts_with(&legacy_session_root))
@@ -748,7 +1047,9 @@ impl AppState {
                             path = Some(file.clone());
                             reader = subagent_chat::TranscriptReader::default();
                         }
-                        Some((worker.is_active(), view.live_events, worker.result.is_none()))
+                        let active = pane.chat.worker_hub.lookup(worker)
+                            .map_or_else(|| worker.is_active(), |agent| agent.worker.is_active());
+                        Some((active, view.live_events, worker.result.is_none() && view.saved_result.is_none()))
                     }) else {
                         break;
                     };
@@ -780,7 +1081,9 @@ impl AppState {
                                     .filter(|view| view.id == load_id && view.index == index && (!running || !view.live_events))
                             {
                                 let in_right_panel = view.in_right_panel;
-                                view.saved_result = saved_result;
+                                if saved_result.is_some() {
+                                    view.saved_result = saved_result;
+                                }
                                 if let Some((from, messages)) = update {
                                     Self::sync_worker_messages(view, from, messages);
                                 }
@@ -795,15 +1098,17 @@ impl AppState {
                 {
                     break;
                 }
-                if !running {
+                // A later operator prompt can revive a settled session without another
+                // parent task event. Keep the incremental reader while this view is open.
+                if !running && !watch_transcript {
                     break;
                 }
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(250))
+                    .timer(std::time::Duration::from_millis(if running { 250 } else { 1500 }))
                     .await;
             }
         });
-        let mut view = WorkerView::new(index, id, in_right_panel, load);
+        let mut view = WorkerView::new(index, id, in_right_panel, Some(load));
         view.accepts_events = accepts_events;
         if let Some(stream) = stream {
             view.live_events = true;
@@ -823,12 +1128,18 @@ impl AppState {
         id: &str,
         cx: &mut Context<Self>,
     ) {
-        let in_right_panel = self.pane_uses_agent_layout(pane_id);
+        let in_right_panel = self.worker_uses_panel(pane_id, index);
         if self.attach_worker_view(pane_id, index, id, in_right_panel, cx)
             && let Some(pane) = self.pane_ref(pane_id)
         {
             pane.chat.notify_worker_view(cx);
         }
+    }
+
+    fn worker_uses_panel(&self, pane_id: usize, index: usize) -> bool {
+        index == usize::MAX || self.pane_uses_agent_layout(pane_id)
+            || self.pane_ref(pane_id).and_then(|pane| pane.chat.visible_messages().get(index))
+                .and_then(|message| message.tool.as_ref()).is_some_and(|tool| tool.acp_child.is_some())
     }
 
     fn open_worker_view(
@@ -839,7 +1150,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_right_panel = self.pane_uses_agent_layout(pane_id);
+        let in_right_panel = self.worker_uses_panel(pane_id, index);
         if !self.attach_worker_view(pane_id, index, id, in_right_panel, cx) {
             return;
         }
@@ -1137,16 +1448,22 @@ impl AppState {
     ) -> AnyElement {
         let pane_id = pane.id;
         let tokens = self.tokens(cx);
+        Self::watch_worker_hub(pane, cx);
+        let hub = &pane.chat.worker_hub;
         let visible = pane.chat.visible_messages();
         let live = pane.chat.worker_view.as_ref().and_then(|view| view.live_row(visible));
-        let rows = if live.is_none() { subagent_chat::rows(visible) } else { Vec::new() };
+        let mut rows = if live.is_none() { subagent_chat::rows(visible) } else { Vec::new() };
+        if live.is_none() {
+            hub.supplement(&mut rows);
+        }
         if let Some(view) = &pane.chat.worker_view
             && let Some(row) = live.as_ref().or_else(|| rows.iter()
                 .find(|row| row.index == view.index && row.worker.id == view.id))
         {
             let worker = row.worker;
             let (live_preview, terminal_notice) = Self::worker_preview_notice(pane, row);
-            let status_color = match worker.status_label() {
+            let status = hub.lookup(worker).map_or_else(|| worker.status_label(), |a| a.worker.status_label());
+            let status_color = match status {
                 "Completed" => tokens.block_success,
                 "Failed" | "Cancelled" | "Interrupted" => tokens.block_failure,
                 _ => tokens.text_muted,
@@ -1216,7 +1533,7 @@ impl AppState {
                                         .flex_shrink_0()
                                         .text_size(px(12.0))
                                         .text_color(status_color)
-                                        .child(worker.status_label()),
+                                        .child(status),
                                 ),
                         )
                         .child(Self::worker_controls(pane, view, row, tokens, cx))
@@ -1233,11 +1550,12 @@ impl AppState {
                         })),
                 )
                 .child(div().flex_1().min_h_0().w_full().child(body))
+                .children(Self::worker_composer(pane, view, row, tokens, window, cx))
                 .into_any_element();
         }
 
         let host = UiHost::new(cx.weak_entity());
-        if rows.is_empty() {
+        if rows.is_empty() && hub.advisors.is_empty() {
             return div()
                 .id(("subagent-panel-list", pane_id))
                 .debug_selector(|| "subagent-panel-list".into())
@@ -1270,12 +1588,67 @@ impl AppState {
                         .text_color(tokens.text_muted)
                         .child("Click any subagent run in the chat to inspect it here."),
                 )
+                .children(Self::worker_reconnect(pane, cx))
+                .children(pane.chat.worker_hub_error.clone())
                 .into_any_element();
         }
 
+        use subagent_chat::HubFilter;
+        use gpui_component::button::ButtonVariants as _;
+        let count = rows.len();
+        let filter = pane.chat.worker_filter;
+        let show_advisors = matches!(filter, HubFilter::All | HubFilter::Advisors);
+        let (search, _) = pane.chat.worker_search.get_or_init(|| {
+            let input = cx.new(|cx| InputState::new(window, cx)
+                .placeholder("Search agents or models").max_bytes(256));
+            let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && let Some(pane) = this.pane_mut(pane_id) {
+                    pane.chat.notify_worker_view(cx);
+                }
+            });
+            (input, events)
+        });
+        let query = search.read(cx).value().trim().to_lowercase();
+        let matches = |s: &str| query.is_empty() || s.to_lowercase().contains(&query);
+        rows.retain(|row| {
+            let agent = hub.lookup(row.worker);
+            filter.includes(row.worker, agent) && (matches(&row.worker.title)
+                || matches(&row.worker.id)
+                || agent.and_then(|a| a.model.as_deref()).is_some_and(matches))
+        });
+        let advisors = hub.advisors.iter().filter(|s| show_advisors && matches(s));
+        let advisor_count = advisors.clone().count();
         let tree = subagent_chat::tree(&rows);
-        let snapshots = Self::worker_row_snapshots(&rows);
-        let count = snapshots.len();
+        let mut snapshots = Self::worker_row_snapshots(&rows);
+        for (snapshot, row) in snapshots.iter_mut().zip(&rows) {
+            if let Some(agent) = hub.lookup(row.worker) {
+                snapshot.status = worker_status_label(agent.worker.status_label());
+                snapshot.inline_label = format!("{} {}", snapshot.title, snapshot.status).into();
+                if let Some(detail) = &agent.worker.activity {
+                    snapshot.detail = Some(detail.clone().into());
+                }
+            }
+        }
+        let mut filters = div().flex().flex_wrap().gap(px(4.));
+        for (key, label) in [
+            (HubFilter::All, "All"),
+            (HubFilter::Running, "Active"),
+            (HubFilter::Parked, "Parked"),
+            (HubFilter::Failed, "Issues"),
+            (HubFilter::Advisors, "Advisors"),
+        ] {
+            filters = filters.child(Button::new((label, pane_id)).small().compact()
+                .when(filter != key, |button| button.ghost())
+                .when(filter == key, |button| button.primary())
+                .label(label)
+                .debug_selector(move || format!("subagent-filter-{label}"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(pane) = this.pane_mut(pane_id) {
+                        pane.chat.worker_filter = key;
+                        pane.chat.notify_worker_view(cx);
+                    }
+                })));
+        }
         div()
             .id(("subagent-panel-list", pane_id))
             .debug_selector(|| "subagent-panel-list".into())
@@ -1296,11 +1669,20 @@ impl AppState {
                             .pb(px(4.0))
                             .text_size(px(12.0))
                             .text_color(tokens.text_muted)
-                            .child(format!(
-                                "{count} {}",
-                                if count == 1 { "subagent" } else { "subagents" }
-                            )),
+                            .child(format!("Agent Hub · {} of {}{}", snapshots.len() + advisor_count,
+                                count + hub.advisors.len(), hub.spend.as_deref().unwrap_or_default())),
                     )
+                    .children(Self::worker_reconnect(pane, cx))
+                    .children(pane.chat.worker_hub_error.clone())
+                    .child(Input::new(search).small())
+                    .child(filters)
+                    .children(advisors.map(|detail| {
+                        div().text_size(px(12.)).text_color(tokens.text_secondary).child(detail.clone())
+                    }))
+                    .when(snapshots.is_empty() && advisor_count == 0, |column| column.child(
+                        div().text_size(px(12.)).text_color(tokens.text_muted)
+                            .child("No agents match this filter.")
+                    ))
                     .children(tree.into_iter().map(|(slot, depth)| {
                         let row = &snapshots[slot];
                         Self::render_worker_row_card(
@@ -1327,6 +1709,7 @@ impl AppState {
     ) -> AnyElement {
         let pane_id = pane.id;
         let tokens = self.tokens(cx);
+        Self::watch_worker_hub(pane, cx);
         let worker = row.worker;
         let (live_preview, terminal_notice) = Self::worker_preview_notice(pane, row);
         let back = div()
@@ -1402,7 +1785,8 @@ impl AppState {
                                                 .text_color(tokens.text_muted)
                                                 .child(format!(
                                                     "Subagent · {}",
-                                                    worker.status_label()
+                                                    pane.chat.worker_hub.lookup(worker)
+                                                        .map_or_else(|| worker.status_label(), |a| a.worker.status_label())
                                                 )),
                                         )
                                         .children(live_preview.or(terminal_notice).map(|text| {
@@ -1421,6 +1805,7 @@ impl AppState {
                 ),
             )
             .child(div().flex_1().min_h_0().w_full().child(body))
+            .children(Self::worker_composer(pane, view, row, tokens, window, cx))
             .into_any_element()
     }
 

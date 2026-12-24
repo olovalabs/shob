@@ -40,6 +40,7 @@ export type RpcGoalSession = Pick<
 	| "getGoalModeState"
 	| "setGoalModeState"
 	| "getPlanModeState"
+	| "getVibeModeState"
 	| "restrictToolNames"
 	| "getEnabledToolNames"
 	| "setActiveToolsByName"
@@ -363,6 +364,9 @@ export class RpcGoalController {
 	#assertCanEnter(): void {
 		if (!cfgGoalEnabled.get(this.#session.settings)) {
 			throw new Error("Goal mode is disabled (goal.enabled).");
+		}
+		if (this.#session.getVibeModeState()?.enabled) {
+			throw new Error("Use /vibe off before starting a goal.");
 		}
 		if (this.#session.getPlanModeState()?.enabled) {
 			throw new Error("Exit plan mode before starting a goal.");

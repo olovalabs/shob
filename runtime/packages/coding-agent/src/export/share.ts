@@ -18,6 +18,8 @@
  */
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import * as path from "node:path";
 import type { AgentMessage, AgentState } from "@shob/agent-core";
 import type { AssistantMessage, UserContentBlock } from "@shob/ai";
@@ -25,7 +27,6 @@ import { dropToolCallReasoningDetail } from "@shob/ai/providers/openai-completio
 import { dropReasoningDetailsEnvelopes } from "@shob/ai/utils/reasoning-source";
 import { $which, isRecord, logger } from "@shob/utils";
 import { DEFAULT_SHARE_URL } from "@shob/wire";
-import { $ } from "bun";
 import { obfuscateToolArguments } from "../secrets/message-transform";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import { SecretValueSet } from "../secrets/placeholder";
@@ -58,6 +59,8 @@ const IMAGE_OMITTED_TEXT = "[image omitted from share]";
 export type ShareStore = "blob" | "gist";
 
 export interface ShareSessionOptions {
+	/** Cancel an in-flight upload when its owning session closes or changes. */
+	signal?: AbortSignal;
 	/** Share server/viewer base URL; defaults to {@link DEFAULT_SHARE_URL}. */
 	serverUrl?: string;
 	/**
@@ -519,7 +522,7 @@ export async function shareSession(sm: SessionManager, options?: ShareSessionOpt
 
 	if (options?.store === "gist") {
 		const forGist = await sealToFit(key, data, GIST_MAX_SEALED_BYTES);
-		const gist = await tryCreateGist(forGist.sealed);
+		const gist = await tryCreateGist(forGist.sealed, options.signal);
 		if (gist) {
 			return {
 				url: `${base}/${gist.id}#${keyText}`,
@@ -530,10 +533,10 @@ export async function shareSession(sm: SessionManager, options?: ShareSessionOpt
 			};
 		}
 		// gh unusable or gist creation failed — fall back to the share server.
-		return shareViaServer(key, data, base, keyText, forGist);
+		return shareViaServer(key, data, base, keyText, options.signal, forGist);
 	}
 
-	return shareViaServer(key, data, base, keyText);
+	return shareViaServer(key, data, base, keyText, options?.signal);
 }
 
 /** Strip trailing slashes so `<base>/<id>` composes cleanly. */
@@ -632,26 +635,24 @@ function capLongStrings(value: unknown, cap: number): void {
 }
 
 /** Create a secret gist holding base64 of the sealed blob; null when `gh` is unusable. */
-async function tryCreateGist(sealed: Uint8Array): Promise<{ id: string; url: string } | null> {
-	if (!$which("gh")) return null;
-	const auth = await $`gh auth status`.quiet().nothrow();
-	if (auth.exitCode !== 0) {
-		logger.debug("share: gh present but not authenticated; falling back to share server");
-		return null;
-	}
+async function tryCreateGist(sealed: Uint8Array, signal?: AbortSignal): Promise<{ id: string; url: string } | null> {
+	signal?.throwIfAborted();
+	const gh = $which("gh");
+	if (!gh) return null;
 
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-share-"));
 	try {
 		const file = path.join(dir, GIST_FILENAME);
 		await Bun.write(file, Buffer.from(sealed).toString("base64"));
-		const result = await $`gh gist create --public=false ${file}`.quiet().nothrow();
-		if (result.exitCode !== 0) {
-			logger.warn("share: gist creation failed; falling back to share server", {
-				stderr: result.stderr.toString("utf-8").trim().slice(0, 500),
-			});
+		const result = await promisify(execFile)(gh, ["gist", "create", "--public=false", file], {
+			timeout: 30_000, signal, maxBuffer: 64 * 1024, encoding: "utf8", env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+		}).catch(() => null);
+		if (!result) {
+			signal?.throwIfAborted();
+			logger.warn("share: gist creation failed; falling back to share server");
 			return null;
 		}
-		const url = result.text().trim().split("\n").pop()?.trim() ?? "";
+		const url = result.stdout.trim().split("\n").pop()?.trim() ?? "";
 		const id = url.split("/").pop() ?? "";
 		if (!GIST_ID_RE.test(id)) {
 			logger.warn("share: could not parse gist id from gh output", { url });
@@ -669,13 +670,14 @@ async function shareViaServer(
 	data: SessionData,
 	base: string,
 	keyText: string,
+	signal?: AbortSignal,
 	preFit?: SealedSession,
 ): Promise<ShareSessionResult> {
 	const forServer =
 		preFit && preFit.sealed.byteLength <= SERVER_MAX_SEALED_BYTES
 			? preFit
 			: await sealToFit(key, data, SERVER_MAX_SEALED_BYTES);
-	const id = await uploadToServer(forServer.sealed, base);
+	const id = await uploadToServer(forServer.sealed, base, signal);
 	return {
 		url: `${base}/${id}#${keyText}`,
 		method: "server",
@@ -685,11 +687,15 @@ async function shareViaServer(
 }
 
 /** POST the sealed blob to the share server; returns the assigned id. */
-async function uploadToServer(sealed: Uint8Array, base: string): Promise<string> {
+async function uploadToServer(sealed: Uint8Array, base: string, signal?: AbortSignal): Promise<string> {
+	signal?.throwIfAborted();
+	const timeout = AbortSignal.timeout(30_000);
 	let res: Response;
 	try {
 		res = await fetch(base, {
 			method: "POST",
+			redirect: "error",
+			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
 			headers: { "Content-Type": "application/octet-stream" },
 			body: sealed,
 		});

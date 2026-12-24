@@ -102,11 +102,12 @@ fn chat_tool_card(
     }
     if tool.expanded {
         let target = ChatRowTarget { pane_id, worker };
-        let rich = calls.is_empty().then(|| {
+        let eval = matches!(tool.structured.as_deref(), Some(tool_rich::Structured::Eval(_)));
+        let rich = (calls.is_empty() && !eval).then(|| {
             tool_sources::render(target, index, tool, tokens, host)
                 .or_else(|| tool_execution::render(target, index, tool, tokens, host))
         }).flatten();
-        let structured = tool_rich::structured(tool, tokens);
+        let structured = tool_rich::structured(target, index, tool, tokens, host);
         let images = tool_rich::images(tool, index, tokens, host);
         if rich.is_some() || structured.is_some() || images.is_some() {
             card = card.children(rich).children(structured).children(images);
@@ -598,7 +599,7 @@ fn update_chat_tool(
         if let Some(tool) = index.and_then(|i| messages[i].tool.as_ref()) {
             // Pi ends the launch call before the worker. Its structured report settles the row.
             if tool.state != ToolState::Running
-                || (state == ToolState::Completed && !tool.workers.is_empty())
+                || (state == ToolState::Completed && !tool.workers.is_empty() && tool.acp_child.is_none())
             {
                 return;
             }
@@ -671,6 +672,11 @@ fn update_chat_tool(
             if tool.display.activity() == ToolActivity::Shell {
                 tool.tests = tool_execution::test_counts(&tool.output);
             }
+            // A cancelled eval may end without details. Never leave a running snapshot
+            // in place of the terminal result, which arrives after ToolEnd.
+            if tool.structured.as_deref().is_some_and(tool_rich::Structured::is_live_eval) {
+                tool.structured = None;
+            }
             tool.auto_expand(!tool.images.is_empty() || tool.structured.is_some());
         }
         if state != ToolState::Running && let Some(report) = tool.lsp_report.as_deref() {
@@ -681,6 +687,7 @@ fn update_chat_tool(
                 .map(Arc::new);
         }
         tool.state = state;
+        acp_child::receipt(tool, state);
     } else {
         let file_matches = (state == ToolState::Completed && tool_file_activity::is_glob(&name))
             .then(|| tool_file_activity::text_matches(&full, ""))
@@ -690,6 +697,7 @@ fn update_chat_tool(
         let expanded = state == ToolState::Running && batch_result.is_some();
         messages.push(Arc::new(ChatMessage {
             role: ChatRole::Tool,
+            notice: None,
             text: String::new(),
             plan_id: None,
             tool: Some(Box::new(ChatTool {
@@ -702,6 +710,7 @@ fn update_chat_tool(
                 images: Arc::default(),
                 shell: None,
                 workers,
+                acp_child: None,
                 worker_position,
                 web_sources: if state == ToolState::Completed {
                     web_sources(&name, &full)
@@ -1128,6 +1137,9 @@ fn finish_turn_tools(messages: &mut [Arc<ChatMessage>], settled: bool) {
             && let Some(tool) = Arc::make_mut(message).tool.as_mut()
         {
             tool.state = ToolState::Unknown;
+            if tool.structured.as_deref().is_some_and(tool_rich::Structured::is_live_eval) {
+                tool.structured = None;
+            }
             if tool.drafting {
                 tool.drafting = false;
                 tool.display.diff = None;
@@ -1197,6 +1209,10 @@ fn apply_chat_event(
     at_ms: Option<u64>,
     live: bool,
 ) {
+    if let Some(index) = acp_child::owner(messages, &event) {
+        acp_child::route(Arc::make_mut(&mut messages[index]).tool.as_mut().unwrap(), event);
+        return;
+    }
     // Some models emit a separate "." text block immediately before a tool call.
     if tool_replaces_placeholder(messages, &event) {
         messages.pop();
@@ -1219,6 +1235,7 @@ fn push_running_tool(
 ) {
     messages.push(Arc::new(ChatMessage {
         role: ChatRole::Tool,
+        notice: None,
         text: String::new(),
         plan_id: None,
         tool: Some(Box::new(ChatTool {
@@ -1231,6 +1248,7 @@ fn push_running_tool(
             images: Arc::default(),
             shell: None,
             workers: Vec::new(),
+            acp_child: None,
             worker_position: None,
             web_sources: Vec::new(),
             id,
@@ -1306,7 +1324,13 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             finish_chat_streaming(messages);
             let expanded = display.diff.is_some() || chat_batch::is_batch(&name) || is_shell_tool(&name);
             let lsp = name.eq_ignore_ascii_case("lsp").then(|| tool_lsp::Report::pending(&input)).flatten();
+            let acp_launch = acp_kind.is_some() && id.is_some() && is_agent_tool(&name);
             push_running_tool(messages, id, name, display, expanded, false, live);
+            if acp_launch {
+                let ordinal = messages.iter().rev().skip(1).take_while(|m| m.role != ChatRole::User)
+                    .filter(|m| m.tool.as_ref().is_some_and(|t| t.acp_child.is_some())).count() + 1;
+                acp_child::launch(Arc::make_mut(messages.last_mut().unwrap()).tool.as_mut().unwrap(), &input, ordinal);
+            }
             if let Some(report) = lsp && let Some(tool) = Arc::make_mut(messages.last_mut().unwrap()).tool.as_mut() {
                 tool.lsp_report = Some(Arc::new(report));
             }
@@ -1393,6 +1417,11 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
             if let Some(index) = turn_tool_index(messages, &tool_id)
                 && let Some(tool) = Arc::make_mut(&mut messages[index]).tool.as_mut()
             {
+                if tool.state != ToolState::Running
+                    && structured.as_ref().is_some_and(tool_rich::Structured::is_live_eval)
+                {
+                    return;
+                }
                 tool.diagnostics = diagnostics.into();
                 tool.structured = structured.map(Arc::new);
                 if !images.is_empty() {
@@ -1497,6 +1526,14 @@ fn push_chat_event_inner(messages: &mut Vec<Arc<ChatMessage>>, event: agent_brid
         agent_bridge::AgentEvent::Text(text) => (ChatRole::Assistant, text),
         agent_bridge::AgentEvent::Thinking(text) => (ChatRole::Thinking, text),
         agent_bridge::AgentEvent::Status(text) => (ChatRole::Status, text),
+        agent_bridge::AgentEvent::Notice(kind, text) => {
+            finish_chat_streaming(messages);
+            let mut card = ChatMessage::new(ChatRole::Status, text);
+            card.notice = Some(kind);
+            messages.push(Arc::new(card));
+            return;
+        }
+        agent_bridge::AgentEvent::Extension(_) => return,
         agent_bridge::AgentEvent::Tool(text) => (ChatRole::Tool, text),
         agent_bridge::AgentEvent::CorrectText { previous_bytes, text } => {
             if let Some(last) = messages.last_mut().filter(|m| m.role == ChatRole::Assistant)
@@ -1987,6 +2024,9 @@ struct WorkerView {
     saved_result: Option<String>,
     show_result: bool,
     cancellation: Option<WorkerCancellation>,
+    composer: std::cell::OnceCell<(Entity<InputState>, gpui::Subscription, u64)>,
+    sending: Option<gpui::Task<()>>,
+    delivery: Option<Result<SharedString, SharedString>>,
     _cancel: Option<gpui::Task<()>>,
     expanded: HashSet<usize>,
     full_output: HashSet<usize>,
@@ -2017,6 +2057,7 @@ struct WorkerRowSnapshot {
     status: &'static str,
     inline_label: SharedString,
     detail: Option<SharedString>,
+    review: Option<Arc<review::Report>>,
 }
 
 impl WorkerRowSnapshot {
@@ -2207,6 +2248,7 @@ struct WorkedRange { has_workers: bool, start: usize, end: usize, answer: Option
 impl WorkedRange {
     fn visible_when_folded(self, index: usize, message: &ChatMessage) -> bool {
         self.answer == Some(index) || message.role == ChatRole::Plan
+            || message.notice.is_some()
             || message.tool.as_ref().is_some_and(|tool| {
                 tool.structured.is_some() || tool.images.iter().any(|image| image.strong_count() > 0)
             })

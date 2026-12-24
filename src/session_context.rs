@@ -339,7 +339,9 @@ struct RawMessage<'a> {
 fn raw_message(index: usize, message: &ChatMessage) -> RawMessage<'_> {
     RawMessage {
         index: index + 1,
-        role: role_name(message.role),
+        role: message
+            .notice
+            .map_or_else(|| role_name(message.role), runtime_ui::Notice::label),
         created_at: message.source_timestamp,
         text: &message.text,
         tool: message.tool.as_ref().map(|tool| RawTool {

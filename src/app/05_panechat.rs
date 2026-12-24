@@ -9,6 +9,9 @@ impl PaneChat {
                 let mut bytes = message.text.len();
                 if let Some(tool) = message.tool.as_ref() {
                     bytes += tool.name.len() + tool.output.len() + tool.preview.len();
+                    if let Some(child) = &tool.acp_child {
+                        bytes += child.stream.bytes.min(WorkerStream::MAX_BYTES);
+                    }
                     bytes += tool.web_sources.iter().map(String::len).sum::<usize>();
                 }
                 bytes
@@ -72,9 +75,17 @@ impl PaneChat {
         let Some(view) = self.worker_view.as_mut() else { return };
         let Some(tool) = self.messages.get(view.index)
             .and_then(|message| message.tool.as_ref())
-            .filter(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME)
         else { return };
         let Some(worker) = tool.workers.iter().find(|worker| worker.id == view.id) else { return };
+        if let Some(child) = &tool.acp_child {
+            let messages = &child.stream.messages;
+            let from = messages.iter().zip(&view.messages).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
+            if from < messages.len() {
+                AppState::sync_worker_messages(view, from, messages[from..].to_vec());
+            }
+            return;
+        }
+        if tool.name != crate::agent_protocol::subagent_tool::NAME { return; }
         if view.live_events {
             if !worker.is_active() {
                 view.finish_live_stream();
@@ -265,6 +276,9 @@ impl PaneChat {
                 self.tool_images.push_back(image.clone());
             }
         }
+        if matches!(event, AgentEvent::Done | AgentEvent::Closed | AgentEvent::Cancelled) {
+            self.extensions.finish_turn();
+        }
         if matches!(event, AgentEvent::Done | AgentEvent::Closed | AgentEvent::Cancelled)
             && self.usage != self.context_usage.total
         {
@@ -410,6 +424,7 @@ impl PaneChat {
             }
         }
         let previous = self.bridge.take();
+        self.extensions = runtime_ui::Extensions::default();
         self.acp_effort = None;
         self.auth_refresh_pending = false;
         let selector = self.selected_model.as_ref().map(agent_model_selector);
@@ -444,6 +459,11 @@ impl PaneChat {
         self.cwd = Some(cwd);
         self.finish_worker_streams(true);
         self.worker_view = None;
+        self.worker_hub = Default::default();
+        self.worker_hub_error = None;
+        self.worker_poll.take();
+        self.worker_filter = Default::default();
+        self.worker_search.take();
         self.bridge = Some(bridge);
         self.bridge_model = self.selected_model.clone();
         self.bridge_needs_context = true;
@@ -740,6 +760,11 @@ impl PaneChat {
         {
             return;
         }
+        if let Some(index) = acp_child::owner(messages, event) {
+            cache.workers_dirty = true;
+            cache.invalidate_from(index);
+            return;
+        }
         let mut from = if tool_replaces_placeholder(messages, event) {
             tail.saturating_sub(1)
         } else {
@@ -773,6 +798,9 @@ impl PaneChat {
             }
             AgentEvent::ToolStart { id: Some(id), name, .. }
             | AgentEvent::AcpToolStart { id: Some(id), name, .. } => {
+                if matches!(event, AgentEvent::AcpToolStart { .. }) && is_agent_tool(name) {
+                    cache.workers_dirty = true;
+                }
                 if let Some(index) = turn_tool_index(messages, id)
                     && messages[index].tool.as_ref().is_some_and(|tool| {
                         tool.drafting || !tool.workers.is_empty() || name == crate::agent_protocol::subagent_tool::NAME
@@ -783,6 +811,11 @@ impl PaneChat {
             }
             AgentEvent::ToolUpdate { id, name, .. } | AgentEvent::ToolEnd { id, name, .. } => {
                 if let Some(index) = running_chat_tool_index(messages, id.as_deref(), name) {
+                    if messages[index].tool.as_ref().is_some_and(|t| t.acp_child.is_some()) {
+                        cache.workers_dirty = true;
+                        cache.invalidate_from(index);
+                        return;
+                    }
                     if index == tail && matches!(event, AgentEvent::ToolUpdate { .. })
                         && name != crate::agent_protocol::subagent_tool::NAME
                         && cache.invalidate_group_tail(index)
@@ -873,7 +906,7 @@ impl ChatRowCache {
 }
 
 // Park only recent child output until its view opens. JSONL owns durable history.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct WorkerStream {
     messages: Vec<Arc<ChatMessage>>,
     bytes: usize,
@@ -1001,7 +1034,7 @@ enum WorkerCancellation {
 }
 
 impl WorkerView {
-    fn new(index: usize, id: String, in_right_panel: bool, load: gpui::Task<()>) -> Self {
+    fn new(index: usize, id: String, in_right_panel: bool, load: Option<gpui::Task<()>>) -> Self {
         let conversation_key = format!("worker-{index}-{id}");
         Self {
             accepts_events: false,
@@ -1018,6 +1051,9 @@ impl WorkerView {
             saved_result: None,
             show_result: false,
             cancellation: None,
+            composer: Default::default(),
+            sending: None,
+            delivery: None,
             _cancel: None,
             expanded: HashSet::new(),
             full_output: HashSet::new(),
@@ -1025,7 +1061,7 @@ impl WorkerView {
             list_state: new_chat_list(),
             list_key: std::cell::Cell::new(0),
             row_cache: Default::default(),
-            _load: Some(load),
+            _load: load,
         }
     }
 
@@ -1426,11 +1462,17 @@ const NATIVE_CHAT_COMMANDS: &[(&str, &str)] = &[
     ("/sampling", "Inspect or change sampling parameters"),
     ("/skillful", "Include available skills in the system prompt: on, off, status"),
     ("/extended-context", "Extended context: on, off, status"),
-    ("/advisor", "Advisor: on, off, status or configure"),
+    ("/advisor", "Advisor: on, off, status, dump transcript or configure"),
     ("/memory", "Manage agent memory"),
     ("/force", "Choose a tool for the next turn"),
     ("/forget-approvals", "Clear remembered tool approvals"),
     ("/commit", "Prepare a commit with optional instructions"),
+    ("/review", "Review local changes, a branch or a pull request"),
+    ("/annotate", "Comment on a message or code-review diff"),
+    ("/security", "Manage security scans and findings"),
+    ("/vibe", "Direct persistent workers: on, off or status"),
+    ("/share", "Share an encrypted session snapshot"),
+    ("/collab", "Live collaboration: status, view, interactive or stop"),
 ];
 
 fn chat_commands(native: bool) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
@@ -1624,6 +1666,10 @@ impl TerminalPane {
             || self.input_submitting
             || self.chat.running
             || !self.chat.detached_workers.is_empty()
+            || self.chat.bridge.as_ref().is_some_and(ModelBridge::sharing)
+            || (self.chat.bridge.is_some() && self.chat.worker_hub.agents.values().any(|agent| {
+                !agent.advisor && agent.worker.is_active()
+            }))
             || !self.chat.requests.is_empty()
             || !self.chat.follow_ups.is_empty()
             || self.chat.deferred_delegation.is_some()

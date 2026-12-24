@@ -353,9 +353,21 @@ Type `/` in chat to browse commands. Use `/model` or `/login` with an optional s
 
 Use `/compact` between turns in an active native conversation to summarize older model context without removing the visible transcript. Add instructions such as `/compact keep file paths and test failures`. This can incur model usage and is unavailable for ACP agents.
 
+Use `/review` for a code review. Select a finding to open its source or draft a fix. `/annotate code-review` opens the project diff for line comments; `/annotate message` lets you quote a line of the last completed answer. Review the resulting draft before sending it.
+
+`/advisor configure` opens advisor preferences. `/advisor status` shows the current setup and `/advisor dump` shows its transcript. `/vibe <task>` puts the agent in charge of directing workers. Check with `/vibe status` and stop the workers with `/vibe off`. Leave Plan mode and clear any active goal before entering Vibe.
+
+Open `/security` to inspect scan history, review findings or cancel a running scan. Scans must be enabled in the runtime configuration.
+
+Use `/share` to review and upload an encrypted snapshot, or `/collab` to manage a live session. `/collab view` allows watching; `/collab interactive` also lets guests propose prompts for your approval. Treat links as sensitive: anyone with the link can read shared content. `/collab stop` closes the room, not previously shared snapshots.
+
 Use `/pin` or `/unpin` for sidebar pins, `/rename` to edit a thread title, `/retry` to reopen interrupted work, and `/move` to choose a working folder. In native chat `/fork` and `/btw` open related threads with recent context, not a copy of the entire runtime session tree.
 
 Use `/tools`, `/session`, `/jobs`, `/usage`, `/todo`, `/plugins`, and `/mcp help` for native session controls. `/reload` (or `/refresh`) replaces `/reload-plugins` and applies context changes immediately. Add `tree` to include live subagents or `keep` to defer changes until the prompt cache refreshes. Start a new chat to reload extension hooks and tools.
+
+Expand an **Eval** result to inspect cell progress, nested operations, tables and JSON. Advisor notes and triggered stream rules appear in the transcript. An advisor blocker is feedback for the agent, not a request for your permission.
+
+Extensions can show text widgets above or below the composer. When an extension suggests a draft, choose **Insert** to add it at the cursor or **Dismiss** to keep your draft unchanged. Neither sends a message. Widgets and suggestions belong to the live session and clear when its worker closes.
 
 Shob automatically prepares the focused new native chat in every project. Extensions and MCP servers can start before you send a message, so open chats only in projects you trust. Shob discards the unused worker after two minutes without input. On Linux x86-64, Shob also loads the runtime for saved chats without opening the session until you send a message.
 
@@ -385,7 +397,7 @@ In native Agent chat, choose **Plan Mode** from the `/` menu before describing t
 
 Native Agent chat remembers your last selected model and approval mode across tabs and restarts, even when session restore is off. They stay selected until you change them. Disconnecting a provider keeps the model selected; reconnect the provider or pick another model to use it again.
 
-Native subagents use the parent chat’s approval mode. You can answer a subagent’s request while viewing its transcript. Allowing an exact action for one subagent does not approve it for its siblings. Open `/subagents` to see progress and inspect individual transcripts.
+Native subagents use the parent chat’s approval mode. You can answer a subagent’s request while viewing its transcript. Allowing an exact action for one subagent does not approve it for its siblings. Open `/subagents` to inspect activity and transcripts, steer a running worker or send a message to revive a parked one. Advisor transcripts are read-only.
 
 With agent history enabled, reopening a chat restores the current and previous 8 MiB history segments together. Search covers both segments. Shob saves subagent launches, outcomes, and reports without recording every live progress update.
 

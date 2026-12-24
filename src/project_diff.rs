@@ -81,7 +81,16 @@ pub struct DiffLine {
 #[derive(Default)]
 pub struct InlineDiff {
     pub hunks: Vec<Vec<DiffLine>>,
+    // One number per displayed row in hunk order. Deletions refer to the old file.
+    pub line_numbers: Vec<Option<usize>>,
     pub truncated: bool,
+}
+
+pub(crate) fn hunk_start(header: &str) -> Option<(usize, usize)> {
+    let (old, rest) = header.strip_prefix("@@ -")?.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
+    let start = |s: &str| s.split(',').next()?.parse().ok();
+    Some((start(old)?, start(new)?))
 }
 
 impl InlineDiff {
@@ -92,8 +101,10 @@ impl InlineDiff {
         let mut diff = Self::default();
         let mut lines = 0;
         let mut bytes = 0;
+        let (mut old, mut new) = (None, None);
         for line in patch.lines() {
             if line.starts_with("@@ ") {
+                (old, new) = hunk_start(line).unzip();
                 diff.hunks.push(Vec::new());
                 continue;
             }
@@ -109,6 +120,17 @@ impl InlineDiff {
             }
             lines += 1;
             bytes += text.len();
+            diff.line_numbers.push(if kind == DiffLineKind::Removed {
+                old
+            } else {
+                new
+            });
+            if kind != DiffLineKind::Added {
+                old = old.and_then(|n| n.checked_add(1));
+            }
+            if kind != DiffLineKind::Removed {
+                new = new.and_then(|n| n.checked_add(1));
+            }
             hunk.push(DiffLine {
                 kind,
                 text: text.into(),
@@ -608,6 +630,13 @@ mod tests {
         for file in &fallback.files[..5] {
             assert_eq!(file.patch, tracked_patch(&repo.0, &file.path).unwrap());
         }
+    }
+
+    #[test]
+    fn annotation_lines_track_each_side_across_hunks_and_missing_newlines() {
+        let patch = "@@ -7,4 +10,3 @@\n unchanged\n-old\n-removed\n\\ No newline at end of file\n+new\n context\n@@ -99 +101 @@\n-a\n+b";
+        let diff = InlineDiff::from_patch("x", patch, &HighlightTheme::default_light());
+        assert_eq!(diff.line_numbers, [10, 8, 9, 11, 12, 99, 101].map(Some));
     }
 
     #[test]

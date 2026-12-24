@@ -1,4 +1,23 @@
 #[test]
+fn runtime_ui_advice_is_not_an_agent_failure_or_a_repeated_start_frame() {
+    use super::{AgentEvent, decode_event};
+    use crate::runtime_ui::Notice;
+    use serde_json::json;
+
+    let message = json!({"role":"custom","customType":"advisor","display":true,
+        "details":{"notes":[{"advisor":"Reviewer","severity":"blocker","note":"Missing check"},
+                            {"severity":"concern","note":"Timeout"}]}});
+    assert!(decode_event(&json!({"type":"message_start","message":message})).is_empty());
+    let events = decode_event(&json!({"type":"message_end","message":message}));
+    assert!(matches!(&events[..],
+        [AgentEvent::Notice(Notice::Blocker, first), AgentEvent::Notice(Notice::Concern, second)]
+        if first == "Reviewer: Missing check" && second == "Timeout"));
+    let rules =
+        decode_event(&json!({"type":"ttsr_triggered","rules":[{"name":"rule","content":"body"}]}));
+    assert!(matches!(&rules[..], [AgentEvent::Notice(Notice::Rule, text)] if text == "rule\nbody"));
+}
+
+#[test]
 fn automatic_approval_only_covers_existing_workspace_files() {
     let base = std::env::temp_dir().join(format!("shob-permissions-{}", std::process::id()));
     let workspace = base.join("workspace");

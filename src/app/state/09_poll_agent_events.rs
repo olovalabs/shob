@@ -284,6 +284,11 @@ impl AppState {
                                 );
                                 continue;
                             }
+                            if let agent_bridge::AgentEvent::Extension(update) = event {
+                                pane.chat.extensions.apply(update);
+                                changed = true;
+                                continue;
+                            }
                             if let agent_bridge::AgentEvent::LiveUsage(usage) = event {
                                 pane.chat.preview_usage(&usage);
                                 changed = true;
@@ -385,12 +390,12 @@ impl AppState {
                                 _ => {}
                             }
                             let apply_start = std::time::Instant::now();
-                            worker_changed |= match &event {
+                            worker_changed |= acp_child::session(&event).is_some() || match &event {
                                 agent_bridge::AgentEvent::Subagents { .. }
                                 | agent_bridge::AgentEvent::WorkerProgress { .. }
                                 | agent_bridge::AgentEvent::Done | agent_bridge::AgentEvent::Closed => true,
-                                agent_bridge::AgentEvent::ToolUpdate { name, .. } => name == crate::agent_protocol::subagent_tool::NAME,
-                                agent_bridge::AgentEvent::ToolEnd { name, .. } => is_agent_tool(name) || name.eq_ignore_ascii_case("wait"),
+                                agent_bridge::AgentEvent::ToolUpdate { name, .. } => name == crate::agent_protocol::subagent_tool::NAME || name == "ACP tool",
+                                agent_bridge::AgentEvent::ToolEnd { name, .. } => is_agent_tool(name) || name == "ACP tool" || name.eq_ignore_ascii_case("wait"),
                                 _ => false,
                             };
                             changed |= PaneChat::event_updates_root(&event);
@@ -560,6 +565,7 @@ impl AppState {
                         }
                         if closed {
                             pane.chat.cwd = None;
+                            pane.chat.extensions = runtime_ui::Extensions::default();
                         } else {
                             pane.chat.bridge = Some(bridge);
                         }
@@ -893,6 +899,7 @@ impl AppState {
                         pane.chat.bridge_model = None;
                         pane.chat.bridge_resume = None;
                         pane.chat.bridge_needs_context = true;
+                        pane.chat.extensions = runtime_ui::Extensions::default();
                         Some(bridge)
                     } else {
                         None
@@ -1019,6 +1026,11 @@ impl AppState {
         };
         let command = input.read(cx).value().trim().to_owned();
         let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
+        if native && let Some(args) = command_argument(&command, "/annotate") {
+            set_input_text(&input, String::new(), window, cx);
+            self.annotate_review(pane_id, args, window, cx);
+            return;
+        }
         if native && let Some(tab) = agent_manage::Tab::command(&command) {
             set_input_text(&input, String::new(), window, cx);
             agent_tools::open_management(cx.weak_entity(), pane_id, tab, window, cx);

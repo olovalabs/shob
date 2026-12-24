@@ -49,6 +49,30 @@ import type { BtwHistoryRecord } from "../../session/btw-history";
  */
 export type RpcMessageUpdates = "full" | "delta";
 
+/** A desktop Agent Hub action is pinned to the root, transcript and exact registry incarnation. */
+export interface RpcHubTarget {
+	rootSessionId: string;
+	sessionFile: string;
+	generation: number;
+}
+
+export interface RpcHubWorker {
+	id: string;
+	generation: number;
+	label: string;
+	sessionFile: string;
+	status: string;
+	kind: "advisor" | "sub";
+	canMessage: boolean;
+	unread?: number;
+	model?: string;
+	tokens?: number;
+	requests?: number;
+	cost?: number;
+	toolCount?: number;
+	durationMs?: number;
+}
+
 export type RpcCommand =
 	// Protocol
 	| { id?: string; type: "negotiate_protocol"; protocolVersion: number }
@@ -108,10 +132,10 @@ export type RpcCommand =
 	| { id?: string; type: "set_host_uri_schemes"; schemes: RpcHostUriSchemeDefinition[] }
 	| { id?: string; type: "set_subagent_subscription"; level: RpcSubagentSubscriptionLevel }
 	| { id?: string; type: "set_event_filter"; events: string[] | null; messageUpdates?: RpcMessageUpdates }
-	| { id?: string; type: "get_subagents" }
+	| { id?: string; type: "get_subagents"; rootSessionId?: string }
 	| { id?: string; type: "get_subagent_messages"; subagentId?: string; sessionFile?: string; fromByte?: number }
-	| { id?: string; type: "cancel_subagent"; subagentId: string; sessionFile?: string; parentToolCallId?: string }
-	| { id?: string; type: "steer_subagent"; subagentId: string; message: string }
+	| { id?: string; type: "cancel_subagent"; subagentId: string; sessionFile?: string; parentToolCallId?: string; target?: RpcHubTarget }
+	| { id?: string; type: "steer_subagent"; subagentId: string; message: string; target?: RpcHubTarget }
 	// Live voice (GPT live bound to this session)
 	| { id?: string; type: "live_start"; voice?: string; instructions?: string }
 	| { id?: string; type: "live_connect"; sdpOffer: string; voice?: string; instructions?: string }
@@ -589,7 +613,11 @@ export type RpcResponse =
 			type: "response";
 			command: "get_subagents";
 			success: true;
-			data: { subagents: RpcSubagentSnapshot[] };
+			data: { subagents: RpcSubagentSnapshot[] } | {
+				rootSessionId: string;
+				hub: RpcHubWorker[];
+				advisors: AdvisorStatusOverviewEntry[];
+			};
 	  }
 	| {
 			id?: string;

@@ -152,6 +152,9 @@ pub enum AgentEvent {
     },
     Thinking(String),
     Status(String),
+    Notice(crate::runtime_ui::Notice, String),
+    #[serde(skip)]
+    Extension(crate::runtime_ui::Update),
     Plan(agent_plan::Proposal),
     #[serde(skip)]
     NativePlanState {
@@ -302,7 +305,9 @@ impl QueuedEvent for AgentEvent {
     fn queued_bytes(&self) -> usize {
         match self {
             Self::WorkerEvent { id, event } => id.len() + size_of::<Self>() + event.queued_bytes(),
+            Self::Extension(update) => update.bytes(),
             Self::Text(text)
+            | Self::Notice(_, text)
             | Self::WorkerPrompt(text)
             | Self::CorrectText { text, .. }
             | Self::Thinking(text)
@@ -402,6 +407,13 @@ impl QueuedEvent for AgentEvent {
         if let Self::WorkerEvent { event, .. } = self {
             return event.is_snapshot();
         }
+        if let Self::ToolDetails {
+            structured: Some(view),
+            ..
+        } = self
+        {
+            return view.is_live_eval();
+        }
         matches!(
             self,
             Self::ToolUpdate { .. }
@@ -431,6 +443,7 @@ impl QueuedEvent for AgentEvent {
             (Self::ToolUpdate { id: Some(id), name, .. },
              Self::ToolUpdate { id: Some(old_id), name: old_name, .. })
                 if id == old_id && name == old_name)
+            || matches!((self, previous), (Self::ToolDetails { tool_id, structured: Some(_), .. }, Self::ToolDetails { tool_id: old_id, structured: Some(view), .. }) if tool_id == old_id && view.is_live_eval())
             || matches!((self, previous), (Self::ToolDraft { tool_id, .. }, Self::ToolDraft { tool_id: old_id, .. }) if tool_id == old_id)
             || matches!((self, previous), (Self::WorkerProgress { tool_id, .. }, Self::WorkerProgress { tool_id: old_id, .. }) if tool_id == old_id)
             || matches!((self, previous), (Self::Codemode { tool_id, .. }, Self::Codemode { tool_id: old_id, report: crate::agent_protocol::CodemodeReport { elapsed_ms: None, .. } }) if tool_id == old_id)
@@ -453,6 +466,11 @@ impl AgentEvent {
                 Some((1, tool_id, "", None))
             }
             Self::ToolDraft { tool_id, .. } => Some((2, tool_id, "", None)),
+            Self::ToolDetails {
+                tool_id,
+                structured: Some(view),
+                ..
+            } if view.is_live_eval() => Some((3, tool_id, "", None)),
             _ => None,
         }
     }
@@ -736,6 +754,10 @@ impl AgentBridge {
             Backend::Rpc(bridge) => bridge.session_id(),
             Backend::Acp(_) => None,
         }
+    }
+
+    pub(crate) fn sharing(&self) -> bool {
+        matches!(&self.backend, Backend::Rpc(bridge) if bridge.sharing())
     }
 
     /// Called only after the host drains events and observes no run or requests.

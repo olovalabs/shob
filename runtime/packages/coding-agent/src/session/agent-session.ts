@@ -383,7 +383,7 @@ import {
 import { generateSessionTitle, nerdGlyphsActive } from "../utils/title-generator";
 import { buildNamedToolChoice, isToolChoiceActive } from "../utils/tool-choice";
 import type { PreciseModeState } from "../precise/state";
-import type { VibeModeState } from "../vibe/state";
+import { isDirectorTool, type VibeModeState } from "../vibe/state";
 import type { AgentSessionEvent, AgentSessionEventListener, WakeSources } from "./agent-session-events";
 import {
 	type AgentModelChange,
@@ -7345,6 +7345,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * non-loop execution still emit there).
 	 */
 	async #beforeToolCall(ctx: BeforeToolCallContext, signal?: AbortSignal): Promise<BeforeToolCallResult | undefined> {
+		if (this.#vibeModeState?.enabled && !isDirectorTool(ctx.tool.name, this.hasBuiltInTool(ctx.tool.name))) {
+			return { block: true, reason: "Vibe directors can only read files, track tasks and direct workers." };
+		}
 		const desktopPlan = this.#planModeState?.desktopReadOnly === true;
 		const builtIn = desktopPlan && this.hasBuiltInTool(ctx.tool.name);
 		const planRefusal = desktopPlan ? desktopPlanToolRefusal(ctx.tool.name, ctx.args, builtIn) : undefined;

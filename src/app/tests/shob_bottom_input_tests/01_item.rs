@@ -1133,6 +1133,125 @@ fn completed_reasoning_collapses_when_the_answer_starts() {
 }
 
 #[test]
+fn acp_subagent_rows_open_only_the_selected_child_beside_the_parent() {
+    use agent_bridge::AgentEvent;
+    use crate::acp_session::ToolKind;
+
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    let pane_id = state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].id);
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("default.jsonl");
+    let mut log = conversations::Log::at_path(path.clone(), u64::MAX);
+    let mut send = |event: AgentEvent| {
+        log.append_event(&event);
+        cx.update_window_entity(&state, |s, _, cx| {
+            let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+            chat.invalidate_event_rows(&event);
+            push_chat_event(&mut chat.messages, event);
+            chat.sync_worker_preview();
+            chat.notify_content(cx);
+            chat.notify_worker_view(cx);
+        });
+    };
+    let start = |id: String, name: &str, kind| AgentEvent::AcpToolStart {
+        id: Some(id), name: name.into(), input: "{}".into(), kind,
+    };
+    let end = |id: String, output: String| AgentEvent::ToolEnd {
+        id: Some(id), name: "ACP tool".into(), output, failed: false,
+    };
+    send(AgentEvent::Text("Spawning four named subagents.".into()));
+    send(start("edit".into(), "edit", ToolKind::Edit));
+    send(end("edit".into(), "Edited the plan".into()));
+    let roles = ["Architect", "Frontend", "Backend", "Reviewer"];
+    for n in 0..4 {
+        send(start(format!("launch-{n}"), "subagent", ToolKind::Think));
+    }
+    for n in [1, 3, 2, 0] {
+        send(end(format!("launch-{n}"), format!("The subagent is working in the background (sessionID: ses_{n}).")));
+        send(start(format!("ses_{n}:tool"), &format!("{}: inspect files: shell", roles[n]), ToolKind::Execute));
+        send(end(format!("ses_{n}:tool"), format!("{} output", roles[n])));
+    }
+    log.flush();
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.projects[0].sessions[0].kind = SessionKind::Agent;
+        let pane = s.pane_mut(pane_id).unwrap();
+        pane.chat.active = true;
+        assert_eq!(pane.chat.messages.len(), 6);
+        cx.notify();
+    });
+    cx.draw_frame().expect("measure the virtualized parent rows");
+    cx.run_until_parked();
+    cx.draw_frame().expect("position rows after measuring the edit card");
+    capture_chat_test(&mut cx, "acp-subagent-launches.png");
+    let selectors = ["subagent-row-launch-0", "subagent-row-launch-1", "subagent-row-launch-2", "subagent-row-launch-3"];
+    for selector in selectors {
+        assert!(cx.debug_bounds(selector).is_some());
+    }
+    for n in [2, 1, 0] {
+        let row = cx.debug_bounds(selectors[n]).unwrap();
+        let target = if n == 0 { row.origin + point(px(12.), px(14.)) } else { row.center() };
+        cx.simulate_click(target, Modifiers::default());
+        cx.draw_frame().expect("open the selected transcript");
+        cx.run_until_parked();
+        cx.draw_frame().expect("lay out the parent beside the right panel");
+        let panel = cx.debug_bounds("subagent-transcript").unwrap_or_else(|| {
+            panic!("Click on worker {n} at {row:?}, selected {:?}, panel {:?}",
+                state.read_with(&cx, |s, _| s.pane_ref(pane_id).unwrap().chat.worker_view.as_ref().map(|v| v.id.clone())),
+                cx.debug_bounds("tool-panel-subagents"))
+        });
+        assert!(panel.left() >= cx.debug_bounds("subagent-row-launch-0").unwrap().right());
+        state.read_with(&cx, |s, _| {
+            let chat = &s.pane_ref(pane_id).unwrap().chat;
+            let view = chat.worker_view.as_ref().unwrap();
+            assert_eq!(view.messages.len(), 1);
+            assert_eq!(view.messages[0].tool.as_ref().unwrap().output.as_ref(), format!("{} output", roles[n]));
+        });
+    }
+    capture_chat_test(&mut cx, "acp-subagent-panel.png");
+    let restored = conversations::restore(&path);
+    let rows = subagent_chat::rows(&restored.messages);
+    assert_eq!(rows.len(), 4);
+    for (row, role) in rows.iter().zip(roles) {
+        assert!(row.worker.title.starts_with(role));
+    }
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.close_subagents_tab(pane_id, window, cx);
+        s.projects[0].sessions[0].kind = SessionKind::Terminal;
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        *chat.visible_messages_mut() = restored.messages;
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().expect("measure the restored terminal chat");
+    cx.run_until_parked();
+    cx.draw_frame().expect("position the restored worker rows");
+    let reviewer = cx.debug_bounds("subagent-row-launch-3").unwrap();
+    cx.simulate_click(reviewer.origin + point(px(12.), px(14.)), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("subagent-transcript").unwrap().left()
+        >= cx.debug_bounds("subagent-row-launch-3").unwrap().right());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        for event in [
+            start("ses_3:read".into(), "Reviewer: inspect files: read", ToolKind::Read),
+            end("ses_3:read".into(), "Review details".into()),
+        ] {
+            chat.invalidate_event_rows(&event);
+            push_chat_event(&mut chat.messages, event);
+        }
+        chat.sync_worker_preview();
+        let view = chat.worker_view.as_ref().unwrap();
+        assert_eq!(view.messages.len(), 2);
+        assert_eq!(view.messages[1].tool.as_ref().unwrap().output.as_ref(), "Review details");
+        chat.notify_worker_view(cx);
+    });
+    cx.draw_frame().unwrap();
+    capture_chat_test(&mut cx, "acp-subagent-terminal.png");
+}
+
+#[test]
 fn subagent_rows_open_a_separate_view_and_return_to_parent() {
     use agent_bridge::AgentEvent;
 
@@ -1713,6 +1832,15 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
     assert!(cx.debug_bounds("subagent-panel-list").is_some());
     assert!(cx.debug_bounds("subagent-transcript").is_none());
+    for (query, visible) in [("unrelated", false), ("eXpLoR", true)] {
+        cx.update_window_entity(&state, |state, window, cx| {
+            let search = &state.pane_ref(pane_id).unwrap().chat.worker_search.get().unwrap().0;
+            search.update(cx, |input, cx| input.set_value(query, window, cx));
+        });
+        cx.draw_frame().unwrap();
+        assert_eq!(cx.debug_bounds("subagent-panel-row-Explorer").is_some(), visible);
+    }
+    capture_chat_test(&mut cx, "agent-hub.png");
     let panel_row = cx
         .debug_bounds("subagent-panel-row-Explorer")
         .expect("explorer row inside subagents tab");

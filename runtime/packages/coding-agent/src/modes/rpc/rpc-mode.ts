@@ -21,6 +21,7 @@ import { toolWireSchema } from "@shob/ai/utils/schema";
 import { routedModelsAreEqual } from "@shob/catalog/models";
 import { $env, isRecord, logger, Snowflake, stringifyJsonLine, toError } from "@shob/utils";
 import { manage } from "../../desktop-manage";
+import { DesktopSharing } from "../../desktop-sharing";
 import { discardDesktopVoice } from "../../desktop-voice";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import { COMPUTER_PRELUDE } from "../../eval/mentionable-preludes";
@@ -55,6 +56,7 @@ import {
 import { type ChoiceField, type HtmlForm, parseHtmlForm, type TextField } from "../../tools/html-form/parse";
 import { sendOperatorMessage } from "../../registry/agent-chat";
 import { AgentLifecycleManager } from "../../registry/agent-lifecycle";
+import type { AgentRef } from "../../registry/agent-registry";
 import {
 	type WordCompletionEngine,
 	type WordCompletionMethod,
@@ -123,6 +125,8 @@ import { RpcSessionSettleWatcher, watchedScheduledTurnProbe } from "./rpc-sessio
 import {
 	RpcSubagentRegistry,
 	readRpcSubagentTranscript,
+	resolveHubTarget,
+	rpcHubRows,
 	resolveOwnedLiveSubagent,
 	resolveOwnedRunningSubagent,
 } from "./rpc-subagents";
@@ -868,7 +872,10 @@ export async function handleRpcCancelSubagent(
 	// A running agent without a local session (an extension runs it elsewhere) is stopped by the release alone:
 	// its `aborted` tombstone cancels the job that runs it.
 	const ref = resolveOwnedRunningSubagent(subagentRegistry, subagentId);
-	if (!ref) return false;
+	return ref ? stopRpcWorker(subagentId, ref) : false;
+}
+
+async function stopRpcWorker(subagentId: string, ref: AgentRef) {
 	// Captured first: the release detaches it from the ref synchronously.
 	const session = ref.session;
 	// Start the release first: it publishes the `aborted` tombstone synchronously,
@@ -895,11 +902,9 @@ export async function handleRpcCancelSubagent(
  * Hub chat (unlike RPC `steer`, which rejects extension commands). The message
  * is recorded in the subagent's transcript, never attributed to the parent.
  *
- * Only running subagents this session lists in `get_subagents` are reachable
- * (see {@link resolveOwnedRunningSubagent}); one whose result the parent already
- * accepted, or that is idle between turns, is refused. A running local ref holds
- * a live session, so `ensureLive` never revives here; it only cancels an
- * in-flight idle park. A running agent an extension runs elsewhere has no
+ * Unscoped calls only reach running subagents this session lists in `get_subagents`.
+ * Agent Hub can additionally address an idle or parked subagent by its exact
+ * generation and transcript, rechecked after revival. A running agent an extension runs elsewhere has no
  * session: the message goes to its extension's `onMessage`, and its refusal is
  * returned as the error.
  *
@@ -913,10 +918,13 @@ export async function handleRpcSteerSubagent(
 	subagentRegistry: Pick<RpcSubagentRegistry, "getSubagents">,
 	subagentId: string,
 	message: string,
+	hubTarget?: () => AgentRef | undefined,
 ): Promise<string | undefined> {
-	const notRunning = `Subagent not running: ${subagentId}`;
+	const notRunning = hubTarget ? "This worker is no longer available in this session." : `Subagent not running: ${subagentId}`;
+	const ref = hubTarget ? hubTarget() : resolveOwnedRunningSubagent(subagentRegistry, subagentId);
+	if (!ref) return notRunning;
 	// An agent an extension runs elsewhere takes the message through its bus receiver, as Agent Hub chat does.
-	if (resolveOwnedRunningSubagent(subagentRegistry, subagentId)?.runsElsewhere) {
+	if (ref.runsElsewhere) {
 		try {
 			await sendOperatorMessage(subagentId, message, { lifecycle: AgentLifecycleManager.global() });
 			return undefined;
@@ -924,18 +932,16 @@ export async function handleRpcSteerSubagent(
 			return `Subagent refused the message: ${err instanceof Error ? err.message : String(err)}`;
 		}
 	}
-	const owned = resolveOwnedLiveSubagent(subagentRegistry, subagentId);
-	if (!owned) return notRunning;
 	let session: AgentSessionHandle;
 	try {
 		session = await AgentLifecycleManager.global().ensureLive(subagentId);
-	} catch {
-		return notRunning;
+	} catch (err) {
+		return hubTarget && err instanceof Error ? err.message : notRunning;
 	}
 	// ensureLive awaits; the id may now belong to a different (same-name) agent,
 	// or the subagent may have finished in the meantime.
-	const current = resolveOwnedLiveSubagent(subagentRegistry, subagentId);
-	if (current?.ref !== owned.ref || current.session !== session) return notRunning;
+	const current = hubTarget ? hubTarget() : resolveOwnedLiveSubagent(subagentRegistry, subagentId)?.ref;
+	if (current !== ref || current.session !== session) return notRunning;
 
 	const accepted = Promise.withResolvers<void>();
 	const unsubscribe = session.subscribe(event => {
@@ -1911,6 +1917,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	let sessionChangesInProgress = 0;
 	const withSessionChange = async <T>(change: () => Promise<T>): Promise<T> => {
 		sessionChangesInProgress++;
+		sharing.reset();
 		// The whole change is one unit of settlement: every prompt_result it causes comes before session_settled.
 		const releaseSettle = settleWatcher.hold();
 		try {
@@ -2031,8 +2038,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			} as RpcExtensionUIRequest);
 		}
 
-		setWorkingMessage(_message?: string): void {
-			// Not supported in RPC mode
+		setWorkingMessage(message?: string): void {
+			this.setStatus("shob-working", message);
 		}
 
 		setWidget(key: string, content: unknown, options?: ExtensionWidgetOptions): void {
@@ -2139,6 +2146,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	// A single shared instance routes all responses received on stdin to the
 	// correct waiting promise regardless of which code path created the request.
 	const rpcUiContext = new RpcExtensionUIContext(pendingExtensionRequests, output);
+	const sharing = new DesktopSharing(session, message => rpcUiContext.notify(message, "info"),
+		active => output({ type: "shob_sharing", active }));
 	setToolUIContext?.(rpcUiContext, true);
 	const setAskDialog = (command: RpcCommand & { type: "set_ask_dialog" }): RpcResponse => {
 		rpcUiContext.askDialogEnabled = command.enabled === true;
@@ -2215,6 +2224,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		},
 		onShutdown: () => {
 			shutdownState.requested = true;
+			sharing.reset(true);
 			discardDesktopVoice(liveBridge);
 			dictationBridge.dispose();
 			void liveBridge.stop();
@@ -2282,6 +2292,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	 * rejection with no latched store failure still surfaces to the caller.
 	 */
 	const disposeAndExit = async (): Promise<never> => {
+		sharing.reset(true);
 		try {
 			// The process ends regardless; report an unsaved side answer instead of skipping dispose.
 			await btw.close().catch(btwError => {
@@ -2371,6 +2382,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 			if (!(await isCurrent())) return "cancelled";
 			if (!text.trim() && !images?.length) return "local";
+			if (desktopPlan && /^\s*\/(?:share|collab)(?:[\s:]|$)/i.test(text)) {
+				throw new Error("Open Sharing in Agent tools to review this action.");
+			}
 			if (desktopPlan?.enabled && /^\s*[!/]/.test(text)) {
 				throw new Error("Shell and slash commands are disabled during Plan Mode.");
 			}
@@ -2411,6 +2425,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						settings: session.settings,
 						cwd: session.sessionManager.getCwd(),
 						output: commandOutput => output({ type: "command_output", text: commandOutput }),
+						vibe: desktopPlan?.vibe.command.bind(desktopPlan.vibe),
 						refreshCommands: emitAvailableCommandsUpdate,
 						reloadPlugins: reloadPluginState,
 						mcpManager: options.mcpManager,
@@ -2835,6 +2850,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				) {
 					return error(id, command.type, "Management parameters must be strings");
 				}
+				if (action.startsWith("sharing")) {
+					if (sessionChangesInProgress || shutdownState.requested) return error(id, command.type, "The chat is changing.");
+					return success(id, command.type, await sharing.manage(action, params ?? {}));
+				}
 				const result = await manage(session, options.mcpManager, action, params ?? {}, reloadPluginState, goalController, {
 					live: liveBridge,
 					dictation: sessionDictationBridge,
@@ -3084,6 +3103,21 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				if (!subagentRegistry) {
 					return error(id, "get_subagents", "Subagent event bus is unavailable");
 				}
+				if (command.rootSessionId !== undefined) {
+					if (session.sessionManager.getSessionId() !== command.rootSessionId) {
+						return error(id, "get_subagents", "The active session changed.");
+					}
+					await session.hydratePersistedSubagents();
+					if (session.sessionManager.getSessionId() !== command.rootSessionId) {
+						return error(id, "get_subagents", "The active session changed.");
+					}
+					const overview = session.getAdvisorStatusOverview();
+					return success(id, "get_subagents", {
+						rootSessionId: command.rootSessionId,
+						hub: rpcHubRows(session),
+						advisors: overview.configured ? overview.advisors : [],
+					});
+				}
 				return success(id, "get_subagents", { subagents: subagentRegistry.getSubagents() });
 			}
 
@@ -3110,6 +3144,12 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				if (typeof command.subagentId !== "string" || command.subagentId.length === 0) {
 					return error(id, "cancel_subagent", "`subagentId` must be a non-empty string.");
 				}
+				if (command.target !== undefined) {
+					const ref = resolveHubTarget(session, command.subagentId, command.target);
+					const cancelled = !!ref && (ref.status === "running" || ref.session?.isStreaming === true) &&
+						await stopRpcWorker(command.subagentId, ref);
+					return success(id, "cancel_subagent", { cancelled });
+				}
 				if ((command.sessionFile !== undefined || command.parentToolCallId !== undefined) &&
 					!subagentRegistry.getSubagents().some(child => child.id === command.subagentId &&
 						child.sessionFile === command.sessionFile &&
@@ -3134,7 +3174,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				if (typeof command.message !== "string" || !command.message.trim()) {
 					return error(id, "steer_subagent", "`message` is required for steer_subagent.");
 				}
-				const failure = await handleRpcSteerSubagent(subagentRegistry, command.subagentId, command.message);
+				const { target, subagentId } = command;
+				const failure = await handleRpcSteerSubagent(subagentRegistry, subagentId, command.message,
+					target === undefined ? undefined : () => resolveHubTarget(session, subagentId, target));
 				return failure ? error(id, "steer_subagent", failure) : success(id, "steer_subagent");
 			}
 
@@ -3239,6 +3281,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 			case "bash": {
 				if (desktopPlan?.enabled) return error(id, command.type, "This command is disabled during Plan Mode.");
+				if (session.getVibeModeState()?.enabled) return error(id, command.type, "Use /vibe off before running shell commands.");
 				// Reject rather than coerce: a falsy non-boolean such as `null` would silently share the output.
 				if (command.excludeFromContext !== undefined && typeof command.excludeFromContext !== "boolean") {
 					return error(id, "bash", "excludeFromContext must be a boolean");
@@ -3548,6 +3591,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 	// stdin closed — RPC client is gone. Fail pending side-channel requests
 	// first so active/queued commands can settle, then drain accepted work.
+	sharing.reset(true);
 	pendingExtensionRequests.rejectAll("RPC client disconnected before extension UI response completed");
 	hostToolBridge.close("RPC client disconnected before host tool execution completed");
 	hostUriBridge.clear("RPC client disconnected before host URI request completed");

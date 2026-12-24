@@ -767,13 +767,6 @@ fn numbered(text: &str) -> Option<(usize, &str)> {
     Some((n.parse().ok()?, text))
 }
 
-fn hunk_start(header: &str) -> Option<(usize, usize)> {
-    let (old, rest) = header.strip_prefix("@@ -")?.split_once(" +")?;
-    let (new, _) = rest.split_once(" @@")?;
-    let start = |s: &str| s.split(',').next()?.parse().ok();
-    Some((start(old)?, start(new)?))
-}
-
 fn parse(patch: &str, format: Format) -> impl Iterator<Item = Line<'_>> {
     // The runtime also emits numbered rows *inside* unified hunk headers.
     // A literal `1|` in ordinary source must not switch just one row's format.
@@ -815,7 +808,7 @@ fn parse(patch: &str, format: Format) -> impl Iterator<Item = Line<'_>> {
                 });
             }
             if line.starts_with("@@") {
-                (old, new) = hunk_start(line).unzip();
+                (old, new) = project_diff::hunk_start(line).unzip();
                 in_hunk = true;
                 return Some(Line::GAP);
             }

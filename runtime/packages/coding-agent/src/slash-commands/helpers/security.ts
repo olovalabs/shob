@@ -26,19 +26,19 @@ const DISPOSITIONS: ReadonlySet<SecurityDispositionStatus> = new Set([
 	"wont_fix",
 ]);
 
-async function coordinatorFor(runtime: SlashCommandRuntime): Promise<SecurityCoordinator> {
+async function securityCoordinatorFor(session: SlashCommandRuntime["session"]): Promise<SecurityCoordinator> {
 	// Keep the scanner out of normal slash-command startup and result-only actions.
 	const { getSecurityCoordinator } = await import("../../security/coordinator");
 	return getSecurityCoordinator({
-		cwd: runtime.cwd,
-		settings: runtime.settings,
-		authStorage: runtime.session.modelRegistry.authStorage,
-		modelRegistry: runtime.session.modelRegistry,
-		activeModel: runtime.session.model,
-		sessionId: runtime.session.sessionId,
-		rootSessionId: runtime.session.getSpawnRootSessionId(),
-		agentId: runtime.session.getAgentId(),
-		asyncJobManager: runtime.session.asyncJobManager,
+		cwd: session.sessionManager.getCwd(),
+		settings: session.settings,
+		authStorage: session.modelRegistry.authStorage,
+		modelRegistry: session.modelRegistry,
+		activeModel: session.model,
+		sessionId: session.sessionId,
+		rootSessionId: session.getSpawnRootSessionId(),
+		agentId: session.getAgentId(),
+		asyncJobManager: session.asyncJobManager,
 	});
 }
 
@@ -108,8 +108,8 @@ function parsePlanOptions(rest: string): SecurityPreflightInput {
 }
 
 async function preflight(runtime: SlashCommandRuntime, rest: string, coordinator?: SecurityCoordinator) {
-	const input = { ...parsePlanOptions(rest), model: runtime.session.model };
-	return (coordinator ?? (await coordinatorFor(runtime))).preflight(input);
+	const input = { ...parsePlanOptions(rest), model: runtime.session.model, signal: runtime.signal };
+	return (coordinator ?? (await securityCoordinatorFor(runtime.session))).preflight(input);
 }
 
 function scanIdFromInput(value: string): string {
@@ -341,15 +341,16 @@ async function runSecurityCommand(
 			return;
 		}
 		case "scan": {
-			const coordinator = await coordinatorFor(runtime);
+			const coordinator = await securityCoordinatorFor(runtime.session);
 			const target = rest.trim();
 			const planId = target.startsWith("secplan_") ? target : (await preflight(runtime, rest, coordinator)).id;
+			runtime.signal?.throwIfAborted();
 			const operation = await coordinator.start({ planId });
 			await runtime.output(`Security scan ${operation.scanId} started as ${operation.operationId}.`);
 			return;
 		}
 		case "status": {
-			const coordinator = await coordinatorFor(runtime);
+			const coordinator = await securityCoordinatorFor(runtime.session);
 			const operationId = rest.trim();
 			if (!operationId) {
 				await runtime.output(JSON.stringify(await coordinator.listOperations(), null, 2));
@@ -363,7 +364,7 @@ async function runSecurityCommand(
 		case "cancel": {
 			const operationId = rest.trim();
 			if (!operationId) throw new Error("cancel requires an operation id");
-			const coordinator = await coordinatorFor(runtime);
+			const coordinator = await securityCoordinatorFor(runtime.session);
 			await runtime.output(
 				(await coordinator.cancel(operationId))
 					? `Cancellation requested for ${operationId}.`
@@ -418,10 +419,13 @@ export async function handleSecurityCommand(
 		return usage("Security is disabled. Enable security.enabled before using /security.", runtime);
 	}
 	const { verb, rest } = parseSubcommand(command.args);
+	if (!["", "scans", "show", "compare", "status", "cancel"].includes(verb)) {
+		if (runtime.session.restrictToolNames) return usage("This security operation is unavailable in a restricted chat.", runtime);
+		if (runtime.session.getVibeModeState()?.enabled) return usage("Use /vibe off before changing security scans.", runtime);
+	}
 	try {
 		return (await runSecurityCommand(verb, rest, runtime)) ?? commandConsumed();
 	} catch (error) {
-		await runtime.output(`Security: ${errorMessage(error)}`);
-		return commandConsumed();
+		return usage(`Security: ${errorMessage(error)}`, runtime);
 	}
 }

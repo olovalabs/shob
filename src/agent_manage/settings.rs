@@ -97,7 +97,7 @@ impl Panel {
 }
 
 pub(super) struct Fields {
-    query: Entity<InputState>,
+    pub(super) query: Entity<InputState>,
     _enter: gpui::Subscription,
 }
 

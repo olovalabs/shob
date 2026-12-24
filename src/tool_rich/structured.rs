@@ -1,6 +1,9 @@
 use super::*;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
+mod actions;
+mod eval;
+
 const ROWS: usize = 16;
 const COLUMNS: usize = 6;
 const CELL_BYTES: usize = 128;
@@ -9,6 +12,7 @@ const MARKDOWN_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) enum Structured {
+    Eval(eval::Report),
     Table {
         headings: Vec<String>,
         rows: Vec<Vec<String>>,
@@ -22,7 +26,18 @@ pub(crate) enum Structured {
 }
 
 impl Structured {
+    pub(super) fn eval(details: &Value, live: bool) -> Option<Self> {
+        eval::Report::read(details, live).map(Self::Eval)
+    }
+
+    pub(crate) fn is_live_eval(&self) -> bool {
+        matches!(self, Self::Eval(report) if report.live)
+    }
+
     pub(super) fn read(name: &str, details: &Value, output: &str) -> Option<Self> {
+        if let Some(actions) = actions::read(name, details) {
+            return Some(actions);
+        }
         if name == "ask" && details["answers"].is_array() {
             return Self::form(details);
         }
@@ -36,6 +51,7 @@ impl Structured {
         }
         size_of::<Self>()
             + match self {
+                Self::Eval(report) => report.bytes(),
                 Self::Table { headings, rows, .. } => {
                     strings(headings)
                         + rows.capacity() * size_of::<Vec<String>>()
@@ -208,7 +224,13 @@ fn cell(value: &Value) -> Option<String> {
     })
 }
 
-pub(super) fn render(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
+pub(super) fn render(
+    target: ChatRowTarget,
+    index: usize,
+    tool: &ChatTool,
+    tokens: ThemeTokens,
+    host: &UiHost,
+) -> Option<Div> {
     let body = tool_activity_branch(tokens)
         .ml(px(8.))
         .pl(px(8.))
@@ -218,45 +240,12 @@ pub(super) fn render(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
         .min_w_0()
         .text_size(px(12.));
     Some(match tool.structured.as_deref()? {
+        Structured::Eval(report) => report.render(body, target, index, tool, tokens, host),
         Structured::Table {
             headings,
             rows,
             clipped,
-        } => {
-            let line = |cells: &[String], heading: bool| {
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .gap(px(8.))
-                    .py(px(3.))
-                    .border_b_1()
-                    .border_color(tokens.border_subtle)
-                    .children(cells.iter().map(|text| {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(if heading {
-                                tokens.text_primary
-                            } else {
-                                tokens.text_secondary
-                            })
-                            .child(text.clone())
-                    }))
-            };
-            body.debug_selector(|| "tool-result-table".into())
-                .child(line(headings, true))
-                .children(rows.iter().map(|cells| line(cells, false)))
-                .when(*clipped, |view| {
-                    view.child(
-                        div()
-                            .pt(px(4.))
-                            .text_color(tokens.text_muted)
-                            .child("Preview limited · see raw output"),
-                    )
-                })
-        }
+        } => table(body, headings, rows, &[], *clipped, tokens),
         Structured::Form {
             answers,
             notes,
@@ -298,6 +287,50 @@ pub(super) fn render(tool: &ChatTool, tokens: ThemeTokens) -> Option<Div> {
                 .children(fields(notes))
         }
     })
+}
+
+fn table(
+    body: Div,
+    headings: &[String],
+    rows: &[Vec<String>],
+    numeric: &[bool],
+    clipped: bool,
+    tokens: ThemeTokens,
+) -> Div {
+    let line = |cells: &[String], heading: bool| {
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .gap(px(8.))
+            .py(px(3.))
+            .border_b_1()
+            .border_color(tokens.border_subtle)
+            .children(cells.iter().enumerate().map(|(index, text)| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(numeric.get(index) == Some(&true), |cell| cell.text_right())
+                    .text_color(if heading {
+                        tokens.text_primary
+                    } else {
+                        tokens.text_secondary
+                    })
+                    .child(text.clone())
+            }))
+    };
+    body.debug_selector(|| "tool-result-table".into())
+        .child(line(headings, true))
+        .children(rows.iter().map(|cells| line(cells, false)))
+        .when(clipped, |view| {
+            view.child(
+                div()
+                    .pt(px(4.))
+                    .text_color(tokens.text_muted)
+                    .child("Preview limited · see raw output"),
+            )
+        })
 }
 
 #[cfg(test)]

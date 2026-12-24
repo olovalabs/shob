@@ -214,17 +214,27 @@ const SAMPLING_PARAMETERS = [
 
 export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 	{
+		name: "vibe",
+		description: "Direct persistent fast and good workers from a read-only session",
+		allowArgs: true,
+		acpInputHint: "[prompt|on|off|status]",
+		handle: (command, runtime) => runtime.vibe
+			? runtime.vibe(command.args, runtime.output)
+			: usage("Vibe mode requires a desktop worker.", runtime),
+	},
+	{
 		name: "security",
 		icon: "shield",
 		description: "Plan, run, inspect, import, and compare native security scans",
 		allowArgs: true,
-		acpInputHint: "<plan|scan|status|cancel|scans|show|import|export|validate|compare|disposition>",
+		acpInputHint: "<plan|scan|status|cancel|scans|cloud|show|import|export|validate|compare|disposition>",
 		subcommands: subcommands({
 			plan: "Create an immutable security scan plan",
 			scan: "Start a planned or newly planned native scan",
 			status: "Show native scan operation status",
 			cancel: "Cancel a running native scan",
 			scans: "List stored project security scans",
+			cloud: "Manage cloud scans and import their results",
 			show: "Render a scan or security:// resource",
 			import: "Import SARIF or a Codex Security bundle",
 			export: "Export a canonical bundle, SARIF, or report",

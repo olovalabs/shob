@@ -195,11 +195,37 @@ impl AppState {
         let diff = state.read(cx).diff.as_ref();
         let mut code = div().flex().flex_col().flex_shrink_0().min_w(relative(1.0));
         if let Some(diff) = diff {
+            let mut numbers = diff.line_numbers.iter().copied().enumerate();
+            let path = SharedString::from(file.path.as_str());
+            let host = UiHost::new(cx.weak_entity());
+            let can_annotate = self.pane_ref(pane_id).and_then(|pane| pane.preview_owner)
+                .and_then(|owner| self.pane_ref(owner)).is_some_and(|pane| pane.chat.active);
             for (index, hunk) in diff.hunks.iter().enumerate() {
                 if index > 0 {
                     code = code.child(div().h(px(8.0)).bg(tokens.pane_header_bg));
                 }
                 for line in hunk {
+                    let (row_index, number) = numbers.next().unwrap();
+                    if can_annotate && line.kind == DiffLineKind::Added
+                        && line.text.starts_with("<<<<<<<") && let Some(number) = number
+                    {
+                        let mut controls = div().flex().items_center().gap(px(12.)).px(px(12.))
+                            .h(px(28.)).text_size(px(12.)).text_color(tokens.text_muted)
+                            .child("Draft resolution");
+                        for (label, choice) in [("Ours", "@ours"), ("Theirs", "@theirs"), ("Combine", "combine both sides, preserving intent")] {
+                            let path = path.clone();
+                            controls = controls.child(tool_path_link(
+                                format!("resolve-{row_index}-{label}").into(),
+                                format!("Draft resolution: {label}"),
+                                &host,
+                                move |this, window, cx| {
+                                    this.draft_merge_resolution(pane_id, &path, number, choice, window, cx);
+                                },
+                            ).debug_selector(move || format!("resolve-{label}"))
+                                .text_color(tokens.link).child(label));
+                        }
+                        code = code.child(controls);
+                    }
                     code = code.child(
                         div()
                             .debug_selector({
@@ -213,6 +239,22 @@ impl AppState {
                             .h(line_height)
                             .pl(left_padding)
                             .pr(px(18.0))
+                            .when_some(number.filter(|_| can_annotate), |row, number| {
+                                let path = path.clone();
+                                let quote = line.text.clone();
+                                let kind = line.kind;
+                                row.flex().child(tool_path_link(
+                                    format!("annotate-patch-{row_index}").into(),
+                                    format!("Annotate line {number}"),
+                                    &host,
+                                    move |this, window, cx| {
+                                        this.annotate_diff_line(pane_id, &path, (kind, number), quote.clone(), window, cx);
+                                    },
+                                ).w(px(66.)).flex_shrink_0().text_right().pr(px(12.))
+                                    .text_color(tokens.text_muted).hover(move |s| s.text_color(tokens.link))
+                                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Annotate line").build(window, cx))
+                                    .child(format!("+ {number}")))
+                            })
                             .map(|row| match line.kind {
                                 DiffLineKind::Context => row,
                                 kind if prefs.diff_markers => row.relative().child(
@@ -305,6 +347,10 @@ impl AppState {
             .gap(px(8.0));
         let mut summary = "Loading project changes…".to_string();
         let mut totals = None;
+        let reviewer = self.pane_ref(pane_id).and_then(|pane| pane.preview_owner)
+            .and_then(|owner| self.pane_ref(owner))
+            .filter(|pane| pane.chat.active && !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp))
+            .map(|pane| pane.id);
         let added_color = tokens.block_success;
         let removed_color = tokens.block_failure;
         match &view.result {
@@ -318,6 +364,19 @@ impl AppState {
                 let deletions: usize = diff.files.iter().filter_map(|f| f.deletions).sum();
                 summary = format!("{} files changed", diff.files.len());
                 totals = Some((additions, deletions));
+                if let Some(owner) = reviewer.filter(|_| !diff.files.is_empty()) {
+                    content = content.child(
+                        div().flex().items_center().gap(px(10.)).text_size(px(12.))
+                            .child(tool_path_link(
+                                format!("review-changes-{pane_id}").into(),
+                                "Draft a review request with the current prompt".into(),
+                                &UiHost::new(cx.weak_entity()),
+                                move |this, window, cx| this.draft_review(owner, window, cx),
+                            ).text_color(tokens.link).underline().child("Review changes"))
+                            .child(div().flex_1().min_w_0().text_color(tokens.text_muted)
+                                .child("Expand a file and select a line number to add feedback.")),
+                    );
+                }
                 if diff.files.is_empty() {
                     content = content.child(
                         div()

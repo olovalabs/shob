@@ -481,6 +481,7 @@ fn project_diff_opens_beside_source_and_renders_expanded_patch() {
     let mut cx = TestAppContext::new();
     let (mut cx, app_state) = open_app(&mut cx);
     cx.update_window_entity(&app_state, |state, window, cx| {
+        state.pane_mut(1).unwrap().chat.active = true;
         state.open_project_diff(1, window, cx);
         let id = state.focused_pane_id.unwrap();
         let view = state.pane_mut(id).unwrap().diff_preview.as_mut().unwrap();
@@ -492,9 +493,9 @@ fn project_diff_opens_beside_source_and_renders_expanded_patch() {
                 project_diff::DiffFile {
                     group: project_diff::FileGroup::Tracked,
                     path: "example.rs".into(),
-                    additions: Some(1),
+                    additions: Some(6),
                     deletions: Some(1),
-                    patch: "@@ -1,2 +1,2 @@\n fn main() {}\n-old\n+new\n".into(),
+                    patch: "@@ -1,2 +1,7 @@\n+<<<<<<< HEAD\n+one\n+=======\n+two\n+>>>>>>> feature\n fn main() {}\n-old\n+new\n".into(),
                 },
                 project_diff::DiffFile {
                     group: project_diff::FileGroup::Untracked,
@@ -540,6 +541,13 @@ fn project_diff_opens_beside_source_and_renders_expanded_patch() {
         let session = &state.active_project().unwrap().sessions[0];
         assert_eq!(session.panes.len(), 2);
         assert!(session.panes.iter().any(|pane| pane.diff_preview.is_some()));
+    });
+    let theirs = cx.debug_bounds("resolve-Theirs").unwrap();
+    cx.simulate_click(theirs.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    app_state.read_with(&cx, |state, cx| {
+        let draft = state.pane_ref(1).unwrap().input_state.as_ref().unwrap().read(cx).value();
+        assert!(draft.contains("example.rs") && draft.contains("line 1") && draft.contains("@theirs"));
     });
 }
 

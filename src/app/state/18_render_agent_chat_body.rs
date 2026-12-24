@@ -29,6 +29,7 @@ fn worker_detail(text: &str) -> Option<SharedString> {
 }
 
 fn worker_progress(tool: &ChatTool) -> Option<SharedString> {
+    if tool.acp_child.is_some() { return None; }
     worker_detail(&tool.preview).or_else(|| worker_detail(&tool.display.view.subtitle))
 }
 
@@ -418,8 +419,10 @@ impl AppState {
             .map(|row| {
                 let title = row.worker.display_title();
                 let status = worker_status_label(row.worker.status_label());
+                let review = row.result.filter(|_| row.worker.status_label() == "Completed")
+                    .and_then(review::Report::parse);
                 let detail = row.worker.activity.as_deref().and_then(worker_detail)
-                    .or_else(|| row.result.and_then(worker_detail));
+                    .or_else(|| row.result.filter(|_| review.is_none()).and_then(worker_detail));
                 WorkerRowSnapshot {
                     index: row.index,
                     id: row.worker.id.clone(),
@@ -428,6 +431,7 @@ impl AppState {
                     title,
                     status,
                     detail,
+                    review,
                 }
             })
             .collect()
@@ -605,11 +609,13 @@ impl AppState {
                 .is_some_and(|tool| !tool.workers.is_empty())
             {
                 let start = cursor;
-                while cursor < visible.len()
+                cursor += 1;
+                while message.tool.as_ref().is_some_and(|tool| tool.acp_child.is_none())
+                    && cursor < visible.len()
                     && visible[cursor]
                         .tool
                         .as_ref()
-                        .is_some_and(|tool| !tool.workers.is_empty())
+                        .is_some_and(|tool| !tool.workers.is_empty() && tool.acp_child.is_none())
                 {
                     cursor += 1;
                 }
@@ -951,7 +957,15 @@ impl AppState {
                     .into_any_element()
             }
             ChatRow::Subagents { rows, .. } if rows.len() == 1 => {
-                Self::render_worker_row(snapshot.pane_id, &rows[0], tokens, &snapshot.host)
+                let row = &rows[0];
+                let worker = Self::render_worker_row(snapshot.pane_id, row, tokens, &snapshot.host);
+                if let Some(report) = &row.review {
+                    div().w_full().min_w_0().flex().flex_col().gap(px(6.)).child(worker)
+                        .child(report.render(snapshot.pane_id, &row.id, tokens, &snapshot.host))
+                        .into_any_element()
+                } else {
+                    worker
+                }
             }
             ChatRow::Subagents { start, rows, open, label } => {
                 let start = *start;
@@ -970,6 +984,9 @@ impl AppState {
                 tool_activity_branch(tokens)
                     .ml(px(6.)).py(px(2.))
                     .child(Self::render_worker_row(snapshot.pane_id, &rows[*position], tokens, &snapshot.host))
+                    .when_some(rows[*position].review.as_ref(), |row, report| {
+                        row.flex().flex_col().child(report.render(snapshot.pane_id, &rows[*position].id, tokens, &snapshot.host))
+                    })
                     .into_any_element()
             }
             ChatRow::ToolGroup {

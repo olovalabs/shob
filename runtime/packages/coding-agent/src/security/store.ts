@@ -324,6 +324,18 @@ export class SecurityStore {
 		return withSecurityStoreWrite(this.#projectDirectory, () => this.#getBundleUnlocked(scanId));
 	}
 
+	/** Page through scan headers without opening every findings, report and SARIF artifact. */
+	async scanHeaders(offset: number, limit: number): Promise<{ scans: SecurityScan[]; total: number }> {
+		const { scanIds } = await this.#readIndex();
+		const scans: SecurityScan[] = [];
+		const end = scanIds.length - offset;
+		for (let i = end - 1; i >= Math.max(0, end - limit); i--) {
+			const scan = await this.getScan(scanIds[i]!);
+			if (scan) scans.push(scan);
+		}
+		return { scans, total: scanIds.length };
+	}
+
 	async listScans(): Promise<SecurityScanSummary[]> {
 		const index = await this.#readIndex();
 		const summaries: SecurityScanSummary[] = [];

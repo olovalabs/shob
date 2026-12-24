@@ -10,6 +10,7 @@ import type { Settings } from "../config/settings";
 import type { ToolDefinition } from "../extensibility/extensions";
 import securityReviewerPrompt from "../prompts/agents/security-reviewer.md" with { type: "text" };
 import securityCoordinatorPrompt from "../prompts/security/scan-coordinator.md" with { type: "text" };
+import { sessionSecurityCoordinator } from "./active";
 import securityRequestPrompt from "../prompts/security/scan-request.md" with { type: "text" };
 import securityPublishDescription from "../prompts/tools/security-publish.md" with { type: "text" };
 import type { AgentSession } from "../session/agent-session";
@@ -540,6 +541,15 @@ export class SecurityCoordinator {
 		return record ? { ...record.snapshot } : null;
 	}
 
+	/** Viewing the desktop panel must never run interrupted-operation recovery on another worker's scans. */
+	activeOperations(): SecurityOperationSnapshot[] {
+		const operations: SecurityOperationSnapshot[] = [];
+		for (const { snapshot } of this.#operations.values()) {
+			if (ACTIVE_SECURITY_OPERATIONS.has(snapshot.operationId)) operations.push({ ...snapshot });
+		}
+		return operations;
+	}
+
 	async listOperations(): Promise<SecurityOperationSnapshot[]> {
 		await this.#ensureRecovered();
 		return [...this.#operations.values()]
@@ -734,13 +744,6 @@ export class SecurityCoordinator {
 	}
 }
 
-const COORDINATORS = new Map<string, SecurityCoordinator>();
-
 export function getSecurityCoordinator(host: SecurityCoordinatorHost): SecurityCoordinator {
-	const key = `${path.resolve(host.cwd)}\u0000${host.sessionId ?? "sessionless"}`;
-	const existing = COORDINATORS.get(key);
-	if (existing) return existing;
-	const coordinator = new SecurityCoordinator(host);
-	COORDINATORS.set(key, coordinator);
-	return coordinator;
+	return sessionSecurityCoordinator(host.cwd, host.sessionId, () => new SecurityCoordinator(host))!;
 }

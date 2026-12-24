@@ -5,6 +5,41 @@ use crate::{ChatMessage, ChatRole, ReadOnlyFileState, ToolState, agent_bridge::A
 use crate::{project_diff::DiffLineKind, push_chat_event};
 
 #[test]
+fn shob_gpui_review_finding_drafts_a_targeted_fix_without_overwriting_input() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = crate::resize_tests::open_app(&mut app);
+    cx.simulate_resize(size(px(1120.), px(800.)));
+    cx.update_window_entity(&state, |state, window, cx| {
+        state.set_chat_mode(1, true, window, cx);
+        let pane = state.pane_mut(1).unwrap();
+        let input = pane.input_state.clone().unwrap();
+        crate::set_input_text(&input, "Keep my notes".into(), window, cx);
+        let details = serde_json::json!({"results":[{"id":"Review","agent":"reviewer","exitCode":0,
+            "resultText":"truncated", "structuredOutput":{"status":"valid","data":{
+                "overall_correctness":"incorrect","explanation":"One blocker","confidence":0.97,
+                "findings":[{"title":"Check length","priority":0,"confidence":1,
+                    "file_path":"src/lib.rs","line_start":3,"line_end":5,"body":"Empty input panics."}]
+            }}
+        }]});
+        let workers = crate::subagent_chat::structured("task", &details, None);
+        push_chat_event(&mut pane.chat.messages, AgentEvent::Subagents { tool_id: "review".into(), workers });
+        pane.chat.mark_active_dirty();
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    let action = cx.debug_bounds("review-address-Review-0").expect("action for structured finding");
+    cx.simulate_click(action.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    state.read_with(&cx, |state, cx| {
+        let pane = state.pane_ref(1).unwrap();
+        let draft = pane.input_state.as_ref().unwrap().read(cx).value();
+        assert!(draft.starts_with("Keep my notes\n\n"));
+        assert!(draft.contains("[P0] Check length (src/lib.rs:3-5)\nEmpty input panics."));
+        assert!(!pane.chat.running);
+    });
+}
+
+#[test]
 fn shob_gpui_chat_path_opens_the_exact_edit_in_the_right_panel() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().to_owned();

@@ -325,6 +325,34 @@ impl AppState {
                     .map(|list| div().pb(px(8.0)).child(list)),
             )
             .children(pane.chat.active.then(|| self.render_agent_request(pane, &tokens, window, cx)).flatten())
+            .when(focused_composer, |stack| stack
+                .children(pane.chat.extensions.render(pane_id, false, &tokens))
+                .when_some(pane.chat.extensions.draft.as_deref().filter(|_| plan_decision.is_none()), |stack, text| {
+                    use gpui_component::button::{Button, ButtonVariants as _};
+                    stack.child(div().flex().items_center().gap_2().px_2().py_1()
+                        .child(div().flex_1().truncate().text_xs().text_color(tokens.text_muted)
+                            .child(format!("Extension draft · {}", clip_tool_text(first_line(text), 120).0)))
+                        .child(Button::new(("extension-insert", pane_id)).ghost().small().label("Insert")
+                            .debug_selector(|| "extension-insert".into())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(pane) = this.pane_mut(pane_id)
+                                    && pane.chat.active && !pane.input_submitting
+                                    && let Some(input) = &pane.input_state
+                                    && let Some(text) = pane.chat.extensions.draft.take()
+                                {
+                                    input.update(cx, |state, cx| state.insert(text, window, cx));
+                                    this.schedule_workspace_save(cx);
+                                    cx.notify();
+                                }
+                            })))
+                        .child(Button::new(("extension-dismiss", pane_id)).ghost().small().label("Dismiss")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(pane) = this.pane_mut(pane_id) {
+                                    pane.chat.extensions.draft = None;
+                                    cx.notify();
+                                }
+                            }))))
+                }))
             .when(show_welcome_context, |stack| {
                 stack.child(self.render_composer_context_strip(pane, &tokens, window, cx))
             })
@@ -590,6 +618,7 @@ impl AppState {
                 )
             }))
             .children(plan_model_selector.map(|model| div().pt(px(4.0)).pl(px(8.0)).flex().child(model)))
+            .when(focused_composer, |stack| stack.children(pane.chat.extensions.render(pane_id, true, &tokens)))
     }
 
     /// Shob-style completion popup, anchored above the input bar.

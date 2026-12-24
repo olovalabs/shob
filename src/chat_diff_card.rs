@@ -181,6 +181,7 @@ pub(super) fn render(
         card = card.child(Code {
             header,
             surface: if draft { Surface::Draft } else { Surface::Chat },
+            annotate: (!draft && !running && !target.worker).then(|| (pane_id, host.clone())),
             preview: diff.clone(),
             file: i,
             key,
@@ -260,6 +261,7 @@ pub(super) fn approval(preview: &Arc<Preview>, tokens: ThemeTokens) -> Div {
         card = card.child(Code {
             header,
             surface: Surface::Approval,
+            annotate: None,
             preview: preview.clone(),
             file: i,
             key,
@@ -378,6 +380,7 @@ pub(super) fn panel(
                 status,
                 truncated: preview.truncated,
             },
+            annotate: Some((pane_id, host.clone())),
             preview: preview.clone(),
             file: edit.file,
             key,
@@ -507,6 +510,7 @@ enum Surface {
 struct Code {
     header: gpui::Stateful<Div>,
     surface: Surface,
+    annotate: Option<(usize, UiHost)>,
     preview: Arc<Preview>,
     file: usize,
     key: String,
@@ -518,6 +522,7 @@ impl RenderOnce for Code {
         let Self {
             header,
             surface,
+            annotate,
             preview,
             file,
             key,
@@ -590,6 +595,41 @@ impl RenderOnce for Code {
             };
             let changed = row.kind != DiffLineKind::Context;
             let tinted = changed && !prefs.diff_markers;
+            let number = if before { row.old_number } else { row.number };
+            let gutter_text = gutter(row, before, prefs.diff_markers);
+            let label = if let (Some((pane_id, host)), Some(number)) = (&annotate, number)
+                && !row.gap
+                && !preview.files[file].path.is_empty()
+                && (!before || row.kind == DiffLineKind::Removed)
+            {
+                let pane_id = *pane_id;
+                let preview = preview.clone();
+                tool_path_link(
+                    format!("annotate-{key}-{n}").into(),
+                    format!("Annotate line {number}"),
+                    host,
+                    move |this, window, cx| {
+                        let file = &preview.files[file];
+                        let row = &file.rows[n];
+                        this.annotate_diff_line(
+                            pane_id,
+                            &file.path,
+                            (row.kind, number),
+                            row.text.clone(),
+                            window,
+                            cx,
+                        );
+                    },
+                )
+                .hover(move |s| s.text_color(tokens.link))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Annotate line").build(window, cx)
+                })
+                .child(gutter_text)
+                .into_any_element()
+            } else {
+                gutter_text.into_any_element()
+            };
             let mut line = div()
                 .flex()
                 .h(line_height)
@@ -607,7 +647,7 @@ impl RenderOnce for Code {
                         .border_r_1()
                         .border_color(if tinted { color } else { tokens.border_subtle })
                         .text_color(color)
-                        .child(gutter(row, before, prefs.diff_markers)),
+                        .child(label),
                 );
             if !row.gap {
                 line = if let Some(styles) = syntax

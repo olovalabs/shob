@@ -257,6 +257,7 @@ impl AppState {
             if item.kind == completion::CompletionKind::Skill
                 || matches!(item.value.as_str(), "/thinking" | "/effort" | "/steer" | "/force"
                     | "/add-dir" | "/remove-dir" | "/commit" | "/handoff" | "/shake" | "/browser"
+                    | "/review" | "/annotate" | "/vibe" | "/advisor"
                     | "/ratchet" | "/prewalk" | "/computer" | "/ssh" | "/reload" | "/refresh")
                 || item.value == "@browser"
             {

@@ -1083,6 +1083,12 @@ fn management_slash_opens_native_tabs_without_sending_a_prompt() {
         assert!(input.read(cx).value().is_empty());
     });
     cx.draw_frame().unwrap();
+    for tab in ["manage-tab-security", "manage-tab-sharing"] {
+        let button = cx.debug_bounds(tab).expect(tab).center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.draw_frame().unwrap();
+        assert!(cx.debug_bounds("manage-refresh").is_some());
+    }
     let usage = cx.debug_bounds("manage-tab-usage").unwrap().center();
     cx.simulate_mouse_move(usage, None, gpui::Modifiers::none());
     cx.simulate_click(usage, gpui::Modifiers::none());

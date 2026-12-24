@@ -665,6 +665,10 @@ impl RpcAgentBridge {
         self.session_id.lock().ok().and_then(|id| id.clone())
     }
 
+    pub(super) fn sharing(&self) -> bool {
+        self.host.sharing.load(Ordering::Acquire)
+    }
+
     pub(crate) fn can_release_idle(&self) -> bool {
         !self.closed
             && !self.host.active.load(Ordering::Acquire)
@@ -717,6 +721,8 @@ impl RpcAgentBridge {
             | "shob_manage"
             | "get_context_breakdown"
             | "cancel_subagent"
+            | "get_subagents"
+            | "steer_subagent"
             | "set_fast_mode"),
         ) = request["type"].as_str()
         else {
@@ -1361,6 +1367,12 @@ impl RpcAgentBridge {
                             continue;
                         }
                     }
+                    if !installed && record["type"] == "shob_sharing" {
+                        if let Some(active) = record["active"].as_bool() {
+                            worker_host.sharing.store(active, Ordering::Release);
+                        }
+                        continue;
+                    }
                     if record["type"] == "extension_ui_request" {
                         if record["method"] == "setStatus" && record["statusKey"] == "shob-provider"
                         {
@@ -1384,6 +1396,8 @@ impl RpcAgentBridge {
                             && let Some(message) = record["message"].as_str()
                         {
                             emit(&reader_events, AgentEvent::Status(message.to_owned()));
+                        } else if let Some(update) = crate::runtime_ui::Update::decode(&record) {
+                            emit(&reader_events, AgentEvent::Extension(update));
                         }
                     } else {
                         if let Some(report) = previews.observe(&record) {
@@ -2221,8 +2235,22 @@ fn decode_event_with_model(record: &Value, model: Option<&RpcResponseModel>) -> 
                 events.push(event);
             }
         }
+        "ttsr_triggered" => crate::runtime_ui::rules(record, &mut events),
+        "advisor_catchup_start" | "advisor_catchup_end" => {
+            let text = if record["type"] == "advisor_catchup_start" {
+                "Waiting for advisor review"
+            } else {
+                ""
+            };
+            events.push(AgentEvent::Extension(crate::runtime_ui::Update::Widget(
+                crate::runtime_ui::Placement::Status,
+                "shob-advisor".into(),
+                text.into(),
+            )));
+        }
         "message_end" => {
             let message = &record["message"];
+            crate::runtime_ui::advisor(message, &mut events);
             if message["role"] == "assistant"
                 && let Some(usage) = decode_usage_with_model(message, model)
             {
