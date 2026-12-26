@@ -406,6 +406,9 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
             change = {"context": settings["context"], "id": permit["id"], "revision": permit["revision"],
                       "query": "retry.maxRetries", "value": "2"}
             changed = command("shob_manage", "retry-setting-edit", action="settingsSet", params=change)
+            if "fault" in changed:
+                diagnostics.seek(0)
+                raise AssertionError(("Could not persist retry.maxRetries", changed, diagnostics.read()[-3500:]))
             after = next(row for row in changed["rows"] if row["id"] == permit["id"])
             assert after["global"] == "2", changed
             outdated = command("shob_manage", "retry-setting-outdated", action="settingsSet", params=change)

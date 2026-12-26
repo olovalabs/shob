@@ -1,6 +1,6 @@
 [package]
 name = "shob"
-version = "0.0.16"
+version = "0.0.17"
 edition = "2024"
 rust-version = "1.97"
 description = "GPU-accelerated terminal emulator built for developers orchestrating AI coding agents"

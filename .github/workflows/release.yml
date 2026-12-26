@@ -1,4 +1,4 @@
-# Build alongside CI. Each download waits for shared checks and its own platform checks.
+# Stage every platform and package in a draft; publish only after the full matrix passes.
 #
 # Cutting a release:
 #   1. bump the version in Cargo.toml and Cargo.lock and commit
@@ -91,8 +91,17 @@ jobs:
       target: aarch64-pc-windows-msvc
 
   create-release:
-    name: Create release from tag notes
-    needs: [verify, verify-linux]
+    name: Create draft release from tag notes
+    needs:
+      - verify
+      - verify-linux
+      - verify-windows
+      - verify-macos
+      - build-linux
+      - build-linux-arm
+      - build-windows
+      - build-windows-arm
+      - build-macos-arm
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -104,9 +113,13 @@ jobs:
         with:
           ref: ${{ github.ref }}
           persist-credentials: false
-      - name: Publish release notes
+      - name: Prepare draft release
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$draft" != true ]]; then
+              echo "::error::Refusing to change a published release: $GITHUB_REF_NAME"
+              exit 1
+            fi
             exit 0
           fi
           flags=()
@@ -115,11 +128,11 @@ jobs:
           fi
           git cat-file tag "$GITHUB_REF" >/dev/null
           git for-each-ref --format='%(contents)' "$GITHUB_REF" > "$RUNNER_TEMP/release-notes.md"
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --notes-file "$RUNNER_TEMP/release-notes.md" --title "Shob $GITHUB_REF_NAME" "${flags[@]}"
 
   publish-linux:
-    name: Publish Linux x64
+    name: Stage Linux x64
     needs: [create-release, build-linux]
     if: github.event_name == 'push'
     uses: ./.github/workflows/publish-portable.yml
@@ -127,7 +140,7 @@ jobs:
       target: x86_64-unknown-linux-gnu
 
   publish-windows:
-    name: Publish Windows x64
+    name: Stage Windows x64
     needs: [create-release, verify-windows, build-windows]
     if: github.event_name == 'push'
     uses: ./.github/workflows/publish-portable.yml
@@ -135,21 +148,21 @@ jobs:
       target: x86_64-pc-windows-msvc
 
   publish-linux-arm:
-    name: Publish Linux ARM64
+    name: Stage Linux ARM64
     needs: [create-release, build-linux-arm]
     uses: ./.github/workflows/publish-portable.yml
     with:
       target: aarch64-unknown-linux-gnu
 
   publish-macos-arm:
-    name: Publish macOS ARM64
+    name: Stage macOS ARM64
     needs: [create-release, verify-macos, build-macos-arm]
     uses: ./.github/workflows/publish-portable.yml
     with:
       target: aarch64-apple-darwin
 
   publish-windows-arm:
-    name: Publish Windows ARM64
+    name: Stage Windows ARM64
     needs: [create-release, verify-windows, build-windows-arm]
     uses: ./.github/workflows/publish-portable.yml
     with:
@@ -663,3 +676,31 @@ jobs:
           if (( ${#deltas[@]} )); then
             gh release upload "$GITHUB_REF_NAME" "${deltas[@]}" --clobber
           fi
+
+  release:
+    name: Verify and publish the complete release
+    needs:
+      - publish-linux
+      - publish-linux-arm
+      - publish-windows
+      - publish-windows-arm
+      - publish-macos-arm
+      - windows-packages
+      - linux-packages
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify uploaded packages and checksums
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json isDraft,assets > "$RUNNER_TEMP/release-assets.json"
+          gh release download "$GITHUB_REF_NAME" --pattern '*.sha256' --dir "$RUNNER_TEMP/release-checksums"
+          python3 scripts/check-release-assets.py "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-assets.json" "$RUNNER_TEMP/release-checksums"
+      - name: Publish verified draft
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --verify-tag
