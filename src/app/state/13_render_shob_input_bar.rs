@@ -46,13 +46,7 @@ impl AppState {
             }
         });
 
-        let focused_bar_bg = if show_welcome_context && cx.theme().mode.is_dark() {
-            tokens.chat().composer.blend(tokens.text_primary.opacity(0.14))
-        } else if focused_composer {
-            tokens.chat().composer
-        } else {
-            tokens.editor_bar_bg
-        };
+        let bar_bg = tokens.editor_bar_bg;
         let badge_border = tokens.card_border;
         let badge_bg = tokens.card_hover;
         let input_element = if let Some(input_state) = &pane.input_state {
@@ -259,13 +253,12 @@ impl AppState {
                 .aria_label("Select model and effort")
                 .focus_visible(move |view| view.border_1().border_color(tokens.model_picker_accent))
                 .text_size(px(14.0))
-                .text_color(tokens.text_primary)
+                .text_color(tokens.pill_inactive_fg)
                 .cursor_pointer()
                 .hover(move |view| view.bg(tokens.pill_inactive_bg.blend(tokens.text_primary.opacity(0.06))))
                 .child(div().min_w_0().max_w(px(166.0)).truncate().child(model_pill))
                 .when_some(model_effort, |pill, effort| {
-                    pill.child(div().max_w(px(110.0)).truncate()
-                        .text_color(tokens.pill_inactive_fg).child(effort))
+                    pill.child(div().max_w(px(110.0)).truncate().child(effort))
                 })
                 .child(
                     canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
@@ -294,7 +287,7 @@ impl AppState {
             (model_selector, None)
         };
         let attachment_strip = self.render_attachment_strip(pane, &tokens, cx);
-        let drop_hover_bg = focused_bar_bg.blend(tokens.ring.opacity(0.08));
+        let drop_hover_bg = bar_bg.blend(tokens.ring.opacity(0.08));
         let stack = if focused_composer {
             agent_appearance::column(cx).mx_auto()
         } else {
@@ -371,7 +364,7 @@ impl AppState {
             })
             .when(!pane.chat.active, |bar| bar.border_t_1())
             .border_color(tokens.editor_bar_border)
-            .bg(focused_bar_bg)
+            .bg(bar_bg)
             .can_drop(|value, _, _| {
                 value.downcast_ref::<ExternalPaths>().is_some_and(|paths| {
                     paths
@@ -482,7 +475,7 @@ impl AppState {
                             .tooltip(|window, cx| {
                                 gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
                             })
-                            .child(div().size(px(9.0)).flex_shrink_0().rounded(px(1.0)).bg(focused_bar_bg))
+                            .child(div().size(px(9.0)).flex_shrink_0().rounded(px(1.0)).bg(bar_bg))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.handle_pane_ctrl_c(pane_id, window, cx);

@@ -528,6 +528,15 @@ fn theme_colors_reach_terminal_and_agent_input() {
                 ("pane.bg".into(), "#f6f0e8".into()),
                 ("text.primary".into(), "#3f352c".into()),
             ]);
+            let appearance = if preference == ThemePreference::Dark {
+                &mut s.settings.theme_colors.dark
+            } else {
+                &mut s.settings.theme_colors.light
+            };
+            appearance.style.extend([
+                ("pill.inactive.bg".into(), "#26334c".into()),
+                ("pill.inactive.fg".into(), "#f2cb7e".into()),
+            ]);
             // Selecting a palette must not replace the appearance preference.
             s.set_palette_scheme(scheme, Some(window), cx);
             assert_eq!(s.theme_preference, preference);
@@ -538,24 +547,68 @@ fn theme_colors_reach_terminal_and_agent_input() {
             assert_eq!(kit.colors.foreground, tokens.text_primary);
             assert_eq!(kit.colors.title_bar, tokens.titlebar_bg);
         });
-        for agent in [false, true] {
+        for (kind, agent, has_messages) in [
+            (SessionKind::Terminal, false, false),
+            (SessionKind::Terminal, true, false),
+            (SessionKind::Agent, true, false),
+            (SessionKind::Agent, true, true),
+        ] {
             cx.update_window_entity(&state, |s, _, cx| {
-                s.projects[0].sessions[0].panes[0].chat.active = agent;
+                let project = &mut s.projects[0];
+                project.name = NO_PROJECT_LABEL.into();
+                project.projectless = true;
+                let session = &mut project.sessions[0];
+                session.kind = kind;
+                let chat = &mut session.panes[0].chat;
+                chat.active = agent;
+                chat.selected_model = agent.then(|| agent_auth::AgentModel {
+                    provider: "deepseek".into(),
+                    id: "deepseek-v4.1-flash".into(),
+                    backend: agent_auth::ModelBackend::Shob,
+                });
+                let messages = chat.visible_messages_mut();
+                messages.clear();
+                if has_messages {
+                    messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Hello".into())));
+                }
                 cx.notify();
             });
             cx.draw_frame().unwrap();
             let bar = cx.debug_bounds("shob-input-bar").expect("input bar");
-            let pixel = cx.update(|window, _| {
+            let pill = cx.debug_bounds("select-agent-model-pill");
+            assert_eq!(pill.is_some(), agent);
+            assert_eq!(
+                cx.debug_bounds("composer-context-strip").is_some(),
+                kind == SessionKind::Agent && !has_messages
+            );
+            cx.update(|window, _| {
                 let image = window.render_to_image().unwrap();
                 let scale = window.scale_factor();
-                let x = (f32::from(bar.left() + px(18.0)) * scale) as u32;
-                let y = (f32::from(bar.bottom() - px(4.0)) * scale) as u32;
-                *image.get_pixel(x, y)
+                let device_px = |value| (f32::from(value) * scale) as u32;
+                let matches = |pixel: &[u8], color: [u8; 3]| {
+                    pixel[..3].iter().zip(color).all(|(actual, expected)| actual.abs_diff(expected) <= 1)
+                };
+                let pixel = image.get_pixel(
+                    device_px(bar.left() + px(18.0)),
+                    device_px(bar.bottom() - px(4.0)),
+                );
+                assert!(
+                    matches(&pixel.0, expected),
+                    "{scheme:?}, {preference:?}, {kind:?}, agent={agent}, messages={has_messages}: expected {expected:?}, got {pixel:?}"
+                );
+                if let Some(pill) = pill {
+                    let x = device_px(pill.center().x);
+                    let y = device_px(pill.top() + px(4.0));
+                    let pixel = image.get_pixel(x, y);
+                    assert!(matches(&pixel.0, [0x26, 0x33, 0x4c]), "model pill background: {pixel:?}");
+                    let label_ink = (device_px(pill.top())..device_px(pill.bottom())).any(|y| {
+                        (device_px(pill.left())..device_px(pill.right())).any(|x| {
+                            matches(&image.get_pixel(x, y).0, [0xf2, 0xcb, 0x7e])
+                        })
+                    });
+                    assert!(label_ink, "model label should use the pill foreground");
+                }
             });
-            assert!(
-                pixel.0[..3].iter().zip(expected).all(|(actual, expected)| actual.abs_diff(expected) <= 1),
-                "{scheme:?}, {preference:?}, agent={agent}: expected {expected:?}, got {pixel:?}"
-            );
         }
     }
 }
