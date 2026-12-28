@@ -765,10 +765,10 @@ fn composer_dictation_button_requires_installed_supported_default() {
     cx.draw_frame().unwrap();
     let pill = cx.debug_bounds("agent-dictation-wave").unwrap();
     let composer = cx.debug_bounds("shob-input-bar").unwrap();
-    let send = cx.debug_bounds("agent-send").unwrap();
+    let call = cx.debug_bounds("agent-call").unwrap();
     assert!(pill.top() >= composer.top() && pill.bottom() <= composer.bottom());
-    assert_eq!(pill.center().y, send.center().y);
-    assert!(pill.right() < send.left());
+    assert_eq!(pill.center().y, call.center().y);
+    assert!(pill.right() < call.left());
     assert!(cx.debug_bounds("agent-dictation").is_none());
 
     cx.update(|window, cx| window.draw(cx).clear(cx));

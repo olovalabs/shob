@@ -1100,6 +1100,17 @@ mod tests {
     }
 
     #[test]
+    fn obsolete_cloud_transcription_setting_keeps_the_local_model() {
+        for source in ["openai", "chat_gpt"] {
+            let settings = parse_settings(&format!(
+                r#"{{"call_transcription":"{source}","default_voice_model":"tstt/tiny"}}"#
+            ))
+            .unwrap();
+            assert_eq!(settings.default_voice_model.as_deref(), Some("tstt/tiny"));
+        }
+    }
+
+    #[test]
     fn legacy_workspace_trust_key_is_read_and_renamed_on_save() {
         let settings: AppSettings =
             serde_json::from_str(r#"{"trusted_omp_workspaces":["/tmp/explicit-workspace"]}"#)

@@ -106,11 +106,12 @@ jobs:
               assert denied.returncode != 0 and "desktop-only" in denied.stderr, denied
           PY
 
-      - name: Collect embedded runtime and font licenses
+      - name: Collect embedded runtime, font, and voice licenses
         shell: bash
         run: |
           cat assets/THIRD-PARTY-RUNTIME-LICENSE runtime/packages/natives/THIRD-PARTY-NOTICES.txt \
-            runtime/crates/natives/data/LICENSE.dejavu > THIRD-PARTY-RUNTIME-LICENSE
+            runtime/crates/natives/data/LICENSE.dejavu \
+            src/voice_call_heart/NOTICE src/voice_call_heart/LICENSE > THIRD-PARTY-RUNTIME-LICENSE
 
       - name: Package Linux or macOS build
         if: runner.os != 'Windows'

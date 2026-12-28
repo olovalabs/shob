@@ -132,6 +132,16 @@ impl AppState {
             return;
         }
 
+        if escape && self.voice_dictation.call.is_some() && !window.has_active_dialog(cx) {
+            self.consume_shortcut(cx);
+            self.dismiss_voice_call(window, cx);
+            return;
+        }
+        if event.context_stack.iter().any(|context| context.contains("ShobVoiceCall")) {
+            self.shortcut_map.cancel();
+            return;
+        }
+
         let pane_id = self.focused_pane_id;
         let pane = pane_id.and_then(|id| self.pane_ref(id));
         let prompt = pane

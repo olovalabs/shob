@@ -213,6 +213,9 @@ impl AppState {
     }
 
     fn should_close_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.voice_dictation.call.take().is_some() {
+            cx.notify();
+        }
         if crate::background_tray::keep_running(self.settings.close_to_background, window, cx) {
             return false;
         }

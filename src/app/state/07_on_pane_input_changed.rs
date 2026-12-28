@@ -97,7 +97,7 @@ impl AppState {
         };
         let update_root = pane.input_browser_mentioned != browser_mentioned
             || pane.input_skill_mentioned != skill_mentioned
-            || (!pane.chat.follow_ups.is_empty() && pane.input_prompt_empty != prompt_empty)
+            || pane.input_prompt_empty != prompt_empty
             || pane.completion_menu.is_some()
             || !items.is_empty();
         pane.input_browser_mentioned = browser_mentioned;

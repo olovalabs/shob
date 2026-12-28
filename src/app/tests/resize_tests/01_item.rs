@@ -1426,6 +1426,22 @@ fn voice_settings_pairs_models_searches_and_routes_tabs() {
     search(&mut cx, "WHISPER");
     assert!(cx.debug_bounds(card(0)).is_none(), "search hides non-matching models");
     assert!(cx.debug_bounds(card(whisper)).is_some(), "search ignores case");
+    let tinyasr = CATALOG
+        .iter()
+        .position(|model| model.id == "TelegramMessenger/TinyASR")
+        .unwrap();
+    search(&mut cx, "tinyasr");
+    assert!(cx.debug_bounds(card(tinyasr)).is_some());
+    assert!(cx.debug_bounds(card(whisper)).is_none());
+    let bangla = CATALOG
+        .iter()
+        .position(|model| model.id == "TelegramMessenger/TinyASR/bn")
+        .unwrap();
+    for query in ["Bangla", "Bengali", "বাংলা", "BN"] {
+        search(&mut cx, query);
+        assert!(cx.debug_bounds(card(bangla)).is_some(), "Bangla matches {query}");
+        assert!(cx.debug_bounds(card(tinyasr)).is_none());
+    }
     search(&mut cx, "VoxNexus");
     assert!(cx.debug_bounds("voice-models-empty").is_some());
     assert!(cx.debug_bounds(card(whisper)).is_none());
@@ -1662,6 +1678,201 @@ fn theme_picker_keeps_all_palettes_reachable_at_narrow_width() {
             }
         }
     }
+}
+
+#[test]
+fn voice_call_card_mutes_and_resumes_without_sending_a_discarded_turn() {
+    if !crate::voice_dictation::supported_platform() {
+        return;
+    }
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let pane_id = cx.update_window_entity(&state, |s, window, cx| {
+        let session = &mut s.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        let pane = &mut session.panes[0];
+        pane.chat.active = true;
+        pane.chat.selected_model = Some(agent_auth::AgentModel {
+            provider: "google-antigravity".into(),
+            id: "gemini-3.8-flash".into(),
+            backend: agent_auth::ModelBackend::Shob,
+        });
+        s.settings.default_voice_model = None;
+        let id = pane.id;
+        s.theme_preference = ThemePreference::Dark;
+        s.apply_theme_preference(None, cx);
+        s.focus_pane_input(id, window, cx);
+        cx.notify();
+        id
+    });
+    let screenshot = |cx: &mut VisualTestContext, name: &str| {
+        if let Some(dir) = std::env::var_os("SHOB_CALL_SCREENSHOTS") {
+            let path = PathBuf::from(dir).join(name);
+            cx.background_executor.advance_clock(std::time::Duration::from_millis(300));
+            cx.run_until_parked();
+            cx.draw_frame().unwrap();
+            cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+        }
+    };
+    cx.draw_frame().unwrap();
+    let call = cx.debug_bounds("agent-call").expect("empty composer waveform");
+    assert!(cx.debug_bounds("agent-send").is_none());
+    screenshot(&mut cx, "composer.png");
+    cx.simulate_input("x");
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.debug_bounds("agent-send"), Some(call));
+    assert!(cx.debug_bounds("agent-call").is_none());
+    screenshot(&mut cx, "composer-send.png");
+    cx.simulate_keystrokes("backspace");
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.debug_bounds("agent-call"), Some(call));
+    assert!(cx.debug_bounds("agent-send").is_none());
+
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.pane_mut(pane_id).unwrap().chat.running = true;
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.debug_bounds("agent-stop"), Some(call));
+    assert!(cx.debug_bounds("agent-call").is_none());
+    assert!(cx.debug_bounds("agent-send").is_none());
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.pane_mut(pane_id).unwrap().chat.running = false;
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+
+    let call_above_composer = |cx: &mut VisualTestContext| {
+        let panel = cx.debug_bounds("agent-call-active").unwrap();
+        let composer = cx.debug_bounds("shob-input-bar").unwrap();
+        assert!((panel.center().x - composer.center().x).abs() <= px(1.0));
+        let context = cx.debug_bounds("composer-context-strip").unwrap();
+        assert!((panel.bottom() - context.top()).abs() <= px(1.0));
+        assert!(panel.left() > composer.left() && panel.right() < composer.right());
+        panel
+    };
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.show_tool_panel_chooser(pane_id, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-panel-chooser").is_some());
+    let split_call = cx.debug_bounds("agent-call").unwrap();
+    cx.simulate_click(split_call.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    call_above_composer(&mut cx);
+    screenshot(&mut cx, "call-split.png");
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-call-active").is_none());
+    assert!(cx.debug_bounds("tool-panel-chooser").is_some());
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.dismiss_tool_panel_chooser(pane_id, window, cx);
+    });
+    cx.draw_frame().unwrap();
+
+    let call = cx.debug_bounds("agent-call").unwrap();
+    cx.simulate_click(call.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    call_above_composer(&mut cx);
+    state.read_with(&cx, |s, cx| {
+        let call = s.voice_dictation.call.as_ref().unwrap();
+        assert_eq!(call.pane, pane_id);
+        assert!(call.panel.read(cx).issue.as_deref().unwrap().contains("speech-to-text"),
+            "clicking the waveform starts validation without a second action");
+    });
+    cx.update_window_entity(&state, |s, window, cx| {
+        let input = s.pane_ref(pane_id).unwrap().input_state.clone().unwrap();
+        input.update(cx, |input, cx| input.set_value("Keep this draft", window, cx));
+    });
+    let (capture, commands) = smol::channel::bounded(1);
+    let (playback, playback_settings) = tokio::sync::watch::channel(Default::default());
+    cx.update_window_entity(&state, |s, _, cx| {
+        let call = s.voice_dictation.call.as_mut().unwrap();
+        call.runtime = Some(VoiceCallRuntime {
+            capture,
+            _capture_task: gpui::Task::ready(()),
+            capture_ready: true,
+            recording: None,
+            muted: false,
+            tts: CallTts { queue: smol::channel::bounded(1).0, _task: gpui::Task::ready(()), ready: true, playback },
+            awaiting_reply: false,
+            interrupted: false,
+            queued: 0,
+            reply: VoiceReplyBuffer::default(),
+        });
+        s.sync_voice_call(cx);
+    });
+    let recording = commands.try_recv().expect("the call opens its first recording");
+    cx.draw_frame().unwrap();
+    assert!(call_above_composer(&mut cx).size.height <= px(100.0));
+    screenshot(&mut cx, "call-listening.png");
+
+    let collapse = cx.debug_bounds("agent-call-collapse").unwrap();
+    cx.simulate_click(collapse.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-call-body").is_none());
+    let expand = cx.debug_bounds("agent-call-collapse").unwrap();
+    cx.simulate_click(expand.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-call-body").is_some());
+
+    let speaker = cx.debug_bounds("agent-call-speaker").unwrap();
+    cx.simulate_click(speaker.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(playback_settings.borrow().muted);
+    assert!(!recording.discard.is_closed(), "muting playback leaves the microphone on");
+    cx.simulate_click(speaker.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(!playback_settings.borrow().muted);
+
+    let speed = cx.debug_bounds("agent-call-speed").unwrap();
+    cx.simulate_click(speed.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    let option = cx.debug_bounds("agent-call-speed-75").unwrap();
+    cx.simulate_click(option.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert_eq!(playback_settings.borrow().speed, 75);
+
+    let mute = cx.debug_bounds("agent-call-mute").unwrap();
+    let end = cx.debug_bounds("agent-call-end").unwrap();
+    assert_eq!(mute.size.height, end.size.height);
+    assert_eq!(mute.top(), end.top());
+    cx.simulate_click(mute.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(recording.discard.is_closed(), "muting cancels microphone capture");
+    cx.background_executor.advance_clock(std::time::Duration::from_secs(2));
+    state.read_with(&cx, |s, cx| {
+        let call = s.voice_dictation.call.as_ref().unwrap();
+        let panel = call.panel.read(cx);
+        assert!(panel.muted);
+        assert_eq!(panel.elapsed(cx).unwrap().as_secs(), 2);
+    });
+    screenshot(&mut cx, "call-active.png");
+
+    cx.simulate_resize(size(px(360.0), px(480.0)));
+    cx.draw_frame().unwrap();
+    assert!(call_above_composer(&mut cx).size.height <= px(100.0));
+    screenshot(&mut cx, "call-narrow.png");
+    let mute = cx.debug_bounds("agent-call-mute").unwrap();
+    let end = cx.debug_bounds("agent-call-end").unwrap();
+    assert!(mute.left() >= px(0.0) && end.right() <= px(360.0));
+    cx.simulate_click(mute.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(commands.try_recv().is_err(), "wait for the cancelled recording to finish");
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.voice_call_capture_event(CallCaptureEvent::Transcript("Do not send".into()), cx);
+        assert!(s.pane_ref(pane_id).unwrap().chat.messages.is_empty());
+    });
+    let resumed = commands.try_recv().expect("unmuting opens a fresh recording");
+    let end = cx.debug_bounds("agent-call-end").unwrap();
+    cx.simulate_click(end.center(), Modifiers::none());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-call-active").is_none());
+    assert!(resumed.discard.is_closed(), "hanging up releases the microphone");
+    state.read_with(&cx, |s, cx| {
+        assert!(s.voice_dictation.call.is_none());
+        assert_eq!(s.pane_ref(pane_id).unwrap().input_state.as_ref().unwrap().read(cx).value().as_ref(), "Keep this draft");
+    });
 }
 
 #[test]

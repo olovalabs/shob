@@ -99,15 +99,24 @@ impl AppState {
                 .is_some_and(|bridge| bridge.trace_id() == trace)
         })?;
         let save_history = self.settings.restore.agent_history;
-        let chat = &mut self.pane_mut(id)?.chat;
-        if !chat.view_visible.get() {
+        let pane = self.pane_ref(id)?;
+        if !pane.chat.view_visible.get() {
             return None;
         }
         let start = crate::stream_timing::enabled().then(std::time::Instant::now);
-        let events = chat.bridge.as_ref()?.poll_stream();
+        let events = pane.chat.bridge.as_ref()?.poll_stream();
         if let Some(start) = start {
             crate::stream_timing::record_since("ui.drain", start);
         }
+        if self.voice_dictation.call.as_ref().is_some_and(|call| call.matches(pane)) {
+            let call = self.voice_dictation.call.as_mut().unwrap();
+            for event in &events {
+                if let agent_bridge::AgentEvent::Text(text) = event {
+                    call.queue_reply(text, false, cx);
+                }
+            }
+        }
+        let chat = &mut self.pane_mut(id)?.chat;
         let previous = chat.messages.len();
         let mut received = false;
         let mut provider_changed = false;
@@ -269,7 +278,13 @@ impl AppState {
                         let drained = bridge.poll();
                         crate::stream_timing::record_since("ui.drain", drain_start);
                         let previous_messages = pane.chat.messages.len();
+                        let mut call = self.voice_dictation.call.as_mut().filter(|call| call.matches(pane));
                         for event in drained {
+                            if let agent_bridge::AgentEvent::Text(text) = &event
+                                && let Some(call) = call.as_deref_mut()
+                            {
+                                call.queue_reply(text, false, cx);
+                            }
                             if let agent_bridge::AgentEvent::WorkerEvent { id, event } = event {
                                 worker_changed |= pane.chat.apply_worker_event(id, *event);
                                 continue;
@@ -681,6 +696,7 @@ impl AppState {
             }
         }
         self.poll_thread_calls(cx);
+        self.sync_voice_call(cx);
         for pane_id in ready_follow_ups {
             self.send_queued_follow_up(pane_id, cx);
         }

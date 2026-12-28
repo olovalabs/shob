@@ -46,7 +46,9 @@ fn voice_download_bytes(bytes: u64) -> String {
 impl AppState {
     fn enter_voice_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_models.search.is_none() {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
+            let search = cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Search models or languages…")
+            });
             let subscription = cx.subscribe(&search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -463,7 +465,7 @@ impl AppState {
                         .border_color(tokens.card_border)
                         .text_size(px(12.0))
                         .text_color(tokens.text_secondary)
-                        .child("Audio is transcribed on this device and never leaves it. Set a downloaded model as default to show the mic in the agent composer; larger models may only add text after a pause."),
+                        .child("Composer dictation, desktop dictation, and calls transcribe on this device. Set a downloaded model as default to show the composer mic and make calls."),
                 )
             })
     }
@@ -656,7 +658,14 @@ impl AppState {
         let matches: Vec<_> = CATALOG
             .iter()
             .enumerate()
-            .filter(|(_, model)| needle.is_empty() || model.name.to_lowercase().contains(&needle))
+            .filter(|(_, model)| {
+                needle.is_empty()
+                    || model.name.to_lowercase().contains(&needle)
+                    || model
+                        .languages
+                        .iter()
+                        .any(|code| code.eq_ignore_ascii_case(&needle))
+            })
             .collect();
         let page = div()
             .flex()
@@ -726,24 +735,32 @@ impl AppState {
         let selected = installed && self.settings.default_voice_model.as_deref() == Some(&model.id);
         let job = self.voice_models.job.as_ref().filter(|job| job.index == Some(index));
         let progress = job.and_then(|job| job.progress.as_ref());
-        let size = if model.size >= 1_000_000_000 {
-            format!("{:.1} GB", model.size as f64 / 1e9)
+        let download_size = model.download_size();
+        let size = if download_size >= 1_000_000_000 {
+            format!("{:.1} GB", download_size as f64 / 1e9)
         } else {
-            format!("{} MB", model.size.div_ceil(1_000_000))
+            format!("{} MB", download_size.div_ceil(1_000_000))
         };
         let languages = if model.languages == ["en"] {
             "English".into()
         } else if model.languages.len() == 1 {
             model.languages[0].clone()
+        } else if model.engine == Engine::TinyAsr {
+            format!("{} language options", model.languages.len())
         } else {
             format!("{} languages", model.languages.len())
         };
         let engine = match model.engine {
             Engine::Tstt => "tstt",
+            Engine::TinyAsr => "TinyASR",
             Engine::TranscribeCpp => "transcribe.cpp",
         };
         let mode = if model.supports_streaming { "Streaming" } else { "Batch" };
-        let detail: SharedString = format!("{mode} · {engine} · {}", model.license).into();
+        let detail: SharedString = if model.engine == Engine::TinyAsr {
+            format!("{} · {mode} · {}", model.name, model.license).into()
+        } else {
+            format!("{mode} · {engine} · {}", model.license).into()
+        };
         let meta = if model.supports_streaming {
             format!("{size} · {languages} · {mode}")
         } else {
@@ -752,10 +769,10 @@ impl AppState {
         let status = match progress {
             Some(progress) => {
                 let bytes = progress.bytes_written();
-                let percent = bytes * 100 / model.size;
+                let percent = bytes * 100 / download_size;
                 let label = if progress.is_cancelled() {
                     "Cancelling…"
-                } else if bytes == model.size {
+                } else if bytes == download_size {
                     "Verifying…"
                 } else {
                     "Downloading…"
@@ -778,7 +795,7 @@ impl AppState {
                                     .child(format!(
                                         "{} / {}",
                                         voice_download_bytes(bytes),
-                                        voice_download_bytes(model.size)
+                                        voice_download_bytes(download_size)
                                     )),
                             ),
                     )

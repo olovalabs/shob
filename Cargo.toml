@@ -61,12 +61,15 @@ libloading = "0.8"
 tar = "0.4"
 zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 zstd = { version = "0.13", default-features = false }
+unicode-normalization = "0.1"
+wasmi = { version = "2.0.6", default-features = false, features = ["auto-dispatch", "simd", "stable", "std", "validate"] }
 
 [target.'cfg(all(any(target_os = "linux", target_os = "macos", windows), any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 base64-simd = "0.8"
 arboard = { version = "3.6.1", default-features = false }
 enigo = "0.6.1"
 global-hotkey = "0.11"
+tinyasr = "0.1.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts", "remote_desktop", "screencast"] }
@@ -155,4 +158,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.gpui-fast]
+opt-level = 3
+
+[profile.release.package.wasmi]
+opt-level = 3
+
+[profile.release.package.wasmi_core]
 opt-level = 3

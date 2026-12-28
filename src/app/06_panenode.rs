@@ -763,6 +763,7 @@ include!("state/visual_style.rs");
 include!("state/advanced_style.rs");
 include!("state/voice_models.rs");
 include!("state/voice_dictation.rs");
+include!("state/voice_call.rs");
 include!("state/shortcuts.rs");
 include!("state/shortcut_settings.rs");
 include!("state/command_palette.rs");

@@ -69,19 +69,62 @@ pub use desktop::{run, run_desktop};
     any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
+pub(crate) use desktop::CallDecoder;
+
+#[cfg(not(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+pub(crate) enum CallDecoder {}
+
+#[cfg(not(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+impl CallDecoder {
+    pub(crate) async fn prepare(_: &'static Model) -> anyhow::Result<Self> {
+        anyhow::bail!("Voice calls are not supported on this platform")
+    }
+
+    pub(crate) async fn listen(
+        &mut self,
+        _: Option<String>,
+        _: smol::channel::Receiver<()>,
+        _: smol::channel::Receiver<()>,
+        _: impl FnOnce() + Send,
+    ) -> anyhow::Result<String> {
+        match *self {}
+    }
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 mod desktop {
     use super::{Event, METER_BINS, Model, NoSpeechRecognized};
     use crate::voice_input::{Capture, FRAME_SAMPLES, Frame};
-    use crate::{speech_models::Engine, voice_cpp};
+    use crate::{
+        speech_models::{Engine, TINY_ASR_VAD_FILENAME},
+        voice_cpp,
+    };
     use anyhow::{Context as _, Result, bail, ensure};
     #[cfg(not(windows))]
-    use async_process::{Command, Stdio};
+    use async_process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+    #[cfg(not(windows))]
+    use smol::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
     use smol::{Timer, channel, future};
     #[cfg(not(windows))]
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::{
         collections::VecDeque,
-        sync::atomic::{AtomicBool, Ordering},
+        fs::File,
+        io::Read as _,
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
         time::Duration,
     };
 
@@ -96,6 +139,7 @@ mod desktop {
     const PREFER_PAUSE_AFTER: usize = 8_000 / FRAME_MS;
     const SPLIT_PAUSE_FRAMES: usize = 192 / FRAME_MS;
     const MAX_RECORDING_FRAMES: usize = 300_000 / FRAME_MS;
+    const MAX_CALL_TURN_FRAMES: usize = 60_000 / FRAME_MS;
     const DECODE_BACKLOG_FRAMES: usize = 4_000 / FRAME_MS;
     // 90 seconds of 16 kHz mono PCM is 2.88 MB. Keep the ordinary 4-second
     // backlog limit once the cold model load is done.
@@ -176,6 +220,102 @@ mod desktop {
         Ok(())
     }
 
+    pub(crate) struct CallDecoder(Decoder);
+
+    impl CallDecoder {
+        pub(crate) async fn prepare(model: &'static Model) -> Result<Self> {
+            let engine = match prepare(model).await? {
+                #[cfg(not(windows))]
+                Decoder::Tstt {
+                    engine,
+                    model,
+                    scratch,
+                } => Decoder::WarmTstt(WarmTstt::start(&engine, &model, scratch).await?),
+                engine => engine,
+            };
+            Ok(Self(engine))
+        }
+
+        pub(crate) async fn listen(
+            &mut self,
+            device: Option<String>,
+            stop: channel::Receiver<()>,
+            discard: channel::Receiver<()>,
+            on_finalizing: impl FnOnce() + Send,
+        ) -> Result<String> {
+            let (segments, pending) = channel::bounded(1);
+            let recording = future::race(
+                async {
+                    let _ = discard.recv().await;
+                    Ok(())
+                },
+                record_call(device, stop, segments, on_finalizing),
+            );
+            let ((), transcript) = future::try_zip(recording, async {
+                let mut transcript = String::new();
+                while let Ok(pcm) = pending.recv().await {
+                    if discard.is_closed() {
+                        break;
+                    }
+                    let text = normalize_transcript(self.0.transcribe(&pcm).await?);
+                    if transcript.is_empty() {
+                        transcript = text;
+                    } else if !text.is_empty() {
+                        transcript.push(' ');
+                        transcript.push_str(&text);
+                    }
+                }
+                Ok(transcript)
+            })
+            .await?;
+            Ok(transcript)
+        }
+    }
+
+    async fn record_call(
+        device: Option<String>,
+        stop: channel::Receiver<()>,
+        segments: channel::Sender<Vec<u8>>,
+        on_finalizing: impl FnOnce() + Send,
+    ) -> Result<()> {
+        let Some(mut audio) = open_capture(device.as_deref(), &stop).await? else {
+            return Ok(());
+        };
+        let mut detector = SpeechDetector::default();
+        let mut clip = CallClip::default();
+        while let Some(frame) = read_capture(&mut audio, &stop).await? {
+            let voiced = detector.predict(&pcm_samples(&frame));
+            match clip.push(frame, voiced)? {
+                CallBoundary::Continue => {}
+                CallBoundary::Split(pcm) => segments.send(pcm).await?,
+                CallBoundary::End => break,
+            }
+        }
+        drop(audio);
+        on_finalizing();
+        if let Some(pcm) = clip.take_samples() {
+            segments.send(pcm).await?;
+        }
+        Ok(())
+    }
+
+    fn normalize_transcript(text: String) -> String {
+        if text.trim().len() == text.len()
+            && !text.contains("  ")
+            && !text.chars().any(|c| c != ' ' && c.is_whitespace())
+        {
+            return text;
+        }
+        let mut normalized = String::new();
+        for word in text.split_whitespace() {
+            if !normalized.is_empty() {
+                normalized.push(' ');
+            }
+            normalized.push_str(word);
+        }
+        normalized
+    }
+
     enum Decoder {
         #[cfg(not(windows))]
         Tstt {
@@ -183,7 +323,10 @@ mod desktop {
             model: PathBuf,
             scratch: tempfile::TempDir,
         },
+        #[cfg(not(windows))]
+        WarmTstt(WarmTstt),
         Gguf(voice_cpp::Worker),
+        TinyAsr(Arc<tinyasr::Models>),
     }
 
     async fn prepare(model: &'static Model) -> Result<Decoder> {
@@ -210,6 +353,22 @@ mod desktop {
             }
             #[cfg(windows)]
             Engine::Tstt => bail!("The selected speech model is unavailable on this platform"),
+            Engine::TinyAsr => {
+                smol::unblock(move || {
+                    let asr = read_gzip_model(&path, 64 * 1024 * 1024)?;
+                    let vad = read_gzip_model(
+                        &path.with_file_name(TINY_ASR_VAD_FILENAME),
+                        4 * 1024 * 1024,
+                    )?;
+                    let models = tinyasr::Models::load(tinyasr::Files {
+                        asr: &asr,
+                        vad: &vad,
+                    })
+                    .map_err(|error| anyhow::anyhow!("Load TinyASR: {error}"))?;
+                    Ok(Decoder::TinyAsr(Arc::new(models)))
+                })
+                .await
+            }
             Engine::TranscribeCpp => {
                 let (library, budget) = smol::unblock(move || {
                     let budget = voice_cpp::memory_budget(model.size)?;
@@ -244,9 +403,83 @@ mod desktop {
                     )
                     .await
                 }
+                #[cfg(not(windows))]
+                Self::WarmTstt(worker) => worker.transcribe(samples).await,
                 Self::Gguf(worker) => worker.transcribe(samples).await,
+                Self::TinyAsr(models) => {
+                    let models = Arc::clone(models);
+                    let pcm = samples
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&sample| f32::from(i16::from_le_bytes(sample)) / 32768.0)
+                        .collect::<Vec<_>>();
+                    Ok(smol::unblock(move || transcribe_tinyasr(&models, &pcm)).await)
+                }
             }
         }
+    }
+
+    fn read_gzip_model(path: &Path, limit: u64) -> Result<Vec<u8>> {
+        let read = || -> Result<Vec<u8>> {
+            let mut data = Vec::new();
+            flate2::read::GzDecoder::new(File::open(path)?)
+                .take(limit + 1)
+                .read_to_end(&mut data)?;
+            ensure!(
+                data.len() as u64 <= limit,
+                "Decompressed model exceeds its size limit"
+            );
+            Ok(data)
+        };
+        read().with_context(|| format!("Read TinyASR asset {}", path.display()))
+    }
+
+    fn transcribe_tinyasr(models: &tinyasr::Models, pcm: &[f32]) -> String {
+        let mut text = String::new();
+        for word in tinyasr::Transcription::new(models, pcm, &[], tinyasr::DEFAULT_BEAM).flatten() {
+            if !text.is_empty() && !word.join {
+                text.push(' ');
+            }
+            text.push_str(&word.text);
+        }
+        text
+    }
+
+    async fn open_capture(
+        device: Option<&str>,
+        stop: &channel::Receiver<()>,
+    ) -> Result<Option<Capture>> {
+        future::or(
+            async {
+                let _ = stop.recv().await;
+                Ok(None)
+            },
+            async { Capture::open(device).await.map(Some) },
+        )
+        .await
+    }
+
+    async fn read_capture(
+        audio: &mut Capture,
+        stop: &channel::Receiver<()>,
+    ) -> Result<Option<Frame>> {
+        future::or(
+            async {
+                let _ = stop.recv().await;
+                Ok(None)
+            },
+            future::race(async { audio.read().await.map(Some) }, async {
+                Timer::after(Duration::from_secs(5)).await;
+                bail!("No audio from the microphone. Check the input device in Settings → Voice.")
+            }),
+        )
+        .await
+    }
+
+    fn pcm_samples(frame: &Frame) -> [i16; FRAME_SAMPLES] {
+        let bytes = frame.as_chunks::<2>().0;
+        std::array::from_fn(|index| i16::from_le_bytes(bytes[index]))
     }
 
     async fn capture(
@@ -256,15 +489,7 @@ mod desktop {
         updates: &channel::Sender<Event>,
         desktop_ready: Option<&AtomicBool>,
     ) -> Result<()> {
-        let audio = future::or(
-            async {
-                let _ = stop.recv().await;
-                Ok(None)
-            },
-            async { Capture::open(device.as_deref()).await.map(Some) },
-        )
-        .await?;
-        let Some(mut audio) = audio else {
+        let Some(mut audio) = open_capture(device.as_deref(), &stop).await? else {
             return Ok(());
         };
         let mut detector = SpeechDetector::default();
@@ -272,24 +497,10 @@ mod desktop {
         let mut live_meter = LiveInputMeter::default();
         let mut draining_startup = desktop_ready.is_some();
         for _ in 0..MAX_RECORDING_FRAMES {
-            let frame = future::or(
-                async {
-                    let _ = stop.recv().await;
-                    Ok(None)
-                },
-                future::race(async { audio.read().await.map(Some) }, async {
-                    Timer::after(Duration::from_secs(5)).await;
-                    bail!(
-                        "No audio from the microphone. Check the input device in Settings → Voice."
-                    )
-                }),
-            )
-            .await?;
-            let Some(frame) = frame else {
+            let Some(frame) = read_capture(&mut audio, &stop).await? else {
                 break;
             };
-            let bytes = frame.as_chunks::<2>().0;
-            let samples = std::array::from_fn(|index| i16::from_le_bytes(bytes[index]));
+            let samples = pcm_samples(&frame);
             let voiced = detector.predict(&samples);
             let event = if desktop_ready.is_some() {
                 live_meter.push(&samples, voiced)
@@ -434,14 +645,14 @@ mod desktop {
     }
 
     impl Segment {
-        fn push(&mut self, frame: Frame, voiced: bool) -> Option<bool> {
+        fn record(&mut self, frame: Frame, voiced: bool) -> bool {
             if self.pcm.is_empty() {
                 if !voiced {
                     if self.lead_in.len() == PRE_ROLL_FRAMES {
                         self.lead_in.pop_front();
                     }
                     self.lead_in.push_back(frame);
-                    return None;
+                    return false;
                 }
                 for lead in self.lead_in.drain(..) {
                     self.pcm.extend_from_slice(&lead);
@@ -450,6 +661,13 @@ mod desktop {
             self.pcm.extend_from_slice(&frame);
             self.silence = if voiced { 0 } else { self.silence + 1 };
             self.voiced_frames += usize::from(voiced);
+            true
+        }
+
+        fn push(&mut self, frame: Frame, voiced: bool) -> Option<bool> {
+            if !self.record(frame, voiced) {
+                return None;
+            }
             self.since_preview += 1;
             let frames = self.pcm.len() / FRAME_BYTES;
             if self.silence >= SILENCE_FRAMES
@@ -479,6 +697,64 @@ mod desktop {
             self.silence = 0;
             self.since_preview = 0;
             self.voiced_frames = 0;
+        }
+    }
+
+    enum CallBoundary {
+        Continue,
+        Split(Vec<u8>),
+        End,
+    }
+
+    #[derive(Default)]
+    struct CallClip {
+        segment: Segment,
+        turn_frames: usize,
+        speech: bool,
+        silence: usize,
+    }
+
+    impl CallClip {
+        fn push(&mut self, frame: Frame, voiced: bool) -> Result<CallBoundary> {
+            let recorded = self.segment.record(frame, voiced);
+            if !recorded && self.turn_frames == 0 {
+                return Ok(CallBoundary::Continue);
+            }
+            self.turn_frames += 1;
+            self.speech |= self.segment.has_speech();
+            self.silence = if voiced { 0 } else { self.silence + 1 };
+            if self.silence >= SILENCE_FRAMES {
+                if self.speech {
+                    return Ok(CallBoundary::End);
+                }
+                self.segment.reset();
+                self.turn_frames = 0;
+                self.silence = 0;
+                return Ok(CallBoundary::Continue);
+            }
+            ensure!(
+                self.turn_frames < MAX_CALL_TURN_FRAMES,
+                "This voice turn reached the one-minute limit and was not sent."
+            );
+            let frames = self.segment.pcm.len() / FRAME_BYTES;
+            if (frames >= voice_cpp::MAX_PCM_BYTES / FRAME_BYTES
+                || (frames >= PREFER_PAUSE_AFTER && self.silence >= SPLIT_PAUSE_FRAMES))
+                && let Some(pcm) = self.take_samples()
+            {
+                return Ok(CallBoundary::Split(pcm));
+            }
+            Ok(CallBoundary::Continue)
+        }
+
+        fn take_samples(&mut self) -> Option<Vec<u8>> {
+            if !self.speech || self.segment.voiced_frames == 0 {
+                return None;
+            }
+            let len = self.segment.samples().len();
+            self.segment.pcm.truncate(len);
+            let pcm = std::mem::take(&mut self.segment.pcm);
+            self.segment.reset();
+            Some(pcm)
         }
     }
 
@@ -582,6 +858,82 @@ mod desktop {
         }
         ensure!(!heard_audio || recognized, NoSpeechRecognized);
         Ok(())
+    }
+
+    #[cfg(not(windows))]
+    struct WarmTstt {
+        input: ChildStdin,
+        output: BufReader<ChildStdout>,
+        _process: Child,
+        scratch: tempfile::TempDir,
+    }
+
+    #[cfg(not(windows))]
+    impl WarmTstt {
+        async fn start(engine: &Path, model: &Path, scratch: tempfile::TempDir) -> Result<Self> {
+            // The pinned CLI loads the model once, then flushes one reply per list entry.
+            let mut process = Command::new(std::path::absolute(engine)?)
+                .arg("-m")
+                .arg(std::path::absolute(model)?)
+                .args(["-t", "1", "-l", "/dev/stdin"])
+                .current_dir(scratch.path())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .context("Start local tstt speech engine")?;
+            let mut worker = Self {
+                input: process.stdin.take().context("Missing tstt input")?,
+                output: BufReader::new(process.stdout.take().context("Missing tstt output")?),
+                _process: process,
+                scratch,
+            };
+            worker
+                .transcribe(&[0; 20 * FRAME_BYTES])
+                .await
+                .context("Warm up the local tstt speech engine")?;
+            Ok(worker)
+        }
+
+        async fn transcribe(&mut self, pcm: &[u8]) -> Result<String> {
+            const REPLY_PREFIX: &[u8; 7] = b"speech\t";
+            // v0.2.0 caps the transcript at 65535 bytes before the newline.
+            const MAX_REPLY_BYTES: u64 = 1 << 16;
+            stage_wav(&self.scratch.path().join("utterance.wav"), pcm).await?;
+            future::race(
+                async {
+                    self.input.write_all(b"speech\tutterance.wav\n").await?;
+                    self.input.flush().await?;
+                    let mut prefix = [0; REPLY_PREFIX.len()];
+                    self.output
+                        .read_exact(&mut prefix)
+                        .await
+                        .context("Read the local tstt speech engine response")?;
+                    ensure!(
+                        &prefix == REPLY_PREFIX,
+                        "Invalid tstt speech engine response"
+                    );
+                    let mut reply = String::new();
+                    (&mut self.output)
+                        .take(MAX_REPLY_BYTES)
+                        .read_line(&mut reply)
+                        .await
+                        .context("Read the local tstt transcript")?;
+                    ensure!(
+                        reply.ends_with('\n'),
+                        "The local tstt speech engine returned an incomplete response"
+                    );
+                    reply.truncate(reply.len() - 1);
+                    Ok(reply)
+                },
+                async {
+                    Timer::after(Duration::from_secs(10)).await;
+                    bail!("Speech recognition timed out; try the Tiny model")
+                },
+            )
+            .await
+        }
     }
 
     #[cfg(not(windows))]
@@ -840,6 +1192,127 @@ mod desktop {
             }
             assert_eq!(segment.push(voice, true), Some(true));
             assert_eq!(segment.samples().len(), voice_cpp::MAX_PCM_BYTES);
+        }
+
+        #[track_caller]
+        fn assert_call_continues(clip: &mut CallClip, frame: Frame, voiced: bool) {
+            assert!(matches!(
+                clip.push(frame, voiced).unwrap(),
+                CallBoundary::Continue
+            ));
+        }
+
+        #[test]
+        fn call_waits_for_speech_and_endpoints_only_after_the_full_pause() {
+            let mut clip = CallClip::default();
+            let quiet = [0; FRAME_BYTES];
+            let voice = [1; FRAME_BYTES];
+            for _ in 0..MAX_CALL_TURN_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            assert!(clip.take_samples().is_none());
+
+            assert_call_continues(&mut clip, voice, true);
+            for _ in 0..SILENCE_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            assert!(clip.take_samples().is_none(), "discard a short false onset");
+
+            for _ in 0..PRE_ROLL_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            for _ in 0..MIN_VOICED_FRAMES {
+                assert_call_continues(&mut clip, voice, true);
+            }
+            for _ in 1..SILENCE_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            assert_call_continues(&mut clip, voice, true);
+            for _ in 1..SILENCE_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            assert!(matches!(
+                clip.push(quiet, false).unwrap(),
+                CallBoundary::End
+            ));
+            assert_eq!(
+                clip.take_samples().unwrap().len(),
+                (PRE_ROLL_FRAMES + MIN_VOICED_FRAMES + SILENCE_FRAMES + TAIL_FRAMES) * FRAME_BYTES
+            );
+        }
+
+        #[test]
+        fn call_segment_cap_does_not_end_a_turn_mid_speech() {
+            let mut clip = CallClip::default();
+            let max_frames = voice_cpp::MAX_PCM_BYTES / FRAME_BYTES;
+            let voice = [1; FRAME_BYTES];
+            let quiet = [0; FRAME_BYTES];
+            for _ in 1..max_frames {
+                assert_call_continues(&mut clip, voice, true);
+            }
+            let CallBoundary::Split(pcm) = clip.push(voice, true).unwrap() else {
+                panic!("long speech should be split without ending the turn");
+            };
+            assert_eq!(pcm.len(), voice_cpp::MAX_PCM_BYTES);
+            assert_call_continues(&mut clip, voice, true);
+            for _ in 1..SILENCE_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            assert!(matches!(
+                clip.push(quiet, false).unwrap(),
+                CallBoundary::End
+            ));
+            assert_eq!(
+                clip.take_samples().unwrap().len(),
+                (1 + TAIL_FRAMES) * FRAME_BYTES
+            );
+        }
+
+        #[test]
+        fn call_pause_still_counts_across_a_segment_split() {
+            let mut clip = CallClip::default();
+            let voice = [1; FRAME_BYTES];
+            let quiet = [0; FRAME_BYTES];
+            for _ in 0..PREFER_PAUSE_AFTER {
+                assert_call_continues(&mut clip, voice, true);
+            }
+            for _ in 1..SPLIT_PAUSE_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            assert!(matches!(
+                clip.push(quiet, false).unwrap(),
+                CallBoundary::Split(_)
+            ));
+            for _ in SPLIT_PAUSE_FRAMES + 1..SILENCE_FRAMES {
+                assert_call_continues(&mut clip, quiet, false);
+            }
+            assert!(matches!(
+                clip.push(quiet, false).unwrap(),
+                CallBoundary::End
+            ));
+            assert!(clip.take_samples().is_none());
+        }
+
+        #[test]
+        fn call_overall_limit_errors_instead_of_ending_the_turn() {
+            let mut clip = CallClip::default();
+            let voice = [1; FRAME_BYTES];
+            for _ in 1..MAX_CALL_TURN_FRAMES {
+                assert!(!matches!(
+                    clip.push(voice, true).unwrap(),
+                    CallBoundary::End
+                ));
+            }
+            assert!(clip.push(voice, true).is_err());
+        }
+
+        #[test]
+        fn call_transcript_normalizes_whitespace_without_changing_words() {
+            assert_eq!(
+                normalize_transcript("  Ready,\tset!\n\u{2003}Go. ".to_owned()),
+                "Ready, set! Go."
+            );
+            assert!(normalize_transcript("\t \n".to_owned()).is_empty());
         }
 
         #[test]

@@ -13,9 +13,17 @@ use anyhow::{Context as _, Result, bail, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+const TINY_ASR_REPO: &str = "TelegramMessenger/TinyASR";
+const TINY_ASR_REVISION: &str = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d";
+pub(crate) const TINY_ASR_VAD_FILENAME: &str = "silero_vad.onnx.gz";
+const TINY_ASR_VAD_SIZE: u64 = 1_936_861;
+const TINY_ASR_VAD_SHA256: &str =
+    "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13";
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 pub enum Engine {
     Tstt,
+    TinyAsr,
     #[default]
     TranscribeCpp,
 }
@@ -41,10 +49,44 @@ struct Catalog {
     models: Vec<Model>,
 }
 
+#[derive(Deserialize)]
+struct TinyAsrPack {
+    slug: String,
+    label: String,
+    size: u64,
+    sha256: String,
+    languages: Vec<String>,
+}
+
+impl TinyAsrPack {
+    fn into_model(self) -> Model {
+        let id = if self.slug == "en-ru-uk" {
+            TINY_ASR_REPO.into()
+        } else {
+            format!("{TINY_ASR_REPO}/{}", self.slug)
+        };
+        Model {
+            id,
+            name: format!("TinyASR ({})", self.label),
+            size: self.size,
+            license: "gpl-3.0-or-later".into(),
+            languages: self.languages,
+            supports_streaming: false,
+            engine: Engine::TinyAsr,
+            revision: TINY_ASR_REVISION.into(),
+            filename: format!("{}.tzf.gz", self.slug),
+            sha256: self.sha256,
+        }
+    }
+}
+
 pub static CATALOG: LazyLock<Vec<Model>> = LazyLock::new(|| {
     let mut catalog = serde_json::from_str::<Catalog>(include_str!("../assets/speech-models.json"))
         .expect("valid bundled speech model catalog")
         .models;
+    let tiny_asr: Vec<TinyAsrPack> =
+        serde_json::from_str(include_str!("../assets/tinyasr-packs.json"))
+            .expect("valid bundled TinyASR pack catalog");
     catalog.splice(
         0..0,
         [
@@ -60,7 +102,9 @@ pub static CATALOG: LazyLock<Vec<Model>> = LazyLock::new(|| {
                 116_518_407,
                 "2a817b96d9c9e134d413fbab0d6815bc95dd320a9bafb75f8d03434f04bfbc70",
             ),
-        ],
+        ]
+        .into_iter()
+        .chain(tiny_asr.into_iter().map(TinyAsrPack::into_model)),
     );
     catalog
 });
@@ -107,7 +151,7 @@ impl Model {
         supported_arch
             && match self.engine {
                 Engine::Tstt => supported_unix,
-                Engine::TranscribeCpp => supported_unix || cfg!(windows),
+                Engine::TinyAsr | Engine::TranscribeCpp => supported_unix || cfg!(windows),
             }
     }
 
@@ -117,6 +161,7 @@ impl Model {
                 "https://github.com/spelabs-ai/tstt/releases/download/{}/{}",
                 self.revision, self.filename
             ),
+            Engine::TinyAsr => self.tiny_asr_source(&self.filename),
             Engine::TranscribeCpp => format!(
                 "https://huggingface.co/{}/resolve/{}/{}",
                 self.id, self.revision, self.filename
@@ -124,34 +169,78 @@ impl Model {
         }
     }
 
+    fn tiny_asr_source(&self, filename: &str) -> String {
+        format!(
+            "https://huggingface.co/{TINY_ASR_REPO}/resolve/{}/models/{filename}",
+            self.revision
+        )
+    }
+
+    pub(crate) fn download_size(&self) -> u64 {
+        self.size
+            + if self.engine == Engine::TinyAsr {
+                TINY_ASR_VAD_SIZE
+            } else {
+                0
+            }
+    }
+
     pub(crate) fn path(&self, root: &Path) -> PathBuf {
         root.join(format!("{}-{}", self.sha256, self.filename))
     }
 
     pub fn installed(&self, root: &Path) -> bool {
-        fs::symlink_metadata(self.path(root))
-            .is_ok_and(|meta| meta.is_file() && meta.len() == self.size)
+        installed_asset(&self.path(root), self.size)
+            && (self.engine != Engine::TinyAsr
+                || installed_asset(&root.join(TINY_ASR_VAD_FILENAME), TINY_ASR_VAD_SIZE))
     }
 
     pub fn remove(&self, root: &Path) -> Result<()> {
-        match fs::remove_file(self.path(root)) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result.context("remove speech model"),
+        remove_asset(&self.path(root))?;
+        if self.engine == Engine::TinyAsr
+            && !CATALOG.iter().any(|model| {
+                model.engine == Engine::TinyAsr && installed_asset(&model.path(root), model.size)
+            })
+        {
+            remove_asset(&root.join(TINY_ASR_VAD_FILENAME))?;
         }
+        Ok(())
     }
 
     pub fn download(&self, root: &Path, progress: &DownloadProgress) -> Result<()> {
         ensure!(!progress.is_cancelled(), "Download cancelled");
-        if self.installed(root) {
+        if self.engine == Engine::TinyAsr {
+            let path = root.join(TINY_ASR_VAD_FILENAME);
+            if installed_asset(&path, TINY_ASR_VAD_SIZE) {
+                progress
+                    .bytes_written
+                    .fetch_add(TINY_ASR_VAD_SIZE, Ordering::Relaxed);
+            } else {
+                download_verified_asset(
+                    &self.tiny_asr_source(TINY_ASR_VAD_FILENAME),
+                    &path,
+                    TINY_ASR_VAD_SIZE,
+                    TINY_ASR_VAD_SHA256,
+                    progress,
+                )?;
+            }
+        }
+        let path = self.path(root);
+        if installed_asset(&path, self.size) {
             return Ok(());
         }
-        download_verified_asset(
-            &self.source(),
-            &self.path(root),
-            self.size,
-            &self.sha256,
-            progress,
-        )
+        download_verified_asset(&self.source(), &path, self.size, &self.sha256, progress)
+    }
+}
+
+fn installed_asset(path: &Path, size: u64) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == size)
+}
+
+fn remove_asset(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.context("remove speech model"),
     }
 }
 
@@ -302,13 +391,62 @@ mod tests {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             );
-            if model.engine == Engine::TranscribeCpp {
+            if model.engine != Engine::Tstt {
                 assert_eq!(model.revision.len(), 40);
                 assert!(model.revision.bytes().all(|b| b.is_ascii_hexdigit()));
-                assert!(model.id.starts_with("handy-computer/"));
-                assert!(model.filename.ends_with(".gguf"));
+            }
+            match model.engine {
+                Engine::Tstt => {}
+                Engine::TinyAsr => {
+                    assert_eq!(
+                        model.source(),
+                        format!(
+                            "https://huggingface.co/TelegramMessenger/TinyASR/resolve/{}/models/{}",
+                            model.revision, model.filename
+                        )
+                    );
+                    assert!(model.filename.ends_with(".tzf.gz"));
+                }
+                Engine::TranscribeCpp => {
+                    assert!(model.id.starts_with("handy-computer/"));
+                    assert!(model.filename.ends_with(".gguf"));
+                }
             }
         }
+    }
+
+    #[test]
+    fn tinyasr_keeps_voice_detection_until_the_last_pack_is_removed() {
+        let original = CATALOG
+            .iter()
+            .find(|model| model.id == TINY_ASR_REPO)
+            .unwrap();
+        let bangla = CATALOG
+            .iter()
+            .find(|model| model.id == "TelegramMessenger/TinyASR/bn")
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let vad = root.join(TINY_ASR_VAD_FILENAME);
+        for model in [original, bangla] {
+            File::create(model.path(root))
+                .unwrap()
+                .set_len(model.size)
+                .unwrap();
+            assert!(!model.installed(root));
+        }
+        File::create(&vad)
+            .unwrap()
+            .set_len(TINY_ASR_VAD_SIZE)
+            .unwrap();
+        assert!(original.installed(root) && bangla.installed(root));
+
+        original.remove(root).unwrap();
+        assert!(!original.installed(root));
+        assert!(bangla.installed(root));
+
+        bangla.remove(root).unwrap();
+        assert!(!bangla.installed(root) && !vad.exists());
     }
 
     #[test]

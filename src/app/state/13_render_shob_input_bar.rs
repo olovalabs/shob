@@ -16,11 +16,10 @@ impl AppState {
                 .flex_shrink_0()
                 .children(self.render_agent_request(pane, &tokens, window, cx));
         }
-        let has_prompt = !pane.attachments.is_empty()
-            || pane
-                .input_state
-                .as_ref()
-                .is_some_and(|input| input.read(cx).text().bytes().next().is_some());
+        let has_prompt = !pane.input_prompt_empty || !pane.attachments.is_empty();
+        let show_voice_call = !has_prompt
+            && pane.chat.auth.is_none()
+            && crate::voice_dictation::supported_platform();
         let plan_decision = Self::pending_plan_decision(pane);
         let cwd = if pane.chat.active {
             Some(self.agent_working_directory_ref(pane))
@@ -466,7 +465,7 @@ impl AppState {
                         actions.children(self.render_dictation_button(pane_id, tokens, cx))
                     })
                     .when(pane.chat.visible_running(), |row| row.child(
-                        div().id(("agent-stop", pane_id))
+                        div().id(("agent-stop", pane_id)).debug_selector(|| "agent-stop".into())
                             .size(px(28.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()
                             .tab_index(0).role(gpui::Role::Button).aria_label("Stop")
@@ -489,7 +488,10 @@ impl AppState {
                                 this.handle_pane_ctrl_c(pane_id, window, cx);
                             })),
                     ))
-                    .when(!pane.chat.visible_running(), |row| row.child(
+                    .when(!pane.chat.visible_running() && show_voice_call, |row| {
+                        row.child(self.render_voice_call_button(pane_id, tokens, cx))
+                    })
+                    .when(!pane.chat.visible_running() && !show_voice_call, |row| row.child(
                         div().id(("agent-send", pane_id)).debug_selector(|| "agent-send".into())
                             .size(px(28.0)).flex_shrink_0().rounded_full()
                             .flex().items_center().justify_center()

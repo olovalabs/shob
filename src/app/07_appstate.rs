@@ -1,6 +1,9 @@
 impl Render for AppState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.stop_hidden_dictation(window);
+        if self.voice_dictation.call.is_some() && self.voice_call_target().is_none() {
+            self.voice_dictation.call = None;
+        }
         let announcement = self.drain_attention_alerts(window, cx);
         let inset = window_chrome::titlebar_inset(window);
         let content = self.render_app(window, cx);
@@ -273,6 +276,8 @@ impl AppState {
                         };
                         let empty_chat = pane.chat.visible_messages().is_empty()
                             && !pane.chat.has_inline_worker();
+                        let call_panel = self.voice_call_panel(pane);
+                        let show_welcome = empty_chat && call_panel.is_none();
                         let ascii_welcome = self.palette_scheme == PaletteScheme::MidnightGarden
                             && tokens.is_dark
                             && !self.bots.contains_key(&session.uid)
@@ -289,7 +294,7 @@ impl AppState {
                             .child(self.render_conversation_header(pane.id, wide, info_visible, tokens, cx))
                             .when(ascii_welcome, |view| view.child(ascii_glow::render()))
                             .child(div().relative().flex().flex_col().flex_1().min_h_0().w_full()
-                            .when(empty_chat, |body| body.children(self.welcome_background(pane.id, _window, cx)))
+                            .when(show_welcome, |body| body.children(self.welcome_background(pane.id, _window, cx)))
                             .child(
                                 div()
                                     .w_full()
@@ -302,7 +307,9 @@ impl AppState {
                                             .mt_auto()
                                             .mb_auto()
                                             .gap(px(20.0))
-                                            .child(self.render_agent_welcome(pane.id, cx).overflow_hidden())
+                                            .when(show_welcome, |content| {
+                                                content.child(self.render_agent_welcome(pane.id, cx).overflow_hidden())
+                                            })
                                     })
                                     .when(!empty_chat, |content| {
                                         content.flex_1().child(
@@ -320,6 +327,12 @@ impl AppState {
                                             .when(ascii_welcome && !appearance::current(cx).full_width, |bar| {
                                                 bar.max_w(px(688.0))
                                             })
+                                            .children(call_panel.clone().map(|panel| {
+                                                agent_appearance::column(cx)
+                                                    .mx_auto().flex().justify_center()
+                                                    .px(agent_appearance::GUTTER + px(10.0))
+                                                    .child(panel)
+                                            }))
                                             .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
                                     ),
                             )

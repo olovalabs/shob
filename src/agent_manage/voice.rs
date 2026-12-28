@@ -131,7 +131,7 @@ impl Manage {
         };
         let ready = self.voice_target(&binding, cx).is_some_and(|owner| {
             let local = &owner.read(cx).voice_dictation;
-            local.session.is_none() && local.desktop.session.is_none()
+            local.session.is_none() && local.desktop.session.is_none() && local.call.is_none()
         });
         if !ready || voice_recording(cx) {
             self.error = Some(

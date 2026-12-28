@@ -135,6 +135,7 @@ mod system_detection;
 mod theme;
 mod thread_tools;
 mod updater;
+mod voice_call_tts;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")

@@ -1,6 +1,7 @@
 #[derive(Default)]
 struct VoiceDictationUi {
     session: Option<ComposerDictation>,
+    call: Option<VoiceCall>,
     desktop: DesktopDictationUi,
     toast: Option<String>,
     toast_timer: Option<gpui::Task<()>>,
@@ -465,7 +466,10 @@ impl AppState {
             }
             return;
         }
-        if self.voice_dictation.desktop.session.is_some() || crate::agent_manage::voice_recording(cx) {
+        if self.voice_dictation.call.is_some()
+            || self.voice_dictation.desktop.session.is_some()
+            || crate::agent_manage::voice_recording(cx)
+        {
             return;
         }
         let Some(model) = self.composer_voice_model() else {
