@@ -279,6 +279,7 @@ impl AppState {
                         let call_panel = self.voice_call_panel(pane);
                         let show_welcome = empty_chat && call_panel.is_none();
                         let ascii_welcome = self.palette_scheme == PaletteScheme::MidnightGarden
+                            && self.settings.welcome_wallpaper.is_none()
                             && tokens.is_dark
                             && !self.bots.contains_key(&session.uid)
                             && empty_chat;

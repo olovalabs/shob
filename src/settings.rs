@@ -243,6 +243,17 @@ pub enum Beautify {
     Animated,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WelcomeWallpaper {
+    SereneSummer,
+    SunlitGarden,
+    SunlitHibiscus,
+    SunlitTabby,
+    SunsetLake,
+    Custom,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InterfaceFont {
@@ -278,6 +289,7 @@ pub struct AppSettings {
     pub palette_scheme: PaletteScheme,
     pub theme_colors: ThemeColors,
     pub beautify: Beautify,
+    pub welcome_wallpaper: Option<WelcomeWallpaper>,
     pub interface_font: InterfaceFont,
     pub appearance: crate::appearance::Preferences,
     pub other_mode: Option<ModeStyle>,
@@ -349,6 +361,7 @@ impl Default for AppSettings {
             palette_scheme: PaletteScheme::default(),
             theme_colors: ThemeColors::default(),
             beautify: Beautify::Off,
+            welcome_wallpaper: None,
             interface_font: InterfaceFont::default(),
             appearance: Default::default(),
             other_mode: None,
@@ -863,6 +876,7 @@ mod tests {
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
             beautify: Beautify::Animated,
+            welcome_wallpaper: Some(WelcomeWallpaper::Custom),
             interface_font: InterfaceFont::Lilex,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
             sidebar: SavedSidebar {
@@ -1242,6 +1256,7 @@ mod memory_settings_tests {
         .unwrap();
         assert_eq!(settings.memory, MemorySettings::default());
         assert_eq!(settings.beautify, Beautify::Off);
+        assert_eq!(settings.welcome_wallpaper, None);
         assert!(settings.restore.sessions);
     }
 

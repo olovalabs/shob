@@ -1940,9 +1940,13 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
         state.sidebar_visible = false;
         state.set_chat_mode(pane_id, true, window, cx);
         state.pane_mut(pane_id).unwrap().chat.info_open = Some(false);
+        state.set_welcome_wallpaper(Some(settings::WelcomeWallpaper::SunlitTabby), window, cx);
         cx.notify();
     });
     cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("welcome-wallpaper").is_some());
     let composer = cx.debug_bounds("shob-input-bar").unwrap();
     let welcome = cx.debug_bounds("agent-default-screen").unwrap();
     let header = cx.debug_bounds("agent-conversation-header").unwrap();
@@ -1963,6 +1967,7 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
     cx.draw_frame().unwrap();
     let transcript_composer = cx.debug_bounds("shob-input-bar").unwrap();
     assert!(cx.debug_bounds("agent-default-screen").is_none());
+    assert!(cx.debug_bounds("welcome-wallpaper").is_none());
     assert!(transcript_composer.bottom() > composer.bottom());
     assert!((bottom - transcript_composer.bottom()).abs() <= px(16.0));
     cx.run_until_parked();

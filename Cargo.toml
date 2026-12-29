@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.97"
 description = "GPU-accelerated terminal emulator built for developers orchestrating AI coding agents"
 readme = "README.md"
+exclude = ["/assets/wallpaper/"]
 license = "(MIT OR Apache-2.0) AND GPL-3.0-or-later"
 
 [features]

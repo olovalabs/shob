@@ -597,6 +597,8 @@ struct AppState {
     persistence_enabled: bool,
     settings_section: SettingsSection,
     appearance_expanded: bool,
+    wallpaper_importing: bool,
+    loaded_wallpaper: std::cell::Cell<Option<settings::WelcomeWallpaper>>,
     settings_navigation_search: Option<(Entity<InputState>, gpui::Subscription)>,
     shortcut_map: shortcuts::Keymap,
     shortcuts_ui: ShortcutsUi,
@@ -760,6 +762,7 @@ include!("state/sidebar_presentation.rs");
 include!("state/settings_navigation.rs");
 include!("state/appearance_picker.rs");
 include!("state/visual_style.rs");
+include!("state/wallpapers.rs");
 include!("state/advanced_style.rs");
 include!("state/voice_models.rs");
 include!("state/voice_dictation.rs");

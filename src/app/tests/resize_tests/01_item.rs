@@ -233,6 +233,8 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         persistence_enabled: false,
         settings_section: SettingsSection::default(),
         appearance_expanded: false,
+        wallpaper_importing: false,
+        loaded_wallpaper: Default::default(),
         settings_navigation_search: None,
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
         shortcuts_ui: ShortcutsUi::default(),
@@ -814,6 +816,16 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         cx.simulate_click(bounds.center(), Modifiers::none());
         cx.draw_frame().unwrap();
     };
+    click(&mut cx, "appearance-wallpapers-tab");
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    screenshot(&mut cx, "wallpapers.png");
+    assert!(cx.debug_bounds("style-shader").is_none());
+    click(&mut cx, "sunlit-tabby.webp");
+    assert_eq!(state.read_with(&cx, |s, _| s.settings.welcome_wallpaper), Some(settings::WelcomeWallpaper::SunlitTabby));
+    click(&mut cx, "wallpaper-none");
+    assert_eq!(state.read_with(&cx, |s, _| s.settings.welcome_wallpaper), None);
+    click(&mut cx, "appearance-style-tab");
     for (id, mode) in [
         ("shader-Still", settings::Beautify::Still),
         ("shader-Animated", settings::Beautify::Animated),

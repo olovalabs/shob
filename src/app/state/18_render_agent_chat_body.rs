@@ -66,6 +66,7 @@ impl AppState {
             return div()
                 .relative()
                 .size_full()
+                .overflow_hidden()
                 .children(self.welcome_background(pane_id, window, cx))
                 .child(self.render_agent_welcome(pane_id, cx).h_full())
                 .into_any_element();
@@ -89,7 +90,41 @@ impl AppState {
         pane_id: usize,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<gpui::Stateful<Div>> {
+        if let Some(choice) = self.settings.welcome_wallpaper {
+            self.loaded_wallpaper.set(Some(choice));
+            let source = (choice, WALLPAPER_DISPLAY);
+            let Some(image) = window.use_asset::<WallpaperAsset>(&source, cx)? else {
+                return (choice != WelcomeWallpaper::Custom).then(|| {
+                    div()
+                        .id(("welcome-wallpaper-retry", pane_id))
+                        .absolute()
+                        .right(px(16.0))
+                        .bottom(px(16.0))
+                        .child(
+                            Button::new("retry-wallpaper")
+                                .small()
+                                .outline()
+                                .label("Retry wallpaper download")
+                                .on_click(move |_, window, cx| {
+                                    cx.remove_asset::<WallpaperAsset>(&source);
+                                    window.refresh();
+                                }),
+                        )
+                });
+            };
+            let background = self.tokens(cx).chat().background;
+            return Some(
+                div()
+                    .id(("welcome-wallpaper", pane_id))
+                    .debug_selector(|| "welcome-wallpaper".into())
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Cover))
+                    .child(div().absolute().inset_0().bg(background.opacity(0.65))),
+            );
+        }
         let mode = self.settings.beautify;
         (mode != settings::Beautify::Off).then(|| {
             div()

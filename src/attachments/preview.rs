@@ -15,7 +15,7 @@ use std::{
 
 const THUMB_SIDE: u32 = 104; // 52 logical pixels at 2×
 const VIEWER_SIDE: u32 = 4096;
-const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 // Cap pixel data in a strip. Extra files stay individually viewable and sendable.
 pub(crate) const MAX_THUMBNAILS: usize = 8 * 1024 * 1024 / (4 * THUMB_SIDE.pow(2) as usize);

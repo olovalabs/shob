@@ -121,7 +121,7 @@ Turn on **Separate light and dark modes** to choose different palettes and fonts
 
 Choose **Settings → Appearance → Advanced → Customize colors** to edit General, Chat, Sidebar, Terminal and Status colors or restore appearance defaults. Click a color to pick a swatch or enter a hex value and press Enter. Use **Reload theme** after editing `settings.json`.
 
-**Reset** removes one override. **Reset light colors** or **Reset dark colors** clears all overrides for that mode, including terminal colors. **Restore appearance defaults** clears both modes, selects Shob, restores system mode and font, and turns shaders off. Both bulk resets ask for confirmation.
+**Reset** removes one override. **Reset light colors** or **Reset dark colors** clears all overrides for that mode, including terminal colors. **Restore appearance defaults** clears both modes, selects Shob, restores system mode and font, turns shaders off, and clears the wallpaper selection. Both bulk resets ask for confirmation.
 
 Customize `theme_colors.dark.style` and `theme_colors.light.style` separately. For example, add `"primary": "#ff00ff"` to change buttons, active controls, focus rings, links and the terminal cursor together. Other shared colors are `secondary`, `background`, `surface`, `text`, `muted`, `border`, `success`, `warning` and `danger`. Use `#RRGGBB` or `#RRGGBBAA`; terminal colors must be opaque.
 
@@ -129,9 +129,11 @@ A specific edit such as `ring`, `sidebar.bg`, `card.bg` or `terminal.cursor` tak
 
 Shob preserves JSONC comments and reads the latest saved overrides when you change appearance or palette. If a recognized color is invalid, **Reload theme** reports what to fix and leaves the active theme in place. For more control, use roles such as `primary.btn.pressed`, `link.hover`, `scrollbar.thumb`, `terminal.scrollbar`, `switch.thumb.off`, and `welcome.ink`. Programs in the terminal can still emit their own colors.
 
-### Shader
+### New chat background
 
-In **Settings → Appearance**, set **Shader** to **Dithered clouds** for a still pattern or **Animated clouds** for slow movement that pauses when the window is inactive. Clouds appear only on the new chat screen and disappear when the first message appears. Select **Off** for a plain background.
+Open **Settings → Appearance → Wallpapers** to choose a built-in image or **Upload image…** to use your own. The gallery loads previews from GitHub; Shob downloads a full-size wallpaper only when you use it on the new chat screen. Downloaded images are cached for offline use, and custom uploads stay local. Wallpapers are still images, even when the source is animated. They don't appear in conversations or terminals. Choose **None** to clear the selection.
+
+With no wallpaper selected, **Settings → Appearance → Visual style → Shader** can show **Dithered clouds** or **Animated clouds** on the new chat screen. Animated clouds pause when the window is inactive.
 
 ### Keyboard shortcuts
 

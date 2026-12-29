@@ -79,7 +79,7 @@ impl AppState {
         if let Some(all) = *pending.read(cx) {
             let cancel = pending.clone();
             let message = if all {
-                "Restore all appearance settings? This resets both themes, colors, fonts, motion, layout and shaders."
+                "Restore all appearance settings? This resets both themes, colors, fonts, motion, layout, shaders and the wallpaper selection."
             } else if dark {
                 "Remove all dark mode color overrides, including terminal colors?"
             } else {
@@ -116,6 +116,7 @@ impl AppState {
                                 this.palette_scheme = PaletteScheme::default();
                                 this.theme_preference = ThemePreference::default();
                                 this.settings.beautify = settings::Beautify::Off;
+                                this.set_welcome_wallpaper(None, window, cx);
                                 this.settings.interface_font = settings::InterfaceFont::default();
                                 this.settings.appearance = Default::default();
                                 this.settings.other_mode = None;

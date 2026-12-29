@@ -37,6 +37,8 @@ impl SettingsSection {
                 Some(section)
             } else if section == Self::Appearance && matches(Self::Colors.page().description) {
                 Some(Self::Colors)
+            } else if section == Self::Appearance && matches(Self::Wallpapers.page().description) {
+                Some(Self::Wallpapers)
             } else {
                 None
             }
@@ -50,6 +52,12 @@ impl SettingsSection {
                 "Appearance",
                 "Visual style color mode light dark system themes palette accent background foreground font shader beautify dithered clouds advanced UI content code font size style contrast reduce motion separate light and dark modes full width chats diff markers pointer cursors",
                 "icons/sun.svg",
+            ),
+            Self::Wallpapers => (
+                "settings-nav-wallpapers",
+                "Wallpapers",
+                "Wallpapers and uploaded images for new chats.",
+                "icons/image.svg",
             ),
             Self::Colors => (
                 "custom-colors",
@@ -1016,7 +1024,7 @@ impl AppState {
         let narrow_content = width < if compact { px(540.0) } else { SETTINGS_NAV_WIDTH + px(636.0) };
         let section = self.settings_section;
         let tabbed = section == SettingsSection::Acp;
-        let visual = section == SettingsSection::Appearance;
+        let visual = matches!(section, SettingsSection::Appearance | SettingsSection::Wallpapers);
         let page = section.page();
         let description = page.description;
         let padding_x = px(if compact { 16.0 } else { 28.0 });
@@ -1050,6 +1058,7 @@ impl AppState {
         };
         let content = match section {
             SettingsSection::Appearance => self.render_visual_style(narrow_content, window, cx),
+            SettingsSection::Wallpapers => self.render_wallpapers(window, cx),
             SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
             SettingsSection::Colors => div().flex().flex_col().gap(px(20.0))
                 .child(div().id("back-to-visual-style").debug_selector(|| "back-to-visual-style".into())
@@ -1193,6 +1202,7 @@ impl AppState {
                                                 .flex()
                                                 .flex_col()
                                                 .gap(px(22.0))
+                                                .when(visual, |page| page.child(self.render_appearance_tabs(cx)))
                                                 .when(!tabbed && !visual, |page| page.child(page_header()))
                                                 .child(content),
                                         ),
@@ -1341,8 +1351,15 @@ impl AppState {
         tokens: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let parent = |section| if section == SettingsSection::Colors { SettingsSection::Appearance } else { section };
-        let page = parent(section).page();
+        let parent = |section| match section {
+            SettingsSection::Colors | SettingsSection::Wallpapers => SettingsSection::Appearance,
+            _ => section,
+        };
+        let page = if section == SettingsSection::Colors {
+            SettingsSection::Appearance.page()
+        } else {
+            section.page()
+        };
         let selected = parent(self.settings_section) == parent(section);
         let label = match (compact, parent(section)) {
             (true, SettingsSection::Shortcuts) => "Shortcuts",

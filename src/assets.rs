@@ -15,6 +15,7 @@ pub const MONO_FONT: &str = "Lilex";
 #[exclude = "speech-models.json"]
 #[exclude = "tinyasr-packs.json"]
 #[exclude = "macos/*"]
+#[exclude = "wallpaper/**"]
 pub struct AppAssets;
 
 pub struct CombinedAssets;
@@ -101,6 +102,11 @@ pub fn sync_component_fonts(font: crate::settings::InterfaceFont, cx: &mut App) 
 mod tests {
     use super::*;
     use gpui::AssetSource;
+
+    #[test]
+    fn wallpapers_are_not_embedded() {
+        assert!(!AppAssets::iter().any(|path| path.starts_with("wallpaper/")));
+    }
 
     #[test]
     fn loads_sidebar_icons() {

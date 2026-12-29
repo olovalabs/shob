@@ -11,6 +11,7 @@ pub enum ActiveView {
 enum SettingsSection {
     #[default]
     Appearance,
+    Wallpapers,
     Colors,
     Sidebar,
     Restore,

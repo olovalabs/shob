@@ -525,12 +525,6 @@ impl AppState {
             .w_full()
             .text_size(px(size))
             .line_height(px(size + 5.0))
-            .child(
-                div()
-                    .text_size(px(size + 1.0))
-                    .pb(px(19.0))
-                    .child("Visual style"),
-            )
             .child(style_row(
                 "Color mode",
                 "Use light or dark colors, or follow your system setting",
