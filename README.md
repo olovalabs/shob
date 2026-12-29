@@ -14,7 +14,9 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/0493d9f2-9a6a-4cde-9572-477047bff1c1" width="100%" alt="Shob desktop workspace" />
+    <p align="center">
+    <img width="1704" height="923" alt="Shob desktop workspace" src="https://github.com/user-attachments/assets/5bc5b9a9-b3a4-47e3-b4b5-7e0cf02a41f1" />
+</p>
 </p>
 
 Run Claude Code, Codex, Pi, and other coding agents alongside Shob’s built-in chat. See which agents are working, waiting for you, or finished without checking every terminal.
