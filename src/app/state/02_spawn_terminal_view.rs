@@ -313,6 +313,9 @@ impl AppState {
         events: Vec<status_bus::StatusEvent>,
         cx: &mut Context<Self>,
     ) {
+        if events.is_empty() {
+            return;
+        }
         let Some(bus) = STATUS_BUS.as_ref() else {
             return;
         };

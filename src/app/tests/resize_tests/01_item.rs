@@ -3120,6 +3120,19 @@ fn sidebar_session_hover_card_tracks_rows_and_yields_to_actions() {
     assert!(cx.debug_bounds("sidebar-thread-tooltip").is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn empty_status_batch_does_not_invalidate_the_root() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    assert!(STATUS_BUS.is_some());
+    cx.draw_commands();
+    let before = APP_ROOT_RENDERS.with(|count| count.get());
+    cx.update_window_entity(&state, |state, _, cx| state.apply_status_events(Vec::new(), cx));
+    cx.draw_commands();
+    assert_eq!(APP_ROOT_RENDERS.with(|count| count.get()), before);
+}
+
 #[test]
 fn empty_closed_sidebar_search_does_not_invalidate_the_root() {
     let mut app = TestAppContext::new();
