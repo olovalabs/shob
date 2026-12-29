@@ -73,7 +73,7 @@ global-hotkey = "0.11"
 tinyasr = "0.1.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts", "remote_desktop", "screencast"] }
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts", "remote_desktop", "screencast", "wallpaper"] }
 ksni = { version = "0.3", default-features = false, features = ["async-io"] }
 raw-window-handle = "0.6"
 wayland-client = "0.31"
@@ -90,7 +90,8 @@ block2 = "0.6"
 cpal = { version = "=0.18.2", default-features = false }
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat", "block2"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSScreen", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSDictionary", "NSError", "NSString", "NSURL"] }
 mach2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]

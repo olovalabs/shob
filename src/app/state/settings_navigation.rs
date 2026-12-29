@@ -37,6 +37,8 @@ impl SettingsSection {
                 Some(section)
             } else if section == Self::Appearance && matches(Self::Colors.page().description) {
                 Some(Self::Colors)
+            } else if section == Self::Appearance && matches(Self::WallpaperOptions.page().description) {
+                Some(Self::WallpaperOptions)
             } else if section == Self::Appearance && matches(Self::Wallpapers.page().description) {
                 Some(Self::Wallpapers)
             } else {
@@ -56,8 +58,14 @@ impl SettingsSection {
             Self::Wallpapers => (
                 "settings-nav-wallpapers",
                 "Wallpapers",
-                "Wallpapers and uploaded images for new chats.",
+                "Wallpaper gallery and backgrounds for new chats.",
                 "icons/image.svg",
+            ),
+            Self::WallpaperOptions => (
+                "settings-nav-wallpaper-options",
+                "Wallpaper options",
+                "Wallpaper options: upload an image, import or apply a desktop wallpaper, and match wallpaper colors.",
+                "icons/settings.svg",
             ),
             Self::Colors => (
                 "custom-colors",
@@ -1024,11 +1032,14 @@ impl AppState {
         let narrow_content = width < if compact { px(540.0) } else { SETTINGS_NAV_WIDTH + px(636.0) };
         let section = self.settings_section;
         let tabbed = section == SettingsSection::Acp;
-        let visual = matches!(section, SettingsSection::Appearance | SettingsSection::Wallpapers);
+        let visual = matches!(section, SettingsSection::Appearance | SettingsSection::Wallpapers | SettingsSection::WallpaperOptions);
         let page = section.page();
         let description = page.description;
         let padding_x = px(if compact { 16.0 } else { 28.0 });
         let padding_y = px(if compact { 20.0 } else { 30.0 });
+        let visual_page_width = px(845.0) + padding_x * 2.0;
+        let visual_content_width = (if compact { width } else { width - SETTINGS_NAV_WIDTH })
+            .min(visual_page_width) - padding_x * 2.0;
         let page_header = || {
             div()
                 .flex()
@@ -1058,7 +1069,10 @@ impl AppState {
         };
         let content = match section {
             SettingsSection::Appearance => self.render_visual_style(narrow_content, window, cx),
-            SettingsSection::Wallpapers => self.render_wallpapers(window, cx),
+            SettingsSection::Wallpapers => self.render_wallpapers(visual_content_width, window, cx),
+            SettingsSection::WallpaperOptions => {
+                self.render_wallpaper_options(visual_content_width < px(515.0), tokens, cx)
+            }
             SettingsSection::Shortcuts => self.render_shortcuts_section(narrow_content, cx),
             SettingsSection::Colors => div().flex().flex_col().gap(px(20.0))
                 .child(div().id("back-to-visual-style").debug_selector(|| "back-to-visual-style".into())
@@ -1164,6 +1178,19 @@ impl AppState {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
+                            .when(visual, |column| {
+                                column.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .w_full()
+                                        .max_w(visual_page_width)
+                                        .mx_auto()
+                                        .px(padding_x)
+                                        .pt(px(20.0))
+                                        .pb(px(10.0))
+                                        .child(self.render_appearance_tabs(visual_content_width, cx)),
+                                )
+                            })
                             .when(tabbed, |column| {
                                 column.child(
                                     div()
@@ -1194,15 +1221,14 @@ impl AppState {
                                         div().size_full().overflow_y_scrollbar().child(
                                             div()
                                                 .w_full()
-                                                .max_w(if visual { px(845.0) + padding_x * 2.0 } else { px(800.0) })
+                                                .max_w(if visual { visual_page_width } else { px(800.0) })
                                                 .mx_auto()
                                                 .px(padding_x)
-                                                .pt(if visual { px(20.0) } else if tabbed { px(16.0) } else { padding_y })
+                                                .pt(if visual { px(12.0) } else if tabbed { px(16.0) } else { padding_y })
                                                 .pb(padding_y)
                                                 .flex()
                                                 .flex_col()
                                                 .gap(px(22.0))
-                                                .when(visual, |page| page.child(self.render_appearance_tabs(cx)))
                                                 .when(!tabbed && !visual, |page| page.child(page_header()))
                                                 .child(content),
                                         ),
@@ -1352,7 +1378,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let parent = |section| match section {
-            SettingsSection::Colors | SettingsSection::Wallpapers => SettingsSection::Appearance,
+            SettingsSection::Colors | SettingsSection::Wallpapers | SettingsSection::WallpaperOptions => SettingsSection::Appearance,
             _ => section,
         };
         let page = if section == SettingsSection::Colors {

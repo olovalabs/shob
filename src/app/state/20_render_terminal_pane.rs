@@ -319,7 +319,7 @@ impl AppState {
                     .children(self.voice_call_panel(pane).map(|panel| {
                         div().flex_shrink_0().flex().justify_center().px(px(12.0)).child(panel)
                     }))
-                    .child(self.render_shob_input_bar(pane, false, window, cx)),
+                    .child(self.render_shob_input_bar(pane, false, tokens, window, cx)),
             )
     }
 
@@ -421,6 +421,14 @@ impl AppState {
 
     fn sidebar_docked(visible: bool, window_width: Pixels) -> bool {
         visible && window_width >= COMPACT_WINDOW_WIDTH
+    }
+
+    fn docked_sidebar_width(&self, window_width: Pixels) -> Pixels {
+        if !self.sidebar_resize_collapse && Self::sidebar_docked(self.sidebar_visible, window_width) {
+            self.sidebar_width.min(Self::sidebar_max_width(window_width))
+        } else {
+            px(0.0)
+        }
     }
 
     fn sidebar_max_width(window_width: Pixels) -> Pixels {

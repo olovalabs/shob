@@ -129,9 +129,15 @@ A specific edit such as `ring`, `sidebar.bg`, `card.bg` or `terminal.cursor` tak
 
 Shob preserves JSONC comments and reads the latest saved overrides when you change appearance or palette. If a recognized color is invalid, **Reload theme** reports what to fix and leaves the active theme in place. For more control, use roles such as `primary.btn.pressed`, `link.hover`, `scrollbar.thumb`, `terminal.scrollbar`, `switch.thumb.off`, and `welcome.ink`. Programs in the terminal can still emit their own colors.
 
+Press **Ctrl+Shift+X** (**Cmd+Shift+X** on macOS), or run **Toggle theme switcher** from the command palette. **←** and **→** immediately apply the previous or next theme and its randomly paired wallpaper. **R** changes only the wallpaper. Press the same shortcut again or **Esc** to close the switcher and keep the current selection. The shortcut can be remapped in **Keyboard shortcuts**.
+
 ### New chat background
 
-Open **Settings → Appearance → Wallpapers** to choose a built-in image or **Upload image…** to use your own. The gallery loads previews from GitHub; Shob downloads a full-size wallpaper only when you use it on the new chat screen. Downloaded images are cached for offline use, and custom uploads stay local. Wallpapers are still images, even when the source is animated. They don't appear in conversations or terminals. Choose **None** to clear the selection.
+Open **Settings → Appearance → Wallpapers** to choose a built-in image, or switch to the **Wallpaper options** tab and choose **Upload image…** to use your own. The gallery loads previews from GitHub; Shob downloads a full-size wallpaper only when you use it on the new chat screen. Downloaded images are cached for offline use, and custom uploads stay local. Wallpapers are still images, even when the source is animated. They don't appear in conversations or terminals. Choose **No wallpaper** to clear the selection.
+
+**Match wallpaper colors**, at the bottom of the **Wallpaper options** tab, is on by default. It tints the title bar, sidebar, and composer when a wallpaper is visible on the new chat screen. Your normal theme returns when the conversation starts.
+
+Choose **Use current desktop wallpaper** to copy your desktop's static image into Shob. You can refresh that copy anytime without replacing your custom upload. **Set as desktop wallpaper** applies the selected Shob image to your device's desktop, not the lock screen. On Linux, reading the current image is supported on KDE Plasma, GNOME, Cinnamon, MATE, and Xfce. Other desktops can apply images if they provide the wallpaper portal; upload an image manually if your desktop doesn't expose its current wallpaper.
 
 With no wallpaper selected, **Settings → Appearance → Visual style → Shader** can show **Dithered clouds** or **Animated clouds** on the new chat screen. Animated clouds pause when the window is inactive.
 

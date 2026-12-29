@@ -3,12 +3,12 @@ impl AppState {
         &self,
         pane: &TerminalPane,
         show_welcome_context: bool,
+        tokens: ThemeTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let pane_id = pane.id;
         let focused_composer = pane.chat.active;
-        let tokens = self.tokens(cx);
         if focused_composer && pane.chat.has_inline_worker() {
             return agent_appearance::column(cx)
                 .mx_auto()

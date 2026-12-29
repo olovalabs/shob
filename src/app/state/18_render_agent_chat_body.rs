@@ -67,7 +67,10 @@ impl AppState {
                 .relative()
                 .size_full()
                 .overflow_hidden()
-                .children(self.welcome_background(pane_id, window, cx))
+                .children(self.welcome_background(pane_id, window, cx).map(|backdrop| match backdrop {
+                    WelcomeBackdrop::Wallpaper(image) => image.render(pane_id, self.tokens(cx)),
+                    WelcomeBackdrop::Layer(layer) => layer,
+                }))
                 .child(self.render_agent_welcome(pane_id, cx).h_full())
                 .into_any_element();
         }
@@ -90,12 +93,12 @@ impl AppState {
         pane_id: usize,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<gpui::Stateful<Div>> {
+    ) -> Option<WelcomeBackdrop> {
         if let Some(choice) = self.settings.welcome_wallpaper {
             self.loaded_wallpaper.set(Some(choice));
             let source = (choice, WALLPAPER_DISPLAY);
             let Some(image) = window.use_asset::<WallpaperAsset>(&source, cx)? else {
-                return (choice != WelcomeWallpaper::Custom).then(|| {
+                let retry = wallpaper_source_path(choice).is_none().then(|| {
                     div()
                         .id(("welcome-wallpaper-retry", pane_id))
                         .absolute()
@@ -112,21 +115,12 @@ impl AppState {
                                 }),
                         )
                 });
+                return retry.map(WelcomeBackdrop::Layer);
             };
-            let background = self.tokens(cx).chat().background;
-            return Some(
-                div()
-                    .id(("welcome-wallpaper", pane_id))
-                    .debug_selector(|| "welcome-wallpaper".into())
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
-                    .child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Cover))
-                    .child(div().absolute().inset_0().bg(background.opacity(0.65))),
-            );
+            return Some(WelcomeBackdrop::Wallpaper(image));
         }
         let mode = self.settings.beautify;
-        (mode != settings::Beautify::Off).then(|| {
+        let layer = (mode != settings::Beautify::Off).then(|| {
             div()
                 .id(("welcome-clouds", pane_id))
                 .absolute()
@@ -139,7 +133,8 @@ impl AppState {
                     window,
                     cx,
                 ))
-        })
+        });
+        layer.map(WelcomeBackdrop::Layer)
     }
 
     fn render_agent_welcome(&self, pane_id: usize, cx: &App) -> gpui::Stateful<Div> {

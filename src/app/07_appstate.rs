@@ -6,18 +6,21 @@ impl Render for AppState {
         }
         let announcement = self.drain_attention_alerts(window, cx);
         let inset = window_chrome::titlebar_inset(window);
-        let content = self.render_app(window, cx);
+        let (content, titlebar_bg) = self.render_app(window, cx);
         let content = if inset > px(0.0) {
             div()
                 .size_full()
                 .pt(inset)
-                .bg(self.tokens(cx).titlebar_bg)
+                .bg(titlebar_bg)
                 .child(content)
                 .into_any_element()
         } else {
             content
         };
         let toast = self.render_dictation_toast(window, cx);
+        if let Some(geometry) = self.shortcuts_ui.theme_switcher_geometry.upgrade() {
+            geometry.set(self.theme_switcher_geometry(window));
+        }
         let dialogs = Root::render_dialog_layer(window, cx);
         let accessible = window.is_a11y_active();
         div()
@@ -129,7 +132,7 @@ impl AppState {
         announcement
     }
 
-    fn render_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, Hsla) {
         #[cfg(test)]
         APP_ROOT_RENDERS.with(|count| count.set(count.get() + 1));
         let mut mounted = std::mem::take(self.mounted_chat_panes.get_mut());
@@ -155,15 +158,17 @@ impl AppState {
         if !self.startup_loaded {
             #[cfg(embedded_browser)]
             self.sync_browser_visibility(_window, cx);
-            return div()
+            let tokens = self.tokens(cx);
+            let splash = div()
                 .id("startup-splash")
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(self.tokens(cx).window_bg)
+                .bg(tokens.window_bg)
                 .child(gpui::img("shob.png").w(px(96.0)).h(px(96.0)))
                 .into_any_element();
+            return (splash, tokens.titlebar_bg);
         }
         if let Some(id) = self.active_session().map(|session| session.id)
             && self.navigation_history.get(self.navigation_position) != Some(&id)
@@ -188,11 +193,8 @@ impl AppState {
         if !compact {
             self.compact_sidebar_open = false;
         }
-        let sidebar_docked = !self.sidebar_resize_collapse
-            && Self::sidebar_docked(self.sidebar_visible, _window.viewport_size().width);
-        let sidebar_width = self
-            .sidebar_width
-            .min(Self::sidebar_max_width(_window.viewport_size().width));
+        let sidebar_width = self.docked_sidebar_width(_window.viewport_size().width);
+        let sidebar_docked = sidebar_width > px(0.0);
         if workspace {
             if !sidebar_docked && !self.compact_sidebar_open {
                 self.close_sidebar_search(_window, cx);
@@ -248,9 +250,10 @@ impl AppState {
             self.reset_sidebar_tooltip();
             let settings = self.render_settings_page(_window, cx);
             diagnostics::render_end(diag_render);
-            return settings.into_any_element();
+            return (settings.into_any_element(), tokens.titlebar_bg);
         }
 
+        let mut chrome = tokens;
         let terminal_area = if let Some(session) = self.active_session() {
             // Each session is its own screen: its pane tree (and maximized
             // pane) is rendered exclusively; other sessions' panes keep
@@ -261,14 +264,9 @@ impl AppState {
                         && pane.diff_preview.is_none()
                         && pane.markdown_preview.is_none()
                     {
-                        let workspace_width = _window.viewport_size().width
-                            - if sidebar_docked {
-                                sidebar_width
-                            } else {
-                                px(0.0)
-                            };
-                        let panel_open = self.tool_panel_is_open(pane);
-                        let wide = workspace_width >= px(1360.0) && !panel_open;
+                        let workspace_width = _window.viewport_size().width - sidebar_width;
+                        let split = self.chat_split_widths(pane, workspace_width);
+                        let wide = workspace_width >= px(1360.0) && split.is_none();
                         let info_visible = if wide {
                             pane.chat.info_open.unwrap_or(!pane.chat.visible_messages().is_empty() || pane.chat.has_inline_worker())
                         } else {
@@ -278,12 +276,35 @@ impl AppState {
                             && !pane.chat.has_inline_worker();
                         let call_panel = self.voice_call_panel(pane);
                         let show_welcome = empty_chat && call_panel.is_none();
+                        let show_backdrop = empty_chat
+                            && (call_panel.is_none() || self.settings.welcome_wallpaper.is_some());
+                        let backdrop = if show_backdrop
+                            && split.is_none_or(|(_, chat_width)| chat_width > px(0.0))
+                        {
+                            self.welcome_background(pane.id, _window, cx)
+                        } else {
+                            None
+                        };
+                        let (wallpaper, background) = match backdrop {
+                            Some(WelcomeBackdrop::Wallpaper(image)) => {
+                                if self.settings.match_wallpaper_colors
+                                    && !pane.chat.visible_running()
+                                    && let Some(colors) = image.colors
+                                {
+                                    chrome = colors.chrome(tokens);
+                                }
+                                (Some(image.render(pane.id, tokens)), None)
+                            }
+                            Some(WelcomeBackdrop::Layer(layer)) => (None, Some(layer)),
+                            None => (None, None),
+                        };
+                        let has_wallpaper = wallpaper.is_some();
                         let ascii_welcome = self.palette_scheme == PaletteScheme::MidnightGarden
                             && self.settings.welcome_wallpaper.is_none()
                             && tokens.is_dark
                             && !self.bots.contains_key(&session.uid)
                             && empty_chat;
-                        let mut render_chat = |cx: &mut Context<Self>| div()
+                        let render_chat = |cx: &mut Context<Self>| div()
                             .relative()
                             .size_full()
                             .overflow_hidden()
@@ -292,10 +313,12 @@ impl AppState {
                             .items_center()
                             .bg(tokens.chat().background)
                             .font_family(cx.theme().font_family.clone())
-                            .child(self.render_conversation_header(pane.id, wide, info_visible, tokens, cx))
+                            .children(wallpaper)
+                            .child(self.render_conversation_header(pane.id, wide, info_visible, tokens, cx)
+                                .when(has_wallpaper, |header| header.border_color(gpui::transparent_black())))
                             .when(ascii_welcome, |view| view.child(ascii_glow::render()))
                             .child(div().relative().flex().flex_col().flex_1().min_h_0().w_full()
-                            .when(show_welcome, |body| body.children(self.welcome_background(pane.id, _window, cx)))
+                            .children(background)
                             .child(
                                 div()
                                     .w_full()
@@ -334,7 +357,7 @@ impl AppState {
                                                     .px(agent_appearance::GUTTER + px(10.0))
                                                     .child(panel)
                                             }))
-                                            .child(self.render_shob_input_bar(pane, empty_chat, _window, cx)),
+                                            .child(self.render_shob_input_bar(pane, empty_chat, chrome, _window, cx)),
                                     ),
                             )
                             .when(
@@ -372,7 +395,8 @@ impl AppState {
                                 },
                             )
                             .into_any_element();
-                        if panel_open {
+
+                        if let Some((width, chat_width)) = split {
                             let panel = self.active_tool_panel(pane);
                             let plan_selected = pane.chat.plan_tab_selected && pane.tool_panel_chooser.is_none();
                             let subagents_selected = pane.subagents_tab_open
@@ -386,14 +410,6 @@ impl AppState {
                                 && pane.tool_panel_chooser.is_none()
                                 && panel.is_none();
                             let panel_owner = pane.id;
-                            let width = (workspace_width - px(8.0)).max(px(1.0));
-                            let ratio = self.tool_panel_chat_ratio(pane);
-                            let (min, max) = Self::tool_panel_chat_width_range(width);
-                            let chat_width = if ratio == 0.0 {
-                                px(0.0)
-                            } else {
-                                (width * ratio).clamp(min, max)
-                            };
                             let chat = (chat_width > px(0.0)).then(|| render_chat(cx));
                             let surface = if let Some(focus) = &pane.tool_panel_chooser {
                                 Some(
@@ -493,6 +509,7 @@ impl AppState {
             .filter(|pane| !self.tool_panel_is_open(pane))
             .map(|pane| pane.id);
 
+        let tokens = chrome;
         let terminal_content = div()
             .flex()
             .flex_col()
@@ -877,7 +894,7 @@ impl AppState {
                 this.child(self.render_agent_auth_layer(_window, cx))
             });
         diagnostics::render_end(diag_render);
-        self.sidebar_tooltip_area(root)
+        (self.sidebar_tooltip_area(root), tokens.titlebar_bg)
     }
 }
 

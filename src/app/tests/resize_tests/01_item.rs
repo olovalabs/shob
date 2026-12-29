@@ -233,7 +233,7 @@ fn build_app_state(cx: &mut Context<AppState>) -> AppState {
         persistence_enabled: false,
         settings_section: SettingsSection::default(),
         appearance_expanded: false,
-        wallpaper_importing: false,
+        wallpaper_busy: false,
         loaded_wallpaper: Default::default(),
         settings_navigation_search: None,
         shortcut_map: shortcuts::Keymap::new(&Default::default()),
@@ -744,6 +744,7 @@ fn appearance_edits_only_the_active_mode_and_resets_to_palette() {
     }
     cx.update_window_entity(&state, |s, window, cx| {
         s.settings.beautify = settings::Beautify::Animated;
+        s.settings.match_wallpaper_colors = false;
         s.settings.theme_colors.light.style.insert("sidebar.bg".into(), "#abcdef".into());
         s.edit_color("terminal.cursor", Some(0x123456), window, cx);
         s.edit_color("chat.user.bg", Some(0x123456), window, cx);
@@ -771,10 +772,114 @@ fn appearance_edits_only_the_active_mode_and_resets_to_palette() {
         assert_eq!(s.theme_preference, ThemePreference::System);
         assert_eq!(s.palette_scheme, PaletteScheme::Shob);
         assert_eq!(s.settings.beautify, settings::Beautify::Off);
+        assert!(s.settings.match_wallpaper_colors);
         assert_eq!(s.settings.theme_colors, theme::ThemeColors::default());
     });
     click(&mut cx, "color-sidebar.bg");
     capture(&mut cx, "color-picker.png");
+}
+
+#[test]
+fn theme_switcher_toggles_and_applies_changes_immediately() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    let switch = if cfg!(target_os = "macos") { "cmd-shift-x" } else { "ctrl-shift-x" };
+    let selection = |cx: &VisualTestContext| {
+        state.read_with(cx, |s, _| (s.palette_scheme, s.settings.welcome_wallpaper))
+    };
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        let pane = s.projects[0].sessions[0].panes[0].id;
+        s.focus_workspace_pane(pane, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    let original = selection(&cx);
+    let focus_before = cx.update(|window, cx| window.focused(cx));
+    assert!(focus_before.is_some());
+    cx.simulate_keystrokes(switch);
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("theme-switcher").is_some());
+    assert_eq!(selection(&cx), original);
+    cx.simulate_keystrokes("left");
+    cx.draw_frame().unwrap();
+    assert_eq!(selection(&cx).0, PaletteScheme::MidnightGarden);
+    assert!(selection(&cx).1.is_some());
+    cx.simulate_keystrokes("right right");
+    cx.draw_frame().unwrap();
+    let applied = selection(&cx);
+    assert_eq!(applied.0, PaletteScheme::Github);
+    assert!(applied.1.is_some());
+    assert!(cx.debug_bounds("theme-switcher").is_some());
+    cx.simulate_keystrokes(switch);
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("theme-switcher").is_none());
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), focus_before);
+    assert_eq!(selection(&cx), applied);
+
+    let pane = cx.update_window_entity(&state, |s, window, cx| {
+        let session = &mut s.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        let pane = session.panes[0].id;
+        s.set_chat_mode(pane, true, window, cx);
+        s.sidebar_visible = true;
+        cx.notify();
+        pane
+    });
+    cx.draw_frame().unwrap();
+    let screenshot = |cx: &mut VisualTestContext, name: &str| {
+        if let Some(dir) = std::env::var_os("SHOB_SETTINGS_SCREENSHOT_DIR") {
+            cx.background_executor.advance_clock(std::time::Duration::from_millis(300));
+            cx.run_until_parked();
+            cx.draw_frame().unwrap();
+            let path = PathBuf::from(dir).join(name);
+            cx.update(|window, _| window.render_to_image().unwrap().save(path).unwrap());
+        }
+    };
+    for split in [false, true] {
+        if split {
+            cx.update_window_entity(&state, |s, window, cx| s.show_tool_panel_chooser(pane, window, cx));
+            cx.draw_frame().unwrap();
+        }
+        let header = cx.debug_bounds("agent-conversation-header").unwrap();
+        let sidebar = cx.debug_bounds("sidebar").unwrap();
+        assert!(header.left() >= sidebar.right());
+        cx.simulate_keystrokes(switch);
+        cx.draw_frame().unwrap();
+        cx.simulate_keystrokes("right");
+        cx.draw_frame().unwrap();
+        let modal = cx.debug_bounds("theme-switcher").unwrap();
+        assert!((modal.center().x - header.center().x).abs() <= px(4.0), "{modal:?} vs {header:?}");
+        assert!(modal.top() >= header.top() && modal.top() <= header.bottom() + px(75.0));
+        assert!(modal.left() >= header.left() && modal.right() <= header.right());
+        screenshot(&mut cx, if split { "theme-switcher-split.png" } else { "theme-switcher-chat.png" });
+        cx.simulate_keystrokes("escape");
+        cx.draw_frame().unwrap();
+    }
+
+    cx.update_window_entity(&state, |s, window, cx| s.open_settings(window, cx));
+    cx.draw_frame().unwrap();
+    cx.simulate_keystrokes(switch);
+    cx.draw_frame().unwrap();
+    cx.simulate_keystrokes("right");
+    cx.draw_frame().unwrap();
+    let before = selection(&cx);
+    cx.simulate_keystrokes("r");
+    cx.draw_frame().unwrap();
+    let after = selection(&cx);
+    assert_eq!(after.0, before.0);
+    assert!(after.1.is_some_and(|wallpaper| STOCK_WALLPAPERS.iter().any(|entry| entry.0 == wallpaper)));
+    assert_ne!(before.1, after.1);
+
+    cx.simulate_resize(size(px(400.0), px(680.0)));
+    cx.draw_frame().unwrap();
+    let modal = cx.debug_bounds("theme-switcher").unwrap();
+    assert!(modal.left() >= px(0.0) && modal.right() <= px(400.0));
+    screenshot(&mut cx, "theme-switcher-compact.png");
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("theme-switcher").is_none());
+    assert!(cx.debug_bounds("theme-option-system").is_some());
+    assert_eq!(selection(&cx), after);
 }
 
 #[test]
@@ -817,15 +922,64 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         cx.draw_frame().unwrap();
     };
     click(&mut cx, "appearance-wallpapers-tab");
+    cx.simulate_resize(size(px(1200.0), px(920.0)));
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     screenshot(&mut cx, "wallpapers.png");
     assert!(cx.debug_bounds("style-shader").is_none());
-    click(&mut cx, "sunlit-tabby.webp");
-    assert_eq!(state.read_with(&cx, |s, _| s.settings.welcome_wallpaper), Some(settings::WelcomeWallpaper::SunlitTabby));
+    assert!(cx.debug_bounds("wallpaper-options").is_none());
+    for id in ["glowing-blue-sakura-night.jpeg", "rainy-night-cat.jpeg", "white-and-black-cats.jpeg"] {
+        assert!(cx.debug_bounds(id).is_some(), "{id} is missing from the gallery");
+    }
+    click(&mut cx, "appearance-wallpaper-options-tab");
+    assert!(cx.debug_bounds("sunset-lake.webp").is_none());
+    let options = cx.debug_bounds("wallpaper-options").unwrap();
+    screenshot(&mut cx, "wallpaper-options.png");
+    let actions = ["upload-wallpaper", "use-desktop-wallpaper", "set-desktop-wallpaper", "match-wallpaper-colors"];
+    let rows = actions.map(|id| cx.debug_bounds(id).unwrap());
+    assert!(options.top() >= cx.debug_bounds("appearance-wallpaper-options-tab").unwrap().bottom());
+    assert!(rows.windows(2).all(|pair| pair[0].bottom() < pair[1].top()));
+    assert!(rows.iter().all(|row| options.contains(&row.center())));
+    click(&mut cx, "set-desktop-wallpaper");
+    assert!(!state.read_with(&cx, |s, _| s.wallpaper_busy));
+    click(&mut cx, "appearance-wallpapers-tab");
+    click(&mut cx, "rainy-night-cat.jpeg");
+    assert_eq!(state.read_with(&cx, |s, _| s.settings.welcome_wallpaper), Some(settings::WelcomeWallpaper::RainyNightCat));
+    click(&mut cx, "appearance-wallpaper-options-tab");
+    assert!(state.read_with(&cx, |s, _| s.settings.match_wallpaper_colors));
+    for enabled in [false, true] {
+        click(&mut cx, "match-wallpaper-colors");
+        assert_eq!(state.read_with(&cx, |s, _| s.settings.match_wallpaper_colors), enabled);
+    }
+    click(&mut cx, "appearance-wallpapers-tab");
     click(&mut cx, "wallpaper-none");
     assert_eq!(state.read_with(&cx, |s, _| s.settings.welcome_wallpaper), None);
+
+    cx.simulate_resize(size(px(400.0), px(760.0)));
+    cx.draw_frame().unwrap();
+    let tabs = cx.debug_bounds("appearance-wallpapers-tab").unwrap();
+    let none = cx.debug_bounds("wallpaper-none").unwrap();
+    let first = cx.debug_bounds("serene-summer.webp").unwrap();
+    assert_eq!(none.top(), first.top());
+    assert!(none.right() < first.left() && first.right() <= px(400.0));
+    screenshot(&mut cx, "wallpapers-compact.png");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(first.center().x, px(500.0)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-1500.0))),
+        ..Default::default()
+    });
+    cx.draw_frame().unwrap();
+    assert_eq!(cx.debug_bounds("appearance-wallpapers-tab"), Some(tabs));
+    click(&mut cx, "appearance-wallpaper-options-tab");
+    for action in actions {
+        let bounds = cx.debug_bounds(action).unwrap();
+        assert!(bounds.left() >= px(0.0) && bounds.right() <= px(400.0), "{action} overflows");
+        assert!(bounds.top() >= tabs.bottom() && bounds.bottom() <= px(760.0), "{action} is not visible");
+    }
+    screenshot(&mut cx, "wallpaper-options-compact.png");
     click(&mut cx, "appearance-style-tab");
+    cx.simulate_resize(size(px(1200.0), px(780.0)));
+    cx.draw_frame().unwrap();
     for (id, mode) in [
         ("shader-Still", settings::Beautify::Still),
         ("shader-Animated", settings::Beautify::Animated),
@@ -1766,6 +1920,7 @@ fn voice_call_card_mutes_and_resumes_without_sending_a_discarded_turn() {
         let id = pane.id;
         s.theme_preference = ThemePreference::Dark;
         s.apply_theme_preference(None, cx);
+        s.set_welcome_wallpaper(Some(settings::WelcomeWallpaper::SunlitTabby), window, cx);
         s.focus_pane_input(id, window, cx);
         cx.notify();
         id
@@ -1780,6 +1935,9 @@ fn voice_call_card_mutes_and_resumes_without_sending_a_discarded_turn() {
         }
     };
     cx.draw_frame().unwrap();
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("welcome-wallpaper").is_some());
     let call = cx.debug_bounds("agent-call").expect("empty composer waveform");
     assert!(cx.debug_bounds("agent-send").is_none());
     screenshot(&mut cx, "composer.png");
@@ -1809,6 +1967,9 @@ fn voice_call_card_mutes_and_resumes_without_sending_a_discarded_turn() {
 
     let call_above_composer = |cx: &mut VisualTestContext| {
         let panel = cx.debug_bounds("agent-call-active").unwrap();
+        let wallpaper = cx.debug_bounds("welcome-wallpaper").unwrap();
+        assert!(wallpaper.contains(&panel.center()));
+        assert!(cx.debug_bounds("agent-default-screen").is_none());
         let composer = cx.debug_bounds("shob-input-bar").unwrap();
         assert!((panel.center().x - composer.center().x).abs() <= px(1.0));
         let context = cx.debug_bounds("composer-context-strip").unwrap();
@@ -1929,6 +2090,16 @@ fn voice_call_card_mutes_and_resumes_without_sending_a_discarded_turn() {
         assert!(s.pane_ref(pane_id).unwrap().chat.messages.is_empty());
     });
     let resumed = commands.try_recv().expect("unmuting opens a fresh recording");
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.pane_mut(pane_id).unwrap().chat;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "A voice message".into())));
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("agent-call-active").is_some());
+    assert!(cx.debug_bounds("welcome-wallpaper").is_none());
     let end = cx.debug_bounds("agent-call-end").unwrap();
     cx.simulate_click(end.center(), Modifiers::none());
     cx.draw_frame().unwrap();

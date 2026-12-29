@@ -51,6 +51,7 @@ macro_rules! commands {
 
 commands! {
     Palette, "command.palette", "Open command palette", "General", Global, "mod+shift+p";
+    ThemeSwitcher, "app.themeSwitcher", "Toggle theme switcher", "General", Global, "mod+shift+x";
     Settings, "app.settings", "Toggle settings", "General", Global, if cfg!(target_os = "macos") { "mod+comma, ctrl+comma" } else { "mod+comma" };
     Shortcuts, "app.shortcuts", "Open shortcut settings", "General", Global, "mod+shift+comma";
     Sidebar, "sidebar.toggle", "Toggle sidebar", "General", Workspace, "mod+b";

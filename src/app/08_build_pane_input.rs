@@ -451,7 +451,7 @@ fn run_gui() -> Result<()> {
                         persistence_enabled: std::env::var_os("SHOB_DISABLE_RESTORE").is_none(),
                         settings_section: SettingsSection::default(),
                         appearance_expanded: false,
-                        wallpaper_importing: false,
+                        wallpaper_busy: false,
                         loaded_wallpaper: Default::default(),
                         settings_navigation_search: None,
                         shortcut_map: shortcuts::Keymap::new(&app_settings.keybinds),

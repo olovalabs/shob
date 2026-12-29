@@ -13,6 +13,8 @@ mod components;
 pub(crate) use components::apply_component_theme;
 mod overrides;
 pub(crate) use overrides::{luminance, on_color, readable};
+mod wallpaper;
+pub(crate) use wallpaper::WallpaperColors;
 
 pub use imported::PaletteScheme;
 

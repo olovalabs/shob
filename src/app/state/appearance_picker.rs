@@ -117,6 +117,7 @@ impl AppState {
                                 this.theme_preference = ThemePreference::default();
                                 this.settings.beautify = settings::Beautify::Off;
                                 this.set_welcome_wallpaper(None, window, cx);
+                                this.settings.match_wallpaper_colors = true;
                                 this.settings.interface_font = settings::InterfaceFont::default();
                                 this.settings.appearance = Default::default();
                                 this.settings.other_mode = None;

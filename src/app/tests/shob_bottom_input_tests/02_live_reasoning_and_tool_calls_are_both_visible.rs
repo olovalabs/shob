@@ -1937,23 +1937,66 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
     let pane_id = state.read_with(&cx, |state, _| state.projects[0].sessions[0].panes[0].id);
     cx.update_window_entity(&state, |state, window, cx| {
         state.projects[0].sessions[0].kind = SessionKind::Agent;
-        state.sidebar_visible = false;
+        state.sidebar_visible = true;
         state.set_chat_mode(pane_id, true, window, cx);
         state.pane_mut(pane_id).unwrap().chat.info_open = Some(false);
-        state.set_welcome_wallpaper(Some(settings::WelcomeWallpaper::SunlitTabby), window, cx);
+        state.set_welcome_wallpaper(Some(settings::WelcomeWallpaper::RainyNightCat), window, cx);
+        state.settings.match_wallpaper_colors = false;
         cx.notify();
     });
     cx.draw_frame().unwrap();
     cx.run_until_parked();
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("welcome-wallpaper").is_some());
+    let chrome_pixels = |cx: &mut gpui::VisualTestContext| {
+        let sidebar = cx.debug_bounds("sidebar").unwrap();
+        let composer = cx.debug_bounds("shob-input-bar").unwrap();
+        cx.update(|window, _| {
+            let image = window.render_to_image().unwrap();
+            let scale = window.scale_factor();
+            [
+                point(sidebar.right() + px(180.0), window_chrome::titlebar_inset(window) + px(19.0)),
+                point(sidebar.left() + px(5.0), sidebar.bottom() - px(120.0)),
+                point(composer.center().x, composer.top() + px(6.0)),
+            ].map(|pos| {
+                let x = (f32::from(pos.x) * scale) as u32;
+                let y = (f32::from(pos.y) * scale) as u32;
+                *image.get_pixel(x, y)
+            })
+        })
+    };
+    let regular = chrome_pixels(&mut cx);
+    capture_chat_test(&mut cx, "wallpaper-normal-chrome.png");
+    cx.update_window_entity(&state, |state, _, cx| {
+        state.settings.match_wallpaper_colors = true;
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    for (surface, (base, tinted)) in ["title bar", "sidebar", "composer"]
+        .into_iter().zip(regular.into_iter().zip(chrome_pixels(&mut cx)))
+    {
+        assert_ne!(base, tinted, "{surface} should match the wallpaper");
+    }
     let composer = cx.debug_bounds("shob-input-bar").unwrap();
     let welcome = cx.debug_bounds("agent-default-screen").unwrap();
     let header = cx.debug_bounds("agent-conversation-header").unwrap();
+    let wallpaper = cx.debug_bounds("welcome-wallpaper").unwrap();
+    assert_eq!(wallpaper.origin, header.origin, "the wallpaper should start behind the header");
+    assert!(wallpaper.contains(&header.center()));
     let bottom = cx.update(|window, _| window.viewport_size().height);
     assert!(welcome.bottom() < composer.top());
     assert!((welcome.top() + composer.bottom() - header.bottom() - bottom).abs() <= px(12.0));
     capture_chat_test(&mut cx, "empty-agent-pane.png");
+    if std::env::var_os("SHOB_CHAT_CAPTURE_DIR").is_some() {
+        let preference = state.read_with(&cx, |s, _| s.theme_preference);
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        });
+        capture_chat_test(&mut cx, "empty-agent-pane-dark.png");
+        cx.update_window_entity(&state, |s, window, cx| {
+            s.set_theme_preference(preference, Some(window), cx);
+        });
+    }
     cx.update_window_entity(&state, |state, _, cx| {
         let chat = &mut state.pane_mut(pane_id).unwrap().chat;
         chat.messages.push(Arc::new(ChatMessage::new(
@@ -1968,6 +2011,7 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
     let transcript_composer = cx.debug_bounds("shob-input-bar").unwrap();
     assert!(cx.debug_bounds("agent-default-screen").is_none());
     assert!(cx.debug_bounds("welcome-wallpaper").is_none());
+    assert_eq!(chrome_pixels(&mut cx), regular, "conversation chrome should use the normal theme");
     assert!(transcript_composer.bottom() > composer.bottom());
     assert!((bottom - transcript_composer.bottom()).abs() <= px(16.0));
     cx.run_until_parked();

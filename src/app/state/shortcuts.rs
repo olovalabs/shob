@@ -7,6 +7,7 @@ struct ShortcutsUi {
     recent: Option<Shortcut>,
     message: Option<String>,
     chord_focus: Option<gpui::FocusHandle>,
+    theme_switcher_geometry: std::rc::Weak<std::cell::Cell<(Pixels, Pixels)>>,
     consumed: bool,
     interceptor: Option<gpui::Subscription>,
     search_subscriptions: Vec<gpui::Subscription>,
@@ -38,6 +39,22 @@ impl AppState {
         if self.shortcuts_ui.chord_focus != focused {
             self.shortcut_map.cancel();
             self.shortcuts_ui.chord_focus = focused;
+        }
+        if self.shortcuts_ui.theme_switcher_geometry.upgrade().is_some() {
+            match self.shortcut_map.dispatch(
+                &event.keystroke,
+                std::time::Instant::now(),
+                |command, _| command == Shortcut::ThemeSwitcher,
+            ) {
+                ShortcutMatch::Run(_) => {
+                    self.shortcuts_ui.theme_switcher_geometry = Default::default();
+                    window.close_dialog(cx);
+                    self.consume_shortcut(cx);
+                }
+                ShortcutMatch::Pending => self.consume_shortcut(cx),
+                ShortcutMatch::None => {}
+            }
+            return;
         }
         if self.voice_dictation.desktop.shortcut_capture.is_some()
             && self.active_view == ActiveView::Settings
@@ -137,10 +154,7 @@ impl AppState {
             self.dismiss_voice_call(window, cx);
             return;
         }
-        if event.context_stack.iter().any(|context| context.contains("ShobVoiceCall")) {
-            self.shortcut_map.cancel();
-            return;
-        }
+        let voice_call = event.context_stack.iter().any(|context| context.contains("ShobVoiceCall"));
 
         let pane_id = self.focused_pane_id;
         let pane = pane_id.and_then(|id| self.pane_ref(id));
@@ -218,6 +232,9 @@ impl AppState {
             std::time::Instant::now(),
             |command, continuation| {
                 use Shortcut::*;
+                if voice_call && command != ThemeSwitcher {
+                    return false;
+                }
                 if !continuation && plain_text && (editable || browser) {
                     return false;
                 }
@@ -297,6 +314,7 @@ impl AppState {
         use Shortcut::*;
         match command {
             Palette => self.open_command_palette(window, cx),
+            ThemeSwitcher => self.open_theme_switcher(window, cx),
             Settings => {
                 if self.active_view == ActiveView::Settings {
                     self.close_settings(window, cx);

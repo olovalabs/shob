@@ -12,6 +12,7 @@ enum SettingsSection {
     #[default]
     Appearance,
     Wallpapers,
+    WallpaperOptions,
     Colors,
     Sidebar,
     Restore,

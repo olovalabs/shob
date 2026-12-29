@@ -1033,6 +1033,20 @@ impl AppState {
         }
     }
 
+    fn chat_split_widths(&self, pane: &TerminalPane, workspace_width: Pixels) -> Option<(Pixels, Pixels)> {
+        self.tool_panel_is_open(pane).then(|| {
+            let width = (workspace_width - px(8.0)).max(px(1.0));
+            let ratio = self.tool_panel_chat_ratio(pane);
+            let chat_width = if ratio == 0.0 {
+                px(0.0)
+            } else {
+                let (min, max) = Self::tool_panel_chat_width_range(width);
+                (width * ratio).clamp(min, max)
+            };
+            (width, chat_width)
+        })
+    }
+
     fn tool_panel_chat_width_range(width: Pixels) -> (Pixels, Pixels) {
         let max = width - CONVERSATION_SPLIT_SURFACE_MIN_WIDTH.min(width * 0.4);
         (CONVERSATION_SPLIT_CHAT_MIN_WIDTH.min(max), max)

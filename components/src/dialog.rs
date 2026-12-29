@@ -80,6 +80,7 @@ pub struct Dialog {
     width: Pixels,
     max_width: Option<Pixels>,
     margin_top: Option<Pixels>,
+    center_x: Option<Pixels>,
 
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
     on_ok: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>>,
@@ -114,6 +115,7 @@ impl Dialog {
             footer: None,
             content: v_flex(),
             margin_top: None,
+            center_x: None,
             width: px(480.),
             max_width: None,
             overlay: true,
@@ -210,6 +212,12 @@ impl Dialog {
     /// Set the top offset of the dialog, defaults to None, will use the 1/10 of the viewport height.
     pub fn margin_top(mut self, margin_top: Pixels) -> Self {
         self.margin_top = Some(margin_top);
+        self
+    }
+
+    /// Sets the horizontal center relative to the window's content area.
+    pub fn center_x(mut self, center_x: Pixels) -> Self {
+        self.center_x = Some(center_x);
         self
     }
 
@@ -347,7 +355,8 @@ impl RenderOnce for Dialog {
         };
         let offset_top = px(layer_ix as f32 * 16.);
         let y = self.margin_top.unwrap_or(view_size.height / 10.) + offset_top;
-        let x = bounds.center().x - self.width / 2.;
+        let x = (self.center_x.unwrap_or_else(|| bounds.center().x) - self.width / 2.)
+            .clamp(px(0.), (view_size.width - self.width).max(px(0.)));
 
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();

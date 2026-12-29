@@ -251,7 +251,11 @@ pub enum WelcomeWallpaper {
     SunlitHibiscus,
     SunlitTabby,
     SunsetLake,
+    GlowingBlueSakuraNight,
+    RainyNightCat,
+    WhiteAndBlackCats,
     Custom,
+    Desktop,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +294,7 @@ pub struct AppSettings {
     pub theme_colors: ThemeColors,
     pub beautify: Beautify,
     pub welcome_wallpaper: Option<WelcomeWallpaper>,
+    pub match_wallpaper_colors: bool,
     pub interface_font: InterfaceFont,
     pub appearance: crate::appearance::Preferences,
     pub other_mode: Option<ModeStyle>,
@@ -362,6 +367,7 @@ impl Default for AppSettings {
             theme_colors: ThemeColors::default(),
             beautify: Beautify::Off,
             welcome_wallpaper: None,
+            match_wallpaper_colors: true,
             interface_font: InterfaceFont::default(),
             appearance: Default::default(),
             other_mode: None,
@@ -876,7 +882,8 @@ mod tests {
             theme: ThemePreference::Dark,
             palette_scheme: PaletteScheme::Github,
             beautify: Beautify::Animated,
-            welcome_wallpaper: Some(WelcomeWallpaper::Custom),
+            welcome_wallpaper: Some(WelcomeWallpaper::Desktop),
+            match_wallpaper_colors: false,
             interface_font: InterfaceFont::Lilex,
             trusted_shob_workspaces: vec![PathBuf::from("/tmp/explicit-workspace")],
             sidebar: SavedSidebar {
@@ -1257,6 +1264,7 @@ mod memory_settings_tests {
         assert_eq!(settings.memory, MemorySettings::default());
         assert_eq!(settings.beautify, Beautify::Off);
         assert_eq!(settings.welcome_wallpaper, None);
+        assert!(settings.match_wallpaper_colors);
         assert!(settings.restore.sessions);
     }
 
