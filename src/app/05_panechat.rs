@@ -658,7 +658,14 @@ impl PaneChat {
         let Some(index) = self.stream_tail_for_display(viewport_height) else {
             return false;
         };
-        self.invalidate_message_row(index);
+        {
+            let mut cache = self.row_cache.borrow_mut();
+            if self.messages[index].role != ChatRole::Thinking
+                || !cache.invalidate_group_tail(index)
+            {
+                cache.invalidate_from(index);
+            }
+        }
         publish_chat_stream(&mut self.messages[index])
     }
 

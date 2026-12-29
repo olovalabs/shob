@@ -168,16 +168,17 @@ mod chat_row_cache_tests {
         let snapshot = build(&chat);
         let built = snapshot.borrow().built_rows;
         for _ in 0..3 {
-            apply(&mut chat, AgentEvent::Thinking(" λ".into()));
+            chat.apply_stream_delta(AgentEvent::Thinking(" λ".into()), 0, false, false);
             assert_eq!(Arc::strong_count(&chat.messages[64]), 1);
         }
+        assert!(chat.publish_stream_tail(None));
         build(&chat);
         assert_eq!(snapshot.borrow().built_rows - built, 2);
         assert!(matches!(&snapshot.borrow().rows[65],
             ChatRow::ToolCall { index: 64, message, live: true } if message.text == "Checking λ λ λ"));
         // A structural event before the next frame must discard the fast path.
-        apply(&mut chat, AgentEvent::Thinking(" done".into()));
-        apply(&mut chat, AgentEvent::Text("Answer".into()));
+        chat.apply_stream_delta(AgentEvent::Thinking(" done".into()), 0, false, false);
+        chat.apply_stream_delta(AgentEvent::Text("Answer".into()), 0, false, false);
         build(&chat);
         assert!(matches!(&snapshot.borrow().rows[..], [
             ChatRow::ToolGroup { open: false, live: false, .. },
@@ -199,11 +200,13 @@ mod chat_row_cache_tests {
                     let before = cache.borrow().built_rows;
                     let start = std::time::Instant::now();
                     for _ in 0..128 {
+                        chat.apply_stream_delta(AgentEvent::Thinking(" λ".into()), 0, false, false);
                         if rewind {
                             chat.invalidate_message_row(calls);
+                            publish_chat_stream(&mut chat.messages[calls]);
+                        } else {
+                            chat.publish_stream_tail(None);
                         }
-                        chat.apply_stream_delta(AgentEvent::Thinking(" λ".into()), 0, false, false);
-                        publish_chat_stream(&mut chat.messages[calls]);
                         std::hint::black_box(build(&chat));
                     }
                     *sample = start.elapsed().as_micros();
