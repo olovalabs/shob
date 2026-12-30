@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/1c94b251-14f3-4311-8c1b-fe04cff289fe" width="80" alt="Shob logo" />
+  <img src="https://github.com/user-attachments/assets/bf203d87-86e2-46cb-81f6-a2cd7fdf243a" width="80" alt="Shob logo" />
 </p>
 
 <h1 align="center">Shob</h1>
